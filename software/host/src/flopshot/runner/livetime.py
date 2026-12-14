@@ -1,0 +1,1837 @@
+"""The time test of the live analysis (task V5-T4, issue #93).
+
+    python -m flopshot.runner.livetime [--set NAME[:COUNT]] [--count N] [--distance 0.5,0.7]
+                                       [--profile study] [--size full|ci] [--sets FOLDER]
+                                       [--sessions FOLDER] [--every S | --speed F]
+                                       [--output FOLDER] [--note TEXT] [--slow-speed V]
+                                       [--target S] [--opengolfsim-send HOST:PORT]
+
+The tool measures the time from the impact of a shot to the moment when the app has the shot
+data. It plays synthetic sessions as live shots through the path of
+``flopshot-record --sim --play``: the simulated controller (NOT THE FIRMWARE), the session
+player, the test cameras, the real core, the real storage writer and the real live analysis
+(``flopshot.core.analysis.LiveAnalysis``). It never opens a serial port and never a real
+camera, and it never arms a strobe (``flopshot.runner.cli``, module text).
+
+**The clock.** Each time of the tool is ``time.perf_counter_ns()`` of the computer. The app
+clock (``flopshot.core.clock``) and the clock of the simulated controller
+(``flopshot.sim.controller.SimClock``) use the same counter.
+
+**The impact time.** The player moves each controller time of the source record by
+``offset_us`` (``flopshot.sim.play``). The impact of a played shot in controller time is
+``times.impact_us`` of ``truth.json`` of the source record plus ``offset_us``. If
+``impact_us`` is null (a shot without the contact phase of the club: the sets of full swings
+without the club head), the tool uses ``times.launch_us``: the time when the ball starts.
+``SimClock.to_perf_ns`` changes this controller time to computer time. The tool is not
+analysis code: it can read the truth. The analysis does not read it.
+
+**The stages of one shot** (each stage ends where the next one starts; the sum is the total):
+
+1. ``capture``: the impact to the event ``RecordCompleted`` (the radar window of the
+   controller, the lines of the shot, the frames, the checks).
+2. ``record``: to the event ``RecordWritten`` (the storage writer finished the record).
+3. ``queue``: to the start of the analysis job in the analysis thread (the wait for the
+   analysis of the shot before).
+4. ``read``: to the start of the calculation (the analysis thread reads the record from the
+   disk; for the first shot it also loads the analysis code and makes the detector).
+5. ``analysis``: the calculation (``times.duration_ms`` of ``analysis.json``).
+6. ``result``: to the end of the write of ``analysis.json`` in the storage writer.
+7. ``event``: to the event ``AnalysisWritten`` at a listener of the app. This is the moment
+   "the shot data is available". The user interface gets its events from a queue that a timer
+   reads each ``UI_DRAIN_MS`` (``flopshot.ui.bridge.DRAIN_INTERVAL_MS``): the screen shows the
+   data at most that time later, plus the time to draw. This time is not in the total.
+
+**Shot data.** A shot has shot data only if the result word of its analysis is ``ok`` or
+``partial`` (``DATA_RESULTS``). A shot with the result ``failed``, with a result that was not
+written or without a result event has no shot data: it never passes, also when it was fast.
+
+The events of stages 1, 2 and 7 are public events of ``CaptureApp``; the tool takes the time
+in its listener (it runs in the core thread). The live analysis has no public event for the
+start of a job and for the write of the file. Thus the tool puts a wrapper around two
+functions of the ``LiveAnalysis`` object of its own app (``_one``: one job; ``_submit_write``:
+the write task). The wrappers only take times. The product code does not change.
+
+**Not in the time:** the time from a real camera to the computer (the test cameras give the
+frame 30 ms and 34 ms after the camera trigger; task V12-T6 measures the full time with the
+board), and the time from the event to the screen (see stage 7). Stage 1 is the simulated
+controller: the real firmware sends the records later (``REAL_CAPTURE_S``), and the report
+tells how much longer the total is probably with the board. The tool also has no user
+interface, no tee watcher and no real calibration (the report names them).
+
+**The group "slow wedge shots".** A shot is in this group if the club of the source record
+is a wedge (``WEDGE_CLUBS``) and the ball speed is below ``SLOW_MARGIN`` (1.05) times the
+speed at which two ball images of consecutive flashes touch: the ball diameter divided by the
+flash interval of the record (24.4 m/s with 1750 us; with the margin 25.6 m/s). The margin:
+the path of the ball is not parallel to the image, and the blur joins ball images that almost
+touch. The ball speed is that of the analysis result if it has one, else that of the truth of
+the synthetic shot. The analysis result does not tell if the overlap fit ran. The detector
+fits such ball images with the overlap fit (vision design, section 7.3, step 12), which takes
+more time. The owner accepted this time for now (issue #253): the group is in the report, but
+it does not count for the target.
+
+**OpenGolfSim.** The owner starts OpenGolfSim himself as a load on the computer. The tool
+sends nothing to it. Only with ``--opengolfsim-send HOST:PORT`` (the host and the port are
+mandatory: no default) the OpenGolfSim output of the app is on during the measure: then
+OpenGolfSim plays each synthetic shot as a real shot.
+
+This module does not import Qt.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import csv
+import json
+import math
+import os
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+# No OpenCV import here: prepare_environment() must run before anything loads cv2.
+from flopshot.cameras import prepare_environment
+
+FORMAT = "flopshot-live-time"
+FORMAT_VERSION = 1
+#: The first target of issue #93: the shot data less than this time after the impact.
+TARGET_S = 2.0
+#: The period of the event drain of the user interface (``flopshot.ui.bridge
+#: .DRAIN_INTERVAL_MS``; a test compares the two values). Not in the measured time.
+UI_DRAIN_MS = 30
+#: The default sets, and the default number of shots of each set and distance.
+DEFAULT_SETS = ("full-driver", "full-irons", "full-wedges")
+DEFAULT_COUNT = 12
+DEFAULT_DISTANCES_M = (0.5, 0.7)
+#: The clubs of the group "slow wedge shots".
+WEDGE_CLUBS = frozenset({"PW", "GW", "SW", "LW"})
+BALL_DIAMETER_M = 0.04267
+#: The margin of the speed limit of the group "slow wedge shots" (module text).
+SLOW_MARGIN = 1.05
+SLOW_GROUP = "slow wedge shots"
+#: The port of OpenGolfSim. The tool never uses it for its simulated controller.
+OPENGOLFSIM_PORT = 3111
+#: The stages, in sequence (module text).
+STAGES = ("capture", "record", "queue", "read", "analysis", "result", "event")
+STAGE_TEXT = {
+    "capture": "impact to record complete",
+    "record": "record complete to record written",
+    "queue": "record written to analysis start (wait)",
+    "read": "read the record from the disk",
+    "analysis": "calculation (duration_ms)",
+    "result": "calculation end to analysis.json written",
+    "event": "analysis.json written to the event AnalysisWritten",
+}
+#: The longest wait for the results of the last shots after the player ended (seconds).
+END_WAIT_S = 120.0
+REPORT_MD = "live-time.md"
+REPORT_JSON = "live-time.json"
+REPORT_CSV = "live-time.csv"
+#: The result words of an analysis that has values: the shot has shot data.
+DATA_RESULTS = frozenset({"ok", "partial"})
+#: The result word of the tool for a result that the app did not write.
+NOT_WRITTEN = "not written"
+#: The verdict words of a group and of the report (the legend of the report explains them).
+PASS = "PASS"
+ABOVE_TARGET = "ABOVE TARGET"
+WITHOUT_DATA = "SHOTS WITHOUT SHOT DATA"
+NO_DATA = "NO SHOT DATA"
+NO_COUNTED = "NO COUNTED SHOT"
+#: The time from the impact to the ``shot_end`` record with the real controller, seconds
+#: (an estimate: capture app design, section 7.1; a test compares it with the document).
+REAL_CAPTURE_S = (0.2, 0.5)
+#: The longest error text of one shot in the report (characters).
+ERROR_TEXT_MAX = 160
+
+Say = Callable[[str], None]
+
+
+class LiveTimeError(Exception):
+    """The time test cannot run. The text tells why."""
+
+
+# ---------------------------------------------------------------- one shot
+
+
+@dataclass(slots=True)
+class ShotTimes:
+    """The times of one played shot (``time.perf_counter_ns()``; None: not seen)."""
+
+    session: str
+    set_name: str
+    distance_m: float | None
+    number: int
+    source_record: int
+    club: str | None
+    flashes: int
+    flash_interval_us: int | None
+    truth_speed_mps: float | None
+    impact_from: str
+    first_of_session: bool
+    impact_ns: int
+    trigger_ns: int
+    started_ns: int
+    complete_ns: int | None = None
+    written_ns: int | None = None
+    #: Jobs of the live analysis that waited or ran when this record was written.
+    jobs_before: int | None = None
+    job_ns: int | None = None
+    submit_ns: int | None = None
+    file_ns: int | None = None
+    event_ns: int | None = None
+    verdict: str | None = None
+    result: str | None = None
+    duration_ms: int | None = None
+    ball_speed_mps: float | None = None
+    speed_from: str | None = None
+    #: ``created_utc`` minus ``times.impact_utc`` of ``analysis.json`` (ms), else None.
+    file_ms: float | None = None
+    versions: dict[str, Any] = field(default_factory=dict)
+    #: Why the shot has no values: ``error`` of ``analysis.json``, or the text of the app
+    #: for a result that was not written.
+    error: str | None = None
+    #: The cause of a halt of the played shot (the strobe was stopped or not armed), else None.
+    halt: str | None = None
+
+    @property
+    def complete(self) -> bool:
+        """True if each stage was seen."""
+        return None not in (
+            self.complete_ns,
+            self.written_ns,
+            self.job_ns,
+            self.submit_ns,
+            self.file_ns,
+            self.event_ns,
+        )
+
+    def marks_ns(self) -> list[int] | None:
+        """The 8 times that limit the 7 stages, or None if a stage was not seen."""
+        if not self.complete:
+            return None
+        assert self.job_ns is not None and self.submit_ns is not None
+        duration_ns = (self.duration_ms or 0) * 1_000_000
+        # duration_ms is rounded to 1 ms: the start of the calculation is not before the job.
+        calc_ns = max(self.job_ns, self.submit_ns - duration_ns)
+        return [
+            self.impact_ns,
+            self.complete_ns,  # type: ignore[list-item]
+            self.written_ns,  # type: ignore[list-item]
+            self.job_ns,
+            calc_ns,
+            self.submit_ns,
+            self.file_ns,  # type: ignore[list-item]
+            self.event_ns,  # type: ignore[list-item]
+        ]
+
+    def stages_ms(self) -> dict[str, float] | None:
+        marks = self.marks_ns()
+        if marks is None:
+            return None
+        return {
+            name: (b - a) / 1e6 for name, a, b in zip(STAGES, marks[:-1], marks[1:], strict=True)
+        }
+
+    def total_ns(self) -> int | None:
+        return None if self.event_ns is None else self.event_ns - self.impact_ns
+
+    def total_ms(self) -> float | None:
+        total = self.total_ns()
+        return None if total is None else total / 1e6
+
+    def no_data_reason(self) -> str | None:
+        """Why the shot has no shot data (module text), or None if it has shot data."""
+        if self.event_ns is None:
+            return "no result event"
+        if self.result == NOT_WRITTEN:
+            return "the result was not written"
+        if self.result == "failed":
+            return "the analysis failed"
+        if self.result not in DATA_RESULTS:
+            return f"the result word is {self.result}"
+        return None
+
+
+def at_or_above_target(total_ns: int | None, target_s: float) -> bool:
+    """True if a total time is the target or more. The target of the issue is "less than":
+    exactly the target does not pass. The time is not rounded. This is the only comparison
+    with the target: the group count and the list of the report use it through the field
+    ``above_target`` of the shot row."""
+    return total_ns is not None and total_ns >= round(target_s * 1e9)
+
+
+def overlap_speed_mps(flash_interval_us: int | None) -> float | None:
+    """The ball speed below which two ball images of consecutive flashes touch."""
+    if not flash_interval_us or flash_interval_us <= 0:
+        return None
+    return BALL_DIAMETER_M / (flash_interval_us * 1e-6)
+
+
+def is_slow_wedge(
+    club: str | None,
+    speed_mps: float | None,
+    flash_interval_us: int | None,
+    slow_speed_mps: float | None = None,
+) -> bool:
+    """The rule of the group "slow wedge shots" (module text). ``slow_speed_mps``: another
+    speed limit (the option ``--slow-speed``)."""
+    limit = slow_speed_mps
+    if limit is None:
+        touch = overlap_speed_mps(flash_interval_us)
+        limit = None if touch is None else SLOW_MARGIN * touch
+    if club not in WEDGE_CLUBS or speed_mps is None or limit is None:
+        return False
+    return speed_mps < limit
+
+
+def group_of(shot: ShotTimes, slow_speed_mps: float | None = None) -> str:
+    """The group of a shot in the report: "slow wedge shots", else the name of its set."""
+    if is_slow_wedge(shot.club, shot.ball_speed_mps, shot.flash_interval_us, slow_speed_mps):
+        return SLOW_GROUP
+    return shot.set_name
+
+
+def percentile(values: Sequence[float], q: float) -> float:
+    """The percentile ``q`` (0 to 100) with linear interpolation between the sorted values."""
+    if not values:
+        raise ValueError("no values")
+    data = sorted(values)
+    pos = (len(data) - 1) * q / 100.0
+    low = math.floor(pos)
+    high = min(low + 1, len(data) - 1)
+    return data[low] + (data[high] - data[low]) * (pos - low)
+
+
+def _stats(values: Sequence[float]) -> dict[str, float | int] | None:
+    if not values:
+        return None
+    return {
+        "n": len(values),
+        "median_ms": round(percentile(values, 50), 1),
+        "p90_ms": round(percentile(values, 90), 1),
+        "largest_ms": round(max(values), 1),
+    }
+
+
+# ---------------------------------------------------------------- the probe of one session
+
+
+class Probe:
+    """The listener of the core and the wrappers of the live analysis for one played
+    session. The listener runs in the core thread: it only takes times."""
+
+    def __init__(self, session: str, set_name: str, distance_m: float | None) -> None:
+        self.session = session
+        self.set_name = set_name
+        self.distance_m = distance_m
+        self.shots: dict[int, ShotTimes] = {}
+        self.messages: list[tuple[str, str, str]] = []  # warnings and errors of the app
+        self.shot_ids: dict[int, int] = {}  # record number -> shot_id of the controller
+        self.player: Any = None
+        self.sim_clock: Any = None
+        self.analysis: Any = None
+
+    # --- set-up
+
+    def bind(self, app: Any, player: Any, sim_clock: Any) -> None:
+        """After ``app.start()``: the player, the clock of the simulated controller, and the
+        wrappers of the live analysis of this app object (module text)."""
+        self.player = player
+        self.sim_clock = sim_clock
+        analysis = app.core.analysis if app.core is not None else None
+        if analysis is None:
+            raise LiveTimeError("the app has no live analysis")
+        for name in ("_one", "_submit_write"):
+            if not callable(getattr(analysis, name, None)):
+                raise LiveTimeError(
+                    f"LiveAnalysis has no function {name}: the time test must change with "
+                    "flopshot.core.analysis"
+                )
+        self.analysis = analysis
+        one, submit_write = analysis._one, analysis._submit_write
+
+        def timed_one(job: Any) -> None:
+            shot = self.shots.get(job.number)
+            if shot is not None:
+                shot.job_ns = time.perf_counter_ns()
+            one(job)
+
+        def timed_submit(fn: Callable[[], Any], *, name: str) -> None:
+            from flopshot.core.analysis import task_number
+
+            shot = self.shots.get(task_number(name) or -1)
+            if shot is None:
+                submit_write(fn, name=name)
+                return
+            shot.submit_ns = time.perf_counter_ns()
+
+            def timed_write() -> Any:
+                try:
+                    return fn()
+                finally:
+                    shot.file_ns = time.perf_counter_ns()
+
+            submit_write(timed_write, name=name)
+
+        analysis._one = timed_one
+        analysis._submit_write = timed_submit
+
+    # --- the listener (core thread)
+
+    def __call__(self, event: object) -> None:
+        from flopshot.core import outputs as out
+
+        now = time.perf_counter_ns()
+        if isinstance(event, out.ShotStarted):
+            self._started(event, now)
+        elif isinstance(event, out.RecordCompleted):
+            shot = self.shots.get(event.number) if event.kind == "shot" else None
+            if shot is not None:
+                shot.complete_ns = now
+                shot.verdict = event.verdict
+        elif isinstance(event, out.RecordWritten):
+            shot = self.shots.get(event.number if event.number is not None else -1)
+            if shot is not None and event.ok and event.kind == "shot":
+                shot.written_ns = now
+                # The core gives the record to the analysis after this event: the number of
+                # the jobs before it tells if this shot must wait.
+                shot.jobs_before = self.analysis.waiting if self.analysis is not None else None
+        elif isinstance(event, out.AnalysisWritten):
+            shot = self.shots.get(event.number)
+            if shot is not None and shot.event_ns is None:
+                shot.event_ns = now
+                shot.result = event.result if event.ok else NOT_WRITTEN
+                if not event.ok:
+                    shot.error = event.text
+                shot.duration_ms = event.duration_ms
+                speed = event.shot.get("ball_speed_mps") if event.ok else None
+                if isinstance(speed, Mapping) and speed.get("status") != "none":
+                    value = speed.get("value")
+                    if isinstance(value, int | float) and not isinstance(value, bool):
+                        shot.ball_speed_mps = float(value)
+                        shot.speed_from = "analysis"
+                if shot.ball_speed_mps is None and shot.truth_speed_mps is not None:
+                    shot.ball_speed_mps = shot.truth_speed_mps
+                    shot.speed_from = "truth"
+        elif isinstance(event, out.Message) and event.level in ("warning", "error"):
+            self.messages.append((event.level, event.source, event.text))
+
+    def _started(self, event: Any, now: int) -> None:
+        if event.shot_id is None or self.player is None:
+            return
+        played = self.player.played_shot(event.shot_id)
+        if played is None:
+            return
+        truth = played.source.truth or {}
+        times = truth.get("times") or {}
+        impact_us, impact_from = times.get("impact_us"), "impact_us"
+        if impact_us is None:
+            impact_us, impact_from = times.get("launch_us"), "launch_us"
+        if impact_us is None:  # no time of the ball in the truth: the trigger of the controller
+            impact_us, impact_from = played.source.trigger_us, "trigger_us"
+        to_ns = self.sim_clock.to_perf_ns
+        flash = [int(v) for v in played.records[0].get("flash_us") or ()]
+        gaps = [b - a for a, b in zip(flash, flash[1:], strict=False) if b > a]
+        speed = (truth.get("shot") or {}).get("ball_speed_mps")
+        self.shot_ids[event.number] = event.shot_id
+        self.shots[event.number] = ShotTimes(
+            session=self.session,
+            set_name=self.set_name,
+            distance_m=self.distance_m,
+            number=event.number,
+            source_record=played.source.number,
+            club=_source_club(played.source.path),
+            flashes=len(flash),
+            flash_interval_us=min(gaps) if gaps else None,
+            truth_speed_mps=float(speed) if isinstance(speed, int | float) else None,
+            impact_from=impact_from,
+            first_of_session=not self.shots,
+            impact_ns=to_ns(round(float(impact_us)) + played.offset_us),
+            trigger_ns=to_ns(played.trigger_us),
+            started_ns=now,
+        )
+
+    # --- after the session
+
+    def results_open(self) -> int:
+        """Shots that the core completed and whose event ``AnalysisWritten`` did not come."""
+        return sum(1 for s in self.shots.values() if s.event_ns is None)
+
+    def read_halts(self) -> None:
+        """Ask the player for each played shot that the controller halted (a ``stop`` or a
+        ``disarm`` of the app, for example because the strobe was not armed)."""
+        if self.player is None:
+            return
+        for number, shot in self.shots.items():
+            played = self.player.played_shot(self.shot_ids.get(number, -1))
+            halt = getattr(played, "halt", None)
+            if halt is not None:
+                fired = bool(getattr(played, "flashes_fired", True))
+                shot.halt = f"{halt.cause}" + ("" if fired else ", before the first flash")
+
+    def read_files(self, folder: Path) -> None:
+        """Read ``analysis.json`` of each record: the time check of the file, the versions
+        and the error text of a failed result."""
+        from flopshot.storage.names import SHOT, record_path
+
+        for shot in self.shots.values():
+            path = record_path(folder, shot.number, SHOT) / "analysis.json"
+            try:
+                obj = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            times = obj.get("times") if isinstance(obj.get("times"), Mapping) else {}
+            created, impact = _utc(obj.get("created_utc")), _utc(times.get("impact_utc"))
+            if created is not None and impact is not None:
+                shot.file_ms = round((created - impact).total_seconds() * 1000.0, 3)
+            if obj.get("result") == "failed" and isinstance(obj.get("error"), str):
+                shot.error = obj["error"]
+            shot.versions = {
+                key: obj.get(key)
+                for key in (
+                    "analysis_version",
+                    "settings_version",
+                    "detector",
+                    "detector_version",
+                    "calibration_id",
+                )
+            }
+
+
+def _utc(text: Any) -> datetime | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _source_club(record_dir: Path) -> str | None:
+    """The club label of the source record (``labels.json``), else None."""
+    try:
+        obj = json.loads((Path(record_dir) / "labels.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    club = obj.get("club") if isinstance(obj, dict) else None
+    return club if isinstance(club, str) else None
+
+
+# ---------------------------------------------------------------- the computer
+
+
+def _processor_name() -> str:
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            key = winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            )
+            with key:
+                return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+        if sys.platform.startswith("linux"):
+            for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return platform.processor() or platform.machine() or "not known"
+
+
+def _memory_gb() -> float | None:
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = Status()
+            status.dwLength = ctypes.sizeof(Status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+                return round(status.ullTotalPhys / 2**30, 1)
+            return None
+        if sys.platform.startswith("linux"):
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                if line.startswith("MemTotal:"):
+                    return round(int(line.split()[1]) / 2**20, 1)
+    except Exception:
+        pass
+    return None
+
+
+def cpu_times() -> tuple[float, float] | None:
+    """The processor time of the computer since its start: (idle, total), in any unit. None
+    if the platform does not give it. Two calls give the load between them."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+            ok = ctypes.windll.kernel32.GetSystemTimes(  # type: ignore[attr-defined]
+                ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
+            )
+            if not ok:
+                return None
+            # The kernel time of Windows includes the idle time.
+            return float(idle.value), float(kernel.value + user.value)
+        if sys.platform.startswith("linux"):
+            parts = Path("/proc/stat").read_text(encoding="utf-8").splitlines()[0].split()[1:]
+            values = [float(v) for v in parts]
+            return values[3] + (values[4] if len(values) > 4 else 0.0), sum(values[:8])
+    except Exception:
+        pass
+    return None
+
+
+def cpu_load_percent(before: tuple[float, float] | None, after: tuple[float, float] | None) -> Any:
+    """The load of all the processor cores between two ``cpu_times`` values, in percent."""
+    if before is None or after is None or after[1] <= before[1]:
+        return None
+    busy = 1.0 - (after[0] - before[0]) / (after[1] - before[1])
+    return round(100.0 * min(1.0, max(0.0, busy)), 1)
+
+
+def _commit() -> str | None:
+    """The git commit of the code (with "+changes" if files are changed), else None."""
+    here = Path(__file__).resolve().parent
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True, timeout=10
+        )
+        if head.returncode != 0:
+            return None
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=here,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        changed = dirty.returncode == 0 and bool(dirty.stdout.strip())
+        return head.stdout.strip() + (" +changes" if changed else "")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def computer_info() -> dict[str, Any]:
+    """The computer, without a user name, a host name or a path."""
+    return {
+        "processor": _processor_name(),
+        "cores": os.cpu_count(),
+        "memory_gb": _memory_gb(),
+        "system": f"{platform.system()} {platform.release()} ({platform.machine()})",
+        "python": platform.python_version(),
+    }
+
+
+#: The modules that the analysis thread loads at the first shot of a session.
+ANALYSIS_MODULES = (
+    "flopshot.analysis.detect",
+    "flopshot.analysis.pipeline",
+    "flopshot.analysis.result",
+    "flopshot.synth.calibration",
+)
+
+
+def analysis_load_s() -> float | None:
+    """The time to load the analysis code in a new Python process (seconds), else None.
+
+    The analysis thread of the app loads this code at the first shot of a session
+    (``LiveAnalysis._prepare``). The process of this tool has loaded it before the first shot
+    (the session player uses a part of it), so stage 4 of the first shot does not show it."""
+    code = (
+        "import time; t = time.perf_counter(); import "
+        + ", ".join(ANALYSIS_MODULES)
+        + "; print(time.perf_counter() - t)"
+    )
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=120
+        )
+        return round(float(done.stdout.strip().splitlines()[-1]), 2)
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+# ---------------------------------------------------------------- the sessions to play
+
+
+@dataclass(frozen=True, slots=True)
+class PlaySource:
+    """One synthetic session to play."""
+
+    folder: Path
+    set_name: str | None = None
+    distance_m: float | None = None
+
+
+def parse_sets(values: Sequence[str] | None, count: int) -> list[tuple[str, int]]:
+    """``--set NAME[:COUNT]`` (more than one: the option again, or with commas)."""
+    names = [n.strip() for v in values or DEFAULT_SETS for n in v.split(",") if n.strip()]
+    out: list[tuple[str, int]] = []
+    for text in names:
+        name, _, number = text.partition(":")
+        try:
+            n = int(number) if number else count
+        except ValueError:
+            raise LiveTimeError(f"--set {text}: the count is not a number") from None
+        if n < 1:
+            raise LiveTimeError(f"--set {text}: the count must be 1 or more")
+        out.append((name, n))
+    return out
+
+
+def make_sets(
+    cache: Path,
+    sets: Sequence[tuple[str, int]],
+    *,
+    distances: Sequence[float],
+    profile: str,
+    size: str,
+    workers: int,
+    say: Say,
+) -> list[PlaySource]:
+    """The sessions of the sets, made with the code of ``flopshot-synth sets``. A session
+    that the index of the cache folder has is not made again. The folder of a count ``N`` is
+    ``<cache>/<size>-<N>``: the same layout as ``flopshot-synth sets <folder> --count N``."""
+    from flopshot.storage.names import sanitise_name
+    from flopshot.synth.parallel import RenderPool
+    from flopshot.synth.sets.build import INDEX_FILE, jobs, write_job
+    from flopshot.synth.sets.manifest import add_to_index, index_entry, read_json
+
+    out: list[PlaySource] = []
+    pool = RenderPool(workers) if workers > 1 else None
+    try:
+        for name, count in sets:
+            root = Path(cache) / f"{size}-{count}"
+            try:
+                todo = jobs(
+                    sets=[name], profiles=[profile], distances=distances, size=size, count=count
+                )
+            except ValueError as exc:
+                raise LiveTimeError(str(exc)) from exc
+            for job in todo:
+                index = read_json(root / INDEX_FILE).get("sessions") or {}
+                old = index.get(job.key)
+                folder = root / str(old.get("folder", "")) if old is not None else None
+                if folder is None or not folder.is_dir() or old.get("count") != count:
+                    # The storage makes the folder name of a session from its name
+                    # (``<date>_<time>_<sanitise_name(name)>``).
+                    tail = "_" + sanitise_name(job.name)
+                    parent = job.folder(root)
+                    stale = sorted(
+                        p
+                        for p in (parent.iterdir() if parent.is_dir() else ())
+                        if p.is_dir() and p.name.endswith(tail)
+                    )
+                    if stale:
+                        where = (parent / stale[0].name).relative_to(Path(cache)).as_posix()
+                        raise LiveTimeError(
+                            f"the folder of the sets has a session {job.name} that is not in "
+                            "its index (a stopped run?). Remove that session folder (in the "
+                            f"folder of the sets: {where}), then start again."
+                        )
+                    say(f"Render {job.name}: {count} shots ...")
+                    t0 = time.perf_counter()
+                    session = write_job(job, root, pool=pool)
+                    dt = time.perf_counter() - t0
+                    add_to_index(root, job.key, index_entry(job, root, session.folder, dt))
+                    folder = Path(session.folder)
+                    say(f"Render {job.name}: done in {dt:.0f} s.")
+                else:
+                    say(f"{job.name}: {count} shots, from the folder of the sets.")
+                out.append(PlaySource(folder, name, float(job.distance_m)))
+    finally:
+        if pool is not None:
+            pool.close()
+    return out
+
+
+def find_sessions(folders: Iterable[Path]) -> list[PlaySource]:
+    """The session folders in ``folders`` (a session folder, or a folder with session
+    folders at any depth), sorted by path."""
+    found: list[Path] = []
+    for folder in folders:
+        folder = Path(folder)
+        if (folder / "session.json").is_file():
+            found.append(folder)
+        elif folder.is_dir():
+            found.extend(sorted(p.parent for p in folder.rglob("session.json")))
+        else:
+            raise LiveTimeError(f"--sessions: {folder.name} is not a folder")
+    if not found:
+        raise LiveTimeError("--sessions: no session folder (session.json) was found")
+    return [PlaySource(p) for p in found]
+
+
+def planned_shots(source: PlaySource) -> int:
+    """The shot records of a session to play (the folders of its ``records`` folder)."""
+    from flopshot.storage.names import SHOT, parse_record_folder
+
+    try:
+        names = [p.name for p in (Path(source.folder) / "records").iterdir()]
+    except OSError:
+        return 0
+    parsed = [parse_record_folder(name) for name in names]
+    return sum(1 for r in parsed if r is not None and r.kind == SHOT and not r.partial)
+
+
+def check_output_disk(output: Path, usage: Any = None) -> None:
+    """Stop if the disk of the output folder (the played sessions are written there) has less
+    free space than the limit under which the app does not arm the strobe
+    (``flopshot.storage.disk``): the app then halts each played shot, and no shot has shot
+    data. ``usage``: a function like ``shutil.disk_usage`` (tests)."""
+    from flopshot.storage.disk import GB, NO_ARM_FREE_BYTES, check_free_space
+
+    try:
+        status = check_free_space(Path(output), usage)
+    except OSError as exc:
+        raise LiveTimeError(
+            f"the free space of the disk of the output folder is not known: {type(exc).__name__}"
+        ) from exc
+    if not status.can_arm:
+        raise LiveTimeError(
+            f"the disk of the output folder has {status.free_gb:.1f} GB free. The app does not "
+            f"arm the strobe with less than {NO_ARM_FREE_BYTES / GB:g} GB: each played shot "
+            "would be halted and would have no shot data. Make space on the disk, or give "
+            "another folder with --output."
+        )
+
+
+def check_sim_port(port: int) -> int:
+    """The port of the simulated controller (the system gave it). The tool never connects to
+    the port of OpenGolfSim on its own: that port is refused."""
+    if int(port) == OPENGOLFSIM_PORT:
+        raise LiveTimeError("the simulated controller got the port of OpenGolfSim: start again")
+    return int(port)
+
+
+# ---------------------------------------------------------------- play one session
+
+
+def play_session(
+    source: PlaySource,
+    data_root: Path,
+    *,
+    every_s: float | None,
+    speed: float,
+    opengolfsim: tuple[str, int] | None,
+    say: Say,
+    end_wait_s: float = END_WAIT_S,
+) -> tuple[Probe, dict[str, Any]]:
+    """Play one synthetic session as live shots and measure each shot. The path is that of
+    ``flopshot-record --sim --play`` (``flopshot.runner.cli``), with the live analysis on.
+
+    Ctrl+C or an error during the play does not lose the shots: the function ends the session
+    of the app, stops the simulated controller and returns the shots that it has. Then
+    ``stopped`` of the information tells the cause (None for a complete session)."""
+    from flopshot.core.app import CaptureApp, SessionParams
+    from flopshot.link.transport import TcpTransport
+    from flopshot.runner.play import PlayError, TruthWriter, load_player, played_params
+    from flopshot.runner.simulate import make_sim_setup
+
+    try:
+        player = load_player(source.folder, every_s=every_s, speed=speed)
+    except PlayError as exc:
+        raise LiveTimeError(f"the session cannot be played: {exc}") from exc
+    mark_set = str(player.source.mark.get("set") or player.source.name)
+    set_name = source.set_name or mark_set
+    distance = source.distance_m
+    if distance is None:
+        truth = player.source.records[0].truth or {}
+        value = (truth.get("geometry") or {}).get("distance_m")
+        distance = float(value) if isinstance(value, int | float) else None
+    first = player.source.records[0].images["a"]
+    info: dict[str, Any] = {
+        "session": player.source.name,
+        "set": mark_set,
+        "distance_m": distance,
+        "records": player.count,
+        "width": int(first[2]),
+        "height": int(first[3]),
+    }
+    probe = Probe(player.source.name, set_name, distance)
+    truth_writer = TruthWriter(player)
+    sim = make_sim_setup(player=player)
+    app = None
+    folder: Path | None = None
+    stopped: str | None = None
+    said = 0
+    load_before = cpu_times()
+    process_before = time.process_time()
+    wall_before = time.perf_counter()
+    try:
+        port = check_sim_port(sim.server.port)
+        ogs_config = None
+        if opengolfsim is not None:
+            from flopshot.output.integration import OpenGolfSimConfig
+            from flopshot.output.shotvalues import SPIN_IF_NONE_DEFAULT
+
+            # The played records have no club label: send the default spin, so that
+            # OpenGolfSim gets each shot.
+            ogs_config = OpenGolfSimConfig(
+                enabled=True,
+                host=opengolfsim[0],
+                port=opengolfsim[1],
+                spin_if_none=SPIN_IF_NONE_DEFAULT,
+            )
+        params = played_params(SessionParams(f"live-time-{player.source.name}", data_root), player)
+        app = CaptureApp(
+            params,
+            TcpTransport("127.0.0.1", port),
+            sim.cameras,
+            listeners=[probe, truth_writer],
+            opengolfsim=ogs_config,
+            live_analysis=True,
+        )
+        truth_writer.bind(app)
+        app.start()
+        assert app.session is not None
+        folder = Path(app.session.folder)
+        probe.bind(app, player, sim.server.controller.clock)
+        done_at: float | None = None
+        while True:
+            time.sleep(0.05)
+            sim.server.controller.test_ready()  # simulator only: see sim/controller.py
+            for shot in list(probe.shots.values())[said:]:
+                if shot.event_ns is None:
+                    break  # the lines stay in the sequence of the shots
+                said += 1
+                say(_shot_line(shot))
+            now = time.monotonic()
+            if player.done.is_set() and done_at is None:
+                done_at = now
+            if done_at is None:
+                continue
+            all_seen = len(probe.shots) >= player.sent and probe.results_open() == 0
+            if all_seen or now - done_at > end_wait_s:
+                break
+    except KeyboardInterrupt:
+        # The shots that were measured go into the report: end the session, then return.
+        stopped = "Ctrl+C"
+    except LiveTimeError as exc:
+        stopped = f"error: {_one_line(str(exc))}"
+    except Exception as exc:
+        stopped = f"error: {_one_line(f'{type(exc).__name__}: {exc}')}"
+    finally:
+        try:
+            if app is not None and app.core is not None:
+                app.end()
+        except KeyboardInterrupt:
+            stopped = stopped or "Ctrl+C at the end of the session"
+        finally:
+            sim.close()
+    for shot in list(probe.shots.values())[said:]:
+        say(_shot_line(shot))
+    probe.read_halts()
+    if folder is not None:
+        probe.read_files(folder)
+    wall = max(time.perf_counter() - wall_before, 1e-9)
+    halted = sum(1 for shot in probe.shots.values() if shot.halt is not None)
+    messages = [f"{level} {source}: {text}" for level, source, text in probe.messages]
+    if halted:
+        messages.append(
+            f"error live-time: the app halted {halted} of {len(probe.shots)} played shots (a "
+            "stop or a disarm: the strobe was not armed, or the app stopped it). A shot that "
+            "is halted before its last flash does not have each ball image."
+        )
+    info.update(
+        {
+            "played": len(probe.shots),
+            "halted": halted,
+            "stopped": stopped,
+            "seconds": round(wall, 1),
+            "computer_load_percent": cpu_load_percent(load_before, cpu_times()),
+            # The processor time of this process, as a part of one core.
+            "process_cores": round((time.process_time() - process_before) / wall, 2),
+            "end_errors": list(app.end_errors) if app is not None else [],
+            "messages": messages,
+        }
+    )
+    return probe, info
+
+
+def _one_line(text: str, limit: int = 300) -> str:
+    """A text on one line, with a limit of its length."""
+    line = " ".join(str(text).split())
+    return line if len(line) <= limit else line[: limit - 3] + "..."
+
+
+def _shot_line(shot: ShotTimes) -> str:
+    total = shot.total_ms()
+    speed = f"{shot.ball_speed_mps:.1f} m/s" if shot.ball_speed_mps is not None else "- m/s"
+    time_text = (
+        f"{total / 1000:.2f} s (analysis {(shot.duration_ms or 0) / 1000:.2f} s)"
+        if total is not None
+        else "no result"
+    )
+    return (
+        f"  #{shot.number:04d} {shot.club or '-':3} {speed:>9}  {shot.result or '-':8} {time_text}"
+    )
+
+
+# ---------------------------------------------------------------- the report
+
+
+def shot_row(
+    shot: ShotTimes, slow_speed_mps: float | None, target_s: float = TARGET_S
+) -> dict[str, Any]:
+    """One row of the JSON and CSV output. Times are milliseconds after the impact."""
+    stages = shot.stages_ms()
+    total = shot.total_ms()
+    reason = shot.no_data_reason()
+
+    def after(ns: int | None) -> float | None:
+        return None if ns is None else round((ns - shot.impact_ns) / 1e6, 3)
+
+    row: dict[str, Any] = {
+        "group": group_of(shot, slow_speed_mps),
+        "set": shot.set_name,
+        "distance_m": shot.distance_m,
+        "session": shot.session,
+        "record": shot.number,
+        "source_record": shot.source_record,
+        "club": shot.club,
+        "ball_speed_mps": None if shot.ball_speed_mps is None else round(shot.ball_speed_mps, 2),
+        "speed_from": shot.speed_from,
+        "flashes": shot.flashes,
+        "flash_interval_us": shot.flash_interval_us,
+        "result": shot.result,
+        "shot_data": reason is None,
+        "no_data_reason": reason,
+        "error": None if shot.error is None else _one_line(shot.error, ERROR_TEXT_MAX),
+        "halt": shot.halt,
+        "verdict": shot.verdict,
+        "first_of_session": shot.first_of_session,
+        "jobs_before": shot.jobs_before,
+        "impact_from": shot.impact_from,
+        "total_ms": None if total is None else round(total, 3),
+        # From the time that is not rounded (None: the shot has no result event).
+        "above_target": None if total is None else at_or_above_target(shot.total_ns(), target_s),
+    }
+    for name in STAGES:
+        row[f"{name}_ms"] = None if stages is None else round(stages[name], 3)
+    row.update(
+        {
+            "duration_ms": shot.duration_ms,
+            "trigger_at_ms": after(shot.trigger_ns),
+            "shot_record_at_ms": after(shot.started_ns),
+            "complete_at_ms": after(shot.complete_ns),
+            "written_at_ms": after(shot.written_ns),
+            "job_at_ms": after(shot.job_ns),
+            "calculation_end_at_ms": after(shot.submit_ns),
+            "file_at_ms": after(shot.file_ns),
+            "event_at_ms": after(shot.event_ns),
+            "file_created_minus_impact_utc_ms": shot.file_ms,
+        }
+    )
+    return row
+
+
+def group_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The numbers of one group: each stage and the total of the shots with shot data, the
+    result words, the shots without shot data, the shots at the target or more, and the
+    verdict. A group passes only if each of its shots has shot data below the target."""
+    data = [r for r in rows if r["shot_data"]]
+    no_data = [r for r in rows if not r["shot_data"]]
+    measured = [r for r in data if r["capture_ms"] is not None]
+    above = [r for r in rows if r["above_target"]]
+    words: dict[str, int] = {}
+    for r in rows:
+        word = str(r["result"] or "no result")
+        words[word] = words.get(word, 0) + 1
+    if not data:
+        verdict = NO_DATA
+    elif no_data:
+        verdict = WITHOUT_DATA
+    elif above:
+        verdict = ABOVE_TARGET
+    else:
+        verdict = PASS
+    return {
+        "shots": len(rows),
+        "shot_data": len(data),
+        "no_shot_data": len(no_data),
+        "measured": len(measured),
+        "results": dict(sorted(words.items())),
+        "stages": {name: _stats([r[f"{name}_ms"] for r in measured]) for name in STAGES},
+        "total": _stats([r["total_ms"] for r in data]),
+        "above_target": len(above),
+        "verdict": verdict,
+    }
+
+
+def report_verdict(groups: Mapping[str, Mapping[str, Any]]) -> str:
+    """The result word of the report, from the groups that count (not the slow wedge
+    shots)."""
+    counted = [g for n, g in groups.items() if n != SLOW_GROUP]
+    if not counted:
+        return NO_COUNTED
+    if all(g["verdict"] == NO_DATA for g in counted):
+        return NO_DATA
+    if any(g["no_shot_data"] for g in counted):
+        return WITHOUT_DATA
+    if any(g["above_target"] for g in counted):
+        return ABOVE_TARGET
+    return PASS
+
+
+def exit_code(report: Mapping[str, Any]) -> int:
+    """The exit code that the report gives: 1 if the run was stopped, or if a shot that
+    counts has no shot data (or no shot counts). A time above the target does not change the
+    exit code: the report tells it."""
+    if report.get("stopped") is not None:
+        return 1
+    return 1 if report["verdict"] in (NO_DATA, WITHOUT_DATA, NO_COUNTED) else 0
+
+
+def real_controller(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Stage 1 of this run (simulated controller) against the estimate for the real
+    controller (``REAL_CAPTURE_S``): how much longer the total is probably with the board."""
+    # Only the shots with shot data: a halted shot has other times.
+    values = [r["capture_ms"] for r in rows if r["shot_data"] and r["capture_ms"] is not None]
+    median = round(percentile(values, 50), 1) if values else None
+    low, high = REAL_CAPTURE_S
+    longer = None
+    if median is not None:
+        longer = [round(max(0.0, limit - median / 1000.0), 2) for limit in (low, high)]
+    return {"capture_s": [low, high], "sim_capture_median_ms": median, "longer_s": longer}
+
+
+#: One path separator in a text: ``/``, ``\\``, or ``\\\\`` (the ``repr`` of a text).
+_SEP = r"(?:\\{1,2}|/)"
+#: After a folder: not a character that continues its name.
+_NAME_END = r"(?![\w-])"
+#: The rest of a path after a folder: separators and names without a space, a quote or a
+#: bracket.
+_PATH_REST = r"((?:" + _SEP + r"[^\s\\/:*?\"'<>|()\[\]{},;]+)*)"
+
+
+def folder_names(
+    pairs: Mapping[str, Path | str | None], ignore_case: bool | None = None
+) -> list[tuple[re.Pattern[str], str]]:
+    """The patterns that find the folders of the computer in a text. ``pairs``: the short
+    name (for example ``<output>``) and its folder. Each folder is found with ``/`` and with
+    ``\\`` (also doubled, as in the ``repr`` of a text), on Windows in upper or lower case.
+    A pattern also takes the rest of the path after the folder (to the first space, quote or
+    bracket), so that ``hide_folders`` can write it with ``/``. A folder is not found in a
+    longer name (``/home/user`` is not in ``/home/username``). The longest folder is first:
+    the output folder is usually in the home folder."""
+    found: dict[str, str] = {}
+    for short, folder in pairs.items():
+        if folder is None:
+            continue
+        path = Path(folder)
+        forms = {str(path.absolute())}
+        # The text as given only if it is a full path (also a Windows path): a relative
+        # name such as "out" is a usual word.
+        if re.match(r"^(?:[A-Za-z]:)?[/\\]", str(folder)):
+            forms.add(str(folder))
+        with contextlib.suppress(OSError):
+            forms.add(str(path.resolve()))
+        for text in forms:
+            text = text.rstrip("/\\")
+            # Not a root folder ("/" or "C:"): too short to be the name of a user folder.
+            if len(text) > 3:
+                found.setdefault(text, short)
+    if ignore_case is None:
+        ignore_case = os.name == "nt"  # Windows gives a folder in upper or lower case
+    flags = re.IGNORECASE if ignore_case else 0
+    out: list[tuple[re.Pattern[str], str]] = []
+    for text in sorted(found, key=len, reverse=True):
+        parts = [re.escape(part) for part in re.split(r"[/\\]+", text)]
+        out.append((re.compile(_SEP.join(parts) + _NAME_END + _PATH_REST, flags), found[text]))
+    return out
+
+
+def hide_folders(obj: Any, patterns: Sequence[tuple[re.Pattern[str], str]]) -> Any:
+    """``obj`` (the report object) with each folder of ``patterns`` replaced by its short
+    name in each text. The rest of a path after a replaced folder gets ``/`` as its separator:
+    the texts of the report are the same on each system. A text without such a folder does
+    not change. The report must not have a folder of the computer: the default output folder
+    is in the user folder, which has the name of the user."""
+    if isinstance(obj, str):
+        for pattern, short in patterns:
+            obj = pattern.sub(
+                lambda m, short=short: short + re.sub(r"\\{1,2}", "/", m.group(1)), obj
+            )
+        return obj
+    if isinstance(obj, Mapping):
+        return {key: hide_folders(value, patterns) for key, value in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [hide_folders(value, patterns) for value in obj]
+    return obj
+
+
+def build_report(
+    shots: Sequence[ShotTimes],
+    sessions: Sequence[Mapping[str, Any]],
+    *,
+    target_s: float = TARGET_S,
+    slow_speed_mps: float | None = None,
+    note: str = "",
+    options: Mapping[str, Any] | None = None,
+    load_percent: float | None = None,
+    opengolfsim_output: bool = False,
+    load_s: float | None = None,
+    stopped: str | None = None,
+    planned: int | None = None,
+    folders: Mapping[str, Path | str | None] | None = None,
+) -> dict[str, Any]:
+    """The report object (the JSON output).
+
+    ``stopped``: why the run was stopped before its end (None: a complete run); ``planned``:
+    the shots of all the sessions of the run. ``folders``: the folders of the computer that
+    the texts of the report must not have (``folder_names``)."""
+    rows = [shot_row(s, slow_speed_mps, target_s) for s in shots]
+    names: list[str] = []
+    for r in rows:
+        if r["group"] not in names and r["group"] != SLOW_GROUP:
+            names.append(r["group"])
+    if any(r["group"] == SLOW_GROUP for r in rows):
+        names.append(SLOW_GROUP)
+    groups = {n: group_summary([r for r in rows if r["group"] == n]) for n in names}
+    without = [r for r in rows if not r["shot_data"]]
+    versions: dict[str, list[Any]] = {}
+    for s in shots:
+        for key, value in s.versions.items():
+            if value not in versions.setdefault(key, []):
+                versions[key].append(value)
+    from flopshot import __version__
+
+    report = {
+        "format": FORMAT,
+        "format_version": FORMAT_VERSION,
+        "created_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "target_s": target_s,
+        "verdict": report_verdict(groups),
+        "shot_data": {
+            "shots": len(rows),
+            "without": len(without),
+            "without_slow_group": sum(1 for r in without if r["group"] == SLOW_GROUP),
+        },
+        "stopped": None
+        if stopped is None
+        else {
+            "reason": _one_line(stopped),
+            "measured": sum(1 for r in rows if r["total_ms"] is not None),
+            "started": len(rows),
+            "planned": planned,
+        },
+        "note": note,
+        "opengolfsim_output": opengolfsim_output,
+        "computer": computer_info(),
+        "computer_load_percent": load_percent,
+        "app_version": __version__,
+        "commit": _commit(),
+        "versions": versions,
+        "ui_drain_ms": UI_DRAIN_MS,
+        "analysis_load_s": load_s,
+        "real_controller": real_controller(rows),
+        "slow_group": {
+            "name": SLOW_GROUP,
+            "clubs": sorted(WEDGE_CLUBS),
+            "slow_speed_mps": slow_speed_mps,
+            "rule": "the club of the source record is a wedge, and the ball speed is below "
+            + (
+                f"{slow_speed_mps:g} m/s (the option --slow-speed)"
+                if slow_speed_mps is not None
+                else f"{SLOW_MARGIN:g} x the ball diameter (42.67 mm) / the flash interval of "
+                "the record (25.6 m/s with 1750 us)"
+            ),
+        },
+        "options": dict(options or {}),
+        "sessions": [dict(s) for s in sessions],
+        "groups": groups,
+        "shots": rows,
+    }
+    if folders:
+        report = hide_folders(report, folder_names(folders))
+    return report
+
+
+def _ms(value: Any) -> str:
+    return "-" if value is None else f"{value:.0f}"
+
+
+def _s(value: Any) -> str:
+    return "-" if value is None else f"{value / 1000.0:.2f}"
+
+
+def _cell(value: Any) -> str:
+    """A text for a table cell of the markdown report."""
+    return "-" if value in (None, "") else str(value).replace("|", "/")
+
+
+def _real_controller_text(real: Mapping[str, Any] | None) -> str:
+    low, high = (real or {}).get("capture_s") or REAL_CAPTURE_S
+    median = (real or {}).get("sim_capture_median_ms")
+    longer = (real or {}).get("longer_s")
+    text = (
+        'Stage 1 "capture" is the simulated controller, not the firmware'
+        + ("" if median is None else f": its median in this run is {median / 1000.0:.2f} s")
+        + ". With the real controller the time from the impact to the `shot_end` record is "
+        f"estimated at {low:g} s to {high:g} s (capture app design, section 7.1)."
+    )
+    if longer is not None:
+        text += (
+            " Thus the total with the board is probably "
+            + (f"{longer[0]:.2f} s to " if longer[0] > 0 else "up to approximately ")
+            + f"{longer[1]:.2f} s longer than the total of this report."
+        )
+    return text + " Task V12-T6 measures it."
+
+
+def markdown(report: Mapping[str, Any]) -> str:
+    """The report as markdown text (for the issue)."""
+    target = report["target_s"]
+    comp = report["computer"]
+    out: list[str] = ["# Time test of the live analysis (issue #93)", ""]
+    load = report["computer_load_percent"]
+    memory = comp["memory_gb"]
+    versions = ", ".join(
+        f"{key} {' / '.join(str(v) for v in values)}" for key, values in report["versions"].items()
+    )
+    rows = report["shots"]
+    data = report["shot_data"]
+    result = (
+        f"- Result: **{report['verdict']}** (target: the shot data less than {target:g} s after "
+        f'the impact; the group "{SLOW_GROUP}" is shown apart and does not count for the time).'
+    )
+    if data["without"]:
+        result += (
+            f" **{data['without']} of {data['shots']} shots have no shot data**"
+            + (
+                f' ({data["without_slow_group"]} of them in the group "{SLOW_GROUP}")'
+                if data["without_slow_group"]
+                else ""
+            )
+            + ': see "Shots without shot data".'
+        )
+    out.append(result)
+    stopped = report.get("stopped")
+    if stopped is not None:
+        planned = stopped["planned"]
+        out.append(
+            f"- **The run was stopped before its end ({stopped['reason']}).** "
+            f"{stopped['measured']} of "
+            + ("the" if planned is None else str(planned))
+            + f" shots of the run were measured ({stopped['started']} shots were started). The "
+            "result is for these shots only."
+        )
+    out += [
+        f"- Computer: {comp['processor']}, {comp['cores']} cores, "
+        f"{'memory not known' if memory is None else f'{memory:g} GB memory'}, {comp['system']}, "
+        f"Python {comp['python']}.",
+        "- Load of all the processor cores during the run (this tool and all other programs): "
+        f"{'not known' if load is None else f'{load:g} %'}.",
+        f"- Other programs: {report['note'].rstrip('. ') or 'no note (option --note)'}.",
+        "- OpenGolfSim output of the app during the measure: "
+        f"{'ON (each shot was sent)' if report['opengolfsim_output'] else 'off (nothing sent)'}.",
+        f"- Commit: {report['commit'] or 'not known'}. App {report['app_version']}. "
+        f"{versions or 'No analysis result was read'}.",
+        f"- Made: {report['created_utc']}.",
+        "",
+        "The time is from the impact of the played shot (the truth of the synthetic shot, in "
+        "the clock of the simulated controller) to the event `AnalysisWritten` of the app. One "
+        "clock: `time.perf_counter_ns()`. A shot has shot data only if the result word of its "
+        "analysis is `ok` or `partial`.",
+        "",
+        f"Result words. `{PASS}`: each shot has its shot data less than {target:g} s after the "
+        f"impact. `{ABOVE_TARGET}`: each shot has shot data, but one shot or more at {target:g} s "
+        f"or more. `{WITHOUT_DATA}`: one shot or more has no shot data (the analysis failed, the "
+        "result was not written, or no result event came); such a shot never passes, also when "
+        f"it was fast. `{NO_DATA}`: no shot has shot data. `{NO_COUNTED}`: each shot is in the "
+        f'group "{SLOW_GROUP}".',
+        "",
+        "**Not in the time.** " + _real_controller_text(report.get("real_controller")) + " The "
+        "time from a real camera to the computer (the test cameras give the frame 30 ms to "
+        "34 ms after the camera trigger) and the time of the lines on a real serial link are "
+        f"not in the time. The user interface reads its events each {report['ui_drain_ms']} ms, "
+        "then it draws: not in the time. The real app also has these parts, and this tool does "
+        "not: the user interface in the same process as the analysis thread (it draws the "
+        "images of each record); the tee watcher (the played records have no watch frames); and "
+        "the calibration of a real session (a played synthetic session uses the synthetic "
+        "calibration with two cameras; a real session uses the nominal calibration at this "
+        "time, thus the calculation of a real shot can take a different time).",
+        "",
+        f'Rule of the group "{SLOW_GROUP}": {report["slow_group"]["rule"]}. The speed is that '
+        'of the analysis result, else that of the truth (column "from").',
+        "",
+        "## Sessions",
+        "",
+        "| Session | Shots | Image | Time (s) | Load of the computer (%) | This process (cores) |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for s in report["sessions"]:
+        out.append(
+            f"| {s['session']} | {s['played']} of {s['records']} | {s['width']} x {s['height']} "
+            f"| {s['seconds']:.0f} | {_text(s['computer_load_percent'])} | {s['process_cores']} |"
+        )
+    out += ["", "## Groups", ""]
+    out += [
+        "| Group | Shots | Results | No shot data | Total median (s) | Total 90 % (s) "
+        f"| Total largest (s) | {target:g} s or more | Result |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for name, g in report["groups"].items():
+        total = g["total"] or {}
+        words = ", ".join(f"{k} {v}" for k, v in g["results"].items())
+        verdict = g["verdict"] + (" (not counted)" if name == SLOW_GROUP else "")
+        out.append(
+            f"| {name} | {g['shots']} | {words} | {g['no_shot_data']} "
+            f"| {_s(total.get('median_ms'))} | {_s(total.get('p90_ms'))} "
+            f"| {_s(total.get('largest_ms'))} | {g['above_target']} | {verdict} |"
+        )
+    out += ["", "The times of a group are those of its shots with shot data."]
+    for name, g in report["groups"].items():
+        out += [
+            "",
+            f"### {name}: the stages (ms; n = {g['measured']})",
+            "",
+            "| Stage | Median | 90 % | Largest |",
+            "| --- | --- | --- | --- |",
+        ]
+        for i, stage in enumerate(STAGES, 1):
+            st = g["stages"][stage] or {}
+            out.append(
+                f"| {i} {stage}: {STAGE_TEXT[stage]} | {_ms(st.get('median_ms'))} "
+                f"| {_ms(st.get('p90_ms'))} | {_ms(st.get('largest_ms'))} |"
+            )
+        total = g["total"] or {}
+        out.append(
+            f"| **Total: impact to shot data** | **{_ms(total.get('median_ms'))}** "
+            f"| **{_ms(total.get('p90_ms'))}** | **{_ms(total.get('largest_ms'))}** |"
+        )
+    above = [r for r in rows if r["above_target"]]
+    out += ["", f"## Shots at {target:g} s or more: {len(above)} of {len(rows)}", ""]
+    if above:
+        out += _shot_table(above)
+    else:
+        out.append("None.")
+    missing = [r for r in rows if not r["shot_data"]]
+    if missing:
+        out += ["", f"## Shots without shot data: {len(missing)} of {len(rows)}", ""]
+        halted = sum(1 for r in missing if r["halt"])
+        if halted:
+            from flopshot.storage.disk import GB, NO_ARM_FREE_BYTES
+
+            out += [
+                f'The app halted {halted} of these shots (column "Halt": a stop or a disarm, '
+                "because the strobe was not armed or the app stopped it; for example less "
+                f"than {NO_ARM_FREE_BYTES / GB:g} GB free on the disk of the output folder). "
+                'See "Warnings and errors of the app".',
+                "",
+            ]
+        out += [
+            "| Group | Session | Record | Club | Result | Reason | Halt | Total (s) "
+            "| Text of the analysis |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for r in missing:
+            out.append(
+                f"| {r['group']} | {r['session']} | {r['record']} | {_cell(r['club'])} "
+                f"| {_cell(r['result'])} | {_cell(r['no_data_reason'])} | {_cell(r['halt'])} "
+                f"| {_s(r['total_ms'])} | {_cell(r['error'])} |"
+            )
+    waited = [r for r in rows if (r["jobs_before"] or 0) > 0]
+    out += [
+        "",
+        "## Wait for the analysis of the shot before",
+        "",
+        f"{len(waited)} of {len(rows)} shots were written while an analysis ran or waited "
+        '(stage 3 "queue" has their wait). With 0 the time between two shots was sufficient.',
+    ]
+    firsts = [r for r in rows if r["first_of_session"] and r["read_ms"] is not None]
+    load_s = report.get("analysis_load_s")
+    if firsts:
+        text = ", ".join(f"{r['read_ms']:.0f}" for r in firsts)
+        out += [
+            "",
+            f'Stage 4 "read" of the first shot of each session (ms): {text}. This tool has '
+            "loaded the analysis code before the first shot. The app loads it in the analysis "
+            "thread at the first shot of a session: in a new Python process on this computer "
+            "that took "
+            + ("a time that is not known" if load_s is None else f"{load_s:g} s")
+            + " (not in the table; only the first shot of a session has it).",
+        ]
+    checks = [
+        abs(r["file_created_minus_impact_utc_ms"] - r["calculation_end_at_ms"])
+        for r in rows
+        if r["file_created_minus_impact_utc_ms"] is not None
+        and r["calculation_end_at_ms"] is not None
+    ]
+    if checks:
+        out += [
+            "",
+            "Check with the files: `created_utc` minus `times.impact_utc` of `analysis.json` "
+            "against the time from the impact to the end of the calculation of this tool: the "
+            f"difference is {percentile(checks, 50):.1f} ms (median) and {max(checks):.1f} ms "
+            f"(largest) in {len(checks)} shots. The file has the impact that the analysis found "
+            "in the images and the clock of the computer (UTC).",
+        ]
+    problems = [m for s in report["sessions"] for m in [*s["end_errors"], *s["messages"]]]
+    if problems:
+        out += ["", "## Warnings and errors of the app", ""]
+        out += [f"- {text}" for text in problems[:40]]
+        if len(problems) > 40:
+            out.append(f"- ... and {len(problems) - 40} more (see the JSON file).")
+    out += ["", "## All shots", ""]
+    out += _shot_table(rows)
+    out.append("")
+    return "\n".join(out)
+
+
+def _text(value: Any) -> str:
+    return "-" if value is None else f"{value:g}"
+
+
+def _shot_table(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    out = [
+        "| Group | Session | Record | Club | Ball speed (m/s) | from | Result | Total (s) "
+        "| " + " | ".join(STAGES) + " | Jobs before |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |" + " --- |" * (len(STAGES) + 1),
+    ]
+    for r in rows:
+        stages = " | ".join(_ms(r[f"{name}_ms"]) for name in STAGES)
+        out.append(
+            f"| {r['group']} | {r['session']} | {r['record']} | {r['club'] or '-'} "
+            f"| {_text(r['ball_speed_mps'])} | {r['speed_from'] or '-'} | {r['result'] or '-'} "
+            f"| {_s(r['total_ms'])} | {stages} | {_text(r['jobs_before'])} |"
+        )
+    return out
+
+
+def write_report(report: Mapping[str, Any], folder: Path) -> dict[str, Path]:
+    """Write the three files of the report into ``folder``."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = {"md": folder / REPORT_MD, "json": folder / REPORT_JSON, "csv": folder / REPORT_CSV}
+    paths["md"].write_text(markdown(report), encoding="utf-8", newline="\n")
+    paths["json"].write_text(
+        json.dumps(report, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n"
+    )
+    rows = report["shots"]
+    with paths["csv"].open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["group"])
+        writer.writeheader()
+        writer.writerows(rows)
+    return paths
+
+
+# ---------------------------------------------------------------- the command
+
+
+def default_work_folder() -> Path:
+    """``%USERPROFILE%\\FlopShot\\live-time``: not in the repository (the images of the sets
+    do not go into the repository)."""
+    return Path.home() / "FlopShot" / "live-time"
+
+
+def _distances(text: str) -> list[float]:
+    try:
+        out = [float(part) for part in text.split(",") if part.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError("give the distances in metres with commas") from None
+    if not out:
+        raise argparse.ArgumentTypeError("give one distance or more")
+    return out
+
+
+def _endpoint(text: str) -> tuple[str, int]:
+    host, sep, port = text.rpartition(":")
+    if not sep or not host.strip() or not port.strip().isdigit():
+        raise argparse.ArgumentTypeError(
+            "give the host and the port, for example 127.0.0.1:3111 (no default: OpenGolfSim "
+            "plays each synthetic shot as a real shot)"
+        )
+    from flopshot.output.opengolfsim import validate_endpoint
+
+    try:
+        return validate_endpoint(host, int(port))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="python -m flopshot.runner.livetime",
+        description="Time test of the live analysis (issue #93): play synthetic sessions as "
+        "live shots with the simulated controller and measure the time from the impact to the "
+        "shot data. It never opens a serial port or a real camera, and it sends nothing to "
+        "OpenGolfSim unless --opengolfsim-send is given.",
+    )
+    p.add_argument(
+        "--set",
+        dest="sets",
+        action="append",
+        metavar="NAME[:COUNT]",
+        help="a set of flopshot-synth sets, with its number of shots (default: "
+        + ", ".join(DEFAULT_SETS)
+        + "). Give the option again, or names with commas, for more sets",
+    )
+    p.add_argument(
+        "--count",
+        type=int,
+        default=DEFAULT_COUNT,
+        help=f"the shots of each set and distance without its own count ({DEFAULT_COUNT})",
+    )
+    p.add_argument(
+        "--distance",
+        type=_distances,
+        default=list(DEFAULT_DISTANCES_M),
+        help="the distances, m, with commas (0.5,0.7)",
+    )
+    p.add_argument("--profile", default=None, help="the profile of the sets (study)")
+    p.add_argument(
+        "--size",
+        choices=("full", "ci"),
+        default="full",
+        help="full: 1280 x 800 pixels, the real load (default). ci: 320 x 200, only to try "
+        "the tool",
+    )
+    p.add_argument(
+        "--sets",
+        dest="sets_folder",
+        type=Path,
+        help="the folder of the rendered sets; a session that it has is not rendered again "
+        "(default: FlopShot\\live-time\\sets in the user folder)",
+    )
+    p.add_argument(
+        "--sessions",
+        type=Path,
+        action="append",
+        metavar="FOLDER",
+        help="play these synthetic sessions (a session folder, or a folder with session "
+        "folders) and render nothing. Then --set, --count, --distance, --profile and --size "
+        "do not apply",
+    )
+    p.add_argument("--workers", type=int, default=2, help="the render processes (2)")
+    p.add_argument(
+        "--every",
+        type=float,
+        help="a shot each S seconds (default: the spacing of the session, 15 s)",
+    )
+    p.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help="divide the time between two shots of the session by this (1)",
+    )
+    p.add_argument(
+        "--output",
+        type=Path,
+        help="the folder of the report and of the played sessions (default: "
+        "FlopShot\\live-time\\<date and time> in the user folder)",
+    )
+    p.add_argument(
+        "--note",
+        default="",
+        help='a text for the report, for example "OpenGolfSim runs on the practice range"',
+    )
+    p.add_argument(
+        "--slow-speed",
+        type=float,
+        help='another speed limit of the group "slow wedge shots", m/s (default: '
+        "1.05 x the ball diameter / the flash interval: 25.6 m/s with 1750 us)",
+    )
+    p.add_argument(
+        "--target", type=float, default=TARGET_S, help=f"the time target, s ({TARGET_S:g})"
+    )
+    p.add_argument(
+        "--opengolfsim-send",
+        type=_endpoint,
+        metavar="HOST:PORT",
+        help="ALSO switch on the OpenGolfSim output of the app: OpenGolfSim then plays each "
+        "synthetic shot as a real shot (use the practice range). The host and the port are "
+        "mandatory. Without this option the tool sends nothing to OpenGolfSim",
+    )
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    environment_ok = prepare_environment()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.count < 1:
+        parser.error("--count must be 1 or more")
+    if args.every is not None and args.every <= 0:
+        parser.error("--every must be more than 0")
+    if args.speed <= 0:
+        parser.error("--speed must be more than 0")
+    if args.target <= 0:
+        parser.error("--target must be more than 0")
+    if args.slow_speed is not None and args.slow_speed <= 0:
+        parser.error("--slow-speed must be more than 0")
+    if not 1 <= args.workers <= 32:
+        parser.error("--workers must be 1 to 32")
+
+    def say(text: str) -> None:
+        print(text, flush=True)
+
+    if not environment_ok:
+        say("WARNING OpenCV was loaded before the app set its environment.")
+    from flopshot.synth.sets.profiles import DEFAULT_PROFILE
+
+    profile = args.profile or DEFAULT_PROFILE
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    output: Path = args.output if args.output is not None else default_work_folder() / stamp
+    cache: Path | None = None
+    try:
+        # The played sessions are written into the output folder: the app does not arm with
+        # too little free space, and then no shot has shot data.
+        check_output_disk(output)
+        if args.sessions:
+            sources = find_sessions(args.sessions)
+        else:
+            cache = args.sets_folder or default_work_folder() / "sets"
+            sources = make_sets(
+                cache,
+                parse_sets(args.sets, args.count),
+                distances=args.distance,
+                profile=profile,
+                size=args.size,
+                workers=args.workers,
+                say=say,
+            )
+    except LiveTimeError as exc:
+        say(f"ERROR   {exc}")
+        return 1
+    except KeyboardInterrupt:
+        say(
+            "Ctrl+C: the render stopped. No shot was played: no report. If the next run tells "
+            "that a session is not in the index, remove that session folder."
+        )
+        return 1
+    except Exception as exc:  # for example a render process that stopped
+        say(f"ERROR   The render stopped: {_one_line(f'{type(exc).__name__}: {exc}')}")
+        return 1
+    if args.opengolfsim_send is not None:
+        host, port = args.opengolfsim_send
+        say(
+            f"OpenGolfSim output ON: each synthetic shot goes to {host}:{port} as a real shot. "
+            "Use the practice range."
+        )
+    else:
+        say("The tool sends nothing to OpenGolfSim.")
+    shots: list[ShotTimes] = []
+    sessions: list[dict[str, Any]] = []
+    load_before = cpu_times()
+    code = 0
+    stopped: str | None = None
+    load_s: float | None = None
+    planned = 0
+    try:
+        planned = sum(planned_shots(source) for source in sources)
+        load_s = analysis_load_s()
+        for k, source in enumerate(sources, 1):
+            say(f"Play session {k} of {len(sources)}: {source.folder.name}")
+            probe, info = play_session(
+                source,
+                output / "played",
+                every_s=args.every,
+                speed=args.speed,
+                opengolfsim=args.opengolfsim_send,
+                say=say,
+            )
+            shots.extend(probe.shots.values())
+            sessions.append(info)
+            if info["end_errors"]:
+                code = 1
+            if info["stopped"] is not None:
+                stopped = str(info["stopped"])
+                break
+    except LiveTimeError as exc:
+        stopped = f"error: {_one_line(str(exc))}"
+    except KeyboardInterrupt:
+        stopped = "Ctrl+C"
+    except Exception as exc:  # the report keeps the shots that were measured
+        stopped = f"error: {_one_line(f'{type(exc).__name__}: {exc}')}"
+    if stopped is not None:
+        code = 1
+        if stopped.startswith("Ctrl+C"):
+            say("Ctrl+C: the run stops. The report has the shots that were measured.")
+        else:
+            say(f"ERROR   The run stopped: {stopped.removeprefix('error: ')}")
+    if not shots:
+        say("ERROR   No shot was measured: no report.")
+        return 1
+    report = build_report(
+        shots,
+        sessions,
+        target_s=args.target,
+        slow_speed_mps=args.slow_speed,
+        note=args.note,
+        options={
+            "sets": None if args.sessions else [list(s) for s in parse_sets(args.sets, args.count)],
+            "distances_m": None if args.sessions else list(args.distance),
+            "profile": None if args.sessions else profile,
+            "size": None if args.sessions else args.size,
+            "given_sessions": bool(args.sessions),
+            "every_s": args.every,
+            "speed": args.speed,
+        },
+        load_percent=cpu_load_percent(load_before, cpu_times()),
+        opengolfsim_output=args.opengolfsim_send is not None,
+        load_s=load_s,
+        stopped=stopped,
+        planned=planned or None,
+        folders=report_folders(output, cache, args.sessions),
+    )
+    paths = write_report(report, output)
+    say("")
+    for name, g in report["groups"].items():
+        total = g["total"] or {}
+        say(
+            f"{name}: {g['shots']} shots, {g['no_shot_data']} without shot data, total median "
+            f"{_s(total.get('median_ms'))} s, largest {_s(total.get('largest_ms'))} s, "
+            f"{g['above_target']} at {args.target:g} s or more: "
+            f"{g['verdict']}{' (not counted)' if name == SLOW_GROUP else ''}"
+        )
+    if report["stopped"] is not None:
+        say(
+            f"The run was stopped: {report['stopped']['measured']} of {planned or '?'} shots "
+            "were measured."
+        )
+    say(f"Result: {report['verdict']}")
+    say(f"Report: {paths['md']}")
+    say(f"Data:   {paths['json']} and {paths['csv']}")
+    return max(code, exit_code(report))
+
+
+def report_folders(
+    output: Path, cache: Path | None, sessions: Sequence[Path] | None
+) -> dict[str, Path | str | None]:
+    """The folders of the computer that the texts of the report must not have
+    (``folder_names``)."""
+    folders: dict[str, Path | str | None] = {"<output>": output, "<sets>": cache}
+    for k, folder in enumerate(sessions or (), 1):
+        folders[f"<sessions {k}>"] = folder
+    with contextlib.suppress(OSError, RuntimeError):
+        folders["<home>"] = Path.home()
+    folders["<temp>"] = tempfile.gettempdir()
+    return folders
+
+
+if __name__ == "__main__":
+    sys.exit(main())
