@@ -267,6 +267,7 @@ def test_the_nominal_calibration_is_told_one_time(tmp_path: Path) -> None:
         session.close()
     assert [m.text for m in collect.messages] == [live.NOMINAL_TEXT]
     assert "estimated" in live.NOMINAL_TEXT
+    assert "lens values of one measured unit, not of this unit" in live.NOMINAL_TEXT
 
 
 # ---------------------------------------------------------------- the core

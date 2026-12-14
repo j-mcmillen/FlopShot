@@ -28,10 +28,10 @@ Rules (owner decisions of 11 December 2026):
   calibration, as ``flopshot-analyse --calibration auto``. Each other session uses the
   nominal calibration: the live analysis does not use the camera calibration and the session
   calibration of Vision 3 yet (``flopshot-analyse`` does, after the capture). The nominal
-  calibration is
-  (no camera calibration, no session calibration: the default lens and one camera, vision
-  design section 11.4). Then the values are "estimated" and ``calibration_id`` is ``null``.
-  The app tells this one time for each session (a message).
+  calibration is no camera calibration and no session calibration: the default lens (the
+  measured lens of one unit, not of this unit) and one camera (vision design section 11.4).
+  Then the values are "estimated" and ``calibration_id`` is ``null``. The app tells this one
+  time for each session (a message).
 - **Each shot gets an analysis, in sequence.** The jobs wait in a queue. The capture never
   waits for the analysis. When ``warn_at`` or more jobs wait, the core gives a warning (one
   time until the queue is short again). The queue has a limit (``max_queue``): a job above the
@@ -85,8 +85,9 @@ CALIBRATION_NONE = "none"
 
 #: The text of the message for a session that uses the nominal calibration.
 NOMINAL_TEXT = (
-    "Live analysis: no camera calibration. The analysis uses the nominal calibration: the shot "
-    "data is estimated (calibration_id is null in analysis.json)."
+    "Live analysis: no camera calibration. The analysis uses the nominal calibration with the "
+    "lens values of one measured unit, not of this unit: the shot data is estimated "
+    "(calibration_id is null in analysis.json)."
 )
 
 Put = Callable[[object], None]

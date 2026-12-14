@@ -237,7 +237,9 @@ def ball_radius_range_px(
     With a session calibration (section 11.2): ``0.75 f R / distance_m`` to
     ``1.3 f R / distance_m``. Without a session calibration (section 11.3): the same factors
     over the full permitted distance, 0.5 m to 0.7 m. ``f`` is ``fx_px`` of the camera in the
-    camera calibration, else the nominal focal length (section 11.4).
+    camera calibration, else the nominal focal length. Without a camera calibration that applies,
+    the pipeline (``detect_frames``) multiplies the range by ``fx_px`` of the default lens over
+    the nominal focal length (section 11.4).
     """
     focal = FOCAL_NOMINAL_PX
     if camera_calibration is not None and camera in camera_calibration.cameras:

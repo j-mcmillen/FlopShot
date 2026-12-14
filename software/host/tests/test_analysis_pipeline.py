@@ -485,7 +485,7 @@ def test_a_camera_calibration_with_a_bad_lens_value_is_not_used(results, change)
     res = analyse_record(replace(inp, camera_calibration=bad))
     assert res.input_problems == ("camera_calibration_not_valid",)
     assert res.calibration_id is None
-    # As without a camera calibration (section 11.4): the nominal lens, camera A only.
+    # As without a camera calibration (section 11.4): the default lens, camera A only.
     assert res.cameras_used in ((), ("a",))
     for k in ("ball_speed_mps", "vla_deg", "hla_deg"):
         assert res.quality.values[k].status != "measured"
