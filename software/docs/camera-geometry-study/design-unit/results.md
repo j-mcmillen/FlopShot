@@ -6,7 +6,7 @@ Unit: the arrangement that the owner decided on 10 December 2026 (0.25 m, toed, 
 
 All numbers are calculations on a model and on synthetic images. They are not measurements of the accuracy of the unit. The Monte Carlo and the rendered images use the true lens of each camera: an error of the camera calibration is not in the numbers.
 
-**This run is not complete. Stages that are not in these tables: rendered_2-5-2000_centre, rendered_2-5-2000_enclosure, fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
+**This run is not complete. Stages that are not in these tables: fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
 
 ## Summary (design)
 
@@ -33,6 +33,10 @@ Each value comes from the table that the item names.
 | 2+5@2000: largest part of a target, sigma_c 0.25 px (accuracy_worst) | 0.89 |
 | 2+5@2000: largest sigma_c px, distances all (sigma_c_max) | 0.25 |
 | 2+5@2000: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max) | 0.30 |
+| 2+5@2000, strobe centre: spread of a moving ball centre px (rendered_centres, all distances) | 0.227 |
+| 2+5@2000, strobe centre: strobe energy for 220 DN at 0.5 m (e_per_us_at_ref) | 670.0 |
+| 2+5@2000, strobe enclosure: spread of a moving ball centre px (rendered_centres, all distances) | 0.278 |
+| 2+5@2000, strobe enclosure: strobe energy for 220 DN at 0.5 m (e_per_us_at_ref) | 632.8 |
 
 ## The unit: design
 
@@ -245,6 +249,13 @@ spread: the pooled standard deviation of the x and y errors about the mean of ea
 | 2+6@1750 | enclosure | 0.5 | 309 | 0.403 | 1.166 | -1.492 | 0.466 | 0.842 | -1.234 |
 | 2+6@1750 | enclosure | 0.6 | 328 | 0.269 | 0.784 | -1.011 | 0.375 | 0.588 | -0.934 |
 | 2+6@1750 | enclosure | 0.7 | 356 | 0.310 | 0.489 | -0.769 | 0.151 | 0.427 | -0.717 |
+| 2+5@2000 | centre | 0.5 | 258 | 0.256 | 1.327 | -1.292 | -0.476 | -0.258 | -1.141 |
+| 2+5@2000 | centre | 0.6 | 279 | 0.212 | 0.967 | -0.984 | -0.352 | -0.246 | -0.921 |
+| 2+5@2000 | centre | 0.7 | 302 | 0.214 | 0.807 | -0.761 | -0.288 | -0.202 | -0.806 |
+| 2+5@2000 | centre-wide | 0.7 | 302 | 0.107 | 0.764 | -0.747 | -0.280 | -0.236 | -0.869 |
+| 2+5@2000 | enclosure | 0.5 | 258 | 0.323 | 1.141 | -1.408 | 0.536 | 0.844 | -1.219 |
+| 2+5@2000 | enclosure | 0.6 | 279 | 0.260 | 0.786 | -0.982 | 0.386 | 0.590 | -0.929 |
+| 2+5@2000 | enclosure | 0.7 | 302 | 0.251 | 0.504 | -0.705 | 0.170 | 0.413 | -0.710 |
 
 ## Rendered moving ball images (design): bias and spread of the centre (reference estimator)
 
@@ -282,6 +293,34 @@ bias: the mean error (the estimated circle centre minus the true circle centre i
 | 2+6@1750 | enclosure | 0.7 | driver | b | 75 | -0.93 | 0.39 | -0.92 | 0.67 | 0.16 | 0.36 | 117 | 81 | 0.31 |
 | 2+6@1750 | enclosure | 0.7 | short_iron | a | 96 | 0.46 | 0.22 | -0.61 | 0.10 | 0.28 | 0.14 | 114 | 82 | 0.31 |
 | 2+6@1750 | enclosure | 0.7 | short_iron | b | 96 | -0.64 | 0.45 | -0.76 | 0.12 | 0.07 | 0.06 | 114 | 82 | 0.31 |
+| 2+5@2000 | centre | 0.5 | driver | a | 49 | 1.36 | -0.42 | -1.18 | 0.25 | 0.27 | 0.10 | 244 | 172 | 0.31 |
+| 2+5@2000 | centre | 0.5 | driver | b | 49 | -1.40 | -0.32 | -1.24 | 0.46 | 0.24 | 0.21 | 244 | 171 | 0.31 |
+| 2+5@2000 | centre | 0.5 | short_iron | a | 80 | 1.31 | -0.51 | -1.11 | 0.20 | 0.17 | 0.09 | 248 | 172 | 0.31 |
+| 2+5@2000 | centre | 0.5 | short_iron | b | 80 | -1.22 | -0.22 | -1.09 | 0.22 | 0.25 | 0.10 | 246 | 171 | 0.31 |
+| 2+5@2000 | centre | 0.6 | driver | a | 63 | 1.00 | -0.31 | -0.92 | 0.18 | 0.16 | 0.08 | 170 | 117 | 0.24 |
+| 2+5@2000 | centre | 0.6 | driver | b | 56 | -1.14 | -0.26 | -1.04 | 0.54 | 0.13 | 0.27 | 168 | 119 | 0.24 |
+| 2+5@2000 | centre | 0.6 | short_iron | a | 80 | 0.94 | -0.38 | -0.88 | 0.14 | 0.08 | 0.07 | 171 | 121 | 0.24 |
+| 2+5@2000 | centre | 0.6 | short_iron | b | 80 | -0.87 | -0.23 | -0.87 | 0.11 | 0.11 | 0.05 | 172 | 120 | 0.24 |
+| 2+5@2000 | centre | 0.7 | driver | a | 78 | 0.86 | -0.28 | -0.84 | 0.29 | 0.12 | 0.15 | 123 | 86 | 0.31 |
+| 2+5@2000 | centre | 0.7 | driver | b | 64 | -0.91 | -0.20 | -0.89 | 0.49 | 0.09 | 0.25 | 123 | 88 | 0.31 |
+| 2+5@2000 | centre | 0.7 | short_iron | a | 80 | 0.76 | -0.30 | -0.78 | 0.20 | 0.07 | 0.10 | 123 | 89 | 0.31 |
+| 2+5@2000 | centre | 0.7 | short_iron | b | 80 | -0.64 | -0.20 | -0.73 | 0.06 | 0.06 | 0.03 | 123 | 88 | 0.31 |
+| 2+5@2000 | centre-wide | 0.7 | driver | a | 78 | 0.79 | -0.27 | -0.92 | 0.13 | 0.09 | 0.09 | 243 | 172 | 0.31 |
+| 2+5@2000 | centre-wide | 0.7 | driver | b | 64 | -0.84 | -0.26 | -0.99 | 0.20 | 0.09 | 0.11 | 246 | 176 | 0.31 |
+| 2+5@2000 | centre-wide | 0.7 | short_iron | a | 80 | 0.74 | -0.29 | -0.80 | 0.12 | 0.05 | 0.06 | 240 | 177 | 0.31 |
+| 2+5@2000 | centre-wide | 0.7 | short_iron | b | 80 | -0.67 | -0.22 | -0.79 | 0.07 | 0.06 | 0.04 | 240 | 177 | 0.31 |
+| 2+5@2000 | enclosure | 0.5 | driver | a | 49 | 1.26 | 0.61 | -1.23 | 0.34 | 0.39 | 0.15 | 233 | 158 | 0.31 |
+| 2+5@2000 | enclosure | 0.5 | driver | b | 49 | -1.44 | 0.77 | -1.33 | 0.46 | 0.32 | 0.21 | 233 | 158 | 0.31 |
+| 2+5@2000 | enclosure | 0.5 | short_iron | a | 80 | 1.07 | 0.49 | -1.09 | 0.19 | 0.42 | 0.16 | 232 | 156 | 0.31 |
+| 2+5@2000 | enclosure | 0.5 | short_iron | b | 80 | -1.38 | 0.89 | -1.27 | 0.30 | 0.10 | 0.11 | 231 | 156 | 0.31 |
+| 2+5@2000 | enclosure | 0.6 | driver | a | 63 | 0.88 | 0.36 | -0.92 | 0.30 | 0.31 | 0.16 | 159 | 109 | 0.24 |
+| 2+5@2000 | enclosure | 0.6 | driver | b | 56 | -1.07 | 0.52 | -1.04 | 0.50 | 0.22 | 0.23 | 159 | 110 | 0.24 |
+| 2+5@2000 | enclosure | 0.6 | short_iron | a | 80 | 0.71 | 0.40 | -0.84 | 0.13 | 0.27 | 0.14 | 159 | 110 | 0.24 |
+| 2+5@2000 | enclosure | 0.6 | short_iron | b | 80 | -0.92 | 0.64 | -0.95 | 0.15 | 0.06 | 0.06 | 157 | 110 | 0.24 |
+| 2+5@2000 | enclosure | 0.7 | driver | a | 78 | 0.54 | 0.10 | -0.64 | 0.19 | 0.43 | 0.22 | 116 | 79 | 0.31 |
+| 2+5@2000 | enclosure | 0.7 | driver | b | 64 | -0.80 | 0.36 | -0.84 | 0.43 | 0.17 | 0.20 | 116 | 82 | 0.31 |
+| 2+5@2000 | enclosure | 0.7 | short_iron | a | 80 | 0.46 | 0.24 | -0.63 | 0.09 | 0.25 | 0.13 | 115 | 82 | 0.31 |
+| 2+5@2000 | enclosure | 0.7 | short_iron | b | 80 | -0.63 | 0.45 | -0.76 | 0.12 | 0.06 | 0.06 | 115 | 82 | 0.31 |
 
 ## Rendered shots (design): shot values from the reference estimator (end to end)
 
@@ -305,6 +344,20 @@ Only the flashes after the launch are rendered. The centres of the reference est
 | 2+6@1750 | enclosure | 0.6 | short_iron | 16 | 6.0 | -0.291 | 0.024 | 0.326 | -0.007 | 0.015 | 0.026 | 0.006 | 0.030 | 0.053 |
 | 2+6@1750 | enclosure | 0.7 | driver | 16 | 4.7 | -0.330 | 0.070 | 0.421 | 0.009 | 0.011 | 0.026 | 0.034 | 0.021 | 0.060 |
 | 2+6@1750 | enclosure | 0.7 | short_iron | 16 | 6.0 | -0.223 | 0.019 | 0.253 | -0.027 | 0.010 | 0.041 | -0.023 | 0.026 | 0.047 |
+| 2+5@2000 | centre | 0.5 | driver | 16 | 3.1 | -0.446 | 0.055 | 0.545 | -0.005 | 0.008 | 0.018 | 0.139 | 0.095 | 0.272 |
+| 2+5@2000 | centre | 0.5 | short_iron | 16 | 5.0 | -0.385 | 0.017 | 0.411 | -0.005 | 0.008 | 0.017 | 0.069 | 0.042 | 0.132 |
+| 2+5@2000 | centre | 0.6 | driver | 16 | 3.5 | -0.422 | 0.064 | 0.507 | -0.004 | 0.004 | 0.011 | 0.073 | 0.040 | 0.119 |
+| 2+5@2000 | centre | 0.6 | short_iron | 16 | 5.0 | -0.339 | 0.011 | 0.353 | -0.003 | 0.003 | 0.009 | 0.010 | 0.036 | 0.066 |
+| 2+5@2000 | centre | 0.7 | driver | 16 | 4.0 | -0.424 | 0.036 | 0.491 | -0.002 | 0.004 | 0.007 | 0.055 | 0.052 | 0.131 |
+| 2+5@2000 | centre | 0.7 | short_iron | 16 | 5.0 | -0.325 | 0.022 | 0.356 | -0.000 | 0.004 | 0.007 | -0.034 | 0.034 | 0.096 |
+| 2+5@2000 | centre-wide | 0.7 | driver | 16 | 4.0 | -0.353 | 0.019 | 0.376 | -0.006 | 0.006 | 0.014 | 0.022 | 0.028 | 0.067 |
+| 2+5@2000 | centre-wide | 0.7 | short_iron | 16 | 5.0 | -0.314 | 0.014 | 0.335 | -0.001 | 0.003 | 0.005 | -0.019 | 0.031 | 0.064 |
+| 2+5@2000 | enclosure | 0.5 | driver | 16 | 3.1 | -0.326 | 0.086 | 0.450 | 0.035 | 0.043 | 0.098 | 0.102 | 0.077 | 0.236 |
+| 2+5@2000 | enclosure | 0.5 | short_iron | 16 | 5.0 | -0.316 | 0.030 | 0.366 | 0.002 | 0.021 | 0.033 | 0.026 | 0.031 | 0.074 |
+| 2+5@2000 | enclosure | 0.6 | driver | 16 | 3.5 | -0.310 | 0.065 | 0.393 | 0.019 | 0.015 | 0.036 | 0.073 | 0.035 | 0.133 |
+| 2+5@2000 | enclosure | 0.6 | short_iron | 16 | 5.0 | -0.273 | 0.020 | 0.300 | -0.017 | 0.015 | 0.041 | -0.005 | 0.028 | 0.046 |
+| 2+5@2000 | enclosure | 0.7 | driver | 16 | 4.0 | -0.280 | 0.065 | 0.379 | 0.002 | 0.020 | 0.029 | 0.053 | 0.037 | 0.112 |
+| 2+5@2000 | enclosure | 0.7 | short_iron | 16 | 5.0 | -0.222 | 0.022 | 0.247 | -0.025 | 0.014 | 0.050 | -0.038 | 0.030 | 0.085 |
 
 ## Monte Carlo of the two patterns (design): each case
 
@@ -318,4 +371,4 @@ File: `accuracy.csv`.
 
 File: `rendered_images.csv`.
 
-2342 rows (CSV file only).
+4322 rows (CSV file only).
