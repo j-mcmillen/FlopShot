@@ -942,6 +942,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | The camera calibration file (issue #75): new section 6.6, `camera_calibration_<calibration_id>.json` with its own `format_version` and the form of `calibration_id`. The sessions and the records do not change. No change of `format_version` (section 10). |
 | 1 | 2026-12 | Session calibration, implemented (issues #76, #79, #133; pull request #202). The calibration records of section 6.5 are written; their frames are the lit watch frames (no calibration flashes yet, issue #132): the frame times, `link.txt` and `settings.controller` as section 6.5 tells. New optional files in `calibrations\`: the result `<session_calibration_id>.json` (with its own `version`) and the reference images `<session_calibration_id>_ref_a.png`, `_ref_b.png`. The form `sc-<date>-<number>` of `session_calibration_id`. New optional file `movement.json` in a record folder (section 6.5). New optional fields: `calibration_id`, `calibration_ids`, `session_calibration_ids`, `session_calibrations` and `session_calibration_state` in `session.json` (section 6.1); `calibration_id` in `shot.json` and `missed.json` (sections 5.1 and 8). The place of the calibration store and of the fixture definition (section 6.6). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Join step of pull request #202. New optional field `reference_geometry` of the session calibration result; new optional fields `reasons` and `region_by_cam` of `movement.json` (section 6.5). Without a fixture definition the app writes a calibration record and a failed result (`no_fixture_definition`, section 6.5). A value of `session_calibration_state` that is not valid starts the state (section 6.1). A movement check of an earlier reference writes no `movement.json` (section 6.5). No change of `format_version` (section 10). |
+| 1 | 2026-12 | Clarification, no change of the data (issue #252): the check of the fields refuses a `"measured"` ball speed, VLA or HLA of a result from one camera for `analysis_version` 0.4.0 or later; for an older version it refuses only the HLA, as before (section 12.8). No change of `format_version` (section 10) or of the `format_version` of the analysis result. |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1212,6 +1213,12 @@ If fewer than 2 flashes give a ball position in the two cameras, the analysis us
 - The flag `one_camera` applies.
 - The horizontal launch angle has no measured value: most of the movement for this angle is along the optical axis of the camera, thus the radius gives it with a large error. `shot.hla_deg` has the status `"estimated"` or `"none"`. If the method of the club speed is `"ball_depth"` (the club points of one camera), the club speed is `"estimated"` at best. A club speed with the method `"stereo"` is not limited by a ball fit from one camera (vision design, section 10.1, `one_camera`).
 - With the flag `one_camera` for the ball (the method `radius`), the ball speed, the VLA and the HLA are never above `estimated` (owner decision of 12 December 2026; vision design, sections 10.1 and 10.3), also when the uncertainty is below the measured limit. The flag `calibration_scale_not_known` also applies to the ball speed: the calibration does not give the uncertainty of the scale of the radius method (vision design, section 8.4 step 8). Before the second correction of pull request #227, an analysis of version 0.4.0 could give the VLA of a one-camera result the status `"measured"`.
+- The check of the fields (`check_analysis_object` of `flopshot.storage.results`) applies these rules to a file with one camera in `cameras_used`. It uses `analysis_version`, compared as a version number (section 12.2). In this check, a missing part of the version number is 0: `"0.4"` is 0.4.0. The rule for a newer analysis (section 12.2) does not add these parts.
+  - Each version: `shot.hla_deg` does not have the status `"measured"`.
+  - Version 0.4.0 or later: `shot.ball_speed_mps` and `shot.vla_deg` also do not have the status `"measured"`. Thus the `result` of such a file is not `"ok"` (section 12.3).
+  - A version before 0.4.0: a `"measured"` ball speed and a `"measured"` VLA are valid (owner decision, issue #252). These versions permitted them.
+  - An `analysis_version` that is not a version number: only the rule of each version applies.
+  - The files of version 0.4.0, 0.5.0 or 0.6.0 that a commit of a branch from before the second correction of pull request #227 made (for example the benchmark runs of these branches) can have a `"measured"` VLA from one camera. The check refuses these files, and the comparison report (`flopshot-compare`, vision design) shows no result for a record whose best result the check refuses. A new analysis of these records gives a valid result: `flopshot-analyse` adds it when the analysis is newer (section 12.2), or with `--force` when its versions are the same (vision design, the replay tool).
 - The flag `ball_not_found` does not apply when one camera has 2 or more moving ball images. A note in `cameras.<x>.text` tells why the other camera gave no position.
 - The benchmark of Vision 4 does not count a result from one camera.
 - What an output sends (owner decision, 12 December 2026; vision design, section 10.3): the shot with the ball speed, the vertical launch angle and the horizontal launch angle, with the status `"estimated"`. The output does not replace the horizontal launch angle with 0 and does not drop the shot.
@@ -1231,14 +1238,28 @@ The record of a send (which file, the values that the output sent, the answer of
 
 ### 12.10 Data set index
 
-Decision: the index of the data set tools (`flopshot.dataset.index`, capture app design, section 16) does not read the analysis result files in this version. From task V5-T3 (shot data in the shot browser, the statistics and the export), it reads one file for each shot record: the best result of section 12.2.
+Decision: the index of the data set tools (`flopshot.dataset.index`, capture app design, section 16) reads one analysis result for each shot record: the best result of section 12.2 (`flopshot.storage.results.best_result`). Task V5-T3 (issue #92: shot data in the shot browser, the statistics and the export) added this. Before that task, the index did not read the analysis result files.
 
-Reasons:
+What the index keeps from the best result:
 
-- The index reads only the small files that it needs, so that it stays fast for many records (capture app design, section 16). The shot browser has no column for shot data at this time.
-- One file for each record is sufficient: section 12.2 gives the best result.
-- No change of the data set export is necessary now. The mode "Manifest and copy" copies all files of a record folder without change ([data set export](dataset-export.md), section 3). Thus the analysis result files are in the copy.
-- Task V5-T3 adds the fields of the shot data to the index and to the manifest. It uses the value and the status of each key, `result`, `run`, `analysis_version` and the names of the flags.
+- The value, the status and the confidence of each shot data key (section 12.5).
+- `result`, `run`, `origin`, `analysis_version`, `cameras_used` and `error`.
+- The names of the quality flags that apply (`quality.flags`), and their texts for the shot browser.
+- The name of the result file, and the names of all analysis result files of the record folder.
+
+Rules:
+
+- The index reads only the small files that it needs, so that it stays fast for many records (capture app design, section 16). It does not read `truth.json`.
+- The cost of the shot data in the index (measured on one Linux computer with `tests/bench_dataset_index.py`, 25 000 records, one read thread; not measured on Windows): the first read takes approximately 2 times longer when each shot record has one result file (3.3 s without the result files, 5.7 s with them). The cost is one more small JSON file for each shot record (approximately 90 µs). When the index reads a session of 500 records again and no file changed, the time is approximately the same (13 ms without, 16 ms with): the index does one more `scandir` and one more `stat` for each shot record.
+- One result for each record is sufficient: section 12.2 gives the best result. To find it, the index reads each analysis result file of the record one time and applies the rule of section 12.2 (the same rule as `best_result`). Most records have one file.
+- A record without an analysis result file is normal: it has no shot data. A missed-shot record has no result (section 12.1).
+- An analysis result file that the index cannot read does not remove the record from the index, and it does not stop the read of the session. If no other file counts, the record has no shot data, and the shot browser shows the reason: the name of the file and the type of the error. The same applies to a file with a later `format_version`, to a file whose `analysis_version` is not a version number (section 12.2), and to a file whose content gives an error in the program (for example, a number that is too large).
+- If the read of an analysis result file fails because the file is in use (for example, a different program has the file open), the index shows the record without shot data and reads the record again at the next read of the session. The error of the read decides this, not a second attempt to open the file.
+- The index does not do the full check of the fields (`check_analysis_object`). A value object that it cannot read has the status `"none"` (section 12.4). The comparison report (`flopshot-compare`) does the full check and uses no result that fails it.
+- A result can arrive after the record: the live analysis writes `analysis.json` after the record folder is complete (section 12.1), and the replay tool adds `analysis_<n>.json` later (section 12.2). Thus the index keeps, for each shot record, the names of the analysis result files with the time, the size and the file number of each file. When the index reads a session again, it lists each shot record folder. If the list is different, it reads that record again.
+- The shot browser has no column for shot data in the records table. The record tab shows the shot data of the selected record (capture app design, section 10.2).
+- The statistics use the status and the value of each key, `result` and `cameras_used` (capture app design, section 16).
+- The data set export puts the same fields into the manifest: the object `analysis`, and `files.analysis_json` and `files.analysis_files` ([data set export](dataset-export.md), sections 6.2 and 6.6). The mode "Manifest and copy" copies all files of a record folder without change. Thus the analysis result files are in the copy.
 
 ### 12.11 Examples
 

@@ -62,6 +62,17 @@ from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.shot_data_row import (
+    LIVE_OFF_TEXT,
+    MISSED_TEXT,
+    NOT_WRITTEN_TEXT,
+    PENDING,
+    SESSION_ENDED_TEXT,
+    ShotDataEntry,
+    ShotDataRow,
+    entry_of_event,
+    no_data_entry,
+)
 from flopshot.ui.status import SessionRow, StatusRow, is_arm_not_sent
 from flopshot.ui.tee_settings import load_remembered, save_remembered
 
@@ -128,6 +139,9 @@ class MainWindow(QMainWindow):
         self.records: OrderedDict[int, Any] = OrderedDict()  # newest last
         self.checks_of: dict[int, dict[str, Any] | None] = {}
         self.shown_number: int | None = None
+        #: The shot data of each record of the history (issue #91). It is small: the window
+        #: keeps it also for the records whose images left the memory.
+        self.shot_data: dict[int, ShotDataEntry] = {}
         self.fault_window: FaultWindow | None = None
         self.close_after_end = False
         self.end_after_start = False
@@ -178,6 +192,7 @@ class MainWindow(QMainWindow):
         self.status_row = StatusRow()
         self.session_row = SessionRow()
         self.verdict_bar = VerdictBar()
+        self.shot_data_row = ShotDataRow()
         self.labels_bar = LabelsBar()
         self.labels_bar.set_lists(self.prefs.clubs, self.prefs.players)
         self.image_pair = ImagePair()
@@ -199,6 +214,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.status_row)
         layout.addWidget(self.session_row)
         layout.addWidget(self.verdict_bar)
+        layout.addWidget(self.shot_data_row)
         layout.addWidget(self.labels_bar)
         layout.addWidget(middle, 1)
         layout.addWidget(self.history)
@@ -298,6 +314,7 @@ class MainWindow(QMainWindow):
         ev.app_ended.connect(self.on_app_ended)
         ev.tee_event.connect(self.status_row.set_tee)
         ev.tee_watch_sent.connect(self.on_tee_watch_sent)
+        ev.analysis_written.connect(self.on_analysis_written)
         ev.calibration_status.connect(self.on_calibration_status)
         self.status_row.reconnect.connect(self.reconnect)
         self.status_row.calibration_clicked.connect(self.open_calibration)
@@ -586,6 +603,8 @@ class MainWindow(QMainWindow):
         self.records.clear()
         self.checks_of.clear()
         self.shown_number = None
+        self.shot_data.clear()
+        self.shot_data_row.clear()
         self.history.clear()
         self.verdict_bar.clear()
         self.image_pair.show_text("no image")
@@ -603,6 +622,11 @@ class MainWindow(QMainWindow):
         self.session_row.clear()
         self.status_row.clear(self.proxy.maybe_armed_until_s)
         self.verdict_bar.clear_dump()
+        # All the events of the session came before this one: a record that still waits for
+        # its analysis gets no result.
+        for number, entry in list(self.shot_data.items()):
+            if entry.pending:
+                self.set_shot_data(number, no_data_entry(SESSION_ENDED_TEXT))
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
 
@@ -709,6 +733,18 @@ class MainWindow(QMainWindow):
         while len(self.records) > RECORDS_IN_MEMORY:
             old, _ = self.records.popitem(last=False)
             self.checks_of.pop(old, None)
+        # The shot data of this record, not of the record before (issue #91). A missed-shot
+        # record gets no analysis. Without the live analysis, no result comes.
+        if event.kind == "missed":
+            entry = no_data_entry(MISSED_TEXT)
+        elif not self.proxy.live_analysis:
+            entry = no_data_entry(LIVE_OFF_TEXT)
+        else:
+            entry = PENDING
+        self.shot_data[event.number] = entry
+        in_history = {s.number for s in self.history.summaries}
+        for old in [n for n in self.shot_data if n not in in_history]:
+            del self.shot_data[old]
         if event.kind == "missed" and self.verdict_bar.dump_number == event.number:
             self.verdict_bar.clear_dump()
         self.verdict_bar.set_activity("")
@@ -723,6 +759,7 @@ class MainWindow(QMainWindow):
         record = self.records.get(number)
         last = self.history.summaries[0].number if self.history.summaries else None
         self.verdict_bar.show_summary(summary, in_memory=record is not None, last_number=last)
+        self.shot_data_row.show_entry(number, self.shot_data.get(number, no_data_entry("")))
         if record is None:
             self.image_pair.show_text("the record is not in memory")
             failed = [
@@ -754,12 +791,28 @@ class MainWindow(QMainWindow):
             self.messages.add("error", "storage", event.text)
         if event.number is None:
             return
+        entry = self.shot_data.get(event.number)
+        if not event.ok and entry is not None and entry.pending:
+            self.set_shot_data(event.number, no_data_entry(NOT_WRITTEN_TEXT))  # no analysis
         summary = self.history.summary(event.number)
         if summary is not None and summary.pending:
             # The writer has the record on the disk: the queued label changes follow it.
             summary = self.history.set_pending(event.number, False)
             if summary is not None and self.shown_number == event.number:
                 self.verdict_bar.show_labels(summary)
+
+    def on_analysis_written(self, event: Any) -> None:
+        """The live analysis of a record is done, or the record gets no result (issue #91).
+        The event of a record that the window does not show is kept for a click on the
+        history. It can come after the next record, and during the end of the session."""
+        if self.history.summary(event.number) is None:
+            return  # the record left the history
+        self.set_shot_data(event.number, entry_of_event(event))
+
+    def set_shot_data(self, number: int, entry: ShotDataEntry) -> None:
+        self.shot_data[number] = entry
+        if self.shown_number == number:
+            self.shot_data_row.show_entry(number, entry)
 
     def on_fault_raised(self, event: Any) -> None:
         window = self.fault_window

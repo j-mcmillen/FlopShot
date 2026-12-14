@@ -154,3 +154,93 @@ def snapshot(root: Path) -> dict[str, tuple[int, int]]:
         for p in sorted(root.rglob("*"))
         if p.is_file()
     }
+
+
+ANALYSIS_JSON = json.loads((EXAMPLE / "records" / "0001_shot" / "analysis.json").read_text("utf-8"))
+SHOT_KEYS = tuple(ANALYSIS_JSON["shot"])
+
+
+def value_object(
+    value: float | None,
+    status: str = "measured",
+    confidence: float | None = 1.0,
+    method: str | None = "stereo",
+) -> dict[str, Any]:
+    """A value object of the analysis result (shot record format, section 12.4)."""
+    if value is None or status == "none":
+        return {"value": None, "uncertainty": None, "status": "none", "confidence": None} | {
+            "method": None
+        }
+    return {
+        "value": value,
+        "uncertainty": 0.1,
+        "status": status,
+        "confidence": confidence,
+        "method": method,
+    }
+
+
+def analysis_json(
+    number: int,
+    run: int = 1,
+    *,
+    result: str = "ok",
+    shot: dict[str, Any] | None = None,
+    **fields: Any,
+) -> dict[str, Any]:
+    """The JSON object of an analysis result: the example result with these changes. ``shot``:
+    key -> value object (``value_object``), for the keys that change. ``result`` "failed":
+    each value has the status "none"."""
+    data = copy.deepcopy(ANALYSIS_JSON)
+    data.pop("_example", None)
+    data.update(record=number, run=run, result=result)
+    if result == "failed":
+        data["shot"] = {k: value_object(None) for k in SHOT_KEYS}
+        data["cameras_used"] = []
+        data["error"] = "No moving ball image."
+    data["shot"].update(shot or {})
+    data.update(fields)
+    return data
+
+
+def add_analysis(record: Path, run: int = 1, **changes: Any) -> Path:
+    """Write ``analysis.json`` (run 1) or ``analysis_<run>.json`` into a shot record folder,
+    as the analysis does: a new file, never a change of a file. Returns the path."""
+    number = int(record.name.split("_")[0])
+    path = record / ("analysis.json" if run == 1 else f"analysis_{run}.json")
+    assert not path.exists()
+    write_json(path, analysis_json(number, run, **changes))
+    return path
+
+
+#: The changes of ``analysis_json`` for a result from one camera only (section 12.8; the
+#: values of the second example of section 12.11).
+ONE_CAMERA_RESULT: dict[str, Any] = {
+    "result": "partial",
+    "cameras_used": ["a"],
+    "shot": {
+        "ball_speed_mps": value_object(51.7, "estimated", 0.58, "radius"),
+        "vla_deg": value_object(18.4, "estimated", 0.65, "radius"),
+        "hla_deg": value_object(2.9, "estimated", 0.49, "radius"),
+        "club_speed_mps": value_object(37.6, "estimated", 0.54, "ball_depth"),
+        "spin_rate_rpm": value_object(7300, "estimated", 0.65, "model"),
+    },
+    "quality": {
+        "examined": ["one_camera", "club_overlap"],
+        "flags": [
+            {
+                "name": "one_camera",
+                "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps"],
+                "value": "a",
+                "text": "Only camera A gave the ball positions. The horizontal launch angle "
+                "is not measured.",
+            },
+            {
+                "name": "club_overlap",
+                "keys": ["ball_speed_mps", "vla_deg"],
+                "value": 2,
+                "text": "The club head covers the ball in camera B.",
+            },
+        ],
+    },
+}
