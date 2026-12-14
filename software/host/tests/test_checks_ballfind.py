@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 
+import core_set
 import cv2
 import numpy as np
 import pytest
@@ -51,6 +52,26 @@ def test_count_of_discs(balls: list[tuple[int, int]], expected: int) -> None:
     assert result.count == expected
     for (x, y), (px, py) in zip(sorted(balls), sorted(result.positions), strict=True):
         assert abs(px - x) < 1.5 and abs(py - y) < 1.5
+
+
+@pytest.mark.parametrize("name", core_set.names("shot", "flight-"))
+def test_count_and_places_of_the_ball_images_of_a_rendered_shot(name: str) -> None:
+    # Frames of the core set of frames (tests/core_set.py): a ball at rest and two moving
+    # ball images, default profile, 0.5 m and 0.7 m. The finder gives the centre of the
+    # bright area, which is some pixels from the centre of the outline (the side of the ball
+    # away from the strobe is darker): 6.0 px at most in these frames.
+    scene = core_set.scene(name)
+    for cam in ("a", "b"):
+        truth = [scene.at_rest(cam), *scene.moving(cam)]
+        result = find_balls(scene.images[cam])
+        assert result.count == len(truth) == 3
+        for p in truth:
+            assert p is not None
+            nearest = min(
+                ((x - p.outline_x_px) ** 2 + (y - p.outline_y_px) ** 2) ** 0.5
+                for x, y in result.positions
+            )
+            assert nearest <= 8.0
 
 
 def test_ball_that_does_not_move_gives_one_position() -> None:
