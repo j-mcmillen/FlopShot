@@ -970,9 +970,9 @@ With the recommended baseline, FX-1 is **0.239 px at 0.7 m** (it was 0.19 px for
 
 | Distance | Aim, design / measured | Level, design / measured | Scale, design / measured | Distance error, design / measured | FX-1, design / measured | The check that limits FX-1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0.5 m | 0.031 / 0.031 degree | 0.029 / 0.029 degree | 0.026 / 0.028 % | 0.14 / 0.15 mm | 0.321 / 0.321 px | Aim / aim |
-| 0.6 m | 0.037 / 0.036 degree | 0.034 / 0.034 degree | 0.032 / 0.033 % | 0.20 / 0.20 mm | 0.273 / 0.275 px | Aim / aim |
-| 0.7 m | 0.042 / 0.042 degree | 0.039 / 0.039 degree | 0.037 / 0.039 % | 0.27 / 0.27 mm | 0.239 / 0.241 px | Aim / aim |
+| 0.5 m | 0.031 / 0.031 degree | 0.029 / 0.029 degree | 0.026 / 0.028 % | 0.14 / 0.15 mm | 0.321 / 0.321 px | Aim (the two units) |
+| 0.6 m | 0.037 / 0.036 degree | 0.034 / 0.034 degree | 0.032 / 0.033 % | 0.20 / 0.20 mm | 0.273 / 0.275 px | Aim (the two units) |
+| 0.7 m | 0.042 / 0.042 degree | 0.039 / 0.039 degree | 0.037 / 0.039 % | 0.27 / 0.27 mm | 0.239 / 0.241 px | Aim (the two units) |
 
 FX-1 of the measured unit is 0.241 px at 0.7 m (design 0.239 px), 0.275 px at 0.6 m (0.273 px) and 0.321 px at 0.5 m (0.321 px). The aim is the limit. The change is less than 1 %. The requirement of the fixture specification (0.239 px at 0.7 m) is a little more strict than the value of the measured unit.
 

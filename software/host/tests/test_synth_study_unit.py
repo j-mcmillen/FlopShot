@@ -183,6 +183,36 @@ def test_the_monte_carlo_of_the_measured_unit_agrees_with_its_linear_model() -> 
     assert simulate(p, unit.PLANS[1], SHOT_CLASSES[1], 0.25, trials=4000) == r
 
 
+def test_a_circle_fit_without_a_sector_has_a_bias_from_the_shape_of_the_outline() -> None:
+    """Geometry only, no rendered image (camera-geometry-study.md section 9.6.3): the outline
+    of a ball image is not a circle. A circle fit to the true outline without the sector of
+    120 degrees around the down direction (the seat of a fixture ball, the tee) has a centre
+    error against the true circle of the full outline. For the fixture ball ``B1`` at 0.5 m in
+    camera B: more than 1 px down with the nominal lens (the ellipse of the pinhole is longer
+    along the radius of the image) and more than 1 px up with the measured lens (its
+    distortion makes the outline shorter along the radius). The fit to the full outline has
+    no such error."""
+    from flopshot.synth.study.estimator import geometric_circle, taubin_circle
+
+    got = {}
+    for name in unit.UNIT_NAMES:
+        p = unit.get_unit(name).placement(0.5)
+        model = p.rig.model("b")
+        pu = p.geometry.fixture_to_unit(fx.design_balls()["B1"])
+        tc = rendered.true_circle(project_ball(p.rig, "b", pu), model)
+        pts = outline_points(model, p.rig.to_cam("b", pu)[0], n=256)
+        angle = np.degrees(np.arctan2(pts[:, 1] - tc.y_px, pts[:, 0] - tc.x_px))
+        keep = np.abs((angle - 90.0 + 180.0) % 360.0 - 180.0) > 60.0  # down is +y of the image
+        arc = pts[keep]
+        with np.errstate(divide="ignore"):  # a residual of exactly 0 in the Huber weight
+            _x, y, _r, _ = geometric_circle(arc, np.ones(len(arc)), taubin_circle(arc))
+            xf, yf, rf, _ = geometric_circle(pts, np.ones(len(pts)), taubin_circle(pts))
+        assert (xf, yf, rf) == pytest.approx((tc.x_px, tc.y_px, tc.r_px), abs=0.05)
+        got[name] = y - tc.y_px
+    assert got["design"] == pytest.approx(1.53, abs=0.1)
+    assert got["measured"] == pytest.approx(-1.12, abs=0.1)
+
+
 # ----------------------------------------------------------------- the units
 
 
@@ -392,6 +422,129 @@ def test_the_design_path_gives_the_committed_design_tables() -> None:
         )
         assert same(row["min_gap_ratio"], v.min_gap_ratio)
         assert same(row["min_edge_px"], v.min_edge_px)
+
+
+def _same_rows(ref: list[dict], got: list[dict], keys: dict[str, str], cols: list[str]) -> int:
+    """Each row of ``ref`` has a row of ``got`` with the same key and the same text in each
+    column of ``cols``. ``keys``: column of ``ref`` to column of ``got``. The number of values."""
+    index = {tuple(g[k] for k in keys.values()): g for g in got}
+    for r in ref:
+        g = index[tuple(r[k] for k in keys)]
+        for c in cols:
+            assert r[c] == g[c], (r, c, g[c])
+    return len(ref) * len(cols)
+
+
+def test_the_committed_design_unit_tables_agree_with_the_design_tables() -> None:
+    """The committed tables of ``--unit design`` (folder ``design-unit``) have the values of
+    the committed design tables, where a design table has the value (the same text; the two
+    sets of files come from the same platform). camera-geometry-study.md section 18."""
+    d, u = DESIGN_TABLES, DESIGN_TABLES / "design-unit"
+    plans = {p.label for p in unit.PLANS}
+    same = {k: k for k in ("plan", "distance_m")}
+    n = 0
+    acc = _csv(u / "accuracy.csv")
+    acc25 = [g for g in acc if g["sigma_c_px"] == "0.25"]
+    n += _same_rows(
+        [r for r in _csv(d / "pattern_accuracy.csv") if r["plan"] in plans],
+        acc25,
+        same | {"shot_class": "shot_class", "covered": "covered"},
+        [
+            "trials",
+            "valid",
+            "mean_used",
+            "frac_lost",
+            "speed_p95_pct",
+            "vla_p95_deg",
+            "hla_p95_deg",
+        ],
+    )
+    worst = _csv(d / "pattern_worst.csv")
+    n += _same_rows(
+        [r for r in worst if r["plan"] in plans],
+        [g for g in _csv(u / "accuracy_worst.csv") if g["sigma_c_px"] == "0.25"],
+        same,
+        [c for c in worst[0] if c not in same],
+    )
+    rec = [
+        dict(r, plan="2+5@2000")
+        for r in _csv(d / "recommended.csv")
+        if r["sigma_c_px"] in ("0.1", "0.25", "0.5")
+    ]
+    n += _same_rows(
+        rec,
+        acc,
+        same | {k: k for k in ("sigma_c_px", "shot_class", "covered")},
+        ["mean_used", "speed_p95_pct", "vla_p95_deg", "hla_p95_deg", "speed_pass", "hla_pass"]
+        + ["vla_pass"],
+    )
+    centre = {
+        "centres": [],
+        "e2e": [],
+        "fixture_rendered": [],
+        "rest_centre": [],
+        "rest_position": [],
+    }
+    for name in ("rendered_centres", "rendered_e2e", "fixture_rendered", "rest_centre"):
+        key = name.replace("rendered_", "") if name != "fixture_rendered" else name
+        centre[key] = [g for g in _csv(u / f"{name}.csv") if g["strobe"] == "centre"]
+    centre["rest_position"] = [g for g in _csv(u / "rest_position.csv") if g["strobe"] == "centre"]
+    ref = _csv(d / "pattern_rendered_centres.csv")
+    n += _same_rows(ref, centre["centres"], same, [c for c in ref[0] if c not in same])
+    ref = _csv(d / "pattern_rendered_e2e.csv")
+    keys = same | {"shot_class": "shot_class"}
+    n += _same_rows(ref, centre["e2e"], keys, [c for c in ref[0] if c not in keys])
+    ref = [r for r in _csv(d / "fixture_fx1.csv") if r["arrangement"] == "b250-toed"]
+    n += _same_rows(
+        ref,
+        _csv(u / "fixture_fx1.csv"),
+        {"distance_m": "distance_m"},
+        ["aim_deg", "level_deg", "scale_pct", "fx1_px", "limited_by"],
+    )
+    ref = _csv(d / "fixture_view.csv")
+    keys = {k: k for k in ("distance_m", "height_m", "shift_m")}
+    n += _same_rows(ref, _csv(u / "fixture_view.csv"), keys, [c for c in ref[0] if c not in keys])
+    # The design table gives FX-1 at 0.7 m in each row: that column is not compared.
+    ref = _csv(d / "fixture_rendered.csv")
+    keys = {"distance_m": "distance_m", "frames": "frames"}
+    cols = [c for c in ref[0] if c not in keys and c != "fx1_px"]
+    n += _same_rows(ref, centre["fixture_rendered"], keys, cols)
+    ref = [r for r in _csv(d / "views.csv") if r["arrangement"] == "b250-toed"]
+    cols = ["view_centre_x_m", "cam_a_x_m", "cam_a_y_m", "common_x_min_m", "common_x_max_m"]
+    cols += ["common_width_m", "common_z_min_m", "common_z_max_m"]
+    n += _same_rows(ref, _csv(u / "views.csv"), {"distance_m": "distance_m"}, cols)
+    for name in ("rest_centre", "rest_position"):
+        ref = [r for r in _csv(d / f"{name}.csv") if r["plan"] == "2+6@1750"]
+        keys = {
+            k: k for k in ref[0] if k in ("plan", "distance_m", "camera", "tee_sector_excluded")
+        }
+        n += _same_rows(ref, centre[name], keys, [c for c in ref[0] if c not in keys])
+    ref = [
+        r
+        for r in _csv(d / "dmax.csv")
+        if (r["arrangement"], r["plan"]) == ("b250-toed", "2+5@2000")
+        and r["sigma_c_px"] in ("0.1", "0.25", "0.5")
+    ]
+    n += _same_rows(
+        ref,
+        _csv(u / "dmax.csv"),
+        {"plan": "plan", "sigma_c_px": "sigma_c_px"},
+        ["speed_dmax_m", "vla_dmax_m", "hla_dmax_m"],
+    )
+    best = {(g["plan"], g["distances"]): g["sigma_c_max_px"] for g in _csv(u / "sigma_c_max.csv")}
+    for name, rule in (("pattern_candidates", "all"), ("required_sigma_c", "0.5 and 0.7")):
+        for r in _csv(d / f"{name}.csv"):
+            if r["plan"] in plans:
+                assert r["sigma_c_max_px"] == best[(r["plan"], rule)], (name, r["plan"])
+                n += 1
+    assert n == 1125
+    # The measured folder has the same tables, and the table of the optical centre.
+    names_u = {p.name for p in u.iterdir()}
+    names_m = {p.name for p in (DESIGN_TABLES / "measured").iterdir()}
+    assert names_m == names_u | {"optical_centre.csv"}
+    assert names_m == {f"{t}.csv" for t in unit.TABLE_ORDER} | {"results.md"}
+    for folder in (u, DESIGN_TABLES / "measured"):
+        assert "This run is not complete" not in (folder / "results.md").read_text(encoding="utf-8")
 
 
 def test_unit_measured_quick_writes_tables_and_is_repeatable(tmp_path: Path) -> None:
