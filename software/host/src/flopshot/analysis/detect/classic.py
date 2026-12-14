@@ -24,6 +24,14 @@ Steps (all thresholds are first values):
    level residuals / pixel noise of the image) is 3 or less, or not known (a saturated ball).
    Else the circle of step 5 is used only if the RMS of its residuals is 1.0 px or less (the
    strict gate), and ``refined`` is false.
+6b. A ball image that the edge of the frame cuts (version 1.6.0, issue #241; ``_refine``,
+   ``cut_part``). The circle of step 5 of a cut image is too small and inside the frame, thus
+   the gate of the shift of step 6a refused a refinement that was correct. Only if the frame
+   cuts the refined circle: a refinement that moves more than 0.15 x ``r`` and
+   ``CUT_SHIFT_FRACTION_MAX`` (0.30) x ``r`` or less runs a second time from its result and is
+   used if the two runs agree (``CUT_AGREE_PX``). A circle with a cut part of more than
+   ``CUT_PART_MAX`` (0.70), and a cut circle without a refinement, give no observation. The
+   uncertainty of a cut circle gets the part ``CUT_SIGMA_FRACTION x cut part x r``.
 7. Uncertainty (``BallObservation.refined`` tells which case applies):
 
    - A refined circle: ``sqrt((s x max(1, q))^2 + (m r)^2 + (k f r)^2)``, with ``s`` the
@@ -69,6 +77,10 @@ Steps (all thresholds are first values):
      circle of steps 4 to 8 is also kept (``merged`` true) if it is not near a kept circle.
    - Else the circle of steps 4 to 8, with ``merged`` true and the merged part if more than
      0.08 of its area is outside it.
+   - Version 1.6.0 (issue #241): two circles of the region are the same ball image if less
+     than ``MERGED_OWN_PART_MIN`` (0.10) of the area of one of them is outside the other one
+     (``own_part``); the circle with the larger arc of edge points stays
+     (``_without_same_image``).
 
 11. The saturated core of a lost region (version 1.4.0, integration of Vision 6; review of
    pull request #213, finding A9). With a club in the frame, the saturated ball at rest and the
