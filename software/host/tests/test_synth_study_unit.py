@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 
 from flopshot.synth.camera import CAMERAS
+from flopshot.synth.constants import BALL_RADIUS_M, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.measured import measured_rig, measured_unit
 from flopshot.synth.projection import outline_points, project_ball
 from flopshot.synth.study import fixture as fx
@@ -260,6 +261,108 @@ def test_the_design_unit_is_the_arrangement_of_the_owner() -> None:
         assert getattr(unit, name) == getattr(run, name), name
 
 
+def test_the_strobe_of_the_measured_unit_is_above_and_below_the_centre_of_the_baseline() -> None:
+    """The measured unit is not an ``Arrangement``: its up direction is not -y of camera A
+    (the difference is 0.6 degree). ``strobe_position`` must use the up direction of the
+    placement: in the fixture frame the strobe is 0.05 m above (``centre``) and 0.10 m below
+    (``enclosure``) the centre of the baseline, also for a unit that is not at its nominal
+    place."""
+    u = unit.get_unit("measured")
+    for p in (u.placement(0.5), u.placement(0.7), u.placement(0.6, height_m=0.15, shift_m=0.05)):
+        assert p.up_unit_m is not None
+        # -y of camera A is not the up direction: the wrong direction moves the strobe 0.5 mm.
+        assert np.linalg.norm(p.up_unit_m - np.array([0.0, -1.0, 0.0])) > 0.005
+        mid = 0.5 * (p.cam_a_fixture_m + p.cam_b_fixture_m)
+        for mode, dz in (("centre", 0.05), ("enclosure", -0.10)):
+            pos = p.geometry.unit_to_fixture(rendered.strobe_position(p, mode))
+            assert pos - mid == pytest.approx([0.0, 0.0, dz], abs=1e-9), mode
+
+
+def test_the_lens_blur_of_the_measured_unit_uses_its_focal_length() -> None:
+    """The thin-lens blur increases with f^2: 0.3129 px at 0.5 m for the measured unit
+    (f = 1372 px x 3 um = 4.116 mm) against 0.3057 px for the nominal 4 mm."""
+    focus = unit.optics.best_focus_m(0.5, 0.7)
+    assert unit.unit_psf_px(unit.get_unit("measured"), 0.5, focus) == pytest.approx(
+        0.3129, abs=5e-5
+    )
+    assert unit.unit_psf_px(unit.get_unit("design"), 0.5, focus) == pytest.approx(0.3057, abs=5e-5)
+
+
+def _direct_outline(rig, cam: str, centre_unit_m: np.ndarray, n: int = 720) -> np.ndarray:
+    """Image points of the outline of a ball, without the conic of ``projection``: the points
+    of the sphere at which the line of sight is a tangent, through ``rig.project`` (the
+    projection with the lens distortion)."""
+    eye = np.zeros(3) if cam == "a" else np.asarray(rig.t_unit_cam_b, dtype=np.float64)
+    v = centre_unit_m - eye
+    dist = float(np.linalg.norm(v))
+    axis = v / dist
+    e1 = np.cross(axis, [0.0, 1.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(axis, e1)
+    # The circle of the tangent points: nearer to the camera than the centre of the ball.
+    c = centre_unit_m - (BALL_RADIUS_M**2 / dist) * axis
+    rho = BALL_RADIUS_M * math.sqrt(1.0 - (BALL_RADIUS_M / dist) ** 2)
+    a = np.linspace(0.0, 2.0 * math.pi, n, endpoint=False)
+    pts = c + rho * (np.cos(a)[:, None] * e1 + np.sin(a)[:, None] * e2)
+    return rig.project(cam, pts)
+
+
+def test_the_fixture_view_of_the_measured_unit_agrees_with_a_direct_outline() -> None:
+    """One row of table ``fixture_view`` of the measured unit (0.5 m, the nominal place)
+    against the outline of each ball made from tangent lines of sight: the distance from the
+    edge of the image and the gap between two ball images. The ellipse of a pinhole gives
+    other values with the lens distortion."""
+    p = unit.get_unit("measured").placement(0.5)
+    edge = math.inf
+    gap = math.inf
+    for cam in CAMERAS:
+        circles = []
+        for ball in fx.design_balls().values():
+            pts = _direct_outline(p.rig, cam, p.geometry.fixture_to_unit(ball))
+            edge = min(
+                edge,
+                float(pts[:, 0].min()) + 0.5,
+                IMAGE_WIDTH_PX - 0.5 - float(pts[:, 0].max()),
+                float(pts[:, 1].min()) + 0.5,
+                IMAGE_HEIGHT_PX - 0.5 - float(pts[:, 1].max()),
+            )
+            # The least-squares circle (algebraic) through the outline.
+            m = np.column_stack([2.0 * pts, np.ones(len(pts))])
+            (cx, cy, k), *_ = np.linalg.lstsq(m, (pts**2).sum(axis=1), rcond=None)
+            circles.append((cx, cy, math.sqrt(k + cx * cx + cy * cy)))
+        for i in range(len(circles)):
+            for j in range(i + 1, len(circles)):
+                (x1, y1, r1), (x2, y2, r2) = circles[i], circles[j]
+                gap = min(gap, (math.hypot(x1 - x2, y1 - y2) - r1 - r2) / min(r1, r2))
+    view = fx.fixture_view(p.rig, p.geometry)
+    assert view.all_in_view
+    assert view.min_edge_px == pytest.approx(edge, abs=0.05)
+    assert view.min_gap_ratio == pytest.approx(gap, abs=0.002)
+    # The committed row of the measured unit.
+    (row,) = [
+        r
+        for r in _csv(DESIGN_TABLES / "measured" / "fixture_view.csv")
+        if (r["distance_m"], r["height_m"], r["shift_m"]) == ("0.5", "0.1", "0")
+    ]
+    assert row["all_in_view"] == "yes"
+    assert float(row["min_edge_px"]) == pytest.approx(edge, abs=0.05)
+    assert float(row["min_gap_ratio"]) == pytest.approx(gap, abs=0.002)
+
+
+def test_the_view_centre_of_the_measured_unit_is_the_centre_of_the_baseline() -> None:
+    """``view_centre_x_m`` of a unit that is not an ``Arrangement``: camera A plus half the
+    baseline along the target line (the unit is level, the baseline along the target line)."""
+    u = unit.get_unit("measured")
+    for p in (u.placement(0.5), u.placement(0.7), u.placement(0.5, height_m=0.15, shift_m=0.05)):
+        assert p.view_centre_x_m - p.cam_a_fixture_m[0] == pytest.approx(
+            u.baseline_m / 2.0, abs=1e-12
+        )
+        assert p.view_centre_x_m == pytest.approx(
+            0.5 * (p.cam_a_fixture_m[0] + p.cam_b_fixture_m[0]), abs=1e-5
+        )
+    assert u.baseline_m / 2.0 == pytest.approx(0.12272, abs=1e-5)
+
+
 def test_the_optical_centre_model() -> None:
     kw = dict(design_baseline_mm=250.0, design_turn_deg=11.7683, design_depth_mm=10.0)
     m = unit.bar_model(10.0, 11.7683, 11.7683, **kw)
@@ -274,6 +377,27 @@ def test_the_optical_centre_model() -> None:
     d = unit.depth_for_baseline_mm(245.6, 11.7683, 11.7683, **kw)
     assert d - 10.0 == pytest.approx(10.8, abs=0.05)  # the calculation of issue #218
     assert unit.bar_model(d, 11.7683, 11.7683, **kw).baseline_mm == pytest.approx(245.6, abs=1e-6)
+
+
+def test_the_optical_centre_model_with_the_measured_turns() -> None:
+    """Row "depth for the measured baseline, measured turns" of table ``optical_centre``
+    (camera-geometry-study.md section 13.1): the depth is along the optical axis of each
+    camera, which has the measured turn (11.66 and 10.73 degrees), not the design turn."""
+    u = unit.get_unit("measured")
+    kw = dict(design_baseline_mm=250.0, design_turn_deg=11.7683, design_depth_mm=10.0)
+    turn_a, turn_b = unit.camera_turns_deg(u.rig)
+    d = unit.depth_for_baseline_mm(1e3 * u.baseline_m, turn_a, turn_b, **kw)
+    assert d == pytest.approx(22.26, abs=0.005)
+    m = unit.bar_model(d, turn_a, turn_b, **kw)
+    assert m.baseline_mm == pytest.approx(245.434, abs=0.001)
+    assert m.t_z_mm == pytest.approx(49.69, abs=0.005)
+    assert m.t_x_mm == pytest.approx(240.35, abs=0.005)
+    # The measured position of camera B along the optical axis of camera A is 49.62 mm.
+    assert m.t_z_mm == pytest.approx(1e3 * float(u.rig.t_unit_cam_b[2]), abs=0.1)
+    # The measured turns with the design depth do not give the short baseline.
+    assert unit.bar_model(10.0, turn_a, turn_b, **kw).baseline_mm == pytest.approx(
+        250.195, abs=0.001
+    )
 
 
 # ----------------------------------------------------------------- the runs
