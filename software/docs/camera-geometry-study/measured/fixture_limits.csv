@@ -1,0 +1,4 @@
+distance_m,height_min_m,height_max_m,height_gap_ratio,shift_min_m,shift_max_m,shift_gap_ratio
+0.5,0,0.16,0.796153,-0.22,0.07,0.729188
+0.6,0,0.19,0.786137,-0.3,0.07,0.754576
+0.7,0,0.22,0.783771,-0.3,0.07,0.777254

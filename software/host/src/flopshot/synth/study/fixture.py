@@ -28,7 +28,7 @@ from flopshot.synth.camera import StereoRig, stereo_rig
 from flopshot.synth.constants import BALL_RADIUS_M, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.geometry import SessionGeometry, place_unit
 from flopshot.synth.objects.fixture import default_fixture_definition
-from flopshot.synth.projection import project_ball
+from flopshot.synth.projection import outline_points, project_ball
 from flopshot.synth.study.arrangement import Arrangement, Placement, place
 
 AIM_LIMIT_DEG = 0.1
@@ -171,17 +171,28 @@ def fixture_view(rig: StereoRig, geom: SessionGeometry) -> FixtureView:
         imgs = []
         for p in balls.values():
             pr = project_ball(rig, cam, geom.fixture_to_unit(p), BALL_RADIUS_M)
-            e = pr.ellipse
-            r = max(e.semi_major_px, e.semi_minor_px)
-            m = min(
-                e.x_px - r + 0.5,
-                IMAGE_WIDTH_PX - 0.5 - (e.x_px + r),
-                e.y_px - r + 0.5,
-                IMAGE_HEIGHT_PX - 0.5 - (e.y_px + r),
-            )
+            if rig.model(cam).has_distortion:
+                # The true outline in the raw image (64 points with the lens distortion).
+                pts = outline_points(rig.model(cam), rig.to_cam(cam, geom.fixture_to_unit(p))[0])
+                m = min(
+                    float(pts[:, 0].min()) + 0.5,
+                    IMAGE_WIDTH_PX - 0.5 - float(pts[:, 0].max()),
+                    float(pts[:, 1].min()) + 0.5,
+                    IMAGE_HEIGHT_PX - 0.5 - float(pts[:, 1].max()),
+                )
+                imgs.append((pr.outline_x_px, pr.outline_y_px, pr.outline_r_px))
+            else:
+                e = pr.ellipse
+                r = max(e.semi_major_px, e.semi_minor_px)
+                m = min(
+                    e.x_px - r + 0.5,
+                    IMAGE_WIDTH_PX - 0.5 - (e.x_px + r),
+                    e.y_px - r + 0.5,
+                    IMAGE_HEIGHT_PX - 0.5 - (e.y_px + r),
+                )
+                imgs.append((e.x_px, e.y_px, pr.nominal_r_px))
             edge = min(edge, m)
             ok &= m >= 0.0
-            imgs.append((e.x_px, e.y_px, pr.nominal_r_px))
         for i in range(len(imgs)):
             for k in range(i + 1, len(imgs)):
                 (x1, y1, r1), (x2, y2, r2) = imgs[i], imgs[k]

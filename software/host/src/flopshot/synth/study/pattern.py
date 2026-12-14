@@ -30,8 +30,6 @@ from flopshot.synth.constants import (
     BALL_RADIUS_M,
     FLASH_GAP_MIN_US,
     GRAVITY_MPS2,
-    IMAGE_HEIGHT_PX,
-    IMAGE_WIDTH_PX,
 )
 from flopshot.synth.flash import pattern_around_launch
 from flopshot.synth.flight import ShotSpec, launch_velocity_target
@@ -39,7 +37,12 @@ from flopshot.synth.render import Renderer
 from flopshot.synth.scene import Strobe
 from flopshot.synth.shot import render_shot
 from flopshot.synth.study import rendered, stereo
-from flopshot.synth.study.arrangement import BALL_HEIGHT_M, CONVERGE_M, Placement
+from flopshot.synth.study.arrangement import (
+    BALL_HEIGHT_M,
+    CONVERGE_M,
+    Placement,
+    full_ball_in_image,
+)
 from flopshot.synth.study.estimator import (
     THRESHOLD_ABOVE_BG,
     THRESHOLD_MIN,
@@ -154,16 +157,7 @@ def _in_common_view(placement: Placement, p_unit: np.ndarray) -> np.ndarray:
     rig = placement.rig
     ok = np.ones(p_unit.shape[0], dtype=bool)
     for cam in CAMERAS:
-        pc = rig.to_cam(cam, p_unit)
-        uv = rig.model(cam).project_cam(pc)
-        r = rig.model(cam).fx_px * BALL_RADIUS_M / pc[:, 2]
-        ok &= (
-            (pc[:, 2] > 0.05)
-            & (uv[:, 0] >= r - 0.5)
-            & (uv[:, 0] <= IMAGE_WIDTH_PX - 0.5 - r)
-            & (uv[:, 1] >= r - 0.5)
-            & (uv[:, 1] <= IMAGE_HEIGHT_PX - 0.5 - r)
-        )
+        ok &= full_ball_in_image(rig.model(cam), rig.to_cam(cam, p_unit))
     return ok
 
 
@@ -505,7 +499,8 @@ def rest_errors(
     for cam in CAMERAS:
         img = rendered.blur_and_expose(fr.electrons[cam], psf_sigma_px, placement, cam, noise_seed)
         pr = truth.at_rest_images[cam]
-        e, r = pr.ellipse, pr.nominal_r_px
+        e = rendered.true_circle(pr, rig.model(cam))
+        r = e.r_px
         inside = _disc(img.shape, e.x_px, e.y_px, r)
         sat = float(np.mean(img[inside] >= 255))
         ratio = _region_ratio(img, e.x_px, e.y_px, r)

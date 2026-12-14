@@ -7,9 +7,12 @@ error, each trial:
    first moving image after the launch, uniform in one interval),
 2. calculates the true ball centres at the image times of the flashes after the launch
    (``ShotSpec`` flight with gravity, vision-design.md section 8.4) and their images in the two
-   cameras (the pinhole of the nominal lens; the image of the centre of the sphere),
-3. keeps a flash only if the full ball is in the two images (the common view), and removes
-   the first moving image if the club head covers it (``covered``),
+   cameras (the projection of the lens of each camera of the rig: the pinhole of the nominal
+   lens for an ``Arrangement``, with the lens distortion for a measured unit; the image of
+   the centre of the sphere),
+3. keeps a flash only if the full ball is in the two images (the common view,
+   ``arrangement.full_ball_in_image``), and removes the first moving image if the club head
+   covers it (``covered``),
 4. adds a Gaussian error ``sigma_c`` to ``x`` and ``y`` of each centre (vision-design.md
    section 9.1, assumption A1: independent for each image and each camera),
 5. triangulates, fits with the covariance of each position and calculates the shot values
@@ -33,16 +36,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from flopshot.synth.constants import (
-    BALL_RADIUS_M,
-    FLASH_WIDTH_DEFAULT_US,
-    GRAVITY_MPS2,
-    IMAGE_HEIGHT_PX,
-    IMAGE_WIDTH_PX,
-)
+from flopshot.synth.constants import FLASH_WIDTH_DEFAULT_US, GRAVITY_MPS2
 from flopshot.synth.flight import launch_velocity_target
 from flopshot.synth.study import stereo
-from flopshot.synth.study.arrangement import BALL_HEIGHT_M, Placement
+from flopshot.synth.study.arrangement import BALL_HEIGHT_M, Placement, full_ball_in_image
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,16 +177,8 @@ def simulate(
     visible = np.ones(flat.shape[0], dtype=bool)
     for cam in ("a", "b"):
         pc = rig.to_cam(cam, flat)
-        uv = rig.model(cam).project_cam(pc)
-        r_px = rig.model(cam).fx_px * BALL_RADIUS_M / pc[:, 2]
-        visible &= (
-            (pc[:, 2] > 0.05)
-            & (uv[:, 0] >= r_px - 0.5)
-            & (uv[:, 0] <= IMAGE_WIDTH_PX - 0.5 - r_px)
-            & (uv[:, 1] >= r_px - 0.5)
-            & (uv[:, 1] <= IMAGE_HEIGHT_PX - 0.5 - r_px)
-        )
-        images[cam] = uv
+        visible &= full_ball_in_image(rig.model(cam), pc)
+        images[cam] = rig.model(cam).project_cam(pc)
     used = visible.reshape(t_n, plan.after)
     if covered:
         used[:, 0] = False
