@@ -5,6 +5,10 @@ Charts (horizontal bars, values written next to each bar, a tooltip with ``<titl
 verdicts (pass / fail / missed), trigger sources, failed checks, and the ball images in a
 row after each attempt (columns, or a step line for many attempts, with the target 100).
 Each session also has a table of its counts and a table of its records by club and player.
+
+Shot data (issue #92): each session has a chart of the analysis results of its shot records
+and a table of the shot data keys (the number of measured and of estimated values, the mean
+and the sample standard deviation of the measured values, in the units of the files).
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from datetime import UTC, datetime
 
 from flopshot import __version__
 from flopshot.core.checks import CHECKS
+from flopshot.dataset.analysis_index import SD_TEXT, key_title, stat_number
 from flopshot.dataset.index import RecordSummary, folder_key
 from flopshot.dataset.stats import TRIGGER_SOURCES, SessionStats
 from flopshot.storage import names
@@ -307,6 +312,34 @@ def _labels_table(records: Sequence[RecordSummary]) -> str:
     )
 
 
+def _shot_data_table(s: SessionStats) -> str:
+    """The shot data of the shot records: the results and one row for each key."""
+    data = s.shot_data
+    counts = (
+        f"Results of the analysis ({s.shots} shot records): {data.results_ok} ok, "
+        f"{data.results_partial} partial, {data.results_failed} failed, "
+        f"{data.results_none} without a result. Results from one camera: {data.one_camera}."
+    )
+    head = "".join(
+        f"<th>{_e(h)}</th>"
+        for h in ("Shot data", "Measured", "Estimated", "Mean (measured)", "SD (measured)")
+    )
+    rows = "".join(
+        f"<tr><td>{_e(key_title(k.key))}</td><td>{k.measured}</td><td>{k.estimated}</td>"
+        f"<td>{_e(stat_number(k.key, k.mean))}</td><td>{_e(stat_number(k.key, k.sd))}</td></tr>"
+        for k in data.keys
+    )
+    note = (
+        "Measured and Estimated: the number of values with that status. The mean and the SD "
+        f"({SD_TEXT}) are of the measured values only; empty: not sufficient values."
+    )
+    return (
+        f'<h3>Shot data</h3><p class="meta">{_e(counts)}</p>'
+        f"<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
+        f'<p class="meta">{_e(note)}</p>'
+    )
+
+
 def _session_title(s: SessionStats) -> str:
     """The session name, marked if the statistics are of a synthetic session."""
     return f"{s.session_name} (synthetic)" if s.synthetic else s.session_name
@@ -328,8 +361,16 @@ def _session_section(s: SessionStats, records: Sequence[RecordSummary]) -> str:
         key=lambda kv: (order.index(kv[0]) if kv[0] in order else len(order), kv[0]),
     )
     failed = [(name, count, "fail") for name, count in checks]
+    data = s.shot_data
+    results = [
+        ("ok", data.results_ok, "pass"),
+        ("partial", data.results_partial, "missed"),
+        ("failed", data.results_failed, "fail"),
+        ("no result", data.results_none, "s1"),
+    ]
     charts = [
         hbar_chart("Verdicts", verdicts),
+        hbar_chart("Analysis results (shots)", results),
         hbar_chart("Trigger sources (shots)", triggers)
         or _figure("Trigger sources (shots)", '<p class="empty">No shots.</p>'),
         hbar_chart("Failed checks (shots)", failed)
@@ -340,7 +381,8 @@ def _session_section(s: SessionStats, records: Sequence[RecordSummary]) -> str:
         f"<section><h2>{_e(_session_title(s))}</h2>"
         f'<p class="meta">{_e(folder)} &middot; start {_e(_local(s.session_start_utc))}</p>'
         f'<div class="charts">{"".join(charts)}</div>'
-        f"<h3>Counts</h3>{_counts_table(s)}{_labels_table(records)}</section>"
+        f"<h3>Counts</h3>{_counts_table(s)}{_shot_data_table(s)}{_labels_table(records)}"
+        "</section>"
     )
 
 

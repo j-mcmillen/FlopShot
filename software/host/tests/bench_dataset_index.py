@@ -1,10 +1,13 @@
 """Time of the dataset index for a large data root (not a test: run it by hand).
 
-    uv run python tests/bench_dataset_index.py [SESSIONS] [RECORDS] [THREADS]
+    uv run python tests/bench_dataset_index.py [SESSIONS] [RECORDS] [THREADS] [RESULTS]
 
 Makes SESSIONS x RECORDS records (default 50 x 500) in a temporary folder with the JSON files
 of the example session (no images: the index does not read them), then measures the first
 read of all records, a second call (cache) and one ``refresh`` of one session.
+
+RESULTS (default 1): 1 gives each record the ``analysis.json`` of the example session, so that
+the index reads the shot data of each record (issue #92); 0 gives no analysis result file.
 """
 
 from __future__ import annotations
@@ -22,10 +25,11 @@ EXAMPLE = (
 )
 
 
-def make_root(root: Path, sessions: int, records: int) -> None:
+def make_root(root: Path, sessions: int, records: int, results: bool = True) -> None:
     shot = (EXAMPLE / "records/0001_shot/shot.json").read_bytes()
     labels = (EXAMPLE / "records/0001_shot/labels.json").read_bytes()
     session = (EXAMPLE / "session.json").read_bytes()
+    analysis = (EXAMPLE / "records/0001_shot/analysis.json").read_bytes()
     for s in range(sessions):
         folder = root / f"2026-12-{1 + s % 28:02d}_{100000 + s:06d}_bench-{s}"
         (folder / "records").mkdir(parents=True)
@@ -35,17 +39,24 @@ def make_root(root: Path, sessions: int, records: int) -> None:
             rec.mkdir()
             (rec / "shot.json").write_bytes(shot)
             (rec / "labels.json").write_bytes(labels)
+            if results:
+                (rec / "analysis.json").write_bytes(analysis)
 
 
 def main() -> None:
     sessions = int(sys.argv[1]) if len(sys.argv) > 1 else 50
     records = int(sys.argv[2]) if len(sys.argv) > 2 else 500
     threads = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    results = (int(sys.argv[4]) if len(sys.argv) > 4 else 1) != 0
     root = Path(tempfile.mkdtemp(prefix="flopshot-bench-"))
     try:
         t0 = time.perf_counter()
-        make_root(root, sessions, records)
-        print(f"made {sessions} x {records} records in {time.perf_counter() - t0:.1f} s")
+        make_root(root, sessions, records, results)
+        with_results = "with" if results else "without"
+        print(
+            f"made {sessions} x {records} records {with_results} analysis results "
+            f"in {time.perf_counter() - t0:.1f} s"
+        )
         index = DataIndex(root, read_threads=threads)
         t0 = time.perf_counter()
         found = index.sessions()

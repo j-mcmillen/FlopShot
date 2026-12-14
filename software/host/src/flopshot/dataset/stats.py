@@ -14,6 +14,13 @@ of records that has real records do not count the records of synthetic sessions
 (``synthetic_excluded`` gives their number), unless ``include_synthetic`` is true. The
 statistics of synthetic records only have ``synthetic`` true. ``stats_by_session`` gives one
 ``SessionStats`` for each session, so it never mixes them.
+
+Shot data (issue #92, ``SessionStats.shot_data``, ``flopshot.dataset.analysis_index``): the
+results of the shot records (ok, partial, failed, no result), the results from one camera,
+and for each shot data key the number of measured and of estimated values and the mean and
+the sample standard deviation (divisor n - 1) of the MEASURED values. The values keep the
+units of the files (m/s, degrees, RPM). The same rule for synthetic sessions applies. All
+shot records count, also the false triggers (as ``trigger_counts``).
 """
 
 from __future__ import annotations
@@ -30,7 +37,9 @@ from typing import Any
 
 from flopshot.core.checks import CHECKS, REAL_SHOT_CHECKS
 from flopshot.core.counts import SessionCounter
+from flopshot.dataset.analysis_index import ShotDataStats, shot_data_stats
 from flopshot.dataset.index import RecordSummary, folder_key
+from flopshot.dataset.shotdata import KEY_NAMES
 from flopshot.storage import names
 from flopshot.storage.fileio import rename_with_retry, write_bytes_durable
 from flopshot.storage.model import (
@@ -55,7 +64,8 @@ class SessionStats:
     the shots with the trigger "radar" and the verdict "pass". ``ball_images_in_a_row``: as
     the session row (target 100). ``in_a_row_series``: the value after each attempt, for the
     chart of the report. ``trigger_counts`` and ``failed_check_counts`` count the shot records
-    (all shots, also the false triggers).
+    (all shots, also the false triggers). ``shot_data``: the shot data of the shot records
+    (module text).
     """
 
     session_folder: Path | None
@@ -82,6 +92,7 @@ class SessionStats:
     in_a_row_series: tuple[int, ...] = ()
     synthetic: bool = False
     synthetic_excluded: int = 0
+    shot_data: ShotDataStats = ShotDataStats()
 
 
 def _stand_in(r: RecordSummary, number: int) -> ShotRecord | MissedRecord:
@@ -193,6 +204,7 @@ def session_stats(
         in_a_row_series=tuple(series),
         synthetic=bool(ordered) and all(getattr(r, "synthetic", False) for r in ordered),
         synthetic_excluded=excluded,
+        shot_data=shot_data_stats(shots),
     )
 
 
@@ -212,6 +224,29 @@ def stats_by_session(records: Iterable[RecordSummary]) -> list[SessionStats]:
 def _ordered_keys(known: Sequence[str], found: Iterable[str]) -> list[str]:
     extra = sorted(set(found) - set(known))
     return [*known, *extra]
+
+
+#: The CSV columns of the results: the shot records by ``result`` (``results_none``: no result
+#: that can be read) and the results from one camera only.
+RESULT_COLUMNS = (
+    "results_ok",
+    "results_partial",
+    "results_failed",
+    "results_none",
+    "results_one_camera",
+)
+#: The CSV columns of each shot data key: ``<key>_measured`` and ``<key>_estimated`` (numbers
+#: of values), ``<key>_mean`` and ``<key>_sd`` (of the measured values, in the unit of the
+#: key; ``_sd`` is the sample standard deviation, divisor n - 1). Empty: not sufficient values.
+KEY_COLUMN_ENDS = ("measured", "estimated", "mean", "sd")
+SHOT_DATA_COLUMNS = (
+    *RESULT_COLUMNS,
+    *(f"{key}_{end}" for key in KEY_NAMES for end in KEY_COLUMN_ENDS),
+)
+
+
+def _csv_number(value: float | None) -> str:
+    return "" if value is None else f"{value:.4f}"
 
 
 def csv_columns(stats: Sequence[SessionStats]) -> list[str]:
@@ -242,6 +277,7 @@ def csv_columns(stats: Sequence[SessionStats]) -> list[str]:
         "real_shots",
         *(f"trigger_{t}" for t in triggers),
         *(f"failed_{c}" for c in checks),
+        *SHOT_DATA_COLUMNS,
     ]
 
 
@@ -276,6 +312,19 @@ def csv_rows(stats: Sequence[SessionStats]) -> list[dict[str, Any]]:
                 row[col] = s.trigger_counts.get(col.removeprefix("trigger_"), 0)
             elif col.startswith("failed_"):
                 row[col] = s.failed_check_counts.get(col.removeprefix("failed_"), 0)
+        data = s.shot_data
+        row.update(
+            results_ok=data.results_ok,
+            results_partial=data.results_partial,
+            results_failed=data.results_failed,
+            results_none=data.results_none,
+            results_one_camera=data.one_camera,
+        )
+        for k in data.keys:
+            row[f"{k.key}_measured"] = k.measured
+            row[f"{k.key}_estimated"] = k.estimated
+            row[f"{k.key}_mean"] = _csv_number(k.mean)
+            row[f"{k.key}_sd"] = _csv_number(k.sd)
         rows.append(row)
     return rows
 

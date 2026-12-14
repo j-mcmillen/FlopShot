@@ -49,6 +49,9 @@ def result_text(result: Any, records: int, dest: Path) -> str:
         count = records
     folder = getattr(result, "dest", None) or getattr(result, "folder", None) or dest
     text = f"Export complete: {count} records in {folder}."
+    with_analysis = getattr(result, "with_analysis", None)
+    if isinstance(with_analysis, int) and not isinstance(with_analysis, bool):
+        text += f" Shot data: {with_analysis} of {count} records."
     for name in ("problems", "warnings", "errors", "skipped"):
         value = getattr(result, name, None)
         if value:
