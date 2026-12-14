@@ -402,7 +402,9 @@ def unpack(key: str, data: bytes) -> np.ndarray:
         if hashlib.sha256(electrons.tobytes()).hexdigest() != head["sha256"]:
             raise ValueError("the checksum of the array is wrong")
     except Exception as exc:  # each error of a damaged file: a new render
-        raise ValueError(f"a damaged file of the cache: {type(exc).__name__}") from exc
+        raise ValueError(
+            f"a damaged file of the cache: {type(exc).__name__} {str(exc)[:200]}"
+        ) from exc
     return electrons
 
 
@@ -502,10 +504,10 @@ def _verify() -> bool:
 
 _MISSING = object()
 #: Values that cannot change in place: equal identity is equal value.
-_IMMUTABLE = (type(None), bool, int, float, complex, str, bytes, enum.Enum)
+_IMMUTABLE = (type(None), bool, int, float, complex, str, bytes, enum.Enum, np.generic)
 #: The other values that ``code_is_changed`` examines (with their fingerprint): containers,
 #: arrays and dataclass objects.
-_VALUES = (np.ndarray, np.generic, tuple, list, dict, set, frozenset)
+_VALUES = (np.ndarray, tuple, list, dict, set, frozenset)
 _CODE = (
     types.FunctionType,
     type,
