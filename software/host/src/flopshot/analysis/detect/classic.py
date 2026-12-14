@@ -79,9 +79,11 @@ Steps (all thresholds are first values):
      0.08 of its area is outside it.
    - Version 1.6.0 (issue #241): two circles of the region are the same ball image if less
      than ``MERGED_OWN_PART_MIN`` (0.10) of the area of one of them is outside the other one
-     (``own_part``). Of the two, the circle whose refinement of step 6a with the pixels of
-     the two circles moves less stays, if it moves ``shading.MAX_SHIFT_FRACTION`` (0.15) x
-     ``r`` or less; else none of the two stays (``_without_same_image``, ``_hold_shift``).
+     (``own_part``). If the frame cuts one of the two: the circle whose refinement of step 6a
+     with the pixels of the two circles moves less stays, if it moves
+     ``shading.MAX_SHIFT_FRACTION`` (0.15) x ``r`` or less, else none of the two (review of
+     pull request #266, finding F1). Else the circle with the larger arc of edge points stays
+     (``_without_same_image``, ``_hold_shift``).
 
 11. The saturated core of a lost region (version 1.4.0, integration of Vision 6; review of
    pull request #213, finding A9). With a club in the frame, the saturated ball at rest and the
@@ -158,8 +160,9 @@ DETECTOR_NAME = "classic"
 #: #241): a ball image that the edge of the frame cuts (step 6a: the refinement is used after a
 #: second run that agrees; no observation above ``CUT_PART_MAX`` and for a cut circle without a
 #: refinement; a part of the uncertainty for the cut), and in step 10 two circles that are the
-#: same ball image give one observation (``MERGED_OWN_PART_MIN``; the circle whose refinement
-#: with the pixels of the two circles holds stays: review of pull request #266, finding F1).
+#: same ball image give one observation (``MERGED_OWN_PART_MIN``; for a pair that the frame cuts
+#: the circle whose refinement with the pixels of the two circles holds: review of pull request
+#: #266, finding F1).
 DETECTOR_VERSION = "1.6.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -252,9 +255,9 @@ MERGED_SIGMA_FRACTION = 0.02
 #: less than this part of the area of one of them is outside the other one (``own_part``). Two
 #: equal circles with their centres 0.157 r apart have this part: the rule is the rule
 #: ``MERGED_SEPARATION_FRACTION`` (the same image if the centres are near) for two circles of
-#: different radii. Of the two, the circle whose refinement with the pixels of the two circles
-#: moves less stays, if it moves ``shading.MAX_SHIFT_FRACTION`` x ``r`` or less (the gate of the
-#: shift of step 6a); else none of the two stays (``_without_same_image``).
+#: different radii. Of the two, the circle with the larger arc of edge points stays; if the frame
+#: cuts one of them, the circle whose refinement with the pixels of the two circles moves less,
+#: and only if it moves ``shading.MAX_SHIFT_FRACTION`` x ``r`` or less (``_without_same_image``).
 MERGED_OWN_PART_MIN = 0.10
 #: Step 11 (version 1.4.0): the grey level of the saturated core of a lost region, and the
 #: area limits of a core part relative to pi x ``ball_r_max_px``^2.
@@ -975,7 +978,7 @@ def _balls_to_step_10(
                 edges, fit = sources[i]
                 return _hold_shift(image, region, context, search, edges, fit, out[i], exclude)
 
-            return tuple(_without_same_image(out, shift))
+            return tuple(_without_same_image(out, shift, image.shape))
     single = single_observation()
     if single is None:
         return ()
@@ -1030,43 +1033,69 @@ def _hold_shift(
 
 
 def _without_same_image(
-    balls: list[BallObservation], shift: Callable[[int, int], float]
+    balls: list[BallObservation],
+    shift: Callable[[int, int], float],
+    shape: tuple[int, ...],
 ) -> list[BallObservation]:
     """Step 10 (version 1.6.0): one observation for one ball image. Two circles of the region
     are the same ball image if less than ``MERGED_OWN_PART_MIN`` of the area of one of them is
-    outside the other one (``own_part``). Of the two, the circle whose refinement moves less
-    stays, if it moves ``shading.MAX_SHIFT_FRACTION`` x ``r`` or less; else none of the two
-    stays. ``shift(i, j)``: the shift (px) of the refinement of step 6a from the circle of
-    ``balls[i]`` with the pixels of the circles i and j (``_hold_shift``).
+    outside the other one (``own_part``). Which one stays:
+
+    - If the frame (``shape``: height, width) cuts one of the two circles (``cut_part``): the
+      circle whose refinement moves less stays, if it moves ``shading.MAX_SHIFT_FRACTION`` x
+      ``r`` or less; else none of the two stays. ``shift(i, j)``: the shift (px) of the
+      refinement of step 6a from the circle of ``balls[i]`` with the pixels of the circles i
+      and j (``_hold_shift``). These pairs come first, in the order of the observations.
+    - Else the circle with the larger arc of edge points stays (then the higher confidence).
 
     The circle search can give a second circle for one ball image: a smaller circle inside the
     ball at rest through a part of its outline, or a larger circle around the ball at rest and
     a moving image that it hides in part. The refinement of step 6a does not refuse such a
     circle, because it runs without the pixels inside the other circles: a circle inside
-    another one keeps almost no pixel of its own. With the pixels of the two circles, the
-    refinement from the false circle runs to the ball image (a shift of 0.076 r to 0.50 r on
-    synthetic frames), and the refinement from the true circle stays (0.067 r or less). The
-    arc of edge points (the rule before the review of pull request #266) is shorter for a ball
-    image that the frame cuts, thus it kept the false circle there. The pairs are examined in
-    the order of the observations; the order of the other observations does not change."""
-    gate = shading.MAX_SHIFT_FRACTION
+    another one keeps almost no pixel of its own. The false circle has the smaller arc of edge
+    points, but the frame removes a part of the outline of a cut circle: then the arc of the
+    true circle can be the smaller one (review of pull request #266, finding F1). With the
+    pixels of the two circles, the refinement from the false circle runs to the ball image (a
+    shift of 0.076 r to 0.50 r on synthetic frames), and the refinement from the true circle
+    stays (0.067 r or less). A round object of the scene that is not a ball can hold better
+    than the ball image (a sphere almost inside it): thus the arc stays the rule for the
+    circles that the frame does not cut (vision-design.md section 7.3, step 10). The order of
+    the other observations does not change."""
+    n = len(balls)
+    cut = [cut_part(b.x, b.y, b.r, shape) > 0.0 for b in balls]
+
+    def same(i: int, j: int) -> bool:
+        a, b = balls[i], balls[j]
+        part = min(own_part(a.x, a.y, a.r, b.x, b.y, b.r), own_part(b.x, b.y, b.r, a.x, a.y, a.r))
+        return part < MERGED_OWN_PART_MIN
+
     removed: set[int] = set()
-    for i, a in enumerate(balls):
-        for j in range(i + 1, len(balls)):
-            b = balls[j]
-            if i in removed or j in removed:
-                continue
-            part = min(
-                own_part(a.x, a.y, a.r, b.x, b.y, b.r), own_part(b.x, b.y, b.r, a.x, a.y, a.r)
-            )
-            if part >= MERGED_OWN_PART_MIN:
+    for i in range(n):
+        for j in range(i + 1, n):
+            if i in removed or j in removed or not (cut[i] or cut[j]) or not same(i, j):
                 continue
             si, sj = shift(i, j), shift(j, i)
             keep, moved = (i, si) if si <= sj else (j, sj)
             removed.add(j if keep == i else i)
-            if not moved <= gate * balls[keep].r:
+            if not moved <= shading.MAX_SHIFT_FRACTION * balls[keep].r:
                 removed.add(keep)
-    return [b for k, b in enumerate(balls) if k not in removed]
+    keep = [k for k in range(n) if k not in removed]
+
+    def key(k: int) -> tuple[float, float]:
+        return (balls[k].arc_deg, balls[k].confidence)
+
+    while True:
+        worst: int | None = None
+        for m, i in enumerate(keep):
+            for j in keep[m + 1 :]:
+                if not same(i, j):
+                    continue
+                loser = i if key(i) < key(j) else j
+                if worst is None or key(loser) < key(worst):
+                    worst = loser
+        if worst is None:
+            return [balls[k] for k in keep]
+        keep.remove(worst)
 
 
 # --- Step 12: the fit of ball images that overlap ------------------------------------------

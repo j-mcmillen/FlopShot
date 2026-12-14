@@ -464,70 +464,81 @@ def test_the_part_of_a_circle_outside_another_one() -> None:
     )
 
 
-def _rule(balls: list[BallObservation], shifts: dict[int, float]) -> list[BallObservation]:
-    """``classic._without_same_image`` with the shift of the refinement of each observation
-    (px, by ``id``) and the record of the calls."""
+def _rule(
+    balls: list[BallObservation], shifts: dict[int, float] | None = None
+) -> list[BallObservation]:
+    """``classic._without_same_image`` (a frame of 800 x 1280) with the shift of the refinement
+    of each observation (px, by ``id``) and the record of the calls in ``_rule.calls``."""
     calls: list[tuple[int, int]] = []
 
     def shift(i: int, j: int) -> float:
         calls.append((i, j))
+        assert shifts is not None
         return shifts[id(balls[i])]
 
-    out = classic._without_same_image(balls, shift)
+    out = classic._without_same_image(balls, shift, SHAPE)
     _rule.calls = calls  # type: ignore[attr-defined]
     return out
 
 
 def test_two_circles_of_one_ball_image_give_one_observation() -> None:
+    # Circles that the frame does not cut: the circle with the larger arc stays, and the shift
+    # of the refinement is not measured.
     rest = _obs(228.4, 574.5, 54.8, 264.0)
     first = _obs(288.0, 562.0, 55.0, 160.0)
     # The case of the benchmark (study, 0.5 m, camera B): a third circle inside the ball at
-    # rest, through its top point, 9 px to 10 px smaller. With the pixels of the two circles,
-    # its refinement runs to the ball at rest (measured: about 9 px), that of the ball at rest
-    # stays (0.2 px or less).
+    # rest, through its top point, 9 px to 10 px smaller, with a smaller arc.
     inside = _obs(228.1, 565.0, 45.4, 163.0)
-    shifts = {id(rest): 0.2, id(first): 0.1, id(inside): 9.0}
-    assert _rule([inside, rest, first], shifts) == [rest, first]
-    assert _rule([rest, first, inside], shifts) == [rest, first]
+    assert _rule([inside, rest, first]) == [rest, first]
+    assert _rule([rest, first, inside]) == [rest, first]
     # The case of a slow wedge (study-7, 0.5 m, record 74): a larger circle around the ball at
-    # rest and a first image that it hides in part (measured: 5.3 px against 0.6 px). The
-    # larger circle does not stay ("the larger" is not the rule).
+    # rest and a first image that it hides in part. The larger circle has the smaller arc: it
+    # does not stay ("the larger" is not the rule).
     around = _obs(239.0, 575.5, 69.6, 129.0)
     assert classic.own_part(rest.x, rest.y, rest.r, around.x, around.y, around.r) < 0.10
-    shifts[id(around)] = 5.3
-    shifts[id(rest)] = 0.6
-    assert _rule([around, rest], shifts) == [rest]
-    assert _rule([rest, around], shifts) == [rest]
-    # The case of the review of pull request #266 (finding F1): the top edge cuts the true
-    # image (half of it), and the false circle inside it has the larger arc of edge points. The
-    # arc is not the rule: the refinement of the false circle runs to the true one (14.9 px).
-    true = _obs(571.8, 353.8, 58.1, 138.1)
-    false = _obs(555.0, 353.0, 44.3, 151.9)
-    shifts.update({id(true): 0.4, id(false): 14.9})
+    assert _rule([around, rest]) == [rest]
+    # Equal arcs: the higher confidence stays.
+    twin = replace(inside, arc_deg=rest.arc_deg, confidence=0.9)
+    assert _rule([rest, twin]) == [twin]
+    # Two images that are separate keep their two observations, also with a small arc.
+    assert _rule([rest, first]) == [rest, first]
+    assert _rule([]) == [] and _rule([rest]) == [rest]
+
+
+def test_two_circles_of_one_ball_image_that_the_frame_cuts() -> None:
+    # The case of the review of pull request #266 (finding F1; the test with the rendered frame
+    # is below): the top edge cuts the true image by half, and the false circle inside it has
+    # the larger arc of edge points (the frame removes a part of the outline). The circle whose
+    # refinement with the pixels of the two circles moves less stays (measured: the false one
+    # runs 14.9 px to the true one, the true one moves 0.44 px).
+    true = _obs(571.8, -0.2, 58.1, 138.1)
+    false = _obs(555.0, -1.0, 44.3, 151.9)
+    assert classic.cut_part(true.x, true.y, true.r, SHAPE) > 0.0
+    assert classic.own_part(false.x, false.y, false.r, true.x, true.y, true.r) < 0.10
+    shifts = {id(true): 0.44, id(false): 14.9}
     assert _rule([false, true], shifts) == [true]
-    # Two images that are separate keep their two observations, and the shift is not
-    # measured.
-    assert _rule([rest, first], shifts) == [rest, first]
-    assert _rule.calls == []  # type: ignore[attr-defined]
-    assert _rule([], shifts) == [] and _rule([rest], shifts) == [rest]
-
-
-def test_none_of_two_circles_of_one_ball_image_stays_if_none_holds() -> None:
+    assert sorted(_rule.calls) == [(0, 1), (1, 0)]  # type: ignore[attr-defined]
+    assert _rule([true, false], shifts) == [true]
+    # One cut circle of the two is enough (the false circle inside the frame).
+    inner = _obs(571.8, 30.0, 29.6, 200.0)
+    assert classic.cut_part(inner.x, inner.y, inner.r, SHAPE) == 0.0
+    assert classic.own_part(inner.x, inner.y, inner.r, true.x, true.y, true.r) < 0.10
+    assert _rule([inner, true], {id(true): 0.44, id(inner): 12.0}) == [true]
     # The gate of the shift of step 6a (0.15 r) at its two sides, for the circle that moves
-    # less. Measured in the benchmark sessions: two false circles of one ball at rest (the circle
-    # of the ball at rest itself is wrong, 8 px and 15 px) moved 0.18 r and more; none stays.
-    gate = shading.MAX_SHIFT_FRACTION
-    assert gate == 0.15
-    a = _obs(300.0, 400.0, 50.0, 300.0)
-    b = _obs(303.0, 404.0, 45.0, 150.0)
+    # less: else none of the two stays (measured in the benchmark sessions: two false circles
+    # of one ball at rest moved 0.17 r and more).
+    assert shading.MAX_SHIFT_FRACTION == 0.15
     for moved, stays in ((0.149, True), (0.151, False)):
-        shifts = {id(a): moved * a.r, id(b): 0.3 * b.r}
-        assert _rule([a, b], shifts) == ([a] if stays else [])
-        assert sorted(_rule.calls) == [(0, 1), (1, 0)]  # type: ignore[attr-defined]
-        assert _rule([b, a], shifts) == ([a] if stays else [])
+        shifts = {id(true): moved * true.r, id(false): 0.3 * false.r}
+        assert _rule([false, true], shifts) == ([true] if stays else [])
+        assert _rule([true, false], shifts) == ([true] if stays else [])
     # A refinement without a result (an infinite shift) never stays.
-    assert _rule([a, b], {id(a): math.inf, id(b): math.inf}) == []
-    assert _rule([a, b], {id(a): math.inf, id(b): 1.0}) == [b]
+    assert _rule([true, false], {id(true): math.inf, id(false): math.inf}) == []
+    assert _rule([true, false], {id(true): math.inf, id(false): 1.0}) == [false]
+    # A cut circle and a separate image: no shift is measured.
+    far = _obs(700.0, 60.0, 55.0, 300.0)
+    assert _rule([true, far], shifts) == [true, far]
+    assert _rule.calls == []  # type: ignore[attr-defined]
 
 
 def test_the_limit_of_the_same_ball_image() -> None:
@@ -538,17 +549,15 @@ def test_the_limit_of_the_same_ball_image() -> None:
     far = _obs(300.0 + 0.165 * 55.0, 400.0, 55.0, 150.0)
     assert classic.own_part(near.x, near.y, near.r, a.x, a.y, a.r) < classic.MERGED_OWN_PART_MIN
     assert classic.own_part(far.x, far.y, far.r, a.x, a.y, a.r) > classic.MERGED_OWN_PART_MIN
-    shifts = {id(a): 0.1, id(near): 8.0, id(far): 8.0}
-    assert _rule([a, near], shifts) == [a]
-    assert _rule([a, far], shifts) == [a, far]
+    assert _rule([a, near]) == [a]
+    assert _rule([a, far]) == [a, far]
     # A smaller circle that is 0.12 of its area outside the larger one is a separate image.
     # A smaller circle: the same image if less than 0.10 of its area is outside the larger one.
     for dy, same in ((19.0, True), (21.0, False)):
         small = _obs(300.0, 400.0 - dy, 45.0, 150.0)
         part = classic.own_part(small.x, small.y, small.r, a.x, a.y, a.r)
         assert (part < classic.MERGED_OWN_PART_MIN) is same and 0.06 < part < 0.14
-        shifts[id(small)] = 8.0
-        assert _rule([a, small], shifts) == ([a] if same else [a, small])
+        assert _rule([a, small]) == ([a] if same else [a, small])
 
 
 def _top_cut_with_gain() -> tuple[np.ndarray, DetectContext, tuple[float, float, float]]:
@@ -591,7 +600,8 @@ def test_the_true_image_stays_when_the_frame_cuts_it_and_a_false_circle_is_insid
 ) -> None:
     # Detector 1.5.0 gave two refined circles for this image: the true one (0.08 px from the
     # truth, arc 138 degrees) and a false one inside it (16.8 px, radius 13.8 px too small, arc
-    # 152 degrees). The rule of step 10 with the arc kept the false one.
+    # 152 degrees). The rule of step 10 with the arc kept the false one. Here the frame cuts
+    # the two circles: the circle whose refinement holds stays.
     image, ctx, c = _top_cut_with_gain()
     assert classic.cut_part(*c, image.shape) == pytest.approx(0.497, abs=0.005)
     balls = ClassicDetector().detect(image, ctx).balls
@@ -599,7 +609,7 @@ def test_the_true_image_stays_when_the_frame_cuts_it_and_a_false_circle_is_insid
     (b,) = near
     assert math.hypot(b.x - c[0], b.y - c[1]) < 0.5 and abs(b.r - c[2]) < 0.5
     # The detector applies the rule of step 10: without it, the two circles.
-    monkeypatch.setattr(classic, "_without_same_image", lambda balls, shift: list(balls))
+    monkeypatch.setattr(classic, "_without_same_image", lambda balls, *_: list(balls))
     balls = ClassicDetector().detect(image, ctx).balls
     near = [b for b in balls if math.hypot(b.x - c[0], b.y - c[1]) < 1.5 * c[2]]
     assert len(near) == 2
