@@ -77,6 +77,7 @@ import numpy as np
 from flopshot import __version__
 from flopshot.core.checks import SPEED_OF_SOUND_M_S
 from flopshot.core.config import MIC_DISTANCE_M
+from flopshot.dataset.analysis_index import result_notes, unreadable_note
 from flopshot.dataset.stats import csv_cell
 from flopshot.storage import names
 from flopshot.storage.fileio import rename_with_retry, write_bytes_durable
@@ -85,7 +86,6 @@ from flopshot.storage.results import (
     ResultFile,
     best_result,
     check_analysis_object,
-    read_analysis_file,
 )
 
 PROG = "flopshot-compare"
@@ -127,7 +127,6 @@ SUMMARY_COLUMNS = (
 
 #: The notes of the column ``note``.
 NOTE_NO_RESULT = "no analysis result"
-NOTE_LATER_FORMAT = "later format"
 NOTE_RADAR_NONE = "radar none"
 NOTE_CLUB_NONE = "club speed none"
 NOTE_MIC_FROM_ANALYSIS = "mic_difference_us from the analysis file, not calculated by the report"
@@ -221,36 +220,11 @@ def _text(v: Any) -> str:
     return v if isinstance(v, str) else ""
 
 
-def unreadable_note(path: Path) -> str:
-    """The note of an analysis result file that cannot be read: the file name and the type of
-    the error only. The text of the error is not used: it can contain the full path (also in
-    the repr form, with doubled backslashes), and the report has no path of a user folder."""
-    try:
-        read_analysis_file(path)
-    except Exception as exc:  # the type of each error that the reader gives
-        kind = type(exc).__name__
-    else:
-        kind = "the file changed during the run"
-    return f"{Path(path).name} cannot be read ({kind})"
-
-
 def _best(record_dir: Path) -> tuple[ResultFile | None, list[str]]:
     """The best analysis result of the record (section 12.2) that agrees with the format, and
     the notes of the files that do not count."""
     best = best_result(record_dir)
-    notes = [
-        *(unreadable_note(f.path) for f in best.unreadable),
-        *(
-            f"{NOTE_LATER_FORMAT}: {f.path.name} has a later format_version; a newer program "
-            "wrote it and this program cannot read it"
-            for f in best.later_format
-        ),
-        *(
-            f"{f.path.name} does not count: its analysis_version "
-            f"{(f.data or {}).get('analysis_version')!r} is not a version number"
-            for f in best.no_version
-        ),
-    ]
+    notes = result_notes(best)
     chosen = best.file
     if chosen is not None:
         problems = check_analysis_object(chosen.data)
