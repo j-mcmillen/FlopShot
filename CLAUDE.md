@@ -142,11 +142,9 @@ table names tiers, not versions.
 
 - When the main session starts an agent, it sets the model of the agent. Do not let an agent get
   the model of the main session by default when that model is above the limit of the table.
-- A session that works alone on a task (a cloud session or a background session) obeys the same
-  table. The agents that it starts for a build, a review or a correction use Opus at most.
-- When your session starts such a session for a build, it starts it with Opus at most. Your user
-  can ask for a different model for one task.
-- If your user starts such a session with a more capable model, the limits for its agents stay.
+- A session that works alone on a task (a cloud session or a background session) is the main
+  session of that task. It uses the most capable model that your user has, and it obeys the same
+  table: the agents that it starts for a build, a review or a correction use Opus at most.
 - Only your user changes a limit, and only for one task. The pull request description tells it.
 
 ## Rules that go with the flow
