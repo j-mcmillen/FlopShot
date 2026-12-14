@@ -25,6 +25,30 @@
    "height_m": 0.1,
    "note": "Model default rig; firmware default pattern (vision-design.md assumption A4)."
   },
+  "measured": {
+   "baseline_m": 0.2454336555590856,
+   "cameras": "measured",
+   "flash_count": 8,
+   "flash_period_us": 1750,
+   "flash_width_us": 12,
+   "flashes_before_impact": 2,
+   "height_m": 0.1,
+   "note": "The flash pattern of the profile study. The measured unit of the owner (flopshot.synth.measured): each camera has its measured lens with the distortion, camera B is at its measured position, and the placement is that of the study for this rig. The values are first values: a new measurement changes the images of this profile.",
+   "unit": "measured",
+   "unit_source": "stereo calibration of the unit of the owner, 12 December 2026, with the 850 nm filters and an infrared lamp; values: issue #219, comment 'The full values of the stereo calibration with the 850 nm filters, 12 December 2026'; comparison with room light: issue #75; first values (the camera calibration of the app will replace them)"
+  },
+  "measured-7": {
+   "baseline_m": 0.2454336555590856,
+   "cameras": "measured",
+   "flash_count": 7,
+   "flash_period_us": 2000,
+   "flash_width_us": 12,
+   "flashes_before_impact": 2,
+   "height_m": 0.1,
+   "note": "The flash pattern of the profile study-7. The measured unit of the owner (flopshot.synth.measured): each camera has its measured lens with the distortion, camera B is at its measured position, and the placement is that of the study for this rig. The values are first values: a new measurement changes the images of this profile.",
+   "unit": "measured",
+   "unit_source": "stereo calibration of the unit of the owner, 12 December 2026, with the 850 nm filters and an infrared lamp; values: issue #219, comment 'The full values of the stereo calibration with the 850 nm filters, 12 December 2026'; comparison with room light: issue #75; first values (the camera calibration of the app will replace them)"
+  },
   "study": {
    "baseline_m": 0.25,
    "cameras": "toed",
@@ -424,6 +448,762 @@
     "linux-x86_64": "9ddb097942e4bd8490f872060914425b6548fc499ff0b32177a0e97dd7f656cf"
    },
    "spec": "02aca6f2d0165daec76ccc035481171e51a970aa681faa143840f73f46cc47cb"
+  },
+  "ci/measured-7/chips/0.50m/chips-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "cd7f722fb3a179fb1a11a991830a134587bb1116be31b041337a8dc375773c63"
+   },
+   "pixels": {
+    "linux-x86_64": "bff7875bccd60ebda9fc2e490540ab6c090427d38bc86d977b43421bc1525232"
+   },
+   "spec": "c21a3c32dd2fae0db96444cdecc8fe225cb2c289d36d8e4c02db129086142188"
+  },
+  "ci/measured-7/chips/0.60m/chips-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "f77b0e2ef593abaa37cdf01ea36ee430dbced9fa2b82a5b36b886f68b35f8b7f"
+   },
+   "pixels": {
+    "linux-x86_64": "9aa0fb3d9de6797f32af9a00be5334a181c3d3ac37589e9816d95c6311bb4e7f"
+   },
+   "spec": "53f69c855ef57d04bb4e19ea788d96c7fd0e5b955c0ea72b3e97974b80e52032"
+  },
+  "ci/measured-7/chips/0.70m/chips-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "98a1580070e5d6e1b932a34b099d2903b8513209b0a4d2303fcc8e2804cac308"
+   },
+   "pixels": {
+    "linux-x86_64": "917ad91861beac1ad311d868bb5239e1a5fd4d3be9b71baa2df29083167b14e4"
+   },
+   "spec": "64dcd442caffca5b871719004d91fe9bbbfb1be4c806fb2e9d230399a32fc42a"
+  },
+  "ci/measured-7/club-cover/0.50m/club-cover-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "f5397f61a6e51c3035e3e89f170f2929db550db85a45fd51ae6e63d338303b73"
+   },
+   "pixels": {
+    "linux-x86_64": "a6c37339a4cf63b687e080a4f7bb47762a7944e740fbcafb2d2fcdf551c411fc"
+   },
+   "spec": "ccf528643dd48f1ec1d21b71709c417621db0aa589d0ff4feb7ff43687eefa86"
+  },
+  "ci/measured-7/club-cover/0.60m/club-cover-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "2d06a8cc617099d3cecc8010989b8c81c9a832198dbdfaa11872e46c9817aa7b"
+   },
+   "pixels": {
+    "linux-x86_64": "d1c7fe7788f104972ee18ede26d32e1c646f6ee6d4fdb017e98c1afed2ed9784"
+   },
+   "spec": "ed70e19d4aaf39f236d55f6c8c5baa5f65c2ebb86da45f89dc6bc8afde68a71a"
+  },
+  "ci/measured-7/club-cover/0.70m/club-cover-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "32189de9be3abbf12ab09ae62e8174fe9d4a373515e45bdc77724bc6a8cc5503"
+   },
+   "pixels": {
+    "linux-x86_64": "a9854081632e56457468291f07c6a01b1c02713bc0647a87aa6d24ee2ce8764e"
+   },
+   "spec": "8560f198206dfb626d6949942271414786db5215f51de77ece2ca9778914cd23"
+  },
+  "ci/measured-7/difficult-glare/0.50m/difficult-glare-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "778c8d5feb71c139781af8356731e95bfe67bf937e1b8fcb490829b7ea30929d"
+   },
+   "pixels": {
+    "linux-x86_64": "40d9988a3b142a71de5023fc313f239c97adf0513c11c9454f2cb68af18f9a81"
+   },
+   "spec": "050b78473347aa79e53324e439930987445b129601e960c26d3c1c16b1c59947"
+  },
+  "ci/measured-7/difficult-glare/0.60m/difficult-glare-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "04a1cd7590f68a3fa816fdc640b49cac1e0b00c082411446c6a5832b1276e389"
+   },
+   "pixels": {
+    "linux-x86_64": "7eb63ed607d06dae51e0d146df07d3e09400490b26a4ae5596b340cd77316e1c"
+   },
+   "spec": "48035463a5f7e9c0cfde0e7f81f268efe1cb831c0977a39b82ad4e053124b795"
+  },
+  "ci/measured-7/difficult-glare/0.70m/difficult-glare-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "246e21af63c2ba071d7cf9eb5eb8eea70bb40fafaecdec653bdb1ea88785eb49"
+   },
+   "pixels": {
+    "linux-x86_64": "2c423dcc0baedf74f2c794689c98c3dde2093565e472da84cff136d15217f8b9"
+   },
+   "spec": "1dde40e7c0a9b496eee611459e3d1db90c8e9060f5cdf079741cba44547302f1"
+  },
+  "ci/measured-7/difficult-out/0.50m/difficult-out-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "0a45d8b7ea6917534d00abcbc7a8069ce76246dce8a536c678c9ace226a1e1fe"
+   },
+   "pixels": {
+    "linux-x86_64": "eb3b017ce07ef2508f70b6738747f2f0af56255737e130b4f5e1b4cf9de82dc2"
+   },
+   "spec": "a7e01f047907603d2daa68e327405133f091fab0ba67657e170f8941bf676307"
+  },
+  "ci/measured-7/difficult-out/0.60m/difficult-out-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "98e61c7a5a3ebda7134c9ba3a3b4655655159c48c7847f559f6a2fdf1cdc64f0"
+   },
+   "pixels": {
+    "linux-x86_64": "0f3cd1ab5dbfbd0050ffc30355f308a9a489373ededdcc50176ddfa998175dd6"
+   },
+   "spec": "582915ac4c032315bfb64db43cd504dd8f046794c5e4386f75635462b284cf51"
+  },
+  "ci/measured-7/difficult-out/0.70m/difficult-out-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "701bddffed5af6a3873cd7595f1583f58952809cd4ebcdf208e28e66b690c9bf"
+   },
+   "pixels": {
+    "linux-x86_64": "9d0748db33d1f60fc4e17e4dad3a45a5630cfc1f81abdc38fe84647f3dc1dd04"
+   },
+   "spec": "473f9b3a38282b3c64177096dd5a0b0be3f5a27a862e95acc417824924dc33b4"
+  },
+  "ci/measured-7/difficult-round/0.50m/difficult-round-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "f69362d2e6bd5e09b3317ded441d215247b8ff5483c738e29045754117acb46d"
+   },
+   "pixels": {
+    "linux-x86_64": "9b96b5fc0b0286719d5767ebd5957ec071f8aec36c1b9a4c9359549138459366"
+   },
+   "spec": "e298c117ef419976f482405ecf26056d401b608119ddb777687cccbe77128f1c"
+  },
+  "ci/measured-7/difficult-round/0.60m/difficult-round-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "f6cdeabff19465f7908d0b8f009616dc6f5fa0182b627deee08b3ad023168be2"
+   },
+   "pixels": {
+    "linux-x86_64": "01b7b43ae100e38abad94d709b308c93e6e0025ece297c06412638906131d5b3"
+   },
+   "spec": "a02630f775660bde2fd264ba4c272734c595d3b5178109a2b39611b0707c10a6"
+  },
+  "ci/measured-7/difficult-round/0.70m/difficult-round-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "dfd29176c1193faca4b79feaac2d67c1808b0d86039022d5b2992dc2968c2396"
+   },
+   "pixels": {
+    "linux-x86_64": "2da776ba70986e2dd3669c04bb095a458538229b02db4db586eedd6fb6424976"
+   },
+   "spec": "155c2df3487f9bcd19a51574823410d6c47e09ed53325f6bc85e1229d9daf0aa"
+  },
+  "ci/measured-7/full-driver/0.50m/full-driver-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "54e72fb190c6998cde5619deb036403b00436e55db339e170112b736191df4f8"
+   },
+   "pixels": {
+    "linux-x86_64": "59fa884928dc24e82df3b9dd2721c00863418f71270588551cc6ae60f72e147f"
+   },
+   "spec": "ec8ee9e83e11fa58cafe336ab0ad17d34bef1d541f410cfc8ca71092daa651bd"
+  },
+  "ci/measured-7/full-driver/0.60m/full-driver-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "265495178e5d7a21af2517612032b9a885d4694d6f653f1baa92026d8442a5fd"
+   },
+   "pixels": {
+    "linux-x86_64": "7c3b533ba2ea6943fce69540e153cf6849c51900e1cf9c658b2849d0e60c805d"
+   },
+   "spec": "bccf8c3721d2ea8776e8c665cdb0a52e1f6e83f12b6e0420fdae52b93725d7ad"
+  },
+  "ci/measured-7/full-driver/0.70m/full-driver-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "52b91d8742784cca4ff75763764ed0d14589a7c17cd07a7d21c8586b24341e5f"
+   },
+   "pixels": {
+    "linux-x86_64": "1a199ca87793edc1d368aaea4058006007227b49487792f45e4c4487c72a14f7"
+   },
+   "spec": "3e6b98aeb1f1fb4e9a1146eb5d128a5974e33795a2712760cfcf05acefdc37b3"
+  },
+  "ci/measured-7/full-hybrids/0.50m/full-hybrids-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "18846ae8dde1405b30d52481fe640e51ddfe8275c90f5b805771c74bafa075ec"
+   },
+   "pixels": {
+    "linux-x86_64": "6331e5594a79a6bde9762b7f604c4e5dbf977fa78605e0600ad27b649522b081"
+   },
+   "spec": "91b82aa3460dbe55bd60122beafb4dc5f14aae587906dcb0d3f1cf2e1672e809"
+  },
+  "ci/measured-7/full-hybrids/0.60m/full-hybrids-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "acaa7952b4df0095ac668b753861c82971ef1ae6167f00e4211b8758a3ea2cde"
+   },
+   "pixels": {
+    "linux-x86_64": "fd60942c1560ae4eda54e8c98b739d704e18b17d2a2504912bfd2f60293c7808"
+   },
+   "spec": "6db597d51c323d8cd00bd3a2fb5a1f0f1dbc2405baced388b1f869ad4a64e1af"
+  },
+  "ci/measured-7/full-hybrids/0.70m/full-hybrids-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "49cb9d65349e373fe131caec784bfddacf49268d7a8090afa0e2fcdf942d2155"
+   },
+   "pixels": {
+    "linux-x86_64": "4cfbad19275752556663b1fe82c8b22d418a9e22a3535cbd175c81537da776c0"
+   },
+   "spec": "6756c56392f832ffd26af03e3fc52121d16bcca4468f89a081559aa43dfa1eb0"
+  },
+  "ci/measured-7/full-irons/0.50m/full-irons-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "c1939b4a612701f66faa519462104ad433705c6923f41c135ab9240c6217342b"
+   },
+   "pixels": {
+    "linux-x86_64": "857d1f2cfd548df8535545e036ac0a604ef115b3a5cf583fab1e1cb9a00dd3c3"
+   },
+   "spec": "f67e91cf1fa7dfbee8fefeee9819c495126df89eded749d2f8a065f3cc89b9f2"
+  },
+  "ci/measured-7/full-irons/0.60m/full-irons-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "8f1ce6df01ed6c724e1fe637df60c74c982da4738fd5a142cc2bf4714f056e5f"
+   },
+   "pixels": {
+    "linux-x86_64": "49df0815a7ecea5fe1e161ed8cf6b42fb45bc0721f5db090813c7f74c8359b9a"
+   },
+   "spec": "baaf903c7384660a49b8abe91e25d56e2e8baeb7103f716beb4d076cae434db3"
+  },
+  "ci/measured-7/full-irons/0.70m/full-irons-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "934d0896811a499a094545389053b03ff03784dcc63a3d15f2f07eb8da7ddd5f"
+   },
+   "pixels": {
+    "linux-x86_64": "3b078f8a045bd05acca730790c009604cdb0de4888826bd3874f210997050dea"
+   },
+   "spec": "4204704a8eb235df5b3778c1f20c7f3d747d9e1d01abe47fd421ca2f573935c6"
+  },
+  "ci/measured-7/full-wedges/0.50m/full-wedges-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "973b7b28938c0d2620f8ca708bd0faacaba02668a8a8bd649f65355af7dd81c4"
+   },
+   "pixels": {
+    "linux-x86_64": "66c682e5a642d0aef02a8f3fd1464ed01d5bbdba68ad7b12424db35d7f5b4b34"
+   },
+   "spec": "baee553d103a375477960d523dc8215c381378b148a66bd50fe177174fd13624"
+  },
+  "ci/measured-7/full-wedges/0.60m/full-wedges-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "5385c1ebaca7fe521da964f455c1c6319161580493329cde6061a4ae077543ef"
+   },
+   "pixels": {
+    "linux-x86_64": "6ea663d73e8df79e631d95f56ed0e45040853fb0e02b92aac7e8ac9634bf3126"
+   },
+   "spec": "3f6732cce505ac2887e29701b4cf966807f8c183d7247a125303a327a4322315"
+  },
+  "ci/measured-7/full-wedges/0.70m/full-wedges-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "be645c443e6319f4e83f414c4ba4cc1b2d85dd9f238bd404502fc8b3cefd8fe9"
+   },
+   "pixels": {
+    "linux-x86_64": "cc77eb9c2f69183011d6ad62333876427186c3d7c60b677e1bcb35e066159b12"
+   },
+   "spec": "2c82d50343187c0ff61b43eff4f54a20f9504b0e9df0347c6d7196f959154acc"
+  },
+  "ci/measured-7/full-woods/0.50m/full-woods-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "1860c494f05349d8617d9a916bc2ad6d7c7d21cd957e2ab60b5a03eca84044c3"
+   },
+   "pixels": {
+    "linux-x86_64": "a751618394fb3363d802db25c907ecf1e6a6cd78b4c3670f042b3572117c7a9d"
+   },
+   "spec": "fa3bbf43f605349c3e2e213c79a1aebc827157df13b752537760412aa8ea5dfc"
+  },
+  "ci/measured-7/full-woods/0.60m/full-woods-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "6b2361df09944bebb16f703896619e4d9f55cda778d7b343c8c1d1a9fd6d3027"
+   },
+   "pixels": {
+    "linux-x86_64": "269dd83d515baea5154a6a2926e5890903fe51acc667613095d12318cc143283"
+   },
+   "spec": "bdc8c367ca4b66e7f829ceb9b027bf33753eba70b3a3206c5cc72c4aed01b70f"
+  },
+  "ci/measured-7/full-woods/0.70m/full-woods-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "d8b463f79c1b03117cf3459fa4b088f5bac3cf4b0e8e325482ca67aa3380edf4"
+   },
+   "pixels": {
+    "linux-x86_64": "4773b1c4a91e85f52248fc8afcbf54a14ded024b6215a98d3197fb53f854e9e6"
+   },
+   "spec": "a58326242b4daafc8541d9a95bb1c2c8a20c0ffba0fd02a3b8adc98d3c1e36d4"
+  },
+  "ci/measured-7/moved-background/0.50m/moved-background-0.50m-01-turn-measured-7": {
+   "files": {
+    "linux-x86_64": "feb850e811c13bb5c12f2d2dc27077aefae4736c925c99ce775953202f65a75c"
+   },
+   "pixels": {
+    "linux-x86_64": "d84e44fec5dc501bf9f1cf10421c4d6eac16e561a0a66cc64b9d2241d3d725ba"
+   },
+   "spec": "d7a5bfa06488cef7846bd3dc796f6b21fea2e6dc655bc64e4cacd0b84f4ac9b1"
+  },
+  "ci/measured-7/moved-background/0.60m/moved-background-0.60m-01-turn-measured-7": {
+   "files": {
+    "linux-x86_64": "8f71ce5b8a6e9e30b6ec312446d246f25541b9fca542ddc49d407098c327da92"
+   },
+   "pixels": {
+    "linux-x86_64": "9dc98166b60343e587f85de350540ab913c816ca5c17df17033949f2421edcf9"
+   },
+   "spec": "500ef572bb025eeb7d6db7e140aa73095c788302020354e353ff3980bb3dd107"
+  },
+  "ci/measured-7/moved-background/0.70m/moved-background-0.70m-01-turn-measured-7": {
+   "files": {
+    "linux-x86_64": "fb1ae95ba7acaede84c9a82257a996a83cf3c9af72175d791ee5fcf98b41bc1b"
+   },
+   "pixels": {
+    "linux-x86_64": "259f89d5bba83ad6e237b35720058307477402fb5cace87a5f05633d45aa3873"
+   },
+   "spec": "7bba7baa240d8eb8755a7f72994c2dfc61309427a81f0adecae2a8e732976712"
+  },
+  "ci/measured-7/moved-plain/0.50m/moved-plain-0.50m-01-turn-measured-7": {
+   "files": {
+    "linux-x86_64": "3140b86bed7afd397c011fe3fd1668d2ca407f4da1b1368571f4235db94ed2a6"
+   },
+   "pixels": {
+    "linux-x86_64": "a79735326bb2120b751284464b44c05381e089aff0dbc86ce0a645c320f20535"
+   },
+   "spec": "e30a14f10e3e1fc4bab86dd6c013167b805ab93f8974caf108dcd27301ec7cd9"
+  },
+  "ci/measured-7/moved-plain/0.60m/moved-plain-0.60m-01-turn-measured-7": {
+   "files": {
+    "linux-x86_64": "85eadd1c956bf483101056efe4bc55cd6cb65dd678c9d310c754ee7e6902ca3a"
+   },
+   "pixels": {
+    "linux-x86_64": "50545537cc7ad252f35d015b9b8bfc55ae16007f0a57ac3111d2c5199fd892c5"
+   },
+   "spec": "414ce161942320fb6de557fc9c07fdd2a114142872c2b1e1f917afaf21d91663"
+  },
+  "ci/measured-7/moved-plain/0.70m/moved-plain-0.70m-01-turn-measured-7": {
+   "files": {
+    "linux-x86_64": "bba58591a26305a8f46342b4275e695ee75042cfc8e191ed27210064a46dea37"
+   },
+   "pixels": {
+    "linux-x86_64": "8dc5ecb58019fc8827f66b4cb6701cd59ab6b5183c952d71458bec07c88ab9ae"
+   },
+   "spec": "97cf2f8a81489d52cf2f111157afcedce7e7d8667d9f5b7e41ab39853a0ff646"
+  },
+  "ci/measured-7/tee-offset/0.50m/tee-offset-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "17e64c0bc445c07d583640665cbc12a1307a7b666b600f9993261595e00c07b7"
+   },
+   "pixels": {
+    "linux-x86_64": "72adec3a1eeb1638a3b1192924ba6b6567a5370a399ce72e5c718befdd8789f0"
+   },
+   "spec": "c09f90858f738cc5443a521fc1c86849a45215f61e7544f24352066aabe7cc75"
+  },
+  "ci/measured-7/tee-offset/0.60m/tee-offset-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "04c684d40a7d2ac85b49e076d400f03552c98a284c429f7bc49a96a4ec673932"
+   },
+   "pixels": {
+    "linux-x86_64": "db6473b9e38f5ad0254e6f479e05a693a293e797851df1f564d5bb0dcc8cd62c"
+   },
+   "spec": "42f65ef4c1fba94c077d4f9ca8f3422abdfc949f84c0e1981a35ddf0e93849d0"
+  },
+  "ci/measured-7/tee-offset/0.70m/tee-offset-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "f73ba41053feaa0d6b2faa0378c8b6bacd372f78622c212d781bba2c96c6bde7"
+   },
+   "pixels": {
+    "linux-x86_64": "94295010fa680eb800abf499e99b42e1d5bc92e197ff1812749fedb05793329b"
+   },
+   "spec": "0eb684fb66ff8a2752c4ee08795a0a91f3cbce4700bff66688239f0cc35fff34"
+  },
+  "ci/measured-7/two-images/0.50m/two-images-0.50m-measured-7": {
+   "files": {
+    "linux-x86_64": "43cdbfdd0929aea514588a42045e178f2f9f77291d8947728d1e86ef8461a618"
+   },
+   "pixels": {
+    "linux-x86_64": "5bd94cdef3e294970c8f5e183d1fb9d67af9b79d4041b94f1c9827a872771d69"
+   },
+   "spec": "a30dda0e770e1ffeee4539ae3ddcc0d18d63ae369170f5ddd777f2d5733f84af"
+  },
+  "ci/measured-7/two-images/0.60m/two-images-0.60m-measured-7": {
+   "files": {
+    "linux-x86_64": "c042e487f5a02274c5721d3e936635c3ad84a0940a0bd4926bda1c5b920e3755"
+   },
+   "pixels": {
+    "linux-x86_64": "f0c5d5059a4fc5f65a19c49dd85dbfdac1d9296502d346161ab1ff004e46157a"
+   },
+   "spec": "804bc660a27471ad8a0de967537f4c80c7a7ae73c9a6a32ceadfe30739b6f68c"
+  },
+  "ci/measured-7/two-images/0.70m/two-images-0.70m-measured-7": {
+   "files": {
+    "linux-x86_64": "f999906618bf66ac1e175bd6775817b150e5f1b6eb0a4ce65d59c5da923f5e63"
+   },
+   "pixels": {
+    "linux-x86_64": "754c102899fe5a796a9e5e43e485bb67e4e7d6b4b05df830233fe0b23f8e4e3f"
+   },
+   "spec": "3b6666338b9c857c4a76d3142cf709af7bdbd7b5b3cfca9d6fedccfd33d85ddf"
+  },
+  "ci/measured/chips/0.50m/chips-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "2ba939946aeac5e946d16c911f3a3262b79abb9ca2163862d3d4e47da4ed82b8"
+   },
+   "pixels": {
+    "linux-x86_64": "4b073a07016e7dd1ae1bb547dbe6103f7c6f49d21cec5c096f2c99fc720cc4c1"
+   },
+   "spec": "b5dc6b69865aab3beab5327b10a8d04b264f13988b25847c1a567a94cbdf7750"
+  },
+  "ci/measured/chips/0.60m/chips-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "a0791064eaf000d92f084f7126cd0f5e60652c72cd4a0836c9d3a15c994fdc39"
+   },
+   "pixels": {
+    "linux-x86_64": "f8dcba8eaa9c1cac2b349f0a4a6fd42924d8adea8b90b0589739bda98b0d1646"
+   },
+   "spec": "72ffb7def3d1cb3df60cb454f0349ef5d255b5b7b1a9cf78a916292832e349d8"
+  },
+  "ci/measured/chips/0.70m/chips-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "307f9d439ac1c1d0b5a35056fcadb940469f4814503e6fc3b650a2c51d4fe3e6"
+   },
+   "pixels": {
+    "linux-x86_64": "9a096f81125ea734552fb4082082399e44c6797ef9491ed8899858ae73c91e29"
+   },
+   "spec": "38b53f527811ecb0abc0b76bed71cd7c938842bb876cd016849489db1576e7d7"
+  },
+  "ci/measured/club-cover/0.50m/club-cover-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "185142025ca90c904e369fa82cce851e678832b5adea80faa8799eb5302be6bf"
+   },
+   "pixels": {
+    "linux-x86_64": "9c823cc6e775cf7bc17bea51ffd47b6b1c5fad1d88f224290845efd7dd5fd55b"
+   },
+   "spec": "2c68ce652d4fa79eaa1d719ae557f20a92beae7a7c672cd28c69a6c30aaeb6d5"
+  },
+  "ci/measured/club-cover/0.60m/club-cover-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "b14c3b4647fe8dc7c1f5bb95f86b49bb233378dfabdf4f2ddda68e6ad7214a0b"
+   },
+   "pixels": {
+    "linux-x86_64": "668563719635fc9169fbb9b6d46c6fb0a4b8f61d3b9932c460c3f95b20fe59cb"
+   },
+   "spec": "c34dc2aeb023bd8a0aa1ec3afaa814012397bfb84de1c68315648b2d648edae9"
+  },
+  "ci/measured/club-cover/0.70m/club-cover-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "f121f8a82c4f83ca73978eae91b33a7af5c589be19509d42c0308cadc9649710"
+   },
+   "pixels": {
+    "linux-x86_64": "55ad9f90e17a693ec046b294fd08ae861e8cee688b69ca659718754f861f957e"
+   },
+   "spec": "7fb841a9f495fda2695d2db30f239393834f6f6e14f921af44858dbe79d99dad"
+  },
+  "ci/measured/difficult-glare/0.50m/difficult-glare-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "4495b2294fbd17eeadce4e550fab07f86116e12b7e0ff895bcad310013597491"
+   },
+   "pixels": {
+    "linux-x86_64": "fa37eac04c3bc7df20504144341e58346aff524b0d27d227e9d9f659815937b1"
+   },
+   "spec": "4b2cf3ee8690a12984792d81fe2154f989182da51ff7df640ce8a45507363d08"
+  },
+  "ci/measured/difficult-glare/0.60m/difficult-glare-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "7a0f2defb00425997158b56d20b51e8048c4a4946bba6a0d065fb2573476078c"
+   },
+   "pixels": {
+    "linux-x86_64": "ffcd8ed508b5a84023728aa47137e94d3bc62e820439e3f81ada0bc757e6b5b9"
+   },
+   "spec": "d1f7dda5e5acff42c36a3140ab5d6d01e8339ae6b153f473f969bae9ba474143"
+  },
+  "ci/measured/difficult-glare/0.70m/difficult-glare-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "424d797d6f2c3815dbc9972686cdd3976b3f2261f154a44a0534bb698f22b94d"
+   },
+   "pixels": {
+    "linux-x86_64": "60ac35aec79e93a58ca55448f168e3e010262a956e1b46fbab913706589236d8"
+   },
+   "spec": "db80f18e69482b5f28981f3cf84bfe339323fe530c0f4a5c85565964f1f37d44"
+  },
+  "ci/measured/difficult-out/0.50m/difficult-out-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "b3e2c9cedbb7675288cb7592a469b7d9a57cccaf17438694673beeb228ff6938"
+   },
+   "pixels": {
+    "linux-x86_64": "80420e6edc7588d44fd80e0cd0d72481e18176dd9ed8862589cbf012d0cfa789"
+   },
+   "spec": "1d404e942c30632cdb16a1416f1dac7bd3ec574392c2497e12f6d0c35088aef3"
+  },
+  "ci/measured/difficult-out/0.60m/difficult-out-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "e30f7f9529f8b92bba445a67f9b5b8c2812fc2375dc7fdea7c4c4a5df5b895ef"
+   },
+   "pixels": {
+    "linux-x86_64": "42f3d1b060a0c61c6606d5a37e43b734b3492ca33beb54416c0b58be55536f2f"
+   },
+   "spec": "5a6c41a7b710c18938eb732b0a76319c1b91ea64dc3960d549b79e14548182a6"
+  },
+  "ci/measured/difficult-out/0.70m/difficult-out-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "c0bff1e4c245ff7f584a98e02045ee483f7bb6d557526d5ebc9c403fdedbdbb1"
+   },
+   "pixels": {
+    "linux-x86_64": "63aa2378b2ba5924c0f28f2ac394a27abfcdae2990c68e822d990a95602a6950"
+   },
+   "spec": "459a54e399d213a879b2f80220800518c68384bd5d146feac692e6466321a8b3"
+  },
+  "ci/measured/difficult-round/0.50m/difficult-round-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "26ff2688289099e6daf3e95d528c87dba58eee930c90652beff025fba915a14d"
+   },
+   "pixels": {
+    "linux-x86_64": "3f5b1f4de852b716c41a4ee85191cb77bac1ed16b8073498a7845826fe69323b"
+   },
+   "spec": "a94fee150e2485a6a46ca115c0db6668db4690a1f3c02dbaf9f39ec17fbcfc3a"
+  },
+  "ci/measured/difficult-round/0.60m/difficult-round-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "988cbffb20f3b87c864bad40f11d6ac109e2288f4221828f5c0087f36c9efdad"
+   },
+   "pixels": {
+    "linux-x86_64": "adc6466cb6406b49a26768b464df814cff33802fa935eb9c93f0681282aad015"
+   },
+   "spec": "2e221a2e474356cca5f70776af57b48d55298db0cede189358aa0b302d083fca"
+  },
+  "ci/measured/difficult-round/0.70m/difficult-round-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "1a292b6118ad59b7cf6ca7c3460e3b58d6b88309bfd86c3e55411e819b7a37a1"
+   },
+   "pixels": {
+    "linux-x86_64": "0829582b830d85a69ae6c3b981f706f549edcfe3a93383e36aa683cafda05f47"
+   },
+   "spec": "d9fb90a737d5a98475f95741a6f420e7616dca6e7c8f51031481117c583421ae"
+  },
+  "ci/measured/full-driver/0.50m/full-driver-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "55f184b4472c0554ec66ef6d7761a26230387a28a21f9a8e51a345e5557a3bfe"
+   },
+   "pixels": {
+    "linux-x86_64": "77c5b0329d04db71ae66f99cde8c36dc10e3d6f87faee3b42984c55157d26cec"
+   },
+   "spec": "4e40332c908dbc33a00d8204581180a33cd71f0379c5e0c846d764519f8c4507"
+  },
+  "ci/measured/full-driver/0.60m/full-driver-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "bdae6089821a7a462abf87ce220eae15ebb7c9fdc83f4d66ac628de3556a0ea9"
+   },
+   "pixels": {
+    "linux-x86_64": "b537fb38d86a0abd742cb668932938a6285639e8b90920a7f7e338291b92f120"
+   },
+   "spec": "fc5565879924dc32c945840b201f252177bfbe98f527ba80877ccb7f2bacadfb"
+  },
+  "ci/measured/full-driver/0.70m/full-driver-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "9af3fe0ff45e8146bf36d10b0d7adfee0d388685e411bddc9ad388a2189d47d5"
+   },
+   "pixels": {
+    "linux-x86_64": "3a63b6c7a8933cd9b43463b4c1b1543820808ba0e059ff7e938c3d98f935fd71"
+   },
+   "spec": "1d76d268eec9b8ea84a78196f07935577ac3a211bdab4e81d90c02787cac2b11"
+  },
+  "ci/measured/full-hybrids/0.50m/full-hybrids-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "31acf2c5f80b5f92bcf8e3fabe0940e644c088a82e20441d9f55d90d633d2c05"
+   },
+   "pixels": {
+    "linux-x86_64": "4d03e5eebf90270f0f688ca37e06fcafd77d2639a39b98fc8a835f3f097745d7"
+   },
+   "spec": "860b8b079762fb29d416f93195cc930bda027e8044decacb238f4347e55b378a"
+  },
+  "ci/measured/full-hybrids/0.60m/full-hybrids-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "ead369dd952830778ec4e4971c459a016949ea81b843c8b1345147d19bd80446"
+   },
+   "pixels": {
+    "linux-x86_64": "15c4b07e0b9a2e198d62ac54a143f020c610a18e0e05a396d70d0866ad935e31"
+   },
+   "spec": "1230bcd63cfd143bfbf5235824582f64a179d68733cab66118ffdf8d6bc2133d"
+  },
+  "ci/measured/full-hybrids/0.70m/full-hybrids-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "c68545e6eb402ee1e15f8da38f2f586531cfac68c4d3d20116af40d590655a6e"
+   },
+   "pixels": {
+    "linux-x86_64": "0e0213bfb10538b466d21e0450e6e4bfed8812ebbeb4f4dbb3ce69ceadefc2cd"
+   },
+   "spec": "f22977b9f15fe33789995b0912591d28a8cbaa0ec28ede2410f60d610371198e"
+  },
+  "ci/measured/full-irons/0.50m/full-irons-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "7d85f769b68191519f71f7cbc1580fbc91919202fee6086435f92792143b3693"
+   },
+   "pixels": {
+    "linux-x86_64": "4bef6d4c15b5434e81a51aa7d3ace63500d0a051ced55875194247502b78d614"
+   },
+   "spec": "fd9a01fbb0bfa0488fb46b1490ea817ed411dd84bdcb019a68496e734a41abb1"
+  },
+  "ci/measured/full-irons/0.60m/full-irons-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "4198480932a2767cbf9c602af2476aa8ef9a2c1bc8b1d7b85ed5c03dd49ea40b"
+   },
+   "pixels": {
+    "linux-x86_64": "e304afd2748fd8f295cee838ae4d4ca4fbe90c963ad15f75f543b220bac2df95"
+   },
+   "spec": "6ca39f6ea8a5e33ede2b5031d59962dcafc3c5fda4d3cd84636e12b9f782fa60"
+  },
+  "ci/measured/full-irons/0.70m/full-irons-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "d064165e869b1bb9e547bb135ed7de54b7e9758bf8865f7e438aa685f953fca8"
+   },
+   "pixels": {
+    "linux-x86_64": "ff00fbc08a19378aa4c5ea5f3a03a10b8686ed073a5588afd5870695f0a96311"
+   },
+   "spec": "0b8d7eee09623ead5bd8c268fc13300341635ee1598e490c70d7488557ebe83b"
+  },
+  "ci/measured/full-wedges/0.50m/full-wedges-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "d2b41764954b09d693ee8c78b58a1ec6602cc331e2939965704244610ddcbdeb"
+   },
+   "pixels": {
+    "linux-x86_64": "b923332bde745311e30c6af76aecb3007c802089dad2efe912a93900e44cb75e"
+   },
+   "spec": "ecf5ef4b55cf79ee0f6b87c2bd881baf73732fc43add5cb2f8fef880fe44e880"
+  },
+  "ci/measured/full-wedges/0.60m/full-wedges-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "291c6c8b6a0bcea41413a55f11401dd5c7876496f31dfe0da9e844354fa7182d"
+   },
+   "pixels": {
+    "linux-x86_64": "330432cf2668e931a219ba68a8211be125e564423d41d987b6f2b6f0a7c1f9c9"
+   },
+   "spec": "5485cad9291252bf0c1c654033403796a610836ddb3e15884362f5981be066e9"
+  },
+  "ci/measured/full-wedges/0.70m/full-wedges-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "8c92cd50e6c91b52556bea9d00f388346f66b83c83b2ec627480a287b043923d"
+   },
+   "pixels": {
+    "linux-x86_64": "716e2e0c521b85b3b4afe056dbe5fca91a0cad12b51dca4ec70ec0c49e53ba98"
+   },
+   "spec": "3abd01bbebb6ca281a821f67f069e31bd7b3985f3289b4dfb92e114bd21e7cb5"
+  },
+  "ci/measured/full-woods/0.50m/full-woods-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "311a5b8910388b907afaff79aaffa8d754b94e5c60e0e57caecf839adacd5fdd"
+   },
+   "pixels": {
+    "linux-x86_64": "9689c446caeba9abc321aa0732dcfeae00dfbd5b97ac325c59fee66f35208e3d"
+   },
+   "spec": "508dc47ef2c784079506598002ca92cd10bb69586f2b158f531927674a9a60bd"
+  },
+  "ci/measured/full-woods/0.60m/full-woods-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "064458167c3263a0082677b2f196fb33f8026e9f89ff0d98eb3c2d96e6cd9118"
+   },
+   "pixels": {
+    "linux-x86_64": "467a13441d9ce598e6235a77d3d0247bb0fb6e3d2ef866dc3725fd973c6d29b9"
+   },
+   "spec": "487ff951295ce067c289064e8ca5e54c1277427c5c8d6adf0d4a27f735b95543"
+  },
+  "ci/measured/full-woods/0.70m/full-woods-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "2a8653cc5bb8d21a4d6c07c7030012203b18189afecc323bf86e7897d1b66844"
+   },
+   "pixels": {
+    "linux-x86_64": "85ddea460145d456c04c869a53d191ae30582180d026953028240edcf17fdcab"
+   },
+   "spec": "75a0d999466608f1b1f5b47886d2e19d02764d992d2655e5b3567a54e19a39fd"
+  },
+  "ci/measured/moved-background/0.50m/moved-background-0.50m-01-turn-measured": {
+   "files": {
+    "linux-x86_64": "e60893bf4d63a842bef09a2ca4e6b52c82bd69a3b334339b3a7bd3c8a4d41c41"
+   },
+   "pixels": {
+    "linux-x86_64": "fdfefb5f82dba66b77def7717b085598759e2507b0b870c658e71bb4b897e833"
+   },
+   "spec": "593b94b9c9e8cd6b64c341e6472fe6c7364fae2b07cd03bf8fdd19985a6772fd"
+  },
+  "ci/measured/moved-background/0.60m/moved-background-0.60m-01-turn-measured": {
+   "files": {
+    "linux-x86_64": "8dfe83ffb1ec29d07473f37ee0f27bbc6e0387bce3c9433721fd0b50b5bd4d1b"
+   },
+   "pixels": {
+    "linux-x86_64": "8a77fb97ef1db6e24d999f132904f4ccb1e1017609e7abe22eeea6aed43507f1"
+   },
+   "spec": "6c9db1a369394c714f550213c1e7955e23d4ced489de6cc9ae25df532947b51d"
+  },
+  "ci/measured/moved-background/0.70m/moved-background-0.70m-01-turn-measured": {
+   "files": {
+    "linux-x86_64": "9786bd27cacfbd39b7f352f9f9dd253c61760c57e7a6e6f7540089c691cdf07c"
+   },
+   "pixels": {
+    "linux-x86_64": "57690026cae15d1064c96d756025a1de22ad0be7ae9e4c4c04ac3d3e5b94b457"
+   },
+   "spec": "0f5280be264d13195ff75debbcb691a96c2b3f2c26ed7d07803c1176b4f0a48d"
+  },
+  "ci/measured/moved-plain/0.50m/moved-plain-0.50m-01-turn-measured": {
+   "files": {
+    "linux-x86_64": "bd64e743c0183b8fab676947a77c32c2d408f8024838fdccdab64359069b9b04"
+   },
+   "pixels": {
+    "linux-x86_64": "bed495404f9dba90af79fd77d384cf04bd8a9730de82ad8fd0619577d7c41415"
+   },
+   "spec": "b87e8eac7c403059e9541b12a272b9c29b930977ef5b43c93d7953463e391a58"
+  },
+  "ci/measured/moved-plain/0.60m/moved-plain-0.60m-01-turn-measured": {
+   "files": {
+    "linux-x86_64": "922f17201ed1df087dec48bdb86134d17ae71db7110dd55d53ee0817e82a8d61"
+   },
+   "pixels": {
+    "linux-x86_64": "151bd817fa37ed6217b57d9a41fbbeec1d4514dfd5af251357be3ec5dbfa98a9"
+   },
+   "spec": "910d5ef7b3d8dfd25f9bcc35f137a8cbb762c36f71ca4a6adcd62a4aaece0c03"
+  },
+  "ci/measured/moved-plain/0.70m/moved-plain-0.70m-01-turn-measured": {
+   "files": {
+    "linux-x86_64": "50b461e0a512737c3c16fe9908157b9bcd7a0993f0e42c167f7744685faead38"
+   },
+   "pixels": {
+    "linux-x86_64": "d9ef8507c9272698def1c0365da79672635920485648bb8bed6f827cf0d561e5"
+   },
+   "spec": "cb982ff6c15f20bb5b2b1d1e8b89fb3eab2aa6ab521346ab9674881c3ba5e199"
+  },
+  "ci/measured/tee-offset/0.50m/tee-offset-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "6062d5dd6c4a88f73801941e20fefa570706cd8fd64158bc6ccc14b08945ee65"
+   },
+   "pixels": {
+    "linux-x86_64": "a50e3cbc38d8f3d299da98641683c979fd8c81cab5bf54378d405968a335fb7d"
+   },
+   "spec": "ef40f4406b2e18143804bd0a3e0acd65f51d38d352f103ca06b9e055b497d82f"
+  },
+  "ci/measured/tee-offset/0.60m/tee-offset-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "9a8f3533bd8de98f780f3d22ae069ee77828eb4228fc11ee9fd0617c81649638"
+   },
+   "pixels": {
+    "linux-x86_64": "dd2f1e4e945031d167ef3792fe71a2749868314d88d2b1084f71109af58d7966"
+   },
+   "spec": "f1b6e4aaeba8c3ec1fecb962f3d885753abc99ce3a30d2659eac4ae2deb8b992"
+  },
+  "ci/measured/tee-offset/0.70m/tee-offset-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "0cb52f0cf5a85216fb3a7ecd6c062a9e74b3dc6590bdd88410cacf4be86e01eb"
+   },
+   "pixels": {
+    "linux-x86_64": "da6af7ae055596beac4f1b137033a24fe7267cf2d708f81abc96a1fe37110367"
+   },
+   "spec": "1e3fc35f96c18cbd2de33ce68244e88328a155ce5d1bd18b84e69c8cc0e8f9b7"
+  },
+  "ci/measured/two-images/0.50m/two-images-0.50m-measured": {
+   "files": {
+    "linux-x86_64": "3f878573cadfc2d6ff261689f921a05a3c58b563da84477f8e0d05b21703390c"
+   },
+   "pixels": {
+    "linux-x86_64": "cbb18875129edc8891e72f9a4930175ed1975d839f92a53a0cb7c53bdc723f92"
+   },
+   "spec": "f52fd60a572de0d1046513e238d3540c143f2dd9e4c61bc12299d78208d3ce03"
+  },
+  "ci/measured/two-images/0.60m/two-images-0.60m-measured": {
+   "files": {
+    "linux-x86_64": "e6a9ce8ba9c1fea4aa5d39182ca2cbd89060f6e0ceee79153e9f82e75126168c"
+   },
+   "pixels": {
+    "linux-x86_64": "9e8cf8b444ab8a2948e9b62dd0e4e706b73d9e57d7d2cccb8e108b6accc06a8b"
+   },
+   "spec": "bcf3570173ee46c6d36168555bb2353fd74d1d650eeefe2b0263f89184191a88"
+  },
+  "ci/measured/two-images/0.70m/two-images-0.70m-measured": {
+   "files": {
+    "linux-x86_64": "492990435bd379a70919320be98731e165e00af18b09d92cc3646bf06d38796c"
+   },
+   "pixels": {
+    "linux-x86_64": "163bb9488767b043899d62d9a3c5e6188a24a90f9df4b50c046258f616507fd1"
+   },
+   "spec": "31564fa5c1a4e3ac5695ba7c04a60d74362ab1c3ca2ad8bf510e25d2eda8bf8b"
   },
   "ci/study-7/chips/0.50m/chips-0.50m-study-7": {
    "files": {
@@ -1468,6 +2248,582 @@
   },
   "full/default/two-images/0.70m/two-images-0.70m": {
    "spec": "35474ec435cd365332f5e160c13abdf867e781bad5db49c697b8b09e55f478da"
+  },
+  "full/measured-7/chips/0.50m/chips-0.50m-measured-7": {
+   "spec": "a14315d1981e34f5e0889e1155c57b7a7ce76251395b866e501bc5b0802afe70"
+  },
+  "full/measured-7/chips/0.60m/chips-0.60m-measured-7": {
+   "spec": "230309ff4e719ffced2592e4fabc9c1c45bb68a842f9ef9b9f04e5a3b080cbeb"
+  },
+  "full/measured-7/chips/0.70m/chips-0.70m-measured-7": {
+   "spec": "68cc7f2fd4adfa1ca7dcded9f2bb8ed7e47c35c7c94ebca08ef059e832409c53"
+  },
+  "full/measured-7/club-cover/0.50m/club-cover-0.50m-measured-7": {
+   "spec": "90cce2b7576657f872f59962ec6a39ff98f4777dd4fda7cf056b2bc9c7728c3c"
+  },
+  "full/measured-7/club-cover/0.60m/club-cover-0.60m-measured-7": {
+   "spec": "5cdbf633a6bbee43ce93bc26f605fcf427017be21bf964d4e9eac90d50054864"
+  },
+  "full/measured-7/club-cover/0.70m/club-cover-0.70m-measured-7": {
+   "spec": "195c3c682725bb56d8b0e7eeb3eedc0bb4579fff2041521c642124258ae8166a"
+  },
+  "full/measured-7/difficult-glare/0.50m/difficult-glare-0.50m-measured-7": {
+   "spec": "ea3f71555ef75e75fab129417823b3b629dbe64e96e6c5c76080c7119ec4f70c"
+  },
+  "full/measured-7/difficult-glare/0.60m/difficult-glare-0.60m-measured-7": {
+   "spec": "e0a33912a508a9b38e08f39aa872f80009d0a44440bf32199cf2d062869192a0"
+  },
+  "full/measured-7/difficult-glare/0.70m/difficult-glare-0.70m-measured-7": {
+   "spec": "1371615ba26772f93ced600b788f9746e04dc324dc2a1dded5eb31a934a8e01a"
+  },
+  "full/measured-7/difficult-out/0.50m/difficult-out-0.50m-measured-7": {
+   "spec": "60ef3c91b104b1d2db6ed8f84ce358e3f2a604d7d399ea78d3ce5a1f4a8449bf"
+  },
+  "full/measured-7/difficult-out/0.60m/difficult-out-0.60m-measured-7": {
+   "spec": "099ea5a6c54d486b3d8b80adf26ad3a42c94c743526e0f2cd0c8ea6b8d971221"
+  },
+  "full/measured-7/difficult-out/0.70m/difficult-out-0.70m-measured-7": {
+   "spec": "f22fd846e4c696daa5df7416683df95516a86e048e3b8075fdbb01d12f80eb1c"
+  },
+  "full/measured-7/difficult-round/0.50m/difficult-round-0.50m-measured-7": {
+   "spec": "f7b919bec82aedabf67b9364224137751445c63cf1a86a47cb73a7f51390ac5d"
+  },
+  "full/measured-7/difficult-round/0.60m/difficult-round-0.60m-measured-7": {
+   "spec": "2d4db843e3689ad5ea7e4b0367a0ecc8cfc1977568c6ad4e3e7d62c7f9db4028"
+  },
+  "full/measured-7/difficult-round/0.70m/difficult-round-0.70m-measured-7": {
+   "spec": "473b48b00882e5dc13e92d360ee7fe709eb388b720582891042fd79e93aa6ebc"
+  },
+  "full/measured-7/full-driver/0.50m/full-driver-0.50m-measured-7": {
+   "spec": "b343c89a8d60e96009b75e4321bd77689daba8a1051ddf76336ce368220b1ae7"
+  },
+  "full/measured-7/full-driver/0.60m/full-driver-0.60m-measured-7": {
+   "spec": "f546f1f043d20997bdc979a7f4be8f6e2fc7ace0bb0a3fdfb6daa4b95ad93cf5"
+  },
+  "full/measured-7/full-driver/0.70m/full-driver-0.70m-measured-7": {
+   "spec": "ae40a443569a383ad1b37692903ec0321770c293a931e702f927235a6f728a13"
+  },
+  "full/measured-7/full-hybrids/0.50m/full-hybrids-0.50m-measured-7": {
+   "spec": "3dc34dc0b09c6c187a69f719e7a9a5291cb8b6f0828fb7afa04e39cf6b2c3036"
+  },
+  "full/measured-7/full-hybrids/0.60m/full-hybrids-0.60m-measured-7": {
+   "spec": "17b44bbd1d0ac3fa005036a33bd45b3de3a18091c9115f7bce1c13cc756dbc04"
+  },
+  "full/measured-7/full-hybrids/0.70m/full-hybrids-0.70m-measured-7": {
+   "spec": "ac0419177ef60358fe222b7f7c4d1bf3cd07d0b8fb7ae235af8e2f883295359b"
+  },
+  "full/measured-7/full-irons/0.50m/full-irons-0.50m-measured-7": {
+   "spec": "4c5cda51b1731e807e0ac6746f5623bdf36262b0f6ea48caeba2441e907b169e"
+  },
+  "full/measured-7/full-irons/0.60m/full-irons-0.60m-measured-7": {
+   "spec": "a985812c110d1d7210a882fd9810076ad9c11b1a9a28fa4087168ac7eb723c13"
+  },
+  "full/measured-7/full-irons/0.70m/full-irons-0.70m-measured-7": {
+   "spec": "5441184b39395bc2afbb982efdc06adedba5d6021f418450140b49d9493e4baa"
+  },
+  "full/measured-7/full-wedges/0.50m/full-wedges-0.50m-measured-7": {
+   "spec": "29191ef5bf45a8c6a98e33a718d4e6319e544a35d2e18c1300413d829e440efa"
+  },
+  "full/measured-7/full-wedges/0.60m/full-wedges-0.60m-measured-7": {
+   "spec": "fd4062a278169ec4bda4abcd57e4e322604377f4e40d0e640642a068e83c3dbd"
+  },
+  "full/measured-7/full-wedges/0.70m/full-wedges-0.70m-measured-7": {
+   "spec": "e4326a2f13afb14976d21db1832e681d54f9407819757f287b5e52e35757ab94"
+  },
+  "full/measured-7/full-woods/0.50m/full-woods-0.50m-measured-7": {
+   "spec": "7d5b830100b8f34f25500047df88f1dc91311a7d21540b315d5f8e3444008122"
+  },
+  "full/measured-7/full-woods/0.60m/full-woods-0.60m-measured-7": {
+   "spec": "32605d4c501cff2093739f5beb90919fc3ec030139f44f3520ddbbe64d6c3cb1"
+  },
+  "full/measured-7/full-woods/0.70m/full-woods-0.70m-measured-7": {
+   "spec": "0bcad085effbb9d38870c2b66ed958e1b64a96da72a2f0e215d5587ab02724a0"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-01-turn-measured-7": {
+   "spec": "983dc7c6b20f1a51cc43ffdd30f6e2f38b041654ec3837f717392c2126e8f69f"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-02-turn-measured-7": {
+   "spec": "d0f4617f54efd10f4bdbc747edf1425050d5bc965bbdd0d2f805c3bf1b6346a5"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-03-turn-measured-7": {
+   "spec": "a7f836c68403d30388a5ad2ae4a9319490857db49eb61dfa88aa8f1a5dd86653"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-04-tilt-measured-7": {
+   "spec": "05c1df89564af759cc54488a038802135c1fba19360fcbeafc82116ce16fc482"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-05-none-measured-7": {
+   "spec": "4ff0b85cdf18d4066341c35a0de6cc841cebbd8903712c1640bb4393b17dcb3f"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-06-turn-measured-7": {
+   "spec": "a407afe92578e1ef0389e45a3c47f343a7ef0a19864285817316656b9df6eb1f"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-07-turn-measured-7": {
+   "spec": "b70f751d968f821de2a82a4a882490ef4c7974a303afe3c9f3ad7dc440ca5999"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-08-turn-measured-7": {
+   "spec": "ba47f3a3e4041ed61a456c15cdd677749dc4d8bab07d9159402d883c577c13ab"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-09-tilt-measured-7": {
+   "spec": "9473bd00fe15d434f6a19427f6c2f326212fe2d4cf72a5a2e34bcf09bc54a798"
+  },
+  "full/measured-7/moved-background/0.50m/moved-background-0.50m-10-none-measured-7": {
+   "spec": "67740763496fc22d18bba437d62ef214c022a803a1d8ff6004c3a85bd42ee156"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-01-turn-measured-7": {
+   "spec": "053bc4d3a04383665ff1f75486db373563ae29c6736c3db559a15ce012167ee0"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-02-turn-measured-7": {
+   "spec": "a8a22b87a0fedf36621b4fd96dfa283aa66e49f90c81286255f3ace6c1d1b105"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-03-turn-measured-7": {
+   "spec": "873e4208a9e13308d181612c4521f74fc9cfab57fd18b920e4442eaac83fc7ab"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-04-tilt-measured-7": {
+   "spec": "5ec44ee8dd017bf5e6f485ac31078619a8f0d5e6c8aa584b0dd1d49795b8a778"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-05-none-measured-7": {
+   "spec": "97058226d025b4d9618b8619c1e93d035d226d1d101b87a09a2e9a33c5ad4ae2"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-06-turn-measured-7": {
+   "spec": "bf0396ef3fbd485f850ba56403f7a0daa1bce5ce6d1bbe2053d2608b9e5bed08"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-07-turn-measured-7": {
+   "spec": "7ad871baf6f8ee12e0e43020f1b5efcd7e3eb75c31050bf6123e1a1ede5c10a6"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-08-turn-measured-7": {
+   "spec": "fbef7c92d326da0525a8da7141b8f6a410a50bd93bd1525f8022e3ea0e853137"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-09-tilt-measured-7": {
+   "spec": "92f97d5759c9a50393d3ee76db2563b9966d88648e271f1ebcbf9460a5d7c8d6"
+  },
+  "full/measured-7/moved-background/0.60m/moved-background-0.60m-10-none-measured-7": {
+   "spec": "389d91c055659418fc865dde820994009e292a380eff78954a1e4a2390f17d33"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-01-turn-measured-7": {
+   "spec": "5b0aefbd731e3b0c692df0bcb0b8b6d8652632ecb4295912a5e7f392f43cf516"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-02-turn-measured-7": {
+   "spec": "527e424ae7069adc4ba1c0cef9ee257ba53ab0e1020fab1049ab1cd078da4ebf"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-03-turn-measured-7": {
+   "spec": "8e3ed9fe3a9a6ba94c9b84d046d7725574a79e6a701a9e5eaca21be27099be43"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-04-tilt-measured-7": {
+   "spec": "79b69f414939a038cdccb688991043df9eb7e1bc10173e023909642f1f079ac5"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-05-none-measured-7": {
+   "spec": "6f4b28cc9ea9f03543e7711f02a26f136bb2694df36c2d69d5611ce05a52dcf1"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-06-turn-measured-7": {
+   "spec": "daf816c9be66c932e2e23ced8207a1e73929af8ba381b39336dd8cccf2f66f8e"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-07-turn-measured-7": {
+   "spec": "19cacb7225972497e5451a40b5cb3242980c897a8fc42d2591e86c6d7695279a"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-08-turn-measured-7": {
+   "spec": "9c3ecf85d5d72609ee2c9120f23730f99cb236204b14987e75df2a4005476129"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-09-tilt-measured-7": {
+   "spec": "052b596104bb10c204f95f815654de63e98d8e78564d16725ac1d74ec1b54b97"
+  },
+  "full/measured-7/moved-background/0.70m/moved-background-0.70m-10-none-measured-7": {
+   "spec": "719dfd7927fa0d9fad4fae442c8cdb1b1e955f5a2edf79e5178cc2458684146a"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-01-turn-measured-7": {
+   "spec": "135f3e8c54b7c6e20d3fe960f307fcf64d4c8b309d707de0c44be0edb6056478"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-02-turn-measured-7": {
+   "spec": "945233feb088301c4486656415b1a7bd95b098582df69710f4c2c8c76ddbe90e"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-03-turn-measured-7": {
+   "spec": "680b37a09f3f6bb847d039bbc120d695cf76588d065fe004fbddf25020885951"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-04-tilt-measured-7": {
+   "spec": "b8189655967f0124317dfb48afbef49dbad77ad624f9fb98b40a3c601fa9882c"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-05-none-measured-7": {
+   "spec": "872018c10223b1bd82a03f5d5076a4b9e9c5ba51b02cc038ff60f978583237f6"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-06-turn-measured-7": {
+   "spec": "8d2f6da3fcbff0fa315438ee015ea1c4a8ad1330fce73445ba9164ab6c80eae1"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-07-turn-measured-7": {
+   "spec": "afd4b9223e8b36b5af7171ab9df9b58ec4333131a6d5892b5e1643739a14ff32"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-08-turn-measured-7": {
+   "spec": "ac25387a8a97e1f7667fda63992690d998ad48005417ee543d5ae986b4876d34"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-09-tilt-measured-7": {
+   "spec": "3c69505bbc1c5285da0f6433a296f787455f1a4241dc56ec219a8aa9c54c0182"
+  },
+  "full/measured-7/moved-plain/0.50m/moved-plain-0.50m-10-none-measured-7": {
+   "spec": "7f5f205ee828226355efbd9bce2ed964782c782d75e22abf6367f9327bf831ac"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-01-turn-measured-7": {
+   "spec": "eb4d7c8e93cb90be71f818f6066f2047a1dbeee53ea630abc617ea46b752e764"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-02-turn-measured-7": {
+   "spec": "6d0b9fe84c64fcd50cbc6d2e6b4765fd1f8e94b8faf28cd7233506c79d098d96"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-03-turn-measured-7": {
+   "spec": "5c689f6542b4f8b3f96dcd3f0a7077a02195cfeced8b21b645e59516af3dda32"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-04-tilt-measured-7": {
+   "spec": "8de23f174de5101a2835fd6ff71b77b307cde012c7707a6b848eb4e435251c74"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-05-none-measured-7": {
+   "spec": "a41424e67c5d85560b7d69456d4efcc086e303cd30515b579e4dd74c06f790a2"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-06-turn-measured-7": {
+   "spec": "5c11f087b49452838f841c606e5bae8bd9e3250e8690bc0062d4bc154f50ad2e"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-07-turn-measured-7": {
+   "spec": "24036922815cb3c0398f8ca5058c3b655b9b47049123f7cd0a9caa83425e5245"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-08-turn-measured-7": {
+   "spec": "430ad0a515613d6658a8ba4d23cb7cc10642a3c9390ad4db3b153ae1049f0592"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-09-tilt-measured-7": {
+   "spec": "2947256251b0f2119774997e96b558d702bdf89badf3149f81e7d4be868b4117"
+  },
+  "full/measured-7/moved-plain/0.60m/moved-plain-0.60m-10-none-measured-7": {
+   "spec": "6a9f97685f91907ee124a26d01feb980a9c394bb0684f335862a5b5abf83fc52"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-01-turn-measured-7": {
+   "spec": "6a42d26a00345dc4f7bc9854adc8678e2893219ff613e167cdcfb998aadcfcf8"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-02-turn-measured-7": {
+   "spec": "ec28a9b4bc1bfa92210a63b9834df3d6e011c54438b2e1bb242fd008a644313b"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-03-turn-measured-7": {
+   "spec": "7f26d377e5e3bcfb1ea41f1d7fd440bf5270cd7fc724a284888d4ce7a6b1ae6e"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-04-tilt-measured-7": {
+   "spec": "ad26985378064ab1b904704f9f001ee619282278a4ffdcd30ad3d246e9a50037"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-05-none-measured-7": {
+   "spec": "6bf138dda904bbdbb87331e9f6a6beaebcfea3bd9facfb1abda77074ba85d242"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-06-turn-measured-7": {
+   "spec": "6613ebc8361727fb987a9a545ce1738eb546c3a8e9d0ea580e7c8710db97a106"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-07-turn-measured-7": {
+   "spec": "4e67e0d80ee8681496c4fb0ac882e3d04e63e08df9c60ec3d9f21346dd994563"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-08-turn-measured-7": {
+   "spec": "8cf23931b66ae29c2d9fc2928f571b905679ec8783dc0c8fcce0165344becd8f"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-09-tilt-measured-7": {
+   "spec": "8cc75d611d8a9c4f8d8bec08b97624a30f17bfcb1f6c200be792f77eff427df0"
+  },
+  "full/measured-7/moved-plain/0.70m/moved-plain-0.70m-10-none-measured-7": {
+   "spec": "032504391f667cbac110fc5f08db8aa6a07d8a825b133b37ddf3e25476d760b4"
+  },
+  "full/measured-7/tee-offset/0.50m/tee-offset-0.50m-measured-7": {
+   "spec": "830c1ba7069e734888b2fd6f01f770220e421435a84e85c7c7d2a774f1a994d4"
+  },
+  "full/measured-7/tee-offset/0.60m/tee-offset-0.60m-measured-7": {
+   "spec": "f3c6bcead4be3de368ce3b5e25568f82f10a0f80106633f3d6021bccf5204abf"
+  },
+  "full/measured-7/tee-offset/0.70m/tee-offset-0.70m-measured-7": {
+   "spec": "4c1b517e5b9194db3d286f3176ecbf43e81f57d44e7d76d29e6f42cf30571e13"
+  },
+  "full/measured-7/two-images/0.50m/two-images-0.50m-measured-7": {
+   "spec": "5d57af7e5cf95a805d410656cd5713c31e231f4b3513e989a16d41e74a77a751"
+  },
+  "full/measured-7/two-images/0.60m/two-images-0.60m-measured-7": {
+   "spec": "b281bb895a6f5f8ee55097104debfd0daf2de068f5bc0257df327419f1216fb9"
+  },
+  "full/measured-7/two-images/0.70m/two-images-0.70m-measured-7": {
+   "spec": "aca8c75f1561f36c54e4ca8eaba278c19f2d9e61d4489506f2c0a09e17f136b7"
+  },
+  "full/measured/chips/0.50m/chips-0.50m-measured": {
+   "spec": "5a9aa4abc2f136b3d46e0dbf134553f07fe9ac6c1d089b582dea09fb17cc0f10"
+  },
+  "full/measured/chips/0.60m/chips-0.60m-measured": {
+   "spec": "363a94d04e1a324e16fd45d9a8f8f87ea9f4a690c2c69a68211d406aff3b59e6"
+  },
+  "full/measured/chips/0.70m/chips-0.70m-measured": {
+   "spec": "927b8989573b09907db196821cf7c6b90809040f7112cc7e3078baeb6b83ead7"
+  },
+  "full/measured/club-cover/0.50m/club-cover-0.50m-measured": {
+   "spec": "6f682599cac8e691aaafeae1d5ccc8c6e61d52fdd15aa2a575aa45a9e19f5c13"
+  },
+  "full/measured/club-cover/0.60m/club-cover-0.60m-measured": {
+   "spec": "32d8203071571f341fe96957167b64519d7749f82f6bcd74ce7f17eb00e3403d"
+  },
+  "full/measured/club-cover/0.70m/club-cover-0.70m-measured": {
+   "spec": "87fed4e31fc73be36a6bd854cd5af5febcdba1b92e34bea257116112d201b983"
+  },
+  "full/measured/difficult-glare/0.50m/difficult-glare-0.50m-measured": {
+   "spec": "6b058f2c0a26f686b149362ba5422454f7b6584def37e75911fdb6dc978c5ff7"
+  },
+  "full/measured/difficult-glare/0.60m/difficult-glare-0.60m-measured": {
+   "spec": "4cbf4cf758ef789fcb1cbaabaf2458550cc3e88493771e87a47ac7ceabccf973"
+  },
+  "full/measured/difficult-glare/0.70m/difficult-glare-0.70m-measured": {
+   "spec": "6856db08a0cd69be52a14c6b609ff09edd6f19d401cb7e7ad2ff720ae9d56b4d"
+  },
+  "full/measured/difficult-out/0.50m/difficult-out-0.50m-measured": {
+   "spec": "6bf6c4e3975b31f87bf679cc6ef36a76f7cb8e4ceb871d1409aa937d60cb187b"
+  },
+  "full/measured/difficult-out/0.60m/difficult-out-0.60m-measured": {
+   "spec": "8920685a680b562d4e865017dcf87eb32f20ce3ea6b45266f6be5d74a79fb406"
+  },
+  "full/measured/difficult-out/0.70m/difficult-out-0.70m-measured": {
+   "spec": "94b125fa13fa9f366ef2d1227bcb4a0573627b6256911f4add6bd9551b863a23"
+  },
+  "full/measured/difficult-round/0.50m/difficult-round-0.50m-measured": {
+   "spec": "1cc03fba90b76251ceda04129803a5cd38185f3fa5dd5af07a51ec30724bc601"
+  },
+  "full/measured/difficult-round/0.60m/difficult-round-0.60m-measured": {
+   "spec": "454592ff6abb654e40dbf86de6d4ba97aab339aad4e7775f98a703b220dc961b"
+  },
+  "full/measured/difficult-round/0.70m/difficult-round-0.70m-measured": {
+   "spec": "b1839054fdc9892412f2aaf8251a94da5aff7c18f8f30f036dd3e6b1f664406a"
+  },
+  "full/measured/full-driver/0.50m/full-driver-0.50m-measured": {
+   "spec": "7ecff10910226e43b9eadd05e30ac3107a2c04cb1fd3714946faee1f3298f880"
+  },
+  "full/measured/full-driver/0.60m/full-driver-0.60m-measured": {
+   "spec": "e123867258b26b4c83ab6faf08a5d55f46a04db0cab534a42ee044912ea27465"
+  },
+  "full/measured/full-driver/0.70m/full-driver-0.70m-measured": {
+   "spec": "353504e18a3521b79a77f3337e61b736c8d92f3f2e930ec63aa798acdc708b0a"
+  },
+  "full/measured/full-hybrids/0.50m/full-hybrids-0.50m-measured": {
+   "spec": "5bcf9c7c576e94a9e56391877eca40f3cf47536b1a93c498219f25747bb77afc"
+  },
+  "full/measured/full-hybrids/0.60m/full-hybrids-0.60m-measured": {
+   "spec": "571e77daf0e58ca083cad8a91d27e08d71a8e86e2262cd1637765651ae84d53e"
+  },
+  "full/measured/full-hybrids/0.70m/full-hybrids-0.70m-measured": {
+   "spec": "897c2ff6664c3acdd992fe211bc184542787a421a08366e9351ce558c89ca5e8"
+  },
+  "full/measured/full-irons/0.50m/full-irons-0.50m-measured": {
+   "spec": "abd93b6bb55bbdaed05f1cb0bc1ff08ed7513a1b98ce89f8ae770089af754588"
+  },
+  "full/measured/full-irons/0.60m/full-irons-0.60m-measured": {
+   "spec": "a8be07d962c0206ed99dbd23b8763a324395e46c32ededec5caf22db704fc8e1"
+  },
+  "full/measured/full-irons/0.70m/full-irons-0.70m-measured": {
+   "spec": "62a4dd292a2f3d0da0ef9f20edee830e1129f7e264a99686511a1b819f85b5bc"
+  },
+  "full/measured/full-wedges/0.50m/full-wedges-0.50m-measured": {
+   "spec": "641e9702f06fba41bd9d2185f8cc7fd69cf6a91bdba85dbee53600f0075e8d6e"
+  },
+  "full/measured/full-wedges/0.60m/full-wedges-0.60m-measured": {
+   "spec": "06d63c0e9de1614e8ff824c63d44b77dbcba582b9aa1a7c5c8a1c7aaabb85a62"
+  },
+  "full/measured/full-wedges/0.70m/full-wedges-0.70m-measured": {
+   "spec": "d812f664163551c1104cc887b46152b6aead36095d2736d3cf1395811d4e2510"
+  },
+  "full/measured/full-woods/0.50m/full-woods-0.50m-measured": {
+   "spec": "a2eed1c961bb27bf4c89e1b0705ea8bfffc97965a23345fdd8922a1bca94df03"
+  },
+  "full/measured/full-woods/0.60m/full-woods-0.60m-measured": {
+   "spec": "9371aabbc31938ac402317cc075ed1ec067fb4b3f50a5b7d9b5975559ef2036b"
+  },
+  "full/measured/full-woods/0.70m/full-woods-0.70m-measured": {
+   "spec": "9c813eab05f9aeeea3ef95317fad1ee6dacf070902dbbb004f50609ef18c9182"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-01-turn-measured": {
+   "spec": "8726cf818c4c418ce0cd0de946b8d6b732d3602389bfb3d86109a9bada68bd2c"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-02-turn-measured": {
+   "spec": "5099d1ad7256751a39ed435caea0af5660147d1c9344c21a2c068e1037d92cda"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-03-turn-measured": {
+   "spec": "43bd10c8a5c5d871097ec8e320c032fff41aab6915473b13ee43165576f026f1"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-04-tilt-measured": {
+   "spec": "7677e75f98eab9f6f64984060b0fdb0bf597c7ffb2bc1479cf0a33766e90d4ab"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-05-none-measured": {
+   "spec": "2ade166241cb9da0e52be3d2af54f517dc247e8518bd56bbfa5c29e66b032fe3"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-06-turn-measured": {
+   "spec": "2008ffece889a1ded4679be441405cd5d73eddfc8c80f105f62476e152e99a92"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-07-turn-measured": {
+   "spec": "049037415fb85e94c5d9fa96a808871720c128bf76fc7a7e258e78d2965bf317"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-08-turn-measured": {
+   "spec": "3a44fb25a0c6c176fc02ba458344c10f5703c5e4b70bc03c6de1caab0b1545c9"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-09-tilt-measured": {
+   "spec": "c3bc18da4b534e3f9de7d9fc37da3224058f816331aeab47b5ccb1ae53679f4f"
+  },
+  "full/measured/moved-background/0.50m/moved-background-0.50m-10-none-measured": {
+   "spec": "d8907c55e3ba4d7ffc4c15a018eb711d13e113cbb93d78ae1a68be202d05f101"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-01-turn-measured": {
+   "spec": "9d48647a41428727a03b59d3e0a65b42ac30e87e3d44478c07c82f12065115e2"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-02-turn-measured": {
+   "spec": "31d81bc41d06a9c0ff1bf92e93ce3f6027ce106c1d991f98e3a18d282b1024c5"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-03-turn-measured": {
+   "spec": "583136c6ae8b5c18aefaf45e585604c929465f769869ba7fbbf078ec1f194fce"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-04-tilt-measured": {
+   "spec": "091368c9dc6145e546af969ba7c4a96c90c01554405c0d2372e4fca48df2165a"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-05-none-measured": {
+   "spec": "ae6238cca2af148fb3ad98d5b8b1678b4d876b30cb1ca424803f438c1b95a694"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-06-turn-measured": {
+   "spec": "f76a3d3dc97b81cfedffe4788df209c5b77e19aeedfce28d6b9d01134a1f8708"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-07-turn-measured": {
+   "spec": "97d50c7b0d3a9e2310d2d535a519fd08c44a7477a6c5d9b3589ec4764fdbe850"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-08-turn-measured": {
+   "spec": "763018749e69caf9ed92254c5a6f64248a9ab04cab850322fc89dea9e8f9a81f"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-09-tilt-measured": {
+   "spec": "5ee53f0a1e4b330357a71ddde3513e9045ca096c722c33a77c01a5d5fed8fbbd"
+  },
+  "full/measured/moved-background/0.60m/moved-background-0.60m-10-none-measured": {
+   "spec": "494c2ded8eabe7e8bafc28c01369772c90da19e78dc012623ae135155becb2e2"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-01-turn-measured": {
+   "spec": "957ed1576d231f5a3d4e68b4c5989677e128114a565fec1fdf4279ec465cd55f"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-02-turn-measured": {
+   "spec": "f682a1de602fdd3c2dfeb088e28853d86c9d441fdcb926c31a5df33c21f944e3"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-03-turn-measured": {
+   "spec": "a80ba8dbf22d33fcbf2d8e417771d915cb5695abaf0241789cae3e9102be5fe0"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-04-tilt-measured": {
+   "spec": "5fe2497c70c0952ab010cddc6909592906ad027b7d4d5f16369be5889bcbf27e"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-05-none-measured": {
+   "spec": "70f9df5c7017a52bf7b09704bcc2467c3e2dab71f317c8c2953302f88e8ad1a1"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-06-turn-measured": {
+   "spec": "f11c11903923dc0e7d08d07290d5b7afb1bb4f68915640dc739745690ba43868"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-07-turn-measured": {
+   "spec": "612e83016e9ffdbc5cb2a57505be878a066acfbd5be5c67105c95a42848fdc2b"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-08-turn-measured": {
+   "spec": "4a73cd602d28c536b96804b163b5e191b684a9667d2e21300cc7bc4102671ef4"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-09-tilt-measured": {
+   "spec": "a4b19a8c0eb3e6a3a68cdc19b081d618dc7bc5c89c04d340c88c7a089266681f"
+  },
+  "full/measured/moved-background/0.70m/moved-background-0.70m-10-none-measured": {
+   "spec": "23d119a7149ff3fdfc4048af34c51fc8e82b16fcc1f2672bd5c1b7529193b803"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-01-turn-measured": {
+   "spec": "678356e9308dfb285e0d36ebd22ccd7e53a6d80b1af4dd26ac687fa418d39870"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-02-turn-measured": {
+   "spec": "475cf90034f6455b02256a5b25832c182fdf7642fc2dcd189dde55bb3cd1f7b0"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-03-turn-measured": {
+   "spec": "ab253a9b597e313fb639290285b872fe9710bd80440767e55b6b64bce0d80d7c"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-04-tilt-measured": {
+   "spec": "fe1f50429c753ad661be6f19b9f796f95b20a9c2f2a331e6a95a47b29da24a4a"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-05-none-measured": {
+   "spec": "f24ad86d9e9e7e6c6f61d0bb97484c22a83b3f3dd50eaf00b32816baf805bf50"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-06-turn-measured": {
+   "spec": "97978c5412af1bf203aff27cbf6801ef332eb5066f3c29827b1a172c3f87ab53"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-07-turn-measured": {
+   "spec": "7bfd856ea6e29108cd6fb8081a603c7e1a24fc4880a705917b9c5ce09900d91a"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-08-turn-measured": {
+   "spec": "21732a43df1f96285298404a29179265b4043613be4ec49f557d551b5cf8fdac"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-09-tilt-measured": {
+   "spec": "4d5a0e6f83e1aee60b7677af742d10bd76a8d0ce89dd4ab94180937dd18f70aa"
+  },
+  "full/measured/moved-plain/0.50m/moved-plain-0.50m-10-none-measured": {
+   "spec": "c2029de04760879a4af5e9788a4dc39d79faae45991f1f48aae6dcc76f7025db"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-01-turn-measured": {
+   "spec": "983391811515af66db84aebdd41514de409c5a88939707554568eb8e5288e2e5"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-02-turn-measured": {
+   "spec": "7e1e38ab22c210ca30217db709d03ff9bf71683c8c61c6495cb90d790811edd5"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-03-turn-measured": {
+   "spec": "20ed1d50ffef2faa03a78a7e3a059f80ed2eabec5ebea68cdd0e65e1b8308170"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-04-tilt-measured": {
+   "spec": "1e3bf89feffb1e588d79adf791b0be3b8af4f9b811e333022cda261598c57777"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-05-none-measured": {
+   "spec": "57e755a2708953bff782fcb90bda9639d2cbdbc5c14cb2749086fcc772f1246d"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-06-turn-measured": {
+   "spec": "f8fd58899b0e1019360047f2afca5d293dd966fc54ad6a33accafec20f4dabc1"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-07-turn-measured": {
+   "spec": "1bebc7aac9237c9bbadae76bcc6c08e7642112cb93110613c5f8a8f42ad8a32f"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-08-turn-measured": {
+   "spec": "06887f19b6326e36c08c3a10c310692daba67d4fe664103c19b70609193cd0db"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-09-tilt-measured": {
+   "spec": "51e70f85aeda8a2aa0e891ae03fec69db7c7f026818dc866b02fcd951e66454f"
+  },
+  "full/measured/moved-plain/0.60m/moved-plain-0.60m-10-none-measured": {
+   "spec": "ad2fa73ef2dce500d4d0eb83157e9439fbf39ca62e1fe6af942c2cc61061daf8"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-01-turn-measured": {
+   "spec": "ca6a4f70a59fa20c5d15e814a3503f63b80898b5f3e1cbcc80e9477a9ce33c97"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-02-turn-measured": {
+   "spec": "bd1b534d8bde67c38246a2eef9b841e4a0197afe270330baa01a9ecbfd96f0a0"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-03-turn-measured": {
+   "spec": "154d193b75e21d9465593a253cbc35206bd0d2a11c58ffe579aec00659ae69d3"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-04-tilt-measured": {
+   "spec": "ceb1acb8cae5555f1ceb62106f30ee9688a240306b7b49c60c3db319251d8f78"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-05-none-measured": {
+   "spec": "f9466703035ad307f17c2968b0173c016517263dabeac0a6f08825818ef7631a"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-06-turn-measured": {
+   "spec": "1358723cbd9544dcef28c4518364cfb3a8b197feb2ece6e93b526877cf21eeaa"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-07-turn-measured": {
+   "spec": "055f91727f2bdc5645e4f1d45de1a888d8c6c16a0e01c19d74255745ea33d109"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-08-turn-measured": {
+   "spec": "6d0739ab5df7b9f4b138d038da424f9d4ed14fe80e296c7d8d49c9c32e03e567"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-09-tilt-measured": {
+   "spec": "ce96606c40b0547336b4a28bbb4f2735374e687addbb0c9dfafaff68a88be9f0"
+  },
+  "full/measured/moved-plain/0.70m/moved-plain-0.70m-10-none-measured": {
+   "spec": "63c1ff698c0c217c3800683f51f3b27f266e7fc81f589621dee77cb665ba4965"
+  },
+  "full/measured/tee-offset/0.50m/tee-offset-0.50m-measured": {
+   "spec": "0b3df519ebcbf8d1ca22728c17522384bf6163be8fa9650c0358e77c0deeb5b3"
+  },
+  "full/measured/tee-offset/0.60m/tee-offset-0.60m-measured": {
+   "spec": "904b1b722b816718a9eb27bb0446d6ab081c003589b12f0c44e93215abada7ed"
+  },
+  "full/measured/tee-offset/0.70m/tee-offset-0.70m-measured": {
+   "spec": "f2948f3954f4138dd66cad1a8cd67b7f84a0c2d9edf9453b0ca155c120804a9a"
+  },
+  "full/measured/two-images/0.50m/two-images-0.50m-measured": {
+   "spec": "67f317ea4646696b631551609802656240716fbbc57173acbaf7cbbb8e64e5dc"
+  },
+  "full/measured/two-images/0.60m/two-images-0.60m-measured": {
+   "spec": "6dc2e9247476e0c5e64fe157977739b6e0d5bcfafef72e7a9d36464e75d42bc7"
+  },
+  "full/measured/two-images/0.70m/two-images-0.70m-measured": {
+   "spec": "6a94b81bb3c66debee5a325cc8e70bd4fca5e46f423a2406bfc3789509ba5fd3"
   },
   "full/study-7/chips/0.50m/chips-0.50m-study-7": {
    "spec": "9780261a2273b112d92c269010d4304fb03984dada6acff0079423032dd73aa2"

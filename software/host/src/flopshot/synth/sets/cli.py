@@ -1,7 +1,8 @@
 """The command ``flopshot-synth sets``: make the fixed shot sets of the benchmark.
 
     flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
-                        [--profile study|study-7|default|all] [--size full|ci]
+                        [--profile study|study-7|measured|measured-7|default|all]
+                        [--size full|ci]
                         [--scale S] [--count N] [--workers N|auto]
     flopshot-synth sets <output folder> --verify
     flopshot-synth sets --list
@@ -84,7 +85,9 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # t
         "--profile",
         choices=[*PROFILES, "all"],
         default=DEFAULT_PROFILE,
-        help="the camera arrangement and the flash pattern (study)",
+        help="the camera arrangement and the flash pattern; measured and measured-7: the "
+        "measured unit of the owner (the real lenses with their distortion) with the pattern "
+        "of study and of study-7; all: each profile (study)",
     )
     s.add_argument(
         "--size",
