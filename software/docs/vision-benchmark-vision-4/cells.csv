@@ -1,41 +1,41 @@
 profile,distance_m,set,shots,two_cameras,one_camera,no_result,inside_a,inside_b,inside_b_speed,inside_b_vla,inside_b_hla,measured_outside,speed_z_n,speed_z_rms,speed_z_above_3,required,result_a,result_b,complete_when
-study,0.50,full-driver,100,100,0,0,100,95,95,95,95,0,95,0.103,0,95,pass,pass,yes
-study,0.50,full-woods,100,100,0,0,100,94,94,94,94,0,94,0.0782,0,95,pass,fail,yes
-study,0.50,full-hybrids,100,100,0,0,100,93,93,93,93,0,93,0.0526,0,95,pass,fail,yes
-study,0.50,full-irons,100,100,0,0,100,94,94,94,94,0,94,0.0606,0,95,pass,fail,yes
-study,0.50,full-wedges,100,99,1,0,99,95,95,95,95,0,95,0.0685,0,95,pass,pass,yes
-study,0.50,tee-offset,100,98,0,2,98,96,97,97,96,0,97,0.0857,0,95,pass,pass,yes
-study,0.50,difficult-glare,50,49,1,0,49,44,48,48,44,0,48,0.19,0,48,pass,fail,no
-study,0.50,difficult-round,50,46,3,1,46,39,44,44,39,0,44,0.187,0,48,fail,fail,no
-study,0.50,difficult-out,50,50,0,0,50,47,47,47,47,0,47,0.0521,0,48,pass,fail,no
-study,0.50,all full swings,600,597,1,2,597,567,568,568,567,0,568,0.0768,0,570,pass,fail,yes
-study,0.70,full-driver,100,100,0,0,100,95,95,95,95,0,95,0.0557,0,95,pass,pass,yes
-study,0.70,full-woods,100,100,0,0,100,96,96,96,96,0,96,0.0463,0,95,pass,pass,yes
-study,0.70,full-hybrids,100,100,0,0,100,99,99,99,99,0,99,0.0414,0,95,pass,pass,yes
-study,0.70,full-irons,100,100,0,0,100,97,97,97,97,0,97,0.0423,0,95,pass,pass,yes
+study,0.50,full-driver,100,100,0,0,100,100,100,100,100,0,100,0.106,0,95,pass,pass,yes
+study,0.50,full-woods,100,100,0,0,100,99,99,99,99,0,99,0.0788,0,95,pass,pass,yes
+study,0.50,full-hybrids,100,100,0,0,100,100,100,100,100,0,100,0.0579,0,95,pass,pass,yes
+study,0.50,full-irons,100,100,0,0,100,99,99,99,99,0,99,0.0612,0,95,pass,pass,yes
+study,0.50,full-wedges,100,99,1,0,99,97,97,97,97,0,97,0.0708,0,95,pass,pass,yes
+study,0.50,tee-offset,100,98,0,2,98,97,98,98,97,0,98,0.0863,0,95,pass,pass,yes
+study,0.50,difficult-glare,50,49,1,0,49,46,49,49,46,0,49,0.193,0,48,pass,fail,no
+study,0.50,difficult-round,50,46,3,1,46,38,43,43,38,0,43,0.189,0,48,fail,fail,no
+study,0.50,difficult-out,50,50,0,0,50,49,49,49,49,0,49,0.0528,0,48,pass,pass,no
+study,0.50,all full swings,600,597,1,2,597,592,593,593,592,0,593,0.0785,0,570,pass,pass,yes
+study,0.70,full-driver,100,100,0,0,100,100,100,100,100,0,100,0.0555,0,95,pass,pass,yes
+study,0.70,full-woods,100,100,0,0,100,100,100,100,100,0,100,0.0459,0,95,pass,pass,yes
+study,0.70,full-hybrids,100,100,0,0,100,100,100,100,100,0,100,0.0417,0,95,pass,pass,yes
+study,0.70,full-irons,100,100,0,0,100,100,100,100,100,0,100,0.0417,0,95,pass,pass,yes
 study,0.70,full-wedges,100,98,2,0,98,78,98,98,78,0,98,0.212,0,95,pass,fail,yes
-study,0.70,tee-offset,100,99,1,0,99,93,99,99,93,0,99,0.0456,0,95,pass,fail,yes
+study,0.70,tee-offset,100,99,1,0,99,93,99,99,93,0,99,0.0455,0,95,pass,fail,yes
 study,0.70,difficult-glare,50,49,1,0,49,38,49,49,38,0,49,0.175,0,48,pass,fail,no
-study,0.70,difficult-round,50,47,3,0,47,38,45,45,38,0,45,0.194,0,48,fail,fail,no
-study,0.70,difficult-out,50,50,0,0,50,48,48,48,48,0,48,0.0289,0,48,pass,pass,no
-study,0.70,all full swings,600,597,3,0,597,558,584,584,558,0,584,0.0966,0,570,pass,fail,yes
-study-7,0.50,full-driver,100,100,0,0,98,89,89,89,89,0,89,0.124,0,95,pass,fail,yes
-study-7,0.50,full-woods,100,100,0,0,100,98,98,98,98,0,98,0.0846,0,95,pass,pass,yes
-study-7,0.50,full-hybrids,100,100,0,0,100,97,97,97,97,0,97,0.0631,0,95,pass,pass,yes
-study-7,0.50,full-irons,100,100,0,0,100,97,97,97,97,0,97,0.0706,0,95,pass,pass,yes
-study-7,0.50,full-wedges,100,100,0,0,100,97,99,99,97,0,99,0.0733,0,95,pass,pass,yes
-study-7,0.50,tee-offset,100,100,0,0,100,95,95,95,95,0,95,0.0702,0,95,pass,pass,yes
-study-7,0.50,difficult-glare,50,50,0,0,50,46,49,49,46,0,49,0.166,0,48,pass,fail,no
-study-7,0.50,difficult-round,50,49,1,0,47,36,45,45,36,0,45,0.11,0,48,fail,fail,no
-study-7,0.50,difficult-out,50,50,0,0,50,45,45,45,45,0,45,0.0533,0,48,pass,fail,no
-study-7,0.50,all full swings,600,600,0,0,598,573,575,575,573,0,575,0.0828,0,570,pass,pass,yes
-study-7,0.70,full-driver,100,100,0,0,100,92,92,92,92,0,92,0.0612,0,95,pass,fail,yes
-study-7,0.70,full-woods,100,100,0,0,100,97,97,97,97,0,97,0.0498,0,95,pass,pass,yes
-study-7,0.70,full-hybrids,100,100,0,0,100,98,98,98,98,0,98,0.0509,0,95,pass,pass,yes
-study-7,0.70,full-irons,100,100,0,0,100,94,96,96,94,0,96,0.0486,0,95,pass,fail,yes
+study,0.70,difficult-round,50,47,3,0,47,38,46,46,38,0,46,0.191,0,48,fail,fail,no
+study,0.70,difficult-out,50,50,0,0,50,50,50,50,50,0,50,0.0281,0,48,pass,pass,no
+study,0.70,all full swings,600,597,3,0,597,571,597,597,571,0,597,0.0958,0,570,pass,pass,yes
+study-7,0.50,full-driver,100,100,0,0,100,99,99,99,99,0,99,0.125,0,95,pass,pass,yes
+study-7,0.50,full-woods,100,100,0,0,100,100,100,100,100,0,100,0.0878,0,95,pass,pass,yes
+study-7,0.50,full-hybrids,100,100,0,0,100,99,99,99,99,0,99,0.0709,0,95,pass,pass,yes
+study-7,0.50,full-irons,100,100,0,0,100,100,100,100,100,0,100,0.0758,0,95,pass,pass,yes
+study-7,0.50,full-wedges,100,100,0,0,100,98,100,100,98,0,100,0.0747,0,95,pass,pass,yes
+study-7,0.50,tee-offset,100,100,0,0,100,99,99,99,99,0,99,0.0699,0,95,pass,pass,yes
+study-7,0.50,difficult-glare,50,50,0,0,50,47,50,50,47,0,50,0.163,0,48,pass,fail,no
+study-7,0.50,difficult-round,50,49,1,0,48,39,49,49,39,0,49,0.106,0,48,pass,fail,no
+study-7,0.50,difficult-out,50,50,0,0,50,48,48,48,48,0,48,0.0631,0,48,pass,pass,no
+study-7,0.50,all full swings,600,600,0,0,600,595,597,597,595,0,597,0.0861,0,570,pass,pass,yes
+study-7,0.70,full-driver,100,100,0,0,100,100,100,100,100,0,100,0.0653,0,95,pass,pass,yes
+study-7,0.70,full-woods,100,100,0,0,100,100,100,100,100,0,100,0.0505,0,95,pass,pass,yes
+study-7,0.70,full-hybrids,100,100,0,0,100,100,100,100,100,0,100,0.051,0,95,pass,pass,yes
+study-7,0.70,full-irons,100,100,0,0,100,98,100,100,98,0,100,0.0487,0,95,pass,pass,yes
 study-7,0.70,full-wedges,100,100,0,0,100,61,100,100,61,0,100,0.117,0,95,pass,fail,yes
-study-7,0.70,tee-offset,100,100,0,0,100,86,97,97,86,0,97,0.0491,0,95,pass,fail,yes
-study-7,0.70,difficult-glare,50,50,0,0,50,35,49,49,35,0,49,0.173,0,48,pass,fail,no
-study-7,0.70,difficult-round,50,50,0,0,50,35,47,47,35,0,47,0.186,0,48,pass,fail,no
-study-7,0.70,difficult-out,50,50,0,0,50,46,46,46,46,0,46,0.0365,0,48,pass,fail,no
-study-7,0.70,all full swings,600,600,0,0,600,528,580,580,528,0,580,0.0678,0,570,pass,fail,yes
+study-7,0.70,tee-offset,100,100,0,0,100,88,99,99,88,0,99,0.0492,0,95,pass,fail,yes
+study-7,0.70,difficult-glare,50,50,0,0,50,36,50,50,36,0,50,0.173,0,48,pass,fail,no
+study-7,0.70,difficult-round,50,50,0,0,50,36,48,48,36,0,48,0.196,0,48,pass,fail,no
+study-7,0.70,difficult-out,50,50,0,0,50,50,50,50,50,0,50,0.0365,0,48,pass,pass,no
+study-7,0.70,all full swings,600,600,0,0,600,547,599,599,547,0,599,0.0682,0,570,pass,fail,yes
