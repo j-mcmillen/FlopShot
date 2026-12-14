@@ -741,7 +741,14 @@ def test_the_options_of_the_unit_are_checked(capsys: pytest.CaptureFixture[str])
         ["--stage", "views"],
         ["--unit", "measured", "--detector"],
         ["--unit", "measured", "--jobs", "0"],
+        # --strobe is an option of --detector: --unit does not ignore it without a message.
+        ["--unit", "measured", "--strobe", "centre"],
+        ["--unit", "design", "--quick", "--strobe", "enclosure", "--list-stages"],
         ["--unit", "measured", "--quick", "--stage", "no-such-stage"],
     ):
         with pytest.raises(SystemExit):
             main(bad)
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        main(["--unit", "measured", "--strobe", "centre"])
+    assert "--strobe needs --detector" in capsys.readouterr().err

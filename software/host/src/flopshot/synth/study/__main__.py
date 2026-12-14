@@ -47,7 +47,8 @@ def main(argv: list[str] | None = None) -> int:
         "--strobe",
         action="append",
         choices=("centre", "enclosure"),
-        help="with --detector: measure only this strobe position (repeat for more)",
+        help="with --detector: measure only this strobe position (repeat for more); an error "
+        "with --unit",
     )
     ap.add_argument(
         "--unit",
@@ -79,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.detector:
             ap.error("--unit and --detector cannot be used together")
+        if args.strobe:
+            ap.error("--strobe needs --detector (--unit measures the two strobe positions)")
         if args.jobs < 1:
             ap.error("--jobs must be 1 or more")
         if args.list_stages:
