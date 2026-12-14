@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 
@@ -18,6 +19,7 @@ import core_set
 import cv2
 import numpy as np
 import pytest
+import render_cache
 import tee_scenes
 import tiers
 
@@ -113,6 +115,25 @@ def test_a_frame_is_an_8_bit_grey_image_that_a_test_cannot_change(name: str) -> 
             image[0, 0] = 1
 
 
+def test_a_test_cannot_change_the_parameters_and_the_truth_for_another_test() -> None:
+    scene = core_set.scene("flight-d05-0")
+    stored = core_set.manifest()["scenes"]["flight-d05-0"]
+    with pytest.raises(TypeError):
+        scene.params["seed"] = 1  # type: ignore[index]
+    with pytest.raises(TypeError):
+        scene.truth["cameras"]["a"]["moving"][0]["x"] = 0.0  # type: ignore[index]
+    with pytest.raises(AttributeError):
+        scene.truth["cameras"]["a"]["moving"].append({})  # type: ignore[attr-defined]
+    # The values are the values of the manifest, and the manifest is not shared.
+    assert dict(scene.params) == stored["params"]
+    assert core_set._truth_equal(scene.truth, stored["truth"])
+    assert scene.params is not stored["params"] and scene.truth is not stored["truth"]
+    # The helpers of the tests take the read-only form.
+    assert core_set.shot_setup(scene.params).rig is not None
+    fixture = core_set.scene("fixture-default-d05")
+    assert core_set.fixture_setup(fixture.params).fixture is not None
+
+
 def test_each_file_is_a_lossless_8_bit_grey_png() -> None:
     for name in core_set.names():
         for f in core_set.manifest()["scenes"][name]["files"].values():
@@ -156,6 +177,17 @@ def test_the_tee_scenes_of_the_core_set_are_the_scenes_of_the_tee_watcher_tests(
     assert core_set.tee_image((), True, seed=4) is None
 
 
+def test_a_numpy_scalar_in_the_values_of_a_tee_scene_works() -> None:
+    # As before the core set: ``tee_scenes.scene`` takes NumPy numbers.
+    assert core_set.tee_image((), True, seed=np.int64(1)) is core_set.tee_image((), True, seed=1)
+    assert core_set.tee_image([tee_scenes.IN_ZONE], True, seed=0, strobe=np.int64(120)) is None
+    params = core_set.tee_params(
+        [(np.float64(1.0), 2.0)], np.bool_(True), strobe=np.int64(120), lamp=(np.int32(3), 4.0)
+    )
+    assert params == {"balls": [[1.0, 2.0]], "lit": True, "lamp": [3, 4.0], "strobe": 120}
+    assert json.loads(json.dumps(params)) == params
+
+
 @pytest.mark.parametrize("name", TEES)
 def test_a_stored_tee_scene_is_the_scene_that_the_helper_draws(name: str) -> None:
     # Fast (a drawn frame, no render): thus not only in the full tier.
@@ -173,6 +205,9 @@ def test_the_fixture_of_the_tee_scenes_gives_the_stored_frames(cached_tee_scenes
     # A scene that is not in the set is drawn, and it is also read-only.
     other = tee_scenes.scene([tee_scenes.IN_ZONE], lit=True, seed=6, strobe=120)
     assert not other.flags.writeable and not np.array_equal(other, image)
+    # NumPy numbers in the values (review of #254).
+    same = tee_scenes.scene([tee_scenes.IN_ZONE], lit=True, seed=np.int64(6), strobe=np.int64(120))
+    assert np.array_equal(same, other)
 
 
 def test_each_test_file_of_the_tee_watcher_with_kept_scenes_uses_the_stored_frames() -> None:
@@ -210,11 +245,59 @@ def test_the_comparison_finds_a_frame_that_is_not_the_scene() -> None:
     )
 
 
+def compare_with_a_new_render(name: str) -> list[str]:
+    """``core_set.compare_scene`` with a new render that never comes from the cache of the
+    rendered frames (``render_cache.always_render``). It fails if the cache gave a frame."""
+    cache = render_cache.the_cache()
+    before = None if cache is None else dataclasses.astuple(cache.counts)
+    with render_cache.always_render():
+        problems = core_set.compare_scene(name)
+    if cache is not None:
+        assert dataclasses.astuple(cache.counts) == before, "the comparison used the cache"
+    return problems
+
+
+def test_the_new_render_of_the_comparison_does_not_come_from_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A small render, first with the cache of this module: then its file is in the cache.
+    # The same render inside the comparison gets no frame from the cache.
+    from flopshot.synth import ShotSpec, render_shot
+    from flopshot.synth.sets import profiles
+
+    cache = render_cache.the_cache()
+    if cache is None:
+        pytest.skip("the cache of the rendered frames is off (FLOPSHOT_TEST_RENDER_CACHE)")
+    prof = profiles.PROFILES["default"]
+    rig, geometry = profiles.unit(prof, 0.6, 0.25)
+    shot = ShotSpec(ball_speed_mps=40.0, vla_deg=20.0, hla_deg=0.0, launch_us=1_000_000.0)
+    pattern = profiles.pattern(prof, 1_000_000.0, 0.8 * prof.period_us)
+
+    def small() -> None:
+        render_shot(shot, geometry, rig, pattern, seed=1)
+
+    small()
+    hits = cache.counts.hits
+    small()
+    assert cache.counts.hits == hits + 2  # the two cameras come from the cache here
+    build = core_set.build
+
+    def build_with_a_render(kind: str, params: dict) -> core_set.Built:
+        assert render_cache.the_cache() is None
+        small()
+        return build(kind, params)
+
+    monkeypatch.setattr(core_set, "build", build_with_a_render)
+    hits = cache.counts.hits
+    assert compare_with_a_new_render(TEES[0]) == []
+    assert cache.counts.hits == hits
+
+
 @pytest.mark.parametrize("name", RENDERED)
 def test_a_new_render_agrees_with_the_stored_frames(name: str, request) -> None:
     if not full_tier(request.config):
         pytest.skip("only in the full tier (all tests, or FLOPSHOT_TESTS_TIER=full)")
-    assert core_set.compare_scene(name) == []
+    assert compare_with_a_new_render(name) == []
 
 
 def test_the_rule_of_the_full_tier(monkeypatch: pytest.MonkeyPatch, request) -> None:

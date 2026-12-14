@@ -48,8 +48,10 @@ import functools
 import hashlib
 import json
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import cv2
@@ -117,13 +119,14 @@ class CoreBall:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class CoreScene:
-    """One scene of the core set. The arrays are read-only: a test cannot change the input
-    of another test."""
+    """One scene of the core set. The arrays, the parameters and the truth are read-only (a
+    dict of the manifest is a read-only view, a list is a tuple): a test cannot change the
+    input of another test."""
 
     name: str
     kind: str
-    params: dict[str, Any]
-    truth: dict[str, Any]
+    params: Mapping[str, Any]
+    truth: Mapping[str, Any]
     images: dict[str, np.ndarray]
 
     def moving(self, cam: str) -> tuple[CoreBall, ...]:
@@ -138,6 +141,16 @@ class CoreScene:
 
 def _ball(b: dict[str, Any]) -> CoreBall:
     return CoreBall(float(b["x"]), float(b["y"]), float(b["r"]), bool(b["visible"]))
+
+
+def _read_only(value: Any) -> Any:
+    """A read-only copy of a value of the manifest: a dict becomes a read-only view, a list a
+    tuple."""
+    if isinstance(value, dict):
+        return MappingProxyType({k: _read_only(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return tuple(_read_only(v) for v in value)
+    return value
 
 
 def read_png(path: Path) -> np.ndarray:
@@ -156,7 +169,13 @@ def scene(name: str) -> CoreScene:
         image = read_png(CORE / f["name"])
         image.flags.writeable = False
         images[key] = image
-    return CoreScene(name, entry["kind"], entry["params"], entry["truth"], images)
+    return CoreScene(
+        name,
+        entry["kind"],
+        _read_only(entry["params"]),
+        _read_only(entry["truth"]),
+        images,
+    )
 
 
 # --------------------------------------------------------------------------- kind "shot"
@@ -399,12 +418,22 @@ def _build_room(params: dict[str, Any]) -> Built:
 # --------------------------------------------------------------------------- kind "tee"
 
 
+def _plain(value: Any) -> Any:
+    """A value of the manifest form: a NumPy scalar becomes the Python value, a tuple a list."""
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, tuple | list):
+        return [_plain(v) for v in value]
+    return value
+
+
 def tee_params(balls: Any, lit: bool, **changes: Any) -> dict[str, Any]:
-    """The parameters of a ``tee`` scene in the form of the manifest (``tee_scenes.scene``)."""
+    """The parameters of a ``tee`` scene in the form of the manifest (``tee_scenes.scene``).
+    NumPy scalars are permitted (for example ``strobe=np.int64(120)``)."""
     return {
         "balls": [[float(x), float(y)] for x, y in balls],
         "lit": bool(lit),
-        **{k: (list(v) if isinstance(v, tuple) else v) for k, v in sorted(changes.items())},
+        **{k: _plain(v) for k, v in sorted(changes.items())},
     }
 
 
@@ -465,16 +494,19 @@ def compare_scene(name: str) -> list[str]:
     the noise of a frame is different, with the same statistics.
 
     Kinds ``shot``, ``fixture`` and ``room``. The expected frame is the mean of
-    ``COMPARE_SAMPLES`` frames with different noise from the new signal. The stored frame
-    and the expected frame are blurred with a
-    Gaussian of ``COMPARE_BLUR_PX``; the largest difference must be ``COMPARE_LIMIT_DN`` (2.5
-    grey levels) or less. Reason: the blur makes the noise of a pixel approximately 10 times
-    smaller (the largest noise of a pixel is 2.7 grey levels at the full well, thus 0.27 after
-    the blur and with the noise of the expected frame). The limit is 9 times that value.
-    Measured on Linux on the 76 frames of the 30 ``shot`` scenes (13 December 2026): noise
-    alone gives 1.50 at most for the stored frames and 1.47 at most for 3 other noise seeds
-    for each frame. A real change is larger: a signal that moves by 0.15 px gives 2.7 to 22.5,
-    and a signal that is 3 % brighter gives 2.6 to 8.1.
+    ``COMPARE_SAMPLES`` frames with different noise from the new signal. The stored frame and
+    the expected frame are blurred with a Gaussian of ``COMPARE_BLUR_PX``; the largest
+    difference must be ``COMPARE_LIMIT_DN`` (2.5 grey levels) or less. Reason: the blur makes
+    the noise of a pixel approximately 10 times smaller (the largest noise of a pixel is 2.7
+    grey levels at the full well, thus 0.27 after the blur and with the noise of the expected
+    frame). The limit is 9 times that value.
+
+    Measured on Linux on all 37 rendered scenes (90 frames; the stored frame and 3 other
+    noise seeds for each frame): noise alone gives 0.40 to 1.50. A real move of the scene of
+    approximately 0.15 px gives 3.8 to 17.2 for 8 of 9 scenes tried, but 2.3 to 2.5 for a dim
+    scene (``dim-d07-0``): the limit does not find that move. The comparison of the truth
+    finds each change of the geometry. A renderer that is 3 % brighter is found by all 37
+    scenes (2.6 to 8.1), 2 % brighter by 35 of 37 scenes, 1 % brighter by 27 of 37 scenes.
 
     Kind ``tee``: the largest difference of a pixel is ``TEE_LIMIT_DN`` (the frame is drawn
     with integer operations of OpenCV; only the rounding of the noise can differ).
@@ -524,9 +556,9 @@ def shot_difference(stored: np.ndarray, electrons: np.ndarray, sensor: Any, seed
 
 
 def _truth_equal(a: Any, b: Any) -> bool:
-    if isinstance(a, dict) and isinstance(b, dict):
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
         return a.keys() == b.keys() and all(_truth_equal(a[k], b[k]) for k in a)
-    if isinstance(a, list) and isinstance(b, list):
+    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
         return len(a) == len(b) and all(_truth_equal(x, y) for x, y in zip(a, b, strict=True))
     if isinstance(a, float) or isinstance(b, float):
         if isinstance(a, bool) or isinstance(b, bool) or a is None or b is None:
