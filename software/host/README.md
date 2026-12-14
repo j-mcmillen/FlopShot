@@ -1071,7 +1071,7 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
     uv run ruff check
     uv run ruff format --check
 
-`uv run pytest` runs all tests. On one computer that takes 35 minutes or more, so the tests have three tiers.
+`uv run pytest` runs all tests. On one computer that takes 35 minutes or more, so the tests have three tiers. The tests keep their rendered frames in a cache on the disk, and a core set of frames is in the repository: see the two sections after the tiers.
 
 ### The tiers of the tests
 
@@ -1085,20 +1085,60 @@ The test files of the changes of your branch against `main`:
 
     uv run python tests/tiers.py select --base origin/main
 
-The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. Each change of `src/flopshot` also selects `test_core_safety.py`, which reads all the sources (the scans of the safety rules). A change that it cannot follow selects all test files (`conftest.py`, `pyproject.toml`, `uv.lock`, the example records, the workflow). Three files out of this folder that tests read select their test files: `software/docs/shot-record-format.md`, and `main/main.c` and `CMakeLists.txt` of the firmware. Other documents select no test. The top of `tests/tiers.py` gives the complete rules.
+The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. Each change of `src/flopshot` also selects `test_core_safety.py`, which reads all the sources (the scans of the safety rules). A change that it cannot follow selects all test files (`conftest.py`, `pyproject.toml`, `uv.lock`, the example records, the workflow). A data file of `tests/data` (the core set of frames) selects the test files that import `core_set.py`. Three files out of this folder that tests read select their test files: `software/docs/shot-record-format.md`, and `main/main.c` and `CMakeLists.txt` of the firmware. Other documents select no test. The top of `tests/tiers.py` gives the complete rules.
 
 The selection does not see a subprocess, and it sees an import by name at run time only when the module name is a text constant. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
 
 The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests:
 
-    uv run pytest --junitxml=full.xml
+    FLOPSHOT_TEST_RENDER_CACHE=off uv run pytest --junitxml=full.xml
     uv run python tests/tiers.py times --junit full.xml
 
-The command also takes more than one file: the 4 files `junit.xml` of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests").
+Make the lists from a run without the cache of the rendered frames (the value `off`, see below): a test is a light test only if it is fast when no frame is in the cache.
+
+The command also takes more than one file: the 4 files `junit.xml` of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests"). Start that workflow by hand with the input `render_cache` set to `off` for this purpose.
 
 A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
 
 GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder. The job `checks` is the result of all of them.
+
+### The cache of the rendered frames
+
+Many tests render synthetic frames (`flopshot.synth`, a ray tracer) only to get a known image with a known truth. The tests keep the result of each render in a folder on the disk (`tests/render_cache.py`). The second run of a test reads the file and does not render.
+
+- **What is kept.** The signal of one camera frame in electrons, before the noise (the result of `Renderer.render_electrons`). The noise and the change to 8 bits are fast and run each time, with the seed of the test. Thus a frame with the cache has the same bits as a frame without it, on the same computer.
+- **The key.** The SHA-256 of all the parameters of the render (the scene with each object, the rig, the render settings, the camera, the flashes) and of the renderer sources: each file of `src/flopshot/synth`, the modules out of that folder that the render modules import directly, the versions of Python, NumPy and OpenCV, and the type of the computer. A change of the renderer or of a parameter gives a different key: an old image is never used.
+- **Which tests use it.** All test files, with no change of the test: a fixture of `tests/conftest.py` starts the cache for each test module. A render in a different process (a command that a test starts) does not use it. A render in the worker processes of `RenderPool` does.
+- **The tests of the renderer always render.** The test files `test_synth_*.py` and `test_render_cache.py` do not get the cache. Put a test of the renderer itself in a file with such a name.
+- **When the cache is not used.** If a test replaces code or a value of the render modules at run time (a function, a method also with two underscores such as `__post_init__`, a constant, or an array or a table that it replaces or changes in place; for example `monkeypatch.setattr(Renderer, ...)`), uses a subclass of `Renderer`, or has an object in the scene that cannot be put in the key, that render runs without the cache. An object of a class from a test file is permitted: the key then also has the source of that test file. A limit: the cache does not see a change of the fields of a `Renderer` after it was made (for example `renderer.settings = ...`), and it does not see the module values that a function of a test file reads. Make a new `Renderer` for different settings, and put such a test in a file that always renders.
+- **Where it is.** The folder of the environment variable `FLOPSHOT_TEST_RENDER_CACHE`, or `<temp folder>/pytest-of-<user>/flopshot-render-cache`. It is not in the repository and not in the user data of the app. The value `off` stops the cache. Each state of the renderer sources has its own folder; the folders of the 2 newest old states are kept, older ones are removed at the start of a run. Only folders with the name of a state (20 hexadecimal digits) are removed, also by the command `clear`: other data in the folder stays. A full-size frame is approximately 1 MB. All frames of a full run were 490 files and 183 MB (Linux, December 2026).
+- **The files.** A write goes to a temporary file, then a rename: test runs at the same time can use one folder. Each file has a checksum. A damaged file is removed and the frame is rendered again. Each test gets a new array.
+- **Commands** (in `software/host`):
+
+      uv run python tests/render_cache.py info     the folder, the number of files, the size
+      uv run python tests/render_cache.py clear    removes the cache
+      uv run python tests/render_cache.py key      the state of the renderer sources
+
+- **A check of the cache.** With `FLOPSHOT_TEST_RENDER_CACHE_VERIFY=1`, each frame from the cache is also rendered again and compared bit for bit. This is slow; use it after a change of `tests/render_cache.py`.
+- **GitHub.** The jobs of the tiers "Light", "Changed" and "Full" keep the folder with the cache of GitHub Actions. The key has the state of the renderer sources (`render_cache.py key`), so a change of the renderer starts with an empty cache. A job saves a new cache only when it rendered a frame that was not in the restored cache.
+- **The effect (measured in December 2026, Linux, 4 processor cores, all tests).** Without the cache 27 min 20 s; first run with an empty cache 24 min 15 s; second run 18 min 45 s. The first run is also faster, because many test files render the same scenes. The tests of the renderer (approximately 2.5 min of render time) always render.
+
+The last line of a test run tells what the cache did, for example `render cache <folder>: 812 from the cache, 0 rendered, 0 written, 0 damaged files, 2 renders without the cache`.
+
+### The core set of frames
+
+`tests/data/core` has a small fixed set of frames with known truth, in the repository (plain git, no Git LFS): lossless 8-bit grey PNG files and `manifest.json`. Use it for a test that asks "does the algorithm give the correct answer on this picture". Such a test needs no render.
+
+- **The scenes.** Kind `shot`: the two frames of a shot (a ball in flight at 0.5 m and 0.7 m with different speeds and launch angles, the profiles `default`, `study` and `study-7`, a bright and a dim strobe, a marked ball, a club head, glare; some also through a lens blur). Kind `fixture`: a frame pair of the calibration fixture on the mat (the default rig at 0.5 m and 0.7 m; the rig with turned cameras at 0.6 m with the room behind the mat, at the first place and at 3 other places of the fixture). Kind `room`: the same view without the fixture. Kind `tee`: the most frequent pictures of the tee watcher tests (no ball or one ball in the zone, not lit and lit).
+- **The manifest.** For each scene: the kind, the parameters, the truth values that the tests need (the circle of each ball image in each camera, the shot data), and the SHA-256 of each file. Only tests read it. The analysis code gets the frames, never the truth.
+- **In a test.** `core_set.scene("flight-d05-0")` gives the frames (read-only arrays), the parameters and the truth. `core_set.shot_setup(params)` gives the rig and the geometry of a `shot` scene (for the calibration input of the analysis). `core_set.fixture_setup(params)` does the same for a `fixture` or `room` scene. The fixture `cached_tee_scenes` takes the tee pictures of the set from the files.
+- **The limit.** All files of `tests/data` together are 40 MB at most (decision of the owner, issue #254). A test fails above the limit.
+- **Checks.** A fast test compares each file with the SHA-256 of the manifest. It is a light test by a mark in the test file. A test of the tier "Full" only (`test_a_new_render_agrees_with_the_stored_frames`) renders each scene again and compares it with the stored files within a tolerance, so that a change of the renderer that moves the pictures is found. It runs when all tests run (`uv run pytest` with no test file and no `-m`), or with `FLOPSHOT_TESTS_TIER=full` (the workflow of the full run sets it). The text of `core_set.compare_scene` gives the tolerance and the reason.
+- **To make the set again** (in `software/host`, on Linux):
+
+      uv run python tests/core_set.py make
+
+  The command reads the parameters of each scene from the manifest, renders it, and writes the files, the truth and the hashes. To add a scene, add its name, kind and parameters to the manifest and run `uv run python tests/core_set.py make <name>`. Make the set again only when the renderer changed on purpose: each file changes then. The last bits of a render are not the same on Windows and Linux, thus the comparison of the full tier is not bit for bit.
 
 ## Rules for the code
 
