@@ -974,10 +974,12 @@ The selection does not see a subprocess, and it sees an import by name at run ti
 
 The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests:
 
-    uv run pytest --junitxml=full.xml
+    FLOPSHOT_TEST_RENDER_CACHE=off uv run pytest --junitxml=full.xml
     uv run python tests/tiers.py times --junit full.xml
 
-The command also takes more than one file: the 4 files `junit.xml` of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests").
+Make the lists from a run without the cache of the rendered frames (the value `off`, see below): a test is a light test only if it is fast when no frame is in the cache.
+
+The command also takes more than one file: the 4 files `junit.xml` of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests"). Start that workflow by hand with the input `render_cache` set to `off` for this purpose.
 
 A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
 
@@ -1001,7 +1003,7 @@ Many tests render synthetic frames (`flopshot.synth`, a ray tracer) only to get 
       uv run python tests/render_cache.py key      the state of the renderer sources
 
 - **A check of the cache.** With `FLOPSHOT_TEST_RENDER_CACHE_VERIFY=1`, each frame from the cache is also rendered again and compared bit for bit. This is slow; use it after a change of `tests/render_cache.py`.
-- **GitHub.** The jobs of the tiers "Changed" and "Full" keep the folder with the cache of GitHub Actions. The key has the state of the renderer sources (`render_cache.py key`), so a change of the renderer starts with an empty cache. A job saves a new cache only when it rendered a frame that was not in the restored cache.
+- **GitHub.** The jobs of the tiers "Light", "Changed" and "Full" keep the folder with the cache of GitHub Actions. The key has the state of the renderer sources (`render_cache.py key`), so a change of the renderer starts with an empty cache. A job saves a new cache only when it rendered a frame that was not in the restored cache.
 - **The effect (measured in December 2026, Linux, 4 processor cores, all tests).** Without the cache 27 min 20 s; first run with an empty cache 24 min 15 s; second run 18 min 45 s. The first run is also faster, because many test files render the same scenes. The tests of the renderer (approximately 2.5 min of render time) always render.
 
 The last line of a test run tells what the cache did, for example `render cache <folder>: 812 from the cache, 0 rendered, 0 written, 0 damaged files, 2 renders without the cache`.

@@ -10,6 +10,14 @@ on:
   schedule:
     - cron: "0 7 * * *"
   workflow_dispatch:
+    inputs:
+      render_cache:
+        # The lists of tests/tiers.py are made from a run with "off": a test is a light test
+        # only if it is fast with no frame in the cache (README, "The tiers of the tests").
+        description: The cache of the rendered frames of the tests
+        type: choice
+        options: ["on", "off"]
+        default: "on"
 
 permissions:
   contents: read
@@ -69,7 +77,7 @@ jobs:
       - name: Tests
         env:
           FILES: ${{ matrix.files }}
-          FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
+          FLOPSHOT_TEST_RENDER_CACHE: ${{ inputs.render_cache == 'off' && 'off' || format('{0}/software/host/.render-cache', github.workspace) }}
           # The tests of the tier "Full" only (the new render of the core set) run here.
           FLOPSHOT_TESTS_TIER: full
         run: uv run pytest ($env:FILES -split ' ') --junitxml=junit.xml
