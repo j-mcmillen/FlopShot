@@ -724,15 +724,48 @@ def test_a_run_that_writes_leaves_the_mark_for_the_workflow(
 def test_prune_removes_the_folders_of_old_renderer_states(tmp_path: Path) -> None:
     current = render_cache.RenderCache(tmp_path)
     current.save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
-    for k, name in enumerate(("old-1", "old-2", "old-3", "old-4")):
+    names = [f"{k:020x}" for k in (1, 2, 3, 4)]
+    for k, name in enumerate(names):
         folder = tmp_path / name
         folder.mkdir()
         os.utime(folder, (1000 + k, 1000 + k))
     removed = render_cache.prune(tmp_path, keep=2)
-    assert sorted(p.name for p in removed) == ["old-1", "old-2"]
+    assert sorted(p.name for p in removed) == names[:2]
     assert sorted(p.name for p in tmp_path.iterdir() if p.is_dir()) == sorted(
-        [current.folder.name, "old-3", "old-4"]
+        [current.folder.name, *names[2:]]
     )
+
+
+def test_prune_and_clear_remove_only_the_folders_of_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """If the environment variable names a folder with other data by mistake, that data stays."""
+    others = ("documents", "0123456789abcdef", "0123456789abcdefghij", "0123456789ABCDEF0123")
+    for k, name in enumerate(others):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file.txt").write_text("data", encoding="utf-8")
+        os.utime(tmp_path / name, (1000 + k, 1000 + k))
+    (tmp_path / "notes.txt").write_text("data", encoding="utf-8")
+    cache = render_cache.RenderCache(tmp_path)
+    cache.save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
+    old = tmp_path / ("ab" * 10)
+    old.mkdir()
+
+    assert render_cache.prune(tmp_path, keep=0) == [old]
+    assert not old.exists()
+    assert all((tmp_path / name / "file.txt").is_file() for name in others)
+
+    monkeypatch.setenv(render_cache.ENV_FOLDER, str(tmp_path))
+    assert render_cache.main(["clear"]) == 0
+    assert "removed 1 state folders" in capsys.readouterr().out
+    assert not cache.folder.exists() and not (tmp_path / render_cache.WRITTEN_MARK).exists()
+    assert all((tmp_path / name / "file.txt").is_file() for name in others)
+    assert (tmp_path / "notes.txt").is_file()
+
+    empty = tmp_path / "only-the-cache"
+    render_cache.RenderCache(empty).save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
+    render_cache.clear(empty)
+    assert not empty.exists()
 
 
 # --------------------------------------------------------------------------- the verify mode

@@ -467,13 +467,35 @@ class RenderCache:
         return sorted(self.root.glob("*/*/*.bin")) if self.root.is_dir() else []
 
 
+def state_folders(root: Path) -> list[Path]:
+    """The folders of the cache in ``root``: one for each state of the renderer sources. The name
+    is 20 hexadecimal digits. ``prune`` and the command ``clear`` remove only these folders: if
+    the environment variable names a folder with other data by mistake, that data stays."""
+    if not root.is_dir():
+        return []
+    digits = set("0123456789abcdef")
+    return [p for p in root.iterdir() if p.is_dir() and len(p.name) == 20 and set(p.name) <= digits]
+
+
+def clear(root: Path) -> list[Path]:
+    """Remove the cache in ``root``: the state folders and the mark of a write. The folder
+    itself is removed only when it is then empty. It gives the removed folders."""
+    removed = state_folders(root)
+    for p in removed:
+        shutil.rmtree(p, ignore_errors=True)
+    (root / WRITTEN_MARK).unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        root.rmdir()
+    return removed
+
+
 def prune(root: Path, keep: int = KEEP_OLD_STATES) -> list[Path]:
     """Remove the folders of old renderer states, but not the newest ``keep`` of them and not
     the folder of the current state. It gives the removed folders."""
     if not root.is_dir():
         return []
     current = source_hash()[:20]
-    old = [p for p in root.iterdir() if p.is_dir() and p.name != current]
+    old = [p for p in state_folders(root) if p.name != current]
     old.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     removed = old[keep:]
     for p in removed:
@@ -813,8 +835,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"the cache is off ({ENV_FOLDER})")
         return 0
     if args.command == "clear":
-        shutil.rmtree(root, ignore_errors=True)
-        print(f"removed {root}")
+        removed = clear(root)
+        print(f"removed {len(removed)} state folders of {root}")
         return 0
     files = RenderCache(root).files()
     here = [p for p in files if p.parts[-3] == source_hash()[:20]]

@@ -497,9 +497,9 @@ def compare_scene(name: str) -> list[str]:
     ``COMPARE_SAMPLES`` frames with different noise from the new signal. The stored frame and
     the expected frame are blurred with a Gaussian of ``COMPARE_BLUR_PX``; the largest
     difference must be ``COMPARE_LIMIT_DN`` (2.5 grey levels) or less. Reason: the blur makes
-    the noise of a pixel approximately 10 times smaller (the largest noise of a pixel is 2.7
-    grey levels at the full well, thus 0.27 after the blur and with the noise of the expected
-    frame). The limit is 9 times that value.
+    the noise of a pixel approximately 10 times smaller (a standard deviation of 0.27 grey
+    levels or less after the blur). The largest value in a full frame of noise alone was
+    measured as 1.50 (see below): the limit is 1.7 times that value.
 
     Measured on Linux on all 37 rendered scenes (90 frames; the stored frame and 3 other
     noise seeds for each frame): noise alone gives 0.40 to 1.50. A real move of the scene of
@@ -590,6 +590,9 @@ def make(only: list[str] | None = None) -> None:
     """Make the files, the truth and the hashes of each scene (or of ``only``) again from the
     parameters of the manifest."""
     data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    unknown = sorted(set(only or ()) - set(data["scenes"]))
+    if unknown:
+        raise SystemExit(f"not a scene of the manifest: {', '.join(unknown)}")
     for name, entry in data["scenes"].items():
         if only and name not in only:
             continue
@@ -607,7 +610,7 @@ def make(only: list[str] | None = None) -> None:
         entry["truth"] = built.truth
         entry["files"] = files
         print(f"{name}: {', '.join(f['name'] for f in files.values())}")
-    MANIFEST.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    MANIFEST.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
     manifest.cache_clear()
     scene.cache_clear()
     _tee_index.cache_clear()
