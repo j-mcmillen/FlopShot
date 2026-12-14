@@ -9,10 +9,14 @@ These tests use small frames (scale 0.25, 320 x 200) and a cache folder of their
 from __future__ import annotations
 
 import dataclasses
+import importlib.metadata
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import Future
 from pathlib import Path
 from types import MappingProxyType
 
@@ -25,7 +29,7 @@ from flopshot.synth import Renderer, RenderSettings, ShotSpec, render_frames, re
 from flopshot.synth.objects import record_objects
 from flopshot.synth.objects.fixture import calibration_scene, make_fixture
 from flopshot.synth.objects.marked import BallPattern
-from flopshot.synth.objects.player import PlayerOptions
+from flopshot.synth.objects.player import PlayerOptions, SwayOffset
 from flopshot.synth.parallel import RenderPool, camera_tasks
 from flopshot.synth.sets import profiles
 from flopshot.synth.sets.build import scene_options
@@ -159,6 +163,19 @@ def test_a_change_of_the_renderer_sources_changes_the_key(
     assert render_cache.electrons_key(rig, RenderSettings(), scene, "a", flashes) != key
 
 
+def test_the_version_of_opencv_is_a_part_of_the_state_of_the_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The name of the distribution is the name of the dependency of pyproject.toml.
+    pyproject = (tiers.SRC.parent / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'"{render_cache.OPENCV_DISTRIBUTION}>=' in pyproject
+    assert render_cache.opencv_version() == importlib.metadata.version("opencv-python")
+    compute = render_cache.source_hash.__wrapped__
+    first = compute()
+    monkeypatch.setattr(render_cache, "opencv_version", lambda: "0.0.0")
+    assert compute() != first
+
+
 def test_the_source_hash_reads_each_file_of_the_renderer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -285,6 +302,108 @@ def test_changed_code_of_the_renderer_is_rendered_without_the_cache(
             mp.setattr(owner, name, value)
             assert render_cache.code_is_changed() == name
         assert render_cache.code_is_changed() is None
+
+
+def test_a_changed_value_of_a_module_is_rendered_without_the_cache(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A table of a module (an array, a dict) that a test replaces or changes in place.
+    import flopshot.synth.objects.marked as marked
+
+    rig, scene, flashes = _scene(marked=True)
+    r = Renderer(rig)
+    normal = r.render_electrons(scene, "a", flashes)
+    assert render_cache.code_is_changed() is None
+    turned = np.ascontiguousarray(marked.DOT_DIRECTIONS[:, [1, 2, 0]])
+
+    monkeypatch.setattr(marked, "DOT_DIRECTIONS", turned)
+    assert render_cache.code_is_changed() == "DOT_DIRECTIONS"
+    changed = r.render_electrons(scene, "a", flashes)
+    assert (cache.counts.renders, cache.counts.hits, cache.counts.not_kept) == (1, 0, 1)
+    with render_cache.always_render():
+        fresh = r.render_electrons(scene, "a", flashes)
+    assert changed.tobytes() == fresh.tobytes()
+    assert not np.array_equal(changed, normal)
+    monkeypatch.undo()
+    assert render_cache.code_is_changed() is None
+
+    # The same change in place: the object is the same, its content is not.
+    saved = marked.DOT_DIRECTIONS.copy()
+    try:
+        marked.DOT_DIRECTIONS[:] = turned
+        assert render_cache.code_is_changed() == "DOT_DIRECTIONS"
+        in_place = r.render_electrons(scene, "a", flashes)
+        assert (cache.counts.hits, cache.counts.not_kept) == (0, 2)
+        assert in_place.tobytes() == fresh.tobytes()
+    finally:
+        marked.DOT_DIRECTIONS[:] = saved
+    assert render_cache.code_is_changed() is None
+    # The changed images did not go into the cache.
+    assert r.render_electrons(scene, "a", flashes).tobytes() == normal.tobytes()
+    assert (cache.counts.renders, cache.counts.hits) == (1, 1)
+
+    # A dict of a module and a dataclass object of a module.
+    import flopshot.calibration.board as board
+    import flopshot.synth.objects.club as club
+
+    with monkeypatch.context() as mp:
+        mp.setitem(club.CLUB_SHAPES, "iron", club.CLUB_SHAPES["driver"])
+        assert render_cache.code_is_changed() == "CLUB_SHAPES"
+    with monkeypatch.context() as mp:
+        mp.setattr(board, "DEFAULT_BOARD", dataclasses.replace(board.DEFAULT_BOARD, rows=3))
+        assert render_cache.code_is_changed() == "DEFAULT_BOARD"
+    assert render_cache.code_is_changed() is None
+
+
+def test_a_changed_method_with_two_underscores_is_found(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for owner, name in (
+        (RenderSettings, "__post_init__"),
+        (RenderPool, "__init__"),
+        (SwayOffset, "__call__"),
+    ):
+        assert name in vars(owner)
+        with monkeypatch.context() as mp:
+            mp.setattr(owner, name, lambda *a, **k: None)
+            assert render_cache.code_is_changed() == name
+        assert render_cache.code_is_changed() is None
+
+
+def test_the_snapshot_imports_only_the_pixel_modules(tmp_path: Path) -> None:
+    # The first ``active()`` keeps the code of the pixel modules and of the modules that they
+    # import directly. It does not import the other modules of the renderer (cli, sets,
+    # study ...) and the parts of the app that only they use. Each case in a new process.
+    def modules(code: str) -> set[str]:
+        script = (
+            "import importlib, json, sys\n"
+            f"sys.path.insert(0, {str(tiers.TESTS)!r})\n"
+            "import render_cache\n"
+            "from pathlib import Path\n"
+            f"{code}\n"
+            "print(json.dumps(sorted(sys.modules)))\n"
+        )
+        env = {**os.environ, render_cache.ENV_FOLDER: str(tmp_path / "cache")}
+        out = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, env=env, check=True
+        )
+        return set(json.loads(out.stdout.splitlines()[-1]))
+
+    after_active = modules(
+        f"with render_cache.active(Path({str(tmp_path / 'cache')!r})):\n"
+        "    assert render_cache._PRISTINE"
+    )
+    pixel = modules("for m in sorted(render_cache.pixel_modules()): importlib.import_module(m)")
+    assert "flopshot.synth.cli" not in after_active
+    assert not [
+        m for m in after_active if m.startswith(("flopshot.synth.sets", "flopshot.synth.study"))
+    ]
+    # Nothing more than the pixel modules import themselves, apart from modules of the
+    # standard library (``importlib.metadata`` for the version of OpenCV). ``serial`` is in
+    # both: the package ``flopshot.analysis``, that ``flopshot.synth.constants`` imports,
+    # loads it.
+    more = sorted(m for m in after_active - pixel if m.split(".")[0] not in sys.stdlib_module_names)
+    assert more == []
 
 
 def test_a_subclass_of_the_renderer_is_rendered_without_the_cache(
@@ -461,9 +580,28 @@ def _damage_not_a_file_of_the_cache(path: Path) -> None:
     path.write_bytes(b"this is not an array file")
 
 
+def _damage_deep_head_line(path: Path) -> None:
+    # A head line that JSON cannot read with the stack of Python (RecursionError).
+    path.write_bytes(render_cache.MAGIC + b"[" * 200000 + b"\n" + b"x")
+
+
+def _damage_huge_shape(path: Path) -> None:
+    # A shape that is not an integer number (OverflowError).
+    key = path.stem
+    head = f'{{"key": "{key}", "shape": [1e400, 2], "sha256": "00"}}'.encode()
+    path.write_bytes(render_cache.MAGIC + head + b"\n" + b"x")
+
+
 @pytest.mark.parametrize(
     "damage",
-    [_damage_truncate, _damage_one_byte, _damage_empty, _damage_not_a_file_of_the_cache],
+    [
+        _damage_truncate,
+        _damage_one_byte,
+        _damage_empty,
+        _damage_not_a_file_of_the_cache,
+        _damage_deep_head_line,
+        _damage_huge_shape,
+    ],
 )
 def test_a_damaged_file_gives_a_new_render(cache: render_cache.RenderCache, damage) -> None:
     rig, scene, flashes = _scene()
@@ -477,6 +615,12 @@ def test_a_damaged_file_gives_a_new_render(cache: render_cache.RenderCache, dama
     # The new render replaced the damaged file.
     assert np.array_equal(r.render_electrons(scene, "a", flashes), good)
     assert (cache.counts.damaged, cache.counts.renders, cache.counts.hits) == (1, 2, 1)
+
+
+def test_each_error_of_the_decoding_is_a_damaged_file() -> None:
+    for head in (b"[" * 200000, b'{"key": "k", "shape": [1e400, 2], "sha256": "00"}'):
+        with pytest.raises(ValueError, match="damaged"):
+            render_cache.unpack("k", render_cache.MAGIC + head + b"\n" + b"x")
 
 
 def test_the_file_of_a_different_key_is_not_used(cache: render_cache.RenderCache) -> None:
@@ -661,3 +805,44 @@ def test_render_shot_gives_the_truth_and_the_frames_with_the_cache(
     for cam in ("a", "b"):
         assert first.images[cam].tobytes() == fresh.images[cam].tobytes()
         assert second.images[cam].tobytes() == fresh.images[cam].tobytes()
+
+
+def test_the_result_of_a_pool_task_is_always_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The result of a task that the worker renders: the cancel, the exception or the result
+    # of the worker always arrive. An error of the cache does not fail the render.
+    rig, scene, flashes = _scene()
+    task = camera_tasks(scene, rig, flashes, seed=3, settings=RenderSettings(), electrons=True)[0]
+    image = np.zeros((200, 320), np.uint8)
+    electrons = np.ones((200, 320), np.float32)
+    inners: list[Future] = []
+
+    def submit(pool, t):  # noqa: ANN001, ANN202
+        inners.append(Future())
+        return inners[-1]
+
+    with render_cache.active(tmp_path / "cache") as cache:
+        assert cache is not None
+        with monkeypatch.context() as mp:
+            mp.setitem(render_cache._ORIGINAL, "submit", submit)
+            # The worker task is cancelled.
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            assert inners[-1].cancel()
+            assert out.cancelled()
+            # The worker gives an exception.
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            inners[-1].set_exception(RuntimeError("worker"))
+            with pytest.raises(RuntimeError, match="worker"):
+                out.result(timeout=5)
+            # The worker gives a result that is not (image, electrons).
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            inners[-1].set_result(None)
+            assert isinstance(out.exception(timeout=5), TypeError)
+            # The cache cannot save: the result is given all the same.
+            mp.setattr(cache, "save", lambda *a: (_ for _ in ()).throw(RuntimeError("disk")))
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            inners[-1].set_result((image, electrons))
+            got_image, got_electrons = out.result(timeout=5)
+            assert got_image is image and got_electrons is electrons
+        assert len(inners) == 4 and not cache.files()

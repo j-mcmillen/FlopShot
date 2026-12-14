@@ -19,8 +19,8 @@ The key of a result is the SHA-256 of:
   arrays and the fields of each object of the scene (``fingerprint``);
 - the source files of the renderer (``source_hash``): each file of ``src/flopshot/synth`` and
   each module of the app that the modules of the image use;
-- the versions of Python and NumPy and the type of the computer (the last bits of a render are
-  not the same on Windows and Linux).
+- the versions of Python, NumPy and OpenCV and the type of the computer (the last bits of a
+  render are not the same on Windows and Linux).
 
 A change of one of these gives a different key, so an old image is never used. The seed of the
 noise is not in the key: the cache keeps the signal before the noise.
@@ -54,6 +54,7 @@ import functools
 import getpass
 import hashlib
 import importlib
+import importlib.metadata
 import json
 import os
 import platform
@@ -65,7 +66,7 @@ import types
 import uuid
 import zlib
 from collections.abc import Iterator, Mapping
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +105,18 @@ PIXEL_MODULES = (
     "flopshot.synth.objects.target",
     "flopshot.synth.objects.watch",
 )
+#: The distribution of OpenCV in ``pyproject.toml``: its version is a part of the state of the
+#: sources (some objects of a scene use OpenCV).
+OPENCV_DISTRIBUTION = "opencv-python"
+#: Module values of the pixel modules that change during a normal run: caches of the code, not
+#: a part of a render. ``code_is_changed`` does not examine them.
+RUN_TIME_STATE = frozenset(
+    {
+        "flopshot.synth.parallel._RENDERERS",
+        "flopshot.calibration.board._BOARDS",
+        "flopshot.calibration.board._PATTERNS",
+    }
+)
 #: The number of folders of old renderer states that ``prune`` keeps (the newest).
 KEEP_OLD_STATES = 2
 
@@ -117,20 +130,30 @@ SYNTH = tiers.SRC / "flopshot" / "synth"
 # --------------------------------------------------------------------------- the sources
 
 
+@functools.cache
+def pixel_modules() -> frozenset[str]:
+    """The modules of ``PIXEL_MODULES`` and the modules of the app that they import directly
+    (found in the source files, with no import)."""
+    known = tiers._modules()
+    names = set(PIXEL_MODULES)
+    for name in PIXEL_MODULES:
+        names.update(
+            d for d in tiers._imports(known[name], name, known) if d.startswith("flopshot")
+        )
+    return frozenset(names)
+
+
 def renderer_sources() -> list[Path]:
     """The files whose change makes each cached image invalid: each file of
     ``src/flopshot/synth`` (not the compiled files), and the modules out of that folder that
-    the modules of ``PIXEL_MODULES`` import directly."""
+    the modules of ``PIXEL_MODULES`` import directly (``pixel_modules``)."""
     files = {
         p
         for p in SYNTH.rglob("*")
         if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
     }
     known = tiers._modules()
-    for name in PIXEL_MODULES:
-        for dep in tiers._imports(known[name], name, known):
-            if dep.startswith("flopshot"):
-                files.add(known[dep])
+    files.update(known[name] for name in pixel_modules())
     return sorted(files)
 
 
@@ -172,10 +195,19 @@ def _code(h: Any, code: types.CodeType) -> None:
             h.update(repr(const).encode())
 
 
+def opencv_version() -> str:
+    """The version of the installed OpenCV distribution (read from its metadata: no import of
+    ``cv2``), or ``none``."""
+    try:
+        return importlib.metadata.version(OPENCV_DISTRIBUTION)
+    except importlib.metadata.PackageNotFoundError:
+        return "none"
+
+
 @functools.cache
 def source_hash() -> str:
     """The SHA-256 of the renderer sources (paths and contents; line ends do not count), of
-    the versions of Python and NumPy, and of the type of the computer."""
+    the versions of Python, NumPy and OpenCV, and of the type of the computer."""
     h = hashlib.sha256()
     h.update(f"format {FORMAT}\n".encode())
     for path in renderer_sources():
@@ -185,6 +217,7 @@ def source_hash() -> str:
         platform.python_implementation(),
         sys.version_info[:3],
         np.__version__,
+        opencv_version(),
         sys.platform,
         platform.machine(),
         sys.byteorder,
@@ -353,7 +386,8 @@ def pack(key: str, electrons: np.ndarray) -> bytes:
 
 def unpack(key: str, data: bytes) -> np.ndarray:
     """The array of a cache file (a new array that can be written). ``ValueError`` if the
-    bytes are not the complete file of this key."""
+    bytes are not the complete file of this key: each error of the decoding (also, for
+    example, ``RecursionError`` or ``OverflowError`` from a damaged head line) gives it."""
     if not data.startswith(MAGIC):
         raise ValueError("not a file of the cache")
     line, sep, body = data[len(MAGIC) :].partition(b"\n")
@@ -367,8 +401,8 @@ def unpack(key: str, data: bytes) -> np.ndarray:
         electrons = np.cumsum(delta, axis=1, dtype=np.uint32).view(np.float32)
         if hashlib.sha256(electrons.tobytes()).hexdigest() != head["sha256"]:
             raise ValueError("the checksum of the array is wrong")
-    except (KeyError, TypeError, zlib.error) as exc:
-        raise ValueError(f"a damaged file of the cache: {exc}") from exc
+    except Exception as exc:  # each error of a damaged file: a new render
+        raise ValueError(f"a damaged file of the cache: {type(exc).__name__}") from exc
     return electrons
 
 
@@ -467,7 +501,11 @@ def _verify() -> bool:
 
 
 _MISSING = object()
-_CONSTANTS = (bool, int, float, str, bytes, tuple, frozenset)
+#: Values that cannot change in place: equal identity is equal value.
+_IMMUTABLE = (type(None), bool, int, float, complex, str, bytes, enum.Enum)
+#: The other values that ``code_is_changed`` examines (with their fingerprint): containers,
+#: arrays and dataclass objects.
+_VALUES = (np.ndarray, np.generic, tuple, list, dict, set, frozenset)
 _CODE = (
     types.FunctionType,
     type,
@@ -477,44 +515,98 @@ _CODE = (
     functools.partial,
     functools.cached_property,
 )
-#: The code and the constants of the renderer sources at the start of the first ``active()``:
-#: (the ``__dict__`` of a module or of a class, the name, the value).
-_PRISTINE: list[tuple[Any, str, Any]] | None = None
+#: The code and the values of the pixel modules at the start of the first ``active()``: (the
+#: ``__dict__`` of a module or of a class, the name, the value, its fingerprint or None for
+#: code, True if the value can change in place).
+_PRISTINE: list[tuple[Any, str, Any, str | None, bool]] | None = None
 
 
-def _take_snapshot() -> list[tuple[Any, str, Any]]:
-    """Load each module of the renderer sources and keep each function, class and constant
-    of the modules and of their classes. ``active()`` calls it before the first test of a
+def _immutable(value: Any) -> bool:
+    """True for a value that cannot change in place: a scalar, a text, an enum, and a tuple, a
+    frozenset or a frozen dataclass object of such values."""
+    if isinstance(value, _IMMUTABLE):
+        return True
+    if type(value) in (tuple, frozenset):
+        return all(_immutable(v) for v in value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        params = getattr(type(value), "__dataclass_params__", None)
+        return bool(params and params.frozen) and all(
+            _immutable(getattr(value, f.name)) for f in dataclasses.fields(value)
+        )
+    return False
+
+
+def _fingerprint_or_none(value: Any) -> str | None:
+    try:
+        return fingerprint(value)
+    except (TypeError, RecursionError):
+        return None
+
+
+def _kept_value(value: Any) -> tuple[str | None, bool] | None:
+    """For the snapshot: (the fingerprint or None for code, True if the value can change in
+    place), or None for a value that is not kept."""
+    if isinstance(value, _CODE):
+        return None, False
+    if _immutable(value):
+        return _fingerprint_or_none(value), False
+    if isinstance(value, _VALUES) or (
+        dataclasses.is_dataclass(value) and not isinstance(value, type)
+    ):
+        fp = _fingerprint_or_none(value)
+        return None if fp is None else (fp, True)
+    return None
+
+
+def _take_snapshot() -> list[tuple[Any, str, Any, str | None, bool]]:
+    """Keep the code and the values of the pixel modules (``pixel_modules``: the modules of a
+    render and the modules of the app that they import directly; no other module is
+    imported): each function, class and value of a module and of its classes that has a
+    fingerprint, and the methods with two underscores of a class (``__init__``,
+    ``__post_init__``, ``__call__`` ...). ``active()`` calls it before the first test of a
     module, when no test has changed the code."""
-    out: list[tuple[Any, str, Any]] = []
-    for name in sorted(source_modules()):
-        if name.endswith("__main__"):
-            continue
+    out: list[tuple[Any, str, Any, str | None, bool]] = []
+    for name in sorted(pixel_modules()):
         module = importlib.import_module(name)
-        owners = [vars(module)]
+        owners = [(vars(module), False)]
         owners += [
-            vars(v) for v in vars(module).values() if isinstance(v, type) and v.__module__ == name
+            (vars(v), True)
+            for v in vars(module).values()
+            if isinstance(v, type) and v.__module__ == name
         ]
-        for owner in owners:
+        for owner, is_class in owners:
             for attr, value in list(owner.items()):
-                if attr.startswith("__") and attr.endswith("__"):
+                # A name with two underscores: only the own code of a class (``__init__``,
+                # ``__post_init__`` ...).
+                dunder = attr.startswith("__") and attr.endswith("__")
+                if dunder and not (is_class and isinstance(value, _CODE)):
                     continue
-                if isinstance(value, _CODE) or type(value) in _CONSTANTS:
-                    out.append((owner, attr, value))
+                if not is_class and f"{name}.{attr}" in RUN_TIME_STATE:
+                    continue
+                kept = _kept_value(value)
+                if kept is not None:
+                    out.append((owner, attr, value, *kept))
     return out
 
 
 def code_is_changed() -> str | None:
-    """The name of a function, a class or a constant of the renderer sources that is not the
-    object of the start (a test replaced it, for example with ``monkeypatch``), or None. The
-    key of the cache has the source files, not such a change: then the cache is not used."""
-    for owner, attr, value in _PRISTINE or ():
+    """The name of a function, a class or a value of the pixel modules that is not the object
+    of the start (a test replaced it, for example with ``monkeypatch``) or that has a different
+    content (a test changed an array or a table in place), or None. The key of the cache has
+    the source files, not such a change: then the cache is not used.
+
+    Fast (it runs before each render): code and immutable values are compared by identity;
+    only the values that can change in place (arrays, tables) get their fingerprint again."""
+    for owner, attr, value, fp, mutable in _PRISTINE or ():
         now = owner.get(attr, _MISSING)
-        if now is value or (attr in _ORIGINAL and now is _PATCHES[attr]):
-            continue
-        if type(value) in _CONSTANTS and type(now) is type(value) and now == value:
-            continue
-        return attr
+        if now is value:
+            same = not mutable or _fingerprint_or_none(now) == fp
+        elif now is _PATCHES.get(attr, _MISSING) and attr in _ORIGINAL:
+            same = True  # the patch of ``active()``
+        else:
+            same = fp is not None and _fingerprint_or_none(now) == fp
+        if not same:
+            return attr
     return None
 
 
@@ -586,20 +678,40 @@ def _submit(self: Any, task: Any) -> Future:
     out = _Result(inner)
 
     def finish(f: Future) -> None:
-        if f.cancelled():
+        # The outer result always gets the cancel, the exception or the result of the worker.
+        # An error of the cache (for example of ``save``) does not fail the render.
+        try:
+            if f.cancelled():
+                Future.cancel(out)
+                return
+            error = f.exception()
+            if error is not None:
+                _give(out, error=error)
+                return
+            image, electrons = f.result()
+            result = (image, electrons if task.electrons else None)
+        except BaseException as exc:
+            _give(out, error=exc)
             return
-        error = f.exception()
-        if error is not None:
-            out.set_exception(error)
-            return
-        image, electrons = f.result()
-        cache.rendered()
-        cache.save(key, electrons)
-        if out.set_running_or_notify_cancel():
-            out.set_result((image, electrons if task.electrons else None))
+        try:
+            cache.rendered()
+            cache.save(key, electrons)
+        except Exception:
+            pass  # the cache is only a help: the result is given
+        _give(out, result=result)
 
     inner.add_done_callback(finish)
     return out
+
+
+def _give(out: Future, result: Any = None, error: BaseException | None = None) -> None:
+    """Set the result or the exception of ``out`` (nothing if it is already done)."""
+    with contextlib.suppress(InvalidStateError, RuntimeError):
+        if out.set_running_or_notify_cancel():
+            if error is not None:
+                out.set_exception(error)
+            else:
+                out.set_result(result)
 
 
 _PATCHES = {"render_electrons": _render_electrons, "submit": _submit}
