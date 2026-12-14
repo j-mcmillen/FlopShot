@@ -361,11 +361,18 @@ def test_spacings_that_disagree_give_the_last_two_points_only() -> None:
 
 def test_ball_depth_with_a_known_depth_error_gives_the_predicted_bias() -> None:
     # The club moves at a constant depth, 20 mm farther than the ball at rest. Without a
-    # camera calibration the step uses camera A and the depth of the ball at rest: the
-    # displacement scales with z_rest / z_club.
+    # camera calibration that applies to the two cameras, the step uses camera A and the depth
+    # of the ball at rest: the displacement scales with z_rest / z_club.
+    # The calibration has the lens of camera A, and another image size for camera B: it does
+    # not apply (section 11.4), and camera A keeps its lens. With no calibration at all,
+    # camera A gets the default lens (the measured lens of one unit, issue #230), which is
+    # not the lens of these constructed images.
     flat = np.array([1.0, -0.05, 0.0]) / np.linalg.norm([1.0, -0.05, 0.0])
     assoc = _association(depth_offset_m=0.020, direction=flat)
-    res = _run(assoc, calibration=None)
+    lens_a_only = replace(
+        CAL, cameras={"a": MODEL, "b": replace(MODEL, width_px=640, height_px=400)}
+    )
+    res = _run(assoc, calibration=lens_a_only)
     assert res.method == "ball_depth" and res.camera == "a"
     z_club = REST[2] + 0.020
     assert res.club_speed_mps == pytest.approx(SPEED * REST[2] / z_club, rel=1e-9)

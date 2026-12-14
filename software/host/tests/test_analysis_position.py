@@ -55,8 +55,15 @@ from flopshot.analysis.types import (
     BallObservation,
     StereoPair,
 )
-from flopshot.synth.calibration import synthetic_session_calibration
+from flopshot.synth import ShotSpec
+from flopshot.synth.calibration import (
+    synthetic_camera_calibration,
+    synthetic_session_calibration,
+)
+from flopshot.synth.measured import measured_unit
 from flopshot.synth.sets import profiles
+from flopshot.synth.sets.build import BALL_Z_M
+from flopshot.synth.shot import shot_truth
 
 STRONG_LENS = (-0.25, 0.08, 0.001, -0.0005, 0.01)
 NO_LENS = (0.0, 0.0, 0.0, 0.0, 0.0)
@@ -885,8 +892,8 @@ def test_an_empty_or_fully_bad_association_gives_no_position_and_no_exception():
 
 
 def test_without_a_camera_calibration_only_camera_a_gives_radius_positions():
-    """Section 11.4: the nominal lens without distortion and the radius method. The pose of
-    camera B in the unit frame is not known."""
+    """Section 11.4: the default lens and the radius method. The pose of camera B in the unit
+    frame is not known."""
     t, _, cal, session = rig.truth(_shot("default", 0.6))
     a = _association(t, cal)
     # A calibration of another image size than the frames (1280 x 800) does not apply.
@@ -900,13 +907,45 @@ def test_without_a_camera_calibration_only_camera_a_gives_radius_positions():
         assert {f.reason for f in result.failures} == {"no_pose"}
         assert all(f.cameras == ("b",) for f in result.failures)
         assert result.at_rest.method == "radius"
-    # The nominal lens of the image size: the synthetic lens is the nominal lens, thus the
-    # radius positions of camera A are exact.
-    result = position(a, None, session, image_sizes={"a": (1280, 800), "b": (1280, 800)})
-    np.testing.assert_allclose(
-        result.moving[0].p_unit_m, _truth_p(t, result.moving[0].flash), atol=1e-9
-    )
+    # The lens of these images is the nominal lens, not the default lens of the analysis
+    # (the measured lens of one unit, issue #230): without a calibration the positions are
+    # wrong by more than 1 mm.
+    sizes = {"a": (1280, 800), "b": (1280, 800)}
+    result = position(a, None, session, image_sizes=sizes)
     assert nominal_camera_model(1280, 800).fx_px == cal.cameras["a"].fx_px
+    assert np.linalg.norm(result.moving[0].p_unit_m - _truth_p(t, result.moving[0].flash)) > 1e-3
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.5])
+def test_without_a_camera_calibration_the_positions_of_the_measured_unit_are_exact(scale):
+    """Section 11.4 (issue #230): the default lens is the measured lens of the unit of the
+    owner, scaled to the image. For the exact circles of the measured unit, the radius
+    positions of camera A without a camera calibration are exact."""
+    unit_rig, geometry = measured_unit(0.6, scale=scale)
+    cal = synthetic_camera_calibration(unit_rig)
+    prof = profiles.PROFILES["study"]
+    spec = ShotSpec(
+        ball_speed_mps=60.0,
+        vla_deg=12.0,
+        hla_deg=2.0,
+        launch_us=rig.LAUNCH_US,
+        spin_rate_rpm=3000.0,
+        spin_axis_deg=0.0,
+        club_speed_mps=60.0 / 1.45,
+        ball_fixture_m=(0.0, 0.0, BALL_Z_M),
+    )
+    t = shot_truth(spec, geometry, unit_rig, profiles.pattern(prof, rig.LAUNCH_US, 700.0))
+    a = _association(t, cal)
+    w, h = cal.cameras["a"].width_px, cal.cameras["a"].height_px
+    result = position(a, None, None, image_sizes={"a": (w, h), "b": (w, h)})
+    assert result.nominal_lens and result.method == "radius" and result.radius_camera == "a"
+    assert len(result.moving) >= 3
+    for p in result.moving:
+        np.testing.assert_allclose(p.p_unit_m, _truth_p(t, p.flash), atol=1e-9)
+    # With the nominal lens as a calibration, the same circles give positions that are wrong.
+    nominal = nominal_camera_model(w, h)
+    wrong = position(a, replace(cal, cameras={"a": nominal, "b": nominal}), None, image_sizes=None)
+    assert max(np.linalg.norm(p.p_unit_m - _truth_p(t, p.flash)) for p in wrong.moving) > 1e-3
 
 
 def _replace_images(a: Association, cam: str, **kw) -> Association:
@@ -956,17 +995,17 @@ def test_an_image_size_that_is_not_valid_gives_no_lens_and_no_exception():
 def test_the_lens_of_each_camera_is_the_lens_of_the_associate_step():
     """Finding 7: a calibration with the image size of camera A only. The associate step
     (``associate._models``) uses the calibrated lens of camera A; the position step does the
-    same (it used the nominal lens before). Camera B has no pose (section 11.4)."""
+    same (it used the lens without a calibration before). Camera B has no pose (section 11.4)."""
     t, _, cal, session = rig.truth(_shot("study", 0.6, STRONG_LENS))
     a = _association(t, cal)
     result = position(a, cal, session, image_sizes={"a": (1280, 800), "b": (640, 400)})
     assert result.nominal_lens and result.method == "radius" and result.radius_camera == "a"
     assert set(_reasons(result)) == {"no_pose"}
     for p in result.moving:
-        # The calibrated lens with its distortion: exact. The nominal lens is wrong by mm.
+        # The calibrated lens with its distortion: exact. The default lens is wrong by mm.
         np.testing.assert_allclose(p.p_unit_m, _truth_p(t, p.flash), atol=1e-9)
-    nominal = position(a, None, session)
-    assert max(np.linalg.norm(p.p_unit_m - _truth_p(t, p.flash)) for p in nominal.moving) > 0.001
+    default = position(a, None, session)
+    assert max(np.linalg.norm(p.p_unit_m - _truth_p(t, p.flash)) for p in default.moving) > 0.001
 
 
 def test_a_pose_of_camera_b_that_is_not_valid_gives_no_pose():
