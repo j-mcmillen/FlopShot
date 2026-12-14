@@ -2011,7 +2011,7 @@ A session can have no session calibration, for example an early test session. Th
 
 ### 11.4 Session without a camera calibration
 
-The analysis uses the default lens of each camera, and the radius method of one camera (camera A). It sets `no_camera_calibration` and `one_camera`. All ball values get the best status `estimated`, `calibration_id` is `null`, and the horizontal launch angle has no value. The same applies to a camera calibration whose image size is not the size of the frames, and to the flag `camera_calibration_not_valid`.
+The analysis uses the default lens of each camera, and the radius method of one camera (camera A). It sets `no_camera_calibration` and `one_camera`. All ball values get the best status `estimated`, and `calibration_id` is `null`. Without a session calibration the horizontal launch angle has no value (section 11.3). With a session calibration the horizontal launch angle has a value with the status `estimated` (one camera, the default lens). The same applies to a camera calibration whose image size is not the size of the frames, and to the input problem `camera_calibration_not_valid` (section 12.2).
 
 **The default lens** (issue #230, decision of the owner of 13 December 2026). `flopshot.analysis.default_lens.default_camera_model` is the one place that gives it. The associate step, the position step (thus also the club step) and the detect step of the pipeline take it from there.
 
