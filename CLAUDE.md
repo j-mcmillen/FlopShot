@@ -10,7 +10,7 @@ contributor. They do not depend on one computer, one account or one model.
 - **The owner**: the owner of the repository on GitHub. The owner decides the design and the rules.
   Your user can be the owner or another contributor.
 - **The main session**: the session that talks to your user. It uses the most capable model that
-  your user has.
+  your user has. The agents have a limit, see "The models of the sessions and of the agents".
 - **An agent**: a session that the main session starts for one task (a build, a review or a
   correction). If your session cannot start agents, the main session does the build, and a new
   session that did not see the build does the review.
@@ -120,6 +120,32 @@ When your user selects it:
   round of corrections, and each report is a comment that tells who wrote it.
 - A time or a number that an agent measured while other agents used the computer is possibly
   wrong. The report tells the load, and the main session measures the important numbers again.
+
+## The models of the sessions and of the agents
+
+The owner decided this on 13 December 2026. A session with the most capable model uses much more
+of the subscription of your user than a session with a model of the tier Opus. The table gives the
+highest model for each step. "Opus at most" is a limit, not a necessary model: if your user does
+not have a model of the tier Opus, use the most capable model below it that your user has. The
+table names tiers, not versions.
+
+| Step | Who | Model |
+| --- | --- | --- |
+| Marks on the issues, interview | The main session | The most capable model of your user |
+| Build | Build agents | Opus at most |
+| Pull request (open, keep up to date) | The session that does it | No change of model |
+| Review | The reviewer | Opus at most |
+| Check of the review, decisions | The main session | The most capable model of your user |
+| Corrections | Fix agents | Opus at most |
+| Final check, report | The main session | The most capable model of your user |
+| Search and read only (find files, read logs) | Helper agents | Sonnet or Haiku is sufficient |
+
+- When the main session starts an agent, it sets the model of the agent. Do not let an agent get
+  the model of the main session by default when that model is above the limit of the table.
+- A session that works alone on a task (a cloud session or a background session) is the main
+  session of that task. It uses the most capable model that your user has, and it obeys the same
+  table: the agents that it starts for a build, a review or a correction use Opus at most.
+- Only your user changes a limit, and only for one task. The pull request description tells it.
 
 ## Rules that go with the flow
 
