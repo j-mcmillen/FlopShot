@@ -239,25 +239,27 @@ At 0.5 m, a driver at 60 m/s does not keep all 5 images after the launch in the 
 | Distance | Design: common view, width | Measured unit, rule of the placement: common view, width | Measured unit, true outline: common view, width | Vertical common view, design / measured | Camera A along the target line, design / measured |
 | --- | --- | --- | --- | --- | --- |
 | 0.5 m | −0.080 m to 0.370 m, 0.450 m | −0.080 m to 0.377 m, 0.457 m | −0.085 m to 0.380 m, 0.465 m | −0.030 m to 0.230 m / −0.039 m to 0.209 m | 0.020 m / 0.052 m |
-| 0.55 m | −0.080 m to 0.397 m, 0.477 m | −0.080 m to 0.428 m, 0.508 m | −0.084 m to 0.430 m, 0.514 m | −0.045 m to 0.245 m / −0.054 m to 0.222 m | 0.034 m / 0.071 m |
-| 0.6 m | −0.080 m to 0.421 m, 0.501 m | −0.080 m to 0.456 m, 0.536 m | −0.084 m to 0.458 m, 0.542 m | −0.060 m to 0.260 m / −0.070 m to 0.235 m | 0.046 m / 0.087 m |
+| 0.55 m | −0.080 m to 0.397 m, 0.477 m | −0.080 m to 0.4275 m, 0.508 m | −0.084 m to 0.430 m, 0.514 m | −0.045 m to 0.2445 m / −0.054 m to 0.2215 m | 0.034 m / 0.071 m |
+| 0.6 m | −0.080 m to 0.421 m, 0.501 m | −0.080 m to 0.456 m, 0.536 m | −0.0835 m to 0.458 m, 0.5415 m | −0.060 m to 0.2595 m / −0.070 m to 0.2345 m | 0.0455 m / 0.087 m |
 | 0.65 m | −0.080 m to 0.446 m, 0.526 m | −0.080 m to 0.484 m, 0.564 m | −0.084 m to 0.486 m, 0.570 m | −0.074 m to 0.274 m / −0.085 m to 0.247 m | 0.058 m / 0.102 m |
-| 0.7 m | −0.080 m to 0.470 m, 0.550 m | −0.080 m to 0.512 m, 0.592 m | −0.084 m to 0.514 m, 0.598 m | −0.089 m to 0.289 m / −0.101 m to 0.260 m | 0.070 m / 0.118 m |
+| 0.7 m | −0.080 m to 0.470 m, 0.550 m | −0.080 m to 0.5115 m, 0.5915 m | −0.0835 m to 0.514 m, 0.598 m | −0.089 m to 0.2885 m / −0.101 m to 0.2595 m | 0.070 m / 0.118 m |
 
-- The common view of the measured unit is wider: 0.465 m against 0.450 m at 0.5 m (3 %), 0.542 m against 0.501 m at 0.6 m (8 %) and 0.598 m against 0.550 m at 0.7 m (9 %), with the true outline. The focal length that is 3 % longer makes the view of a pinhole smaller. The distortion makes the view larger at the edges, and the result is a wider view.
-- The vertical common view is smaller, and its top is lower: 0.209 m against 0.230 m at 0.5 m, 0.260 m against 0.289 m at 0.7 m. The image centres of the two cameras are 48 pixels and 27 pixels above the centre of the sensor (`measured/unit.csv`). Thus each camera sees more below its optical axis and less above it (table `lens_view` below).
+The grid of these intervals has steps of 0.0005 m. A value that is exactly between two steps of 0.001 m, and that `results.md` of its folder and this document rounded in different directions, has 4 digits here (the value of the CSV file). The first table of this section is not changed: it gives 0.260 m, 0.289 m and 0.046 m for the design values 0.2595 m, 0.2885 m and 0.0455 m.
+
+- The common view of the measured unit is wider: 0.465 m against 0.450 m at 0.5 m (3 %), 0.5415 m against 0.501 m at 0.6 m (8 %) and 0.598 m against 0.550 m at 0.7 m (9 %), with the true outline. The focal length that is 3 % longer makes the view of a pinhole smaller. The distortion makes the view larger at the edges, and the result is a wider view.
+- The vertical common view is smaller, and its top is lower: 0.209 m against 0.230 m at 0.5 m, 0.2595 m against 0.2885 m at 0.7 m. The image centres of the two cameras are 48 pixels and 27 pixels above the centre of the sensor (`measured/unit.csv`). Thus each camera sees more below its optical axis and less above it (table `lens_view` below).
 - With the same rule for the tee, the unit is 0.032 m (at 0.5 m) to 0.048 m (at 0.7 m) farther toward the target than the design.
-- With the true outline, the left edge of the common view is 0.084 m to 0.085 m behind the tee (0.080 m with the placement rule).
+- With the true outline, the left edge of the common view is 0.0835 m to 0.0845 m behind the tee (0.080 m with the placement rule).
 
 The view of each camera alone (the interval of the target line of which each point is in the image; `views.csv`, columns `camera_a_*` and `camera_b_*`):
 
 | Distance | View of camera A alone, design / measured | View of camera B alone, design / measured |
 | --- | --- | --- |
-| 0.5 m | −0.101 m to 0.394 m / −0.109 m to 0.407 m | −0.104 m to 0.391 m / −0.113 m to 0.422 m |
-| 0.6 m | −0.100 m to 0.497 m / −0.106 m to 0.512 m | −0.156 m to 0.441 m / −0.160 m to 0.480 m |
+| 0.5 m | −0.101 m to 0.394 m / −0.109 m to 0.407 m | −0.104 m to 0.391 m / −0.113 m to 0.4215 m |
+| 0.6 m | −0.100 m to 0.4965 m / −0.106 m to 0.512 m | −0.1555 m to 0.441 m / −0.160 m to 0.480 m |
 | 0.7 m | −0.100 m to 0.597 m / −0.106 m to 0.614 m | −0.207 m to 0.490 m / −0.210 m to 0.536 m |
 
-The field of view of each lens, in degrees from the optical axis to the middle of each edge of the image and to the corners (table `lens_view`; the design values are those of table `lens_view` of revision 1):
+The field of view of each lens, in degrees from the optical axis to each edge of the image and to the corners (table `lens_view`; the point of the left edge and of the right edge is on the row of the image centre `cy`, the point of the top edge and of the bottom edge is on the column of the image centre `cx`; for the design this is the middle of each edge, and the note of the table in `results.md` uses the words "the middle of each edge" for the two units; the design values are those of table `lens_view` of revision 1):
 
 | Camera | Left | Right | Horizontal | Up | Down | Vertical | Corners |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -609,7 +611,7 @@ The Monte Carlo with the spread of the centre that the rendered images of sectio
 | 7 flashes, 2000 µs | centre | 0.227 / 0.141 px | 0.37 / 0.42 / 0.39 degree | 0.28 / 0.26 / 0.29 degree | 0.84 / 0.59 |
 | 7 flashes, 2000 µs | enclosure | 0.278 / 0.166 px | 0.44 / 0.49 / 0.46 degree | 0.30 / 0.28 / 0.32 degree | 0.98 / 0.64 |
 
-All the cases pass. The spread of the measured unit is approximately half the spread of the design (section 9.6.1). For the design with the strobe of the enclosure, the largest part of a target is 0.95 (8 flashes) and 0.98 (7 flashes): a pass without the margin of 10 %. This is a result for the design that revision 2 did not have (the strobe of the enclosure was not in revision 2).
+All the cases pass. The spread of the measured unit in this table is approximately half the spread of the design. **This is not a property of the unit.** The two spreads are numbers of the reference estimator: its edge points and its fit weights give a smaller bias and a smaller spread on the outline shape of the measured lens. A circle fit with no weights on an independent edge measure gives almost the same bias for the two lenses, and a spread that is approximately 10 % smaller with the measured lens, not half (section 9.6.1, "The cause of the smaller bias and spread"). Thus the row of the measured unit (for example a spread of 0.142 px and a largest part of a target of 0.52) does not show that the measured unit is more accurate than the design. The spread of the first detector on images of the measured lens is not measured (item O22). For the design with the strobe of the enclosure, the largest part of a target is 0.95 (8 flashes) and 0.98 (7 flashes): a pass without the margin of 10 %. This is a result for the design that revision 2 did not have (the strobe of the enclosure was not in revision 2).
 
 ## 9. Centre errors on rendered images
 
@@ -778,11 +780,53 @@ Strobe `enclosure`:
 | 7 flashes, 2000 µs | 0.6 m | −0.310, −0.273 % | −0.194, −0.225 % | 0.393 % / 0.041 / 0.133 degree | 0.243 % / 0.024 / 0.088 degree |
 | 7 flashes, 2000 µs | 0.7 m | −0.280, −0.222 % | −0.124, −0.158 % | 0.379 % / 0.050 / 0.112 degree | 0.181 % / 0.025 / 0.096 degree |
 
-- **The spread is smaller with the measured lens:** 0.112 px to 0.185 px against 0.211 px to 0.321 px (strobe `centre`), and 0.128 px to 0.222 px against 0.251 px to 0.403 px (strobe `enclosure`). The pooled spread of all distances is 0.142 px and 0.141 px (8 and 7 flashes, `centre`) and 0.167 px and 0.166 px (`enclosure`); the design gives 0.264 px, 0.227 px, 0.330 px and 0.278 px (tables `summary`).
-- **The bias toward the strobe is smaller with the measured lens, but it stays.** Strobe `centre`: 0.46 px to 0.96 px in `x` against 0.76 px to 1.38 px. The bias in `y` and the radius bias change little.
-- **The speed bias is smaller:** −0.165 % to −0.295 % against −0.325 % to −0.466 % (`centre`), and −0.119 % to −0.315 % against −0.222 % to −0.362 % (`enclosure`). The 95th percentile of the HLA is 0.109 degree or less (design 0.272 degree or less, `centre`).
-- **The cause of the smaller bias and spread is not proven.** The shots, the noise seeds, the strobe rule and the estimator are the same. Near the centre of the image the two units give the same bias; the difference is near the edges of the image. A probable cause: the image of a ball near the edge of a pinhole image is an ellipse that is longer along the radius of the image, and the distortion of the real lens makes this image rounder. The reference estimator fits a circle. The study did not make a test that separates this cause from other causes. The first detector was not measured on these images (section 20.5).
+- **The spread of the reference estimator is smaller with the measured lens:** 0.112 px to 0.185 px against 0.211 px to 0.321 px (strobe `centre`), and 0.128 px to 0.222 px against 0.251 px to 0.403 px (strobe `enclosure`). The pooled spread of all distances is 0.142 px and 0.141 px (8 and 7 flashes, `centre`) and 0.167 px and 0.166 px (`enclosure`); the design gives 0.264 px, 0.227 px, 0.330 px and 0.278 px (tables `summary`).
+- **The bias of the reference estimator toward the strobe is smaller with the measured lens, but it stays.** Strobe `centre`: 0.46 px to 0.96 px in `x` against 0.76 px to 1.38 px. The bias in `y` and the radius bias change little.
+- **The speed bias that the reference estimator gives is smaller:** −0.165 % to −0.295 % against −0.325 % to −0.466 % (`centre`), and −0.119 % to −0.315 % against −0.222 % to −0.362 % (`enclosure`). The 95th percentile of the HLA is 0.109 degree or less (design 0.272 degree or less, `centre`).
+- **The smaller bias and spread are a property of the reference estimator on the outline of the measured lens. They are not a property of the unit.** The cause is the reference estimator (`flopshot/synth/study/estimator.py`) on a ball outline that is not a circle: mainly the weights of its circle fit (the gradient weight and the Huber weight of 1 px), and on images with noise also its edge points. A circle fit with no weights on an independent edge measure gives almost the same bias toward the strobe for the two lenses. The paragraph "The cause of the smaller bias and spread" after this list gives the experiments. The first detector was not measured on these images (section 20.5): it can give other values.
 - The limits of the acceptance condition AC2 of vision-design 9.13 (a bias of 0.1 px or less, a mean speed error of 0.1 % or less) are not met by the reference estimator with the measured lens, as with the nominal lens.
+
+**The cause of the smaller bias and spread.** The shots, the noise seeds, the strobe rule and the estimator are the same for the two units. Three experiments on rendered images were made for the review of pull request #265. Their scripts are not in the repository, and their numbers are not in a table of the study. "No weights" is a circle fit in which each edge point has the same weight.
+
+Experiment 1, which difference between the units is the cause. Moving ball images at 0.5 m, 8 flashes 1750 µs apart, strobe `centre`, the seeds of the study, 1 shot to 3 shots for each class (three runs by different sessions):
+
+| Rig | Bias `x` of camera A / B |
+| --- | --- |
+| Design | +1.37 px to +1.41 px / −1.30 px to −1.64 px |
+| Measured unit | +0.85 px to +0.88 px / −0.91 px to −0.98 px |
+| Measured unit with the distortion set to 0 | +1.25 px to +1.43 px / −1.28 px to −1.57 px |
+| Design with the distortion of the measured lenses added | +0.83 px to +0.87 px / −0.89 px to −1.03 px |
+
+The distortion alone makes the difference. The baseline, the focal length, the image centre and the strobe energy do not.
+
+Experiment 2, the same clean images with four fits. One ball at 0.5 m, Lambert shading, strobe `centre`, no noise, no lens blur, no motion, no mat and no tee, at 6 positions along the target line from 0.03 m inside one end of the common view to 0.03 m inside the other end, in the two cameras: 12 ball images. Once for the measured unit and once for the same unit with the distortion set to 0. The table gives the size of the bias in `x` (in each image it is toward the strobe): the smallest and the largest value of the 12 images, and the mean.
+
+| Fit | Measured lens | Same unit, distortion set to 0 |
+| --- | --- | --- |
+| Reference estimator | 0.32 px to 1.13 px (mean 0.78 px) | 0.79 px to 1.65 px (mean 1.14 px) |
+| The edge points of the reference estimator, without the Huber weight | 0.61 px to 1.16 px (mean 0.88 px) | 0.87 px to 1.60 px (mean 1.15 px) |
+| The edge points of the reference estimator, no weights | 0.89 px to 1.33 px (mean 1.17 px) | 1.05 px to 1.35 px (mean 1.22 px) |
+| An independent edge measure (the grey level 8 on 180 radial lines from the true centre), no weights | 1.04 px to 1.45 px (mean 1.28 px) | 1.14 px to 1.49 px (mean 1.36 px) |
+
+- With no weights, the two lenses give almost the same bias toward the strobe (a mean of 1.17 px against 1.22 px, and 1.28 px against 1.36 px). This agrees with the geometry of the light: the angle between the camera, the ball and the strobe is the same for the two lenses. With the weights of the reference estimator the means are 0.78 px and 1.14 px.
+- The weights make the difference near the ends of the common view. For the 4 images at the ends, the reference estimator gives 0.32 px to 0.62 px with the measured lens and 1.25 px to 1.65 px without the distortion. For the 4 images in the middle it gives 1.04 px to 1.13 px and 0.79 px to 1.02 px.
+- The shape of the outline: at these end positions, without the distortion, the outline is 5 % to 9 % longer along the radius of the image than across it (the ellipse of a pinhole image). With the measured lens it is 3 % to 5 % shorter along the radius. Thus the distortion does not make the outline a circle: it changes the direction of the difference from a circle. Section 9.6.3 gives the same shape for the fixture ball.
+- The truth is not the cause. With flat shading (no bias from the light), the independent edge measure at the 50 % level agrees with the true circle of the study to 0.02 px in the centre and to 0.03 px in the radius, with and without the distortion.
+
+Experiment 3, the images of the study with four fits. The moving ball images of experiment 1 (with the noise, the lens blur, the motion and the mat), 3 shots for each class, 57 to 60 ball images for each rig. Each cell gives the bias `x` of camera A / B and the pooled spread:
+
+| Fit | Measured unit | Measured unit, distortion set to 0 | Design | Design with the measured distortion |
+| --- | --- | --- | --- | --- |
+| Reference estimator | +0.87 / −0.95 px, 0.188 px | +1.36 / −1.34 px, 0.287 px | +1.38 / −1.37 px, 0.330 px | +0.84 / −0.95 px, 0.208 px |
+| The edge points of the reference estimator, without the Huber weight | +1.28 / −1.20 px, 0.306 px | +1.72 / −1.49 px, 0.444 px | +1.62 / −1.65 px, 0.434 px | +1.07 / −1.16 px, 0.247 px |
+| The edge points of the reference estimator, no weights | +1.73 / −1.54 px, 0.396 px | +1.87 / −1.67 px, 0.524 px | +1.72 / −1.87 px, 0.501 px | +1.43 / −1.50 px, 0.280 px |
+| An independent edge measure (the threshold of the reference estimator on 180 radial lines from the true centre), no weights | +2.51 / −2.54 px, 0.324 px | +2.54 / −2.67 px, 0.355 px | +2.46 / −2.65 px, 0.330 px | +2.41 / −2.53 px, 0.288 px |
+
+- The independent edge measure gives almost the same bias with and without the distortion: a difference of 0.1 px or less (4 % or less), where the reference estimator has a difference of 0.4 px to 0.5 px (approximately 35 %). Its spread is 0.29 px to 0.36 px for the four rigs: approximately 10 % smaller with the distortion, not half.
+- On these images the weights are not the full cause. Without the weights, the fit to the edge points of the reference estimator keeps a part of the difference: 0.13 px of 0.44 px for the measured unit, and 0.33 px of 0.48 px for the design rig. The spread also stays smaller with the distortion (0.396 px against 0.524 px, 0.280 px against 0.501 px). Thus the edge points of the reference estimator (the largest gradient on 64 radial lines from the centroid of the region) also depend on the shape of the outline when the image has noise, blur and motion.
+- With the reference estimator, the bias of the measured unit is smaller away from the middle of the image (a mean of 0.73 px for the ball images with the centre outside the columns 400 to 880, 1.08 px for the others). Without the distortion it is larger there (1.53 px and 1.17 px).
+
+**Conclusion.** The smaller spread, the smaller bias toward the strobe and the smaller speed bias of the tables of this section are numbers of the reference estimator (its edge points and its fit weights) on a ball outline that is not a circle. The outline of the measured lens has another shape than the outline of a pinhole image, and this estimator has a smaller error on it. The numbers are not a property of the unit: a fit with no weights on an independent edge measure gives almost the same bias for the two lenses. The first detector, or an estimator that fits the sphere model with the lens of the camera, can give other values. The independent edge measure is not a better estimator (its bias toward the strobe is larger): it only shows the cause.
 
 A wider flash at 0.7 m (as section 9.2, strobe `centre-wide`: 24 µs):
 
@@ -1096,7 +1140,7 @@ The message tells that the model is first order and that a best fit is approxima
 | O22 | The first detector on rendered images of the measured lens (as section 19), and the acceptance conditions AC1 to AC5 of vision-design 9.13 on these images. Not done (section 20.5) | A new issue, owner |
 | O23 | The windows of the enclosure against the field of view of the measured lenses (section 13, requirement E5) | Enclosure design, owner |
 | O24 | The value `OPTICAL_CENTRE_DEPTH` of the enclosure: the calculation of section 13.1 gives 21.2 mm to 22.3 mm, not 10 mm. A measurement of the camera, and a decision | Owner |
-| O25 | The cause of the smaller bias and spread of the centre with the measured lens (section 9.6.1) | Task V4-T1 or a new issue |
+| O25 | Done (review of pull request #265): the cause of the smaller bias and spread of the centre with the measured lens is the reference estimator on an outline that is not a circle: mainly its fit weights (the gradient weight and the Huber weight), and on images with noise also its edge points. It is not a property of the unit: a circle fit with no weights on an independent edge measure gives almost the same bias for the two lenses (section 9.6.1). The first detector on images of the measured lens stays open (item O22) | - |
 
 ## 18. How to make the numbers again
 
@@ -1111,7 +1155,7 @@ The command uses fixed seeds. The same command gives the same files. It takes ap
     uv run python -m flopshot.synth.study --unit measured --out ../docs/camera-geometry-study/measured --cache <folder> --jobs <processes>
     uv run python -m flopshot.synth.study --unit design --out ../docs/camera-geometry-study/design-unit --cache <other folder> --jobs <processes>
 
-These commands do not make the design tables again and do not change them. They run the steps that apply to one fixed unit (the views, the fixture in the view, requirement FX-1, the Monte Carlo of the two flash patterns, the rendered images, the rendered fixture, the ball at rest and, for the measured unit, the calculation of the depth of the optical centre). `--unit measured` uses the lens and the camera arrangement of `flopshot.synth.measured`. `--unit design` uses the decided arrangement with the nominal lens: with the same seeds it gives the numbers of the design tables where a design table has the value (1125 values of 14 design tables are equal in the committed folder `design-unit`: test `test_the_committed_design_unit_tables_agree_with_the_design_tables`), and it gives the design values for the tables that revisions 1 and 2 do not have. Each command writes `results.md` and one CSV file for each table. The seeds are fixed. Each stage is independent: with `--cache <folder>` a stage that is complete is kept and the tables are written after each stage, and `--jobs` runs the stages in more than one process (the files are the same for each number of processes). `--stage <name>` runs one stage; `--list-stages` gives the names. The two runs took 36 minutes (measured unit) and 27 minutes (design unit) on a computer with other work. Use a different cache folder for each unit, and delete the folder after a change of the code or of the measured values.
+These commands do not make the design tables again and do not change them. They run the steps that apply to one fixed unit (the views, the fixture in the view, requirement FX-1, the Monte Carlo of the two flash patterns, the rendered images, the rendered fixture, the ball at rest and, for the measured unit, the calculation of the depth of the optical centre). `--unit measured` uses the lens and the camera arrangement of `flopshot.synth.measured`. `--unit design` uses the decided arrangement with the nominal lens: with the same seeds it gives the numbers of the design tables where a design table has the value (1125 values of 14 design tables are equal in the committed folder `design-unit`: test `test_the_committed_design_unit_tables_agree_with_the_design_tables`), and it gives the design values for the tables that revisions 1 and 2 do not have. Each command writes `results.md` and one CSV file for each table. The seeds are fixed. Each stage is independent: with `--cache <folder>` a stage that is complete is kept and the tables are written after each stage, and `--jobs` runs the stages in more than one process (the files are the same for each number of processes). `--stage <name>` runs one stage; `--list-stages` gives the names. The option `--strobe` is an option of `--detector` only (section 19): with `--unit` it is an error, because `--unit` measures the two strobe positions. The two runs took 36 minutes (measured unit) and 27 minutes (design unit) on a computer with other work. Use a different cache folder for each unit, and delete the folder after a change of the code or of the measured values.
 
 | Module | Contents |
 | --- | --- |
@@ -1202,7 +1246,7 @@ The measured unit is that of `flopshot.synth.measured` (the calibration of 12 De
 | 8.4 Accuracy of the two patterns | `accuracy`, `accuracy_worst`, `sigma_c_max`, `dmax`, `accuracy_spread` | Measured values next to the design values |
 | 9.6 Centre errors on rendered images, fixture ball, ball at rest | `rendered_centres`, `rendered_summary`, `rendered_e2e`, `rendered_images`, `fixture_rendered`, `rest_centre`, `rest_position` | Measured values next to the design values, for the strobe of the study and the strobe of the enclosure |
 | 13 Field of view for the enclosure (E5) | `lens_view` | Measured values given; the requirement is not changed |
-| 13.1 Depth of the optical centre | `optical_centre` | A calculation; the value of the enclosure is not changed |
+| 13.1 Mount bar on the bed of the printer: the paragraph "The depth of the optical centre" | `optical_centre` | A calculation; the value of the enclosure is not changed |
 | 14.1 Requirement FX-1 | `fixture_fx1` | Measured values next to the design values, at 0.5 m, 0.6 m and 0.7 m |
 | 14.2 Fixture in the view | `fixture_view`, `fixture_limits` | Measured values next to the design values; `fixture_limits` is new |
 
@@ -1232,7 +1276,7 @@ Not changed and not calculated again:
 
 The most important first. The study did not change a requirement, a target or a design value.
 
-1. **The first targets of Vision 4.** No target that the design passes fails with the measured unit (section 8.4). With `σc` = 0.25 px the largest part of a target is 0.71 for 8 flashes (design 0.76) and 0.84 for 7 flashes (design 0.89), at 0.50 m to 0.70 m. With `σc` = 0.5 px the HLA fails, as for the design (0.52 to 0.75 degree against 0.5 degree). No decision is necessary for the arrangement or for the patterns.
+1. **The first targets of Vision 4.** No target that the design passes fails with the measured unit (section 8.4). With `σc` = 0.25 px the largest part of a target is 0.71 for 8 flashes (design 0.76) and 0.84 for 7 flashes (design 0.89), at 0.50 m to 0.70 m. With `σc` = 0.5 px the HLA fails at 0.5 m, 0.6 m and 0.7 m, as for the design (0.52 to 0.75 degree against 0.5 degree; at 0.55 m with 8 flashes the measured unit gives 0.496 degree, a pass without a margin). No decision is necessary for the arrangement or for the patterns.
 2. **The largest centre error of the pattern of 7 flashes** is 0.30 px for the measured unit and 0.25 px for the design (all five distances; 8 flashes: 0.35 px for the two units). The limit of the acceptance condition AC1 of vision-design 9.13 for 7 flashes is 0.25 px. Decision: keep the limits of the design until the camera calibration of the app gives the lens values (recommended), or use the values of the measured unit.
 3. **Requirement FX-1.** 0.241 px at 0.7 m for the measured unit against 0.239 px (section 14.1). Decision: keep 0.239 px (recommended: the difference is less than 1 % and the measured values are first values), or change the requirement.
 4. **Requirement E5 (the windows of the enclosure).** The measured lenses see up to 29.7 degrees to one side (E5: 25.6 degrees), 18.8 degrees down (16.7 degrees) and 35.3 degrees at a corner (section 13). The study did not examine the windows of the enclosure. Decision: examine the enclosure, and change E5 to the measured angles with a margin.
@@ -1240,7 +1284,7 @@ The most important first. The study did not change a requirement, a target or a 
 6. **The rule of the common view for a lens with distortion** (section 20.3). Decision: keep the two rules (the placement with the pinhole margin, the accuracy with the true outline), or use the true outline for the placement also. The second option moves the unit by approximately 4 mm and changes the images and the hashes of the shot set profiles `measured` and `measured-7`.
 7. **The view and the setup.** With the same rule for the tee, the measured unit is 0.032 m to 0.048 m farther toward the target than the design, the common view is 3 % to 9 % wider, and its top is 0.021 m to 0.029 m lower (section 6.2). The preview of the app that shows the place of the tee must use the calibrated lens. Shots with a VLA above 24 degrees are not examined (item O11); the lower top of the view makes this item more important.
 8. **The fixture in the view** (section 14.2). The limits of the measured unit are a little wider than those of the design: a camera height to 0.16 m (0.5 m), 0.19 m (0.6 m) and 0.22 m (0.7 m); the unit to 0.07 m toward the target. Requirement E4 (0.10 m) does not change. The limit of 0.07 m toward the target applies to the design and to the measured unit; the fixture specification still has the first value of 0.20 m (its section 6.1).
-9. **The bias of the centre toward the strobe and the speed bias** (section 9.6.1) are smaller with the measured lens (0.46 px to 0.96 px against 0.76 px to 1.38 px; −0.17 % to −0.30 % against −0.33 % to −0.47 %), but more than the limits of AC2. The cause of the difference is not proven. These are numbers of the reference estimator. Decision: measure the first detector on images of the measured lens (item O22).
+9. **The bias of the centre toward the strobe and the speed bias** (section 9.6.1) are smaller with the measured lens (0.46 px to 0.96 px against 0.76 px to 1.38 px; −0.17 % to −0.30 % against −0.33 % to −0.47 %), but more than the limits of AC2. These are numbers of the reference estimator, not a property of the unit: the cause of the difference is the reference estimator (mainly its fit weights, and also its edge points) on a ball outline that is not a circle (with the measured lens the outline near the ends of the common view is shorter along the radius of the image, with a pinhole it is longer). A circle fit with no weights on an independent edge measure gives almost the same bias toward the strobe for the two lenses (section 9.6.1). The same applies to the smaller spread (section 8.4, table `accuracy_spread`). Decision: measure the first detector on images of the measured lens (item O22).
 10. **The fixture ball** (sections 9.6.2 and 9.6.3). The reference estimator does not obey FX-1 with the measured lens (0.346 px to 1.031 px). A part of the error is the shape of the outline with a sector that is not used. This is information for the fixture solver (task V3-T4): fit the outline with the lens of the camera, not a circle in the raw image.
 11. **The strobe energy.** The rule of 220 grey levels gives 1 % less energy for the measured unit (section 9.6). No decision is necessary.
 12. **The design with the strobe of the enclosure.** For the nominal lens, the spread of the reference estimator with the strobe of the enclosure (0.330 px and 0.278 px) gives a pass without the margin of 10 % (section 8.4). This is not a result of the measured unit; revision 2 did not have this strobe position.

@@ -295,7 +295,7 @@ What the study found for the fixture in the view of the decided arrangement (stu
 **Measured unit (addition of 14 December 2026, issue #218).** The study calculated the fixture in the view again with the measured lenses and the measured camera arrangement (study section 14.2; tables `fixture_view` and `fixture_limits` of the folders `camera-geometry-study/measured` and `camera-geometry-study/design-unit`). The design values of the first table are those of the committed table `fixture_view`; the design values of the second table are only in `design-unit`.
 
 - The measured unit: camera B is at (0.2404, −0.0025, 0.0496) m in camera frame A (design (0.2447, 0, 0.0510) m). The two optical axes cross 0.62 m in front of the baseline.
-- With the same rule for the tee (0.08 m from the left edge of the common view), camera A of the measured unit is 0.052 m (at 0.5 m), 0.087 m (at 0.6 m) and 0.118 m (at 0.7 m) in front of the reference point along the target line (design 0.020 m, 0.046 m and 0.070 m).
+- With the same rule for the tee (0.08 m from the left edge of the common view), camera A of the measured unit is 0.052 m (at 0.5 m), 0.087 m (at 0.6 m) and 0.118 m (at 0.7 m) in front of the reference point along the target line (design 0.020 m, 0.0455 m and 0.070 m).
 - Each ball image has the true outline in the raw image (with the lens distortion).
 
 The four balls in the two images. The number is the smallest distance of a ball outline from the edge of an image, in pixels (negative: a ball is not fully in an image). Design / measured unit:
