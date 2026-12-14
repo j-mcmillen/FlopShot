@@ -196,6 +196,16 @@ The set name of a profile that is not `default` has `-<profile>` at the end: `ch
 
 A new profile is added after the profiles that exist: the seed of a session has the index of its profile. Thus the two measured profiles did not change the seeds, the specification hashes or the images of `default`, `study` and `study-7`. As for each profile, the shot data of a set are the same, and the flash pattern of `measured` is that of `study` (of `measured-7`: that of `study-7`). The cameras, the placement and the noise are different. Two sets also depend on the view of the cameras: the tee position of `tee-offset` (moved into the common view of the rig) and the added flashes of `difficult-out`. In the profiles with the nominal lens the two cameras have one lens without distortion (focal length 1333.3 pixels, the image centre in the centre of the image).
 
+The set `club-cover` (camera A 0.20 m behind the reference point) has less common view in front of the ball with the measured unit. The set does not change. The common view of the two cameras on the target line ends at these positions in front of the reference point:
+
+| Distance | `study`, `study-7` | `measured`, `measured-7` |
+|---|---|---|
+| 0.5 m | 0.117 m | 0.096 m |
+| 0.6 m | 0.167 m | 0.162 m |
+| 0.7 m | 0.194 m | 0.189 m |
+
+Thus at 0.5 m more shots have only 1 moving ball image that is fully in the images of the two cameras. Of the 100 shots of the `full` size at 0.5 m: 10 (`study`) and 20 (`measured`), 19 (`study-7`) and 32 (`measured-7`). At 0.6 m and 0.7 m each shot of each of the four profiles has 2 or more such images. These numbers are from the plan and the geometry (no render).
+
 The impact can come at each time between two flashes: the trigger of the controller is not fixed to the impact. Thus the first flash after the impact comes 100 µs to (the interval − 100 µs) after the impact, from the seed. Only the set `club-cover` has a different value. The impact is the start of the contact of the club and the ball (`times.impact_us` of `truth.json`) in a set with the club head, and `launch_us` in a set without it (shot record format, section 13).
 
 Sets (count: the shots for each distance and each profile; for the moved sets, the sessions):
