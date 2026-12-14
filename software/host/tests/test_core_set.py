@@ -41,10 +41,14 @@ def full_tier(config: pytest.Config) -> bool:
 # --------------------------------------------------------------------------- the files
 
 
+# The two tests of the files are light tests by a mark in this file, not by the list of
+# ``tests/tiers.py``: they must run in the tier "Light" also before the lists are made again.
+@pytest.mark.light
 def test_the_files_agree_with_the_hashes_of_the_manifest() -> None:
     assert core_set.check_files() == []
 
 
+@pytest.mark.light
 def test_all_the_data_files_together_are_below_the_limit() -> None:
     # Decision of the owner (issue #254): 40 MB for all files of tests/data, plain git.
     assert core_set.LIMIT_BYTES == 40_000_000
