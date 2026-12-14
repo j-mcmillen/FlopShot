@@ -151,6 +151,45 @@ def test_assess_camera_exposure_states() -> None:
     )
 
 
+def test_exposure_edge_cases_overflow_subnormal_and_format() -> None:
+    """F5: huge integers, subnormal min_us, and sub-microsecond formatting do not fail."""
+    huge = 10**400
+    for key in ("flash_delay_us", "flash_count", "flash_period_us", "flash_width_us"):
+        bad = sim_settings.default_settings() | {key: huge}
+        assert min_exposure_us(bad) is None
+        assert flash_sequence(bad) is None
+
+    # Individual values fit in float, but their sum overflows float.
+    sum_overflow = {
+        "flash_delay_us": 10**308,
+        "flash_count": 2,
+        "flash_period_us": 10**308,
+        "flash_width_us": 0,
+    }
+    assert min_exposure_us(sum_overflow) is None
+    assert flash_sequence(sum_overflow) is None
+
+    with pytest.raises(ValueError):
+        exposure_us_from_log2(huge)
+    with pytest.raises(ValueError):
+        exposure_us_from_log2(1024)
+    with pytest.raises(ValueError):
+        min_log2_for_us(huge)
+    with pytest.raises(ValueError):
+        min_log2_for_us(1e-320)
+    with pytest.raises(ValueError):
+        format_us(huge)
+
+    # Large representable float still computes exact min_log2 without overflowing 2^v * 1e6.
+    assert min_log2_for_us(1.5e308) == 1004
+
+    assert format_us(0) == "0 us"
+    assert format_us(0.0) == "0 us"
+    assert format_us(0.0001) == "0.0001 us"
+    assert format_us(1e-6) == "1e-06 us"
+    assert format_us(0.0005) == "0.001 us"
+
+
 # ====================================================================== Core unit tests (Rig)
 
 
@@ -347,6 +386,148 @@ def test_invalid_controller_flash_settings_skip_tuning_safely(tmp_path: Path) ->
     assert rig.frames.control_requests == []
     rig.core.handle(cmd.SetCameraControls("a", {"exposure": -7.0}))
     assert rig.frames.control_requests == [("a", {"exposure": -7.0})]
+
+
+def test_f1_startup_race_before_connected_event_does_not_duplicate_tune(tmp_path: Path) -> None:
+    """F1: _on_get running after frames.connected() becomes True and before CameraEvent('connected')
+    must queue only one auto-tune and log settings once when CameraEvent('controls') arrives."""
+    rig = Rig(tmp_path)
+    rig.frames.controls["a"]["exposure"] = -8.0
+    rig.frames.exposure_auto["a"] = True
+    pending: list[tuple[str, dict[str, float]]] = []
+    rig.frames.set_controls = lambda cam, c: (  # type: ignore[method-assign]
+        rig.frames.control_requests.append((cam, dict(c))),
+        pending.append((cam, dict(c))),
+    )
+
+    # _on_get sees frames.connected('a') == True before Core processes CameraEvent('connected').
+    rig.ready()
+    assert rig.frames.control_requests == [("a", {"exposure": -6.0})]
+    assert len([m for m in rig.messages("info") if "Camera A: set exposure" in m]) == 1
+
+    # CameraEvent('connected') arrives while set_controls({'exposure': -6.0}) is still in flight.
+    detail = {
+        "device": {"name": "cam a", "path": "test://a", "serial": None},
+        "settings": rig.frames.settings("a"),
+        "mode": "trigger",
+    }
+    rig.core.handle(CameraEvent("a", "connected", 5, "Camera A is connected.", detail))
+    assert rig.frames.control_requests == [("a", {"exposure": -6.0})]
+    assert len([m for m in rig.messages("info") if "Camera A: set exposure" in m]) == 1
+
+    # CameraService finishes the in-flight set_controls and emits CameraEvent('controls').
+    assert len(pending) == 1
+    rig.frames.controls["a"].update(pending[0][1])
+    rig.frames.exposure_auto["a"] = False
+    rig.core.handle(CameraEvent("a", "controls", 6, "Camera A: controls set."))
+    rig.written()
+    events = {(e["target"], e["name"], e["old"], e["new"]) for e in _jsonl(rig, "settings")}
+    assert ("camera_a", "exposure", -8.0, -6.0) in events
+    assert ("camera_a", "exposure_auto", True, False) in events
+    assert read_session_info(rig.session.folder).camera_settings["a"]["exposure"] == -6.0
+
+
+def test_f1_reconnect_race_preserves_post_connect_controls_and_at_connect_controls(
+    tmp_path: Path,
+) -> None:
+    """F1: CameraEvent('connected') drains only pre-disconnect controls (at_connect=True), not
+    controls queued after frames.connected() became True."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    detail_b = {
+        "device": {"name": "cam b", "path": "test://b", "serial": None},
+        "settings": rig.frames.settings("b"),
+        "mode": "trigger",
+    }
+    rig.core.handle(CameraEvent("b", "connected", 1, "Camera B is connected.", detail_b))
+
+    # Queue gain=15.0 while connected, then disconnect before CameraEvent('controls') arrives.
+    pending: list[tuple[str, dict[str, float]]] = []
+    rig.frames.set_controls = lambda cam, c: (  # type: ignore[method-assign]
+        rig.frames.control_requests.append((cam, dict(c))),
+        pending.append((cam, dict(c))),
+    )
+    rig.core.handle(cmd.SetCameraControls("b", {"gain": 15.0}))
+    rig.frames.is_connected["b"] = False
+    rig.core.handle(CameraEvent("b", "disconnected", 2, "Camera B is disconnected."))
+
+    # Reconnect: CameraService applies gain=15.0 at open and sets connected=True, then a new
+    # SetCameraControls({'gain': 25.0}) runs before Core processes CameraEvent('connected').
+    rig.frames.is_connected["b"] = True
+    rig.frames.controls["b"]["gain"] = 15.0
+    detail_b["settings"] = rig.frames.settings("b")
+    rig.core.handle(cmd.SetCameraControls("b", {"gain": 25.0}))
+
+    rig.core.handle(CameraEvent("b", "connected", 3, "Camera B is connected.", detail_b))
+    rig.written()
+    events_after_connect = [
+        (e["target"], e["name"], e["old"], e["new"]) for e in _jsonl(rig, "settings")
+    ]
+    assert events_after_connect == [("camera_b", "gain", 0.0, 15.0)]
+
+    # Now the post-connect set_controls completes and emits CameraEvent('controls').
+    rig.frames.controls["b"]["gain"] = 25.0
+    rig.core.handle(CameraEvent("b", "controls", 4, "Camera B: controls set."))
+    rig.written()
+    events = [(e["target"], e["name"], e["old"], e["new"]) for e in _jsonl(rig, "settings")]
+    assert events == [
+        ("camera_b", "gain", 0.0, 15.0),
+        ("camera_b", "gain", 15.0, 25.0),
+    ]
+    assert read_session_info(rig.session.folder).camera_settings["b"]["gain"] == 25.0
+
+
+def test_f2_failed_manual_or_superseded_exposure_triggers_auto_tune(tmp_path: Path) -> None:
+    """F2: when a pending manual or superseded auto-tune fails, Core re-checks exposure."""
+    # Case 1: pending manual exposure -5.0 fails after flash_count rises from 3 to 8.
+    rig = Rig(tmp_path / "manual")
+    rig.link.settings.update({"flash_count": 3, "flash_period_us": 1500})  # min -8
+    rig.frames.controls["a"]["exposure"] = -8.0
+    rig.ready()
+
+    pending: list[tuple[str, dict[str, float]]] = []
+    rig.frames.set_controls = lambda cam, c: (  # type: ignore[method-assign]
+        rig.frames.control_requests.append((cam, dict(c))),
+        pending.append((cam, dict(c))),
+    )
+    rig.core.handle(cmd.SetCameraControls("a", {"exposure": -5.0}))
+    assert rig.frames.control_requests == [("a", {"exposure": -5.0})]
+
+    rig.core.handle(cmd.ChangeSetting("flash_count", 8))  # raises min to -6
+    rig.run_jobs()
+    assert rig.frames.control_requests == [("a", {"exposure": -5.0})]
+
+    rig.core.handle(
+        CameraEvent("a", "error", 5, "controls not set", {"what": "controls", "error": "busy"})
+    )
+    assert rig.frames.control_requests == [("a", {"exposure": -5.0}), ("a", {"exposure": -6.0})]
+
+    rig.frames.controls["a"]["exposure"] = -6.0
+    rig.core.handle(CameraEvent("a", "controls", 6, "Camera A: controls set."))
+    rig.written()
+    assert ("camera_a", "exposure", -8.0, -6.0) in [
+        (e["target"], e["name"], e["old"], e["new"]) for e in _jsonl(rig, "settings")
+    ]
+
+    # Case 2: pending superseded auto-tune -5.0 (flash_count=12) fails after flash_count drops to 8.
+    rig2 = Rig(tmp_path / "superseded")
+    rig2.link.settings["flash_count"] = 12  # min -5
+    rig2.frames.controls["a"]["exposure"] = -8.0
+    rig2.frames.controls["b"]["exposure"] = -5.0
+    rig2.frames.set_controls = lambda cam, c: rig2.frames.control_requests.append(  # type: ignore[method-assign]
+        (cam, dict(c))
+    )
+    rig2.ready()
+    assert rig2.frames.control_requests == [("a", {"exposure": -5.0})]
+
+    rig2.core.handle(cmd.ChangeSetting("flash_count", 8))  # lowers min to -6
+    rig2.run_jobs()
+    assert rig2.frames.control_requests == [("a", {"exposure": -5.0})]
+
+    rig2.core.handle(
+        CameraEvent("a", "error", 5, "controls not set", {"what": "controls", "error": "range"})
+    )
+    assert rig2.frames.control_requests == [("a", {"exposure": -5.0}), ("a", {"exposure": -6.0})]
 
 
 # ====================================================================== full CaptureApp integration

@@ -37,6 +37,7 @@ window reads the controller settings again at the first ``ArmState`` after such 
 from __future__ import annotations
 
 import contextlib
+import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -541,9 +542,12 @@ class CameraBox(QGroupBox):
         self.info: dict[str, QLabel] = {}
         self.not_read: set[str] = set()
         self._controller_settings: Mapping[str, object] | None = None
+        self._has_camera_settings: bool = False
         self._exposure_base_range: tuple[float, float] = (-CONTROL_LIMIT, CONTROL_LIMIT)
         self._exposure_range_text: str = RANGE_NOT_KNOWN
         self._exposure_unit: object = None
+        self._exposure_readback: float | None = None
+        self._exposure_user_edited: bool = False
 
         self.form = QFormLayout()
         self.min_exposure_label = QLabel(MIN_EXPOSURE_UNKNOWN_TEXT, self)
@@ -610,7 +614,9 @@ class CameraBox(QGroupBox):
             settings = {}
         else:
             self.status.setText("" if settings else "The camera settings are not known.")
+        self._has_camera_settings = bool(settings)
         self._exposure_unit = settings.get("exposure_unit")
+        self._exposure_user_edited = False
         ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
         # The device controls (DirectShow) are whole numbers (cameras/opencv_layer.py).
         integers = settings.get("controls_source") == "device"
@@ -631,18 +637,19 @@ class CameraBox(QGroupBox):
                 row.addWidget(range_label)
                 row.addStretch(1)
                 self.form.addRow(label, row)
-                spin.valueChanged.connect(lambda _v, n=name: self._mark(n))
+                spin.valueChanged.connect(lambda _v, n=name: self._on_editor_changed(n))
             lo, hi = -CONTROL_LIMIT, CONTROL_LIMIT
             known = rng is not None and rng.minimum is not None and rng.maximum is not None
             if known:
                 assert rng is not None and rng.minimum is not None and rng.maximum is not None
                 lo, hi = rng.minimum, rng.maximum
             whole = integers or isinstance(value, int)
+            finite = _is_number(value) and math.isfinite(float(value))
             spin.blockSignals(True)
             spin.setDecimals(0 if whole else 2)
             spin.setSingleStep(1.0 if whole else 0.1)
             spin.setRange(lo, hi)
-            spin.setValue(float(value) if _is_number(value) else max(lo, min(hi, 0.0)))
+            spin.setValue(float(value) if finite else max(lo, min(hi, 0.0)))
             spin.blockSignals(False)
             range_text = rng.text() if rng is not None else RANGE_NOT_KNOWN
             self.range_labels[name].setText(range_text)
@@ -650,8 +657,9 @@ class CameraBox(QGroupBox):
             if name == "exposure":
                 self._exposure_base_range = (lo, hi)
                 self._exposure_range_text = range_text
+                self._exposure_readback = float(value) if finite else None
             self.baselines[name] = spin.value()
-            if _is_number(value):
+            if finite:
                 self.not_read.discard(name)
             else:
                 self.not_read.add(name)
@@ -691,11 +699,12 @@ class CameraBox(QGroupBox):
         min_us_text = format_us(seq.min_exposure_us)
         target_us_text = format_us(exposure_us_from_log2(seq.min_log2))
         unit = self._exposure_unit
-        if unit is not None and not is_log2_s_unit(unit):
+        if self._has_camera_settings and not is_log2_s_unit(unit):
+            unit_text = repr(unit) if unit is not None else "missing"
             self.min_exposure_label.setStyleSheet("color: #b06000;")
             self.min_exposure_label.setText(
                 f"Minimum for the flash sequence: {min_us_text} "
-                f"(exposure unit {unit!r} is not log2 s; minimum not enforced here)."
+                f"(exposure unit {unit_text} is not log2 s; minimum not enforced here)."
             )
             if spin is not None:
                 self._set_exposure_range(spin, lo, hi, f"Range: {self._exposure_range_text}")
@@ -710,11 +719,21 @@ class CameraBox(QGroupBox):
                 self._set_exposure_range(spin, lo, hi, f"Range: {self._exposure_range_text}")
             return
         effective_lo = max(lo, float(seq.min_log2))
-        self.min_exposure_label.setStyleSheet("")
-        self.min_exposure_label.setText(
-            f"Minimum for the flash sequence: {min_us_text} "
-            f"(exposure >= {seq.min_log2}, at least {target_us_text})."
-        )
+        readback = self._exposure_readback
+        if readback is not None and readback < effective_lo:
+            self.min_exposure_label.setStyleSheet("color: #b06000;")
+            self.min_exposure_label.setText(
+                f"Camera reports exposure {_number_text(readback)} "
+                f"(below minimum {_number_text(effective_lo)}). "
+                f"Minimum for the flash sequence: {min_us_text} "
+                f"(exposure >= {seq.min_log2}, at least {target_us_text})."
+            )
+        else:
+            self.min_exposure_label.setStyleSheet("")
+            self.min_exposure_label.setText(
+                f"Minimum for the flash sequence: {min_us_text} "
+                f"(exposure >= {seq.min_log2}, at least {target_us_text})."
+            )
         if spin is not None:
             self._set_exposure_range(
                 spin,
@@ -724,13 +743,20 @@ class CameraBox(QGroupBox):
                 f"Minimum for flash sequence: {seq.min_log2} ({min_us_text})",
             )
 
+    def _on_editor_changed(self, name: str) -> None:
+        if name == "exposure":
+            self._exposure_user_edited = True
+        self._mark(name)
+
     def _set_exposure_range(self, spin: QDoubleSpinBox, lo: float, hi: float, tooltip: str) -> None:
-        was_default = "exposure" in self.not_read and spin.value() == self.baselines.get("exposure")
         spin.blockSignals(True)
         spin.setRange(lo, hi)
+        if not self._exposure_user_edited:
+            target = self._exposure_readback if self._exposure_readback is not None else 0.0
+            spin.setValue(max(lo, min(hi, target)))
         spin.blockSignals(False)
         spin.setToolTip(tooltip)
-        if was_default:
+        if not self._exposure_user_edited:
             self.baselines["exposure"] = spin.value()
         self._mark("exposure")
 

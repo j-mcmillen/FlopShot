@@ -1141,9 +1141,14 @@ class Core:
             self._exposure_unverified_warned.pop(camera, None)
             self.tee.on_camera_connected(camera)
             self._camera_known(camera, ev.detail)
-            # The service set all its controls at the connect (service._wait_and_open).
-            while self._controls_wanted.get(camera):
-                self._controls_applied(camera)
+            # Drain only changes that were queued before a disconnect/stop and applied by
+            # CameraService._wait_and_open; leave newly queued post-connect changes intact.
+            queued = self._controls_wanted.get(camera)
+            while queued:
+                idx = next((i for i, item in enumerate(queued) if item.at_connect), None)
+                if idx is None:
+                    break
+                self._controls_applied(camera, index=idx)
             if camera in self._controls_at_connect:
                 self._controls_at_connect.discard(camera)
                 self._settings_after_frame.add(camera)  # the settings of the camera again
@@ -1153,6 +1158,9 @@ class Core:
             self.camera_connected[camera] = False
             self._exposure_tune_blocked.pop(camera, None)
             self._exposure_unverified_warned.pop(camera, None)
+            queued = self._controls_wanted.get(camera)
+            if queued:
+                queued[:] = [dataclasses.replace(item, at_connect=True) for item in queued]
         elif ev.kind == "controls":
             applied = self._controls_applied(camera)
             self._on_controls_applied_exposure(camera, applied)
@@ -1905,10 +1913,17 @@ class Core:
     def _on_controls_failed_exposure(
         self, camera: CameraId, failed: _ControlChange | None, ev: CameraEvent
     ) -> None:
-        if failed is None or failed.auto_target is None:
+        if not self.frames.connected(camera):
+            return
+        if any("exposure" in item.wanted for item in self._controls_wanted.get(camera, ())):
             return
         seq = flash_sequence(self.controller_settings)
-        if seq is not None and failed.auto_seq_key == seq.key:
+        if (
+            failed is not None
+            and failed.auto_target is not None
+            and seq is not None
+            and failed.auto_seq_key == seq.key
+        ):
             self._exposure_tune_blocked[camera] = (seq.key, seq.min_log2)
             err = ev.detail.get("error") or ev.text
             self.warn(
@@ -1917,6 +1932,8 @@ class Core:
                 f"({format_us(exposure_us_from_log2(seq.min_log2))}) failed ({err}); "
                 f"controller flash sequence requires {format_us(seq.min_exposure_us)}.",
             )
+            return
+        self._check_camera_exposure(camera)
 
     def _set_camera_controls(self, camera: str, controls: object) -> None:
         if camera not in ("a", "b"):
@@ -1978,14 +1995,14 @@ class Core:
                 )
             )
 
-    def _controls_applied(self, camera: CameraId) -> _ControlChange:
+    def _controls_applied(self, camera: CameraId, *, index: int = 0) -> _ControlChange:
         """events.jsonl ``settings`` events and session.json ``cameras.<x>.settings``.
 
         A connected camera: the settings that the camera service read back. A camera that is
         not connected: the last settings with the wanted controls (set at the connect).
         """
         queued = self._controls_wanted.get(camera)
-        item = queued.pop(0) if queued else _ControlChange({}, {})
+        item = queued.pop(index) if queued and 0 <= index < len(queued) else _ControlChange({}, {})
         before, wanted = item.before, item.wanted
         settings = dict(self.frames.settings(camera) or {})
         connected = self.frames.connected(camera)
@@ -2467,6 +2484,7 @@ class _ControlChange:
     wanted: dict[str, float]
     auto_target: int | None = None
     auto_seq_key: FlashSequenceKey | None = None
+    at_connect: bool = False
 
 
 def _exposure_tune_reason(check: CameraExposureCheck, min_us_text: str) -> str:

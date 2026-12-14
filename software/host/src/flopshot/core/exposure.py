@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 #: The controller settings needed to find the duration of one flash sequence.
@@ -71,16 +72,18 @@ class CameraExposureCheck:
 def _finite_number(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    if not math.isfinite(value):
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
         return None
-    return value
+    return value if finite else None
 
 
 def min_exposure_us(controller_settings: Mapping[str, object] | None) -> int | float | None:
     """Return the minimum exposure in microseconds for the controller flash settings, or None.
 
     Returns None when any required setting is missing or outside valid bounds (for example
-    ``flash_count < 1``, non-numeric values, negative times or zero total duration).
+    ``flash_count < 1``, non-numeric values, negative times, overflow or zero total duration).
     """
     if not isinstance(controller_settings, Mapping):
         return None
@@ -90,11 +93,17 @@ def min_exposure_us(controller_settings: Mapping[str, object] | None) -> int | f
     width = _finite_number(controller_settings.get("flash_width_us"))
     if delay is None or count is None or period is None or width is None:
         return None
-    if delay < 0 or period < 0 or width < 0 or count < 1 or not float(count).is_integer():
+    if delay < 0 or period < 0 or width < 0 or count < 1:
         return None
-    n = int(round(count))
+    if isinstance(count, float) and not count.is_integer():
+        return None
+    n = int(count)
     total = delay + (n - 1) * period + width
-    if not math.isfinite(total) or total <= 0:
+    try:
+        finite = math.isfinite(total)
+    except OverflowError:
+        return None
+    if not finite or total <= 0:
         return None
     if isinstance(total, float) and total.is_integer():
         return int(total)
@@ -106,7 +115,13 @@ def exposure_us_from_log2(value: float) -> float:
     num = _finite_number(value)
     if num is None:
         raise ValueError(f"exposure value must be a finite number, not {value!r}")
-    return float((2.0 ** float(num)) * 1_000_000.0)
+    try:
+        us = float((2.0 ** float(num)) * 1_000_000.0)
+    except OverflowError as exc:
+        raise ValueError(f"exposure value is out of representable range: {value!r}") from exc
+    if not math.isfinite(us):
+        raise ValueError(f"exposure value is out of representable range: {value!r}")
+    return us
 
 
 def min_log2_for_us(min_us: float) -> int:
@@ -114,11 +129,15 @@ def min_log2_for_us(min_us: float) -> int:
     num = _finite_number(min_us)
     if num is None or num <= 0:
         raise ValueError(f"minimum exposure must be positive and finite, not {min_us!r}")
-    target = math.ceil(math.log2(float(num) / 1_000_000.0))
+    ratio = float(num) / 1_000_000.0
+    if ratio <= 0.0 or not math.isfinite(ratio):
+        raise ValueError(f"minimum exposure is out of representable range, not {min_us!r}")
+    target = math.ceil(math.log2(ratio))
     # Guard against binary floating-point rounding right at powers of two.
-    while exposure_us_from_log2(target) < num:
+    target_frac = Fraction(num)
+    while Fraction(1_000_000) * (Fraction(2) ** target) < target_frac:
         target += 1
-    while exposure_us_from_log2(target - 1) >= num:
+    while Fraction(1_000_000) * (Fraction(2) ** (target - 1)) >= target_frac:
         target -= 1
     return target
 
@@ -163,8 +182,10 @@ def format_us(value: int | float) -> str:
     if num is None or num < 0:
         raise ValueError(f"duration must be non-negative and finite, not {value!r}")
     if isinstance(num, int) or float(num).is_integer():
-        return f"{int(round(num)):,}".replace(",", " ") + " us"
+        return f"{int(num):,}".replace(",", " ") + " us"
     text = f"{float(num):.3f}".rstrip("0").rstrip(".")
+    if num > 0 and text == "0":
+        return f"{float(num):g} us"
     whole, _, frac = text.partition(".")
     whole_text = f"{int(whole):,}".replace(",", " ")
     return f"{whole_text}.{frac} us" if frac else f"{whole_text} us"

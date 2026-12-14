@@ -919,3 +919,100 @@ def test_cameras_tab_handles_camera_range_and_non_log2_unit_safely(
         -7.0,
     )
     assert "camera maximum" in box_a.min_exposure_label.text()
+
+
+def test_f3_out_of_range_readback_stays_clean_and_shows_reported_value(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """F3a: clamping a short camera readback keeps exposure clean and shows the reported value."""
+    proxy.cameras["a"] = dict(CAMERA_A) | {"exposure": -8.0}
+    window = open_window(parent, proxy)
+    fill(window, proxy)
+    box_a = window.cameras_tab.boxes["a"]
+
+    assert box_a.editors["exposure"].minimum() == -6.0
+    assert box_a.editors["exposure"].value() == -6.0
+    assert box_a.changes() == {}
+    assert not box_a.labels["exposure"].font().bold()
+    assert "#b06000" in box_a.min_exposure_label.styleSheet()
+    assert "-8" in box_a.min_exposure_label.text()
+    assert "below minimum -6" in box_a.min_exposure_label.text()
+    assert "12 462 us" in box_a.min_exposure_label.text()
+
+    box_a.apply()
+    assert sent(proxy, "SetCameraControls") == []
+
+    # Editing gain only sends gain, not exposure.
+    box_a.editors["gain"].setValue(20.0)
+    assert box_a.changes() == {"gain": 20.0}
+    box_a.apply()
+    assert sent(proxy, "SetCameraControls") == [
+        commands.SetCameraControls(camera="a", controls={"gain": 20.0})
+    ]
+
+
+def test_f3_transient_limit_increase_and_user_edit_behavior(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """F3b: relaxing the controller minimum restores unedited spinbox; user edits stay dirty."""
+    proxy.cameras["a"] = dict(CAMERA_A) | {"exposure": -6.0}
+    window = open_window(parent, proxy)
+    fill(window, proxy)
+    box_a = window.cameras_tab.boxes["a"]
+    assert box_a.editors["exposure"].value() == -6.0 and box_a.changes() == {}
+
+    # Limit rises -6 -> -5: spin clamps cleanly and notes camera readback -6.
+    higher = default_settings() | {"flash_count": 12}
+    proxy.events.controller_settings.emit(make_settings(higher, ranges()))
+    assert box_a.editors["exposure"].minimum() == -5.0
+    assert box_a.editors["exposure"].value() == -5.0
+    assert box_a.changes() == {}
+    assert (
+        "below minimum -5" in box_a.min_exposure_label.text()
+        and "-6" in box_a.min_exposure_label.text()
+    )
+
+    # Limit relaxes -5 -> -6: spin and baseline return to -6 with no spurious changes.
+    fill(window, proxy)
+    assert box_a.editors["exposure"].minimum() == -6.0
+    assert box_a.editors["exposure"].value() == -6.0
+    assert box_a.changes() == {}
+    assert box_a.min_exposure_label.styleSheet() == ""
+
+    # User edits exposure -> stays marked changed when limit rises, or clears if clamped back.
+    shorter = default_settings() | {"flash_count": 3, "flash_period_us": 1500}
+    proxy.events.controller_settings.emit(make_settings(shorter, ranges()))
+    box_a.editors["exposure"].setValue(-4.0)
+    assert box_a.changes() == {"exposure": -4.0}
+    proxy.events.controller_settings.emit(make_settings(higher, ranges()))
+    assert box_a.editors["exposure"].value() == -4.0 and box_a.changes() == {"exposure": -4.0}
+
+    proxy.events.controller_settings.emit(make_settings(shorter, ranges()))
+    box_a.editors["exposure"].setValue(-7.0)
+    assert box_a.editors["exposure"].value() == -7.0 and box_a.changes() == {"exposure": -7.0}
+    fill(window, proxy)  # -7 clamped back to baseline -6 -> no change
+    assert box_a.editors["exposure"].value() == -6.0 and box_a.changes() == {}
+
+
+def test_f4_connected_camera_missing_exposure_unit_is_not_clamped(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """F4: connected camera with missing exposure_unit skips spinbox clamping and warns."""
+    proxy.cameras["a"] = {
+        "exposure": -8.0,
+        "gain": 10.0,
+        "ranges": {"exposure": [-13, -1], "gain": [0, 100]},
+    }
+    proxy.cameras["b"] = {}  # disconnected: still enforces minimum
+    window = open_window(parent, proxy)
+    fill(window, proxy)
+    box_a = window.cameras_tab.boxes["a"]
+    box_b = window.cameras_tab.boxes["b"]
+
+    assert box_a.editors["exposure"].minimum() == -13.0
+    assert box_a.editors["exposure"].value() == -8.0
+    assert box_a.changes() == {}
+    assert "missing" in box_a.min_exposure_label.text()
+    assert "not log2 s" in box_a.min_exposure_label.text()
+    assert "#b06000" in box_a.min_exposure_label.styleSheet()
+    assert box_b.editors["exposure"].minimum() == -6.0
