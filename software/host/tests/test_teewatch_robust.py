@@ -7,6 +7,7 @@ import math
 import time
 from typing import Any
 
+import core_set
 import cv2
 import numpy as np
 import pytest
@@ -18,6 +19,8 @@ from flopshot.teewatch import watcher as watcher_module
 
 #: The scenes are kept for the module (tests/conftest.py).
 pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
+#: The scenes of the core set of frames come from their files (tests/core_set.py).
+STORED_TEE_SCENES = core_set.tee_image
 
 
 @pytest.mark.parametrize(

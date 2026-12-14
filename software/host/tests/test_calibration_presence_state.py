@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import core_rig
+import core_set
 import numpy as np
 import pytest
 from test_calibration_integration import _absent_frames, _fixture_scene, _write_test_fixture
@@ -21,15 +22,6 @@ import flopshot.core.calibration as core_calibration
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.core import commands as cmd
 from flopshot.core.calibration import CalibrationManager
-from flopshot.synth.geometry import SessionGeometry
-from flopshot.synth.objects import (
-    BackgroundOptions,
-    make_background,
-    make_fixture,
-    render_calibration_frames,
-)
-from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
-from flopshot.synth.sets.build import moved_geometry
 
 FRAME_NS = 100_000_000  # 10 lit watch frames in 1 s
 
@@ -42,24 +34,9 @@ def base() -> dict[str, Any]:
 
 def _pose_frames(p: Any, pose: str) -> dict[str, np.ndarray]:
     """The fixture frames at a second pose of the fixture (the unit does not move)."""
-    g = p.geometry
-    if pose == "turn5":
-        g2 = moved_geometry(g, "turn", 5.0)
-    else:
-        shift = {"shift6": 0.06, "shift10": 0.10}[pose]
-        g2 = SessionGeometry(g.R_unit_fixture, g.t_unit_fixture + g.R_unit_fixture[:, 0] * shift)
-    fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
-    fr = render_calibration_frames(
-        make_fixture(g2, fdef),
-        p.rig,
-        first_us=1_000_000,
-        frames=1,
-        count=1,
-        width_us=16,
-        seed=11,
-        extra=(make_background(g2, BackgroundOptions()),),
-    )[0]
-    return dict(fr.images)
+    # From the core set of frames (tests/core_set.py): the scenes ``fixture-room-<pose>``
+    # have the rig of ``_fixture_scene``, the room behind the mat and the seed 11.
+    return dict(core_set.scene(f"fixture-room-{pose}").images)
 
 
 def _rig(tmp_path: Path, base: dict[str, Any]) -> core_rig.Rig:

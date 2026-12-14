@@ -36,7 +36,9 @@ How ``select`` finds the test files of a change:
 5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
    sources as text (the scans of the safety rules).
 6. A file out of ``software/host`` that a test reads (``READ_BY_TESTS``) selects its test files.
-7. Other files out of these folders (documents, firmware, hardware) select no test.
+7. A data file of ``tests/data`` (the core set of frames) counts as a change of the module
+   that reads it (``core_set.py``).
+8. Other files out of these folders (documents, firmware, hardware) select no test.
 
 Limits of the method. It sees an import by name at run time only when the module name is a
 text constant. It does not see a subprocess, and not the packages above an imported module
@@ -85,6 +87,9 @@ READ_BY_TESTS = {
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
     "software/docs/shot-record-format.md": ("test_analysis_result.py",),
 }
+#: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
+#: A changed data file selects each test file that imports this module.
+DATA_READER = "core_set"
 #: Test files that read all the sources of the app as text (the scans of the safety rules). Each
 #: change of ``src/flopshot`` selects them.
 SCANS_OF_SRC = ("test_core_safety.py",)
@@ -262,6 +267,9 @@ def select(changed: list[str]) -> tuple[list[str], str]:
             if p.name in tests:
                 chosen.add(p.name)
             changed_modules.add(p.stem)
+        elif rel.parts[:2] == ("tests", "data"):
+            # A data file of the tests (the core set of frames) counts as its reader.
+            changed_modules.add(DATA_READER)
         elif rel.as_posix() == "README.md":
             continue
         else:
