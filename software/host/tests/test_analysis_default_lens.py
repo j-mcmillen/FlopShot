@@ -10,19 +10,25 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from flopshot.analysis import cli as analyse_cli
 from flopshot.analysis import default_lens
 from flopshot.analysis import geometry as ageo
+from flopshot.analysis import pipeline as pipeline_module
 from flopshot.analysis.associate import _models
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, RecordCalibration
 from flopshot.analysis.default_lens import DEFAULT_LENS, default_camera_model
 from flopshot.analysis.pipeline import analyse_record, record_input
 from flopshot.analysis.position import camera_lenses
+from flopshot.storage import names
+from flopshot.storage.lock import LOCK_FILE
 from flopshot.storage.reader import read_session, read_shot
+from flopshot.storage.results import analysis_files, read_analysis_file, version_key
 from flopshot.synth import cli as synth_cli
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.camera import scaled_lens
@@ -272,3 +278,27 @@ def test_a_given_calibration_wins_over_the_default_lens_in_the_analysis(
             errors.append(speed / truth["ball_speed_mps"] - 1.0)
     print("\nball speed error, wrong lens:", ", ".join(f"{e * 100:+.3f} %" for e in errors))
     assert not errors or max(abs(e) for e in errors) > 2.0 * _SPEED_LIMIT
+
+
+def test_a_result_of_analysis_0_6_0_is_analysed_again_without_force(
+    half_size_session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A result of analysis 0.6.0 without a camera calibration used the nominal lens. The
+    version of this change is newer, thus ``flopshot-analyse`` adds a new result without
+    ``--force`` (the rule for a newer analysis, vision-design.md section 12.4)."""
+    assert version_key(pipeline_module.ANALYSIS_VERSION) > version_key("0.6.0")
+    folder = tmp_path / half_size_session.name
+    shutil.copytree(half_size_session, folder, ignore=shutil.ignore_patterns(LOCK_FILE))
+    args = [str(folder), "--calibration", "none", "--utc", "2026-12-14T10:00:00.000000Z"]
+    with monkeypatch.context() as m:
+        m.setattr(pipeline_module, "ANALYSIS_VERSION", "0.6.0")  # the result of the old code
+        assert analyse_cli.main(args) == analyse_cli.EXIT_OK
+    assert analyse_cli.main(args) == analyse_cli.EXIT_OK  # no --force
+    records = sorted((folder / names.RECORDS_DIR).iterdir())
+    assert len(records) == 3
+    for record in records:
+        assert [run for run, _p in analysis_files(record)] == [1, 2]
+        assert read_analysis_file(record / "analysis.json")["analysis_version"] == "0.6.0"
+        newer = read_analysis_file(record / "analysis_2.json")
+        assert newer["analysis_version"] == pipeline_module.ANALYSIS_VERSION
+        assert newer["calibration_id"] is None
