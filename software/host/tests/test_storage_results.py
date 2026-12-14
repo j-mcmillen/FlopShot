@@ -71,6 +71,9 @@ def test_version_numbers_compare_as_numbers() -> None:
     assert version_key("0.10.0") > version_key("0.9.0")
     assert version_key("1.2") == (1, 2)
     assert version_key("") is None and version_key("1.x") is None and version_key(None) is None
+    # A part with more digits than Python changes into a number: not a version number.
+    assert version_key("9" * 5000) is None and version_key("0." + "9" * 5000) is None
+    assert analysis_key(_with(analysis_version="0.4." + "0" * 10000)) is None
     assert analysis_key(MINE) == ((0, 1, 0), (0, 5, 1), (1, 2, 0))
     assert analysis_key(_with(settings_version="")) is None
 

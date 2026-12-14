@@ -46,12 +46,13 @@ With `--sim --play <session folder>`, the simulated controller plays the records
 | Status row | The controller (with the firmware version), camera A and camera B (with the mode), the arm state (with the time that remains), the time that remains for automatic extensions, the free disk space. Each "Connect" button connects the controller or a camera again. |
 | Session row | The session name and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm, the reason. A new session starts with zero counts and an empty window. |
 | Verdict bar | PASS (green), FAIL (red) or MISSED (orange), the record number, the trigger source, the time, the club, the ball type, the player and the reports. During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
+| Shot data | The shot data of the record that the window shows, from the live analysis: the ball speed (BALL), the vertical launch angle (VLA), the horizontal launch angle (HLA), the club speed (CLUB) and the spin rate (SPIN). Each number is large. A speed shows in mph, with the value in m/s next to it (the files keep m/s). `R` or `L` after the HLA is the side of the target line. Below each number: "measured" or "estimated", and "low confidence" when the confidence is below 0.8. An estimated number is orange and italic. A value with a low confidence has a broken orange border. A value that the analysis did not give shows "-". A record without any value shows no tiles: the reason uses the width of the row. At the left: "Shot data: ok", "Shot data: partial" (with "one camera (a)" for a result from one camera), "Shot data: failed" or "No shot data", and below it the record number with the calibration and the time of the calculation, or with the reason. "Shot data: analysis..." shows while the analysis of the record runs. A missed-shot record has no shot data. With `--no-live-analysis` the row shows "No shot data". In a narrow window the unit, the m/s text and the marks become shorter first ("..."). The tooltip of a value gives its full text and its method. |
 | Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record. The note field: type a note for the last record, then push Enter. |
 | Images | The image of camera A and camera B. Turn the mouse wheel to zoom. Drag to move the image. Push "Fit images" to see all of each image. |
 | Checks | The result of each check. The checks that the verdict needs are in bold. |
 | Radar | Channel Q and channel I, and the detector value. The lines show the trigger, the radar detection, the impact (microphone), the camera trigger and the flashes. |
-| History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary. |
-| Messages | The warnings and the errors of the app. Errors are red. |
+| History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary and the shot data. |
+| Messages | The warnings and the errors of the app. Errors are red. The large line shows the newest message in one line; a long message ends with "..." (the tooltip and the list give all of it). |
 
 The menu "Tools" opens the settings window, the setup preview and the shot browser. The menu "Connection" connects the controller or a camera again.
 
@@ -115,14 +116,22 @@ The shot browser shows the recorded sessions and records. Use it to examine the 
 
 1. Select one or more sessions in the list at the left. To find a session, type a part of its name.
 2. Set the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range, and a text of the note. "Clear filters" removes all the filters. The count shows the number of records that the filters let through.
-3. Click a record in the table. The tab "Record" shows its images, its checks and its radar data. Turn the mouse wheel on an image to zoom. Click a column title to sort the table.
+3. Click a record in the table. The tab "Record" shows its shot data, its images, its checks and its radar data. Turn the mouse wheel on an image to zoom. Click a column title to sort the table.
 4. To change the labels of one record, select the record. Select a club, a ball type or a player in the list, or type a value and push Enter. Type the note and push Enter (or "Save note"). Click "False trigger" or "Bad capture". Each change goes into the history of `labels.json`. "Undo" sets the last change back.
 5. To change more than one record, select the records (Ctrl+click or Shift+click). Select the club, the ball type or the player: the browser asks, then changes all the selected records. "Mark bad" and "Mark good" set or clear the bad-capture report of the selected records. The browser does not delete a record.
 6. To find the records without a club, a ball type or a player, select "(none)" in that filter.
 
-The tab "Statistics" shows the statistics of the selected sessions. "Save CSV..." writes a CSV file with one row for each session. "Save report..." writes an HTML page with charts. The default folder is `reports` in the data root.
+The shot data of the tab "Record" is the best analysis result of the record:
 
-"Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result.
+- The first line gives the result: "Shot data: ok", "Shot data: partial" or "Shot data: failed" with the reason. "one camera (a)" tells that only camera A gave the result. At the right are the result file, the run, the origin (`live` or `replay`) and the version of the analysis.
+- Each of the six values (ball speed, vertical launch angle, horizontal launch angle, club speed, spin rate, spin axis) shows with its status: "measured" or "estimated". "low confidence" tells that the confidence of the value is less than 0.8. A speed shows in miles per hour first, then in m/s. `-` tells that the analysis gave no value. Hold the pointer on a value to see the method and the confidence.
+- The line "Flags" gives the names of the quality flags of the result. Hold the pointer on the line to see the text of each flag.
+- "No shot data" tells that the record has no analysis result: the analysis did not examine the record, or the record is a missed-shot record. If a result file is damaged, the line gives the file.
+- While a session records, the shot data of a new shot shows a short time after the capture. "Read again" reads the selected sessions again: use it after `flopshot-analyse` added results to a session.
+
+The tab "Statistics" shows the statistics of the selected sessions. The rows "Shot data: ..." count the shot records by the result of the analysis (ok, partial, failed, no result) and the results from one camera. Each of the six values has two rows: the mean and the standard deviation (the sample standard deviation, divisor n - 1) of the measured values, and the number of measured and of estimated values (the row with ": values" in its title). These rows, the CSV file and the report use m/s, degrees and RPM. "Save CSV..." writes a CSV file with one row for each session. "Save report..." writes an HTML page with charts. The default folder is `reports` in the data root.
+
+"Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result. Each line of the manifest has the shot data of its record (the object `analysis`), and the result line gives the number of records with shot data.
 
 - A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window. If the core refuses the change (for example, the labels changed at the same time), the message line of the browser shows it in red. Do the change again.
 - If the session ended before the browser sent a change, the browser shows "The session ended. Do the change again.".
@@ -186,12 +195,120 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 
 ## Live analysis (issue #90)
 
-`flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk.
+`flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data row (section "Main window").
 
 - Calibration: the calibration files do not exist yet. A played synthetic session uses the synthetic calibration. A real session uses the nominal calibration: the values are estimated. The log tells it one time.
 - Each shot gets its analysis, in sequence. When 5 shots wait, the log gives a warning. When 50 shots wait, the next shot gets no live result (the warning names it): use `flopshot-analyse` on the session later.
 - At the session end the app waits at most 10 s for the shots that wait; the last shots also go to OpenGolfSim. A warning names the shots that the wait did not cover.
-- `--no-live-analysis` switches it off.
+- `--no-live-analysis` switches it off. The shot data row of the main window then shows "No shot data".
+
+## Time test of the live analysis (issue #93)
+
+The time test measures the time from the impact of a shot to the moment when the app has the shot data (task V5-T4). The first target is less than 2 seconds. The result that counts is the result on the capture computer, while OpenGolfSim operates on it.
+
+The tool plays synthetic sessions as live shots, as `flopshot-record --sim --play` does (section "Play a synthetic session"): the simulated controller, the session player, the test cameras, the real core, the real storage writer and the real live analysis. It opens no serial port and no real camera, and it never arms a strobe. **It sends nothing to OpenGolfSim**: OpenGolfSim is only a load on the computer.
+
+### Steps on the capture computer (Windows PowerShell)
+
+1. Open PowerShell in the folder `software\host`. Get the code and the packages:
+
+       git fetch
+       git switch claude/v5-t4-time-test
+       uv sync --locked
+
+   After the merge of the pull request, use `git switch main` and `git pull` instead of the second command.
+2. Prepare the computer:
+   - Close the capture app.
+   - Start OpenGolfSim and open its practice range.
+   - Close each other program that uses much processor time.
+   - Make sure that the computer does not go to sleep during the run.
+   - The disk of the user folder must have more than 2 GB free. The played sessions are written into the output folder. With less than 2 GB free the app does not arm the strobe, and no shot has shot data. The tool examines this before the run and stops with a message.
+3. Do the run with this one command:
+
+       uv run python -m flopshot.runner.livetime --note "OpenGolfSim runs on the practice range"
+
+   The first run renders 72 shots of the full image size (some minutes). Then it plays 72 shots with 15 s between two shots (18 minutes). A later run does not render again.
+4. Optional: do a second run without OpenGolfSim, for a comparison. Close OpenGolfSim, then:
+
+       uv run python -m flopshot.runner.livetime --note "OpenGolfSim does not run"
+
+5. The last lines on the console give the folder of the report: `FlopShot\live-time\<date and time>` in the user folder. Paste the text of `live-time.md` into issue #93. Attach `live-time.csv` if the single shots are of interest. Do not attach the played sessions (the subfolder `played`): their `session.json` has the name of the computer.
+
+**Do not use `--opengolfsim-send` for this test.** With that option OpenGolfSim plays each synthetic shot as a real shot (table below). Without it the tool sends nothing to OpenGolfSim.
+
+Ctrl+C stops the run. The report then has the shots that were measured before, and a line that tells that the run was stopped. If Ctrl+C stops the render, the next run can tell that a session is not in the index of the sets: remove the session folder that the message names, then start again.
+
+### What the tool does
+
+1. The tool makes the sessions: 12 shots of each of the sets `full-driver`, `full-irons` and `full-wedges` at 0.5 m and at 0.7 m, with the full image size (1280 x 800). It keeps them in the folder of `--sets`. A later run does not make them again.
+2. It plays each session. The time between two shots is that of the session (15 s). `--every 8` gives a shot each 8 seconds.
+3. It writes the report: `live-time.md`, `live-time.json` and `live-time.csv` (one row for each shot), in the folder of `--output`. The played sessions are in the subfolder `played`. The texts of the report do not have the folders of the computer: the output folder, the folder of the sets, the home folder and the temporary folder show as `<output>`, `<sets>`, `<home>` and `<temp>`.
+
+The exit code is 0 for a complete run where each shot that counts has shot data. It is 1 if the run was stopped, if the app gave an error at the end of a session, or if a shot that counts has no shot data. A time above the target does not change the exit code: the report tells it.
+
+| Option | Meaning |
+| --- | --- |
+| `--set NAME[:COUNT]` | A set of `flopshot-synth sets`, with its number of shots. Give the option again, or names with commas, for more sets. Default: `full-driver`, `full-irons`, `full-wedges`. Example: `--set full-wedges:40`. |
+| `--count N` | The shots of each set and distance without its own count. Default: 12. The first 12 shots of `full-wedges` have 3 slow wedge shots; the first 24 have 5. |
+| `--distance` | The distances in metres, with commas. Default: `0.5,0.7`. |
+| `--profile` | The profile of the sets. Default: `study` (8 flashes). |
+| `--size` | `full` (the default): 1280 x 800 pixels, the real load. `ci`: 320 x 200, only to try the tool. |
+| `--sets FOLDER` | The folder of the rendered sets. Default: `FlopShot\live-time\sets` in the user folder. The sets of a count N are in `<FOLDER>\full-N`, in the layout of `flopshot-synth sets <folder> --count N`. Do not put this folder into the repository. |
+| `--sessions FOLDER` | Play these synthetic sessions (a session folder, or a folder with session folders) and render nothing. Then `--set`, `--count`, `--distance`, `--profile` and `--size` do not apply. |
+| `--workers N` | The processes that render the images. Default: 2. |
+| `--every S`, `--speed F` | A shot each S seconds, or the time of the session divided by F. Default: the time of the session (15 s). |
+| `--output FOLDER` | The folder of the report and of the played sessions. Default: `FlopShot\live-time\<date and time>` in the user folder. Its disk must have more than 2 GB free. |
+| `--note TEXT` | A text for the report: the other programs that ran, for example `"OpenGolfSim runs on the practice range"`. |
+| `--slow-speed V` | Another speed limit of the group "slow wedge shots", in m/s. Default: 1.05 times the ball diameter divided by the flash interval of the record. |
+| `--target S` | The time target in seconds. Default: 2. |
+| `--opengolfsim-send HOST:PORT` | ALSO switch on the OpenGolfSim output of the app during the measure. **OpenGolfSim then plays each synthetic shot as a real shot**: use the practice range. The host and the port are mandatory (OpenGolfSim on the same computer: `127.0.0.1:3111`). The output sends the default spin for a shot without a spin value. Without this option the tool sends nothing. |
+
+**How the time is measured.** One clock: `time.perf_counter_ns()` of the computer. The impact is the impact of the played shot: `times.impact_us` of `truth.json` of the source record (for a set without the club head: `times.launch_us`, the time when the ball starts), moved into the clock of the simulated controller by the offset of the player. The stages of one shot:
+
+| Stage | From ... to | What is in it |
+| --- | --- | --- |
+| 1 `capture` | The impact to the event `RecordCompleted` | The radar window of the controller (`radar_post_ms` of the record), the lines of the shot (30 ms after the window in the simulator), the frames, the checks |
+| 2 `record` | To the event `RecordWritten` | The storage writer writes the record |
+| 3 `queue` | To the start of the analysis job | The wait for the analysis of the shot before. It is 0 when the time between two shots is sufficient. |
+| 4 `read` | To the start of the calculation | The analysis thread reads the record from the disk (the tool loads the analysis code before the first shot) |
+| 5 `analysis` | The calculation | `times.duration_ms` of `analysis.json` |
+| 6 `result` | To the end of the write of `analysis.json` | The storage writer writes the result file |
+| 7 `event` | To the event `AnalysisWritten` at a listener of the app | The core handles the result of the writer. This is the moment "the shot data is available". |
+
+The total is the sum of the stages. Not in the total:
+
+- **The time that the real controller adds to stage 1.** Stage 1 is the simulated controller: approximately 0.14 s (the radar window after the trigger of the simulator and its send delay). With the real firmware, the time from the impact to the `shot_end` record is estimated at 0.2 s to 0.5 s (capture app design, section 7.1). Thus the total with the board is probably up to approximately 0.36 s longer than the total of the report. The report computes this difference from the median of stage 1 of its run. Task V12-T6 measures the time with the board.
+- The time from a real camera to the computer. The test cameras give the frame 30 ms and 34 ms after the camera trigger. Task V12-T6 measures the full time with the board.
+- The time of the lines on a real serial link (the simulator sends them at once).
+- The user interface in the process of the app. In the real app the user interface is in the same process as the analysis thread, and it draws the images of each record. The tool has no user interface.
+- The tee watcher. The played records have no watch frames.
+- The real calibration. A played synthetic session uses the synthetic calibration with two cameras. A real session uses the nominal calibration at this time. Thus the calculation of a real shot can take a different time.
+- The screen. The user interface reads its events each 30 ms (`DRAIN_INTERVAL_MS` of `ui/bridge.py`), then it draws.
+- The load of the analysis code at the first shot of a session. The tool has loaded this code before the first shot. The report gives the time that a new Python process needs to load it.
+
+The tool has no hook in the app. Stages 1, 2 and 7 use the public events of the app. For the stages 3 to 6 the tool puts a wrapper around two functions of the `LiveAnalysis` object of its own app (`_one` and `_submit_write`); the wrappers only take times. `analysis.json` has no new field. The report also compares its times with the file: `created_utc` minus `times.impact_utc`.
+
+**How to read the report.** The top gives the result word, the computer (processor, cores, memory, system, Python; no name of the computer or of the user), the load of all the processor cores during the run, your note, the commit and the versions of the analysis. Then:
+
+- **A shot has shot data only if the result word of its analysis is `ok` or `partial`.** A shot with the result `failed`, with a result that was not written, or without a result event has no shot data. Such a shot never passes, also when it was fast (a failed analysis can take less than 0.1 s).
+- The result words, for a group and for the report:
+
+  | Word | Meaning |
+  | --- | --- |
+  | `PASS` | Each shot has its shot data in less than 2 s. |
+  | `ABOVE TARGET` | Each shot has shot data, but one shot or more has it at 2 s or more. Exactly 2.000 s is "2 s or more"; the time is not rounded for this comparison. |
+  | `SHOTS WITHOUT SHOT DATA` | One shot or more has no shot data. |
+  | `NO SHOT DATA` | No shot has shot data. For example: the app did not arm the strobe (less than 2 GB free on the disk), and it halted each played shot. |
+  | `NO COUNTED SHOT` | Only for the report: each shot is in the group "slow wedge shots". |
+
+- The table "Groups": one row for each set, and the row "slow wedge shots". Each row has the number of shots, the result words of the analysis, the number of shots without shot data, the median, the 90th percentile and the largest total time (of the shots with shot data), the number of shots at 2 s or more, and the result word of the group.
+- **The slow wedge shots are shown apart, and they do not count for the result word.** If a slow wedge shot has no shot data, the line "Result" at the top tells it. A shot is in this group if the club of the source record is a wedge (`PW`, `GW`, `SW`, `LW`) and its ball speed is below 1.05 times the ball diameter divided by the flash interval (25.6 m/s with 1750 µs). Below the ball diameter divided by the flash interval (24.4 m/s) the ball images of two flashes touch; the margin is for a path that is not parallel to the image and for the blur. Then the detector uses the fit of ball images that overlap, which takes more time (vision design, section 7.3, step 12). The speed is that of the analysis result if it has one, else that of the truth. The owner accepted this time for now (issue #253 makes the fit faster).
+- A table of the stages for each group (median, 90th percentile, largest, in milliseconds).
+- The shots at 2 s or more. Then the shots without shot data, each with its result word, the reason, the halt of the played shot (if the app stopped the strobe or did not arm it) and the shortened error text of the analysis.
+- The number of shots that waited for the analysis of the shot before, the warnings and the errors of the app (also the number of played shots that the app halted), and all the shots.
+- If the run was stopped (Ctrl+C or an error), a line at the top tells the cause and how many shots of the run were measured.
+
+A number from another computer than the capture computer is not the result of the milestone.
 
 ## Camera probe (issue #26)
 
@@ -326,10 +443,10 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 
 The package `flopshot.dataset` reads the sessions of the data root. The shot browser of the app (menu item "Shot browser") uses it. The design is in [the capture app design](../docs/capture-app-design.md), section 16.
 
-- **Index.** `DataIndex(data_root)` lists the sessions and a summary of each finished record. It reads only the JSON files, not the images. It ignores the `.partial` folders and skips a damaged record (`problems`). `Filter` and `apply` select records.
+- **Index.** `DataIndex(data_root)` lists the sessions and a summary of each finished record. It reads only the JSON files, not the images. It ignores the `.partial` folders and skips a damaged record (`problems`). Each shot record has its shot data: the best analysis result of the record (`RecordSummary.analysis` and `RecordSummary.shot_data`; module `flopshot.dataset.analysis_index`). A record without a result, or with a damaged result file, stays in the index. `refresh` finds a result that the analysis wrote after the record. `Filter` and `apply` select records.
 - **Labels.** `Editor` changes `labels.json` of one record or of many records, with undo. "Mark as bad" sets the report `bad_capture`. The editor never deletes a file. It does not change a session that another app has open. A record of the session that the app records goes through the core.
-- **Statistics.** `stats_by_session` gives the counts of each session (the same counts as the session row). `write_csv` writes one row for each session. `write_report` writes an HTML page with charts. The default folder is `<data root>\reports`.
-- **Export.** `export_manifest` writes `manifest.jsonl` and `export.json`, with or without a copy of the record folders. [The data set export](../docs/dataset-export.md) gives the format. The export never changes the data root. On the disk of the data root, a copy must leave 10 GB free.
+- **Statistics.** `stats_by_session` gives the counts of each session (the same counts as the session row). `SessionStats.shot_data` gives the shot data of the shot records: the results `ok`, `partial` and `failed`, the records without a result, the results from one camera, and for each key the number of measured and of estimated values and the mean and the sample standard deviation (divisor n - 1) of the measured values. The CSV columns are `results_ok`, `results_partial`, `results_failed`, `results_none`, `results_one_camera` and, for each key (for example `ball_speed_mps`), `<key>_measured`, `<key>_estimated`, `<key>_mean` and `<key>_sd`. A cell of `_mean` or `_sd` is empty when there are not sufficient measured values. The units are the units of the files: m/s, degrees, RPM. `write_csv` writes one row for each session. `write_report` writes an HTML page with charts. The default folder is `<data root>\reports`.
+- **Export.** `export_manifest` writes `manifest.jsonl` and `export.json`, with or without a copy of the record folders. [The data set export](../docs/dataset-export.md) gives the format. Each manifest line has the shot data of the record (`analysis`: `result`, `run`, `origin`, `analysis_version`, `cameras_used`, `flags` and, for each key of `shot`, `value`, `status` and `confidence`) and the paths of its analysis result files (`files.analysis_json`, `files.analysis_files`). The export never changes the data root. On the disk of the data root, a copy must leave 10 GB free.
 
 To measure the time of the index for 50 sessions of 500 records, do the command (the last number is the number of read threads; the shot browser uses 4):
 
@@ -539,7 +656,7 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #89). The design, the two parts and the rules of the check are in `../docs/vision-design.md`, section 12.5.2. The committed report of the full run is `../docs/vision-benchmark-vision-4.md`.
 
-`run` makes the sessions of the shot sets of the part (full size, `flopshot.synth.sets`) in the work folder, runs the benchmark on each session (the real analysis, no result files) and writes the data tables into the data folder after each session: `shots.csv` (one row for each shot), `cells.csv` (one row for each set, profile and distance) and `run.json` (the versions, the commit, the seeds, the times, the number of sessions done). A session that the index of the work folder (`sets.json`) has with the same size, count and spec hash is not made again: a stopped run continues. Each session has its own folder `<work>/<size>-<count>-<spec hash>/`, thus a session of another count is not deleted. Only the main process reads and writes the index. `report` makes the Markdown report again from the data tables. `check` is the check of the targets.
+`run` makes the sessions of the shot sets of the part (full size, `flopshot.synth.sets`) in the work folder, runs the benchmark on each session (the real analysis, no result files) and writes the data tables into the data folder after each session: `shots.csv` (one row for each shot), `cells.csv` (one row for each set, profile and distance) and `run.json` (the versions, the commit, the seeds, the times, the number of sessions done). A session that the index of the work folder (`sets.json`) has with the same size, count and spec hash is not made again: a stopped run continues. Each session has its own folder `<work>/<size>-<count>-<spec hash>/`, thus a session of another count is not deleted. Only the main process reads and writes the index. `report` makes the Markdown report again from the data tables. `check` is the check of the targets. The last column of `shots.csv` is `ambiguous_reasons`: the reasons of the associate step why the flash numbers of the shot can be wrong (for example `rival`, `unused-on-path`, `launch-at-flash`), with a space between them. The report uses it for the table "the flash count is a cause", and the check of the part `full` uses it for its rule 3 (issue #231: `rival` as the only reason of a failed shot in 2 of 100 shots or fewer in each cell at 0.5 m). A `shots.csv` of before this column can still be read: `report` then tells that the reasons are not known, and rule 3 fails for a cell with a failed shot that has the cause `few_ball_images`.
 
 | Option | Meaning |
 | --- | --- |
