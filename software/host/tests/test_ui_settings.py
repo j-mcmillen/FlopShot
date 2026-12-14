@@ -841,3 +841,81 @@ def test_the_camera_info_shows_the_rotation_and_the_stream_focus(
     assert box.info["rotation"].text() == "180"
     assert box.info["stream_focus"].text() == "manual"
     assert window.cameras_tab.boxes["b"].info["rotation"].text() == "not known"
+
+
+# ----- flash sequence minimum exposure (issue #222) -------------------------------------------
+
+
+def test_cameras_tab_shows_and_clamps_minimum_exposure_and_updates_live(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    proxy.cameras["a"] = dict(CAMERA_A) | {"exposure": -5.0}
+    window = open_window(parent, proxy)
+    box_a = window.cameras_tab.boxes["a"]
+    box_b = window.cameras_tab.boxes["b"]
+
+    assert sw.MIN_EXPOSURE_UNKNOWN_TEXT in box_a.min_exposure_label.text()
+    assert box_a.editors["exposure"].minimum() == -13.0
+
+    # Default 8 flashes -> 12 462 us, min_log2 = -6 (15 625 us).
+    fill(window, proxy)
+    assert "12 462 us" in box_a.min_exposure_label.text()
+    assert "exposure >= -6" in box_a.min_exposure_label.text()
+    assert box_a.editors["exposure"].minimum() == -6.0
+    assert box_a.editors["exposure"].value() == -5.0
+    assert box_a.changes() == {}
+    assert box_b.editors["exposure"].minimum() == -6.0
+    assert box_b.changes() == {}  # unread camera stays clean
+
+    box_a.editors["exposure"].setValue(-8.0)
+    assert box_a.editors["exposure"].value() == -6.0
+
+    # Raising flash_count to 12 gives 19 462 us -> min_log2 = -5.
+    higher = default_settings() | {"flash_count": 12}
+    proxy.events.controller_settings.emit(make_settings(higher, ranges()))
+    assert "19 462 us" in box_a.min_exposure_label.text()
+    assert "exposure >= -5" in box_a.min_exposure_label.text()
+    assert box_a.editors["exposure"].minimum() == -5.0
+
+    # Lowering to 3 flashes / 1500 us gives 3 212 us -> min_log2 = -8.
+    shorter = default_settings() | {"flash_count": 3, "flash_period_us": 1500}
+    proxy.events.controller_settings.emit(make_settings(shorter, ranges()))
+    assert "3 212 us" in box_a.min_exposure_label.text()
+    assert "exposure >= -8" in box_a.min_exposure_label.text()
+    assert box_a.editors["exposure"].minimum() == -8.0
+
+    # CameraStatus / refresh keeps the enforced floor for the active controller settings.
+    proxy.cameras["a"]["exposure"] = -6.0
+    proxy.events.camera_status.emit(CameraStatus(9, "a", True, "stream", "Controls refreshed."))
+    assert box_a.editors["exposure"].minimum() == -8.0 and box_a.editors["exposure"].value() == -6.0
+
+
+def test_cameras_tab_handles_camera_range_and_non_log2_unit_safely(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    proxy.cameras["a"] = dict(CAMERA_A) | {"ranges": {"exposure": [-4, -1]}, "exposure": -3.0}
+    proxy.cameras["b"] = {
+        "exposure": 5.0,
+        "gain": 0.0,
+        "exposure_unit": "ms",
+        "ranges": {"exposure": [1, 30]},
+    }
+    window = open_window(parent, proxy)
+    fill(window, proxy)
+    box_a = window.cameras_tab.boxes["a"]
+    box_b = window.cameras_tab.boxes["b"]
+
+    # Camera A's own minimum (-4) is stricter than -6 -> max(-4, -6) == -4.
+    assert box_a.editors["exposure"].minimum() == -4.0
+    # Camera B has unit "ms" -> minimum not coerced to -6 in spinbox; warning shown.
+    assert box_b.editors["exposure"].minimum() == 1.0
+    assert "not log2 s" in box_b.min_exposure_label.text()
+
+    # If controller requirement exceeds camera maximum (-7 < -6), keep camera max intact.
+    proxy.cameras["a"] = dict(CAMERA_A) | {"ranges": {"exposure": [-13, -7]}, "exposure": -8.0}
+    box_a.refresh()
+    assert (box_a.editors["exposure"].minimum(), box_a.editors["exposure"].maximum()) == (
+        -13.0,
+        -7.0,
+    )
+    assert "camera maximum" in box_a.min_exposure_label.text()

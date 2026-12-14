@@ -11,9 +11,8 @@ import pytest
 from core_rig import BOOT, Rig, make_hello
 from integration_rig import SimSetup, session_folder, start_app
 
-from flopshot.cameras.interface import EXPOSURE_UNIT
 from flopshot.cameras.service import CameraEvent
-from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer
+from flopshot.cameras.test_layer import EXPOSURE_UNIT, SyntheticImages, TestCameraLayer
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CameraSetup

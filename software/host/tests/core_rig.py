@@ -11,9 +11,10 @@ from typing import Any
 
 import numpy as np
 
-from flopshot.cameras.interface import EXPOSURE_UNIT, CameraId, CameraMode, DeviceIdentity, Frame
+from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Frame
 from flopshot.cameras.ring import FrameRing, RingLimits
 from flopshot.cameras.service import FrameExpired
+from flopshot.cameras.test_layer import EXPOSURE_UNIT
 from flopshot.core import outputs as out
 from flopshot.core.arm import StopsOut
 from flopshot.core.clock import ManualClock

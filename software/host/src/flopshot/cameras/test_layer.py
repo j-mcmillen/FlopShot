@@ -38,7 +38,6 @@ import cv2
 import numpy as np
 
 from flopshot.cameras.interface import (
-    EXPOSURE_UNIT,
     CameraDisconnected,
     CameraError,
     CameraMode,
@@ -53,6 +52,7 @@ Point = tuple[float, float]
 # Waits shorter than this use time.sleep (see TestCameraLayer.read).
 COARSE_WAIT_S = 0.02
 Clock = Callable[[], int]
+EXPOSURE_UNIT = "log2 s: the value v is 2^v s (DirectShow, Media Foundation)"
 
 
 class ImageSource(Protocol):
