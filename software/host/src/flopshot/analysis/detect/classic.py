@@ -79,8 +79,9 @@ Steps (all thresholds are first values):
      0.08 of its area is outside it.
    - Version 1.6.0 (issue #241): two circles of the region are the same ball image if less
      than ``MERGED_OWN_PART_MIN`` (0.10) of the area of one of them is outside the other one
-     (``own_part``); the circle with the larger arc of edge points stays
-     (``_without_same_image``).
+     (``own_part``). Of the two, the circle whose refinement of step 6a with the pixels of
+     the two circles moves less stays, if it moves ``shading.MAX_SHIFT_FRACTION`` (0.15) x
+     ``r`` or less; else none of the two stays (``_without_same_image``, ``_hold_shift``).
 
 11. The saturated core of a lost region (version 1.4.0, integration of Vision 6; review of
    pull request #213, finding A9). With a club in the frame, the saturated ball at rest and the
@@ -127,6 +128,7 @@ No I/O, no state between calls (section 7.1). NumPy and OpenCV only.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import cv2
@@ -156,7 +158,8 @@ DETECTOR_NAME = "classic"
 #: #241): a ball image that the edge of the frame cuts (step 6a: the refinement is used after a
 #: second run that agrees; no observation above ``CUT_PART_MAX`` and for a cut circle without a
 #: refinement; a part of the uncertainty for the cut), and in step 10 two circles that are the
-#: same ball image give one observation (``MERGED_OWN_PART_MIN``).
+#: same ball image give one observation (``MERGED_OWN_PART_MIN``; the circle whose refinement
+#: with the pixels of the two circles holds stays: review of pull request #266, finding F1).
 DETECTOR_VERSION = "1.6.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -249,7 +252,9 @@ MERGED_SIGMA_FRACTION = 0.02
 #: less than this part of the area of one of them is outside the other one (``own_part``). Two
 #: equal circles with their centres 0.157 r apart have this part: the rule is the rule
 #: ``MERGED_SEPARATION_FRACTION`` (the same image if the centres are near) for two circles of
-#: different radii. Of the two, the circle with the larger arc of edge points stays.
+#: different radii. Of the two, the circle whose refinement with the pixels of the two circles
+#: moves less stays, if it moves ``shading.MAX_SHIFT_FRACTION`` x ``r`` or less (the gate of the
+#: shift of step 6a); else none of the two stays (``_without_same_image``).
 MERGED_OWN_PART_MIN = 0.10
 #: Step 11 (version 1.4.0): the grey level of the saturated core of a lost region, and the
 #: area limits of a core part relative to pi x ``ball_r_max_px``^2.
@@ -932,6 +937,8 @@ def _balls_to_step_10(
     )
     if many:
         out: list[BallObservation] = []
+        # The edge points and the circle of step 5 of each observation (for ``_hold_shift``).
+        sources: list[tuple[EdgePoints, CircleFit]] = []
         separation = MERGED_SEPARATION_FRACTION * context.ball_r_min_px
         for k, (fit, edges) in enumerate(found):
             others = [c for j, c in enumerate(circles) if j != k]
@@ -944,6 +951,7 @@ def _balls_to_step_10(
             if any(math.hypot(obs.x - o.x, obs.y - o.y) < separation for o in out):
                 continue
             out.append(_merged(obs, MERGED_SIGMA_FRACTION * obs.r))
+            sources.append((edges, fit))
         if out:
             # The circle of steps 4 to 8 is also kept if it is not near a circle of step 10
             # (a ball image whose refinement failed here, beside a round object).
@@ -956,7 +964,18 @@ def _balls_to_step_10(
                     math.hypot(single.x - o.x, single.y - o.y) >= separation for o in out
                 ):
                     out.append(_merged(single, MERGED_SIGMA_FRACTION * single.r))
-            return tuple(_without_same_image(out))
+                    assert step5 is not None
+                    sources.append(step5)
+
+            def shift(i: int, j: int) -> float:
+                # Observation i with the pixels of i and j: the other observations of the
+                # region are not used (each 2 px larger, as in the refinement above).
+                rest = [sources[k][1] for k in range(len(out)) if k not in (i, j)]
+                exclude = _disc_mask(image.shape, rest, MERGED_MASK_MARGIN_PX) if rest else None
+                edges, fit = sources[i]
+                return _hold_shift(image, region, context, search, edges, fit, out[i], exclude)
+
+            return tuple(_without_same_image(out, shift))
     single = single_observation()
     if single is None:
         return ()
@@ -979,35 +998,75 @@ def own_part(x: float, y: float, r: float, ox: float, oy: float, o_r: float) -> 
     return float(min(1.0, max(0.0, 1.0 - lens / (math.pi * r * r))))
 
 
-def _without_same_image(balls: list[BallObservation]) -> list[BallObservation]:
-    """Step 10 (version 1.6.0): of two circles of the region that are the same ball image
-    (``MERGED_OWN_PART_MIN``), only the one with the larger arc of edge points stays (then the
-    higher confidence). The circle search can give a second circle for one ball image: a
-    smaller circle inside the ball at rest through a part of its outline, or a larger circle
-    around the ball at rest and a moving image that it hides in part. The refinement of step 6a
-    does not refuse such a circle, because it runs without the pixels inside the other circles:
-    a circle inside another one keeps almost no pixel of its own. The associate step took it
-    as the ball at rest, and the true ball at rest was an image on the path that no flash
-    explains (``unused-on-path``). The order of the other observations does not change."""
-    keep = list(balls)
-    while True:
-        worst: BallObservation | None = None
-        for i, a in enumerate(keep):
-            for b in keep[i + 1 :]:
-                part = min(
-                    own_part(a.x, a.y, a.r, b.x, b.y, b.r), own_part(b.x, b.y, b.r, a.x, a.y, a.r)
-                )
-                if part >= MERGED_OWN_PART_MIN:
-                    continue
-                loser = a if (a.arc_deg, a.confidence) < (b.arc_deg, b.confidence) else b
-                if worst is None or (loser.arc_deg, loser.confidence) < (
-                    worst.arc_deg,
-                    worst.confidence,
-                ):
-                    worst = loser
-        if worst is None:
-            return keep
-        keep = [k for k in keep if k is not worst]
+def _hold_shift(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    edges: EdgePoints,
+    fit: CircleFit,
+    obs: BallObservation,
+    exclude: np.ndarray | None,
+) -> float:
+    """Step 10, ``_without_same_image``: the shift (px) of the centre of the refinement of step
+    6a from the circle of ``obs``, with the pixels of the mask of step 6a of ``edges`` and
+    ``fit`` without ``exclude``; ``math.inf`` if the refinement gives no result."""
+    use = _fit_mask(search, region, edges, fit)
+    if exclude is not None:
+        use &= ~exclude
+    c = shading.refine_circle(
+        image,
+        obs.x,
+        obs.y,
+        obs.r,
+        use=use,
+        background=search.background_level,
+        camera_model=context.camera_model,
+    )
+    if c is None:
+        return math.inf
+    d = math.hypot(c.x - obs.x, c.y - obs.y)
+    return d if math.isfinite(d) else math.inf
+
+
+def _without_same_image(
+    balls: list[BallObservation], shift: Callable[[int, int], float]
+) -> list[BallObservation]:
+    """Step 10 (version 1.6.0): one observation for one ball image. Two circles of the region
+    are the same ball image if less than ``MERGED_OWN_PART_MIN`` of the area of one of them is
+    outside the other one (``own_part``). Of the two, the circle whose refinement moves less
+    stays, if it moves ``shading.MAX_SHIFT_FRACTION`` x ``r`` or less; else none of the two
+    stays. ``shift(i, j)``: the shift (px) of the refinement of step 6a from the circle of
+    ``balls[i]`` with the pixels of the circles i and j (``_hold_shift``).
+
+    The circle search can give a second circle for one ball image: a smaller circle inside the
+    ball at rest through a part of its outline, or a larger circle around the ball at rest and
+    a moving image that it hides in part. The refinement of step 6a does not refuse such a
+    circle, because it runs without the pixels inside the other circles: a circle inside
+    another one keeps almost no pixel of its own. With the pixels of the two circles, the
+    refinement from the false circle runs to the ball image (a shift of 0.076 r to 0.50 r on
+    synthetic frames), and the refinement from the true circle stays (0.067 r or less). The
+    arc of edge points (the rule before the review of pull request #266) is shorter for a ball
+    image that the frame cuts, thus it kept the false circle there. The pairs are examined in
+    the order of the observations; the order of the other observations does not change."""
+    gate = shading.MAX_SHIFT_FRACTION
+    removed: set[int] = set()
+    for i, a in enumerate(balls):
+        for j in range(i + 1, len(balls)):
+            b = balls[j]
+            if i in removed or j in removed:
+                continue
+            part = min(
+                own_part(a.x, a.y, a.r, b.x, b.y, b.r), own_part(b.x, b.y, b.r, a.x, a.y, a.r)
+            )
+            if part >= MERGED_OWN_PART_MIN:
+                continue
+            si, sj = shift(i, j), shift(j, i)
+            keep, moved = (i, si) if si <= sj else (j, sj)
+            removed.add(j if keep == i else i)
+            if not moved <= gate * balls[keep].r:
+                removed.add(keep)
+    return [b for k, b in enumerate(balls) if k not in removed]
 
 
 # --- Step 12: the fit of ball images that overlap ------------------------------------------
