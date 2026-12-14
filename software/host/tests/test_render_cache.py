@@ -1,0 +1,881 @@
+"""The cache on the disk for the rendered frames of the tests (``render_cache.py``, issue #254).
+
+The rules of the cache: the key has all the parameters of a scene and the renderer sources; a
+frame with the cache has the same bits as a frame without it; a write is atomic; a damaged file
+gives a new render; a test gets a new array each time; the tests of the renderer always render.
+These tests use small frames (scale 0.25, 320 x 200) and a cache folder of their own.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib.metadata
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from concurrent.futures import Future
+from pathlib import Path
+from types import MappingProxyType
+
+import numpy as np
+import pytest
+import render_cache
+import tiers
+
+from flopshot.synth import Renderer, RenderSettings, ShotSpec, render_frames, render_shot
+from flopshot.synth.objects import record_objects
+from flopshot.synth.objects.fixture import calibration_scene, make_fixture
+from flopshot.synth.objects.marked import BallPattern
+from flopshot.synth.objects.player import PlayerOptions, SwayOffset
+from flopshot.synth.parallel import RenderPool, camera_tasks
+from flopshot.synth.sets import profiles
+from flopshot.synth.sets.build import scene_options
+from flopshot.synth.shot import build_scene
+
+LAUNCH_US = 1_000_000.0
+SCALE = 0.25
+
+
+def _scene(speed: float = 50.0, objects: str = "none", marked: bool = False, player: bool = False):
+    """A small scene: the rig, the scene and the flashes."""
+    prof = profiles.PROFILES["default"]
+    rig, geometry = profiles.unit(prof, 0.6, SCALE)
+    shot = ShotSpec(
+        ball_speed_mps=speed, vla_deg=14.0, hla_deg=1.0, launch_us=LAUNCH_US, club_speed_mps=36.0
+    )
+    pattern = profiles.pattern(prof, LAUNCH_US, 0.8 * prof.period_us)
+    options = scene_options(objects)
+    if marked:
+        options = dataclasses.replace(options, marked_ball=BallPattern("dots"))
+    if player:
+        options = dataclasses.replace(options, player=PlayerOptions())
+    objs = record_objects(options, shot, geometry, rig, pattern, club_label="7i")
+    scene = build_scene(shot, geometry, extra=objs.extra, ball=objs.ball)
+    return rig, scene, pattern.flashes()
+
+
+@pytest.fixture
+def cache(tmp_path: Path):
+    """The cache in a folder of the test; the renders of the test use it."""
+    with render_cache.active(tmp_path / "cache") as c:
+        assert c is not None
+        yield c
+
+
+# --------------------------------------------------------------------------- the module rule
+
+
+def test_the_tests_of_the_renderer_and_of_the_cache_always_render() -> None:
+    # This module is in ALWAYS_RENDER: the fixture of conftest.py did not start the cache.
+    assert render_cache.the_cache() is None
+    assert Renderer.render_electrons is not render_cache._render_electrons
+    assert not render_cache.applies_to("test_synth_render")
+    assert not render_cache.applies_to("tests.test_synth_objects")
+    assert not render_cache.applies_to("test_render_cache")
+    assert render_cache.applies_to("test_analysis_detect_synth")
+    assert render_cache.applies_to("test_calibration_movement")
+
+
+def test_each_test_file_of_the_renderer_has_the_prefix_of_the_rule() -> None:
+    # A test file with ``synth`` at the start of its name is a test of the renderer.
+    names = [p.stem for p in tiers.TESTS.glob("test_synth*.py")]
+    assert names
+    assert all(not render_cache.applies_to(n) for n in names)
+
+
+# --------------------------------------------------------------------------- the folder
+
+
+def test_the_cache_folder_is_out_of_the_repository_and_out_of_the_app_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(render_cache.ENV_FOLDER, raising=False)
+    root = render_cache.cache_root()
+    assert root is not None
+    assert root.is_relative_to(Path(tempfile.gettempdir()))
+    assert root.parent.name.startswith("pytest-of-")
+    assert not root.is_relative_to(tiers.REPO)
+    monkeypatch.setenv(render_cache.ENV_FOLDER, str(tmp_path / "x"))
+    assert render_cache.cache_root() == (tmp_path / "x").resolve()
+    for off in ("off", "OFF", "0"):
+        monkeypatch.setenv(render_cache.ENV_FOLDER, off)
+        assert render_cache.cache_root() is None
+
+
+def test_with_the_value_off_the_renders_do_not_use_a_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(render_cache.ENV_FOLDER, "off")
+    original = Renderer.render_electrons
+    with render_cache.active() as c:
+        assert c is None
+        assert Renderer.render_electrons is original
+
+
+# --------------------------------------------------------------------------- the key
+
+
+def test_equal_scenes_have_the_same_key_and_each_parameter_changes_the_key() -> None:
+    rig, scene, flashes = _scene()
+    settings = RenderSettings()
+    key = render_cache.electrons_key(rig, settings, scene, "a", flashes)
+    # The same contents in new objects.
+    rig2, scene2, flashes2 = _scene()
+    assert scene2 is not scene
+    assert render_cache.electrons_key(rig2, RenderSettings(), scene2, "a", flashes2) == key
+
+    others = {
+        "camera": render_cache.electrons_key(rig, settings, scene, "b", flashes),
+        "settings": render_cache.electrons_key(
+            rig, RenderSettings(supersample=4), scene, "a", flashes
+        ),
+        "flashes": render_cache.electrons_key(rig, settings, scene, "a", flashes[:-1]),
+    }
+    _, faster, _ = _scene(speed=50.000001)
+    others["speed"] = render_cache.electrons_key(rig, settings, faster, "a", flashes)
+    _, club, _ = _scene(objects="club")
+    others["objects"] = render_cache.electrons_key(rig, settings, club, "a", flashes)
+    width = dataclasses.replace(flashes[0], width_us=flashes[0].width_us + 1)
+    others["flash width"] = render_cache.electrons_key(
+        rig, settings, scene, "a", (width, *flashes[1:])
+    )
+    # One element of an array inside the rig.
+    t = np.array(rig.t_unit_cam_b, dtype=np.float64)
+    t[1] = np.nextafter(t[1], 1.0)
+    moved = dataclasses.replace(rig, t_unit_cam_b=t)
+    others["rig"] = render_cache.electrons_key(moved, settings, scene, "a", flashes)
+    strobe = dataclasses.replace(scene.strobe, e_per_us_at_ref=scene.strobe.e_per_us_at_ref + 1)
+    brighter = dataclasses.replace(scene, strobe=strobe)
+    others["strobe"] = render_cache.electrons_key(rig, settings, brighter, "a", flashes)
+    assert key not in others.values(), [n for n, k in others.items() if k == key]
+    assert len(set(others.values())) == len(others)
+
+
+def test_a_change_of_the_renderer_sources_changes_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig, scene, flashes = _scene()
+    key = render_cache.electrons_key(rig, RenderSettings(), scene, "a", flashes)
+    monkeypatch.setattr(render_cache, "source_hash", lambda: "another state of the sources")
+    assert render_cache.electrons_key(rig, RenderSettings(), scene, "a", flashes) != key
+
+
+def test_the_version_of_opencv_is_a_part_of_the_state_of_the_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The name of the distribution is the name of the dependency of pyproject.toml.
+    pyproject = (tiers.SRC.parent / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'"{render_cache.OPENCV_DISTRIBUTION}>=' in pyproject
+    assert render_cache.opencv_version() == importlib.metadata.version("opencv-python")
+    compute = render_cache.source_hash.__wrapped__
+    first = compute()
+    monkeypatch.setattr(render_cache, "opencv_version", lambda: "0.0.0")
+    assert compute() != first
+
+
+def test_the_source_hash_reads_each_file_of_the_renderer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    files = render_cache.renderer_sources()
+    names = {p.relative_to(tiers.SRC).as_posix() for p in files}
+    synth = {
+        p.relative_to(tiers.SRC).as_posix()
+        for p in (tiers.SRC / "flopshot" / "synth").rglob("*.py")
+    }
+    assert synth <= names
+    assert "flopshot/synth/render.py" in names and "flopshot/synth/objects/club.py" in names
+    assert not [n for n in names if n.endswith(".pyc")]
+
+    # A change of one byte of one file changes the hash; the line ends do not.
+    a = tmp_path / "flopshot" / "synth" / "a.py"
+    b = tmp_path / "flopshot" / "synth" / "b.py"
+    a.parent.mkdir(parents=True)
+    a.write_bytes(b"x = 1\ny = 2\n")
+    b.write_bytes(b"z = 3\n")
+    monkeypatch.setattr(tiers, "SRC", tmp_path)
+    monkeypatch.setattr(render_cache, "renderer_sources", lambda: [a, b])
+    compute = render_cache.source_hash.__wrapped__
+    first = compute()
+    assert compute() == first
+    a.write_bytes(b"x = 1\r\ny = 2\r\n")
+    assert compute() == first
+    a.write_bytes(b"x = 1\ny = 3\n")
+    assert compute() != first
+
+
+def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() -> None:
+    # A new module of the renderer needs a decision: does it run during a render?
+    not_pixel = {
+        "flopshot.synth",
+        "flopshot.synth.calibration",
+        # The poses of the calibration board, and a fast board renderer of its own that the
+        # cache does not keep (the pictures of the ray tracer go through ``target``).
+        "flopshot.synth.camcal",
+        "flopshot.synth.cli",
+        "flopshot.synth.measured",
+        "flopshot.synth.replay",
+        "flopshot.synth.session",
+        "flopshot.synth.truth",
+        "flopshot.synth.objects",
+        "flopshot.synth.objects.options",
+    }
+    known = tiers._modules()
+    assert set(render_cache.PIXEL_MODULES) <= set(known)
+    modules = {
+        m
+        for m in known
+        if m.startswith("flopshot.synth")
+        and not m.startswith(("flopshot.synth.sets", "flopshot.synth.study"))
+    }
+    assert modules == set(render_cache.PIXEL_MODULES) | not_pixel
+    # The modules out of the renderer folder that the pixel modules import directly.
+    extra = {m for m in render_cache.source_modules() if not m.startswith("flopshot.synth")}
+    assert extra == {
+        "flopshot.analysis.types",
+        "flopshot.calibration.board",
+        "flopshot.storage.fields",
+    }
+
+
+class _OwnBall:
+    """A scene object of a test file: its code is not in the renderer sources."""
+
+    name = "own"
+    static = True
+
+    def __init__(self, radius_m: float) -> None:
+        self.radius_m = radius_m
+
+
+def test_an_object_of_a_test_file_has_the_source_of_that_file_in_its_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first = render_cache.fingerprint(_OwnBall(0.02))
+    assert first == render_cache.fingerprint(_OwnBall(0.02))
+    assert first != render_cache.fingerprint(_OwnBall(0.03))
+    # The same class after a change of its source file: a different fingerprint.
+    changed = tmp_path / "changed.py"
+    changed.write_bytes(Path(__file__).read_bytes() + b"\n# a change\n")
+    monkeypatch.setattr(sys.modules[__name__], "__file__", str(changed))
+    assert render_cache.fingerprint(_OwnBall(0.02)) != first
+    # A function of a test file: also its instructions and the values that it keeps.
+    monkeypatch.undo()
+    assert render_cache.fingerprint(_scene) == render_cache.fingerprint(_scene)
+    assert render_cache.fingerprint(_scene) != render_cache.fingerprint(_one_file)
+
+
+def test_changed_code_of_the_renderer_is_rendered_without_the_cache(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, scene, flashes = _scene()
+    r = Renderer(rig)
+    normal = r.render_electrons(scene, "a", flashes)
+    assert (cache.counts.renders, cache.counts.not_kept) == (1, 0)
+    assert render_cache.code_is_changed() is None
+
+    # A test replaces a method of the renderer (as the Minnaert test of the detector does).
+    original = Renderer._shade
+    monkeypatch.setattr(Renderer, "_shade", lambda self, *a: 2.0 * original(self, *a))
+    assert render_cache.code_is_changed() == "_shade"
+    brighter = r.render_electrons(scene, "a", flashes)
+    assert not np.array_equal(brighter, normal)
+    assert (cache.counts.renders, cache.counts.hits, cache.counts.not_kept) == (1, 0, 1)
+    monkeypatch.undo()
+    # The changed image did not go into the cache.
+    assert np.array_equal(r.render_electrons(scene, "a", flashes), normal)
+    assert (cache.counts.hits, cache.counts.not_kept) == (1, 1)
+
+    # A changed constant, a changed function of a module and a changed method of an object.
+    import flopshot.synth.render as render_module
+    import flopshot.synth.scene as scene_module
+
+    for owner, name, value in (
+        (render_module, "PIECES_AREA_RATIO", 0.123),
+        (scene_module, "sphere_hit", lambda *a, **k: None),
+        (scene_module.Ball, "intersect", lambda *a, **k: None),
+        (type(rig), "rays_unit", lambda *a, **k: None),
+    ):
+        with monkeypatch.context() as mp:
+            mp.setattr(owner, name, value)
+            assert render_cache.code_is_changed() == name
+        assert render_cache.code_is_changed() is None
+
+
+def test_a_changed_value_of_a_module_is_rendered_without_the_cache(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A table of a module (an array, a dict) that a test replaces or changes in place.
+    import flopshot.synth.objects.marked as marked
+
+    rig, scene, flashes = _scene(marked=True)
+    r = Renderer(rig)
+    normal = r.render_electrons(scene, "a", flashes)
+    assert render_cache.code_is_changed() is None
+    turned = np.ascontiguousarray(marked.DOT_DIRECTIONS[:, [1, 2, 0]])
+
+    monkeypatch.setattr(marked, "DOT_DIRECTIONS", turned)
+    assert render_cache.code_is_changed() == "DOT_DIRECTIONS"
+    changed = r.render_electrons(scene, "a", flashes)
+    assert (cache.counts.renders, cache.counts.hits, cache.counts.not_kept) == (1, 0, 1)
+    with render_cache.always_render():
+        fresh = r.render_electrons(scene, "a", flashes)
+    assert changed.tobytes() == fresh.tobytes()
+    assert not np.array_equal(changed, normal)
+    monkeypatch.undo()
+    assert render_cache.code_is_changed() is None
+
+    # The same change in place: the object is the same, its content is not.
+    saved = marked.DOT_DIRECTIONS.copy()
+    try:
+        marked.DOT_DIRECTIONS[:] = turned
+        assert render_cache.code_is_changed() == "DOT_DIRECTIONS"
+        in_place = r.render_electrons(scene, "a", flashes)
+        assert (cache.counts.hits, cache.counts.not_kept) == (0, 2)
+        assert in_place.tobytes() == fresh.tobytes()
+    finally:
+        marked.DOT_DIRECTIONS[:] = saved
+    assert render_cache.code_is_changed() is None
+    # The changed images did not go into the cache.
+    assert r.render_electrons(scene, "a", flashes).tobytes() == normal.tobytes()
+    assert (cache.counts.renders, cache.counts.hits) == (1, 1)
+
+    # A dict of a module and a dataclass object of a module.
+    import flopshot.calibration.board as board
+    import flopshot.synth.objects.club as club
+
+    with monkeypatch.context() as mp:
+        mp.setitem(club.CLUB_SHAPES, "iron", club.CLUB_SHAPES["driver"])
+        assert render_cache.code_is_changed() == "CLUB_SHAPES"
+    with monkeypatch.context() as mp:
+        mp.setattr(board, "DEFAULT_BOARD", dataclasses.replace(board.DEFAULT_BOARD, rows=3))
+        assert render_cache.code_is_changed() == "DEFAULT_BOARD"
+    assert render_cache.code_is_changed() is None
+
+
+def test_a_changed_method_with_two_underscores_is_found(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for owner, name in (
+        (RenderSettings, "__post_init__"),
+        (RenderPool, "__init__"),
+        (SwayOffset, "__call__"),
+    ):
+        assert name in vars(owner)
+        with monkeypatch.context() as mp:
+            mp.setattr(owner, name, lambda *a, **k: None)
+            assert render_cache.code_is_changed() == name
+        assert render_cache.code_is_changed() is None
+
+
+def test_the_snapshot_imports_only_the_pixel_modules(tmp_path: Path) -> None:
+    # The first ``active()`` keeps the code of the pixel modules and of the modules that they
+    # import directly. It does not import the other modules of the renderer (cli, sets,
+    # study ...) and the parts of the app that only they use. Each case in a new process.
+    def modules(code: str) -> set[str]:
+        script = (
+            "import importlib, json, sys\n"
+            f"sys.path.insert(0, {str(tiers.TESTS)!r})\n"
+            "import render_cache\n"
+            "from pathlib import Path\n"
+            f"{code}\n"
+            "print(json.dumps(sorted(sys.modules)))\n"
+        )
+        env = {**os.environ, render_cache.ENV_FOLDER: str(tmp_path / "cache")}
+        out = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, env=env, check=True
+        )
+        return set(json.loads(out.stdout.splitlines()[-1]))
+
+    after_active = modules(
+        f"with render_cache.active(Path({str(tmp_path / 'cache')!r})):\n"
+        "    assert render_cache._PRISTINE"
+    )
+    pixel = modules("for m in sorted(render_cache.pixel_modules()): importlib.import_module(m)")
+    assert "flopshot.synth.cli" not in after_active
+    assert not [
+        m for m in after_active if m.startswith(("flopshot.synth.sets", "flopshot.synth.study"))
+    ]
+    # Nothing more than the pixel modules import themselves, apart from modules of the
+    # standard library (``importlib.metadata`` for the version of OpenCV). ``serial`` is in
+    # both: the package ``flopshot.analysis``, that ``flopshot.synth.constants`` imports,
+    # loads it.
+    more = sorted(m for m in after_active - pixel if m.split(".")[0] not in sys.stdlib_module_names)
+    assert more == []
+
+
+def test_a_subclass_of_the_renderer_is_rendered_without_the_cache(
+    cache: render_cache.RenderCache,
+) -> None:
+    class Flat(Renderer):
+        def _shade(self, scene, cam, dirs, dist, normal, albedo):  # noqa: ANN001, ANN202
+            return np.where(np.isfinite(dist), 1.0, 0.0)
+
+    rig, scene, flashes = _scene()
+    flat = Flat(rig).render_electrons(scene, "a", flashes)
+    assert (cache.counts.renders, cache.counts.not_kept) == (0, 1)
+    assert not np.array_equal(Renderer(rig).render_electrons(scene, "a", flashes), flat)
+    assert not cache.files() or len(cache.files()) == 1
+
+
+class _NotSeen:
+    """A scene object out of the view that keeps a value without a fingerprint."""
+
+    name = "not seen"
+    static = True
+
+    def __init__(self) -> None:
+        self.value = print  # a built-in function: no fingerprint
+
+    def moves(self, t0_us: float, t1_us: float) -> bool:
+        return False
+
+    def bounds(self, rig, cam, t0_us, t1_us):  # noqa: ANN001, ANN201
+        return None
+
+
+def test_a_scene_without_a_fingerprint_is_rendered_without_the_cache(
+    cache: render_cache.RenderCache,
+) -> None:
+    rig, scene, flashes = _scene()
+    odd = dataclasses.replace(scene, objects=(*scene.objects, _NotSeen()))
+    with pytest.raises(TypeError):
+        render_cache.electrons_key(rig, RenderSettings(), odd, "a", flashes)
+    r = Renderer(rig)
+    out = r.render_electrons(odd, "a", flashes)
+    assert (cache.counts.renders, cache.counts.not_kept) == (0, 1)
+    assert not cache.files()
+    assert np.array_equal(out, r.render_electrons(scene, "a", flashes))
+
+
+def test_an_object_of_a_type_that_is_not_known_has_no_fingerprint() -> None:
+    with pytest.raises(TypeError):
+        render_cache.fingerprint(object())
+    with pytest.raises(TypeError):
+        render_cache.fingerprint(np.array([object()], dtype=object))
+    loop: list[object] = []
+    loop.append(loop)
+    with pytest.raises(TypeError):
+        render_cache.fingerprint(loop)
+
+
+def test_the_fingerprint_does_not_use_the_order_of_a_mapping_and_sees_the_types() -> None:
+    f = render_cache.fingerprint
+    assert f({"a": 1, "b": 2.0}) == f(MappingProxyType({"b": 2.0, "a": 1}))
+    assert f(frozenset({1, 2, 3})) == f(frozenset({3, 2, 1}))
+    assert f(1) != f(1.0) and f(1) != f(True) and f("1") != f(1) and f(0.0) != f(-0.0)
+    assert f((1, 2)) != f([1, 2]) and f((1, (2,))) != f(((1,), 2))
+    assert f(np.zeros(4, np.float32)) != f(np.zeros(4, np.float64))
+    assert f(np.zeros((2, 2))) != f(np.zeros(4))
+    assert f(np.float32(1.5)) != f(1.5)
+    # A function: its code and the values that it keeps.
+    assert f(lambda x: x + 1) != f(lambda x: x + 2)
+
+    def make(k: float):
+        return lambda x: x * k
+
+    assert f(make(2.0)) == f(make(2.0)) and f(make(2.0)) != f(make(3.0))
+
+
+def test_each_object_of_the_scenes_has_a_fingerprint() -> None:
+    # The objects of the sets, a marked ball, the player and the calibration fixture.
+    keys = set()
+    for objects in ("none", "club", "background", "glare", "round"):
+        rig, scene, flashes = _scene(objects=objects, marked=objects == "club", player=True)
+        keys.add(render_cache.electrons_key(rig, RenderSettings(), scene, "a", flashes))
+    prof = profiles.PROFILES["study"]
+    rig, geometry = profiles.unit(prof, 0.6, SCALE)
+    scene = calibration_scene(make_fixture(geometry))
+    keys.add(render_cache.electrons_key(rig, RenderSettings(), scene, "b", flashes))
+    assert len(keys) == 6
+
+
+# --------------------------------------------------------------------------- the same bits
+
+
+@pytest.mark.parametrize(("objects", "marked"), [("none", False), ("club", False), ("glare", True)])
+def test_a_frame_with_the_cache_has_the_bits_of_a_frame_without_it(
+    tmp_path: Path, objects: str, marked: bool
+) -> None:
+    rig, scene, flashes = _scene(objects=objects, marked=marked)
+    fresh = render_frames(scene, rig, flashes, seed=7)
+    with render_cache.active(tmp_path / "cache") as cache:
+        assert cache is not None
+        first = render_frames(scene, rig, flashes, seed=7)
+        assert (cache.counts.renders, cache.counts.written, cache.counts.hits) == (2, 2, 0)
+        second = render_frames(scene, rig, flashes, seed=7)
+        assert (cache.counts.renders, cache.counts.hits) == (2, 2)
+        other_seed = render_frames(scene, rig, flashes, seed=8)
+        assert cache.counts.renders == 2
+    for cam in ("a", "b"):
+        for frames in (first, second):
+            assert frames.electrons[cam].dtype == fresh.electrons[cam].dtype == np.float32
+            assert frames.electrons[cam].tobytes() == fresh.electrons[cam].tobytes()
+            assert frames.images[cam].dtype == np.uint8
+            assert frames.images[cam].tobytes() == fresh.images[cam].tobytes()
+        # The seed of the noise is not in the cache: another seed gives another frame.
+        assert other_seed.images[cam].tobytes() != fresh.images[cam].tobytes()
+    assert (
+        other_seed.images["a"].tobytes()
+        == render_frames(scene, rig, flashes, seed=8).images["a"].tobytes()
+    )
+
+
+def test_the_cache_is_used_after_the_context_only_inside_a_context(tmp_path: Path) -> None:
+    rig, scene, flashes = _scene()
+    original = Renderer.render_electrons
+    with render_cache.active(tmp_path / "cache") as cache:
+        assert cache is not None and render_cache.the_cache() is cache
+        with render_cache.active(tmp_path / "other") as inner:
+            assert inner is cache  # the outer context stays
+        assert render_cache.the_cache() is cache
+        with render_cache.always_render():
+            Renderer(rig).render_electrons(scene, "a", flashes)
+            assert (cache.counts.renders, cache.counts.hits) == (0, 0)
+    assert Renderer.render_electrons is original
+    assert render_cache.the_cache() is None
+    assert not cache.files()
+
+
+def test_each_call_gives_a_new_array(cache: render_cache.RenderCache) -> None:
+    rig, scene, flashes = _scene()
+    r = Renderer(rig)
+    first = r.render_electrons(scene, "a", flashes)
+    kept = first.copy()
+    # A test that writes into its frame does not change the frame of the next test.
+    first[:] = -1.0
+    second = r.render_electrons(scene, "a", flashes)
+    assert second is not first and second.flags.writeable
+    assert np.array_equal(second, kept)
+    second[:] = -2.0
+    assert np.array_equal(r.render_electrons(scene, "a", flashes), kept)
+    assert cache.counts.hits == 2
+
+
+# --------------------------------------------------------------------------- the files
+
+
+def _one_file(cache: render_cache.RenderCache) -> Path:
+    (path,) = cache.files()
+    return path
+
+
+def _damage_truncate(path: Path) -> None:
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+
+
+def _damage_one_byte(path: Path) -> None:
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    path.write_bytes(bytes(data))
+
+
+def _damage_empty(path: Path) -> None:
+    path.write_bytes(b"")
+
+
+def _damage_not_a_file_of_the_cache(path: Path) -> None:
+    path.write_bytes(b"this is not an array file")
+
+
+def _damage_deep_head_line(path: Path) -> None:
+    # A head line that JSON cannot read with the stack of Python (RecursionError).
+    path.write_bytes(render_cache.MAGIC + b"[" * 200000 + b"\n" + b"x")
+
+
+def _damage_huge_shape(path: Path) -> None:
+    # A shape that is not an integer number (OverflowError).
+    key = path.stem
+    head = f'{{"key": "{key}", "shape": [1e400, 2], "sha256": "00"}}'.encode()
+    path.write_bytes(render_cache.MAGIC + head + b"\n" + b"x")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _damage_truncate,
+        _damage_one_byte,
+        _damage_empty,
+        _damage_not_a_file_of_the_cache,
+        _damage_deep_head_line,
+        _damage_huge_shape,
+    ],
+)
+def test_a_damaged_file_gives_a_new_render(cache: render_cache.RenderCache, damage) -> None:
+    rig, scene, flashes = _scene()
+    r = Renderer(rig)
+    good = r.render_electrons(scene, "a", flashes)
+    path = _one_file(cache)
+    damage(path)
+    again = r.render_electrons(scene, "a", flashes)
+    assert np.array_equal(again, good)
+    assert (cache.counts.damaged, cache.counts.renders, cache.counts.hits) == (1, 2, 0)
+    # The new render replaced the damaged file.
+    assert np.array_equal(r.render_electrons(scene, "a", flashes), good)
+    assert (cache.counts.damaged, cache.counts.renders, cache.counts.hits) == (1, 2, 1)
+
+
+def test_each_error_of_the_decoding_is_a_damaged_file() -> None:
+    for head in (b"[" * 200000, b'{"key": "k", "shape": [1e400, 2], "sha256": "00"}'):
+        with pytest.raises(ValueError, match="damaged"):
+            render_cache.unpack("k", render_cache.MAGIC + head + b"\n" + b"x")
+
+
+def test_the_file_of_a_different_key_is_not_used(cache: render_cache.RenderCache) -> None:
+    rig, scene, flashes = _scene()
+    r = Renderer(rig)
+    a = r.render_electrons(scene, "a", flashes)
+    b = r.render_electrons(scene, "b", flashes)
+    assert not np.array_equal(a, b)
+    key_a = render_cache.electrons_key(rig, r.settings, scene, "a", flashes)
+    key_b = render_cache.electrons_key(rig, r.settings, scene, "b", flashes)
+    # The file of camera B at the place of the file of camera A (a wrong copy).
+    cache.path(key_a).write_bytes(cache.path(key_b).read_bytes())
+    assert np.array_equal(r.render_electrons(scene, "a", flashes), a)
+    assert cache.counts.damaged == 1
+
+
+def test_a_write_is_atomic(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, scene, flashes = _scene()
+    r = Renderer(rig)
+    key = render_cache.electrons_key(rig, r.settings, scene, "a", flashes)
+    seen: list[tuple[str, str]] = []
+    replace = os.replace
+
+    def watch(src, dst):
+        # At the rename, the complete data is in the temporary file of the same folder.
+        seen.append((Path(src).name, Path(dst).name))
+        assert Path(src).parent == Path(dst).parent
+        assert not Path(dst).exists()
+        assert render_cache.unpack(key, Path(src).read_bytes()).shape == (200, 320)
+        replace(src, dst)
+
+    monkeypatch.setattr(render_cache.os, "replace", watch)
+    r.render_electrons(scene, "a", flashes)
+    assert len(seen) == 1 and seen[0][1] == f"{key}.bin" and seen[0][0].endswith(".tmp")
+    assert [p.name for p in cache.path(key).parent.iterdir()] == [f"{key}.bin"]
+
+    # A rename that fails: no file of the key, no temporary file, and the test gets its frame.
+    def fail(src, dst):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(render_cache.os, "replace", fail)
+    out = r.render_electrons(scene, "b", flashes)
+    assert out.shape == (200, 320)
+    assert [p.name for p in cache.path(key).parent.parent.rglob("*") if p.is_file()] == [
+        f"{key}.bin"
+    ]
+
+
+def test_the_file_format_keeps_each_bit_of_the_array() -> None:
+    rng = np.random.default_rng(1)
+    bits = rng.integers(0, 2**32, size=(37, 53), dtype=np.uint32).view(np.float32)
+    special = np.array(
+        [[0.0, -0.0, np.inf, -np.inf, np.nan, 1e-45, 3.4e38, -1.5]], dtype=np.float32
+    )
+    for array in (bits, special, np.zeros((1, 1), np.float32), np.zeros((0, 4), np.float32)):
+        out = render_cache.unpack("k", render_cache.pack("k", array))
+        assert out.dtype == np.float32 and out.shape == array.shape
+        assert out.tobytes() == array.tobytes()
+        assert out.flags.writeable
+    # A smooth frame becomes much smaller.
+    smooth = np.add.outer(np.arange(200.0), np.arange(320.0)).astype(np.float32)
+    assert len(render_cache.pack("k", smooth)) < smooth.nbytes / 4
+    with pytest.raises(ValueError):
+        render_cache.pack("k", smooth.astype(np.float64))
+    with pytest.raises(ValueError):
+        render_cache.unpack("other", render_cache.pack("k", smooth))
+
+
+def test_writers_at_the_same_time_leave_a_good_file(tmp_path: Path) -> None:
+    cache = render_cache.RenderCache(tmp_path, "state")
+    key = "ab" + "0" * 62
+    arrays = [np.full((200, 320), float(k), np.float32) for k in range(8)]
+    threads = [
+        threading.Thread(target=lambda a=a: [cache.save(key, a) for _ in range(5)]) for a in arrays
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    kept = cache.load(key)
+    assert kept is not None and any(np.array_equal(kept, a) for a in arrays)
+    assert [p.name for p in cache.path(key).parent.iterdir()] == [f"{key}.bin"]
+    # On Windows a rename onto a file that a different thread replaces at that moment is
+    # refused: that write is dropped (its temporary file is removed), and the file of the
+    # other thread stays. On Linux each of the 40 renames is done.
+    assert 1 <= cache.counts.written <= 40
+
+
+def test_a_run_that_writes_leaves_the_mark_for_the_workflow(
+    cache: render_cache.RenderCache,
+) -> None:
+    mark = cache.root / render_cache.WRITTEN_MARK
+    assert not mark.exists()
+    rig, scene, flashes = _scene()
+    Renderer(rig).render_electrons(scene, "a", flashes)
+    assert mark.read_text(encoding="utf-8") == cache.folder.name
+
+
+def test_prune_removes_the_folders_of_old_renderer_states(tmp_path: Path) -> None:
+    current = render_cache.RenderCache(tmp_path)
+    current.save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
+    names = [f"{k:020x}" for k in (1, 2, 3, 4)]
+    for k, name in enumerate(names):
+        folder = tmp_path / name
+        folder.mkdir()
+        os.utime(folder, (1000 + k, 1000 + k))
+    removed = render_cache.prune(tmp_path, keep=2)
+    assert sorted(p.name for p in removed) == names[:2]
+    assert sorted(p.name for p in tmp_path.iterdir() if p.is_dir()) == sorted(
+        [current.folder.name, *names[2:]]
+    )
+
+
+def test_prune_and_clear_remove_only_the_folders_of_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """If the environment variable names a folder with other data by mistake, that data stays."""
+    others = ("documents", "0123456789abcdef", "0123456789abcdefghij", "0123456789ABCDEF0123")
+    for k, name in enumerate(others):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file.txt").write_text("data", encoding="utf-8")
+        os.utime(tmp_path / name, (1000 + k, 1000 + k))
+    (tmp_path / "notes.txt").write_text("data", encoding="utf-8")
+    cache = render_cache.RenderCache(tmp_path)
+    cache.save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
+    old = tmp_path / ("ab" * 10)
+    old.mkdir()
+
+    assert render_cache.prune(tmp_path, keep=0) == [old]
+    assert not old.exists()
+    assert all((tmp_path / name / "file.txt").is_file() for name in others)
+
+    monkeypatch.setenv(render_cache.ENV_FOLDER, str(tmp_path))
+    assert render_cache.main(["clear"]) == 0
+    assert "removed 1 state folders" in capsys.readouterr().out
+    assert not cache.folder.exists() and not (tmp_path / render_cache.WRITTEN_MARK).exists()
+    assert all((tmp_path / name / "file.txt").is_file() for name in others)
+    assert (tmp_path / "notes.txt").is_file()
+
+    empty = tmp_path / "only-the-cache"
+    render_cache.RenderCache(empty).save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
+    render_cache.clear(empty)
+    assert not empty.exists()
+
+
+# --------------------------------------------------------------------------- the verify mode
+
+
+def test_the_verify_mode_compares_a_kept_result_with_a_new_render(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, scene, flashes = _scene()
+    r = Renderer(rig)
+    good = r.render_electrons(scene, "a", flashes)
+    monkeypatch.setenv(render_cache.ENV_VERIFY, "1")
+    assert np.array_equal(r.render_electrons(scene, "a", flashes), good)
+    assert cache.counts.verified == 1
+    # A file with a good format and the correct key, but with one different value.
+    wrong = good.copy()
+    wrong[100, 100] = np.nextafter(wrong[100, 100], np.float32(np.inf))
+    key = render_cache.electrons_key(rig, r.settings, scene, "a", flashes)
+    cache.save(key, wrong)
+    with pytest.raises(AssertionError, match="not equal to a new render"):
+        r.render_electrons(scene, "a", flashes)
+
+
+# --------------------------------------------------------------------------- the worker pool
+
+
+def test_a_pool_uses_the_cache_and_gives_the_same_frames(tmp_path: Path) -> None:
+    rig, scene, flashes = _scene()
+    settings = RenderSettings()
+    fresh = render_frames(scene, rig, flashes, seed=3, settings=settings)
+    tasks = camera_tasks(scene, rig, flashes, seed=3, settings=settings)
+    with_electrons = camera_tasks(scene, rig, flashes, seed=3, settings=settings, electrons=True)
+    with render_cache.active(tmp_path / "cache") as cache:
+        assert cache is not None
+        with RenderPool(2) as pool:
+            ((first_a, first_b),) = list(pool.frames([tasks]))
+        assert (cache.counts.renders, cache.counts.written, cache.counts.hits) == (2, 2, 0)
+        with RenderPool(2) as pool:
+            ((second_a, second_b),) = list(pool.frames([with_electrons]))
+            # All the results came from the cache: the pool started no worker.
+            assert pool._executor is None
+        assert (cache.counts.renders, cache.counts.hits) == (2, 2)
+        # The renders of this process and of the workers have the same keys.
+        again = render_frames(scene, rig, flashes, seed=3, settings=settings)
+        assert (cache.counts.renders, cache.counts.hits) == (2, 4)
+    # A task without ``electrons`` gives None for them, as without the cache.
+    assert first_a[1] is None and first_b[1] is None
+    assert second_a[1].tobytes() == fresh.electrons["a"].tobytes()
+    assert second_b[1].tobytes() == fresh.electrons["b"].tobytes()
+    for image_a, image_b in ((first_a[0], first_b[0]), (second_a[0], second_b[0])):
+        assert image_a.tobytes() == fresh.images["a"].tobytes()
+        assert image_b.tobytes() == fresh.images["b"].tobytes()
+    assert again.images["a"].tobytes() == fresh.images["a"].tobytes()
+
+
+def test_render_shot_gives_the_truth_and_the_frames_with_the_cache(
+    cache: render_cache.RenderCache,
+) -> None:
+    prof = profiles.PROFILES["default"]
+    rig, geometry = profiles.unit(prof, 0.6, SCALE)
+    shot = ShotSpec(ball_speed_mps=40.0, vla_deg=20.0, hla_deg=0.0, launch_us=LAUNCH_US)
+    pattern = profiles.pattern(prof, LAUNCH_US, 0.8 * prof.period_us)
+    with render_cache.always_render():
+        fresh = render_shot(shot, geometry, rig, pattern, seed=1)
+    first = render_shot(shot, geometry, rig, pattern, seed=1)
+    second = render_shot(shot, geometry, rig, pattern, seed=1)
+    assert (cache.counts.renders, cache.counts.hits) == (2, 2)
+    assert second.truth is not None and fresh.truth is not None
+    assert second.truth.flash_us == fresh.truth.flash_us
+    for cam in ("a", "b"):
+        assert first.images[cam].tobytes() == fresh.images[cam].tobytes()
+        assert second.images[cam].tobytes() == fresh.images[cam].tobytes()
+
+
+def test_the_result_of_a_pool_task_is_always_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The result of a task that the worker renders: the cancel, the exception or the result
+    # of the worker always arrive. An error of the cache does not fail the render.
+    rig, scene, flashes = _scene()
+    task = camera_tasks(scene, rig, flashes, seed=3, settings=RenderSettings(), electrons=True)[0]
+    image = np.zeros((200, 320), np.uint8)
+    electrons = np.ones((200, 320), np.float32)
+    inners: list[Future] = []
+
+    def submit(pool, t):  # noqa: ANN001, ANN202
+        inners.append(Future())
+        return inners[-1]
+
+    with render_cache.active(tmp_path / "cache") as cache:
+        assert cache is not None
+        with monkeypatch.context() as mp:
+            mp.setitem(render_cache._ORIGINAL, "submit", submit)
+            # The worker task is cancelled.
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            assert inners[-1].cancel()
+            assert out.cancelled()
+            # The worker gives an exception.
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            inners[-1].set_exception(RuntimeError("worker"))
+            with pytest.raises(RuntimeError, match="worker"):
+                out.result(timeout=5)
+            # The worker gives a result that is not (image, electrons).
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            inners[-1].set_result(None)
+            assert isinstance(out.exception(timeout=5), TypeError)
+            # The cache cannot save: the result is given all the same.
+            mp.setattr(cache, "save", lambda *a: (_ for _ in ()).throw(RuntimeError("disk")))
+            out = RenderPool.submit(object(), task)  # type: ignore[arg-type]
+            inners[-1].set_result((image, electrons))
+            got_image, got_electrons = out.result(timeout=5)
+            assert got_image is image and got_electrons is electrons
+        assert len(inners) == 4 and not cache.files()

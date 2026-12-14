@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import core_set
 import pytest
 from tee_scenes import (
     BALL_R,
@@ -19,6 +20,8 @@ from flopshot.teewatch.types import TeeWatcherLike
 
 #: The scenes are kept for the module (tests/conftest.py).
 pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
+#: The scenes of the core set of frames come from their files (tests/core_set.py).
+STORED_TEE_SCENES = core_set.tee_image
 
 
 def watcher(**changes: object) -> TeeWatcher:

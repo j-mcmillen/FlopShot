@@ -10,6 +10,7 @@ import functools
 import math
 from collections.abc import Callable
 
+import core_set
 import cv2
 import numpy as np
 import pytest
@@ -22,6 +23,8 @@ from flopshot.teewatch.limits import checked_config
 
 #: The scenes of tee_scenes are kept for the module (tests/conftest.py).
 pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
+#: The scenes of the core set of frames come from their files (tests/core_set.py).
+STORED_TEE_SCENES = core_set.tee_image
 
 P = 1 / 19  # watch frames at 19 Hz (contract section 7)
 #: The strobe light of a dark mat in the difference image (reviewer: mat 6).
