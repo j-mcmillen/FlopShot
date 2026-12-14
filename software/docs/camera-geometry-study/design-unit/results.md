@@ -6,8 +6,6 @@ Unit: the arrangement that the owner decided on 10 December 2026 (0.25 m, toed, 
 
 All numbers are calculations on a model and on synthetic images. They are not measurements of the accuracy of the unit. The Monte Carlo and the rendered images use the true lens of each camera: an error of the camera calibration is not in the numbers.
 
-**This run is not complete. Stages that are not in these tables: fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
-
 ## Summary (design)
 
 File: `summary.csv`.
@@ -234,6 +232,27 @@ The largest distance of the grid 0.50 m to 1.00 m at which the target passes, wi
 | 2+5@2000 | 0.25 | 1.00 | 1.00 | 0.75 |
 | 2+5@2000 | 0.5 | 1.00 | 1.00 | <0.50 |
 
+## Monte Carlo with the spread of the rendered images (design)
+
+File: `accuracy_spread.csv`.
+
+sigma_c: the pooled spread of the centre of the rendered moving ball images of this pattern and strobe position (all distances, the bias not included; rounded to 0.001 px). 10000 trials, worst of the two shot classes, with and without a covered first image, with the calibration terms.
+
+| plan | strobe | sigma_c_px | distance_m | speed_p95_pct | vla_p95_deg | hla_p95_deg | worst_ratio | passes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | centre | 0.264 | 0.5 | 0.18 | 0.22 | 0.40 | 0.79 | yes |
+| 2+6@1750 | centre | 0.264 | 0.6 | 0.14 | 0.21 | 0.34 | 0.68 | yes |
+| 2+6@1750 | centre | 0.264 | 0.7 | 0.14 | 0.20 | 0.37 | 0.74 | yes |
+| 2+6@1750 | enclosure | 0.33 | 0.5 | 0.23 | 0.22 | 0.48 | 0.95 | yes |
+| 2+6@1750 | enclosure | 0.33 | 0.6 | 0.18 | 0.21 | 0.41 | 0.83 | yes |
+| 2+6@1750 | enclosure | 0.33 | 0.7 | 0.18 | 0.21 | 0.44 | 0.88 | yes |
+| 2+5@2000 | centre | 0.227 | 0.5 | 0.18 | 0.21 | 0.37 | 0.74 | yes |
+| 2+5@2000 | centre | 0.227 | 0.6 | 0.17 | 0.21 | 0.42 | 0.84 | yes |
+| 2+5@2000 | centre | 0.227 | 0.7 | 0.14 | 0.20 | 0.39 | 0.79 | yes |
+| 2+5@2000 | enclosure | 0.278 | 0.5 | 0.22 | 0.22 | 0.44 | 0.87 | yes |
+| 2+5@2000 | enclosure | 0.278 | 0.6 | 0.21 | 0.22 | 0.49 | 0.98 | yes |
+| 2+5@2000 | enclosure | 0.278 | 0.7 | 0.17 | 0.21 | 0.46 | 0.93 | yes |
+
 ## Rendered moving ball images (design): centre error of the reference estimator at each distance
 
 File: `rendered_centres.csv`.
@@ -358,6 +377,117 @@ Only the flashes after the launch are rendered. The centres of the reference est
 | 2+5@2000 | enclosure | 0.6 | short_iron | 16 | 5.0 | -0.273 | 0.020 | 0.300 | -0.017 | 0.015 | 0.041 | -0.005 | 0.028 | 0.046 |
 | 2+5@2000 | enclosure | 0.7 | driver | 16 | 4.0 | -0.280 | 0.065 | 0.379 | 0.002 | 0.020 | 0.029 | 0.053 | 0.037 | 0.112 |
 | 2+5@2000 | enclosure | 0.7 | short_iron | 16 | 5.0 | -0.222 | 0.022 | 0.247 | -0.025 | 0.014 | 0.050 | -0.038 | 0.030 | 0.085 |
+
+## Rendered fixture balls (design): centre error (reference estimator)
+
+File: `fixture_rendered.csv`.
+
+Calibration frames with one flash of the shot width, the same strobe as the shots. The mean of `frames` frames. After the correction of the sphere image. rms_total: sqrt(mean(dx^2 + dy^2) / 2) of all balls and cameras: the value that requirement FX-1 limits. fit_rms_x: the same without the correction (circle centre minus the true circle centre, x only). fx1: requirement FX-1 of this unit at this distance (table fixture_fx1; the design table gives the value at 0.7 m in each row). aim_err, level_err: the largest error of the aim and of the level, and scale_err the mean scale error, that these centre errors give through the linear fit of the fixture solver (limits of the specification 14.3: 0.1 degree and 0.3 %).
+
+| strobe | distance_m | frames | n | bias_x_px | bias_y_px | std_x_px | std_y_px | rms_total_px | max_abs_px | bias_r_px | fit_rms_x_px | peak_dn | fx1_px | aim_err_deg | level_err_deg | scale_err_pct |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| centre | 0.5 | 1 | 24 | 0.242 | -0.268 | 0.991 | 0.900 | 0.961 | 2.369 | -0.864 | 1.013 | 227 | 0.321 | 0.307 | 0.305 | -0.412 |
+| centre | 0.5 | 8 | 24 | 0.243 | -0.234 | 0.960 | 0.894 | 0.939 | 2.394 | -0.829 | 0.984 | 221 | 0.321 | 0.307 | 0.308 | -0.402 |
+| centre | 0.6 | 1 | 24 | 0.163 | -0.120 | 0.764 | 0.505 | 0.650 | 1.483 | -0.671 | 0.775 | 157 | 0.273 | 0.262 | 0.247 | -0.325 |
+| centre | 0.6 | 8 | 24 | 0.174 | -0.130 | 0.772 | 0.492 | 0.652 | 1.616 | -0.677 | 0.786 | 154 | 0.273 | 0.246 | 0.232 | -0.340 |
+| centre | 0.7 | 1 | 24 | 0.158 | 0.019 | 0.661 | 0.394 | 0.544 | 1.463 | -0.551 | 0.676 | 116 | 0.239 | 0.222 | 0.217 | -0.331 |
+| centre | 0.7 | 8 | 24 | 0.158 | 0.021 | 0.665 | 0.393 | 0.546 | 1.515 | -0.541 | 0.681 | 112 | 0.239 | 0.184 | 0.189 | -0.360 |
+| enclosure | 0.5 | 1 | 24 | 0.212 | 0.667 | 1.559 | 0.787 | 1.306 | 3.445 | -1.262 | 1.555 | 225 | 0.321 | 0.139 | 0.070 | -0.584 |
+| enclosure | 0.5 | 8 | 24 | 0.116 | 0.671 | 1.357 | 0.738 | 1.173 | 2.597 | -1.136 | 1.341 | 219 | 0.321 | 0.116 | 0.125 | -0.450 |
+| enclosure | 0.6 | 1 | 24 | 0.072 | 0.585 | 0.948 | 0.413 | 0.828 | 1.624 | -0.803 | 0.937 | 154 | 0.273 | 0.142 | 0.151 | -0.327 |
+| enclosure | 0.6 | 8 | 24 | 0.019 | 0.574 | 0.855 | 0.402 | 0.770 | 1.614 | -0.722 | 0.841 | 149 | 0.273 | 0.147 | 0.143 | -0.271 |
+| enclosure | 0.7 | 1 | 24 | 0.050 | 0.498 | 0.659 | 0.263 | 0.605 | 1.211 | -0.587 | 0.652 | 112 | 0.239 | 0.142 | 0.112 | -0.239 |
+| enclosure | 0.7 | 8 | 24 | 0.034 | 0.496 | 0.628 | 0.273 | 0.590 | 1.206 | -0.552 | 0.620 | 108 | 0.239 | 0.171 | 0.127 | -0.213 |
+
+## Ball at rest with the tee and the mat (design): reference estimator
+
+File: `rest_centre.csv`.
+
+4 frames (noise seeds) for each row: one driver shot (60 m/s, VLA 12 degrees), the first image after the impact 0.75 dt after it, the ball, the tee and the mat, the lens blur and the noise. found: the part of the frames in which the estimator gave a circle. saturated_fraction: the part of the pixels of the ball at rest at 255. region_ratio: the area of the region above the threshold that contains the ball / the area of the ball image. dx, dy, dr: the mean error of the circle (estimator minus the true circle) of the frames with a circle. tee_sector_excluded: no radial lines in 120 degrees around the down direction. As table rest_centre of the design.
+
+| plan | strobe | distance_m | camera | tee_sector_excluded | frames | found | saturated_fraction | region_ratio | dx_px | dy_px | dr_px |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | centre | 0.5 | a | no | 4 | 0.00 | 0.61 | 18.6 | - | - | - |
+| 2+6@1750 | centre | 0.5 | a | yes | 4 | 0.00 | 0.61 | 18.6 | - | - | - |
+| 2+6@1750 | centre | 0.5 | b | no | 4 | 0.00 | 0.61 | 23.1 | - | - | - |
+| 2+6@1750 | centre | 0.5 | b | yes | 4 | 0.00 | 0.61 | 23.1 | - | - | - |
+| 2+6@1750 | centre | 0.6 | a | no | 4 | 1.00 | 0.22 | 1.0 | 1.08 | -0.13 | -0.63 |
+| 2+6@1750 | centre | 0.6 | a | yes | 4 | 1.00 | 0.22 | 1.0 | 1.28 | -0.05 | -0.63 |
+| 2+6@1750 | centre | 0.6 | b | no | 4 | 1.00 | 0.21 | 1.0 | -0.36 | 0.76 | -0.17 |
+| 2+6@1750 | centre | 0.6 | b | yes | 4 | 1.00 | 0.21 | 1.0 | -0.33 | 0.74 | -0.15 |
+| 2+6@1750 | centre | 0.7 | a | no | 4 | 1.00 | 0.00 | 1.0 | 0.87 | 0.23 | -0.40 |
+| 2+6@1750 | centre | 0.7 | a | yes | 4 | 1.00 | 0.00 | 1.0 | 1.02 | 0.28 | -0.38 |
+| 2+6@1750 | centre | 0.7 | b | no | 4 | 1.00 | 0.00 | 1.0 | -0.35 | 0.63 | -0.24 |
+| 2+6@1750 | centre | 0.7 | b | yes | 4 | 1.00 | 0.00 | 1.0 | -0.39 | 0.39 | -0.37 |
+| 2+6@1750 | enclosure | 0.5 | a | no | 4 | 1.00 | 0.55 | 1.0 | 0.26 | -0.32 | -0.31 |
+| 2+6@1750 | enclosure | 0.5 | a | yes | 4 | 1.00 | 0.55 | 1.0 | 2.45 | -0.57 | -1.99 |
+| 2+6@1750 | enclosure | 0.5 | b | no | 4 | 1.00 | 0.55 | 1.0 | -1.61 | 1.16 | -1.13 |
+| 2+6@1750 | enclosure | 0.5 | b | yes | 4 | 1.00 | 0.55 | 1.0 | -1.15 | 2.14 | -0.49 |
+| 2+6@1750 | enclosure | 0.6 | a | no | 4 | 1.00 | 0.13 | 1.0 | 0.45 | -0.00 | -0.43 |
+| 2+6@1750 | enclosure | 0.6 | a | yes | 4 | 1.00 | 0.13 | 1.0 | 1.48 | 0.26 | -0.96 |
+| 2+6@1750 | enclosure | 0.6 | b | no | 4 | 1.00 | 0.13 | 1.0 | -0.92 | 1.02 | -0.76 |
+| 2+6@1750 | enclosure | 0.6 | b | yes | 4 | 1.00 | 0.13 | 1.0 | -0.77 | 1.49 | -0.47 |
+| 2+6@1750 | enclosure | 0.7 | a | no | 4 | 1.00 | 0.00 | 1.0 | 0.58 | 0.54 | -0.49 |
+| 2+6@1750 | enclosure | 0.7 | a | yes | 4 | 1.00 | 0.00 | 1.0 | 1.02 | 0.90 | -0.46 |
+| 2+6@1750 | enclosure | 0.7 | b | no | 4 | 1.00 | 0.00 | 1.0 | -0.63 | 0.94 | -0.58 |
+| 2+6@1750 | enclosure | 0.7 | b | yes | 4 | 1.00 | 0.00 | 1.0 | -0.61 | 1.04 | -0.49 |
+| 2+5@2000 | centre | 0.5 | a | no | 4 | 0.00 | 0.60 | 17.4 | - | - | - |
+| 2+5@2000 | centre | 0.5 | a | yes | 4 | 0.00 | 0.60 | 17.4 | - | - | - |
+| 2+5@2000 | centre | 0.5 | b | no | 4 | 0.00 | 0.60 | 21.5 | - | - | - |
+| 2+5@2000 | centre | 0.5 | b | yes | 4 | 0.00 | 0.60 | 21.5 | - | - | - |
+| 2+5@2000 | centre | 0.6 | a | no | 4 | 1.00 | 0.21 | 1.0 | 1.09 | -0.08 | -0.62 |
+| 2+5@2000 | centre | 0.6 | a | yes | 4 | 1.00 | 0.21 | 1.0 | 1.28 | -0.01 | -0.61 |
+| 2+5@2000 | centre | 0.6 | b | no | 4 | 1.00 | 0.20 | 1.0 | -0.39 | 0.74 | -0.20 |
+| 2+5@2000 | centre | 0.6 | b | yes | 4 | 1.00 | 0.20 | 1.0 | -0.35 | 0.74 | -0.16 |
+| 2+5@2000 | centre | 0.7 | a | no | 4 | 1.00 | 0.00 | 1.0 | 0.85 | 0.25 | -0.39 |
+| 2+5@2000 | centre | 0.7 | a | yes | 4 | 1.00 | 0.00 | 1.0 | 1.01 | 0.34 | -0.34 |
+| 2+5@2000 | centre | 0.7 | b | no | 4 | 1.00 | 0.00 | 1.0 | -0.33 | 0.62 | -0.23 |
+| 2+5@2000 | centre | 0.7 | b | yes | 4 | 1.00 | 0.00 | 1.0 | -0.37 | 0.40 | -0.35 |
+| 2+5@2000 | enclosure | 0.5 | a | no | 4 | 1.00 | 0.55 | 1.0 | 0.28 | -0.31 | -0.34 |
+| 2+5@2000 | enclosure | 0.5 | a | yes | 4 | 1.00 | 0.55 | 1.0 | 2.38 | -0.55 | -1.95 |
+| 2+5@2000 | enclosure | 0.5 | b | no | 4 | 1.00 | 0.55 | 1.0 | -1.59 | 1.16 | -1.11 |
+| 2+5@2000 | enclosure | 0.5 | b | yes | 4 | 1.00 | 0.55 | 1.0 | -1.15 | 2.12 | -0.49 |
+| 2+5@2000 | enclosure | 0.6 | a | no | 4 | 1.00 | 0.13 | 1.0 | 0.49 | 0.03 | -0.46 |
+| 2+5@2000 | enclosure | 0.6 | a | yes | 4 | 1.00 | 0.13 | 1.0 | 1.51 | 0.24 | -0.99 |
+| 2+5@2000 | enclosure | 0.6 | b | no | 4 | 1.00 | 0.13 | 1.0 | -0.94 | 1.02 | -0.78 |
+| 2+5@2000 | enclosure | 0.6 | b | yes | 4 | 1.00 | 0.13 | 1.0 | -0.79 | 1.48 | -0.49 |
+| 2+5@2000 | enclosure | 0.7 | a | no | 4 | 1.00 | 0.00 | 1.0 | 0.57 | 0.54 | -0.52 |
+| 2+5@2000 | enclosure | 0.7 | a | yes | 4 | 1.00 | 0.00 | 1.0 | 1.03 | 0.89 | -0.49 |
+| 2+5@2000 | enclosure | 0.7 | b | no | 4 | 1.00 | 0.00 | 1.0 | -0.63 | 0.94 | -0.58 |
+| 2+5@2000 | enclosure | 0.7 | b | yes | 4 | 1.00 | 0.00 | 1.0 | -0.61 | 1.06 | -0.49 |
+
+## Ball at rest with the tee and the mat (design): error of the position
+
+File: `rest_position.csv`.
+
+The corrected centres of the two cameras, triangulated, minus the true centre, in the fixture frame, the mean of the frames in which both cameras gave a circle. launch_us_err_60: the error of the launch time that this position gives for a ball of 60 m/s. As table rest_position of the design.
+
+| plan | strobe | distance_m | tee_sector_excluded | frames | found | err_x_mm | err_y_mm | err_z_mm | launch_us_err_60 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | centre | 0.5 | no | 4 | 0.00 | - | - | - | - |
+| 2+6@1750 | centre | 0.5 | yes | 4 | 0.00 | - | - | - | - |
+| 2+6@1750 | centre | 0.6 | no | 4 | 1.00 | 0.54 | -1.46 | 0.03 | 9 |
+| 2+6@1750 | centre | 0.6 | yes | 4 | 1.00 | 0.64 | -1.62 | 0.03 | 11 |
+| 2+6@1750 | centre | 0.7 | no | 4 | 1.00 | 0.57 | -1.69 | -0.06 | 9 |
+| 2+6@1750 | centre | 0.7 | yes | 4 | 1.00 | 0.67 | -1.96 | 0.01 | 11 |
+| 2+6@1750 | enclosure | 0.5 | no | 4 | 1.00 | 0.15 | -1.57 | 0.07 | 3 |
+| 2+6@1750 | enclosure | 0.5 | yes | 4 | 1.00 | 0.94 | -2.60 | 0.08 | 16 |
+| 2+6@1750 | enclosure | 0.6 | no | 4 | 1.00 | 0.29 | -1.55 | -0.04 | 5 |
+| 2+6@1750 | enclosure | 0.6 | yes | 4 | 1.00 | 0.77 | -2.34 | -0.12 | 12 |
+| 2+6@1750 | enclosure | 0.7 | no | 4 | 1.00 | 0.44 | -1.76 | -0.21 | 6 |
+| 2+6@1750 | enclosure | 0.7 | yes | 4 | 1.00 | 0.71 | -2.32 | -0.28 | 11 |
+| 2+5@2000 | centre | 0.5 | no | 4 | 0.00 | - | - | - | - |
+| 2+5@2000 | centre | 0.5 | yes | 4 | 0.00 | - | - | - | - |
+| 2+5@2000 | centre | 0.6 | no | 4 | 1.00 | 0.55 | -1.51 | 0.03 | 9 |
+| 2+5@2000 | centre | 0.6 | yes | 4 | 1.00 | 0.64 | -1.64 | 0.03 | 10 |
+| 2+5@2000 | centre | 0.7 | no | 4 | 1.00 | 0.55 | -1.62 | -0.07 | 9 |
+| 2+5@2000 | centre | 0.7 | yes | 4 | 1.00 | 0.66 | -1.90 | -0.01 | 11 |
+| 2+5@2000 | enclosure | 0.5 | no | 4 | 1.00 | 0.16 | -1.57 | 0.06 | 3 |
+| 2+5@2000 | enclosure | 0.5 | yes | 4 | 1.00 | 0.91 | -2.56 | 0.07 | 15 |
+| 2+5@2000 | enclosure | 0.6 | no | 4 | 1.00 | 0.32 | -1.61 | -0.04 | 5 |
+| 2+5@2000 | enclosure | 0.6 | yes | 4 | 1.00 | 0.79 | -2.40 | -0.10 | 13 |
+| 2+5@2000 | enclosure | 0.7 | no | 4 | 1.00 | 0.44 | -1.76 | -0.21 | 6 |
+| 2+5@2000 | enclosure | 0.7 | yes | 4 | 1.00 | 0.71 | -2.33 | -0.28 | 11 |
 
 ## Monte Carlo of the two patterns (design): each case
 
