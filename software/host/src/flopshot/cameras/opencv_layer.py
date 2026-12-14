@@ -85,6 +85,7 @@ from flopshot.cameras import HW_TRANSFORMS_VARIABLE
 from flopshot.cameras.assignment import identity_of
 from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.interface import (
+    EXPOSURE_UNIT,
     CameraDisconnected,
     CameraError,
     CameraMode,
@@ -159,7 +160,6 @@ SETTABLE_CONTROLS: dict[str, str] = {
     "iris": "iris",
 }
 
-EXPOSURE_UNIT = "log2 s: the value v is 2^v s (DirectShow, Media Foundation)"
 NATIVE_FORMATS = ("MJPG", "YUY2", "NV12", "GREY", "Y800")
 
 # Failed reads in a row that mean "disconnected" in stream mode.

@@ -23,6 +23,7 @@ Encoding = Literal["png-gray8", "jpeg"]
 CAMERA_IDS: tuple[CameraId, ...] = ("a", "b")
 MODES: tuple[CameraMode, ...] = ("stream", "trigger")
 ENCODINGS: tuple[Encoding, ...] = ("png-gray8", "jpeg")
+EXPOSURE_UNIT = "log2 s: the value v is 2^v s (DirectShow, Media Foundation)"
 
 Payload = np.ndarray | bytes
 

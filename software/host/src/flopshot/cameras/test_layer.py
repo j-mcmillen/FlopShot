@@ -38,6 +38,7 @@ import cv2
 import numpy as np
 
 from flopshot.cameras.interface import (
+    EXPOSURE_UNIT,
     CameraDisconnected,
     CameraError,
     CameraMode,
@@ -282,6 +283,9 @@ class TestCameraLayer:
         trigger_drop: float = 0.0,
         trigger_jitter_s: float = 0.0,
         seed: int = 0,
+        exposure: float | None = -6.0,
+        exposure_auto: bool = False,
+        exposure_unit: str | None = EXPOSURE_UNIT,
     ) -> None:
         """trigger_drop: the probability that a trigger gives no frame (0 to 1).
         trigger_jitter_s: each trigger delay is trigger_delay_s plus a random time from 0 to
@@ -301,7 +305,12 @@ class TestCameraLayer:
         self._cond = threading.Condition()
         self._open = False
         self._mode: CameraMode = "stream"
-        self._controls: dict[str, float] = {"exposure": -8.0, "gain": 0.0}
+        # Default -6.0 covers the firmware 0.6.1 8-flash sequence (12 462 us -> min -6).
+        self._controls: dict[str, float] = {"gain": 0.0}
+        if exposure is not None:
+            self._controls["exposure"] = float(exposure)
+        self._exposure_auto = bool(exposure_auto)
+        self._exposure_unit = exposure_unit
         # Trigger mode: (time when the frame arrives, trigger number, tag).
         self._due: deque[tuple[int, int, object]] = deque()
         self._next_ns = 0  # stream mode: time of the next frame
@@ -395,6 +404,8 @@ class TestCameraLayer:
         with self._cond:
             self._require_open()
             self._controls.update({k: float(v) for k, v in controls.items()})
+            if "exposure" in controls:
+                self._exposure_auto = False
         return {name: {"set": float(v), "verified": True} for name, v in controls.items()}
 
     def read(self, timeout_s: float) -> RawFrame | None:
@@ -445,6 +456,9 @@ class TestCameraLayer:
             "frame_note": None,
             "encoding": encoding,
             "fps": self.fps,
+            "exposure": None,
+            "exposure_auto": self._exposure_auto,
+            "exposure_unit": self._exposure_unit,
             "trigger_delay_s": self.trigger_delay_s,
             "trigger_drop": self.trigger_drop,
             "trigger_jitter_s": self.trigger_jitter_s,
