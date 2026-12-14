@@ -234,6 +234,31 @@ def test_the_limit_of_the_cut_part_at_its_two_sides(monkeypatch: pytest.MonkeyPa
     assert not at(detect(f), c)
 
 
+#: Rendered images near the limit of the cut part (0.70): (cut part of the truth, camera,
+#: distance, an observation). With the limit open, each one gives a refined circle with a cut
+#: part on the same side of the limit as the truth (measured 0.688, 0.694, 0.706 and 0.712).
+NEAR_LIMIT_CASES = [
+    (0.69, "a", 0.5, True),
+    (0.695, "b", 0.7, True),
+    (0.705, "a", 0.5, False),
+    (0.71, "b", 0.7, False),
+]
+
+
+@pytest.mark.parametrize(("cut", "cam", "distance", "given"), NEAR_LIMIT_CASES)
+def test_the_limit_of_the_cut_part_near_its_value(
+    monkeypatch: pytest.MonkeyPatch, cut: float, cam: str, distance: float, given: bool
+) -> None:
+    f = frame(first_us_for_cut(cut, cam, distance), cam, distance)
+    (c,) = [m for m in f.moving if abs(classic.cut_part(*m, f.image.shape) - cut) < 0.01]
+    assert bool(at(detect(f), c)) is given
+    monkeypatch.setattr(classic, "CUT_PART_MAX", 1.0)
+    (b,) = at(detect(f), c)
+    part = classic.cut_part(b.x, b.y, b.r, f.image.shape)
+    assert b.refined and abs(part - 0.70) < 0.015 and (part <= 0.70) is given
+    assert math.hypot(b.x - c[0], b.y - c[1]) < 0.3
+
+
 def _spy_refinements(monkeypatch: pytest.MonkeyPatch) -> list:
     calls: list = []
     original = shading.refine_circle
@@ -330,6 +355,173 @@ def test_the_gate_of_the_shift_stays_for_a_circle_that_the_frame_does_not_cut(
     assert (
         len(seconds) == 1 and math.hypot(seconds[0][0] - c[0], seconds[0][1] - c[1]) < 0.12 * c[2]
     )
+
+
+def _patch_refinement(monkeypatch: pytest.MonkeyPatch, change) -> list:
+    """``shading.refine_circle`` with ``change(second, start, result)`` applied to its result.
+    ``second`` is true for a run from the result of an earlier run (the second run of step
+    6b). Returns the list of (second, start, result) of each run."""
+    original = shading.refine_circle
+    calls: list = []
+    given: list = []
+
+    def patched(image, x, y, r, **kwargs):
+        out = original(image, x, y, r, **kwargs)
+        second = any(x == g[0] and y == g[1] and r == g[2] for g in given)
+        out = change(second, (x, y, r), out)
+        if out is not None:
+            given.append((out.x, out.y, out.r))
+        calls.append((second, (x, y, r), out))
+        return out
+
+    monkeypatch.setattr(shading, "refine_circle", patched)
+    return calls
+
+
+def _bad_fit(out):
+    """``out`` with a fit ratio of 10 (more than ``FIT_RATIO_MAX``)."""
+    return None if out is None else replace(out, robust_dn=40.0, noise_dn=4.0)
+
+
+def _at_start(c: tuple[float, float, float], start: tuple[float, float, float]) -> bool:
+    return math.hypot(start[0] - c[0], start[1] - c[1]) < 0.5 * c[2]
+
+
+def test_a_cut_circle_without_a_usable_refinement_gives_no_observation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The cut image (45 %) and an image that is not cut: first without a refinement, then with
+    # a refinement that the gate of the fit ratio refuses. The image that is not cut gets the
+    # circle of step 5 (refined false, as before 1.6.0). The cut image gets no observation: its
+    # circle of step 5 (cut by the frame) is not given.
+    f = frame(first_us_for_cut(0.45, "b"), "b")
+    c, whole = cut_image(f), alone(f)[0]
+    for change in (
+        lambda second, s, out: None if _at_start(c, s) or _at_start(whole, s) else out,
+        lambda second, s, out: _bad_fit(out) if _at_start(c, s) or _at_start(whole, s) else out,
+    ):
+        calls = _patch_refinement(monkeypatch, change)
+        balls = detect(f)
+        (w,) = at(balls, whole)
+        assert not w.refined and math.hypot(w.x - whole[0], w.y - whole[1]) < 3.0
+        assert not [b for b in balls if math.hypot(b.x - c[0], b.y - c[1]) < 1.5 * c[2]]
+        starts = [s for _, s, _ in calls if _at_start(c, s)]
+        assert starts and all(classic.cut_part(*s, f.image.shape) > 0.0 for s in starts)
+        assert not any(second for second, _, _ in calls)
+        monkeypatch.undo()
+
+
+def test_no_observation_for_a_refinement_that_the_frame_cuts_from_a_circle_that_it_does_not_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A ball image that the right edge cuts by 4 %: its circle of step 5 is smaller and inside
+    # the frame (not cut). A refinement that moves it 0.35 r to the right (more than the limit
+    # of the second run) is cut by the frame and passes the other gates: no observation, and
+    # the circle of step 5 is not given (the second condition of the rule).
+    f = frame(first_us_for_cut(0.04, "b"), "b")
+    c = cut_image(f)
+
+    def away(second, s, out):
+        if out is None or not _at_start(c, s):
+            return out
+        return replace(out, x=out.x + 0.35 * s[2])
+
+    calls = _patch_refinement(monkeypatch, away)
+    balls = detect(f)
+    starts = [s for _, s, _ in calls if _at_start(c, s)]
+    assert len(starts) == 1 and classic.cut_part(*starts[0], f.image.shape) == 0.0
+    (_, _, moved) = next(k for k in calls if _at_start(c, k[1]))
+    assert classic.cut_part(moved.x, moved.y, moved.r, f.image.shape) > 0.0
+    assert not [b for b in balls if math.hypot(b.x - c[0], b.y - c[1]) < 1.5 * c[2]]
+    monkeypatch.undo()
+    # A first refinement 0.22 r from the circle of step 5 (cut by the frame): a second run that
+    # agrees with it (the same circle) but does not pass the gate of the fit ratio: no
+    # observation, and the circle of step 5 is not given.
+
+    def second_refused(second, s, out):
+        if out is None:
+            return out
+        if second:
+            return _bad_fit(replace(out, x=s[0], y=s[1], r=s[2]))
+        if _at_start(c, s):
+            return replace(out, x=s[0] + 0.22 * s[2], y=s[1], r=s[2])
+        return out
+
+    calls = _patch_refinement(monkeypatch, second_refused)
+    balls = detect(f)
+    (first,) = [k[2] for k in calls if not k[0] and _at_start(c, k[1])]
+    assert classic.cut_part(first.x, first.y, first.r, f.image.shape) > 0.0
+    assert len([k for k in calls if k[0]]) == 1
+    assert not [b for b in balls if math.hypot(b.x - c[0], b.y - c[1]) < 1.5 * c[2]]
+    # Without a change: the image has its refined centre.
+    monkeypatch.undo()
+    (b,) = at(detect(f), c)
+    assert b.refined and math.hypot(b.x - c[0], b.y - c[1]) < 0.3
+
+
+def _second_moved(dx: float, dr: float):
+    """A change of the refinement: the second run gives the result of the first run (its
+    start) moved by ``dx`` px in x and ``dr`` px in the radius."""
+
+    def change(second, s, out):
+        if not second or out is None:
+            return out
+        return replace(out, x=s[0] + dx, y=s[1], r=s[2] + dr)
+
+    return change
+
+
+def test_the_gates_of_the_second_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The cut image of 66 % has a second run (test above). Each gate of the second run at its
+    # refusing side gives no observation.
+    f = frame(first_us_for_cut(0.66, "b"), "b")
+    c = cut_image(f)
+    agree = 0.5  # the limit of the design (CUT_AGREE_PX)
+    cases = {
+        # The result of the second run does not pass the gate of the fit ratio.
+        "second fit": lambda second, s, out: _bad_fit(out) if second else out,
+        # The result of the first run does not pass it: no second run.
+        "first fit": lambda second, s, out: (
+            _bad_fit(out) if not second and _at_start(c, s) else out
+        ),
+        # The two runs do not agree: 1.1 x the limit in the centre, or in the radius.
+        "centre": _second_moved(1.1 * agree, 0.0),
+        "radius": _second_moved(0.0, 1.1 * agree),
+    }
+    for name, change in cases.items():
+        calls = _patch_refinement(monkeypatch, change)
+        assert not at(detect(f), c), name
+        seconds = [k for k in calls if k[0]]
+        assert len(seconds) == (0 if name == "first fit" else 1), name
+        monkeypatch.undo()
+    # 0.9 x the limit of the agreement: the observation is the result of the second run.
+    for dx, dr in ((0.9 * agree, 0.0), (0.0, 0.9 * agree)):
+        calls = _patch_refinement(monkeypatch, _second_moved(dx, dr))
+        (b,) = at(detect(f), c)
+        (_, start, second) = next(k for k in calls if k[0])
+        assert (b.x, b.y, b.r) == (second.x, second.y, second.r)
+        assert (b.x - start[0], b.r - start[2]) == pytest.approx((dx, dr))
+        monkeypatch.undo()
+
+
+@pytest.mark.parametrize("cut", [0.45, 0.66])
+def test_the_part_of_the_uncertainty_of_a_cut_image(
+    monkeypatch: pytest.MonkeyPatch, cut: float
+) -> None:
+    # The uncertainty of the centre and of the radius of a cut image: the uncertainty without the
+    # part of the cut and 0.004 x cut part x r, root sum of squares (step 7; the value of the
+    # design, CUT_SIGMA_FRACTION).
+    f = frame(first_us_for_cut(cut, "b"), "b")
+    c = cut_image(f)
+    (b,) = at(detect(f), c)
+    monkeypatch.setattr(classic, "CUT_SIGMA_FRACTION", 0.0)
+    (b0,) = at(detect(f), c)
+    assert (b0.x, b0.y, b0.r) == (b.x, b.y, b.r)
+    part = classic.cut_part(b.x, b.y, b.r, f.image.shape)
+    extra = 0.004 * part * b.r
+    assert extra > 0.5 * b0.centre_sigma_px  # the part is not lost in the other parts
+    assert b.centre_sigma_px == pytest.approx(math.hypot(b0.centre_sigma_px, extra), rel=1e-9)
+    assert b.r_sigma_px == pytest.approx(math.hypot(b0.r_sigma_px, extra), rel=1e-9)
 
 
 # ---------------------------------------------------------------- the other edges, the ball at rest
