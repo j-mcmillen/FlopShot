@@ -1,8 +1,10 @@
 """The detail of the selected record in the shot browser.
 
 It uses the widgets of the last-shot view (design 10.1): the two images with zoom, the checks
-list and the radar plot. The window reads the record from the disk in a worker thread
-(``read_detail``, ``flopshot.storage.reader``) and gives the result to ``show_record``.
+list and the radar plot. Above them it shows the shot data of the record (issue #92,
+``browser_shotdata.ShotDataPanel``): the best analysis result that the index read. The window
+reads the record from the disk in a worker thread (``read_detail``,
+``flopshot.storage.reader``) and gives the result to ``show_record``.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSplitter, QVBoxLayout, QWidg
 from flopshot.storage import reader
 from flopshot.ui import style
 from flopshot.ui.browser_model import local_text, verdict_colour, verdict_text
+from flopshot.ui.browser_shotdata import ShotDataPanel
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.last_shot import TRIGGER_TEXT, ChecksList, ImagePair
 from flopshot.ui.radar_plot import RadarPlot
@@ -64,6 +67,8 @@ class DetailPanel(QWidget):
         layout.addLayout(header)
         self.labels = ElidedLabel()
         layout.addWidget(self.labels)
+        self.shot_data = ShotDataPanel()
+        layout.addWidget(self.shot_data)
         self.image_pair = ImagePair()
         self.checks_list = ChecksList()
         self.checks_list.setMinimumWidth(260)
@@ -93,6 +98,15 @@ class DetailPanel(QWidget):
             info.append(when)
         self.info.setText("   ".join(info))
         self.show_labels(summary)
+        self.shot_data.show_summary(summary)
+
+    def update_summary(self, summary: Any) -> None:
+        """The index read the shown record again: its labels and its shot data can be new (a
+        label change, or an analysis result that arrived after the record). The images, the
+        checks and the radar plot stay: these files of a record do not change."""
+        self.summary = summary
+        self.show_labels(summary)
+        self.shot_data.show_summary(summary)
 
     def show_labels(self, summary: Any) -> None:
         parts = [
@@ -143,6 +157,7 @@ class DetailPanel(QWidget):
         self.badge.setStyleSheet(style.badge_css(style.NEUTRAL))
         self.info.setText(text)
         self.labels.setText("")
+        self.shot_data.show_none()
         self.image_pair.show_text("no record")
         self.checks_list.show_checks(None, "No record")
         self.radar_plot.clear_plot("No record")

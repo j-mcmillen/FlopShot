@@ -1,9 +1,30 @@
 """The index of the data root: the sessions and a summary of each finished record.
 
-The index reads only session.json, shot.json / missed.json and labels.json (never the images
-or the radar data), so that 50 sessions of 500 records load in a few seconds. It caches each
-session; ``refresh`` reads one session again and parses only the files that changed (a new
-record, or a labels.json that the app or the editor rewrote). It never writes a file.
+The index reads only session.json, shot.json / missed.json, labels.json and the analysis
+result files of a shot record (never the images or the radar data), so that the first read
+of a large data root stays short. It caches each session; ``refresh`` reads one session again
+and parses only the records whose files changed (a new record, a labels.json that the app or
+the editor rewrote, or a new analysis result file). It never writes a file.
+
+The cost of the read (``tests/bench_dataset_index.py``, 50 sessions of 500 records = 25 000
+records, one read thread; measured on one Linux computer; not measured on Windows):
+
+- The first read: 3.3 s without analysis result files, 5.7 s when each shot record has one
+  result file. Thus the shot data makes the first read approximately 2 times longer. The cost
+  is one more small JSON file for each shot record (approximately 90 microseconds).
+- A ``refresh`` of a session of 500 records that did not change: 13 ms without result files,
+  16 ms with them. The shot data adds one ``scandir`` and one ``stat`` for each shot record.
+
+Shot data (shot record format, sections 12.2 and 12.10; ``flopshot.dataset.analysis_index``):
+
+- Each shot record carries the best analysis result of its folder (``RecordSummary.analysis``).
+  A record without a result file is normal. A missed-shot record has no result.
+- A result file that cannot be read does not skip the record: the record has no shot data and
+  ``analysis.notes`` gives the reason.
+- A result can arrive after the record: the live analysis writes ``analysis.json`` after the
+  record folder is complete, and the replay tool adds ``analysis_<n>.json`` later. The cache
+  keeps the names and the file signatures of the result files of each shot record. ``refresh``
+  lists each shot record folder again and reads the record again if they changed.
 
 Rules (shot record format, sections 3 and 4):
 
@@ -37,6 +58,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from flopshot.core.checks import is_real_shot
+from flopshot.dataset.analysis_index import (
+    NO_ANALYSIS,
+    AnalysisSig,
+    RecordAnalysis,
+    analysis_signature,
+    read_record_analysis,
+)
+from flopshot.dataset.shotdata import ShotData
 from flopshot.storage import names
 from flopshot.storage.labels import CHANGE_SOURCES
 from flopshot.storage.lock import LOCK_FILE, SessionInUseError, SessionLock
@@ -71,7 +100,9 @@ class RecordSummary:
     Additional fields (after the contract fields): ``missed_status`` (``status`` of
     missed.json), ``can_undo`` (labels.json has a change of the user, or the automatic
     false-trigger report of the tee watcher, that undo can revert),
-    ``session_id``, ``synthetic`` (the record is in a synthetic session).
+    ``session_id``, ``synthetic`` (the record is in a synthetic session), ``analysis`` (the
+    best analysis result of a shot record and the names of its result files; ``NO_ANALYSIS``
+    for a record without a result file and for a missed-shot record).
     """
 
     session_folder: Path
@@ -97,6 +128,12 @@ class RecordSummary:
     can_undo: bool = False
     session_id: str = ""
     synthetic: bool = False
+    analysis: RecordAnalysis = NO_ANALYSIS
+
+    @property
+    def shot_data(self) -> ShotData:
+        """The shot data of the best analysis result (``result`` None: no result)."""
+        return self.analysis.shot_data
 
     @property
     def key(self) -> tuple[str, int, str]:
@@ -283,7 +320,16 @@ def _stat_sig(path: Path) -> tuple[int, int, int] | None:
     return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
-def _summarise(meta: _SessionMeta, folder: Path, number: int, kind: str) -> RecordSummary:
+def _summarise(
+    meta: _SessionMeta,
+    folder: Path,
+    number: int,
+    kind: str,
+    result_names: Sequence[str] | None = None,
+) -> RecordSummary:
+    """The summary of one record. ``result_names``: the names of the analysis result files
+    of the folder, if the caller listed it (empty: the record has no result). None: the
+    function lists the folder."""
     main_name = names.SHOT_JSON if kind == names.SHOT else names.MISSED_JSON
     main_path = folder / main_name
     data = _load_json(main_path)
@@ -327,6 +373,7 @@ def _summarise(meta: _SessionMeta, folder: Path, number: int, kind: str) -> Reco
             real_shot=is_real_shot(checks),
             status_a=_text(_mapping(cams.get("a")).get("status")),
             status_b=_text(_mapping(cams.get("b")).get("status")),
+            analysis=read_record_analysis(folder, result_names),
         )
     return RecordSummary(
         **common,
@@ -355,6 +402,9 @@ class _CachedRecord:
     main_sig: _Sig
     labels_sig: _Sig
     problem: str | None = None
+    #: The result files of a shot record at the read (``analysis_signature``). Empty for a
+    #: missed-shot record: it has no result.
+    analysis_sig: AnalysisSig | None = ()
     transient: bool = False  # not read now; no signatures, so the next read tries again
 
 
@@ -481,7 +531,9 @@ class DataIndex:
 
     def refresh(self, session_folder: Path) -> None:
         """Read one session again: session.json if it changed, the new records, the removed
-        records, and each record whose labels.json (or main JSON file) changed."""
+        records, and each record whose labels.json (or main JSON file) changed or whose
+        analysis result files changed (a new result of the live analysis or of the replay
+        tool)."""
         with self._lock:
             cached = self._session(Path(session_folder))
             if cached is not None:
@@ -516,7 +568,7 @@ class DataIndex:
         records_dir = folder / names.RECORDS_DIR
         old = cached.records
         new: dict[str, _CachedRecord] = {}
-        todo: list[tuple[str, Path, int, str, _Sig, _Sig]] = []
+        todo: list[tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None]] = []
         partial = 0
         try:
             entries = list(os.scandir(records_dir))
@@ -533,28 +585,52 @@ class DataIndex:
             main = names.SHOT_JSON if parsed.kind == names.SHOT else names.MISSED_JSON
             main_sig = _stat_sig(rec_folder / main)
             labels_sig = _stat_sig(rec_folder / names.LABELS_JSON)
+            # The result files are listed BEFORE the read: a file that arrives during the
+            # read gives a different list at the next ``refresh``, thus it is never lost.
+            result_sig: AnalysisSig | None = (
+                analysis_signature(rec_folder) if parsed.kind == names.SHOT else ()
+            )
             prev = old.get(entry.name)
             if (
                 prev is not None
                 and prev.main_sig == main_sig
                 and prev.labels_sig == labels_sig
+                and prev.analysis_sig == result_sig
                 and main_sig is not None
                 and labels_sig is not None
+                and result_sig is not None
             ):
                 new[entry.name] = prev
                 continue
-            todo.append((entry.name, rec_folder, parsed.number, parsed.kind, main_sig, labels_sig))
+            todo.append(
+                (
+                    entry.name,
+                    rec_folder,
+                    parsed.number,
+                    parsed.kind,
+                    main_sig,
+                    labels_sig,
+                    result_sig,
+                )
+            )
         meta = cached.meta
 
-        def read(item: tuple[str, Path, int, str, _Sig, _Sig]) -> _CachedRecord:
-            _, rec_folder, number, kind, main_sig, labels_sig = item
+        def read(
+            item: tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None],
+        ) -> _CachedRecord:
+            _, rec_folder, number, kind, main_sig, labels_sig, result_sig = item
             try:
-                summary = _summarise(meta, rec_folder, number, kind)
+                result_names = None if result_sig is None else [f[0] for f in result_sig]
+                summary = _summarise(meta, rec_folder, number, kind, result_names)
             except _Transient as exc:
                 return _CachedRecord(None, None, None, str(exc), transient=True)
             except _Damaged as exc:
-                return _CachedRecord(None, main_sig, labels_sig, str(exc))
-            return _CachedRecord(summary, main_sig, labels_sig)
+                return _CachedRecord(None, main_sig, labels_sig, str(exc), result_sig)
+            if summary.analysis.transient or result_sig is None:
+                # A result file cannot be opened now: the record is shown, and the next read
+                # tries again (no signatures).
+                return _CachedRecord(summary, None, None, transient=True)
+            return _CachedRecord(summary, main_sig, labels_sig, analysis_sig=result_sig)
 
         if self.read_threads > 1 and len(todo) >= PARALLEL_MIN:
             threads = self.read_threads

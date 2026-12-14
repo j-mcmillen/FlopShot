@@ -21,6 +21,8 @@ Issue #40 is the record of this specification. [The shot record format](shot-rec
   - **Manifest only.** The app writes the manifest. The manifest gives the absolute paths of the original files in the data root.
   - **Manifest and copy.** The app copies each record folder into the export folder, then writes the manifest. The manifest gives the paths relative to the export folder.
 - **The copy does not change the files.** The app copies each file of a record folder without change. It does not encode an image again. It does not copy the temporary files (`*.tmp`) that a stopped label change can leave.
+- **The shot data is in the manifest.** Each line of the manifest has the shot data of the record: the best analysis result of the record ([shot record format](shot-record-format.md), section 12.2) and the paths of all its analysis result files (sections 6.2 and 6.6). The app reads the result files when it makes the export. Thus a result that the analysis wrote a short time before the export is in the manifest. In the mode "Manifest and copy", the analysis result files are in the copy, because the app copies each file of a record folder. A record without an analysis result stays in the export: its `analysis` is `null`.
+- **An analysis result file that the app cannot read.** There are two conditions. A damaged analysis result file keeps the record in the export: the record is in the manifest, its `analysis` is `null` (if no other result file counts) and `files.analysis_files` lists the file. A result file is damaged if it is not JSON, has a different format, or has a content that the app cannot use (for example, a number that is too large). An analysis result file that the app cannot read now (for example, a different program has the file open) skips the record: the app does not add the record to the manifest, it removes the copy of that record, and `export.json` gives the record with the reason `OSError: an analysis result file cannot be read now` (`skipped`). Thus the manifest does not give `null` for a result that is there.
 - **A new folder.** For a copy, the export folder must not exist. For the manifest only, the export folder must not exist or it must be empty.
 - **Free space.** Before a copy, the app adds the sizes of all files. It finds the disk of the export folder (the nearest folder of the path that exists). If this is the disk of the data root, 10 GB must stay free after the copy (the warning level of the capture app). Thus a session that records at the same time can continue to arm. On a different disk, 256 MiB must stay free. If there is not sufficient free space, the app does not start the copy.
 - **The manifest is written last.** The app writes `manifest.jsonl` after all the other files, first with a temporary name. Then it renames the file. Thus an export folder without `manifest.jsonl` is not complete. Do not use it.
@@ -58,6 +60,7 @@ Manifest only:
 | `filter` | text | The filter of the shot browser in words, for example `verdict pass; club 7i`. `all records` if there is no filter. |
 | `count` | number | The lines in `manifest.jsonl` |
 | `synthetic` | number | The lines in `manifest.jsonl` of records of synthetic sessions |
+| `with_analysis` | number | The lines in `manifest.jsonl` that have an analysis result (`analysis` is not `null`, section 6.6) |
 | `copy_files` | true or false | `true`: manifest and copy. `false`: manifest only. |
 | `skipped` | list | The records that the app could not read: `session` (folder name), `record`, `kind`, `reason` |
 | `manifest` | text | `"manifest.jsonl"` |
@@ -95,6 +98,8 @@ The session folder name, the record number and the kind together identify a reco
 | `radar_npy` | path | `radar.npy`, or `null` |
 | `detector_npy` | path | `detector.npy` of a missed-shot record, or `null` |
 | `truth_json` | path | `truth.json` of a record of a synthetic session ([shot record format](shot-record-format.md), section 13), or `null` |
+| `analysis_json` | path | The file of the best analysis result of the record ([shot record format](shot-record-format.md), section 12.2): `analysis.json` or `analysis_<n>.json`. `null` if `analysis` is `null` (section 6.6): the record has no analysis result that the app can read, or it is a missed-shot record. Thus the field has a path only if the line has the shot data of that file. |
+| `analysis_files` | list | The paths of all analysis result files of the record folder, in the sequence of `run`. The list includes a file that the app cannot read. Empty if the record has no analysis result file, and for a missed-shot record. |
 | `images` | list | One object for each image file: `camera` (`"a"` or `"b"`), `frame`, `path`, `encoding`, `width`, `height`. Empty for a missed-shot record. A frame without a file is not in the list. |
 
 ### 6.3 labels
@@ -136,6 +141,53 @@ For a missed-shot record, `trigger_us`, `radar_us`, `impact_us` and `detection_l
 
 The row of a controller time `t` in `radar.npy` is `(t - first_us) x fs / 1000000`.
 
+### 6.6 analysis
+
+The shot data of the record: the fields of the best analysis result that the data set tools use ([shot record format](shot-record-format.md), sections 12.2 and 12.10). The object is `null` in these conditions:
+
+- The record has no analysis result file. For example, the analysis was off, or the record is a missed-shot record.
+- The app cannot read an analysis result file of the record that counts. For example, the only file is damaged, or its `analysis_version` is not a version number. `files.analysis_files` then lists the file.
+- The `result` of the best result file is not `"ok"`, `"partial"` or `"failed"`. `files.analysis_files` then lists the file.
+
+If `analysis` is `null`, `files.analysis_json` is `null` too.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `file` | text | The name of the result file: `"analysis.json"` or `"analysis_<n>.json"`. `files.analysis_json` gives its path. |
+| `result` | text | `"ok"`, `"partial"` or `"failed"` (`result` of the result file) |
+| `run` | number | `run` of the result file |
+| `origin` | text | `"live"`, `"replay"` or `"benchmark"` |
+| `analysis_version` | text | The version of the analysis that made the result |
+| `cameras_used` | list, or `null` | The cameras that gave ball positions to the result: `["a", "b"]`, `["a"]`, `["b"]` or `[]`. One camera in the list: a result from one camera only (shot record format, section 12.8). `null` if the result file does not give a list. |
+| `error` | text | Why the result is `"failed"`. `null` if the result is not `"failed"`. |
+| `flags` | list | The names of the quality flags that apply (`quality.flags` of the result file), for example `["one_camera", "club_overlap"]`. The result file gives the keys, the value and the text of each flag. |
+| `shot` | object | One object for each shot data key (shot record format, section 12.5): `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg`. Each object has `value` (number, or `null`), `status` (`"measured"`, `"estimated"` or `"none"`) and `confidence` (0 to 1, or `null`). |
+
+The values of `shot` have the units of the result file: m/s for the speeds, degrees for the angles, RPM for the spin rate. A number of `shot` (`value` and `confidence`) is the number of the result file: the app does not round it, and a whole number stays a whole number (`7300` in the file is `7300` in the manifest, not `7300.0`). A value that the app cannot read as a value object of the format (shot record format, section 12.4) has the status `"none"`, the value `null` and the confidence `null`. This applies also to a `value` that is not a finite number (for example text, `true`, or `NaN`). A `confidence` that is not a finite number is `null`. The manifest does not contain the uncertainty and the method of a value, the radar values or the times: read them from the result file.
+
+Example of a result from one camera only:
+
+```json
+"analysis": {
+  "file": "analysis.json",
+  "result": "partial",
+  "run": 1,
+  "origin": "live",
+  "analysis_version": "0.5.0",
+  "cameras_used": ["a"],
+  "error": null,
+  "flags": ["one_camera", "club_overlap"],
+  "shot": {
+    "ball_speed_mps": {"value": 51.7, "status": "estimated", "confidence": 0.58},
+    "vla_deg": {"value": 18.4, "status": "estimated", "confidence": 0.65},
+    "hla_deg": {"value": 2.9, "status": "estimated", "confidence": 0.49},
+    "club_speed_mps": {"value": 37.6, "status": "estimated", "confidence": 0.54},
+    "spin_rate_rpm": {"value": 7300, "status": "estimated", "confidence": 0.65},
+    "spin_axis_deg": {"value": null, "status": "none", "confidence": null}
+  }
+}
+```
+
 ## 7. Changes to the format
 
 - A new field does not change `format_version`. A reader ignores the fields that it does not know.
@@ -147,3 +199,4 @@ The row of a controller time `t` in `radar.npy` is `(t - first_us) x fs / 100000
 | --- | --- | --- |
 | 1 | 2026-12 | First version (draft) |
 | 1 | 2026-12 | Synthetic sessions (issue #70). New fields: `synthetic` in `export.json` (section 5), `session.synthetic` and `files.truth_json` in the manifest (sections 6.1 and 6.2). No change of `format_version` (section 7). |
+| 1 | 2026-12 | Shot data (issue #92, task V5-T3). New fields: `with_analysis` in `export.json` (section 5), `files.analysis_json`, `files.analysis_files` and the object `analysis` in the manifest (sections 6.2 and 6.6). No change of `format_version` (section 7). |
