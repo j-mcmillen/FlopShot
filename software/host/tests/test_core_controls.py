@@ -227,6 +227,7 @@ def test_change_auto_limit_changes_the_auto_end(tmp_path: Path) -> None:
 
 def test_camera_controls_of_a_connected_camera(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
+    rig.frames.controls["a"]["exposure"] = -8.0
     rig.core.handle(cmd.SetCameraControls("a", {"exposure": -6, "gain": 2.5}))
     assert rig.frames.control_requests == [("a", {"exposure": -6.0, "gain": 2.5})]
     # The service sets them in its thread, then gives a "controls" event.
@@ -511,6 +512,7 @@ def test_preview_closed_before_the_record_ends_changes_no_mode(tmp_path: Path) -
 def test_two_quick_camera_controls_give_both_settings_events(tmp_path: Path) -> None:
     """core-controls F4a: the second command arrives before the first 'controls' event."""
     rig = Rig(tmp_path)
+    rig.frames.controls["a"]["exposure"] = -8.0
     pending: list[dict[str, float]] = []
     rig.frames.set_controls = lambda cam, c: pending.append(dict(c))  # type: ignore[method-assign]
     rig.core.handle(cmd.SetCameraControls("a", {"exposure": -6}))

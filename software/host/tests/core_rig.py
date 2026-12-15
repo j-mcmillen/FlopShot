@@ -14,6 +14,7 @@ import numpy as np
 from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Frame
 from flopshot.cameras.ring import FrameRing, RingLimits
 from flopshot.cameras.service import FrameExpired
+from flopshot.cameras.test_layer import EXPOSURE_UNIT
 from flopshot.core import outputs as out
 from flopshot.core.arm import StopsOut
 from flopshot.core.clock import ManualClock
@@ -103,9 +104,15 @@ class FakeFrames:
         self.pixels: dict[CameraId, str | None] = {"a": "8-bit grey", "b": "8-bit grey"}
         self.mode_requests: list[tuple[str, str]] = []
         self.control_requests: list[tuple[str, dict[str, float]]] = []
-        self.controls: dict[CameraId, dict[str, float]] = {
-            "a": {"exposure": -8.0, "gain": 0.0},
-            "b": {"exposure": -8.0, "gain": 0.0},
+        # Default -6.0 covers the firmware 0.6.1 8-flash sequence (12 462 us -> min -6).
+        self.controls: dict[CameraId, dict[str, Any]] = {
+            "a": {"exposure": -6.0, "gain": 0.0},
+            "b": {"exposure": -6.0, "gain": 0.0},
+        }
+        self.exposure_auto: dict[CameraId, bool | None] = {"a": False, "b": False}
+        self.exposure_unit: dict[CameraId, str | None] = {
+            "a": EXPOSURE_UNIT,
+            "b": EXPOSURE_UNIT,
         }
         self.reconnects: list[str] = []
 
@@ -129,15 +136,19 @@ class FakeFrames:
         return self.modes.get(camera)
 
     def settings(self, camera: CameraId) -> dict[str, Any] | None:
-        return {
+        out: dict[str, Any] = {
             "mode": self.modes.get(camera),
             "width": 16,
             "height": 8,
+            "exposure_auto": self.exposure_auto[camera],
             **self.controls[camera],
             "pixels": self.pixels[camera],
             "format": "GREY",
             "frame_note": None,
         }
+        if self.exposure_unit[camera] is not None:
+            out["exposure_unit"] = self.exposure_unit[camera]
+        return out
 
     def identity(self, camera: CameraId) -> DeviceIdentity | None:
         return DeviceIdentity(f"test camera {camera}", f"test://{camera}", None)
@@ -153,6 +164,8 @@ class FakeFrames:
         self.control_requests.append((camera, dict(controls)))
         if self.is_connected[camera]:
             self.controls[camera].update(controls)
+            if "exposure" in controls:
+                self.exposure_auto[camera] = False
 
     def reconnect(self, camera: CameraId) -> None:
         self.reconnects.append(camera)
