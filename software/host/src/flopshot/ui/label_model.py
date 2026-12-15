@@ -29,6 +29,13 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+# The limits of the agreement are the limits of the review queue (task V9-T4).
+from flopshot.labelling.review import (  # noqa: F401 (the names of the view)
+    BALL_CENTRE_AGREE_PX,
+    BALL_RADIUS_AGREE_PX,
+    CLUB_AGREE_PX,
+)
+from flopshot.labelling.review import agree as _agree_items
 from flopshot.storage import annotations as store
 from flopshot.storage.annotations import (
     Annotations,
@@ -41,13 +48,6 @@ from flopshot.storage.annotations import (
     Resolution,
 )
 
-#: Two ball circles agree if their centres are within this distance (pixels) ...
-BALL_CENTRE_AGREE_PX = 3.0
-#: ... and their radii within this difference (section 5.9.5, first values).
-BALL_RADIUS_AGREE_PX = 2.0
-#: Two club boxes agree if each edge and the club point are within this distance (pixels).
-#: First value; the review queue (task V9-T4) can change it.
-CLUB_AGREE_PX = 3.0
 #: The smallest radius of a ball circle and the smallest side of a club box (pixels).
 MIN_RADIUS = 2.0
 MIN_BOX_SIDE = 2.0
@@ -254,21 +254,9 @@ def with_attributes(
 
 
 def agree(a: Item, b: Item) -> bool:
-    """True if two items with geometry are for the same object (section 5.9.5)."""
-    if a.type != b.type:
-        return False
-    ga, gb = geometry_of(a), geometry_of(b)
-    if isinstance(ga, NewBall) and isinstance(gb, NewBall):
-        return (
-            math.hypot(ga.x - gb.x, ga.y - gb.y) <= BALL_CENTRE_AGREE_PX
-            and abs(ga.r - gb.r) <= BALL_RADIUS_AGREE_PX
-        )
-    if isinstance(ga, NewClub) and isinstance(gb, NewClub):
-        return all(
-            abs(u - v) <= CLUB_AGREE_PX
-            for u, v in zip(_club_values(ga), _club_values(gb), strict=True)
-        )
-    return False
+    """True if two items with geometry are for the same object (section 5.9.5): the rule of
+    the review queue (``flopshot.labelling.review.agree``)."""
+    return _agree_items(a, b)
 
 
 def same_source(a: Item, b: Item) -> bool:

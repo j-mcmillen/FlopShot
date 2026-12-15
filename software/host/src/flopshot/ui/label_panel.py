@@ -91,6 +91,10 @@ class LabelPanel(QWidget):
         self.post: Callable[[Callable[[], None]], Any] | None = None
         #: The records that the table selects (for the finder labels of several records).
         self.selected_records: Callable[[], list[Any]] = lambda: []
+        #: Show the next frame of the review queue (V9-T4). False: no next frame.
+        self.next_review: Callable[[], bool] = lambda: False
+        #: The frame to show when the next record shows (the review queue), or None.
+        self.target_frame: tuple[str, int] | None = None
         #: Go to the next (+1) or the previous (-1) record of the table. False: no record.
         self.step_record: Callable[[int], bool] = lambda _step: False
         self.summary: Any = None
@@ -223,6 +227,10 @@ class LabelPanel(QWidget):
                 self.images[(camera, frame.frame)] = frame.image
         self.index = len(self.frames) - 1 if self._enter_at_end and self.frames else 0
         self._enter_at_end = False
+        keys = [f.key for f in self.frames]
+        if self.target_frame in keys:
+            self.index = keys.index(self.target_frame)
+        self.target_frame = None
         self.annotations, self.drafts, self.selected = Annotations(), {}, None
         self.loaded = False
         self.problems = ()
@@ -364,6 +372,19 @@ class LabelPanel(QWidget):
             self.show_message(text)
         self._refresh()
         self._run(job, done, failed)
+        return True
+
+    def show_key(self, key: tuple[str, int]) -> bool:
+        """Show this frame of the shown record. False if the record has no such frame."""
+        self.flush()
+        keys = [f.key for f in self.frames]
+        if key not in keys:
+            return False
+        if keys.index(key) != self.index:
+            self.index = keys.index(key)
+            self.selected = None
+            self.drafts.clear()
+            self._show_frame()
         return True
 
     def _show_key(self, key: tuple[str, int] | None) -> None:
@@ -688,6 +709,12 @@ class LabelPanel(QWidget):
         frame = self.frame()
         if action is LabelAction.HELP:
             self.help.setVisible(not self.help.isVisible())
+        elif action is LabelAction.NEXT_REVIEW:
+            self.flush()
+            if not self.next_review():
+                self.show_message(
+                    'No next frame in the review queue (tab "Review queue", "Make the queue").'
+                )
         elif action is LabelAction.FINDER:
             self.finder_frame()
         elif action is LabelAction.FIT:
