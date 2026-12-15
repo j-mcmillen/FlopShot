@@ -54,6 +54,7 @@ def frame(
     vla: float = 25.0,
     hla: float = 0.0,
     phase: float = 0.5,
+    seed: int = 17,
 ) -> Frame:
     """One rendered frame of a slow shot: ``step_d`` ball diameters between two moving images
     (study profile, 1750 us), ``after`` flashes after the impact (None: the profile)."""
@@ -63,7 +64,7 @@ def frame(
     speed = step_d * BALL_D_M / (prof.period_us * 1e-6)
     shot = ShotSpec(ball_speed_mps=speed, vla_deg=vla, hla_deg=hla, launch_us=launch)
     pattern = profiles.pattern(prof, launch, phase * prof.period_us, after=after)
-    frames = render_shot(shot, geometry, rig, pattern, seed=17, renderer=Renderer(rig))
+    frames = render_shot(shot, geometry, rig, pattern, seed=seed, renderer=Renderer(rig))
     cams = synthetic_camera_calibration(rig)
     lo, hi = ball_radius_range_px(synthetic_session_calibration(geometry, rig), cams, cam)
     ctx = DetectContext(cam, 0, len(pattern.flashes()), lo, hi, camera_model=cams.cameras[cam])
@@ -174,6 +175,24 @@ def test_the_saturated_ball_at_rest_and_the_chain_at_0_5_m() -> None:
     assert not [
         b for b in detected(f) if math.hypot(b.x - first[0], b.y - first[1]) < 0.25 * first[2]
     ]
+    assert_found_in_the_limit(
+        f, [t for t in inside(f) if step_of(f, t) >= classic.OVERLAP_STEP_MIN_D]
+    )
+    assert_no_wrong_centre(f)
+
+
+def test_0_50m_chain_with_saturated_ball_at_rest_converges_in_camera_b() -> None:
+    # Regression test for PR #281 F1: reducing coarse ITERATIONS to 15 truncated convergence on
+    # 0.50 m camera B chains with a saturated ball at rest (1.119 px error, 3.15 x sigma).
+    f = frame(0.9, cam="b", distance=0.5, vla=35.0, hla=-5.0, phase=0.5, seed=27)
+    rest = f.truth[0]
+    assert rest[3]
+    near = [b for b in detected(f) if math.hypot(b.x - rest[0], b.y - rest[1]) < 0.25 * rest[2]]
+    assert near
+    rest_obs = min(near, key=lambda b: error(rest, b))
+    rest_err = error(rest, rest_obs)
+    assert rest_err < 0.5
+    assert rest_err / rest_obs.centre_sigma_px < 3.0
     assert_found_in_the_limit(
         f, [t for t in inside(f) if step_of(f, t) >= classic.OVERLAP_STEP_MIN_D]
     )
@@ -496,8 +515,8 @@ def test_definitely_needs_overlap_skips_step_10_refinement_and_falls_back(monkey
     # When step 12 gives no result on a skipped region, step 10 refinement still runs cleanly.
     monkeypatch.setattr(overlap, "fit_overlap", lambda *args, **kwargs: None)
     refine_calls[0] = 0
-    fallback = classic.balls_in_region(f.image, region, f.context, search)
-    assert refine_calls[0] > 0 or len(fallback) >= 0
+    classic.balls_in_region(f.image, region, f.context, search)
+    assert refine_calls[0] > 0
 
 
 def test_disc_union_and_sparse_union_fit_match_exact_geometry() -> None:
@@ -531,3 +550,104 @@ def test_disc_union_and_sparse_union_fit_match_exact_geometry() -> None:
     assert rob < 0.25
     assert abs(a_fit - 24.2) < 0.5
     np.testing.assert_allclose(c_fit, np.array([[c[0], c[1]] for c in circles]), atol=0.6)
+
+
+def test_fit_overlap_final_prune_pass_keeps_start_and_balls_aligned(monkeypatch) -> None:
+    from flopshot.analysis.detect import overlap
+
+    start = [(200.0 + 40.0 * k, 200.0, 25.0) for k in range(5)]
+    img = np.zeros((400, 500), dtype=np.uint8)
+    mask = np.zeros((400, 500), dtype=bool)
+    mask[160:240, 160:400] = True
+    prune_calls = 0
+
+    def fake_prune(*args, **kwargs):
+        nonlocal prune_calls
+        prune_calls += 1
+        return np.zeros(1)
+
+    def fake_shading_fit(
+        _img,
+        _use,
+        _bg,
+        _lens,
+        spheres,
+        _axis,
+        _phases,
+        _p_start=None,
+        *,
+        early_prune=False,
+        final=True,
+    ):
+        n = len(spheres)
+        balls = tuple(ball(s[0], y=s[1], r=s[2]) for s in spheres)
+        fit = overlap.OverlapFit(
+            balls=balls,
+            start=(),
+            outline_mismatch=0.0,
+            rms_dn=1.0,
+            robust_dn=1.0,
+            noise_dn=1.0,
+            iterations=1,
+            converged=True,
+            pixels=100,
+            spheres=tuple(spheres),
+        )
+        # Keep dropping the last sphere on every coarse pass, even on the final pass.
+        keep = [True] * (n - 1) + [False] if not final else [True] * n
+        return fit, keep, np.zeros(3 * n + 8)
+
+    monkeypatch.setattr(overlap, "_prune_params", fake_prune)
+    monkeypatch.setattr(overlap, "_shading_fit", fake_shading_fit)
+    got = overlap.fit_overlap(img, mask, r_min=20.0, r_max=30.0, n_max=5, start=start)
+    assert got is not None
+    assert prune_calls == overlap.PRUNE_PASSES
+    assert len(got.start) == len(got.balls) == 5 - overlap.PRUNE_PASSES
+
+
+def test_early_collapsed_uses_distorted_outline_and_handles_none(monkeypatch) -> None:
+    from flopshot.analysis.calibration import CameraModel
+    from flopshot.analysis.detect import overlap, shading
+
+    model = CameraModel(
+        fx_px=1420.0,
+        fy_px=1415.0,
+        cx_px=645.0,
+        cy_px=395.0,
+        dist=(-0.25, 0.08, 0.0, 0.0, 0.0),
+        width_px=1280,
+        height_px=800,
+    )
+    lens = shading._Lens.of(model, (800, 1280))
+    # Spheres far apart: fast pre-check returns False without calling _outline.
+    monkeypatch.setattr(
+        shading,
+        "_outline",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unexpected _outline call")),
+    )
+    assert not overlap._early_collapsed(
+        lens,
+        np.array([[400.0, 400.0], [500.0, 400.0]]),
+        np.array([40.0, 40.0]),
+    )
+
+    # Pre-check triggers, but outline distance >= 0.95 * PRUNE_STEP_D * (or0 + or1): returns False.
+    monkeypatch.undo()
+    c_mid = np.array([[100.0, 100.0], [109.5, 100.0]])
+    r_mid = np.array([40.0, 40.0])
+    out0 = shading._outline(lens, np.array([100.0, 100.0, 40.0, 0.0, 0.0, 0.0]))
+    out1 = shading._outline(lens, np.array([109.5, 100.0, 40.0, 0.0, 0.0, 0.0]))
+    assert out0 is not None and out1 is not None
+    assert math.hypot(out0[0] - out1[0], out0[1] - out1[1]) > (
+        0.95 * overlap.PRUNE_STEP_D * (out0[2] + out1[2])
+    )
+    assert not overlap._early_collapsed(lens, c_mid, r_mid)
+
+    # Under barrel distortion, sphere separation 8.5 px (> 0.095 * 80) is still collapsed in
+    # distorted outline space (< 0.95 * PRUNE_STEP_D * (or0 + or1)): returns True.
+    c_close = np.array([[100.0, 100.0], [108.5, 100.0]])
+    assert overlap._early_collapsed(lens, c_close, r_mid)
+
+    # Degenerate _outline returning None does not crash.
+    monkeypatch.setattr(shading, "_outline", lambda *_a, **_kw: None)
+    assert not overlap._early_collapsed(lens, c_close, r_mid)

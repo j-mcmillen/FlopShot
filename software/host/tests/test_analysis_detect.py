@@ -726,3 +726,116 @@ def test_shade_sparse_batched_matches_scalar_calls() -> None:
         for j in range(3):
             np.testing.assert_allclose(b_jl[j][mask], s_jl[j], atol=1e-12, rtol=1e-12)
             np.testing.assert_allclose(b_jg[j][mask], s_jg[j], atol=1e-12, rtol=1e-12)
+
+
+def test_samples_edge_cache_does_not_alias_shifted_sub_indices() -> None:
+    lens = shading._Lens.of(None, (800, 1280))
+    xs = np.arange(590.0, 695.0, dtype=np.float64)
+    ys = np.arange(350.0, 455.0, dtype=np.float64)
+    gx, gy = np.meshgrid(xs, ys)
+    px, py = gx.ravel(), gy.ravel()
+    sub = shading.sub_grid(4)
+    sub_cache = shading._SubRayCache(lens, px, py, sub)
+    edge_cache: list = [None, None]
+    r = 30.0
+    lim = r * 1.02 + shading.EDGE_BAND_PX + 3.0
+    for cx in (640.0, 641.0, 643.0):
+        p = np.array([cx, 400.0, r, 0.0, 0.0, 0.0])
+        idx = np.flatnonzero((px - cx) ** 2 + (py - 400.0) ** 2 <= lim * lim)
+        cached = shading._samples(
+            lens,
+            px[idx],
+            py[idx],
+            p,
+            sub,
+            sub_cache=sub_cache,
+            sub_indices=idx,
+            edge_cache=edge_cache,
+        )
+        uncached = shading._samples(lens, px[idx], py[idx], p, sub)
+        np.testing.assert_array_equal(cached.owner, uncached.owner)
+        np.testing.assert_array_equal(cached.weight, uncached.weight)
+        for comp_c, comp_u in zip(cached.rays, uncached.rays, strict=True):
+            assert float(np.max(np.abs(comp_c - comp_u))) == 0.0
+
+
+def test_shade_sparse_chunk_handles_more_than_chunk_size_without_work() -> None:
+    lens = shading._Lens.of(None, (800, 1280))
+    n = shading._SHADE_CHUNK + 232
+    xs = np.linspace(570.0, 710.0, n)
+    ys = np.linspace(330.0, 470.0, n)
+    dx, dy, dz = lens.rays(xs, ys)
+    w = np.ones(n, dtype=np.float64)
+    p = np.array([640.0, 400.0, 48.0, 0.0, 0.0, 0.0])
+    c, c0, dist, sin_a, alpha, inv_r0, dalpha_r, ddist_r = shading._sphere_state(lens, p)
+    across = 4.0
+    half_band = 0.5 / (lens.f * across)
+    cos_lo = math.cos(alpha + half_band)
+    cos_hi = math.cos(alpha - half_band)
+
+    idx_c, val_c, jl_c, jg_c = shading._shade_sparse_chunk(
+        dx,
+        dy,
+        dz,
+        w,
+        lens.f,
+        lens.model.fx_px,
+        lens.model.fy_px,
+        across,
+        c[0],
+        c[1],
+        c[2],
+        c0[0],
+        c0[1],
+        c0[2],
+        dist,
+        sin_a,
+        alpha,
+        inv_r0,
+        dalpha_r,
+        ddist_r,
+        0.5,
+        -0.4,
+        -1.2,
+        cos_lo,
+        cos_hi,
+        need_light=True,
+        need_geom=True,
+        work=None,
+    )
+    idx_s, val_s, jl_s, jg_s = shading._shade_sparse(
+        dx,
+        dy,
+        dz,
+        w,
+        lens.f,
+        lens.model.fx_px,
+        lens.model.fy_px,
+        across,
+        c[0],
+        c[1],
+        c[2],
+        c0[0],
+        c0[1],
+        c0[2],
+        dist,
+        sin_a,
+        alpha,
+        inv_r0,
+        dalpha_r,
+        ddist_r,
+        0.5,
+        -0.4,
+        -1.2,
+        cos_lo,
+        cos_hi,
+        need_light=True,
+        need_geom=True,
+        work=None,
+    )
+    assert jl_c is not None and jg_c is not None and jl_s is not None and jg_s is not None
+    np.testing.assert_array_equal(idx_c, idx_s)
+    np.testing.assert_allclose(val_c, val_s, atol=1e-12, rtol=1e-12)
+    for j in range(3):
+        np.testing.assert_allclose(jl_c[j], jl_s[j], atol=1e-12, rtol=1e-12)
+        np.testing.assert_allclose(jg_c[j], jg_s[j], atol=1e-12, rtol=1e-12)

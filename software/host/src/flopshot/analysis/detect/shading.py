@@ -328,8 +328,10 @@ def _samples(
     cos_hi = math.cos(alpha - band_rad) if alpha > band_rad else 2.0
     cos_lo = math.cos(alpha + band_rad) if alpha + band_rad < math.pi else -2.0
     edge = (cosg >= cos_lo) & (cosg <= cos_hi)
-    if edge_cache is not None and edge_cache[0] is not None and np.array_equal(edge, edge_cache[0]):
-        return edge_cache[1]
+    # ``edge_cache`` assumes fixed ``(px, py)``; dynamic slices (``sub_indices``) must not reuse it.
+    edge_slot = edge_cache if sub_indices is None else None
+    if edge_slot is not None and edge_slot[0] is not None and np.array_equal(edge, edge_slot[0]):
+        return edge_slot[1]
     idx_c = np.flatnonzero(~edge)
     idx_e = np.flatnonzero(edge)
     if idx_e.size:
@@ -354,9 +356,9 @@ def _samples(
         else np.ones(idx_c.size)
     )
     res = _Samples(rays, owner, weight, px.size, math.sqrt(k))
-    if edge_cache is not None:
-        edge_cache[0] = edge
-        edge_cache[1] = res
+    if edge_slot is not None:
+        edge_slot[0] = edge
+        edge_slot[1] = res
     return res
 
 
@@ -394,7 +396,7 @@ class _ShadeWork:
     )
 
     def __init__(self, size: int = _SHADE_CHUNK) -> None:
-        n = max(1, min(size, _SHADE_CHUNK))
+        n = max(1, size)
         self.b = np.empty(n, dtype=np.float64)
         self.u_c = np.empty(n, dtype=np.float64)
         self.u_a = np.empty(n, dtype=np.float64)

@@ -77,7 +77,7 @@ OUTLINE_HUBER_PX = 1.5
 COUNT_MARGIN_FRACTION = 0.03
 #: Stage 2: the most iterations of the first phase, the step of each centre under which a phase
 #: stops (px), and the relative decrease of the cost under which a phase stops.
-ITERATIONS = 15
+ITERATIONS = 30
 CONVERGED_PX = 2e-3
 COST_RTOL = 1e-5
 #: The first phase uses a grid of COARSE_GRID x COARSE_GRID samples in a pixel near an
@@ -658,7 +658,7 @@ def fit_overlap(
         if got2 is None:
             return None
         fitted, keep, p_out = got2
-        if all(keep) or not any(keep):
+        if all(keep) or not any(keep) or prune_pass == PRUNE_PASSES:
             break
         # A sphere that the image does not need (a weak brightness, or the same image as an
         # other sphere): the coarse fit again without it, from the fitted values.
@@ -794,7 +794,6 @@ def _shading_fit(
         q: np.ndarray,
         grid: tuple[np.ndarray, np.ndarray],
         sub_cache: shading._SubRayCache | None = None,
-        edge_caches: list[list] | None = None,
     ) -> _BallSamples:
         c, rk = geometry(q)
         smps: list[shading._Samples] = []
@@ -814,7 +813,7 @@ def _shading_fit(
                 center_rays=c_rays,
                 sub_cache=sub_cache,
                 sub_indices=idx,
-                edge_cache=None if edge_caches is None else edge_caches[k],
+                edge_cache=None,
             )
             smps.append(s)
             pix_idxs.append(idx)
@@ -1108,7 +1107,6 @@ def _shading_fit(
     sub_cache: shading._SubRayCache | None = (
         None if phases[0][0] == 1 else shading._SubRayCache(lens, px, py, grid)
     )
-    edge_caches: list[list] | None = None if phases[0][0] == 1 else [[None, None] for _ in range(n)]
     at = geometry(p)
     phase_conv_px = CONVERGED_PX if final else _COARSE_CONVERGED_PX
     phase_cost_rtol = COST_RTOL if final else _COARSE_COST_RTOL
@@ -1116,8 +1114,7 @@ def _shading_fit(
         grid = shading.sub_grid(grid_n)
         if grid_n != phases[0][0]:
             sub_cache = None if grid_n == 1 else shading._SubRayCache(lens, px, py, grid)
-            edge_caches = None if grid_n == 1 else [[None, None] for _ in range(n)]
-        balls = balls_of(p, grid, sub_cache, edge_caches)
+        balls = balls_of(p, grid, sub_cache)
         at = geometry(p)
         converged = False
         dirty = True
@@ -1173,17 +1170,14 @@ def _shading_fit(
                 if float(np.min(amps_cur)) < 0.30 * float(np.median(amps_cur)):
                     break
                 c_cur, r_cur = geometry(p)
-                diff = c_cur[:, None, :] - c_cur[None, :, :]
-                dist2 = np.sum(diff * diff, axis=2) + np.eye(n) * 1e9
-                rsum = (r_cur[:, None] + r_cur[None, :]) * 0.095
-                if bool(np.any(dist2 < rsum * rsum)):
+                if _early_collapsed(lens, c_cur, r_cur):
                     break
             # The samples of the outline band are made again after a large move.
             cq, rq = geometry(p)
             if max(float(np.max(np.abs(cq - at[0]))), float(np.max(np.abs(rq - at[1])))) > (
                 RESAMPLE_PX
             ):
-                balls = balls_of(p, grid, sub_cache, edge_caches)
+                balls = balls_of(p, grid, sub_cache)
                 at = (cq, rq)
             if (
                 float(np.max(np.abs(accepted[:i_ab]))) < phase_conv_px
@@ -1195,7 +1189,7 @@ def _shading_fit(
     if dirty or last_val is None:
         cq, rq = geometry(p)
         if max(float(np.max(np.abs(cq - at[0]))), float(np.max(np.abs(rq - at[1])))) > RESAMPLE_PX:
-            balls = balls_of(p, grid, sub_cache, edge_caches)
+            balls = balls_of(p, grid, sub_cache)
         jac, val = jacobian(p, balls)
         res = residuals(val)
         np.multiply(jac, shading._robust(res), out=jtw_buf)
@@ -1297,6 +1291,35 @@ def _shading_fit(
         spheres=tuple((float(c[k, 0]), float(c[k, 1]), float(rk[k])) for k in range(n)),
     )
     return fit, keep, p
+
+
+def _early_collapsed(lens: shading._Lens, c_cur: np.ndarray, r_cur: np.ndarray) -> bool:
+    """True when two spheres are close enough in distorted outline space to trigger pruning."""
+    diff = c_cur[:, None, :] - c_cur[None, :, :]
+    dist2 = np.sum(diff * diff, axis=2)
+    np.fill_diagonal(dist2, math.inf)
+    rsum = (r_cur[:, None] + r_cur[None, :]) * 0.15
+    if not bool(np.any(dist2 < rsum * rsum)):
+        return False
+    n = c_cur.shape[0]
+    outlines = [
+        shading._outline(
+            lens,
+            np.array([float(c_cur[k, 0]), float(c_cur[k, 1]), float(r_cur[k]), 0.0, 0.0, 0.0]),
+        )
+        for k in range(n)
+    ]
+    for i in range(n):
+        oi = outlines[i]
+        if oi is None:
+            continue
+        for j in range(i + 1, n):
+            oj = outlines[j]
+            if oj is None:
+                continue
+            if math.hypot(oi[0] - oj[0], oi[1] - oj[1]) < 0.95 * PRUNE_STEP_D * (oi[2] + oj[2]):
+                return True
+    return False
 
 
 def _needed(balls: list[OverlapBall]) -> list[bool]:
