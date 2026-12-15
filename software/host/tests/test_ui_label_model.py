@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import Qt
 
-from flopshot.storage.annotations import Item, NewBall, NewClub
+from flopshot.storage.annotations import KEEP, Annotations, Item, NewBall, NewClub
 from flopshot.ui import label_model as lm
 from flopshot.ui.keys import (
     TAG_KEYS,
@@ -215,3 +215,36 @@ def test_a_draft_tells_if_the_shape_changed() -> None:
 def test_item_text_gives_the_values_the_source_and_the_confidence() -> None:
     text = lm.item_text(ball(7, 300.2, 560.4, 48.1, confidence=0.98, flash=2))
     assert text == "#7 ball (300.2, 560.4) r 48.1, flash 2  [finder classic 0.1.0 0.98]"
+
+
+def test_a_confirmation_keeps_the_old_values_or_uses_the_values_of_the_draft() -> None:
+    """Fix B-2: without a draft the store copies the values (KEEP); a draft can set flash and
+    at_rest to "not known" and partial to False."""
+    from dataclasses import replace
+
+    finder = ball(1, 100, 100, 40, partial=True)
+    vlm = ball(2, 100.5, 100, 40, source="vlm", version="m", flash=2, at_rest=True)
+    a = Annotations(items=(finder, vlm))
+    command = lm.item_command(a, finder, None, "2026-12-21T10:00:00.000000Z")
+    assert command is not None
+    (item,) = command.new_items
+    assert (item["flash"], item["at_rest"], item["partial"]) == (2, True, True)
+    cleared = replace(lm.geometry_of(finder), flash=None, at_rest=None, partial=False)
+    command = lm.item_command(a, finder, lm.Draft(1, cleared), "2026-12-21T10:00:00.000000Z")
+    assert command is not None
+    (item,) = command.new_items
+    assert (item["flash"], item["at_rest"], item["partial"]) == (None, None, False)
+    moved = replace(cleared, x=110.0)
+    command = lm.item_command(a, finder, lm.Draft(1, moved), "2026-12-21T10:00:00.000000Z")
+    assert command is not None
+    (item,) = command.new_items
+    assert (item["x"], item["flash"], item["at_rest"], item["partial"]) == (
+        110.0,
+        None,
+        None,
+        False,
+    )
+    (res,) = lm.complete_resolutions(a, "a", 0, ["ball"], {})
+    assert (res.flash, res.at_rest, res.partial) == (KEEP,) * 3
+    (res,) = lm.complete_resolutions(a, "a", 0, ["ball"], {1: lm.Draft(1, moved)})
+    assert (res.action, res.flash, res.partial) == ("correct", None, False)

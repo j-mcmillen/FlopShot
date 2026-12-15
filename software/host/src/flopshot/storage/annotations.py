@@ -17,14 +17,14 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
 from flopshot.storage import names
 from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.fileio import write_json_atomic
-from flopshot.storage.reader import FormatError
+from flopshot.storage.reader import FormatError, frame_file_problem
 
 FILE_NAME = names.ANNOTATIONS_JSON
 FORMAT = "flopshot-annotations"
@@ -144,6 +144,18 @@ class ReadResult:
     problems: tuple[str, ...]  # texts for the user: ignored items, state/history mismatch
 
 
+class _Keep(Enum):
+    KEEP = "keep"
+
+    def __repr__(self) -> str:
+        return "KEEP"
+
+
+#: The value "keep" of ``flash``, ``at_rest`` and ``partial`` in ``confirm``, ``correct`` and
+#: ``Resolution``: the new item copies the old value. ``None`` is a different value: "not known".
+KEEP = _Keep.KEEP
+
+
 # ---------------------------------------------------------------- new geometry (no id yet)
 
 
@@ -189,15 +201,17 @@ class Resolution:
     ``partial`` can change. action "correct": ``geometry`` is the new geometry.
     action "remove": the object is not there. ``item_ids``: all the items of the same object
     (section 5.9.5, two sources); for "confirm", ``selected`` is the id whose geometry is kept.
+    ``flash``/``at_rest``/``partial``: ``KEEP`` copies the old value (as ``confirm`` and
+    ``correct``); any other value is used, also ``None`` ("not known") and ``partial`` False.
     """
 
     action: Literal["confirm", "correct", "remove"]
     item_ids: tuple[int, ...]
     selected: int | None = None
     geometry: NewGeometry | None = None
-    flash: int | None = None
-    at_rest: bool | None = None
-    partial: bool | None = None
+    flash: int | None | _Keep = KEEP
+    at_rest: bool | None | _Keep = KEEP
+    partial: bool | _Keep = KEEP
 
 
 @dataclass(frozen=True)
@@ -206,12 +220,21 @@ class Command:
 
     ``new_items``: the items to add, without an id (the store gives the ids, in sequence).
     ``state_changes``: (id, old state expected on the disk, new state).
+    ``completes``: (camera, frame, kinds) of each frame that a person completes. When the
+    command is applied, each current item of these kinds in that frame from a different source
+    must be resolved by the command, else ``ConflictError`` (section 5.9.6, "Completion fails").
+    ``outdates``: (source, source_version, camera, frame, kinds) of a new examination. When the
+    command is applied, each current item of that source, version and kinds in that frame that
+    is not in ``state_changes`` also gets the state "outdated" (an item that a different
+    program added after the read).
     """
 
     source: str
     utc: str
     new_items: tuple[Mapping[str, Any], ...]
     state_changes: tuple[tuple[int, str, str], ...]
+    completes: tuple[tuple[str, int, tuple[str, ...]], ...] = ()
+    outdates: tuple[tuple[str, str | None, str, int, tuple[str, ...]], ...] = ()
 
 
 class ConflictError(RuntimeError):
@@ -319,12 +342,14 @@ def examine(
         ):
             if it.type == kind or (it.type == "examination" and it.kind == kind):
                 state_changes.append((it.id, "active", "outdated"))
-    # A tag that the same source (same version) already gave in the frame is not added again.
+    # A tag that the same source (same version and prompt version) already gave in the frame
+    # is not added again.
     known_tags = {
         it.tag
         for it in annotations.current_items(
             camera=camera, frame=frame, type="tag", source=source, source_version=source_version
         )
+        if it.prompt_version == prompt_version
     }
     new_items: list[dict[str, Any]] = []
     rest = list(items)
@@ -340,7 +365,8 @@ def examine(
                 continue
             known_tags.add(geometry.tag)
         new_items.append(_label_item(base, geometry, source))
-    return Command(source, utc, tuple(new_items), tuple(sorted(state_changes)))
+    outdates = ((source, source_version, camera, frame, kinds),) if kinds else ()
+    return Command(source, utc, tuple(new_items), tuple(sorted(state_changes)), outdates=outdates)
 
 
 def add_items(
@@ -365,7 +391,14 @@ def add_items(
 
 
 def correct(
-    annotations: Annotations, item_ids: Sequence[int], geometry: NewGeometry, utc: str
+    annotations: Annotations,
+    item_ids: Sequence[int],
+    geometry: NewGeometry,
+    utc: str,
+    *,
+    flash: int | None | _Keep = KEEP,
+    at_rest: bool | None | _Keep = KEEP,
+    partial: bool | _Keep = KEEP,
 ) -> Command:
     """A person corrects one object (section 5.9.5): one new human item with ``geometry``,
     ``replaces`` = ``item_ids``; each old item gets the state "replaced".
@@ -376,8 +409,10 @@ def correct(
     Values that the new item copies (section 5.9.5, "unless the person changes them"):
     ``flash`` and ``at_rest`` come from the geometry; if they are None, from the first old item
     (in the sequence of ``item_ids``) that has a value. ``partial`` is True if the geometry or
-    the first old item has True. To clear ``partial``, use ``complete_frame`` with a
-    ``Resolution`` that gives ``partial`` False.
+    the first old item has True.
+
+    ``flash``, ``at_rest``, ``partial``: a value that is not ``KEEP`` wins over these rules,
+    also ``None`` ("not known") and ``partial`` False.
     """
     old = _current_object(annotations, item_ids)
     if _geometry_type(geometry) != old[0].type:
@@ -385,6 +420,7 @@ def correct(
             f"correct: the geometry is a {_geometry_type(geometry)}, the items are {old[0].type}"
         )
     item = _correction_item(old, geometry, utc)
+    _set_flags(item, flash, at_rest, partial)
     return Command("human", utc, (item,), _replace_changes(old))
 
 
@@ -394,14 +430,15 @@ def confirm(
     selected: int,
     utc: str,
     *,
-    flash: int | None = None,
-    at_rest: bool | None = None,
-    partial: bool | None = None,
+    flash: int | None | _Keep = KEEP,
+    at_rest: bool | None | _Keep = KEEP,
+    partial: bool | _Keep = KEEP,
 ) -> Command:
     """A person confirms one object (section 5.9.5): one new human item with a copy of the
     geometry (or the tag) of ``selected``; ``replaces`` = ``item_ids``, ``confirmed_from`` =
-    ``selected``. ``flash`` and ``at_rest``: None copies the value of ``selected``, else the
-    first value that is not None of the other items. ``partial``: None copies ``selected``."""
+    ``selected``. ``flash`` and ``at_rest``: ``KEEP`` copies the value of ``selected``, else the
+    first value that is not None of the other items. ``partial``: ``KEEP`` copies ``selected``.
+    Any other value is used, also ``None`` ("not known")."""
     old = _current_object(annotations, item_ids)
     item = _confirmation_item(old, selected, utc, flash, at_rest, partial)
     return Command("human", utc, (item,), _replace_changes(old))
@@ -462,12 +499,7 @@ def complete_frame(
             geometry = res.geometry
             item = _correction_item(old, geometry, utc)
             # A resolution gives the flags explicitly; they win over the copied values.
-            if res.flash is not None and item["type"] != "tag":
-                item[FLASH_KEY] = res.flash
-            if res.at_rest is not None and item["type"] == "ball":
-                item["at_rest"] = res.at_rest
-            if res.partial is not None and item["type"] != "tag":
-                item["partial"] = res.partial
+            _set_flags(item, res.flash, res.at_rest, res.partial)
             new_items.append(item)
             changes.extend(_replace_changes(old))
         else:
@@ -484,7 +516,9 @@ def complete_frame(
         )
     base = _base("human", None, None, camera, frame, utc)
     new_items.extend({**base, "type": "examination", "kind": kind} for kind in kinds)
-    return Command("human", utc, tuple(new_items), tuple(changes))
+    return Command(
+        "human", utc, tuple(new_items), tuple(changes), completes=((camera, frame, kinds),)
+    )
 
 
 def undo(annotations: Annotations, utc: str) -> Command:
@@ -547,6 +581,42 @@ def apply_command(annotations: Annotations, command: Command) -> Annotations:
                 "program changed it. Nothing was written. Read the file again."
             )
         changed[item_id] = dataclasses.replace(it, state=new)
+    order = [change[0] for change in command.state_changes]
+    # A new examination outdates the older items in the content at apply time, also the items
+    # that a different program added after the read (section 5.9.6, "New examination").
+    for source, version, camera, frame, kinds in command.outdates:
+        for it in annotations.items:
+            if (
+                it.state == "active"
+                and it.id not in changed
+                and (it.source, it.source_version, it.camera, it.frame)
+                == (
+                    source,
+                    version,
+                    camera,
+                    frame,
+                )
+                and _kind_of(it) in kinds
+            ):
+                changed[it.id] = dataclasses.replace(it, state="outdated")
+                order.append(it.id)
+    # Completion fails (section 5.9.6): each current item of a completed kind from a different
+    # source must be resolved by this command, in the content at apply time.
+    for camera, frame, kinds in command.completes:
+        missing = [
+            it.id
+            for it in annotations.items
+            if changed.get(it.id, it).state == "active"
+            and (it.camera, it.frame) == (camera, frame)
+            and it.type in kinds
+            and it.source != "human"
+        ]
+        if missing:
+            raise ConflictError(
+                f"camera {camera} frame {frame}: the items {_ids_text(missing)} have no "
+                "decision: a different program added them. Nothing was written. Read the file "
+                "again and decide each item."
+            )
     next_id = _next_id(annotations)
     new_items: list[Item] = []
     for raw in command.new_items:
@@ -568,7 +638,7 @@ def apply_command(annotations: Annotations, command: Command) -> Annotations:
     result = {it.id: it.state for it in items}
     _check_no_active_replaced_items(items, result, [i for i, it in changed.items() if it.current])
     history = list(annotations.history)
-    history.extend(_history_entries(command, new_items, changed, by_id))
+    history.extend(_history_entries(command, new_items, changed, by_id, order))
     return Annotations(tuple(items), tuple(history), annotations.extra, annotations.ignored)
 
 
@@ -593,7 +663,7 @@ def write_command(record_dir: Path, command: Command) -> Annotations:
     else:
         current = Annotations()
     _check_new_items(command, frames, record_dir.name)
-    if not command.new_items and not command.state_changes:
+    if not command.new_items and not command.state_changes and not command.outdates:
         return current
     new = apply_command(current, command)
     write_json_atomic(path, annotations_to_json(new))
@@ -689,8 +759,8 @@ def _frame_table(record_dir: Path) -> dict[tuple[str, int], _Frame] | None:
             if not isinstance(fr, dict) or not _is_int(fr.get("frame")):
                 continue
             file = fr.get("file")
-            if not isinstance(file, str) or not file or not (record_dir / file).is_file():
-                continue
+            if frame_file_problem(record_dir, file) or not (record_dir / file).is_file():
+                continue  # no image file, or a name out of the record folder (ignored)
             width = fr.get("width") if _is_int(fr.get("width")) else None
             height = fr.get("height") if _is_int(fr.get("height")) else None
             table[(camera, fr["frame"])] = _Frame(width, height)
@@ -1121,9 +1191,9 @@ def _confirmation_item(
     old: Sequence[Item],
     selected: int,
     utc: str,
-    flash: int | None,
-    at_rest: bool | None,
-    partial: bool | None,
+    flash: int | None | _Keep,
+    at_rest: bool | None | _Keep,
+    partial: bool | _Keep,
 ) -> dict[str, Any]:
     chosen = next((o for o in old if o.id == selected), None)
     if chosen is None:
@@ -1139,9 +1209,9 @@ def _confirmation_item(
             chosen.x,
             chosen.y,
             chosen.r,
-            flash=flash if flash is not None else _first(flashes),
-            at_rest=at_rest if at_rest is not None else _first([o.at_rest for o in ordered]),
-            partial=partial if partial is not None else bool(chosen.partial),
+            flash=flash if flash is not KEEP else _first(flashes),
+            at_rest=at_rest if at_rest is not KEEP else _first([o.at_rest for o in ordered]),
+            partial=partial if partial is not KEEP else bool(chosen.partial),
         )
     elif chosen.type == "club":
         assert chosen.box_x_min is not None and chosen.box_y_min is not None
@@ -1154,8 +1224,8 @@ def _confirmation_item(
             chosen.box_y_max,
             chosen.x,
             chosen.y,
-            flash=flash if flash is not None else _first(flashes),
-            partial=partial if partial is not None else bool(chosen.partial),
+            flash=flash if flash is not KEEP else _first(flashes),
+            partial=partial if partial is not KEEP else bool(chosen.partial),
         )
     else:
         geometry = NewTag(chosen.tag or "", chosen.note or "")
@@ -1164,6 +1234,28 @@ def _confirmation_item(
     item["replaces"] = [o.id for o in old]
     item["confirmed_from"] = chosen.id
     return item
+
+
+def _set_flags(
+    item: dict[str, Any],
+    flash: int | None | _Keep,
+    at_rest: bool | None | _Keep,
+    partial: bool | _Keep,
+) -> None:
+    """Put the values that are not ``KEEP`` in a new ball or club item (a tag has no flags)."""
+    if item["type"] == "tag":
+        return
+    _check_flags(
+        None if flash is KEEP else flash,
+        None if at_rest is KEEP else at_rest,
+        False if partial is KEEP else partial,
+    )
+    if flash is not KEEP:
+        item[FLASH_KEY] = flash
+    if at_rest is not KEEP and item["type"] == "ball":
+        item["at_rest"] = at_rest
+    if partial is not KEEP:
+        item["partial"] = partial
 
 
 def _tag_copy(base: Mapping[str, Any], chosen: Item) -> dict[str, Any]:
@@ -1246,12 +1338,12 @@ def _history_entries(
     new_items: Sequence[Item],
     changed: Mapping[int, Item],
     before: Mapping[int, Item],
+    order: Sequence[int],
 ) -> list[HistoryEntry]:
     """One entry for each item. The sequence: each new item, then the items that it replaces;
     then the other changes (section 5.9.11)."""
     entries: list[HistoryEntry] = []
     done: set[int] = set()
-    order = [change[0] for change in command.state_changes]
 
     def change_entry(item_id: int) -> None:
         if item_id in done or item_id not in changed:
