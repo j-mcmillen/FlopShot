@@ -853,6 +853,7 @@ def test_a_frame_file_out_of_the_record_folder_is_refused(
     shot = reader.read_shot(record, load_images=True)
     frame = shot.cameras["a"].frames[0]
     assert frame.file is None and frame.image is None
+    assert "not" in shot.frame_problems[("a", 0)]
     assert "ignored" in caplog.text
     frame.file = name
     assert reader.load_frame_image(record, frame) is None
