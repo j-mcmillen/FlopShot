@@ -79,7 +79,9 @@ WALL_H = 151.0
 
 # Gussets behind the wall
 GUSSET_T = 4.0
-GUSSET_PROFILE = [(4.0, 4.0), (75.0, 4.0), (75.0, 10.0), (4.0, 151.0)]  # (y, z)
+# (y, z). Revision 2: the gussets end 4 mm before the rear edge of the base, so that they
+# do not overhang the rounded corners of the base (revision 1: y = 75).
+GUSSET_PROFILE = [(4.0, 4.0), (71.0, 4.0), (71.0, 10.0), (4.0, 151.0)]
 
 # Loops for cable ties on the rear face of the wall (a tunnel along x between
 # the wall and a cover). The cables go down the rear of the wall on the covers.
@@ -216,7 +218,7 @@ COUPON_BOSS_D_BASE = 11.0
 COUPON_BOSS_D_TIP = 7.0
 
 # Check values
-TOWER_VOLUME = 157813.2   # tower revision 2 must not change without a reason (mm^3)
+TOWER_VOLUME = 155365.2   # tower revision 2 must not change without a reason (mm^3)
 BED = 256.0               # Bambu Lab P1S bed side (E10)
 BED_MARGIN = 5.0          # margin at each edge of the bed (study 13.1)
 BED_EXCLUDE = (18.0, 28.0)  # area at the front-left corner where the P1S cannot print
