@@ -76,7 +76,7 @@ class LabelPanel(QWidget):
     def __init__(
         self,
         parent: QWidget | None = None,
-        editor_factory: Callable[[Any], Any] = default_editor,
+        editor_factory: Callable[[Any], Any] | None = None,
     ) -> None:
         super().__init__(parent)
         self._editor_factory = editor_factory
@@ -97,6 +97,7 @@ class LabelPanel(QWidget):
         self.drafts: dict[int, lm.Draft] = {}
         self.selected: int | None = None
         self.pending = 0  # writes that are not done
+        self.failures = 0  # writes that failed (count)
         self.generation = 0
         self.loaded = False
         self.problems: tuple[str, ...] = ()
@@ -207,7 +208,8 @@ class LabelPanel(QWidget):
 
     def editor(self) -> Any:
         if self._editor is None:
-            self._editor = self._editor_factory(self.running)
+            make = self._editor_factory or default_editor
+            self._editor = make(self.running)
         return self._editor
 
     def set_running(self, running: Any) -> None:
@@ -275,9 +277,17 @@ class LabelPanel(QWidget):
 
     # ================================================================== writes
 
-    def write(self, command: Command, text: str = "") -> bool:
+    def write(
+        self,
+        command: Command,
+        text: str = "",
+        check: Callable[[Annotations], list[int]] | None = None,
+        frame_key: tuple[str, int] | None = None,
+    ) -> bool:
         """Apply the command to the copy and write it (worker lane). False if the copy refuses
-        it (the view then reads the file again)."""
+        it (the view then reads the file again). ``check``: the job reads the file first and
+        does not write if ``check`` gives item ids (a different program added them).
+        ``frame_key``: if the write fails, show this frame again (a completion)."""
         if self.record_dir is None or self.summary is None:
             return False
         try:
@@ -292,6 +302,10 @@ class LabelPanel(QWidget):
         session = Path(summary.session_folder)
 
         def job() -> Any:
+            if check is not None:
+                new = check(editor.read(record_dir).annotations)
+                if new:
+                    raise ConflictError(f"new items {new}")
             return editor.submit(session, summary.number, summary.kind, record_dir, command)
 
         def done(result: Any) -> None:
@@ -300,6 +314,7 @@ class LabelPanel(QWidget):
                 return
             errors = tuple(getattr(result, "errors", ()) or ())
             if errors:
+                self._show_key(frame_key)
                 self.show_message(
                     "Not written: " + "; ".join(str(getattr(e, "text", e)) for e in errors),
                     error=True,
@@ -313,6 +328,7 @@ class LabelPanel(QWidget):
             self.pending -= 1
             if generation != self.generation:
                 return
+            self._show_key(frame_key)
             if isinstance(exc, ConflictError):
                 self.conflict()
                 return
@@ -325,6 +341,16 @@ class LabelPanel(QWidget):
         self._refresh()
         self._run(job, done, failed)
         return True
+
+    def _show_key(self, key: tuple[str, int] | None) -> None:
+        self.failures += 1
+        keys = [f.key for f in self.frames]
+        if key is None or key not in keys or keys.index(key) == self.index:
+            return
+        self.index = keys.index(key)
+        self.selected = None
+        self.drafts.clear()
+        self._show_frame()
 
     def _read_after_failure(self) -> None:
         self.drafts.clear()
@@ -448,7 +474,20 @@ class LabelPanel(QWidget):
             return
         self.drafts.clear()
         self.selected = None
-        if self.write(command, f"{frame.name}: complete for {' and '.join(kinds)}."):
+        if not resolutions and all(
+            lm.frame_done(self.annotations, frame.camera, frame.frame, kind) for kind in kinds
+        ):
+            # A person completed the frame before and nothing changed: no second examination.
+            self.show_message(f"{frame.name}: complete before.")
+            self.go_frame(1)
+            return
+        text = f"{frame.name}: complete for {' and '.join(kinds)}."
+
+        def check(annotations: Annotations) -> list[int]:
+            return lm.unresolved(annotations, frame.camera, frame.frame, kinds, command)
+
+        failures = self.failures
+        if self.write(command, text, check, frame.key) and self.failures == failures:
             self.go_frame(1)
 
     def remove_selected(self) -> None:
@@ -566,9 +605,7 @@ class LabelPanel(QWidget):
         elif action is LabelAction.AT_REST:
             self._change_selected(
                 lambda g: (
-                    lm.with_attributes(g, at_rest=None if g.at_rest else True)
-                    if isinstance(g, NewBall)
-                    else g
+                    lm.with_attributes(g, at_rest=not g.at_rest) if isinstance(g, NewBall) else g
                 )
             )
         elif action is LabelAction.PARTIAL:
