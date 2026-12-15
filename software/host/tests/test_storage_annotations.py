@@ -659,3 +659,201 @@ def test_an_empty_command_does_not_make_the_file(record: Path) -> None:
     )
     an.write_command(record, command)
     assert not (record / an.FILE_NAME).exists()
+
+
+def _finder_balls(a: Annotations, utc: str, *balls: NewBall, version: str = FINDER) -> an.Command:
+    return an.examine(
+        a,
+        source="finder",
+        source_version=version,
+        camera="a",
+        frame=0,
+        kinds=["ball"],
+        items=list(balls),
+        utc=utc,
+    )
+
+
+def test_completion_with_a_stale_read_is_refused_by_the_store(record: Path) -> None:
+    """Fix B-1: an item that a different program added after the read makes the write fail."""
+    a = an.write_command(
+        record,
+        an.add_items(
+            Annotations(),
+            source="finder",
+            source_version=FINDER,
+            camera="a",
+            frame=0,
+            items=[NewBall(100, 100, 40)],
+            utc=T_FINDER_A,
+        ),
+    )
+    stale = a
+    an.write_command(
+        record,
+        an.add_items(
+            a,
+            source="vlm",
+            source_version=VLM,
+            prompt_version="p1",
+            camera="a",
+            frame=0,
+            items=[NewBall(300, 300, 40)],
+            utc=T_VLM,
+        ),
+    )
+    before = (record / an.FILE_NAME).read_bytes()
+    command = an.complete_frame(
+        stale, "a", 0, ["ball"], [Resolution("confirm", (1,), selected=1)], T_COMPLETE
+    )
+    assert command.completes == (("a", 0, ("ball",)),)
+    with pytest.raises(ConflictError, match="items 2 have no decision"):
+        an.write_command(record, command)
+    assert (record / an.FILE_NAME).read_bytes() == before
+    # A tag of the other source does not block the completion of the kind "ball".
+    fresh = an.read_annotations(record).annotations
+    command = an.complete_frame(
+        fresh,
+        "a",
+        0,
+        ["ball"],
+        [Resolution("confirm", (1,), selected=1), Resolution("remove", (2,))],
+        T_COMPLETE,
+    )
+    a = an.write_command(record, command)
+    assert an.frame_state(a, "a", 0, "ball") == FrameState.HUMAN_WITH_LABELS
+
+
+def test_a_new_examination_with_a_stale_read_outdates_the_items_added_after_the_read(
+    record: Path,
+) -> None:
+    a = an.read_annotations(record).annotations
+    stale = a
+    a = an.write_command(record, _finder_balls(a, T_FINDER_A, NewBall(100, 100, 40)))
+    a = an.write_command(record, _finder_balls(a, T_FINDER_B, NewBall(101, 100, 40), version="x"))
+    command = _finder_balls(stale, T_VLM, NewBall(102, 100, 40))
+    assert command.state_changes == ()
+    a = an.write_command(record, command)
+    current = a.current_items(camera="a", frame=0, source="finder")
+    # The items of FINDER from the first run are outdated; the other version stays current.
+    assert sorted((it.source_version, it.type, it.x) for it in current) == [
+        (FINDER, "ball", 102.0),
+        (FINDER, "examination", None),
+        ("x", "ball", 101.0),
+        ("x", "examination", None),
+    ]
+    assert [it.state for it in a.items[:2]] == ["outdated", "outdated"]
+    outdated = [h for h in a.history if h.new == "outdated"]
+    assert sorted(h.id for h in outdated) == [1, 2]
+    assert an.read_annotations(record).problems == ()
+
+
+def test_the_keep_value_and_none_in_confirm_correct_and_resolution(record: Path) -> None:
+    """Fix B-2: ``KEEP`` copies the old value, ``None`` is "not known", False is used."""
+    a = an.write_command(
+        record,
+        an.add_items(
+            Annotations(),
+            source="finder",
+            source_version=FINDER,
+            camera="a",
+            frame=0,
+            items=[
+                NewBall(100, 100, 40, flash=2, at_rest=True, partial=True),
+                NewBall(300, 100, 40, flash=3, at_rest=False, partial=True),
+                NewBall(500, 100, 40, flash=4, at_rest=True, partial=True),
+                NewBall(700, 100, 40, flash=5, at_rest=True, partial=True),
+            ],
+            utc=T_FINDER_A,
+        ),
+    )
+    a = an.write_command(record, an.confirm(a, [1], 1, T_CONFIRM))
+    kept = a.items[-1]
+    assert (kept.flash, kept.at_rest, kept.partial) == (2, True, True)
+    command = an.confirm(a, [2], 2, T_CONFIRM, flash=None, at_rest=None, partial=False)
+    a = an.write_command(record, command)
+    cleared = a.items[-1]
+    assert (cleared.flash, cleared.at_rest, cleared.partial) == (None, None, False)
+    a = an.write_command(record, an.correct(a, [3], NewBall(501, 100, 40), T_CORRECT))
+    kept = a.items[-1]
+    assert (kept.flash, kept.at_rest, kept.partial) == (4, True, True)
+    command = an.correct(
+        a, [kept.id], NewBall(502, 100, 40), T_CORRECT, flash=None, at_rest=None, partial=False
+    )
+    a = an.write_command(record, command)
+    cleared = a.items[-1]
+    assert (cleared.flash, cleared.at_rest, cleared.partial) == (None, None, False)
+    command = an.complete_frame(
+        a,
+        "a",
+        0,
+        ["ball"],
+        [Resolution("correct", (4,), geometry=NewBall(701, 100, 40), flash=None, partial=False)],
+        T_COMPLETE,
+    )
+    a = an.write_command(record, command)
+    item = next(it for it in a.items if it.replaces == (4,))
+    assert (item.flash, item.at_rest, item.partial) == (None, True, False)
+    assert Resolution("confirm", (1,)).flash is an.KEEP
+
+
+def test_a_tag_of_a_new_prompt_version_is_added(record: Path) -> None:
+    """Fix of finding 5: the same tag from a different prompt version is a new tag."""
+
+    def vlm(a: Annotations, prompt: str) -> Annotations:
+        return an.write_command(
+            record,
+            an.examine(
+                a,
+                source="vlm",
+                source_version=VLM,
+                prompt_version=prompt,
+                camera="a",
+                frame=0,
+                kinds=["ball"],
+                items=[NewTag("glare")],
+                utc=T_VLM,
+            ),
+        )
+
+    a = vlm(an.read_annotations(record).annotations, "p1")
+    a = vlm(a, "p1")
+    assert len(a.current_items(type="tag")) == 1
+    a = vlm(a, "p2")
+    assert sorted(it.prompt_version for it in a.current_items(type="tag")) == ["p1", "p2"]
+
+
+@pytest.mark.parametrize("name", ["../0001_shot/cam_a_0.png", "sub/cam_a_0.png", "..", "C:x.png"])
+def test_a_frame_file_out_of_the_record_folder_is_refused(
+    record: Path, name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Fix of finding 7: shot.json must not point to a file out of the record folder."""
+    from flopshot.storage import reader
+
+    (record / "sub").mkdir()
+    (record / "sub" / "cam_a_0.png").write_bytes((record / "cam_a_0.png").read_bytes())
+    data = json.loads((record / "shot.json").read_text("utf-8"))
+    data["cameras"]["a"]["frames"][0]["file"] = name
+    (record / "shot.json").write_text(json.dumps(data), "utf-8")
+    assert reader.frame_file_problem(record, name)
+    assert reader.frame_file_problem(record, "cam_a_0.png") == ""
+    with pytest.raises(ValueError, match="not in shot.json"):
+        an.write_command(
+            record,
+            an.add_items(
+                Annotations(),
+                source="human",
+                source_version=None,
+                camera="a",
+                frame=0,
+                items=[NewTag("dark")],
+                utc=T_TAG,
+            ),
+        )
+    shot = reader.read_shot(record, load_images=True)
+    frame = shot.cameras["a"].frames[0]
+    assert frame.file is None and frame.image is None
+    assert "not" in shot.frame_problems[("a", 0)]
+    assert "ignored" in caplog.text
+    frame.file = name
+    assert reader.load_frame_image(record, frame) is None

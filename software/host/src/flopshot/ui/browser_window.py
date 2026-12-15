@@ -1414,7 +1414,9 @@ class BrowserWindow(QWidget):
 
     def close_refusal(self) -> str | None:
         """The reason why the window cannot close now, or None. The export must complete,
-        and no label change may be lost (an edit job that waits or runs)."""
+        and no label change may be lost (an edit job that waits or runs). A draft of the
+        labelling view is written first; the close then waits for that write."""
+        self.label_panel.flush()
         dialog = self.export_dialog
         if dialog is not None and dialog.running:
             return CLOSE_EXPORT_TEXT

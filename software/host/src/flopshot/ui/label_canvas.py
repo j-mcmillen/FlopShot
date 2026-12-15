@@ -5,7 +5,7 @@ circles, club boxes with their club point, and the number of each item. The colo
 source: a person green, the finder orange, a VLM violet. The selected item is yellow and
 thicker; an item with a change that is not written has a dashed line.
 
-Mouse (all in image pixels):
+Mouse (all in image coordinates: the centre of pixel i is i, section 5.9.3):
 
 - Left click on an item: select it. Left drag of the selected item: move it. Left drag of the
   edge of a selected ball circle: change the radius. Left drag of a corner of a selected club
@@ -57,6 +57,11 @@ def _pen(colour: str, width: float, dashed: bool = False) -> QPen:
 class LabelCanvas(ImageView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Frame", parent)
+        # The centre of pixel i is the image coordinate i (section 5.9.3): pixel i covers
+        # i - 0.5 to i + 0.5. Thus the pixmap starts at (-0.5, -0.5), and the scene rect (from
+        # the bounding rect of the pixmap) is (-0.5, -0.5, width, height). The scene coordinates
+        # are then the image coordinates, for the drawing and for the hit tests.
+        self._pixmap.setOffset(-0.5, -0.5)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(False)
