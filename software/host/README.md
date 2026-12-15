@@ -15,6 +15,7 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 2. Open a terminal in this folder (`software\host`).
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
+4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`), never in a file of the app.
 
 ## Run the app
 

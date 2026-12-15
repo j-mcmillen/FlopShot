@@ -16,6 +16,14 @@ dependencies = [
     "pyside6-essentials>=6.8",
 ]
 
+[project.optional-dependencies]
+# The VLM labeller (flopshot.vlm, task V10-T1, issue #111). Optional: the app runs without
+# them. Install with: uv sync --extra vlm. The command line backends need no package.
+vlm = [
+    "anthropic>=0.80",
+    "google-genai>=1.30",
+]
+
 [project.scripts]
 flopshot = "flopshot.__main__:main"
 flopshot-camera-probe = "flopshot.cameras.probe:main"

@@ -34,7 +34,7 @@ The design outline in section 4 is not the design. The first milestone writes th
 | Method | The software calculates the shot data with geometry from the two calibrated cameras. A different detector can replace the first detector. |
 | Trained detector | A trained detector is a later milestone. It replaces the first detector only if the benchmark shows that it is better. |
 | Image labels | The app gets a labelling tool. A person marks the ball and the club in the images. |
-| Vision language model (VLM) | A VLM can make image labels as an optional function. It is not necessary for the first version. A person examines a sample of its image labels to measure their accuracy. The first VLM is the Claude API, behind an interface. |
+| Vision language model (VLM) | A VLM can make image labels as an optional function. It is not necessary for the first version. A person examines a sample of its image labels to measure their accuracy. The labeller has one interface and four backends (task V10-T1): the Claude API, the Gemini API, the command line tool Claude Code and the Gemini CLI. |
 | Types of shot | Full swings and chips. Putts are later work. |
 | Players | Right-handed players only at this time. Left-handed players are later work. The unit is then on the other side of the ball. |
 | Distance | The unit is 0.5 m to 0.7 m from the ball. The distance can be different in each session. The session calibration measures it. The owner made the range smaller on 8 December 2026 (it was 0.5 m to 1.0 m): the error model of the vision design shows that the horizontal launch angle does not meet its first target at 1.0 m with two cameras in one enclosure. |
@@ -443,12 +443,37 @@ Depends on: Vision 9.
 
 | Task | Issue | Labels | Result |
 | --- | --- | --- | --- |
-| V10-T1 | #111 | `vision`, `capture-app` | Labeller interface, and the first labeller that uses the Claude API |
+| V10-T1 | #111 | `vision`, `capture-app` | Labeller interface, and four labellers: the Claude API, the Gemini API, Claude Code and the Gemini CLI (below) |
 | V10-T2 | #112 | `vision`, `capture-app` | Batch run on selected sessions. A clear message tells that the images go out of the computer. |
 | V10-T3 | #113 | `vision` | Accuracy report: VLM labels against human labels on the same images |
 | V10-T4 | #114 | `vision`, `design` | Decision rule: which types of label the model can supply without a review of each image |
 
 Complete when: The accuracy report exists for 200 images (first target). It tells if the images are synthetic or real.
+
+#### The VLM labeller (task V10-T1)
+
+The package `flopshot.vlm` gets one frame and gives image labels in the format of the image label store ([shot record format](shot-record-format.md), section 5.9). The function is off by default (`VlmSettings.enabled` is `false`).
+
+The plan named only the Claude API. Task V10-T1 adds three more backends, so that a contributor can use the service and the type of account that they have (a subscription, or an API key). This is a decision for the owner: the owner can accept it, or remove backends. Each backend is one module. To remove a backend, remove its module and its line in `flopshot.vlm.factory.BACKENDS`.
+
+| Backend | Module | Access | Default model | How the image goes to the model |
+| --- | --- | --- | --- | --- |
+| `claude_api` | `claude_api.py` | API key in `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` | Anthropic Python SDK: the image in the request, the answer with the JSON schema (structured outputs) |
+| `gemini_api` | `gemini_api.py` | API key in `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-3.8-flash` | Google Gen AI Python SDK (`google-genai`): the image in the request, the answer as JSON with the schema |
+| `claude_cli` | `claude_cli.py` | The subscription that the user logged in to with `claude` | `sonnet` | `claude -p` with JSON output and the JSON schema. The tool reads the image file with its Read tool. |
+| `gemini_cli` | `gemini_cli.py` | The account that the user logged in to with `gemini` | `gemini-3.8-flash` | `gemini -p` with JSON output in the read-only mode `plan`. The prompt includes the image file with `@`. |
+
+Rules:
+
+- All backends send the same request text and ask for the same JSON answer (`flopshot.vlm.prompt`). `PROMPT_VERSION` goes into `prompt_version` of each item. The model name that the service gives goes into `source_version`.
+- The positions are pixels of the frame (shot record format, section 5.9.3). The parser refuses an item with a number that is not finite, a confidence out of 0 to 1, `r` not more than 0, a club box out of the frame, a club point out of the box, a tag that is not a standard tag, or a kind that was not requested. It tells the reason of each refused item.
+- The result becomes one command of the image label store (`to_command`): one examination with the source `"vlm"` for each requested kind.
+- API keys come only from the environment. The app never writes a key to a file, the settings, a log or an error text. An error text has the value of each key removed.
+- The SDKs are optional: `uv sync --extra vlm`. The app imports an SDK only when its backend runs, and tells the user if it is missing. A missing command line tool also gives a clear message.
+- A command line tool runs in a new temporary folder that contains only the image, and the folder is removed after the run. Claude Code gets only its Read tool, no MCP tool, and the permission mode `dontAsk`. The child process does not get `ANTHROPIC_API_KEY`, so that the tool uses the subscription. The Gemini CLI runs in the read-only mode `plan`.
+- On Windows, a tool that is a `.cmd` file (an npm installation) cannot get the JSON schema as an argument, because `cmd.exe` changes the quotes. Claude Code then runs without `--json-schema`, and the parser reads the JSON from the text of the answer.
+- The images go out of the computer with each backend. Task V10-T2 shows a clear message before a batch run.
+- The tests use fakes only: fake SDK clients and a fake command line tool. They make no network call.
 
 ### Vision 11: trained detector
 
