@@ -22,6 +22,12 @@ import flopshot.core.calibration as core_calibration
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.core import commands as cmd
 from flopshot.core.calibration import CalibrationManager
+from flopshot.synth.flash import FlashPattern
+from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.objects import make_fixture, render_calibration_frames
+from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
+from flopshot.synth.scene import Mat, Scene, Strobe
+from flopshot.synth.shot import render_frames
 
 FRAME_NS = 100_000_000  # 10 lit watch frames in 1 s
 
@@ -195,5 +201,96 @@ def test_two_session_calibrations_in_one_state(tmp_path: Path, base: dict[str, A
     assert _locked(rig)
     rig.at(70.0)  # the earlier frames are out of the window of 2 s
     _feed(rig, base["absent"], 10)
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+
+
+@pytest.mark.parametrize("pose", ["turn5", "shift6", "shift10", "shift_pos12", "shift_neg12"])
+def test_moving_calibrated_fixture_keeps_gate_locked_without_recalibration(
+    tmp_path: Path, base: dict[str, Any], pose: str
+) -> None:
+    """Issue #247 (finding F5 d): after calibration, moving or turning the fixture WITHOUT
+    re-calibrating keeps ``session_cal_active`` True and stops ``ball present``, until the
+    fixture is removed."""
+    rig = _rig(tmp_path, base)
+    assert rig.core.calibration.session_cal_active is False
+    _calibrate_first_pose(rig, base)
+    assert _locked(rig)
+
+    if pose in ("turn5", "shift6", "shift10"):
+        fix2 = _pose_frames(base["p"], pose)
+    else:
+        shift_m = 0.12 if pose == "shift_pos12" else -0.12
+        geom0 = base["p"].geometry
+        geom2 = SessionGeometry(
+            geom0.R_unit_fixture,
+            geom0.t_unit_fixture + geom0.R_unit_fixture[:, 0] * shift_m,
+        )
+        fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+        fix2 = dict(
+            render_calibration_frames(
+                make_fixture(geom2, fdef),
+                base["p"].rig,
+                first_us=1_000_000,
+                frames=1,
+                count=1,
+                width_us=16,
+                seed=11,
+            )[0].images
+        )
+
+    rig.at(60.0)
+    _feed(rig, fix2, 10)
+    rig.run_jobs()
+    assert _locked(rig), f"gate unlocked with moved fixture ({pose}) on mat"
+    assert "ball present" not in rig.link.commands
+
+    # Removing the fixture (empty mat or single ball on tee) ends the state.
+    rig.at(70.0)
+    _feed(rig, base["absent"], 10)
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+
+
+def test_pre_lock_empty_frames_do_not_unlock_newly_locked_gate(
+    tmp_path: Path, base: dict[str, Any]
+) -> None:
+    """Empty frames received BEFORE locking the gate must not immediately clear a newly
+    locked calibration state when the next single empty frame arrives."""
+    rig = _rig(tmp_path, base)
+    p = base["p"]
+    empty = dict(
+        render_frames(
+            Scene((Mat(p.geometry),), Strobe()),
+            p.rig,
+            FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes(),
+            seed=12,
+        ).images
+    )
+    rig.at(50.0)
+    _feed(rig, empty, 12)
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+
+    # User locks the gate before putting the fixture on the mat.
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    rig.run_jobs()
+    assert _locked(rig)
+
+    # One post-lock empty frame arrives within 2 s of the pre-lock frames: must stay locked.
+    rig.at(50.2)
+    _feed(rig, empty, 1)
+    rig.run_jobs()
+    assert _locked(rig)
+
+    # Fixture goes onto the mat: 10 lit frames keep it locked.
+    rig.at(52.0)
+    _feed(rig, base["fix1"], 10)
+    rig.run_jobs()
+    assert _locked(rig)
+
+    # Fixture is removed: 10 post-lock frames without fixture end the state.
+    rig.at(60.0)
+    _feed(rig, empty, 10)
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is False

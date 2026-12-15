@@ -21,12 +21,27 @@ from flopshot.analysis.calibration import (
 from flopshot.analysis.detect import shading
 from flopshot.analysis.detect.circlefit import CircleFit, fit_circle
 from flopshot.analysis.detect.classic import (
+    ACCEPT_MAX_RMS_PX,
+    MERGED_OUTSIDE_MAX,
+    MERGED_OWN_PART_MIN,
+    MERGED_PASSES,
+    MERGED_REACH_FRACTION,
+    _circle_search,
+    _disc_stats,
+    _outside_pixels,
+    edge_candidates,
     edge_points,
     edge_threshold,
+    own_part,
     region_contrast,
 )
 from flopshot.analysis.detect.interface import DetectContext
-from flopshot.analysis.detect.regions import Region, RegionSearch, find_regions
+from flopshot.analysis.detect.regions import (
+    THRESHOLD_ABOVE_BACKGROUND,
+    Region,
+    RegionSearch,
+    find_regions,
+)
 from flopshot.analysis.fit import nominal_r_unit_fixture
 from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
 from flopshot.synth.objects.fixture import (
@@ -1126,17 +1141,72 @@ def solve_fixture(
     )
 
 
+def _merged_region_balls(
+    img_u8: np.ndarray,
+    reg: Region,
+    ctx: DetectContext,
+    reg_res: RegionSearch,
+) -> list[tuple[float, float, float]]:
+    """Find ball circles in one ``merged`` region without requiring sphere shading.
+
+    Two fixture balls that touch or overlap form one ``merged`` region. A bright mat strip or
+    a tall tee can also give a ``merged`` region: this check finds 0 circles on a mat strip
+    and 1 circle on a single ball on a tall tee.
+    """
+    reach = (
+        0.5 * math.hypot(reg.box_x_max - reg.box_x_min, reg.box_y_max - reg.box_y_min)
+        + MERGED_REACH_FRACTION * ctx.ball_r_max_px
+    )
+    thresh = edge_threshold(region_contrast(img_u8, reg, reg_res))
+    found: list[tuple[CircleFit, Any]] = []
+    x, y = reg.x, reg.y
+    for _ in range(MERGED_PASSES):
+        cand, rays = edge_candidates(img_u8, x, y, reach, thresh)
+        new = _circle_search(cand, rays, ctx, [f for f, _ in found])
+        if not new:
+            break
+        found.extend(new)
+        rest = _outside_pixels(reg_res, reg, [(f.x, f.y, f.r) for f, _ in found])
+        if rest is None or rest[2] <= MERGED_OUTSIDE_MAX * math.pi * ctx.ball_r_min_px**2:
+            break
+        x, y = rest[0], rest[1]
+
+    circles: list[CircleFit] = []
+    min_contrast = 0.5 * THRESHOLD_ABOVE_BACKGROUND
+    for fit, _ in found:
+        if fit.rms_px > ACCEPT_MAX_RMS_PX:
+            continue
+        mean_dn, _ = _disc_stats(img_u8, fit.x, fit.y, fit.r)
+        if mean_dn - reg_res.background_level < min_contrast:
+            continue
+        circles.append(fit)
+
+    kept: list[CircleFit] = []
+    for c in sorted(circles, key=lambda f: (-f.arc_deg, f.rms_px)):
+        if all(
+            min(
+                own_part(c.x, c.y, c.r, k.x, k.y, k.r),
+                own_part(k.x, k.y, k.r, c.x, c.y, c.r),
+            )
+            >= MERGED_OWN_PART_MIN
+            for k in kept
+        ):
+            kept.append(c)
+    return [(float(c.x), float(c.y), float(c.r)) for c in kept]
+
+
 def _quick_ball_centres(
     cam: str,
     img_u8: np.ndarray,
     model: CameraModel,
 ) -> list[tuple[float, float, float]]:
+    """Find ball-like objects in the complete image of one camera."""
     r_min = 0.65 * model.fx_px * BALL_RADIUS_M / PAIR_DEPTH_MAX_M
     r_max = 1.35 * model.fx_px * BALL_RADIUS_M / PAIR_DEPTH_MIN_M
     ctx = DetectContext(
         camera=cam,  # type: ignore[arg-type]
         frame=0,
-        flash_count=1,
+        flash_count=0,
         ball_r_min_px=r_min,
         ball_r_max_px=r_max,
         camera_model=model,
@@ -1146,9 +1216,17 @@ def _quick_ball_centres(
         return []
     out: list[tuple[float, float, float]] = []
     for reg in reg_res.regions:
-        if not reg.merged and reg.moment_ratio >= 0.45:
+        if not reg.merged:
             out.append((reg.x, reg.y, reg.radius_px))
+        else:
+            out.extend(_merged_region_balls(img_u8, reg, ctx, reg_res))
     return out
+
+
+def _non_tee_ball_names(fdef: FixtureDefinition) -> tuple[str, ...]:
+    """Names of the fixture balls that are not the tee ball ``B1``."""
+    tee_name = "B1" if "B1" in fdef.ball_names else fdef.ball_names[0]
+    return tuple(n for n in fdef.ball_names if n != tee_name)
 
 
 def fixture_presence(
@@ -1160,7 +1238,15 @@ def fixture_presence(
     fixture_definition: FixtureDefinition | None = None,
     min_frames: int = 10,
 ) -> Literal["present", "absent", "unknown"]:
-    """Check whether a calibration fixture is present in recent lit frames (spec 14.6)."""
+    """Check whether a calibration fixture is present in recent lit frames (spec 14.6).
+
+    Stricter rule (issue #247): across the last ``min_frames`` lit frames of both cameras,
+    check the complete image. Return ``"present"`` if any frame has more than one ball-like
+    object anywhere in the image, or if ``last_result`` is valid and any frame has a ball-like
+    object within ``2 * r`` of a projected non-tee fixture ball (``B2``, ``B3``, ``B4``).
+    Return ``"absent"`` only if every frame has at most one ball-like object and none is near
+    the non-tee fixture positions.
+    """
     fa_all = _coerce_frames(frames_a)
     fb_all = _coerce_frames(frames_b)
     lit_a = [
@@ -1173,7 +1259,7 @@ def fixture_presence(
         for f in fb_all
         if float(np.percentile(f, 99.5)) >= 25.0
     ]
-    if len(lit_a) < min_frames or len(lit_b) < min_frames:
+    if min_frames <= 0 or len(lit_a) < min_frames or len(lit_b) < min_frames:
         return "unknown"
 
     lit_a = lit_a[-min_frames:]
@@ -1181,54 +1267,59 @@ def fixture_presence(
     fdef = fixture_definition or FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
     scal = last_result.calibration if isinstance(last_result, FixtureSolveResult) else last_result
 
+    size_a = (lit_a[0].shape[1], lit_a[0].shape[0])
+    size_b = (lit_b[0].shape[1], lit_b[0].shape[0])
+    use_cal_pose = False
     if camera_calibration is not None:
-        ma = camera_calibration.cameras["a"]
-        mb = camera_calibration.cameras["b"]
+        ca, cb = camera_calibration.cameras["a"], camera_calibration.cameras["b"]
+        ma = ca if (ca.width_px, ca.height_px) == size_a else geometry.nominal_camera_model(*size_a)
+        mb = cb if (cb.width_px, cb.height_px) == size_b else geometry.nominal_camera_model(*size_b)
+        use_cal_pose = (ca.width_px, ca.height_px) == size_a and (
+            cb.width_px,
+            cb.height_px,
+        ) == size_b
     else:
-        ma = geometry.nominal_camera_model(lit_a[0].shape[1], lit_a[0].shape[0])
-        mb = geometry.nominal_camera_model(lit_b[0].shape[1], lit_b[0].shape[0])
+        ma = geometry.nominal_camera_model(*size_a)
+        mb = geometry.nominal_camera_model(*size_b)
 
-    proj_by_cam: dict[str, list[tuple[float, float, float]]] | None = None
+    non_tee_by_cam: dict[str, list[tuple[float, float, float]]] | None = None
     if scal is not None and scal.status != "fail":
-        pos_map = fdef.positions_m()
-        scale = 1.0 + scal.scale_error_ratio
-        pts_u = np.stack(
-            [
-                scal.R_unit_fixture @ (scale * pos_map[n]) + scal.t_unit_fixture
-                for n in fdef.ball_names
-            ],
-            axis=0,
-        )
-        proj_by_cam = {}
-        for cam_name, model in (("a", ma), ("b", mb)):
-            r_uc, t_uc = (
-                (np.eye(3), np.zeros(3))
-                if cam_name == "a"
-                else (
-                    camera_calibration.R_unit_cam_b
-                    if camera_calibration is not None
-                    else np.eye(3),
-                    scal.t_unit_cam_b,
-                )
+        non_tee_names = _non_tee_ball_names(fdef)
+        if non_tee_names:
+            pos_map = fdef.positions_m()
+            pts_u = np.stack(
+                [scal.R_unit_fixture @ pos_map[n] + scal.t_unit_fixture for n in non_tee_names],
+                axis=0,
             )
-            circles = geometry.ball_circles(model, (r_uc, t_uc), pts_u, BALL_RADIUS_M)
-            proj_by_cam[cam_name] = [
-                (float(c[0]), float(c[1]), float(c[2])) for c in circles if np.all(np.isfinite(c))
-            ]
+            non_tee_by_cam = {}
+            for cam_name, model in (("a", ma), ("b", mb)):
+                r_uc, t_uc = (
+                    (np.eye(3), np.zeros(3))
+                    if cam_name == "a"
+                    else (
+                        camera_calibration.R_unit_cam_b
+                        if (camera_calibration is not None and use_cal_pose)
+                        else np.eye(3),
+                        scal.t_unit_cam_b,
+                    )
+                )
+                circles = geometry.ball_circles(model, (r_uc, t_uc), pts_u, BALL_RADIUS_M)
+                non_tee_by_cam[cam_name] = [
+                    (float(c[0]), float(c[1]), float(c[2]))
+                    for c in circles
+                    if np.all(np.isfinite(c))
+                ]
 
     for cam_name, frames_list, model in (("a", lit_a, ma), ("b", lit_b, mb)):
-        targets = proj_by_cam[cam_name] if proj_by_cam is not None else None
+        non_tee_targets = non_tee_by_cam[cam_name] if non_tee_by_cam is not None else ()
         for frame in frames_list:
             balls = _quick_ball_centres(cam_name, frame, model)
-            if targets is not None and targets:
-                hits = sum(
-                    1
-                    for bx, by, _ in balls
-                    if any(math.hypot(bx - tx, by - ty) <= 2.0 * tr for tx, ty, tr in targets)
-                )
-                if hits > 1:
-                    return "present"
-            else:
-                if len(balls) > 1:
-                    return "present"
+            if len(balls) > 1:
+                return "present"
+            if non_tee_targets and any(
+                math.hypot(bx - tx, by - ty) <= 2.0 * tr
+                for bx, by, _ in balls
+                for tx, ty, tr in non_tee_targets
+            ):
+                return "present"
     return "absent"

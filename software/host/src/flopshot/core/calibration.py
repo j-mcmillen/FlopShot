@@ -175,8 +175,8 @@ class CalibrationManager:
         # epoch (review R1-N1).
         self._state_epoch = 0
         # Review R1-N1: the session calibration result that was made in this state (this
-        # epoch), and its fixture definition. The presence check uses only this result; else
-        # the rule without a result (at most one ball image in each frame). A result of an
+        # epoch), and its fixture definition. The presence check uses only this result for the
+        # non-tee ball check, and always checks the complete image (issue #247). A result of an
         # earlier state, or a restored result, can be of an older pose of the fixture.
         self._state_scal: SessionCalibration | None = None
         self._state_fdef: FixtureDefinition | None = None
@@ -195,6 +195,12 @@ class CalibrationManager:
         self._lit_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
             "a": deque(maxlen=16),
             "b": deque(maxlen=16),
+        }
+        # Only lit watch frames that arrive while the current calibration state is active go into
+        # the presence check: pre-lock empty frames must not clear a newly locked gate.
+        self._presence_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
+            "a": deque(maxlen=32),
+            "b": deque(maxlen=32),
         }
         # The recent `watch` and `state` lines of the controller and the last `watch` `start`
         # line, for link.txt of a calibration record (review F4 of #202).
@@ -345,6 +351,8 @@ class CalibrationManager:
         self._state_scal = None
         self._state_fdef = None
         self._pending_solves.clear()
+        self._presence_watch["a"].clear()
+        self._presence_watch["b"].clear()
         if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
             self.core.arm.ball_absent("session calibration")
         elif not active:
@@ -755,6 +763,8 @@ class CalibrationManager:
         for cam, t_ns, img in lit_images:
             if cam in ("a", "b") and isinstance(img, np.ndarray) and img.ndim == 2:
                 self._lit_watch[cam].append((t_ns, img))
+                if self.session_cal_active:
+                    self._presence_watch[cam].append((t_ns, img))
                 latest_ns = max(latest_ns, t_ns)
         if latest_ns == 0:
             return
@@ -765,8 +775,8 @@ class CalibrationManager:
             if self._presence_in_flight or self._pending_solves:
                 return
             cutoff = latest_ns - PRESENCE_WINDOW_NS
-            fa = [im for t, im in self._lit_watch["a"] if t >= cutoff]
-            fb = [im for t, im in self._lit_watch["b"] if t >= cutoff]
+            fa = [im for t, im in self._presence_watch["a"] if t >= cutoff]
+            fb = [im for t, im in self._presence_watch["b"] if t >= cutoff]
             if len(fa) >= PRESENCE_MIN_FRAMES and len(fb) >= PRESENCE_MIN_FRAMES:
                 self._presence_in_flight = True
                 fa_use = list(fa[-PRESENCE_MIN_FRAMES:])
