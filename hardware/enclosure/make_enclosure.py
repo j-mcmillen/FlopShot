@@ -104,10 +104,12 @@ LEAD_H = 3.0              # length of a through-hole lead behind the board (sock
 RADAR_REF = "A1"
 RADAR_LEAD_H = 4.6        # length of the radar module pins behind the board (as revision 2)
 LEAD_PAD_MIN = 2.0        # smallest side of the box that models one lead and its solder
-# Support pads (no screw) behind the controller board. Revision 2 had them on the
-# tower at these KiCad positions; they keep their position on the board.
-PADS_KICAD = [(193.55, 112.0), (114.55, 114.0)]
+# Support pads (no screw) behind the board. Revision 2 had the first two on the
+# tower at these KiCad positions; they keep their position on the board. The third
+# pad is behind the middle of the controller sockets (J2, J3), at world (-20, 62).
+PADS_KICAD = [(193.55, 112.0), (114.55, 114.0), (170.05, 115.0)]
 PAD_D = 8.0
+PAD_LEAD_MIN = 1.0        # least distance from a support pad to a through-hole pad or lead (in the board plane)
 
 # USB plugs at the left edge (after the turn)
 USB_PLUG_W = 12.5         # USB-C plug body: width
@@ -163,7 +165,11 @@ SCREWDRIVER_D = 7.0       # free space behind each screw (shaft and head)
 TIE_PAIR_PITCH = 8.0
 BAR_TIE_PAIRS = [(98.0, 120.0, "camera A"), (72.0, 120.0, "J4"),
                  (-98.0, 120.0, "camera B"), (-72.0, 120.0, "J5"),
-                 (-67.5, 100.0, "J1 (USB-C power)"), (-67.5, 62.0, "controller USB")]
+                 (-67.5, 100.0, "J1 (USB-C power)"), (-67.5, 62.0, "controller USB"),
+                 (62.0, 135.0, "arm right"), (-62.0, 135.0, "arm left")]
+# The "arm" pairs are on each bar arm next to the central plate, outside the tower wall
+# (x +-55): a cable on the rear of the bar has a tie point before it crosses the gusset.
+TIE_REAR_FREE = 20.0      # space behind each slot (y) that must be free of the tower
 TIE_MIN_WALL = 2.0        # least distance from a slot to a post, pad, screw boss or camera support
 
 # Cameras (Innomaker U20CAM-9281M)
@@ -838,9 +844,12 @@ def check(tower, bar, bar_nosup, coupon, mock, bar_printed, letters_ok) -> int:
     for i, (x, z) in enumerate(PADS_XZ, 1):
         print(f"      support pad {i}: x = {x:7.2f}, z = {z:7.2f}")
     ax, az = fp_xz(RADAR_REF)
+    rp = [k2w(p["x"], p["y"]) for p in BOARD["fps"][RADAR_REF]["pads"] if p["kind"] == "thru_hole"]
     gp = [p for p in BOARD["fps"][RADAR_REF]["pads"] if p["kind"] == "smd"][0]
     bx, bz = k2w(gp["x"], gp["y"])
-    print(f"      radar A1: pin row (footprint origin) x = {ax:.2f}, z = {az:.2f}; module centre x = {bx:.2f}, z = {bz:.2f}")
+    print(f"      radar A1 (footprint turned {BOARD['fps'][RADAR_REF]['rot']:.0f} degrees): pin 1 x = {ax:.2f}; pin row "
+          f"x = {min(q[0] for q in rp):.2f} to {max(q[0] for q in rp):.2f}, z = {az:.2f}; "
+          f"module centre (antenna pad) x = {bx:.2f}, z = {bz:.2f}")
     for ref in ("J4", "J5", J1_REF):
         x, z = fp_xz(ref)
         print(f"      {ref}: x = {x:7.2f}, z = {z:7.2f} ({'right, camera A side' if x > 0 else 'left, camera B side'})")
@@ -923,6 +932,16 @@ def check(tower, bar, bar_nosup, coupon, mock, bar_printed, letters_ok) -> int:
         behind = bar.isInside(cq.Vector(x, PCB_BACK_Y + 0.1, z), 1e-4)
         front = bar.isInside(cq.Vector(x, PCB_BACK_Y - 0.1, z), 1e-4)
         c.ok(behind and not front, f"support pad {i} at (x={x:.2f}, z={z:.2f}) touches the rear face of the board")
+        # distance in the board plane from the pad edge to each through-hole pad (copper, or the lead box if larger)
+        dmin, near = BIG, ""
+        for ref, p in LEAD_PADS:
+            px, pz = k2w(p["x"], p["y"])
+            h = max(p["w"], p["h"], LEAD_PAD_MIN) / 2
+            d = math.hypot(max(abs(x - px) - h, 0.0), max(abs(z - pz) - h, 0.0)) - PAD_D / 2
+            if d < dmin:
+                dmin, near = d, f"{ref} pin {p['name']}"
+        c.ok(dmin >= PAD_LEAD_MIN, f"support pad {i}: {dmin:.2f} mm to the nearest through-hole pad or lead ({near}; "
+             f"must be >= {PAD_LEAD_MIN:.1f})")
     for x, z in BAR_SCREWS_XZ:
         probe = cyl_y(x, z, 10.0, -6.4, 3.0)
         vt, vb = inter_vol(probe, tower), inter_vol(probe, bar)
@@ -942,9 +961,10 @@ def check(tower, bar, bar_nosup, coupon, mock, bar_printed, letters_ok) -> int:
         bb = s.BoundingBox()
         d, fn = min((s.distance(f), n) for n, f in feats)
         thr = inter_vol(bar, box((bb.xmin + 0.5, bb.xmax - 0.5), (-BIG, BIG), (bb.zmin + 0.5, bb.zmax - 0.5)))
-        c.ok(d >= TIE_MIN_WALL and thr < 0.01,
+        rear = inter_vol(tower, box((bb.xmin, bb.xmax), (0, TIE_REAR_FREE), (bb.zmin, bb.zmax)))
+        c.ok(d >= TIE_MIN_WALL and thr < 0.01 and rear < 0.01,
              f"slot {name:18s} x[{bb.xmin:7.2f},{bb.xmax:7.2f}] z[{bb.zmin:6.2f},{bb.zmax:6.2f}]: open {thr < 0.01}, "
-             f"nearest {fn} {d:.2f} mm")
+             f"rear free of the tower {rear < 0.01}, nearest {fn} {d:.2f} mm")
     for x, y in BUNDLE_SLOTS + TIE_SLOTS:
         open_ = inter_vol(tower, box((x - 1, x + 1), (y - 1, y + 1), (-1, BASE_T + 1))) < 0.01
         c.ok(open_, f"base slot at (x={x:+.0f}, y={y:.0f}) is open")
