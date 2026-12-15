@@ -16,7 +16,7 @@ program changed the file, section 5.9.9), the panel reads the file again, shows 
 the file and tells the person (section 5.9.6, "Completion fails").
 
 A record of the session that this app records: the editor gives the command to the core (the
-storage writer writes it). The panel then keeps its copy until the next record.
+storage writer writes it). The panel then reads the file again after ``SUBMITTED_READ_MS``.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -56,6 +56,9 @@ CONFLICT_TEXT = (
     "A different program changed the image labels of this record. The view shows the file "
     "again: look at the items, then do the change again."
 )
+#: The wait before the view reads a record of the running session after a write (the storage
+#: writer of the core writes the command).
+SUBMITTED_READ_MS = 500
 NO_SELECTION_TEXT = "Select an item first (Tab or a click)."
 NO_FRAMES_TEXT = "This record has no frame with an image."
 
@@ -94,7 +97,6 @@ class LabelPanel(QWidget):
         self.drafts: dict[int, lm.Draft] = {}
         self.selected: int | None = None
         self.pending = 0  # writes that are not done
-        self.submitted = False  # a write went to the core (running session)
         self.generation = 0
         self.loaded = False
         self.problems: tuple[str, ...] = ()
@@ -197,7 +199,7 @@ class LabelPanel(QWidget):
         self.index = len(self.frames) - 1 if self._enter_at_end and self.frames else 0
         self._enter_at_end = False
         self.annotations, self.drafts, self.selected = Annotations(), {}, None
-        self.submitted, self.loaded = False, False
+        self.loaded = False
         self.problems = ()
         self._show_frame()
         if self.frames:
@@ -249,6 +251,20 @@ class LabelPanel(QWidget):
 
         self._run(lambda: editor.read(record_dir), done, failed)
 
+    def read_later(self, submitted: bool) -> None:
+        """Read the file after the writes. A command that went to the core (the running
+        session) is in the file a short time later: read after ``SUBMITTED_READ_MS``."""
+        if not submitted or self.submit is None:
+            self.read_again()
+            return
+        generation = self.generation
+
+        def read() -> None:
+            if generation == self.generation and not self.pending:
+                self.read_again()
+
+        QTimer.singleShot(SUBMITTED_READ_MS, self, read)
+
     def _set_annotations(self, annotations: Annotations) -> None:
         self.annotations = annotations
         current = {i.id for i in self.items()}
@@ -290,10 +306,8 @@ class LabelPanel(QWidget):
                 )
                 self._read_after_failure()
                 return
-            if getattr(result, "submitted", ()):
-                self.submitted = True
-            if not self.pending and not self.submitted:
-                self.read_again()
+            if not self.pending:
+                self.read_later(bool(getattr(result, "submitted", ())))
 
         def failed(exc: BaseException) -> None:
             self.pending -= 1
