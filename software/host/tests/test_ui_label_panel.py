@@ -424,3 +424,40 @@ def test_the_real_editor_writes_under_the_session_lock_and_tells_a_conflict(
     assert selected is not None and selected.source == "finder"
     press(panel, K.Key_Delete)
     assert "different program" in panel.message.text()
+
+
+def test_the_centre_of_a_pixel_is_its_image_coordinate(session: Path) -> None:
+    """Fix of finding 2 (section 5.9.3): no shift of half a pixel between image and labels."""
+    from PySide6.QtCore import QPointF, QRectF
+
+    panel = make_panel(session)
+    panel.show()
+    process_events()
+    canvas = panel.canvas
+    pixmap = canvas._pixmap
+    size = pixmap.pixmap().size()
+    assert canvas.scene().sceneRect() == QRectF(-0.5, -0.5, size.width(), size.height())
+    canvas.fit_mode = False
+    canvas.resetTransform()
+    canvas.scale(8, 8)
+    canvas.centerOn(15, 15)
+    process_events()
+    scale = 1 / canvas.transform().m11()
+    assert scale == pytest.approx(1 / 8)
+
+    def pixel_point(x: float, y: float) -> QPoint:
+        """The viewport point of a point of the pixmap in pixmap pixels (0 = left edge)."""
+        return canvas.mapFromScene(pixmap.mapToScene(pixmap.offset() + QPointF(x, y)))
+
+    centre = canvas.mapToScene(pixel_point(10.5, 20.5))
+    assert (centre.x(), centre.y()) == pytest.approx((10, 20), abs=scale)
+    press(panel, K.Key_K)
+    a, b = pixel_point(10, 10), pixel_point(21, 21)  # the outer corners of pixels 10 to 20
+    QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, M.NoModifier, a)
+    QTest.mouseMove(canvas.viewport(), QPoint((a.x() + b.x()) // 2, (a.y() + b.y()) // 2))
+    QTest.mouseMove(canvas.viewport(), b)
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, M.NoModifier, b)
+    (club,) = current(record(session), type="club")
+    edges = (club.box_x_min, club.box_y_min, club.box_x_max, club.box_y_max)
+    assert edges == pytest.approx((9.5, 9.5, 20.5, 20.5), abs=scale)
+    panel.close()
