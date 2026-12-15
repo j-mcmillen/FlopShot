@@ -627,7 +627,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `computer` | text | The computer name |
 | `app` | object | `version`, `commit` |
 | `controller` | object | The first `hello` record of the session, without change. The `controller` events give the `hello` records after a restart. |
-| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings (as `settings.cameras` in `shot.json`). The app writes them at the first connection of the camera, and again after the first frame. When the user changes a camera control in the settings window, the app writes them again with the new values (each change is also a `settings` event). For a camera that is not connected, the app writes the requested values, and the settings of the camera after its next connection. The settings of each shot are in `shot.json`. |
+| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings (as `settings.cameras` in `shot.json`). The app writes them at the first connection of the camera, and again after the first frame. When the user changes a camera control in the settings window (or the core adjusts a short or automatic camera exposure for the flash sequence), the app writes them again with the new values (each change is also a `settings` event). For a camera that is not connected, the app writes the requested values, and the settings of the camera after its next connection. The settings of each shot are in `shot.json`. |
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
@@ -706,7 +706,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `type` | When |
 | --- | --- |
 | `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). |
-| `settings` | The user changed a controller setting or a camera setting. Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`), `name`, `old`, `new`. |
+| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`), `name`, `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
 | `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session (section 3). |
