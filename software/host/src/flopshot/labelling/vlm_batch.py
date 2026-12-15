@@ -48,7 +48,7 @@ from typing import Any, Protocol
 from flopshot.storage import annotations as store
 from flopshot.storage.annotations import Annotations, NewBall, NewClub, NewTag
 from flopshot.storage.events import utc_now
-from flopshot.storage.reader import read_shot
+from flopshot.storage.reader import frame_file_problem, read_shot
 from flopshot.vlm.factory import BACKENDS, DEFAULT_TIMEOUT_S, VlmSettings
 from flopshot.vlm.interface import (
     KINDS,
@@ -236,6 +236,9 @@ class FrameTask:
     image: Path | None  # None: the frame has no image file
     width: int
     height: int
+    #: Not empty: the frame file name of shot.json is refused (not a plain file name in the
+    #: record folder). The frame is counted as failed with this reason.
+    problem: str = ""
 
     @property
     def key(self) -> FrameKey:
@@ -248,15 +251,21 @@ def record_frames(
     """The frames of a shot record (``read_shot`` without images), in the order of the
     cameras and of the frames. ``frames``: only these."""
     wanted = None if frames is None else set(frames)
+    problems = getattr(record, "frame_problems", None) or {}
     out: list[FrameTask] = []
     for camera, data in sorted(record.cameras.items()):
         for f in data.frames:
             if wanted is not None and (camera, f.frame) not in wanted:
                 continue
-            path = None if f.file is None else Path(record_dir) / f.file
+            # The same check as the reader: a name out of the record folder is never opened.
+            problem = problems.get((camera, f.frame), "")
+            if not problem and f.file is not None:
+                problem = frame_file_problem(Path(record_dir), f.file)
+            path = None if f.file is None or problem else Path(record_dir) / f.file
             if path is not None and not path.is_file():
                 path = None
-            out.append(FrameTask(camera, int(f.frame), path, int(f.width or 0), int(f.height or 0)))
+            size = (int(f.width or 0), int(f.height or 0))
+            out.append(FrameTask(camera, int(f.frame), path, *size, problem=problem))
     return out
 
 
@@ -387,9 +396,11 @@ class _Run:
     def stopped(self) -> bool:
         return self.stop is not None and self.stop.is_set()
 
-    def fail(self, outcome: RecordOutcome, task: FrameTask, text: str) -> None:
+    def fail(self, outcome: RecordOutcome, task: FrameTask, text: str, in_row: bool = True) -> None:
+        """A failed frame. ``in_row`` False: not a failure of the service (it does not count
+        for the stop after failures in a row)."""
         outcome.failed += 1
-        self.in_row += 1
+        self.in_row += 1 if in_row else 0
         text = scrub(f"#{outcome.number:04d} {task.camera}{task.frame}: {text}")
         if len(self.batch.failures) < KEPT_FAILURES:
             self.batch.failures.append(text)
@@ -405,6 +416,10 @@ class _Run:
 
     def frame(self, summary: Any, outcome: RecordOutcome, task: FrameTask) -> None:
         folder = Path(summary.folder)
+        if task.problem:
+            self.fail(outcome, task, task.problem, in_row=False)
+            self.report(outcome, task, "failed")
+            return
         if task.image is None or task.width <= 0 or task.height <= 0:
             outcome.no_image += 1
             self.report(outcome, task, "no image")

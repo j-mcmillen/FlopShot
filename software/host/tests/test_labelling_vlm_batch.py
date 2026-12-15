@@ -319,3 +319,25 @@ def test_the_dialog_needs_the_switch() -> None:
     assert "'g-2'" in dialog.message.text() and "Gemini" in dialog.message.text()
     out = dialog.settings()
     assert out == VlmSettings(enabled=True, backend="gemini_api", model="g-2", timeout_s=120.0)
+
+
+def test_a_frame_file_out_of_the_record_folder_is_a_failed_frame(session: Path) -> None:
+    """Fix of finding 7: the batch does not send a file that shot.json names out of the
+    record folder; the frame is counted as failed with the reason."""
+    folder = record(session)
+    other = record(session, 2)
+    data = json.loads((folder / "shot.json").read_text("utf-8"))
+    data["cameras"]["a"]["frames"][0]["file"] = f"../{other.name}/cam_a_0.png"
+    (folder / "shot.json").write_text(json.dumps(data), "utf-8")
+    labeller = FakeLabeller()
+    batch = vb.run_batch(StoreEditor(), labeller, [summary(session, 1)])
+    assert [c[:2] for c in labeller.calls] == [("b", 0)]
+    assert batch.failed == 1 and batch.examined == 1 and not batch.aborted
+    assert "a0" in batch.failures[0] and "plain file name" in batch.failures[0]
+    # A record that the reader did not check (no frame_problems) gives the same result.
+    shot = SimpleNamespace(
+        cameras={"a": SimpleNamespace(frames=[SimpleNamespace(frame=0, file="../x.png")])}
+    )
+    shot.cameras["a"].frames[0].width = shot.cameras["a"].frames[0].height = 8
+    (task,) = vb.record_frames(folder, shot)
+    assert task.image is None and "plain file name" in task.problem
