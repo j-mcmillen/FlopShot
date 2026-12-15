@@ -106,39 +106,37 @@ class LabelCanvas(ImageView):
 
     def _draw(self, item: Item, geometry: lm.Geometry, pen: QPen, colour: str, sel: bool) -> None:
         scene = self.scene()
+        added: list[QGraphicsItem] = []
         if isinstance(geometry, NewBall):
             r = geometry.r
             rect = QRectF(geometry.x - r, geometry.y - r, 2 * r, 2 * r)
-            self._overlay.append(scene.addEllipse(rect, pen))
-            self._overlay.append(
-                scene.addLine(geometry.x - 2, geometry.y, geometry.x + 2, geometry.y, pen)
-            )
-            self._overlay.append(
-                scene.addLine(geometry.x, geometry.y - 2, geometry.x, geometry.y + 2, pen)
-            )
+            added.append(scene.addEllipse(rect, pen))
+            added.append(scene.addLine(geometry.x - 2, geometry.y, geometry.x + 2, geometry.y, pen))
+            added.append(scene.addLine(geometry.x, geometry.y - 2, geometry.x, geometry.y + 2, pen))
             anchor = QPointF(geometry.x + r * 0.72, geometry.y - r * 0.72)
         else:
             rect = QRectF(
                 QPointF(geometry.box_x_min, geometry.box_y_min),
                 QPointF(geometry.box_x_max, geometry.box_y_max),
             )
-            self._overlay.append(scene.addRect(rect, pen))
+            added.append(scene.addRect(rect, pen))
             size = 4.0
             point = scene.addEllipse(
                 QRectF(geometry.x - size / 2, geometry.y - size / 2, size, size),
                 pen,
                 QBrush(QColor(colour)),
             )
-            self._overlay.append(point)
+            added.append(point)
             anchor = QPointF(geometry.box_x_max, geometry.box_y_min)
         text = QGraphicsSimpleTextItem(f"{item.id}")
         text.setBrush(QBrush(QColor(colour)))
         text.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
         text.setPos(anchor)
         scene.addItem(text)
-        self._overlay.append(text)
-        for graphic in self._overlay:
+        added.append(text)
+        for graphic in added:
             graphic.setZValue(2 if sel else 1)
+        self._overlay.extend(added)
 
     def show_frame(self, payload: Any, frame: lm.FrameRef | None, caption: str = "") -> bool:
         self.frame = frame

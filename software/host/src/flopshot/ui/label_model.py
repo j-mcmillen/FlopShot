@@ -35,6 +35,7 @@ from flopshot.storage.annotations import (
     Command,
     FrameState,
     Item,
+    Kind,
     NewBall,
     NewClub,
     NewTag,
@@ -52,8 +53,8 @@ CLUB_AGREE_PX = 3.0
 MIN_RADIUS = 2.0
 MIN_BOX_SIDE = 2.0
 #: The kinds that Enter completes, and Shift+Enter.
-KINDS_ALL: tuple[str, ...] = ("ball", "club")
-KINDS_BALL: tuple[str, ...] = ("ball",)
+KINDS_ALL: tuple[Kind, ...] = ("ball", "club")
+KINDS_BALL: tuple[Kind, ...] = ("ball",)
 
 Geometry = NewBall | NewClub
 
@@ -349,10 +350,10 @@ def item_command(
 
 
 def flags_of(geometry: Geometry) -> dict[str, Any]:
-    """``flash``, ``at_rest`` and ``partial`` of a geometry as values that the store uses as
-    they are (not ``store.KEEP``). A club has no ``at_rest``."""
+    """The item attributes of a geometry as values that the store uses as they are (not
+    ``store.KEEP``). A club has no ``at_rest``."""
     at_rest = geometry.at_rest if isinstance(geometry, NewBall) else None
-    return {"flash": geometry.flash, "at_rest": at_rest, "partial": geometry.partial}
+    return dict(flash=geometry.flash, at_rest=at_rest, partial=geometry.partial)
 
 
 def complete_resolutions(
@@ -459,14 +460,14 @@ STATE_TEXT = {
 def frame_state_text(annotations: Annotations, camera: str, frame: int) -> str:
     parts = []
     for kind in KINDS_ALL:
-        state = store.frame_state(annotations, camera, frame, kind)  # type: ignore[arg-type]
+        state = store.frame_state(annotations, camera, frame, kind)
         parts.append(f"{kind}: {STATE_TEXT.get(state, str(state))}")
     return "; ".join(parts)
 
 
-def frame_done(annotations: Annotations, camera: str, frame: int, kind: str = "ball") -> bool:
+def frame_done(annotations: Annotations, camera: str, frame: int, kind: Kind = "ball") -> bool:
     """True if a person completed the frame for the kind."""
-    state = store.frame_state(annotations, camera, frame, kind)  # type: ignore[arg-type]
+    state = store.frame_state(annotations, camera, frame, kind)
     return state in (FrameState.HUMAN_WITH_LABELS, FrameState.HUMAN_NO_OBJECT)
 
 

@@ -366,15 +366,18 @@ class LabelPanel(QWidget):
         self._run(job, done, failed)
         return True
 
+    def _go_to_index(self, index: int) -> None:
+        self.index = index
+        self.selected = None
+        self.drafts.clear()
+        self._show_frame()
+
     def _show_key(self, key: tuple[str, int] | None) -> None:
         self.failures += 1
         keys = [f.key for f in self.frames]
         if key is None or key not in keys or keys.index(key) == self.index:
             return
-        self.index = keys.index(key)
-        self.selected = None
-        self.drafts.clear()
-        self._show_frame()
+        self._go_to_index(keys.index(key))
 
     def _read_after_failure(self) -> None:
         self.drafts.clear()
@@ -466,17 +469,14 @@ class LabelPanel(QWidget):
         self.flush()
         target = self.index + step
         if 0 <= target < len(self.frames):
-            self.index = target
-            self.selected = None
-            self.drafts.clear()
-            self._show_frame()
+            self._go_to_index(target)
             return
         self._enter_at_end = step < 0
         if not self.step_record(step):
             self._enter_at_end = False
             self.show_message("No next record." if step > 0 else "No previous record.")
 
-    def complete(self, kinds: tuple[str, ...]) -> None:
+    def complete(self, kinds: tuple[store.Kind, ...]) -> None:
         frame = self.frame()
         if frame is None or not self.loaded:
             return
@@ -485,7 +485,8 @@ class LabelPanel(QWidget):
         for item in self.items():
             if item.source == "human" and item.id in self.drafts:
                 self.commit(item.id, advance=False)
-        drafts = {k: d for k, d in self.drafts.items() if k in {i.id for i in self.items()}}
+        current_ids = {i.id for i in self.items()}
+        drafts = {k: d for k, d in self.drafts.items() if k in current_ids}
         try:
             resolutions = lm.complete_resolutions(
                 self.annotations, frame.camera, frame.frame, kinds, drafts
