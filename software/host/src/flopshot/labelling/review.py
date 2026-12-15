@@ -125,30 +125,25 @@ def agree(a: Item, b: Item) -> bool:
 
 
 def sets_agree(first: Sequence[Item], second: Sequence[Item]) -> bool:
-    """True if each item of one set agrees with a different item of the other set."""
+    """True if each item of one set agrees with a different item of the other set: an exact
+    one-to-one matching (bipartite matching with augmenting paths). A greedy matching by
+    distance can miss a matching that exists."""
     if len(first) != len(second):
         return False
-    # Greedy by distance: the number of items in a frame is small (3 to 8).
-    pairs = sorted(
-        (
-            (_distance(a, b), i, j)
-            for i, a in enumerate(first)
-            for j, b in enumerate(second)
-            if agree(a, b)
-        ),
-    )
-    used_a: set[int] = set()
-    used_b: set[int] = set()
-    for _d, i, j in pairs:
-        if i in used_a or j in used_b:
-            continue
-        used_a.add(i)
-        used_b.add(j)
-    return len(used_a) == len(first)
+    edges = [[j for j, b in enumerate(second) if agree(a, b)] for a in first]
+    match_of_b: dict[int, int] = {}  # index in ``second`` -> index in ``first``
 
+    def augment(i: int, seen: set[int]) -> bool:
+        for j in edges[i]:
+            if j in seen:
+                continue
+            seen.add(j)
+            if j not in match_of_b or augment(match_of_b[j], seen):
+                match_of_b[j] = i
+                return True
+        return False
 
-def _distance(a: Item, b: Item) -> float:
-    return math.hypot((a.x or 0.0) - (b.x or 0.0), (a.y or 0.0) - (b.y or 0.0))
+    return all(augment(i, set()) for i in range(len(first)))
 
 
 # ---------------------------------------------------------------- one frame
