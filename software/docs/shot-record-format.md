@@ -493,12 +493,26 @@ To add a tag:
 - **Wrong references.** A reader ignores an item if its camera or frame is not in `shot.json`, or if its frame has no image file. It tells the problem. A reader ignores an id in `replaces` that is not in the file.
 - **Size.** Less than 50 KB for one record (first estimate). Section 9 does not change.
 
-Changes of the code that these rules need (not done at this time):
+Changes of the code that these rules need:
 
-1. **Storage writer (task V9-T1).** A new task in the queue applies one command of the image label store: it reads the file, compares and writes, in the writer thread. `submit_labels` takes a complete `Labels` object, thus it cannot do this. The object of a pending rename has one `labels` slot only. It needs a list of the commands of the image label store that wait for the rename.
-2. **Clean-up (task V9-T1).** `remove_stale_temp_files` in `flopshot/storage/session.py` also removes `records/*/annotations.json.*.tmp`.
+1. **Storage writer (task V9-T1, done).** `StorageWriter.submit_annotation_command` puts one command of the image label store into the queue. The writer thread reads the file, compares the states and writes it (`write_command`). The caller gets a future with the new content or the error. The object of a pending rename keeps a list of the commands that wait for the rename. The writer applies them in order when the rename completes. If the folder stays `.partial` when the writer stops, the writer does not write these commands: their futures get an error.
+2. **Clean-up (task V9-T1, done).** `remove_stale_temp_files` in `flopshot/storage/session.py` also removes `records/*/annotations.json.*.tmp`.
 3. **Dataset index (tasks V9-T4 and V9-T5).** The index reads `annotations.json`. At this time, it reads only `session.json`, `shot.json`, `missed.json` and `labels.json` (capture app design, section 16).
 4. **Data set export.** No change: it does not copy the `*.tmp` files.
+
+The path of a command (task V9-T1). The tools give each command to `AnnotationEditor` (`flopshot/dataset/annotation_edit.py`):
+
+- A record of the session that the app records now: the editor gives the command to the running session. The shot browser sends it to the core (command `EditRecordAnnotations`), and the core gives it to the storage writer. The editor waits for the result (first value 30 s). If the command waits for a rename, the result tells that the command was sent and is not written yet.
+- A record of a different session: the editor takes the session lock, writes, and releases the lock.
+- A `ConflictError` gives a result that is not ok, with a text for the user. The tool then reads the file again.
+
+Rules of the store for the values of a command (task V9-T1):
+
+- A builder refuses a bad value with `ValueError`: a coordinate that is not a finite number, `r` not more than 0, a box with a minimum that is not less than its maximum, a `flash` less than 0, a `confidence` out of 0 to 1, a confidence or a `source_version` for `"human"`, a `prompt_version` for a source that is not `"vlm"`, a tag name that is not a standard tag and does not start with `user_`.
+- `write_command` refuses a new item on a frame that is not in `shot.json` or has no image file, and a club box out of the frame (section 5.9.3).
+- If the same source (same `source_version`) already has the same current tag in the frame, `examine` does not add it again. Thus a second run of a VLM does not add a second `glare` tag.
+- A correction copies `flash` and `at_rest` from the first old item that has a value (two sources for one object), and `partial` if the first old item has `true`. A confirmation copies them from the selected item first.
+- The store also refuses a command that makes an item current while a current item has its id in `replaces`. This is the rule of undo in section 5.9.7, applied to each command.
 
 #### 5.9.10 What the export for training needs
 
@@ -613,7 +627,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `computer` | text | The computer name |
 | `app` | object | `version`, `commit` |
 | `controller` | object | The first `hello` record of the session, without change. The `controller` events give the `hello` records after a restart. |
-| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings (as `settings.cameras` in `shot.json`). The app writes them at the first connection of the camera, and again after the first frame. When the user changes a camera control in the settings window, the app writes them again with the new values (each change is also a `settings` event). For a camera that is not connected, the app writes the requested values, and the settings of the camera after its next connection. The settings of each shot are in `shot.json`. |
+| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings (as `settings.cameras` in `shot.json`). The app writes them at the first connection of the camera, and again after the first frame. When the user changes a camera control in the settings window (or the core adjusts a short or automatic camera exposure for the flash sequence), the app writes them again with the new values (each change is also a `settings` event). For a camera that is not connected, the app writes the requested values, and the settings of the camera after its next connection. The settings of each shot are in `shot.json`. |
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
@@ -692,7 +706,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `type` | When |
 | --- | --- |
 | `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). |
-| `settings` | The user changed a controller setting or a camera setting. Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`), `name`, `old`, `new`. |
+| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`), `name`, `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
 | `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session (section 3). |

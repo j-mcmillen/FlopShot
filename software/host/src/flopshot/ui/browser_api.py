@@ -9,6 +9,8 @@ labels of a record of the session that this app records, and it sends them to th
 ``EditRecordLabels`` (the core writes them in its storage writer thread, in order with its own
 label changes). The editor runs in a worker thread of the browser; ``submit_labels`` only puts
 the command into a queue. The browser window sends it from the UI thread (``post``).
+``submit_annotation_command`` does the same for one command of the image label store
+(``EditRecordAnnotations``, format section 5.9.9) and gives a future of its result.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import inspect
 import itertools
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -131,6 +134,28 @@ class ProxyRunningSession:
 
     def submit_labels(self, number: int, kind: str, labels: Any) -> bool:
         self._post(lambda: self.send(number, kind, labels), keep=True)
+        return True
+
+    def submit_annotation_command(self, number: int, kind: str, command: Any) -> Future[Any]:
+        """Any thread: one command of the image label store to the core
+        (``EditRecordAnnotations``). The future gets the new content of annotations.json, or
+        the exception of the write; ``AnnotationEditor`` waits for it."""
+        done: Future[Any] = Future()
+        self._post(lambda: self.send_annotations(number, kind, command, done), keep=True)
+        return done
+
+    def send_annotations(self, number: int, kind: str, command: Any, done: Future[Any]) -> bool:
+        """UI thread: ``EditRecordAnnotations`` to the core. False if the core did not get it
+        (the future then gets the reason)."""
+        try:
+            make = cmd.EditRecordAnnotations
+            sent = self._command(make(number=number, kind=kind, command=command, done=done))
+        except Exception as exc:
+            done.set_exception(RuntimeError(f"{type(exc).__name__}: {exc}"))
+            return False
+        if sent is False:
+            done.set_exception(RuntimeError(ENDED_TEXT))
+            return False
         return True
 
     def send(self, number: int, kind: str, labels: Any) -> bool:
