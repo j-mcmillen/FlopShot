@@ -164,6 +164,7 @@ class CocoBuilder:
             kind: sorted({_source_name(e) for e in examinations if e.kind == kind})
             for kind in an.KINDS
         }
+        states = {kind: an.frame_state(annotations, camera, frame, kind) for kind in an.KINDS}
         self.images.append(
             {
                 "id": image_id,
@@ -177,12 +178,9 @@ class CocoBuilder:
                     "camera": camera,
                     "frame": frame,
                     "examined": examined,
-                    "frame_state": {
-                        kind: an.frame_state(annotations, camera, frame, kind).value
-                        for kind in an.KINDS
-                    },
+                    "frame_state": {kind: states[kind].value for kind in an.KINDS},
                     "complete": {
-                        kind: an.frame_state(annotations, camera, frame, kind)
+                        kind: states[kind]
                         in (FrameState.HUMAN_WITH_LABELS, FrameState.HUMAN_NO_OBJECT)
                         for kind in an.KINDS
                     },

@@ -270,7 +270,12 @@ class LabelPanel(QWidget):
             self._editor = None
 
     def _run(
-        self, job: Job, done: Callable[[Any], None], failed: Callable[[BaseException], None]
+        self,
+        job: Job,
+        done: Callable[[Any], None],
+        failed: Callable[[BaseException], None],
+        *,
+        lane: str = LANE,
     ) -> None:
         if self.submit is None:
             try:
@@ -280,7 +285,7 @@ class LabelPanel(QWidget):
                 return
             done(result)
             return
-        self.submit(LANE, job, done, failed)
+        self.submit(lane, job, done, failed)
 
     def read_again(self) -> None:
         """Read annotations.json (worker lane); the result replaces the copy of the panel if no
@@ -399,22 +404,23 @@ class LabelPanel(QWidget):
         keys = [f.key for f in self.frames]
         if key not in keys:
             return False
-        if keys.index(key) != self.index:
-            self.index = keys.index(key)
-            self.selected = None
-            self.drafts.clear()
-            self._show_frame()
+        index = keys.index(key)
+        if index != self.index:
+            self._go_to_index(index)
         return True
+
+    def _go_to_index(self, index: int) -> None:
+        self.index = index
+        self.selected = None
+        self.drafts.clear()
+        self._show_frame()
 
     def _show_key(self, key: tuple[str, int] | None) -> None:
         self.failures += 1
         keys = [f.key for f in self.frames]
         if key is None or key not in keys or keys.index(key) == self.index:
             return
-        self.index = keys.index(key)
-        self.selected = None
-        self.drafts.clear()
-        self._show_frame()
+        self._go_to_index(keys.index(key))
 
     def _read_after_failure(self) -> None:
         self.drafts.clear()
@@ -506,17 +512,14 @@ class LabelPanel(QWidget):
         self.flush()
         target = self.index + step
         if 0 <= target < len(self.frames):
-            self.index = target
-            self.selected = None
-            self.drafts.clear()
-            self._show_frame()
+            self._go_to_index(target)
             return
         self._enter_at_end = step < 0
         if not self.step_record(step):
             self._enter_at_end = False
             self.show_message("No next record." if step > 0 else "No previous record.")
 
-    def complete(self, kinds: tuple[str, ...]) -> None:
+    def complete(self, kinds: tuple[store.Kind, ...]) -> None:
         frame = self.frame()
         if frame is None or not self.loaded:
             return
@@ -525,7 +528,8 @@ class LabelPanel(QWidget):
         for item in self.items():
             if item.source == "human" and item.id in self.drafts:
                 self.commit(item.id, advance=False)
-        drafts = {k: d for k, d in self.drafts.items() if k in {i.id for i in self.items()}}
+        current_ids = {i.id for i in self.items()}
+        drafts = {k: d for k, d in self.drafts.items() if k in current_ids}
         try:
             resolutions = lm.complete_resolutions(
                 self.annotations, frame.camera, frame.frame, kinds, drafts
@@ -698,10 +702,7 @@ class LabelPanel(QWidget):
             self.show_message(f"Finder: {exc}", error=True)
 
         self.show_message(f"Finder: {len(records)} records ...")
-        if self.submit is None:
-            self._run(job, done, failed)
-        else:
-            self.submit("files", job, done, failed)
+        self._run(job, done, failed, lane="files")
 
     def _finder_end(self) -> None:
         self.finder_stop = None

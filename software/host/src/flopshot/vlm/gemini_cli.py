@@ -28,7 +28,7 @@ from typing import Any
 
 from flopshot.vlm import _process
 from flopshot.vlm.interface import LabellerError, LabelRequest, LabelResult
-from flopshot.vlm.prompt import PROMPT_VERSION, build_prompt, parse_answer
+from flopshot.vlm.prompt import build_prompt, parse_result
 
 NAME = "gemini_cli"
 TOOL = "gemini"
@@ -74,8 +74,7 @@ class GeminiCliLabeller:
 
     def label(self, request: LabelRequest) -> LabelResult:
         command = self.command()
-        data = request.image_bytes()
-        suffix = ".png" if request.media_type(data) == "image/png" else ".jpg"
+        data, suffix = _process.image_bytes_and_suffix(request)
         out = _process.run_tool(
             command,
             self.arguments,
@@ -87,20 +86,8 @@ class GeminiCliLabeller:
             SERVICE,
         )
         report = _read_report(out)
-        try:
-            items, rejected = parse_answer(str(report.get("response") or ""), request)
-        except ValueError as exc:
-            raise LabellerError(f"{SERVICE}: the answer is not usable: {exc}") from None
-        return LabelResult(
-            NAME,
-            _model_name(report, self.model),
-            PROMPT_VERSION,
-            request.camera,
-            request.frame,
-            request.kinds,
-            items,
-            rejected,
-        )
+        answer = str(report.get("response") or "")
+        return parse_result(NAME, SERVICE, _model_name(report, self.model), answer, request)
 
 
 def _read_report(out: _process.Output) -> Mapping[str, Any]:

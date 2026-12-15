@@ -33,7 +33,7 @@ from typing import Any
 
 from flopshot.vlm import _process
 from flopshot.vlm.interface import LabellerError, LabelRequest, LabelResult
-from flopshot.vlm.prompt import ANSWER_SCHEMA, PROMPT_VERSION, build_prompt, parse_answer
+from flopshot.vlm.prompt import ANSWER_SCHEMA, build_prompt, parse_result
 
 NAME = "claude_cli"
 TOOL = "claude"
@@ -95,8 +95,7 @@ class ClaudeCliLabeller:
 
     def label(self, request: LabelRequest) -> LabelResult:
         command = self.command()
-        data = request.image_bytes()
-        suffix = ".png" if request.media_type(data) == "image/png" else ".jpg"
+        data, suffix = _process.image_bytes_and_suffix(request)
         name = f"{_process.IMAGE_STEM}{suffix}"
         prompt = (
             f"Read the image file {name} in the current folder with the Read tool. Do not use "
@@ -119,20 +118,7 @@ class ClaudeCliLabeller:
             answer = report.get("result")
         if answer is None:
             raise LabellerError(f"{SERVICE}: the answer has no labels")
-        try:
-            items, rejected = parse_answer(answer, request)
-        except ValueError as exc:
-            raise LabellerError(f"{SERVICE}: the answer is not usable: {exc}") from None
-        return LabelResult(
-            NAME,
-            _model_name(report, self.model),
-            PROMPT_VERSION,
-            request.camera,
-            request.frame,
-            request.kinds,
-            items,
-            rejected,
-        )
+        return parse_result(NAME, SERVICE, _model_name(report, self.model), answer, request)
 
 
 def _read_report(out: _process.Output) -> Mapping[str, Any]:

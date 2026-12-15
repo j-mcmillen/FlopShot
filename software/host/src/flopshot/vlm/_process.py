@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from flopshot.vlm.interface import LabellerError, LabellerUnavailable, scrub
+from flopshot.vlm.interface import LabellerError, LabellerUnavailable, LabelRequest, scrub
 
 IMAGE_STEM = "frame"
 #: The API key variables of each model service. A command line tool of one service does not get
@@ -58,6 +58,13 @@ def is_batch_file(command: Sequence[str]) -> bool:
     return os.name == "nt" and Path(command[0]).suffix.lower() in (".cmd", ".bat")
 
 
+def image_bytes_and_suffix(request: LabelRequest) -> tuple[bytes, str]:
+    """Read the image bytes of ``request`` and pick its file suffix (``.png`` or ``.jpg``)."""
+    data = request.image_bytes()
+    suffix = ".png" if request.media_type(data) == "image/png" else ".jpg"
+    return data, suffix
+
+
 def run_tool(
     command: Sequence[str],
     args: Callable[[str], Sequence[str]],
@@ -75,6 +82,7 @@ def run_tool(
         name = f"{IMAGE_STEM}{suffix}"
         (Path(folder) / name).write_bytes(image)
         try:
+            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             done = subprocess.run(
                 [*command, *args(name)],
                 input=prompt,
@@ -86,6 +94,7 @@ def run_tool(
                 env=dict(env),
                 timeout=timeout_s,
                 check=False,
+                creationflags=creationflags,
             )
         except subprocess.TimeoutExpired:
             raise LabellerError(f"{service}: no answer in {timeout_s:g} s") from None
