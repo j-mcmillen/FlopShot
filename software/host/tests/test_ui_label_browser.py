@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from ui_rig import qapp
 
-from flopshot.ui import label_panel
+from flopshot.ui import browser_window, label_panel
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -96,3 +96,23 @@ def test_esc_in_the_labelling_view_sends_stop(rig: tuple[BrowserRig, Path]) -> N
     settle(browser)
     QTest.keyClick(window.label_panel.canvas, K.Key_Escape)
     assert browser.proxy.names() == ["Stop"]
+
+
+def test_a_draft_is_written_before_the_close(rig: tuple[BrowserRig, Path]) -> None:
+    """Fix of finding 3: the close writes the draft of the selected item and waits for it."""
+    browser, session = rig
+    window = browser.window
+    folder = session / "records" / "0001_shot"
+    seed_finder(folder, items=BALLS)
+    browser.select(1)
+    window.tabs.setCurrentWidget(window.label_panel)
+    settle(browser)
+    panel = window.label_panel
+    QTest.keyClick(panel.canvas, K.Key_Tab)
+    QTest.keyClick(panel.canvas, K.Key_Right)
+    assert panel.drafts
+    assert window.close_refusal() == browser_window.CLOSE_LABELS_TEXT
+    assert not panel.drafts and panel.pending
+    settle(browser)
+    assert window.close_refusal() is None
+    assert len(current(folder, type="ball", source="human")) == 1
