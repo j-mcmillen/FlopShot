@@ -15,16 +15,18 @@ from typing import Any
 
 import pytest
 from integration_rig import Events, session_folder, start_app
+from tee_fake import FakeTeeWatcher
 from test_core_safety import is_arm_command
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp
 from flopshot.link.linklog import RECEIVED, SENT, read_link_log
-from flopshot.runner.simulate import SimSetup, make_sim_setup
+from flopshot.runner.simulate import TEE_BALL, SimSetup, make_sim_setup
 from flopshot.sim.controller import REASON_STOP_SHOT
 from flopshot.sim.output import SimFaults
 from flopshot.storage.reader import read_session, read_shot
+from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 
 def sent(s: SimSetup) -> list[str]:
@@ -511,3 +513,130 @@ def test_ready_when_idle_arrives_before_stop_ack(tmp_path: Path) -> None:
         if r["t"] == "ack" and r["cmd"] == "stop" and r["req"] == stop_req
     )
     assert idx_shot < idx_end < idx_idle < idx_ack
+
+
+@pytest.mark.parametrize("stop_shot_before_ack", [False, True])
+def test_stop_during_gated_shot_two_orders(tmp_path: Path, stop_shot_before_ack: bool) -> None:
+    """CaptureApp + SimServer with ``ball_gate=1`` and ``FakeTeeWatcher`` preserve
+    ``ShotRecord.tee`` in both orders of stop ack and shot lines, confirm the stop without a
+    second ``stop`` or warnings, and arm cleanly for the next shot."""
+    s = make_sim_setup(
+        seed=17,
+        tee_scene=True,
+        proto=3,
+        stop_shot_before_ack=stop_shot_before_ack,
+    )
+    ctl = s.server.controller
+    ctl.settings["lockout_ms"] = 100
+    zones = {c: TeeZone(x, y, 60.0) for c, (x, y) in TEE_BALL.items()}
+    tee_config = TeeWatchConfig(zones=zones)  # type: ignore[arg-type]
+    try:
+        app, events = start_app(tmp_path, s, tee_factory=FakeTeeWatcher)
+        try:
+            app.command(cmd.ChangeSetting("radar_post_ms", 800))
+            events.wait(out.ControllerSettings, 1)
+            app.command(cmd.SetTeeWatch(True, tee_config))
+            events.wait(out.TeeEvent, pred=lambda e: e.enabled)
+
+            push_ready(app)
+            arm_state(events, "armed")
+            events.wait(out.TeeEvent, pred=lambda e: e.gate == "open", timeout=10.0)
+            events.wait(
+                out.Message,
+                pred=lambda m: m.source == "tee" and "Ball gate open" in m.text,
+            )
+            wait_for(lambda: ctl.gate_open and not ctl.watch_on)
+            after_open = len(sent(s))
+
+            _stop_after_trigger(s, app, 40_000)
+            assert ctl.inject_shot("radar")
+
+            (rec1,) = events.wait(out.RecordCompleted, 1, timeout=15.0)
+            assert rec1.kind == "shot"
+            events.wait(
+                out.Message,
+                pred=lambda m: m.source == "controller" and m.text == "'stop' done",
+            )
+            wait_for(
+                lambda: (
+                    not ctl.armed
+                    and ctl.seq == "idle"
+                    and events.of(out.ArmState)[-1].state == "idle"
+                    and not events.of(out.ArmState)[-1].armed
+                    and not events.of(out.ArmState)[-1].unconfirmed
+                )
+            )
+            cmds = [c for c in sent(s)[after_open:] if c != "clock"]
+            assert cmds == ["stop"]
+            assert [
+                m
+                for m in events.of(out.Message)
+                if m.level in ("warning", "error") and m.source != "calibration"
+            ] == []
+
+            # The next arm works, opens the ball gate, and records the next shot normally.
+            n_armed = len(events.of(out.ArmState, lambda e: e.state == "armed"))
+            n_open = len(events.of(out.TeeEvent, lambda e: e.gate == "open"))
+            push_ready(app)
+            armed2 = events.wait(out.ArmState, n_armed + 1, pred=lambda e: e.state == "armed")[-1]
+            assert armed2.armed and not armed2.unconfirmed and ctl.armed
+            events.wait(out.TeeEvent, n_open + 1, pred=lambda e: e.gate == "open", timeout=10.0)
+            events.wait(
+                out.Message,
+                2,
+                pred=lambda m: m.source == "tee" and "Ball gate open" in m.text,
+            )
+            rec2 = shot(s, events, 2)
+            assert rec2.verdict == "pass", rec2.failed
+            assert [
+                m
+                for m in events.of(out.Message)
+                if m.level in ("warning", "error") and m.source != "calibration"
+            ] == []
+        finally:
+            app.end()
+        assert app.end_errors == []
+    finally:
+        s.close()
+
+    folder = session_folder(tmp_path)
+    data = read_session(folder)
+    assert len(data.records) == 2
+    assert data.orphans == []
+    r1 = read_shot(data.records[0].path, load_images=True)
+    r2 = read_shot(data.records[1].path, load_images=True)
+
+    head1 = json.loads((data.records[0].path / "link.txt").read_text("utf-8").splitlines()[0][1:])
+    assert head1["flags"]["aborted"] is True
+    assert head1["gate"] == "open"
+    assert r1.tee is not None
+    assert r1.tee.gate == "open" and r1.tee.lit is True and r1.tee.gone is None
+    assert r1.tee.still_s is not None and r1.tee.still_s >= 1.0
+    assert r1.tee.ready_dx_mm == 0.0 and r1.tee.ready_dy_mm == 0.0
+    for c_id in ("a", "b"):
+        assert r1.cameras[c_id].status == "ok"
+        assert len(r1.cameras[c_id].frames) == 1
+
+    assert r2.tee is not None
+    assert r2.tee.gate == "open" and r2.tee.lit is True
+    assert r2.tee.still_s is not None and r2.tee.still_s >= 1.0
+    assert r2.checks["verdict"] == "pass"
+
+    stop_req, wire = _stop_wire_slice(folder / "link.log")
+    idx_ack = next(
+        i
+        for i, r in enumerate(wire)
+        if r["t"] == "ack" and r["cmd"] == "stop" and r["req"] == stop_req
+    )
+    idx_shot = next(i for i, r in enumerate(wire) if r["t"] == "shot" and r["id"] == 1)
+    idx_end = next(i for i, r in enumerate(wire) if r["t"] == "shot_end" and r["id"] == 1)
+    idx_idle = next(
+        i
+        for i, r in enumerate(wire)
+        if r["t"] == "state" and r["state"] == "idle" and r["reason"] == REASON_STOP_SHOT
+    )
+    assert idx_shot < idx_end < idx_idle
+    if stop_shot_before_ack:
+        assert idx_idle < idx_ack
+    else:
+        assert idx_ack < idx_shot

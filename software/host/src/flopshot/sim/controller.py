@@ -225,6 +225,9 @@ class SimController:
 
         ``stop_shot_before_ack``: if True, a ``stop`` during a shot sends its ``ack`` after
         the shot lines and the ``state`` record ``idle`` (default False: ``ack`` first).
+        During data collection, ``ack``-first order needs ``stop_records_delay_s > 0`` (when
+        ``stop_records_delay_s <= 0``, ``_disarm_soon`` runs ``_idle_now()`` synchronously before
+        the ack).
 
         ``player``: a session player (NOT A FIRMWARE FUNCTION, ``flopshot.sim.play``). Each
         shot then plays the next record of a synthetic session, and the player tells when the
