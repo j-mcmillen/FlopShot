@@ -21,7 +21,7 @@ from flopshot.vlm.interface import (
     LabelResult,
     error_text,
 )
-from flopshot.vlm.prompt import ANSWER_SCHEMA, PROMPT_VERSION, build_prompt, parse_answer
+from flopshot.vlm.prompt import ANSWER_SCHEMA, build_prompt, parse_result
 
 NAME = "claude_api"
 KEY_VARIABLE = "ANTHROPIC_API_KEY"
@@ -90,18 +90,5 @@ class ClaudeApiLabeller:
         )
         if getattr(response, "stop_reason", None) == "refusal":
             raise LabellerError("Claude API: the model refused the request")
-        try:
-            items, rejected = parse_answer(text, request)
-        except ValueError as exc:
-            raise LabellerError(f"Claude API: the answer is not usable: {exc}") from None
         model = getattr(response, "model", None) or self.model
-        return LabelResult(
-            NAME,
-            str(model),
-            PROMPT_VERSION,
-            request.camera,
-            request.frame,
-            request.kinds,
-            items,
-            rejected,
-        )
+        return parse_result(NAME, "Claude API", str(model), text, request)

@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from flopshot.storage.annotations import STANDARD_TAGS, NewBall, NewClub, NewTag
-from flopshot.vlm.interface import LabelRequest, NewLabel, Rejected
+from flopshot.vlm.interface import LabellerError, LabelRequest, LabelResult, NewLabel, Rejected
 
 PROMPT_VERSION = "1"
 
@@ -196,6 +196,29 @@ def parse_answer(
     return tuple(items), tuple(rejected)
 
 
+def parse_result(
+    backend: str, service: str, model: str, answer: Any, request: LabelRequest
+) -> LabelResult:
+    """Parse ``answer`` into a ``LabelResult``; raises ``LabellerError`` on unusable output."""
+    try:
+        items, rejected = parse_answer(answer, request)
+    except ValueError as exc:
+        raise LabellerError(f"{service}: the answer is not usable: {exc}") from None
+    return LabelResult(
+        backend,
+        model,
+        PROMPT_VERSION,
+        request.camera,
+        request.frame,
+        request.kinds,
+        items,
+        rejected,
+    )
+
+
+_AT_REST: dict[Any, bool | None] = {"yes": True, "no": False, "unknown": None, None: None}
+
+
 def _number(raw: Mapping[str, Any], name: str) -> float:
     value = raw.get(name)
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -227,10 +250,12 @@ def _ball(raw: Any, request: LabelRequest) -> NewBall:
     x, y, r = _number(raw, "x"), _number(raw, "y"), _number(raw, "r")
     if r <= 0:
         raise ValueError("r is not more than 0")
-    at_rest = {"yes": True, "no": False, "unknown": None, None: None}.get(raw.get("at_rest"), "?")
-    if at_rest == "?":
+    raw_at_rest = raw.get("at_rest")
+    if not isinstance(raw_at_rest, str | type(None)) or raw_at_rest not in _AT_REST:
         raise ValueError("at_rest is not 'yes', 'no' or 'unknown'")
-    return NewBall(x, y, r, at_rest=at_rest, partial=_partial(raw), confidence=_confidence(raw))  # type: ignore[arg-type]
+    return NewBall(
+        x, y, r, at_rest=_AT_REST[raw_at_rest], partial=_partial(raw), confidence=_confidence(raw)
+    )
 
 
 def _club(raw: Any, request: LabelRequest) -> NewClub:

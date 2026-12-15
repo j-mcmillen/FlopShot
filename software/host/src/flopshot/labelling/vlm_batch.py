@@ -400,7 +400,8 @@ class _Run:
         """A failed frame. ``in_row`` False: not a failure of the service (it does not count
         for the stop after failures in a row)."""
         outcome.failed += 1
-        self.in_row += 1 if in_row else 0
+        if in_row:
+            self.in_row += 1
         text = scrub(f"#{outcome.number:04d} {task.camera}{task.frame}: {text}")
         if len(self.batch.failures) < KEPT_FAILURES:
             self.batch.failures.append(text)
