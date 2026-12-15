@@ -196,6 +196,18 @@ def _outdated_utc(annotations: Annotations, item: Item) -> str | None:
     return min(times) if times else None
 
 
+def _current_at(annotations: Annotations, item: Item, utc: str) -> bool:
+    """True if ``item`` was made at or before ``utc`` and was current at ``utc`` (the last
+    history entry of the item at or before ``utc`` gives "active")."""
+    if item.created_utc > utc:
+        return False
+    state = None
+    for h in annotations.history:
+        if h.id == item.id and h.utc <= utc:
+            state = h.new
+    return state == "active"
+
+
 def _reviewed(annotations: Annotations, exam: Item, kind: str) -> bool:
     """True if a person examined the frame for ``kind`` after the VLM examination ``exam``,
     and before a newer examination of the same source outdated it (then the person did not
@@ -294,6 +306,8 @@ def _add_tags(
     for (model, prompt, camera, frame), exams in runs.items():
         utc = exams[0].created_utc
         group = groups[(model, prompt, images)]
+        # The tags of the run: the tags that it wrote, and the tags of the same model that were
+        # current when the run was made (the store does not write a tag again, section 5.9.9).
         tags = [
             it
             for it in annotations.items
@@ -303,7 +317,7 @@ def _add_tags(
             and str(it.prompt_version) == prompt
             and it.camera == camera
             and it.frame == frame
-            and it.created_utc == utc
+            and (it.created_utc == utc or _current_at(annotations, it, utc))
         ]
         reviewed = any(_reviewed(annotations, e, str(e.kind)) for e in exams)
         given: set[str] = set()

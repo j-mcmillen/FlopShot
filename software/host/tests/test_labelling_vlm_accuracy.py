@@ -251,3 +251,27 @@ def test_no_vlm_labels(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
     session = copy_session(tmp_path, numbers=(1,))
     assert va.main([str(session)]) == 0
     assert "No VLM examination found" in capsys.readouterr().out
+
+
+def test_a_tag_of_an_earlier_run_counts_for_the_second_run() -> None:
+    """Fix of finding 5 (report part): the second run does not write the glare tag again (the
+    store keeps the current tag of the same model); the tag still counts as given by it."""
+    a = vlm(Annotations(), (NewTag("glare"),), kinds=("ball",))
+    a = vlm(a, (NewTag("glare"),), utc=T1, kinds=("ball",))
+    (glare,) = [i.id for i in a.current_items(type="tag", source="vlm")]
+    a = complete(a, [], utc=T2, kinds=("ball",))
+    a = store.apply_command(a, store.confirm(a, [glare], glare, T2))
+    tags = report_of(a)["m1|1|synthetic"]["tags"]
+    assert (tags["glare"]["confirmed"], tags["glare"]["missed"], tags["glare"]["false"]) == (
+        1,
+        0,
+        0,
+    )
+    # A tag that was removed before the second run does not count for it.
+    a = vlm(Annotations(), (NewTag("glare"),), kinds=("ball",))
+    (glare,) = [i.id for i in a.current_items(type="tag", source="vlm")]
+    a = store.apply_command(a, store.remove(a, [glare], T0))
+    a = vlm(a, (NewTag("dark"),), utc=T1, kinds=("ball",))
+    a = complete(a, [], utc=T2, kinds=("ball",))
+    tags = report_of(a)["m1|1|synthetic"]["tags"]
+    assert "glare" not in tags and tags["dark"]["open"] == 1
