@@ -1,0 +1,639 @@
+"""The labelling view of the shot browser: tab "Labels" (task V9-T2, issue #107).
+
+A person marks the ball images and the club head images in the frames of the records
+(``annotations.json``, shot record format section 5.9). The keyboard is the primary input
+(``keys.label_action_for_key``, ``keys.LABEL_KEY_HELP``); the mouse adds, moves and resizes
+items (``label_canvas``). The first target of the milestone: 100 frames in 20 minutes.
+
+Reads and writes: only through ``AnnotationEditor`` (``flopshot.dataset.annotation_edit``),
+in a worker lane of the browser (``JobRunner``). The UI thread does not read or write a file.
+
+Each change is one command of the image label store. The panel applies the command to its
+copy of the file at once (``apply_command``), so that the next key starts from the new state,
+and puts the write into the lane. The writes of one record run in order. When all writes are
+done, the panel reads the file again. If a write fails or the store refuses it (a different
+program changed the file, section 5.9.9), the panel reads the file again, shows the items of
+the file and tells the person (section 5.9.6, "Completion fails").
+
+A record of the session that this app records: the editor gives the command to the core (the
+storage writer writes it). The panel then keeps its copy until the next record.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from flopshot.storage import annotations as store
+from flopshot.storage.annotations import Annotations, Command, ConflictError, NewBall
+from flopshot.storage.events import utc_now
+from flopshot.ui import label_model as lm
+from flopshot.ui import style
+from flopshot.ui.keys import LABEL_KEY_HELP, LabelAction, LabelKey, label_action_for_key
+from flopshot.ui.label_canvas import LabelCanvas
+
+log = logging.getLogger(__name__)
+
+#: The lane of the browser jobs for the reads and the writes of annotations.json (in order
+#: with the read of the record).
+LANE = "detail"
+CONFLICT_TEXT = (
+    "A different program changed the image labels of this record. The view shows the file "
+    "again: look at the items, then do the change again."
+)
+NO_SELECTION_TEXT = "Select an item first (Tab or a click)."
+NO_FRAMES_TEXT = "This record has no frame with an image."
+
+Job = Callable[[], Any]
+
+
+def default_editor(running: Any) -> Any:
+    """The editor of the contract (task V9-T1). Imported when the first record shows."""
+    from flopshot.dataset.annotation_edit import AnnotationEditor
+
+    return AnnotationEditor(running)
+
+
+class LabelPanel(QWidget):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        editor_factory: Callable[[Any], Any] = default_editor,
+    ) -> None:
+        super().__init__(parent)
+        self._editor_factory = editor_factory
+        self._editor: Any = None
+        self.running: Any = None  # RunningSession of the contract, or None
+        #: The browser runs the jobs (``JobRunner.submit``). None: in this thread (tests).
+        self.submit: (
+            Callable[[str, Job, Callable[[Any], None], Callable[[BaseException], None]], Any] | None
+        ) = None
+        #: Go to the next (+1) or the previous (-1) record of the table. False: no record.
+        self.step_record: Callable[[int], bool] = lambda _step: False
+        self.summary: Any = None
+        self.record_dir: Path | None = None
+        self.frames: list[lm.FrameRef] = []
+        self.images: dict[tuple[str, int], Any] = {}
+        self.index = 0
+        self.annotations = Annotations()
+        self.drafts: dict[int, lm.Draft] = {}
+        self.selected: int | None = None
+        self.pending = 0  # writes that are not done
+        self.submitted = False  # a write went to the core (running session)
+        self.generation = 0
+        self.loaded = False
+        self.problems: tuple[str, ...] = ()
+        self._enter_at_end = False
+        self._build()
+        self.show_none("No record selected")
+
+    # ================================================================== layout
+
+    def _build(self) -> None:
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        left = QVBoxLayout()
+        self.title = QLabel("")
+        style.set_font(self.title, 12, bold=True)
+        left.addWidget(self.title)
+        self.canvas = LabelCanvas()
+        self.canvas.on_key = self.on_key
+        self.canvas.on_select = self.select
+        self.canvas.on_drag = self.drag
+        self.canvas.on_add = self.add
+        left.addWidget(self.canvas, 1)
+        self.message = QLabel("")
+        self.message.setWordWrap(True)
+        left.addWidget(self.message)
+        layout.addLayout(left, 1)
+        side = QVBoxLayout()
+        self.state_label = QLabel("")
+        self.state_label.setWordWrap(True)
+        side.addWidget(self.state_label)
+        self.item_list = QListWidget()
+        self.item_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.item_list.itemClicked.connect(self._on_list_click)
+        side.addWidget(self.item_list, 1)
+        self.tags_label = QLabel("")
+        self.tags_label.setWordWrap(True)
+        side.addWidget(self.tags_label)
+        self.mode_label = QLabel("")
+        side.addWidget(self.mode_label)
+        buttons = QHBoxLayout()
+        self.previous_button = self._button("< Frame", "Previous frame (PgUp or ,)", -1)
+        self.complete_button = self._button("Complete", "Complete the frame (Enter)", 0)
+        self.next_button = self._button("Frame >", "Next frame (PgDn or .)", 1)
+        for button in (self.previous_button, self.complete_button, self.next_button):
+            buttons.addWidget(button)
+        side.addLayout(buttons)
+        self.undo_button = QPushButton("Undo (Ctrl+Z)")
+        self.undo_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.undo_button.clicked.connect(lambda *_: self.undo())
+        side.addWidget(self.undo_button)
+        self.help = QLabel(help_html())
+        self.help.setWordWrap(True)
+        self.help.setTextFormat(Qt.TextFormat.RichText)
+        self.help.setStyleSheet(f"color: {style.MUTED};")
+        side.addWidget(self.help)
+        holder = QWidget()
+        holder.setLayout(side)
+        holder.setFixedWidth(340)
+        layout.addWidget(holder)
+
+    def _button(self, text: str, tip: str, step: int) -> QPushButton:
+        button = QPushButton(text)
+        button.setToolTip(tip)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if step:
+            button.clicked.connect(lambda *_: self.go_frame(step))
+        else:
+            button.clicked.connect(lambda *_: self.complete(lm.KINDS_ALL))
+        return button
+
+    def activate(self) -> None:
+        """The tab is shown: the image takes the keyboard focus."""
+        self.canvas.setFocus()
+
+    # ================================================================== record
+
+    def show_none(self, text: str) -> None:
+        self.flush()
+        self.generation += 1
+        self.summary, self.record_dir = None, None
+        self.frames, self.images = [], {}
+        self.annotations, self.drafts, self.selected = Annotations(), {}, None
+        self.loaded = False
+        self.title.setText(text)
+        self.canvas.show_frame(None, None, text)
+        self.canvas.show_items([], {}, None)
+        self._refresh()
+
+    def show_record(self, summary: Any, record: Any) -> None:
+        """A record with its images (read by the browser). Reads its annotations.json."""
+        self.flush()
+        self.generation += 1
+        self.summary = summary
+        self.record_dir = Path(summary.folder)
+        self.frames = lm.frames_of(record) if getattr(summary, "kind", "shot") == "shot" else []
+        self.images = {}
+        for camera, data in (getattr(record, "cameras", None) or {}).items():
+            for frame in getattr(data, "frames", []) or []:
+                self.images[(camera, frame.frame)] = frame.image
+        self.index = len(self.frames) - 1 if self._enter_at_end and self.frames else 0
+        self._enter_at_end = False
+        self.annotations, self.drafts, self.selected = Annotations(), {}, None
+        self.submitted, self.loaded = False, False
+        self.problems = ()
+        self._show_frame()
+        if self.frames:
+            self.read_again()
+
+    def editor(self) -> Any:
+        if self._editor is None:
+            self._editor = self._editor_factory(self.running)
+        return self._editor
+
+    def set_running(self, running: Any) -> None:
+        """The session that this app records changed: a new editor."""
+        if running is not self.running:
+            self.running = running
+            self._editor = None
+
+    def _run(
+        self, job: Job, done: Callable[[Any], None], failed: Callable[[BaseException], None]
+    ) -> None:
+        if self.submit is None:
+            try:
+                result = job()
+            except Exception as exc:
+                failed(exc)
+                return
+            done(result)
+            return
+        self.submit(LANE, job, done, failed)
+
+    def read_again(self) -> None:
+        """Read annotations.json (worker lane); the result replaces the copy of the panel if no
+        write waits."""
+        if self.record_dir is None:
+            return
+        generation, record_dir, editor = self.generation, self.record_dir, self.editor()
+
+        def done(result: Any) -> None:
+            if generation != self.generation or self.pending:
+                return
+            self.loaded = True
+            self._set_annotations(result.annotations)
+            self.problems = tuple(result.problems)
+            if self.problems:
+                self.show_message("; ".join(self.problems), error=True)
+
+        def failed(exc: BaseException) -> None:
+            if generation == self.generation:
+                self.show_message(f"The image labels cannot be read: {exc}", error=True)
+
+        self._run(lambda: editor.read(record_dir), done, failed)
+
+    def _set_annotations(self, annotations: Annotations) -> None:
+        self.annotations = annotations
+        current = {i.id for i in self.items()}
+        self.drafts = {k: d for k, d in self.drafts.items() if k in current}
+        if self.selected not in current:
+            self.selected = None
+        self._refresh()
+
+    # ================================================================== writes
+
+    def write(self, command: Command, text: str = "") -> bool:
+        """Apply the command to the copy and write it (worker lane). False if the copy refuses
+        it (the view then reads the file again)."""
+        if self.record_dir is None or self.summary is None:
+            return False
+        try:
+            annotations = store.apply_command(self.annotations, command)
+        except ConflictError:
+            self.conflict()
+            return False
+        self.annotations = annotations
+        self.pending += 1
+        generation, editor = self.generation, self.editor()
+        summary, record_dir = self.summary, self.record_dir
+        session = Path(summary.session_folder)
+
+        def job() -> Any:
+            return editor.submit(session, summary.number, summary.kind, record_dir, command)
+
+        def done(result: Any) -> None:
+            self.pending -= 1
+            if generation != self.generation:
+                return
+            errors = tuple(getattr(result, "errors", ()) or ())
+            if errors:
+                self.show_message(
+                    "Not written: " + "; ".join(str(getattr(e, "text", e)) for e in errors),
+                    error=True,
+                )
+                self._read_after_failure()
+                return
+            if getattr(result, "submitted", ()):
+                self.submitted = True
+            if not self.pending and not self.submitted:
+                self.read_again()
+
+        def failed(exc: BaseException) -> None:
+            self.pending -= 1
+            if generation != self.generation:
+                return
+            if isinstance(exc, ConflictError):
+                self.conflict()
+                return
+            log.warning("annotations write failed: %s", exc)
+            self.show_message(f"Not written: {exc}", error=True)
+            self._read_after_failure()
+
+        if text:
+            self.show_message(text)
+        self._refresh()
+        self._run(job, done, failed)
+        return True
+
+    def _read_after_failure(self) -> None:
+        self.drafts.clear()
+        if not self.pending:
+            self.read_again()
+
+    def conflict(self) -> None:
+        self.show_message(CONFLICT_TEXT, error=True)
+        self._read_after_failure()
+
+    def flush(self) -> None:
+        """Write the draft of the selected item (before the view leaves it)."""
+        if self.selected is not None and self.selected in self.drafts:
+            self.commit(self.selected, advance=False)
+
+    def commit(self, item_id: int, advance: bool) -> None:
+        """Space: confirm the item, or write its change. ``advance``: then select the next
+        item."""
+        item = self.annotations.item(item_id)
+        if item is None or not item.current:
+            return
+        draft = self.drafts.pop(item_id, None)
+        order = [i.id for i in self.items()]
+        try:
+            command = lm.item_command(self.annotations, item, draft, utc_now())
+        except ConflictError:
+            self.conflict()
+            return
+        if command is None:
+            self.show_message(f"Item {item_id} is a label of a person. Nothing to write.")
+            if advance:
+                self._select_after(order, item_id)
+            return
+        before = self.annotations
+        verb = "changed" if draft is not None and draft.changes_shape(item) else "confirmed"
+        if not self.write(command, f"Item {item_id} {verb}."):
+            return
+        new = lm.new_item_ids(before, self.annotations)
+        if advance:
+            self._select_after(order, item_id)
+        elif self.selected == item_id:
+            self.selected = new[0] if new else None
+        self._refresh()
+
+    def _select_after(self, order: list[int], item_id: int) -> None:
+        """Select the item that was after ``item_id`` in the order, if it is still current."""
+        current = {i.id for i in self.items()}
+        after = order[order.index(item_id) + 1 :] if item_id in order else order
+        self.selected = next((i for i in after if i in current), None)
+        self._refresh()
+
+    # ================================================================== actions
+
+    def frame(self) -> lm.FrameRef | None:
+        return self.frames[self.index] if 0 <= self.index < len(self.frames) else None
+
+    def items(self) -> list[Any]:
+        frame = self.frame()
+        if frame is None:
+            return []
+        return lm.frame_items(self.annotations, frame.camera, frame.frame)
+
+    def select(self, item_id: int | None) -> None:
+        if item_id == self.selected:
+            return
+        self.flush()
+        self.selected = item_id
+        self._refresh()
+
+    def drag(self, item_id: int, geometry: lm.Geometry) -> None:
+        if item_id != self.selected:
+            self.select(item_id)
+        self.drafts[item_id] = lm.Draft(item_id, geometry)
+        self._refresh()
+
+    def add(self, geometry: lm.Geometry) -> None:
+        frame = self.frame()
+        if frame is None or not self.loaded:
+            return
+        self.flush()
+        before = self.annotations
+        kind = "ball" if isinstance(geometry, NewBall) else "club"
+        if self.write(lm.add_command(self.annotations, frame, geometry, utc_now()), f"New {kind}."):
+            new = lm.new_item_ids(before, self.annotations)
+            self.selected = new[0] if new else self.selected
+            self._refresh()
+
+    def go_frame(self, step: int) -> None:
+        self.flush()
+        target = self.index + step
+        if 0 <= target < len(self.frames):
+            self.index = target
+            self.selected = None
+            self.drafts.clear()
+            self._show_frame()
+            return
+        self._enter_at_end = step < 0
+        if not self.step_record(step):
+            self._enter_at_end = False
+            self.show_message("No next record." if step > 0 else "No previous record.")
+
+    def complete(self, kinds: tuple[str, ...]) -> None:
+        frame = self.frame()
+        if frame is None or not self.loaded:
+            return
+        # The drafts of human items are corrections of their own (complete_frame resolves
+        # only the items of different sources).
+        for item in self.items():
+            if item.source == "human" and item.id in self.drafts:
+                self.commit(item.id, advance=False)
+        drafts = {k: d for k, d in self.drafts.items() if k in {i.id for i in self.items()}}
+        try:
+            resolutions = lm.complete_resolutions(
+                self.annotations, frame.camera, frame.frame, kinds, drafts
+            )
+            command = store.complete_frame(
+                self.annotations, frame.camera, frame.frame, kinds, resolutions, utc_now()
+            )
+        except ConflictError:
+            self.conflict()
+            return
+        self.drafts.clear()
+        self.selected = None
+        if self.write(command, f"{frame.name}: complete for {' and '.join(kinds)}."):
+            self.go_frame(1)
+
+    def remove_selected(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        order = [i.id for i in self.items()]
+        group = lm.object_of(item, self.items())
+        self.drafts.pop(item.id, None)
+        try:
+            command = store.remove(self.annotations, [i.id for i in group], utc_now())
+        except ConflictError:
+            self.conflict()
+            return
+        if self.write(command, f"Item {item.id} removed."):
+            self._select_after(order, item.id)
+
+    def undo(self) -> None:
+        if self.record_dir is None or not self.loaded:
+            return
+        self.drafts.clear()
+        try:
+            command = store.undo(self.annotations, utc_now())
+        except LookupError:
+            self.show_message("No change of a person to undo in this record.")
+            return
+        except ConflictError as exc:
+            self.show_message(f"Undo is not possible: {exc}", error=True)
+            return
+        self.write(command, "Undo done (Ctrl+Z again: redo).")
+        self._refresh()
+
+    def _selected_item(self) -> Any:
+        item = None if self.selected is None else self.annotations.item(self.selected)
+        if item is None or not item.current:
+            self.show_message(NO_SELECTION_TEXT)
+            return None
+        return item
+
+    def _change_selected(self, change: Callable[[lm.Geometry], lm.Geometry]) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        old = self.drafts.get(item.id)
+        geometry = change(old.geometry if old is not None else lm.geometry_of(item))
+        self.drafts[item.id] = lm.Draft(item.id, geometry)
+        self._refresh()
+
+    def cycle(self, step: int) -> None:
+        order = [i.id for i in self.items()]
+        if not order:
+            self.select(None)
+            return
+        if self.selected not in order:
+            target = order[0] if step > 0 else order[-1]
+        else:
+            target = order[(order.index(self.selected) + step) % len(order)]
+        self.select(target)
+
+    # ================================================================== keys
+
+    def on_key(self, event: QKeyEvent) -> bool:
+        key = label_action_for_key(event.key(), event.modifiers())
+        if key is None:
+            return False
+        self.do(key)
+        return True
+
+    def do(self, key: LabelKey) -> None:  # noqa: C901 (one branch for each action)
+        """One action of the keys (also for the tests)."""
+        action = key.action
+        frame = self.frame()
+        if action is LabelAction.HELP:
+            self.help.setVisible(not self.help.isVisible())
+        elif action is LabelAction.FIT:
+            self.canvas.fit()
+        elif action is LabelAction.NEXT_FRAME:
+            self.go_frame(1)
+        elif action is LabelAction.PREVIOUS_FRAME:
+            self.go_frame(-1)
+        elif action is LabelAction.ADD_BALL or action is LabelAction.ADD_CLUB:
+            self.canvas.add_kind = "ball" if action is LabelAction.ADD_BALL else "club"
+            self._refresh()
+        elif frame is None or not self.loaded:
+            self.show_message(NO_FRAMES_TEXT if self.summary is not None else "No record.")
+        elif action is LabelAction.NEXT_ITEM:
+            self.cycle(1)
+        elif action is LabelAction.PREVIOUS_ITEM:
+            self.cycle(-1)
+        elif action is LabelAction.COMPLETE:
+            self.complete(lm.KINDS_ALL)
+        elif action is LabelAction.COMPLETE_BALL:
+            self.complete(lm.KINDS_BALL)
+        elif action is LabelAction.UNDO:
+            self.undo()
+        elif action is LabelAction.CONFIRM:
+            item = self._selected_item()
+            if item is not None:
+                self.commit(item.id, advance=True)
+        elif action is LabelAction.REMOVE:
+            self.remove_selected()
+        elif action is LabelAction.MOVE:
+            self._change_selected(lambda g: lm.move(g, key.dx, key.dy, frame))
+        elif action is LabelAction.MOVE_POINT:
+            self._change_selected(lambda g: lm.move_point(g, key.dx, key.dy))
+        elif action is LabelAction.SIZE:
+            self._change_selected(lambda g: lm.resize(g, key.step, frame))
+        elif action is LabelAction.FLASH:
+            if key.value is not None and frame.flashes and key.value >= frame.flashes:
+                self.show_message(
+                    f"The frame has {frame.flashes} flashes: 0 to {frame.flashes - 1}."
+                )
+                return
+            self._change_selected(lambda g: lm.with_attributes(g, flash=key.value))
+        elif action is LabelAction.AT_REST:
+            self._change_selected(
+                lambda g: (
+                    lm.with_attributes(g, at_rest=None if g.at_rest else True)
+                    if isinstance(g, NewBall)
+                    else g
+                )
+            )
+        elif action is LabelAction.PARTIAL:
+            self._change_selected(lambda g: lm.with_attributes(g, partial=not g.partial))
+        elif action is LabelAction.TAG:
+            try:
+                command, text = lm.tag_command(
+                    self.annotations, frame.camera, frame.frame, key.tag, utc_now()
+                )
+            except ConflictError:
+                self.conflict()
+                return
+            self.write(command, text)
+
+    # ================================================================== display
+
+    def show_message(self, text: str, error: bool = False) -> None:
+        self.message.setStyleSheet("color: #ff5a52;" if error else "")
+        self.message.setText(text)
+
+    def _on_list_click(self, entry: QListWidgetItem) -> None:
+        item_id = entry.data(Qt.ItemDataRole.UserRole)
+        self.select(item_id)
+        self.canvas.setFocus()
+
+    def _show_frame(self) -> None:
+        frame = self.frame()
+        if self.summary is None:
+            return
+        if frame is None:
+            self.canvas.show_frame(None, None, NO_FRAMES_TEXT)
+        else:
+            payload = self.images.get(frame.key)
+            self.canvas.show_frame(payload, frame, f"{frame.width}x{frame.height}")
+        self._refresh()
+
+    def _refresh(self) -> None:
+        frame = self.frame()
+        items = self.items()
+        self.canvas.show_items(items, self.drafts, self.selected)
+        self.item_list.clear()
+        for item in items:
+            entry = QListWidgetItem(lm.item_text(item, self.drafts.get(item.id)))
+            entry.setData(Qt.ItemDataRole.UserRole, item.id)
+            self.item_list.addItem(entry)
+            if item.id == self.selected:
+                entry.setSelected(True)
+        if self.summary is not None:
+            number = f"#{self.summary.number:04d} {self.summary.session_name}"
+            where = f"   {frame.name} ({self.index + 1} of {len(self.frames)})" if frame else ""
+            self.title.setText(number + where)
+        if frame is not None and self.loaded:
+            self.state_label.setText(
+                lm.frame_state_text(self.annotations, frame.camera, frame.frame)
+            )
+            tags = lm.frame_tags(self.annotations, frame.camera, frame.frame)
+            self.tags_label.setText(
+                "Tags: " + (", ".join(lm.tag_text(t) for t in tags) if tags else "none")
+            )
+        else:
+            self.state_label.setText("" if frame is None else "Reading the image labels...")
+            self.tags_label.setText("")
+        mode = "ball circle (B)" if self.canvas.add_kind == "ball" else "club box (K)"
+        self.mode_label.setText(f"Mouse drag adds: {mode}")
+        can_undo = self.loaded and _can_undo(self.annotations)
+        self.undo_button.setEnabled(can_undo)
+        self.complete_button.setEnabled(frame is not None and self.loaded)
+
+
+def _can_undo(annotations: Annotations) -> bool:
+    try:
+        return store.can_undo(annotations)
+    except NotImplementedError:  # the store of the contract without its bodies
+        return False
+
+
+def help_html() -> str:
+    rows = "".join(
+        f"<tr><td><b>{html.escape(k)}</b>&nbsp;</td><td>{html.escape(t)}</td></tr>"
+        for k, t in LABEL_KEY_HELP
+    )
+    return f"<table cellspacing='0' cellpadding='1'>{rows}</table>"

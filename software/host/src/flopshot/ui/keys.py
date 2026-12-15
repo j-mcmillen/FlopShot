@@ -175,3 +175,169 @@ class ActionMapper:
                 out.append(cmd.SetCurrent("player", player))
         # Action.NOTE: only the activity; the window opens the note field.
         return out
+
+
+# ---------------------------------------------------------------- labelling view (V9-T2)
+# The keys of the labelling view of the shot browser (design section 10.2, "Labels" tab).
+# They operate only when the image of the labelling view has the keyboard focus. Esc stays
+# Stop (``action_for_key``): the browser window takes Esc before the view.
+
+
+class LabelAction(Enum):
+    NEXT_FRAME = auto()
+    PREVIOUS_FRAME = auto()
+    NEXT_ITEM = auto()
+    PREVIOUS_ITEM = auto()
+    CONFIRM = auto()  # confirm the selected item (or write its change)
+    REMOVE = auto()
+    COMPLETE = auto()  # complete the frame for ball and club, then the next frame
+    COMPLETE_BALL = auto()  # complete the frame for ball only, then the next frame
+    UNDO = auto()  # a second undo is the redo (format section 5.9.7)
+    MOVE = auto()  # dx, dy: move the selected item (pixels)
+    MOVE_POINT = auto()  # dx, dy: move the club point only
+    SIZE = auto()  # step: radius of a ball, or each edge of a club box (pixels)
+    FLASH = auto()  # value: the flash of the selected item, None for "not known"
+    AT_REST = auto()
+    PARTIAL = auto()
+    ADD_BALL = auto()  # a mouse drag on the image makes a ball circle
+    ADD_CLUB = auto()  # a mouse drag on the image makes a club box
+    TAG = auto()  # tag: the name of the image tag
+    FIT = auto()
+    HELP = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class LabelKey:
+    action: LabelAction
+    dx: float = 0.0
+    dy: float = 0.0
+    step: float = 0.0
+    value: int | None = None
+    tag: str = ""
+
+
+#: The tag keys: one key for each standard tag (format section 5.9.8).
+TAG_KEYS: dict[int, str] = {
+    Qt.Key.Key_G.value: "glare",
+    Qt.Key.Key_O.value: "club_covers_ball",
+    Qt.Key.Key_V.value: "balls_overlap",
+    Qt.Key.Key_E.value: "ball_at_edge",
+    Qt.Key.Key_L.value: "player_visible",
+    Qt.Key.Key_D.value: "dark",
+    Qt.Key.Key_U.value: "not_usable",
+}
+#: One arrow key moves the item by this distance (pixels of the image); with Shift, by
+#: ``MOVE_STEP_LARGE``.
+MOVE_STEP = 1.0
+MOVE_STEP_LARGE = 10.0
+#: One size key changes the radius (or each box edge) by this distance; with Shift, by
+#: ``SIZE_STEP_LARGE``.
+SIZE_STEP = 0.5
+SIZE_STEP_LARGE = 5.0
+
+_ARROWS = {
+    Qt.Key.Key_Left.value: (-1.0, 0.0),
+    Qt.Key.Key_Right.value: (1.0, 0.0),
+    Qt.Key.Key_Up.value: (0.0, -1.0),
+    Qt.Key.Key_Down.value: (0.0, 1.0),
+}
+_SIZE_UP = (
+    Qt.Key.Key_BracketRight.value,
+    Qt.Key.Key_BraceRight.value,
+    Qt.Key.Key_Plus.value,
+    Qt.Key.Key_Equal.value,
+)
+_SIZE_DOWN = (
+    Qt.Key.Key_BracketLeft.value,
+    Qt.Key.Key_BraceLeft.value,
+    Qt.Key.Key_Minus.value,
+    Qt.Key.Key_Underscore.value,
+)
+_LABEL_PLAIN = {
+    Qt.Key.Key_PageDown.value: LabelAction.NEXT_FRAME,
+    Qt.Key.Key_Period.value: LabelAction.NEXT_FRAME,
+    Qt.Key.Key_PageUp.value: LabelAction.PREVIOUS_FRAME,
+    Qt.Key.Key_Comma.value: LabelAction.PREVIOUS_FRAME,
+    Qt.Key.Key_Tab.value: LabelAction.NEXT_ITEM,
+    Qt.Key.Key_Backtab.value: LabelAction.PREVIOUS_ITEM,
+    Qt.Key.Key_Space.value: LabelAction.CONFIRM,
+    Qt.Key.Key_Delete.value: LabelAction.REMOVE,
+    Qt.Key.Key_Backspace.value: LabelAction.REMOVE,
+    Qt.Key.Key_X.value: LabelAction.REMOVE,
+    Qt.Key.Key_A.value: LabelAction.AT_REST,
+    Qt.Key.Key_P.value: LabelAction.PARTIAL,
+    Qt.Key.Key_B.value: LabelAction.ADD_BALL,
+    Qt.Key.Key_K.value: LabelAction.ADD_CLUB,
+    Qt.Key.Key_F.value: LabelAction.FIT,
+    Qt.Key.Key_H.value: LabelAction.HELP,
+    Qt.Key.Key_Question.value: LabelAction.HELP,
+}
+_ENTER = (Qt.Key.Key_Return.value, Qt.Key.Key_Enter.value)
+
+#: The short key help of the labelling view.
+LABEL_KEY_HELP: tuple[tuple[str, str], ...] = (
+    ("Enter", "complete the frame (ball and club), next frame"),
+    ("Shift+Enter", "complete the frame for ball only, next frame"),
+    ("PgDn / .", "next frame (at the last frame: next record)"),
+    ("PgUp / ,", "previous frame"),
+    ("Tab / Shift+Tab", "select the next / previous item"),
+    ("Space", "confirm the selected item (or write its change)"),
+    ("Del / X", "remove the selected item (the object is not there)"),
+    ("Arrows", "move the item 1 px (Shift: 10 px)"),
+    ("Ctrl+Arrows", "move the club point only"),
+    ("[ ]  - +", "smaller / larger (Shift: 5 px)"),
+    ("0 to 9", "flash of the item; ` (back quote): flash not known"),
+    ("A / P", "at rest / partial on or off"),
+    ("B / K", "a mouse drag adds a ball circle / a club box"),
+    (
+        "G O V E L D U",
+        "tags: glare, club covers ball, balls overlap, ball at edge,"
+        " player visible, dark, not usable",
+    ),
+    ("Ctrl+Z", "undo the last change of a person (again: redo)"),
+    ("F", "fit the image (wheel: zoom, right drag: pan)"),
+    ("Esc", "Stop (as in all windows)"),
+)
+
+
+def label_action_for_key(
+    key: int, modifiers: Any = Qt.KeyboardModifier.NoModifier
+) -> LabelKey | None:
+    """The action of a key in the labelling view, or None. Esc is not here: it is Stop
+    (``action_for_key``) in each window."""
+    key = int(key.value if isinstance(key, Qt.Key) else key)
+    ctrl = _flag(modifiers, Qt.KeyboardModifier.ControlModifier)
+    shift = _flag(modifiers, Qt.KeyboardModifier.ShiftModifier)
+    alt = _flag(modifiers, Qt.KeyboardModifier.AltModifier)
+    meta = _flag(modifiers, Qt.KeyboardModifier.MetaModifier)
+    if alt or meta or key == Qt.Key.Key_Escape.value:
+        return None
+    if key in _ARROWS:
+        dx, dy = _ARROWS[key]
+        step = MOVE_STEP_LARGE if shift else MOVE_STEP
+        action = LabelAction.MOVE_POINT if ctrl else LabelAction.MOVE
+        return LabelKey(action, dx=dx * step, dy=dy * step)
+    if ctrl:
+        if key == Qt.Key.Key_Z.value:
+            return LabelKey(LabelAction.UNDO)  # Ctrl+Shift+Z too: the same command (redo)
+        return None
+    if key in _ENTER:
+        return LabelKey(LabelAction.COMPLETE_BALL if shift else LabelAction.COMPLETE)
+    if key in _SIZE_UP or key in _SIZE_DOWN:
+        big = shift or key in (Qt.Key.Key_BraceRight.value, Qt.Key.Key_BraceLeft.value)
+        step = SIZE_STEP_LARGE if big else SIZE_STEP
+        return LabelKey(LabelAction.SIZE, step=step if key in _SIZE_UP else -step)
+    if key == Qt.Key.Key_Backtab.value or (key == Qt.Key.Key_Tab.value and shift):
+        return LabelKey(LabelAction.PREVIOUS_ITEM)
+    if key in _DIGITS and not shift:
+        return LabelKey(LabelAction.FLASH, value=_DIGITS[key])
+    if key in (Qt.Key.Key_QuoteLeft.value, Qt.Key.Key_AsciiTilde.value):
+        return LabelKey(LabelAction.FLASH, value=None)
+    if key == Qt.Key.Key_Question.value:
+        return LabelKey(LabelAction.HELP)
+    if shift:
+        return None
+    if key in TAG_KEYS:
+        return LabelKey(LabelAction.TAG, tag=TAG_KEYS[key])
+    action = _LABEL_PLAIN.get(key)
+    return None if action is None else LabelKey(action)
