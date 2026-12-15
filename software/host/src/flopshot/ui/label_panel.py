@@ -243,7 +243,12 @@ class LabelPanel(QWidget):
             self._editor = None
 
     def _run(
-        self, job: Job, done: Callable[[Any], None], failed: Callable[[BaseException], None]
+        self,
+        job: Job,
+        done: Callable[[Any], None],
+        failed: Callable[[BaseException], None],
+        *,
+        lane: str = LANE,
     ) -> None:
         if self.submit is None:
             try:
@@ -253,7 +258,7 @@ class LabelPanel(QWidget):
                 return
             done(result)
             return
-        self.submit(LANE, job, done, failed)
+        self.submit(lane, job, done, failed)
 
     def read_again(self) -> None:
         """Read annotations.json (worker lane); the result replaces the copy of the panel if no
@@ -659,10 +664,7 @@ class LabelPanel(QWidget):
             self.show_message(f"Finder: {exc}", error=True)
 
         self.show_message(f"Finder: {len(records)} records ...")
-        if self.submit is None:
-            self._run(job, done, failed)
-        else:
-            self.submit("files", job, done, failed)
+        self._run(job, done, failed, lane="files")
 
     def _finder_end(self) -> None:
         self.finder_stop = None

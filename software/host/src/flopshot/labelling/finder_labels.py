@@ -286,7 +286,7 @@ def label_record(
             if wanted is None or (camera, f.frame) in wanted
         ]
         if not again:
-            done = [k for k in candidates if examined_by(annotations, k[0], k[1], version)]
+            done = {k for k in candidates if examined_by(annotations, k[0], k[1], version)}
             outcome.skipped = len(done)
             candidates = [k for k in candidates if k not in done]
         if not candidates:
@@ -309,10 +309,11 @@ def label_record(
                 return outcome
             outcome.submitted = outcome.submitted or bool(getattr(result, "submitted", ()))
             outcome.examined += 1
-            for item in frame_items(detections, size):
-                outcome.balls += isinstance(item, NewBall)
-                outcome.clubs += isinstance(item, NewClub)
-                outcome.tags += isinstance(item, NewTag)
+            for item in command.new_items:
+                kind = item.get("type")
+                outcome.balls += kind == "ball"
+                outcome.clubs += kind == "club"
+                outcome.tags += kind == "tag"
     except store.ConflictError as exc:
         outcome.error = f"a different program changed the image labels: {exc}"
     except Exception as exc:
