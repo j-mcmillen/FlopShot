@@ -502,7 +502,7 @@ Changes of the code that these rules need:
 
 The path of a command (task V9-T1). The tools give each command to `AnnotationEditor` (`flopshot/dataset/annotation_edit.py`):
 
-- A record of the session that the app records now: the editor gives the command to the running session. The shot browser sends it to the core (command `EditRecordAnnotations`), and the core gives it to the storage writer. The editor waits for the result (first value 30 s). If the command waits for a rename, the result tells that the command was sent and is not written yet.
+- A record of the session that the app records now: the editor gives the command to the running session. The shot browser sends it to the core (command `EditRecordAnnotations`, with the session folder), and the core gives it to the storage writer. The core refuses the command if the folder is not the folder of the running session. The editor waits for the result (first value 30 s). If the command waits for a rename, the result tells that the command was sent and is not written yet.
 - A record of a different session: the editor takes the session lock, writes, and releases the lock.
 - A `ConflictError` gives a result that is not ok, with a text for the user. The tool then reads the file again.
 
