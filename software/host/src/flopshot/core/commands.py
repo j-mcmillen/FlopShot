@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 from flopshot.output.integration import OpenGolfSimConfig
@@ -91,12 +92,15 @@ class EditRecordAnnotations:
     (``submit_annotation_command``), in order with the other writes of the session (format
     section 5.9.9). ``done`` gets the new content, or the exception of the write (for example
     ``ConflictError``). The core does not keep the image labels.
+    ``folder``: the session folder of the record. The core refuses the command if it is not
+    the folder of the running session (for example a command for a session that ended).
     """
 
     number: int
     kind: str
     command: Any
     done: Future[Any] = field(compare=False)
+    folder: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

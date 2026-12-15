@@ -188,17 +188,26 @@ def test_the_core_gives_the_command_to_its_storage_writer(tmp_path: Path) -> Non
 
     fake.submit_annotation_command = submit_annotation_command  # type: ignore[attr-defined]
     done: Future[Any] = Future()
-    rig.core.handle(cmd.EditRecordAnnotations(1, "shot", tag(), done))
+    folder = rig.session.folder
+    rig.core.handle(cmd.EditRecordAnnotations(1, "shot", tag(), done, folder=folder))
     assert not done.done()  # the core does not write
     rig.written()
     assert [it.tag for it in done.result(1).items] == ["glare"]
     # A writer without the method: the future gets the error, the core warns.
     del fake.submit_annotation_command  # type: ignore[attr-defined]
     failed: Future[Any] = Future()
-    rig.core.handle(cmd.EditRecordAnnotations(1, "shot", tag("dark", T2), failed))
+    rig.core.handle(cmd.EditRecordAnnotations(1, "shot", tag("dark", T2), failed, folder=folder))
     with pytest.raises(RuntimeError):
         failed.result(1)
     assert any("image labels of record 1" in m for m in rig.messages("warning"))
+    # Fix of finding 9: a command without the folder of the running session is refused.
+    fake.submit_annotation_command = submit_annotation_command  # type: ignore[attr-defined]
+    for other in (None, folder.parent / "2026-12-20_190000_other"):
+        refused: Future[Any] = Future()
+        rig.core.handle(cmd.EditRecordAnnotations(1, "shot", tag("dark", T2), refused, other))
+        with pytest.raises(ValueError, match="not for the running session"):
+            refused.result(1)
+    assert not fake.queue
 
 
 def test_the_proxy_of_the_browser_sends_the_command_to_the_core(tmp_path: Path) -> None:
@@ -217,6 +226,7 @@ def test_the_proxy_of_the_browser_sends_the_command_to_the_core(tmp_path: Path) 
     assert isinstance(command, cmd.EditRecordAnnotations)
     assert (command.number, command.kind, command.command) == (3, "shot", "a command")
     assert command.done is future
+    assert command.folder == tmp_path
     # The core did not get it (the session ended): the future tells it.
     refused = ProxyRunningSession(
         tmp_path, lambda fn, keep=False: fn(), lambda c: False, lambda n, w: None

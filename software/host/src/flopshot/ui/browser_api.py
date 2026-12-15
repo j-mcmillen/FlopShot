@@ -149,7 +149,9 @@ class ProxyRunningSession:
         (the future then gets the reason)."""
         try:
             make = cmd.EditRecordAnnotations
-            sent = self._command(make(number=number, kind=kind, command=command, done=done))
+            sent = self._command(
+                make(number=number, kind=kind, command=command, done=done, folder=self.folder)
+            )
         except Exception as exc:
             done.set_exception(RuntimeError(f"{type(exc).__name__}: {exc}"))
             return False

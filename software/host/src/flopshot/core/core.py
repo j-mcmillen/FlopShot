@@ -28,6 +28,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
+import os
 import queue
 import re
 import threading
@@ -1567,6 +1568,11 @@ class Core:
         """
         submit = getattr(self._writer, "submit_annotation_command", None)
         try:
+            if c.folder is None or not _same_folder(c.folder, self.session.folder):
+                raise ValueError(
+                    f"the command is for the session folder {getattr(c.folder, 'name', None)!r}, "
+                    "not for the running session"
+                )
             if submit is None:
                 raise RuntimeError("this storage writer cannot write image labels")
             result = submit(c.number, c.kind, c.command)
@@ -2544,6 +2550,11 @@ class _OgsStatus:
 class _OgsMessage:
     level: out.Level
     text: str
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    """True for two paths of the same folder (Windows: no case)."""
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
 def _copy_future(source: Future[Any], target: Future[Any]) -> None:
