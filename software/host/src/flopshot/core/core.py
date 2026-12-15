@@ -33,6 +33,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -1430,6 +1431,8 @@ class Core:
             )
         elif isinstance(c, cmd.EditRecordLabels):
             self._edit_record_labels(c)
+        elif isinstance(c, cmd.EditRecordAnnotations):
+            self._edit_record_annotations(c)
         elif isinstance(c, cmd.SetCurrent):
             self._set_current(c.field, c.value)
         elif isinstance(c, cmd.ManualTrigger):
@@ -1523,6 +1526,25 @@ class Core:
             raise
         finally:
             self.emit(out.LabelEditResult(self.clock.now_ns(), c.number, c.request, ok, text))
+
+    def _edit_record_annotations(self, c: cmd.EditRecordAnnotations) -> None:
+        """A tool changed the image labels of a record of this session (format 5.9.9).
+
+        The core never writes annotations.json: the command goes to the storage writer, in
+        order with the records and the label changes. The writer gives the result to
+        ``c.done``. The core keeps no state for it.
+        """
+        submit = getattr(self._writer, "submit_annotation_command", None)
+        try:
+            if submit is None:
+                raise RuntimeError("this storage writer cannot write image labels")
+            result = submit(c.number, c.kind, c.command)
+        except Exception as exc:  # the writer is closed, or a bad command
+            if c.done.set_running_or_notify_cancel():
+                c.done.set_exception(exc)
+            self.warn("labels", f"image labels of record {c.number} not written: {exc}")
+            return
+        result.add_done_callback(lambda f: _copy_future(f, c.done))
 
     def _refuse_labels(self, text: str) -> tuple[bool, str]:
         self.warn("labels", text)
@@ -2254,3 +2276,14 @@ class _OgsStatus:
 class _OgsMessage:
     level: out.Level
     text: str
+
+
+def _copy_future(source: Future[Any], target: Future[Any]) -> None:
+    """Give the outcome of ``source`` to ``target`` (the writer thread calls it)."""
+    if not target.set_running_or_notify_cancel():
+        return
+    exc = source.exception()
+    if exc is not None:
+        target.set_exception(exc)
+    else:
+        target.set_result(source.result())
