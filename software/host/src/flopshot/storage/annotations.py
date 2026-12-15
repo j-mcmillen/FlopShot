@@ -26,7 +26,7 @@ from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.fileio import write_json_atomic
 from flopshot.storage.reader import FormatError
 
-FILE_NAME = "annotations.json"
+FILE_NAME = names.ANNOTATIONS_JSON
 FORMAT = "flopshot-annotations"
 FORMAT_VERSION = 1
 
