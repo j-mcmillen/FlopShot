@@ -100,6 +100,16 @@ class LabelPanel(QWidget):
         self.summary: Any = None
         self.record: Any = None
         self.finder_stop: threading.Event | None = None  # the batch of the finder runs
+        #: The VLM batch run (V10-T2): the stop event while it runs.
+        self.vlm_stop: threading.Event | None = None
+        #: The preference store of the app (QSettings) for the VLM settings. None: the
+        #: settings are not kept (tests).
+        self.settings_store: Any = None
+        #: Asks the person before a VLM run: (settings, number of records) -> the settings
+        #: to use, or None (cancelled). The default shows ``vlm_dialog.VlmRunDialog``.
+        self.ask_vlm: Callable[[Any, int], Any] | None = None
+        #: Makes the labeller from the settings (default ``flopshot.vlm.make_labeller``).
+        self.labeller_factory: Callable[[Any], Any] | None = None
         self.record_dir: Path | None = None
         self.frames: list[lm.FrameRef] = []
         self.images: dict[tuple[str, int], Any] = {}
@@ -175,6 +185,15 @@ class LabelPanel(QWidget):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             finder.addWidget(button)
         side.addLayout(finder)
+        self.vlm_records_button = QPushButton("VLM: selected records")
+        self.vlm_records_button.setToolTip(
+            "Send each frame of the selected records to a vision language model and write its "
+            "labels (source 'vlm'). The images go out of this computer: a message asks first. "
+            "A frame that the same model and prompt version labelled before is skipped."
+        )
+        self.vlm_records_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.vlm_records_button.clicked.connect(lambda *_: self.vlm_records())
+        side.addWidget(self.vlm_records_button)
         self.help = QLabel(help_html())
         self.help.setWordWrap(True)
         self.help.setTextFormat(Qt.TextFormat.RichText)
@@ -596,8 +615,8 @@ class LabelPanel(QWidget):
 
     @property
     def busy(self) -> bool:
-        """True while a write or the finder runs (the browser does not close)."""
-        return bool(self.pending) or self.finder_stop is not None
+        """True while a write, the finder or the VLM run runs (the browser does not close)."""
+        return bool(self.pending) or self.finder_stop is not None or self.vlm_stop is not None
 
     def finder_frame(self) -> None:
         """The detector on the shown frame; its result replaces the older items of the same
@@ -687,6 +706,82 @@ class LabelPanel(QWidget):
     def _finder_end(self) -> None:
         self.finder_stop = None
         self.finder_records_button.setText("Finder: selected records")
+
+    # ================================================================== VLM labels (V10-T2)
+
+    def vlm_records(self) -> None:
+        """The VLM labeller on each frame of the selected records (``vlm_batch.run_batch``),
+        in the file worker of the browser. A message asks the person first: the images go
+        out of the computer. A second click stops the run after the frame that runs."""
+        if self.vlm_stop is not None:
+            self.vlm_stop.set()
+            self.show_message("VLM: stops after this frame.")
+            return
+        records = [r for r in self.selected_records() if getattr(r, "kind", "shot") == "shot"]
+        if not records:
+            self.show_message("VLM: select one or more shot records in the table.")
+            return
+        from flopshot.labelling import vlm_batch
+
+        settings = vlm_batch.load_settings(self.settings_store)
+        ask = self.ask_vlm or self._ask_vlm_dialog
+        chosen = ask(settings, len(records))
+        if chosen is None or not chosen.enabled:
+            self.show_message("VLM: not started. No image was sent.")
+            return
+        vlm_batch.save_settings(self.settings_store, chosen)
+        known = vlm_batch.load_served_names(self.settings_store, chosen)
+        factory = self.labeller_factory
+        if factory is None:
+            from flopshot.vlm import make_labeller as factory
+        try:
+            labeller = factory(chosen)
+        except Exception as exc:  # LabellerUnavailable, a bad value: no image was sent
+            self.show_message(f"VLM: {exc}", error=True)
+            return
+        self.flush()
+        stop = self.vlm_stop = threading.Event()
+        editor = self.editor()
+        self.vlm_records_button.setText("Stop the VLM")
+
+        def progress(n: int, total: int, text: str, outcome: Any) -> None:
+            def show() -> None:
+                self.show_message(f"VLM: frame {n} of {total}. {text}")
+                shown = self.record_dir
+                if shown is not None and Path(outcome.folder) == shown and not self.pending:
+                    self.read_again()
+
+            self._post(show)
+
+        def job() -> Any:
+            return vlm_batch.run_batch(
+                editor, labeller, records, stop=stop, progress=progress, known=known
+            )
+
+        def done(batch: Any) -> None:
+            self._vlm_end()
+            vlm_batch.save_served_names(self.settings_store, chosen, batch.served)
+            error = bool(batch.aborted or batch.failed or any(r.error for r in batch.records))
+            self.show_message(batch.text, error=error)
+
+        def failed(exc: BaseException) -> None:
+            self._vlm_end()
+            self.show_message(f"VLM: {exc}", error=True)
+
+        self.show_message(f"VLM: {len(records)} records ...")
+        if self.submit is None:
+            self._run(job, done, failed)
+        else:
+            self.submit("files", job, done, failed)
+
+    def _ask_vlm_dialog(self, settings: Any, records: int) -> Any:
+        from flopshot.ui.vlm_dialog import ask_vlm_run
+
+        return ask_vlm_run(self, settings, records)
+
+    def _vlm_end(self) -> None:
+        self.vlm_stop = None
+        self.vlm_records_button.setText("VLM: selected records")
 
     def _post(self, function: Callable[[], None]) -> None:
         if self.post is None:

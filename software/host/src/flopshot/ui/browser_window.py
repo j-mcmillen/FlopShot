@@ -418,6 +418,9 @@ class BrowserWindow(QWidget):
         self.label_panel.step_record = self.step_record
         self.label_panel.post = self.runner.post
         self.label_panel.selected_records = self.selected_records
+        # The VLM settings (V10-T2) are in the preference store of the main window. Without a
+        # main window (tests) they are not kept.
+        self.label_panel.settings_store = getattr(self.parentWidget(), "store", None)
         self.tabs.addTab(self.label_panel, "Labels")
         self.review_panel = ReviewPanel()
         self.review_panel.submit = self.runner.submit

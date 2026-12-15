@@ -472,7 +472,7 @@ Rules:
 - The SDKs are optional: `uv sync --extra vlm`. The app imports an SDK only when its backend runs, and tells the user if it is missing. A missing command line tool also gives a clear message.
 - A command line tool runs in a new temporary folder that contains only the image, and the folder is removed after the run. Claude Code gets only its Read tool, no MCP tool, and the permission mode `dontAsk`. The child process does not get `ANTHROPIC_API_KEY`, so that the tool uses the subscription. The Gemini CLI runs in the read-only mode `plan`.
 - On Windows, a tool that is a `.cmd` file (an npm installation) cannot get the JSON schema as an argument, because `cmd.exe` changes the quotes. Claude Code then runs without `--json-schema`, and the parser reads the JSON from the text of the answer.
-- The images go out of the computer with each backend. Task V10-T2 shows a clear message before a batch run.
+- The images go out of the computer with each backend. Task V10-T2 shows a clear message before a batch run: the shot browser, tab "Labels", button "VLM: selected records" ([capture app design](capture-app-design.md), section about the shot browser, "VLM labels").
 - The tests use fakes only: fake SDK clients and a fake command line tool. They make no network call.
 
 ### Vision 11: trained detector
