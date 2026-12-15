@@ -821,3 +821,38 @@ def test_a_tag_of_a_new_prompt_version_is_added(record: Path) -> None:
     assert len(a.current_items(type="tag")) == 1
     a = vlm(a, "p2")
     assert sorted(it.prompt_version for it in a.current_items(type="tag")) == ["p1", "p2"]
+
+
+@pytest.mark.parametrize("name", ["../0001_shot/cam_a_0.png", "sub/cam_a_0.png", "..", "C:x.png"])
+def test_a_frame_file_out_of_the_record_folder_is_refused(
+    record: Path, name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Fix of finding 7: shot.json must not point to a file out of the record folder."""
+    from flopshot.storage import reader
+
+    (record / "sub").mkdir()
+    (record / "sub" / "cam_a_0.png").write_bytes((record / "cam_a_0.png").read_bytes())
+    data = json.loads((record / "shot.json").read_text("utf-8"))
+    data["cameras"]["a"]["frames"][0]["file"] = name
+    (record / "shot.json").write_text(json.dumps(data), "utf-8")
+    assert reader.frame_file_problem(record, name)
+    assert reader.frame_file_problem(record, "cam_a_0.png") == ""
+    with pytest.raises(ValueError, match="not in shot.json"):
+        an.write_command(
+            record,
+            an.add_items(
+                Annotations(),
+                source="human",
+                source_version=None,
+                camera="a",
+                frame=0,
+                items=[NewTag("dark")],
+                utc=T_TAG,
+            ),
+        )
+    shot = reader.read_shot(record, load_images=True)
+    frame = shot.cameras["a"].frames[0]
+    assert frame.file is None and frame.image is None
+    assert "ignored" in caplog.text
+    frame.file = name
+    assert reader.load_frame_image(record, frame) is None

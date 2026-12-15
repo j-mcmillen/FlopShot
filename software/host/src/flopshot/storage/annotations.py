@@ -24,7 +24,7 @@ from typing import Any, Literal
 from flopshot.storage import names
 from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.fileio import write_json_atomic
-from flopshot.storage.reader import FormatError
+from flopshot.storage.reader import FormatError, frame_file_problem
 
 FILE_NAME = names.ANNOTATIONS_JSON
 FORMAT = "flopshot-annotations"
@@ -759,8 +759,8 @@ def _frame_table(record_dir: Path) -> dict[tuple[str, int], _Frame] | None:
             if not isinstance(fr, dict) or not _is_int(fr.get("frame")):
                 continue
             file = fr.get("file")
-            if not isinstance(file, str) or not file or not (record_dir / file).is_file():
-                continue
+            if frame_file_problem(record_dir, file) or not (record_dir / file).is_file():
+                continue  # no image file, or a name out of the record folder (ignored)
             width = fr.get("width") if _is_int(fr.get("width")) else None
             height = fr.get("height") if _is_int(fr.get("height")) else None
             table[(camera, fr["frame"])] = _Frame(width, height)

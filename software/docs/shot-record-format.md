@@ -179,7 +179,7 @@ Fields of each object in `frames`:
 | --- | --- | --- |
 | `frame` | number | The number of the camera trigger in the shot, from 0 |
 | `status` | text | `"ok"`, `"missing"` (no frame in the time limit) or `"error"` |
-| `file` | text | The name of the image file, or `null` |
+| `file` | text | The name of the image file, or `null`. A plain file name in the record folder: a reader ignores a name with a path separator or a name out of the folder, and tells the problem |
 | `width`, `height` | number | Pixels |
 | `encoding` | text | `"png-gray8"` or `"jpeg"` |
 | `trigger_us` | number | The camera trigger of this frame, in controller time |
