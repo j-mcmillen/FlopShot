@@ -40,7 +40,7 @@ A screw M2 goes through the holes of the camera of the owner and a screw M3 does
 - The files of camera bar revision 2 and tower revision 1 come from commit 6dbb457 (the script of that commit makes them). Keep them until the parts of revision 3 are printed and the cameras are calibrated on them (issue #283).
 - Use bar revision 3 only with tower revision 2, and bar revision 2 only with tower revision 1. The screw positions and the board supports are different.
 
-The two cameras and the board are on one part. Thus the position of camera B relative to camera A, and the position of the strobe relative to the cameras, do not change when you remove the bar from the tower.
+The two cameras and the board are on one part. Thus the position of camera B relative to camera A, and the position of the strobe relative to the cameras, do not change when you remove the bar from the tower, if the bar is flat. A printed bar that is not flat can bend a little when you screw it on, so calibrate again after you install it (see "Use").
 
 ## Geometry
 
