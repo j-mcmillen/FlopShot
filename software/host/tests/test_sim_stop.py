@@ -21,11 +21,12 @@ import numpy as np
 import pytest
 
 from flopshot.link.protocol import decode_s24le_b64
-from flopshot.sim.controller import SimController
+from flopshot.sim.controller import REASON_STOP, STOP_RECORDS_DELAY_S, SimController
 from flopshot.sim.output import SimFaults
 from flopshot.sim.play import PlayedImages, SessionPlayer, load_source
 from flopshot.sim.radar import BLOCK, sample_index
 from flopshot.sim.records import shot_head
+from flopshot.sim.server import SimServer
 from flopshot.synth.cli import main as synth_main
 
 
@@ -98,11 +99,25 @@ class Rig:
     """A simulated controller with a test clock, armed, without its thread."""
 
     def __init__(
-        self, player: SessionPlayer | None = None, settings: dict[str, Any] | None = None
+        self,
+        player: SessionPlayer | None = None,
+        settings: dict[str, Any] | None = None,
+        *,
+        stop_shot_before_ack: bool = False,
+        stop_records_delay_s: float = STOP_RECORDS_DELAY_S,
+        faults: SimFaults | None = None,
     ) -> None:
         self.out = Lines()
+        if faults is not None:
+            self.out.faults = faults
         self.clock = FakeClock()
-        self.ctl = SimController(self.out, seed=5, player=player)  # type: ignore[arg-type]
+        self.ctl = SimController(
+            self.out,  # type: ignore[arg-type]
+            seed=5,
+            player=player,
+            stop_shot_before_ack=stop_shot_before_ack,
+            stop_records_delay_s=stop_records_delay_s,
+        )
         self.ctl.clock = self.clock  # type: ignore[assignment]
         self.ctl.settings.update(settings or {})
         if player is not None:
@@ -216,7 +231,7 @@ def _reference(make: Callable[[], Rig]) -> list[dict[str, Any]]:
     return _shot_lines(rig.out.take())
 
 
-def _stop_case(make: Callable[[], Rig], case: str) -> None:
+def _stop_case(make: Callable[[], Rig], case: str, *, stop_shot_before_ack: bool = False) -> None:
     when, fired, error = STOP_CASES[case]
     ref = _reference(make)
     rig = make()
@@ -267,6 +282,10 @@ def _stop_case(make: Callable[[], Rig], case: str) -> None:
     state = _states(records)[-1]
     assert state["state"] == "idle" and state["reason"] == STOP_IN_SHOT
     assert records.index(state) > records.index(lines[-1])
+    if stop_shot_before_ack:
+        assert records.index(lines[-1]) < records.index(state) < records.index(acks[0])
+    else:
+        assert records.index(acks[0]) < records.index(lines[0])
     assert rig.ctl.seq == "idle" and not rig.ctl.armed
 
 
@@ -703,3 +722,266 @@ def test_the_app_records_a_played_shot_without_flashes_and_plays_the_next_record
         assert isinstance(img, np.ndarray) and not img.any()  # no flash: dark
     truth2 = read_truth(r2.path)
     assert truth2["played"]["record"] == 2 and "halt" not in truth2["played"]
+
+
+# ---------------------------------------------------------------- the two orders of stop ack
+
+
+def _check_wire_order(
+    records: list[dict[str, Any]], *, req: int = 7, stop_shot_before_ack: bool
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    acks = [r for r in records if r["t"] == "ack" and r["req"] == req]
+    assert len(acks) == 1 and acks[0]["ok"]
+    lines = _shot_lines(records)
+    head = _check_lines(lines)
+    state = _states(records)[-1]
+    assert state["state"] == "idle" and state["reason"] == STOP_IN_SHOT
+    idx_ack = records.index(acks[0])
+    idx_first = records.index(lines[0])
+    idx_last = records.index(lines[-1])
+    idx_state = records.index(state)
+    assert idx_first < idx_last < idx_state
+    if stop_shot_before_ack:
+        assert idx_state < idx_ack
+    else:
+        assert idx_ack < idx_first
+    return head, lines, state
+
+
+@pytest.mark.parametrize("case", list(STOP_CASES))
+def test_stop_during_a_normal_shot_before_ack(case: str) -> None:
+    _stop_case(
+        lambda: Rig(stop_shot_before_ack=True),
+        case,
+        stop_shot_before_ack=True,
+    )
+
+
+@pytest.mark.parametrize("case", list(STOP_CASES))
+def test_stop_during_a_played_shot_before_ack(source: Path, case: str) -> None:
+    src = load_source(source)
+    _stop_case(
+        lambda: Rig(SessionPlayer(src, every_s=1.0, watch=False), stop_shot_before_ack=True),
+        case,
+        stop_shot_before_ack=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("stop_shot_before_ack", "delay_s"),
+    [(False, STOP_RECORDS_DELAY_S), (True, STOP_RECORDS_DELAY_S), (True, 0.0)],
+)
+def test_stop_during_data_collection_wire_order(stop_shot_before_ack: bool, delay_s: float) -> None:
+    """Stop after the flash sequence, during data collection, with and without delay."""
+    rig = Rig(stop_shot_before_ack=stop_shot_before_ack, stop_records_delay_s=delay_s)
+    h = rig.shot()
+    t_stop = _seq_end(h) + 20_000
+    assert t_stop < rig.send_at()
+    rig.run_to(t_stop)
+    rig.ctl.handle_line("@7 stop")
+    if delay_s > 0:
+        if stop_shot_before_ack:
+            assert rig.out.take() == []
+        else:
+            early = rig.out.take()
+            assert [r["t"] for r in early] == ["ack"]
+    rig.run_to(t_stop + 20_000)
+    records = rig.out.take()
+    if delay_s > 0 and not stop_shot_before_ack:
+        lines = _shot_lines(records)
+        head = _check_lines(lines)
+        state = _states(records)[-1]
+        assert records.index(lines[-1]) < records.index(state)
+    else:
+        head, _, _ = _check_wire_order(records, stop_shot_before_ack=stop_shot_before_ack)
+    assert head["flags"]["aborted"] is True
+    assert head["flash_us"] == h["flash_us"]
+    assert head["shutter_a"]["close_us"] is not None
+    assert head["shutter_b"]["close_us"] is not None
+    assert head["flags"]["flashes_in_exposure"] is True
+    assert rig.ctl.seq == "idle" and not rig.ctl.armed
+
+
+@pytest.mark.parametrize("stop_shot_before_ack", [False, True])
+def test_stop_during_played_data_collection_wire_order(
+    source: Path, stop_shot_before_ack: bool
+) -> None:
+    src = load_source(source)
+    rig = Rig(
+        SessionPlayer(src, every_s=1.0, watch=False), stop_shot_before_ack=stop_shot_before_ack
+    )
+    h = rig.shot()
+    t_stop = _seq_end(h) + 20_000
+    assert t_stop < rig.send_at()
+    rig.run_to(t_stop)
+    rig.ctl.handle_line("@7 stop")
+    rig.run_to(t_stop + 20_000)
+    head, _, _ = _check_wire_order(rig.out.take(), stop_shot_before_ack=stop_shot_before_ack)
+    assert head["flags"]["aborted"] is True
+    assert head["flash_us"] == h["flash_us"]
+
+
+@pytest.mark.parametrize("stop_shot_before_ack", [False, True])
+@pytest.mark.parametrize("phase", ["flash_sequence", "collection"])
+def test_console_order_with_following_commands_two_orders(
+    stop_shot_before_ack: bool, phase: str
+) -> None:
+    rig = Rig(stop_shot_before_ack=stop_shot_before_ack)
+    h = rig.shot()
+    t_stop = h["flash_us"][1] + 1 if phase == "flash_sequence" else _seq_end(h) + 20_000
+    cut = _seq_end(h) if phase == "flash_sequence" else t_stop
+    rig.run_to(t_stop)
+    rig.ctl.handle_line("@1 stop")
+    rig.ctl.handle_line("@2 get lockout_ms")
+    rig.ctl.handle_line("@3 ready 30")
+    if phase == "flash_sequence":
+        assert rig.out.take() == []
+        rig.at(_seq_end(h) - 1)
+        assert rig.out.take() == []
+    rig.run_to(cut + 20_000)
+    records = rig.out.take()
+    acks = [r for r in records if r["t"] == "ack"]
+    assert [a["req"] for a in acks] == [1, 2, 3]
+    assert all(a["ok"] for a in acks)
+    lines = _shot_lines(records)
+    _check_lines(lines)
+    idle = next(r for r in records if r["t"] == "state" and r["state"] == "idle")
+    ready = next(r for r in records if r["t"] == "state" and r["state"] == "ready")
+    assert idle["reason"] == STOP_IN_SHOT
+    assert records.index(lines[-1]) < records.index(idle) < records.index(ready)
+    if stop_shot_before_ack:
+        assert records.index(idle) < records.index(acks[0]) < records.index(acks[1])
+        assert records.index(acks[1]) < records.index(ready) < records.index(acks[2])
+    else:
+        assert records.index(acks[0]) < records.index(lines[0])
+        assert records.index(idle) < records.index(ready) < records.index(acks[2])
+    assert rig.ctl.seq == "ready" and rig.ctl.armed
+
+
+def test_stop_shot_before_ack_idle_ready_duplicate_and_restart() -> None:
+    # 1. IDLE and READY (not in shot): ack at once, before state idle.
+    rig = Rig(stop_shot_before_ack=True, stop_records_delay_s=0.3)
+    rig.ctl.handle_line("@1 stop")
+    rig.ctl.handle_line("@2 stop")
+    acks = rig.out.take()
+    assert [a["req"] for a in acks] == [1, 2]
+    assert acks[0]["text"] == "Stopped." and acks[1]["text"] == "Stopped."
+    rig.run_to(rig.clock.us + 400_000)
+    assert [r["t"] for r in rig.out.take()] == ["state"]
+    rig.ctl.handle_line("@3 stop")
+    idle_acks = rig.out.take()
+    assert [a["req"] for a in idle_acks] == [3] and "IDLE" in idle_acks[0]["text"]
+
+    # 2. READY (not in shot) after fresh ready: ack before state idle.
+    rig.ctl.handle_line("@13 ready 30")
+    rig.out.take()
+    rig.ctl.handle_line("@4 stop")
+    early = rig.out.take()
+    assert [r["t"] for r in early] == ["ack"] and early[0]["req"] == 4
+    rig.run_to(rig.clock.us + 400_000)
+    later = rig.out.take()
+    assert [r["t"] for r in later] == ["state"]
+    assert later[0]["state"] == "idle" and later[0]["reason"] == REASON_STOP
+
+    # 3. Duplicate stop during a shot: one shot record, one state idle, then both acks in order.
+    rig2 = Rig(stop_shot_before_ack=True)
+    h = rig2.shot()
+    rig2.run_to(h["flash_us"][1] + 1)
+    rig2.ctl.handle_line("@5 stop")
+    rig2.ctl.handle_line("@6 stop")
+    rig2.run_to(_seq_end(h) + 20_000)
+    records = rig2.out.take()
+    acks = [r for r in records if r["t"] == "ack"]
+    assert [a["req"] for a in acks] == [5, 6]
+    assert len([r for r in records if r["t"] == "shot"]) == 1
+    assert len(_states(records)) == 1
+    assert records.index(_states(records)[0]) < records.index(acks[0]) < records.index(acks[1])
+    assert "IDLE" in acks[1]["text"]
+
+    # 4. Controller restart before deferred ack: no stale ack, clean state after restart.
+    rig3 = Rig(stop_shot_before_ack=True)
+    h3 = rig3.shot()
+    rig3.run_to(h3["flash_us"][1] + 1)
+    rig3.ctl.handle_line("@7 stop")
+    assert rig3.out.take() == []
+    rig3.ctl.restart(send_hello=False)
+    rig3.run_to(rig3.clock.us + 50_000)
+    assert rig3.out.take() == []
+    rig3.ctl.handle_line("@8 get lockout_ms")
+    after = rig3.out.take()
+    assert [a["req"] for a in after if a["t"] == "ack"] == [8]
+
+
+@pytest.mark.parametrize(
+    ("stop_shot_before_ack", "stop_ack_delay_s"),
+    [(False, 0.0), (True, 0.0), (True, 0.05)],
+)
+def test_stop_order_over_tcp_with_delays(
+    stop_shot_before_ack: bool, stop_ack_delay_s: float
+) -> None:
+    """Real SimServer + LinkClient over TCP with stop_records_delay_s and ack_delay_s."""
+    import queue
+    import time
+
+    from conftest import drain
+
+    from flopshot.link.client import LineReceived, LinkClient
+    from flopshot.link.protocol import Ack, Shot, ShotEnd, State
+    from flopshot.link.transport import TcpTransport
+
+    faults = SimFaults(ack_delay_s={"stop": stop_ack_delay_s}) if stop_ack_delay_s else SimFaults()
+    server = SimServer(
+        port=0,
+        seed=9,
+        faults=faults,
+        stop_records_delay_s=0.06,
+        stop_shot_before_ack=stop_shot_before_ack,
+    )
+    server.start()
+    c = LinkClient(TcpTransport("127.0.0.1", server.port), reconnect_s=0.2)
+    c.start()
+    try:
+        assert c.wait_ready(5.0)
+        assert c.request("set radar_post_ms 500").ok
+        assert c.request("ready 60").ok
+        drain(c.items)
+        assert c.request("trig").ok
+        ack = c.request("stop")
+        assert ack.ok
+        received: list[object] = []
+
+        def collect_until(pred: Callable[[object], bool]) -> None:
+            deadline = time.monotonic() + 5.0
+            while not any(pred(x) for x in received):
+                left = deadline - time.monotonic()
+                assert left > 0, f"timed out waiting for record; got {received!r}"
+                try:
+                    item = c.items.get(timeout=min(left, 0.1))
+                except queue.Empty:
+                    continue
+                if isinstance(item, LineReceived):
+                    received.append(item.item)
+
+        collect_until(lambda x: isinstance(x, State) and x.state == "idle")
+        g = c.request("get lockout_ms")
+        assert g.ok
+        collect_until(lambda x: isinstance(x, Ack) and x.cmd == "get")
+        shot_idx = next(i for i, x in enumerate(received) if isinstance(x, Shot))
+        end_idx = next(i for i, x in enumerate(received) if isinstance(x, ShotEnd))
+        idle_idx = next(
+            i for i, x in enumerate(received) if isinstance(x, State) and x.state == "idle"
+        )
+        stop_ack_idx = next(
+            i for i, x in enumerate(received) if isinstance(x, Ack) and x.cmd == "stop"
+        )
+        get_ack_idx = next(
+            i for i, x in enumerate(received) if isinstance(x, Ack) and x.cmd == "get"
+        )
+        assert shot_idx < end_idx < idle_idx < get_ack_idx
+        if stop_shot_before_ack:
+            assert idle_idx < stop_ack_idx < get_ack_idx
+        else:
+            assert stop_ack_idx < shot_idx
+    finally:
+        c.stop()
+        server.close()
