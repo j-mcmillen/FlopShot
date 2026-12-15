@@ -16,18 +16,19 @@ program changed the file, section 5.9.9), the panel reads the file again, shows 
 the file and tells the person (section 5.9.6, "Completion fails").
 
 A record of the session that this app records: the editor gives the command to the core (the
-storage writer writes it). The panel then keeps its copy until the next record.
+storage writer writes it). The panel then reads the file again after ``SUBMITTED_READ_MS``.
 """
 
 from __future__ import annotations
 
 import html
 import logging
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -56,6 +57,9 @@ CONFLICT_TEXT = (
     "A different program changed the image labels of this record. The view shows the file "
     "again: look at the items, then do the change again."
 )
+#: The wait before the view reads a record of the running session after a write (the storage
+#: writer of the core writes the command).
+SUBMITTED_READ_MS = 500
 NO_SELECTION_TEXT = "Select an item first (Tab or a click)."
 NO_FRAMES_TEXT = "This record has no frame with an image."
 
@@ -83,9 +87,15 @@ class LabelPanel(QWidget):
         self.submit: (
             Callable[[str, Job, Callable[[Any], None], Callable[[BaseException], None]], Any] | None
         ) = None
+        #: Call a function in the UI thread (``JobRunner.post``). None: at once (tests).
+        self.post: Callable[[Callable[[], None]], Any] | None = None
+        #: The records that the table selects (for the finder labels of several records).
+        self.selected_records: Callable[[], list[Any]] = lambda: []
         #: Go to the next (+1) or the previous (-1) record of the table. False: no record.
         self.step_record: Callable[[int], bool] = lambda _step: False
         self.summary: Any = None
+        self.record: Any = None
+        self.finder_stop: threading.Event | None = None  # the batch of the finder runs
         self.record_dir: Path | None = None
         self.frames: list[lm.FrameRef] = []
         self.images: dict[tuple[str, int], Any] = {}
@@ -94,7 +104,6 @@ class LabelPanel(QWidget):
         self.drafts: dict[int, lm.Draft] = {}
         self.selected: int | None = None
         self.pending = 0  # writes that are not done
-        self.submitted = False  # a write went to the core (running session)
         self.generation = 0
         self.loaded = False
         self.problems: tuple[str, ...] = ()
@@ -145,6 +154,22 @@ class LabelPanel(QWidget):
         self.undo_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.undo_button.clicked.connect(lambda *_: self.undo())
         side.addWidget(self.undo_button)
+        finder = QHBoxLayout()
+        self.finder_frame_button = QPushButton("Finder: frame (R)")
+        self.finder_frame_button.setToolTip(
+            "Run the first detector on this frame and write its items as finder labels"
+        )
+        self.finder_frame_button.clicked.connect(lambda *_: self.finder_frame())
+        self.finder_records_button = QPushButton("Finder: selected records")
+        self.finder_records_button.setToolTip(
+            "Run the first detector on each frame of the selected records. A frame that this "
+            "detector version labelled before is skipped."
+        )
+        self.finder_records_button.clicked.connect(lambda *_: self.finder_records())
+        for button in (self.finder_frame_button, self.finder_records_button):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            finder.addWidget(button)
+        side.addLayout(finder)
         self.help = QLabel(help_html())
         self.help.setWordWrap(True)
         self.help.setTextFormat(Qt.TextFormat.RichText)
@@ -174,7 +199,7 @@ class LabelPanel(QWidget):
     def show_none(self, text: str) -> None:
         self.flush()
         self.generation += 1
-        self.summary, self.record_dir = None, None
+        self.summary, self.record_dir, self.record = None, None, None
         self.frames, self.images = [], {}
         self.annotations, self.drafts, self.selected = Annotations(), {}, None
         self.loaded = False
@@ -188,6 +213,7 @@ class LabelPanel(QWidget):
         self.flush()
         self.generation += 1
         self.summary = summary
+        self.record = record
         self.record_dir = Path(summary.folder)
         self.frames = lm.frames_of(record) if getattr(summary, "kind", "shot") == "shot" else []
         self.images = {}
@@ -197,7 +223,7 @@ class LabelPanel(QWidget):
         self.index = len(self.frames) - 1 if self._enter_at_end and self.frames else 0
         self._enter_at_end = False
         self.annotations, self.drafts, self.selected = Annotations(), {}, None
-        self.submitted, self.loaded = False, False
+        self.loaded = False
         self.problems = ()
         self._show_frame()
         if self.frames:
@@ -249,6 +275,20 @@ class LabelPanel(QWidget):
 
         self._run(lambda: editor.read(record_dir), done, failed)
 
+    def read_later(self, submitted: bool) -> None:
+        """Read the file after the writes. A command that went to the core (the running
+        session) is in the file a short time later: read after ``SUBMITTED_READ_MS``."""
+        if not submitted or self.submit is None:
+            self.read_again()
+            return
+        generation = self.generation
+
+        def read() -> None:
+            if generation == self.generation and not self.pending:
+                self.read_again()
+
+        QTimer.singleShot(SUBMITTED_READ_MS, self, read)
+
     def _set_annotations(self, annotations: Annotations) -> None:
         self.annotations = annotations
         current = {i.id for i in self.items()}
@@ -290,10 +330,8 @@ class LabelPanel(QWidget):
                 )
                 self._read_after_failure()
                 return
-            if getattr(result, "submitted", ()):
-                self.submitted = True
-            if not self.pending and not self.submitted:
-                self.read_again()
+            if not self.pending:
+                self.read_later(bool(getattr(result, "submitted", ())))
 
         def failed(exc: BaseException) -> None:
             self.pending -= 1
@@ -494,6 +532,108 @@ class LabelPanel(QWidget):
             target = order[(order.index(self.selected) + step) % len(order)]
         self.select(target)
 
+    # ================================================================== finder labels (V9-T3)
+
+    @property
+    def busy(self) -> bool:
+        """True while a write or the finder runs (the browser does not close)."""
+        return bool(self.pending) or self.finder_stop is not None
+
+    def finder_frame(self) -> None:
+        """The detector on the shown frame; its result replaces the older items of the same
+        detector version in the frame (format section 5.9.6)."""
+        frame = self.frame()
+        if frame is None or not self.loaded or self.summary is None:
+            self.show_message(NO_FRAMES_TEXT if self.summary is not None else "No record.")
+            return
+        from flopshot.labelling import finder_labels
+
+        self.flush()
+        self.pending += 1  # no read replaces the copy before the finder is done
+        generation, editor, summary, record = (
+            self.generation,
+            self.editor(),
+            self.summary,
+            self.record,
+        )
+
+        def job() -> Any:
+            return finder_labels.label_record(
+                editor, summary, record=record, frames=[frame.key], again=True
+            )
+
+        def done(outcome: Any) -> None:
+            self.pending -= 1
+            if generation != self.generation:
+                return
+            self.show_message(f"Finder: {outcome.text}", error=bool(outcome.error))
+            self.drafts.clear()
+            if not self.pending:
+                self.read_later(outcome.submitted)
+
+        def failed(exc: BaseException) -> None:
+            self.pending -= 1
+            if generation == self.generation:
+                self.show_message(f"Finder: {exc}", error=True)
+                self._read_after_failure()
+
+        self.show_message(f"Finder: {frame.name} ...")
+        self._run(job, done, failed)
+
+    def finder_records(self) -> None:
+        """The detector on each frame of the selected records (a worker of the browser: the
+        "files" lane, so that the record tab still reads). A second click stops it."""
+        if self.finder_stop is not None:
+            self.finder_stop.set()
+            self.show_message("Finder: stops after this record.")
+            return
+        records = [r for r in self.selected_records() if getattr(r, "kind", "shot") == "shot"]
+        if not records:
+            self.show_message("Finder: select one or more shot records in the table.")
+            return
+        from flopshot.labelling import finder_labels
+
+        self.flush()
+        stop = self.finder_stop = threading.Event()
+        editor = self.editor()
+        self.finder_records_button.setText("Stop the finder")
+
+        def progress(n: int, total: int, outcome: Any) -> None:
+            def show() -> None:
+                self.show_message(f"Finder: record {n} of {total}. {outcome.text}")
+                shown = self.record_dir
+                if shown is not None and Path(outcome.folder) == shown and not self.pending:
+                    self.read_again()
+
+            self._post(show)
+
+        def job() -> Any:
+            return finder_labels.label_records(editor, records, stop=stop, progress=progress)
+
+        def done(batch: Any) -> None:
+            self._finder_end()
+            self.show_message(batch.text, error=any(r.error for r in batch.records))
+
+        def failed(exc: BaseException) -> None:
+            self._finder_end()
+            self.show_message(f"Finder: {exc}", error=True)
+
+        self.show_message(f"Finder: {len(records)} records ...")
+        if self.submit is None:
+            self._run(job, done, failed)
+        else:
+            self.submit("files", job, done, failed)
+
+    def _finder_end(self) -> None:
+        self.finder_stop = None
+        self.finder_records_button.setText("Finder: selected records")
+
+    def _post(self, function: Callable[[], None]) -> None:
+        if self.post is None:
+            function()
+        else:
+            self.post(function)
+
     # ================================================================== keys
 
     def on_key(self, event: QKeyEvent) -> bool:
@@ -509,6 +649,8 @@ class LabelPanel(QWidget):
         frame = self.frame()
         if action is LabelAction.HELP:
             self.help.setVisible(not self.help.isVisible())
+        elif action is LabelAction.FINDER:
+            self.finder_frame()
         elif action is LabelAction.FIT:
             self.canvas.fit()
         elif action is LabelAction.NEXT_FRAME:

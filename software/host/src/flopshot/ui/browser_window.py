@@ -413,6 +413,8 @@ class BrowserWindow(QWidget):
         self.label_panel = LabelPanel()
         self.label_panel.submit = self.runner.submit
         self.label_panel.step_record = self.step_record
+        self.label_panel.post = self.runner.post
+        self.label_panel.selected_records = self.selected_records
         self.tabs.addTab(self.label_panel, "Labels")
         self.tabs.addTab(self.stats_panel, "Statistics")
         self.tabs.currentChanged.connect(lambda *_: self._show_labels())
@@ -1375,7 +1377,7 @@ class BrowserWindow(QWidget):
             return CLOSE_EXPORT_TEXT
         if self.edit_busy():
             return CLOSE_EDIT_TEXT
-        if self.label_panel.pending:
+        if self.label_panel.busy:
             return CLOSE_LABELS_TEXT
         return None
 
