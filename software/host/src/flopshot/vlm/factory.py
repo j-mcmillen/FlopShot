@@ -8,6 +8,7 @@ imported only when it is selected. To remove a backend, remove its module and it
 from __future__ import annotations
 
 import importlib
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any
@@ -68,7 +69,24 @@ def make_labeller(settings: VlmSettings | Mapping[str, Any], **options: Any) -> 
     module = _module(settings.backend)
     cls = getattr(module, BACKENDS[settings.backend][1])
     model = settings.model or module.DEFAULT_MODEL
+    check_model_name(model)
     return cls(model=model, timeout_s=float(settings.timeout_s), **options)
+
+
+#: A model name: a letter or digit, then letters, digits and ``. _ : / @ -``, 1 to 100
+#: characters. The name goes to a command line (CLI backends) and into the request; a name
+#: that starts with "-" or has other characters (for example "&" or a space) is refused.
+MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$")
+
+
+def check_model_name(model: object) -> str:
+    """The model name, or ``ValueError`` with a clear text if it is not a good name."""
+    if not isinstance(model, str) or not MODEL_NAME_PATTERN.fullmatch(model):
+        raise ValueError(
+            f"bad VLM model name {model!r}: use letters, digits and . _ : / @ - (start with a "
+            "letter or a digit, at most 100 characters)"
+        )
+    return model
 
 
 def _module(backend: str) -> Any:

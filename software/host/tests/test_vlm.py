@@ -482,3 +482,35 @@ def test_a_removed_backend_module_is_unknown(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(factory, "BACKENDS", backends)
     with pytest.raises(LabellerUnavailable, match="unknown"):
         factory.make_labeller({"enabled": True, "backend": "gemini_api"})
+
+
+@pytest.mark.parametrize("model", ["sonnet&calc", "-x", "a b", "x" * 101, "m\n"])
+def test_a_bad_model_name_is_refused(model: str) -> None:
+    """Fix of finding 6: the model name goes to a command line."""
+    with pytest.raises(ValueError, match="bad VLM model name"):
+        factory.make_labeller({"enabled": True, "backend": "claude_cli", "model": model})
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-4-5", "gemini-2.5-pro", "org/model:v1@2"])
+def test_a_good_model_name_is_accepted(model: str) -> None:
+    assert factory.check_model_name(model) == model
+    made = factory.make_labeller({"enabled": True, "backend": "gemini_cli", "model": model})
+    assert made.model == model
+
+
+def test_each_cli_tool_does_not_get_the_api_keys_of_the_other_services(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fix of finding 8."""
+    for name in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.setenv(name, SECRET)
+    monkeypatch.setenv("FLOPSHOT_OTHER", "kept")
+    env = ClaudeCliLabeller().environment()
+    assert not {"ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"} & set(env)
+    assert env["FLOPSHOT_OTHER"] == "kept"
+    env = ClaudeCliLabeller(keep_api_key=True).environment()
+    assert env["ANTHROPIC_API_KEY"] == SECRET
+    assert not {"GEMINI_API_KEY", "GOOGLE_API_KEY"} & set(env)
+    env = GeminiCliLabeller().environment()
+    assert "ANTHROPIC_API_KEY" not in env
+    assert env["GEMINI_API_KEY"] == env["GOOGLE_API_KEY"] == SECRET

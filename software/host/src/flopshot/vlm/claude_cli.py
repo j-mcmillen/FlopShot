@@ -2,7 +2,8 @@
 
 It uses the subscription that the user logged in to with ``claude`` (``/login``). The app
 gives no key. By default the child does not get ``ANTHROPIC_API_KEY`` of the environment, so
-that the tool uses the subscription and not an API key (``keep_api_key`` changes this).
+that the tool uses the subscription and not an API key (``keep_api_key`` changes this). The
+child never gets the API keys of the other services (``GEMINI_API_KEY``, ``GOOGLE_API_KEY``).
 
 The command (Claude Code documentation, "Run Claude Code programmatically" and "CLI
 reference"):
@@ -27,7 +28,6 @@ reference"):
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -86,10 +86,12 @@ class ClaudeCliLabeller:
         return args
 
     def environment(self) -> dict[str, str]:
-        env = dict(os.environ)
+        """The environment of the child: without the API keys of the other services, and
+        without ``ANTHROPIC_API_KEY`` unless ``keep_api_key``."""
+        remove = list(_process.GEMINI_KEY_VARIABLES)
         if not self.keep_api_key:
-            env.pop("ANTHROPIC_API_KEY", None)
-        return env
+            remove += _process.ANTHROPIC_KEY_VARIABLES
+        return _process.child_environment(remove)
 
     def label(self, request: LabelRequest) -> LabelResult:
         command = self.command()
