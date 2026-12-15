@@ -152,9 +152,8 @@ class Group:
 # ---------------------------------------------------------------- one record
 
 
-def _final_human(annotations: Annotations, item: Item) -> Item | None:
-    """The last human item in the chain of replacements of ``item``, or None if no human item
-    replaced it. The chain follows each human item that replaces the one before."""
+def _replacement_map(annotations: Annotations) -> dict[int, Item]:
+    """Map each item id to the newest human item that directly replaces it."""
     by_replaced: dict[int, Item] = {}
     for it in annotations.items:
         if it.source == "human":
@@ -162,6 +161,12 @@ def _final_human(annotations: Annotations, item: Item) -> Item | None:
                 # The newest human item wins if two replace the same id (an undo and a redo).
                 if old not in by_replaced or it.id > by_replaced[old].id:
                     by_replaced[old] = it
+    return by_replaced
+
+
+def _final_human(by_replaced: dict[int, Item], item: Item) -> Item | None:
+    """The last human item in the chain of replacements of ``item``, or None if no human item
+    replaced it. The chain follows each human item that replaces the one before."""
     seen: set[int] = set()
     current = by_replaced.get(item.id)
     while current is not None and current.id not in seen:
@@ -174,45 +179,53 @@ def _final_human(annotations: Annotations, item: Item) -> Item | None:
 
 
 def _ball_errors(vlm: Item, human: Item, counts: KindCounts) -> None:
-    counts.add_error(
-        "centre", math.hypot(float(vlm.x) - float(human.x), float(vlm.y) - float(human.y))
-    )
-    counts.add_error("radius", abs(float(vlm.r) - float(human.r)))
+    assert vlm.x is not None and vlm.y is not None and vlm.r is not None
+    assert human.x is not None and human.y is not None and human.r is not None
+    counts.add_error("centre", math.hypot(vlm.x - human.x, vlm.y - human.y))
+    counts.add_error("radius", abs(vlm.r - human.r))
 
 
 def _club_errors(vlm: Item, human: Item, counts: KindCounts) -> None:
+    assert vlm.x is not None and vlm.y is not None and human.x is not None and human.y is not None
     edges = ("box_x_min", "box_y_min", "box_x_max", "box_y_max")
     counts.add_error(
         "box_edge_max", max(abs(float(getattr(vlm, e)) - float(getattr(human, e))) for e in edges)
     )
-    counts.add_error(
-        "club_point", math.hypot(float(vlm.x) - float(human.x), float(vlm.y) - float(human.y))
-    )
+    counts.add_error("club_point", math.hypot(vlm.x - human.x, vlm.y - human.y))
 
 
-def _outdated_utc(annotations: Annotations, item: Item) -> str | None:
+def _history_index(annotations: Annotations) -> dict[int, list[Any]]:
+    by_id: dict[int, list[Any]] = {}
+    for entry in annotations.history:
+        by_id.setdefault(entry.id, []).append(entry)
+    return by_id
+
+
+def _outdated_utc(history_by_id: dict[int, list[Any]], item: Item) -> str | None:
     """When the item became "outdated" (a newer examination of the same source), or None."""
-    times = [h.utc for h in annotations.history if h.id == item.id and h.new == "outdated"]
+    times = [h.utc for h in history_by_id.get(item.id, ()) if h.new == "outdated"]
     return min(times) if times else None
 
 
-def _current_at(annotations: Annotations, item: Item, utc: str) -> bool:
+def _current_at(history_by_id: dict[int, list[Any]], item: Item, utc: str) -> bool:
     """True if ``item`` was made at or before ``utc`` and was current at ``utc`` (the last
     history entry of the item at or before ``utc`` gives "active")."""
     if item.created_utc > utc:
         return False
     state = None
-    for h in annotations.history:
-        if h.id == item.id and h.utc <= utc:
+    for h in history_by_id.get(item.id, ()):
+        if h.utc <= utc:
             state = h.new
     return state == "active"
 
 
-def _reviewed(annotations: Annotations, exam: Item, kind: str) -> bool:
+def _reviewed(
+    annotations: Annotations, history_by_id: dict[int, list[Any]], exam: Item, kind: str
+) -> bool:
     """True if a person examined the frame for ``kind`` after the VLM examination ``exam``,
     and before a newer examination of the same source outdated it (then the person did not
     see its items)."""
-    end = _outdated_utc(annotations, exam)
+    end = _outdated_utc(history_by_id, exam)
     return any(
         e.kind == kind
         and e.created_utc >= exam.created_utc
@@ -234,6 +247,8 @@ def add_record(
     """Add the VLM examinations of one record to ``groups`` (see the module text and the
     vision plan for the rules)."""
     items = annotations.items
+    by_replaced = _replacement_map(annotations)
+    history_by_id = _history_index(annotations)
     # The newest VLM examination of each model, prompt version, frame and kind. Its items are
     # the items of the same command: the same source version, frame and time.
     newest: dict[tuple[str, str, str, int, str], Item] = {}
@@ -260,7 +275,7 @@ def add_record(
         ]
         tag_key = (model, prompt, camera, frame)
         tag_runs.setdefault(tag_key, []).append(exam)
-        if not _reviewed(annotations, exam, kind):
+        if not _reviewed(annotations, history_by_id, exam, kind):
             group.frames_not_reviewed.add(frame_id)
             continue
         group.frames.add(frame_id)
@@ -275,7 +290,7 @@ def add_record(
         }
         used: set[int] = set()
         for vlm in run:
-            human = _final_human(annotations, vlm)
+            human = _final_human(by_replaced, vlm)
             if human is None and vlm.state == "outdated":
                 continue  # not expected: the examination was reviewed before it was outdated
             if human is None or human.state != "active" or human.id not in humans:
@@ -292,12 +307,14 @@ def add_record(
             else:
                 _club_errors(vlm, human, counts)
         counts.missed += len(set(humans) - used)
-    _add_tags(groups, annotations, images, tag_runs)
+    _add_tags(groups, annotations, by_replaced, history_by_id, images, tag_runs)
 
 
 def _add_tags(
     groups: dict[GroupKey, Group],
     annotations: Annotations,
+    by_replaced: dict[int, Item],
+    history_by_id: dict[int, list[Any]],
     images: str,
     runs: dict[tuple[str, str, str, int], list[Item]],
 ) -> None:
@@ -317,14 +334,14 @@ def _add_tags(
             and str(it.prompt_version) == prompt
             and it.camera == camera
             and it.frame == frame
-            and (it.created_utc == utc or _current_at(annotations, it, utc))
+            and (it.created_utc == utc or _current_at(history_by_id, it, utc))
         ]
-        reviewed = any(_reviewed(annotations, e, str(e.kind)) for e in exams)
+        reviewed = any(_reviewed(annotations, history_by_id, e, str(e.kind)) for e in exams)
         given: set[str] = set()
         for tag in tags:
             name = str(tag.tag)
             given.add(name)
-            human = _final_human(annotations, tag)
+            human = _final_human(by_replaced, tag)
             if human is not None and human.state == "active" and human.tag == name:
                 group.tag(name).confirmed += 1
             elif tag.state == "removed" or human is not None:
