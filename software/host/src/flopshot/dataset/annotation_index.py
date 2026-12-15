@@ -96,12 +96,24 @@ class ImageLabelSummary:
 NO_IMAGE_LABELS = ImageLabelSummary()
 
 
+def _frame_state_from(current: list[an.Item], kind: an.Kind) -> str:
+    exams = [it for it in current if it.type == "examination" and it.kind == kind]
+    if any(it.source == "human" for it in exams):
+        has_human = any(it.type == kind and it.source == "human" for it in current)
+        return FrameState.HUMAN_WITH_LABELS.value if has_human else FrameState.HUMAN_NO_OBJECT.value
+    if exams:
+        return FrameState.SOURCE_ONLY.value
+    return FrameState.NOT_EXAMINED.value
+
+
 def summarise(annotations: an.Annotations, problems: int = 0) -> ImageLabelSummary:
     """The summary of the content of one file."""
-    keys = sorted({(it.camera, it.frame) for it in annotations.items})
+    by_frame: dict[tuple[str, int], list[an.Item]] = {}
+    for it in annotations.items:
+        by_frame.setdefault((it.camera, it.frame), []).append(it)
     frames = []
-    for camera, frame in keys:
-        current = annotations.current_items(camera=camera, frame=frame)
+    for camera, frame in sorted(by_frame):
+        current = [it for it in by_frame[(camera, frame)] if it.state == "active"]
         counts = {"human": 0, "finder": 0, "vlm": 0}
         for it in current:
             if it.type in an.KINDS and it.source in counts:
@@ -111,8 +123,8 @@ def summarise(annotations: an.Annotations, problems: int = 0) -> ImageLabelSumma
             FrameLabels(
                 camera,
                 frame,
-                an.frame_state(annotations, camera, frame, "ball").value,
-                an.frame_state(annotations, camera, frame, "club").value,
+                _frame_state_from(current, "ball"),
+                _frame_state_from(current, "club"),
                 tags=tags,
                 **counts,
             )
