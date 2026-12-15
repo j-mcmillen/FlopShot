@@ -356,10 +356,11 @@ def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images(prof
     # circle of a sphere is near the path), study-7 10 of 10 (one ball image is covered by a
     # sphere), study (8 flashes) 12 of 12. The ball images merged with a sphere are merged
     # circles: moving images now. The flags as measured on 14 December 2026 (detector 1.6.0):
-    # the same.
+    # default 0.5 had "unused-on-path" (1 false static object circle). Detector 1.6.1 (analytic
+    # geometry derivatives in step 6a) refuses that static circle, giving NO_FLAG (6 of 6).
     ("profile", "distance_m", "at_least", "reasons"),
     [
-        ("default", 0.5, 6, ("unused-on-path",)),
+        ("default", 0.5, 6, NO_FLAG),
         ("study", 0.7, 12, NO_FLAG),
         ("study-7", 0.7, 10, NO_FLAG),
     ],
