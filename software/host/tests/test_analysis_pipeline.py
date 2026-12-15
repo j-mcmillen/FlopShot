@@ -23,6 +23,7 @@ import pytest
 import flopshot.analysis.pipeline as pipeline
 from flopshot.analysis import ANALYSIS_VERSION, AnalysisResult, analyse_record, record_input
 from flopshot.analysis.calibration import CalibrationProvider
+from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.settings import SETTINGS_VERSION, AnalysisSettings
 from flopshot.analysis.types import (
     SHOT_KEYS,
@@ -602,3 +603,43 @@ def test_record_input_without_a_provider_and_with_bad_tee_zones(results, made):
     assert plain.tee_zones == {}
     res = analyse_record(plain)
     assert res.calibration_id is None
+
+
+def test_parallel_classic_detection_matches_sequential(results, monkeypatch):
+    """Parallel ClassicDetector frame detection matches sequential execution identically."""
+    import flopshot.analysis.pipeline as pipeline_mod
+
+    _, inp, par, _ = results[0]
+    monkeypatch.setattr(pipeline_mod, "_DETECT_WORKERS_MAX", 1)
+    seq = analyse_record(inp)
+    assert par.detections == seq.detections
+    assert par.cameras_used == seq.cameras_used
+    assert par.camera_text == seq.camera_text
+    assert par.quality.flags == seq.quality.flags
+    assert par.quality.examined == seq.quality.examined
+    assert par.quality.values == seq.quality.values
+    assert par.quality.result == seq.quality.result
+    assert par.quality.causes == seq.quality.causes
+    assert par.quality.launch_status == seq.quality.launch_status
+
+
+def test_non_classic_and_subclassed_detectors_run_sequentially(results):
+    """Custom detectors and ClassicDetector subclasses run sequentially in frame order."""
+    import threading
+
+    _, inp, _, _ = results[0]
+    main_tid = threading.get_ident()
+
+    class RecordingSubDetector(ClassicDetector):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls: list[tuple[str, int, int]] = []
+
+        def detect(self, image, context):
+            self.calls.append((context.camera, context.frame, threading.get_ident()))
+            return super().detect(image, context)
+
+    sub = RecordingSubDetector()
+    analyse_record(inp, sub)
+    assert [(c, f) for c, f, _ in sub.calls] == [("a", 0), ("b", 0)]
+    assert all(tid == main_tid for _, _, tid in sub.calls)

@@ -122,7 +122,8 @@ log = logging.getLogger(__name__)
 #: edge of the frame cuts and the circles of one ball image in step 10 (issue #241).
 #: 0.7.1: without a camera calibration the default lens is the measured lens of one unit
 #: (issue #230).
-ANALYSIS_VERSION = "0.7.1"
+#: 0.7.2: detector 1.6.1 and parallel frame detection for ClassicDetector (issue #253).
+ANALYSIS_VERSION = "0.7.2"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
