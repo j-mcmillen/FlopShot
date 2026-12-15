@@ -5,8 +5,9 @@ writes; it never changes the state of the app. The queue takes:
 
 - records (``ShotRecord``, ``MissedRecord``) and orphan frames (``OrphanFrame``): ``submit``;
 - small writes of the core, in order with the records: ``submit_task`` (any function),
-  ``submit_labels`` (labels.json of a record), ``submit_session_update`` (session.json),
-  ``submit_event`` (one events.jsonl line).
+  ``submit_labels`` (labels.json of a record), ``submit_annotation_command`` (one command of
+  the image label store for annotations.json, format section 5.9.9), ``submit_session_update``
+  (session.json), ``submit_event`` (one events.jsonl line).
 
 For each record:
 
@@ -47,11 +48,13 @@ import queue
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flopshot.storage import annotations as image_labels
 from flopshot.storage import fileio, names
 from flopshot.storage.events import EVENT_TYPES, EventLog
 from flopshot.storage.fileio import (
@@ -163,6 +166,16 @@ class _PendingRename:
     t0: float
     warnings: tuple[str, ...]
     labels: Labels | None = None  # a labels.json change that waits for the rename
+    # The commands of the image label store that wait for the rename, in order.
+    annotations: list[_AnnotationTask] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class _AnnotationTask:
+    """One command of the image label store and the future of its result."""
+
+    command: image_labels.Command
+    future: Future[image_labels.Annotations]
 
 
 def _write_file(path: Path, data: bytes) -> None:
@@ -238,6 +251,36 @@ class StorageWriter:
                 internal=True,
             )
         )
+
+    def submit_annotation_command(
+        self, number: int, kind: str, command: image_labels.Command
+    ) -> Future[image_labels.Annotations]:
+        """Apply one command of the image label store to annotations.json of record ``number``,
+        in the writer thread, after the items queued before (format section 5.9.9).
+
+        The writer reads the file, compares the states and writes it (``write_command``). The
+        future gets the new content, or the exception: ``ConflictError`` (a different program
+        changed the items; nothing written), ``FormatError``, ``ValueError`` or ``OSError``.
+        The ``WriteResult`` (kind "task") has the same outcome; its ``value`` is the new
+        content. If the rename of the record is pending, the command waits and is applied when
+        the rename completes (result state ``RENAME_PENDING`` first). The file is never written
+        in a ``.partial`` folder: if the folder stays ``.partial`` at ``close``, the future gets
+        a ``RuntimeError``. A closed writer raises ``RuntimeError`` here.
+        """
+        if kind not in names.RECORD_KINDS:
+            raise ValueError(f"bad record kind {kind!r}")
+        if not isinstance(command, image_labels.Command):
+            raise TypeError(f"command must be a Command, not {type(command).__name__}")
+        task = _AnnotationTask(command, Future())
+        task.future.set_running_or_notify_cancel()
+        self._put(
+            _Task(
+                lambda: self._apply_annotations(number, kind, task),
+                _annotations_name(number),
+                internal=True,
+            )
+        )
+        return task.future
 
     def submit_session_update(self, session: Session, **changes: Any) -> None:
         """``session.update(**changes)`` (session.json) in the writer thread.
@@ -731,6 +774,53 @@ class StorageWriter:
             return WriteResult(TASK, number, False, None, text, time.perf_counter() - t0, name=name)
         return WriteResult(TASK, number, True, final, None, time.perf_counter() - t0, name=name)
 
+    def _apply_annotations(self, number: int, kind: str, task: _AnnotationTask) -> WriteResult:
+        t0 = time.perf_counter()
+        with self._renames_lock:
+            pending = self._renames.get((number, kind))
+            if pending is not None:
+                pending.annotations.append(task)
+        if pending is not None:
+            return WriteResult(
+                TASK,
+                number,
+                True,
+                pending.partial,
+                None,
+                time.perf_counter() - t0,
+                state=WriteState.RENAME_PENDING,
+                warnings=(
+                    "the record is still .partial; annotations.json is written after the rename",
+                ),
+                name=_annotations_name(number),
+            )
+        return self._write_annotations(names.record_path(self.folder, number, kind), number, task)
+
+    def _write_annotations(self, final: Path, number: int, task: _AnnotationTask) -> WriteResult:
+        """Apply one command to a finished record. Sets the future; never raises."""
+        t0 = time.perf_counter()
+        name = _annotations_name(number)
+        try:
+            new = image_labels.write_command(final, task.command)
+        except Exception as exc:
+            task.future.set_exception(exc)
+            text = f"task {name}: {type(exc).__name__}: {exc}"
+            log.warning("storage writer: %s", text)
+            return WriteResult(TASK, number, False, None, text, time.perf_counter() - t0, name=name)
+        task.future.set_result(new)
+        return WriteResult(
+            TASK, number, True, final, None, time.perf_counter() - t0, name=name, value=new
+        )
+
+    def _fail_annotations(self, p: _PendingRename, why: str) -> None:
+        """The record stays ``.partial``: its waiting commands are not written (5.9.9)."""
+        name = _annotations_name(p.number)
+        for task in p.annotations:
+            text = f"task {name}: {why}; the image labels were not written"
+            task.future.set_exception(RuntimeError(text))
+            self._deliver(WriteResult(TASK, p.number, False, None, text, 0.0, name=name))
+        p.annotations.clear()
+
     def _retry_renames(self, budget_s: float) -> None:
         """Try each pending rename again (``budget_s`` 0: one try each)."""
         with self._renames_lock:
@@ -753,6 +843,7 @@ class StorageWriter:
             self._drop_rename(p)
             text = f"{prefix}: rename: {type(exc).__name__}: {exc}; the folder stays .partial"
             self._error(text)
+            self._fail_annotations(p, "the folder stays .partial")
             self._deliver(
                 WriteResult(
                     p.kind,
@@ -772,6 +863,9 @@ class StorageWriter:
             self._event("record", p.number, p.kind, p.verdict)
         if p.labels is not None:
             self._deliver(self._labels_after_rename(p))
+        for task in p.annotations:
+            self._deliver(self._write_annotations(p.final, p.number, task))
+        p.annotations.clear()
         self._deliver(
             WriteResult(
                 p.kind,
@@ -829,6 +923,7 @@ class StorageWriter:
                 "Session.open completes it"
             )
             self._error(text)
+            self._fail_annotations(p, f"the folder stays {p.partial.name}")
             self._deliver(
                 WriteResult(
                     p.kind,
@@ -851,6 +946,10 @@ def _json_bytes(obj: object, name: str, problem: Callable[[str], None]) -> bytes
     except (TypeError, ValueError) as exc:
         problem(f"{name}: {exc}; such values are written as text")
         return json_text(obj, lenient=True).encode("utf-8", errors="backslashreplace")
+
+
+def _annotations_name(number: int) -> str:
+    return f"annotations.json of record {number}"
 
 
 def _run_task(task: _Task) -> WriteResult:

@@ -193,15 +193,15 @@ def test_settings_and_camera_controls(tmp_path: Path, arm_sim_setup: SimSetup) -
         )
         app.command(cmd.ChangeSetting("flash_count", 99))
         events.wait(out.Message, pred=lambda m: m.level == "error" and "Refused" in m.text)
-        app.command(cmd.SetCameraControls("a", {"exposure": -6.0}))
+        app.command(cmd.SetCameraControls("a", {"exposure": -5.0}))
         events.wait(out.CameraStatus, pred=lambda e: e.camera == "a" and "controls" in e.text)
-        assert app.camera_settings("a")["exposure"] == -6.0
+        assert app.camera_settings("a")["exposure"] == -5.0
     finally:
         app.end()
     data = read_session(session_folder(tmp_path))
-    assert data.info.camera_settings["a"]["exposure"] == -6.0
+    assert data.info.camera_settings["a"]["exposure"] == -5.0
     changes = [(e["target"], e["name"], e["new"]) for e in data.events if e["type"] == "settings"]
-    assert ("controller", "flash_count", 4) in changes and ("camera_a", "exposure", -6.0) in changes
+    assert ("controller", "flash_count", 4) in changes and ("camera_a", "exposure", -5.0) in changes
     assert arm_lines(s) == []
 
 

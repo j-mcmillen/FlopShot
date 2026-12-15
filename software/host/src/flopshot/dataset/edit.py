@@ -22,9 +22,10 @@ adds have the source "key", as the format says).
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from flopshot.dataset.index import DataIndex, RecordSummary, folder_key, same_folder
 from flopshot.link.clock import format_utc_us, parse_utc
@@ -33,6 +34,9 @@ from flopshot.storage.events import utc_now
 from flopshot.storage.lock import SessionInUseError, SessionLock
 from flopshot.storage.model import LABEL_FIELDS, Labels
 from flopshot.storage.reader import FormatError, read_labels
+
+if TYPE_CHECKING:
+    from flopshot.storage.annotations import Annotations, Command
 
 LabelField = Literal[
     "club", "ball", "player", "note", "reports.false_trigger", "reports.bad_capture"
@@ -50,7 +54,8 @@ class LabelEdit:
 
 class RunningSession(Protocol):
     """The session that this app records now. ``submit_labels`` sends the new labels of one
-    of its records to the core (``EditRecordLabels``).
+    of its records to the core (``EditRecordLabels``). ``submit_annotation_command`` sends one
+    command of the image label store (``EditRecordAnnotations``; ``annotation_edit.py``).
 
     Optional: ``known_labels(number) -> Labels | None``, the newest labels that the core
     announced for the record (``LabelsChanged``). The storage writer writes labels.json after
@@ -61,6 +66,14 @@ class RunningSession(Protocol):
     def folder(self) -> Path: ...
 
     def submit_labels(self, number: int, kind: str, labels: Labels) -> None: ...
+
+    def submit_annotation_command(
+        self, number: int, kind: str, command: Command
+    ) -> Future[Annotations]:
+        """Send one command of the image label store (annotations.json, format section 5.9.9)
+        to the storage writer of the session. The future gets the new content or the
+        exception of the write (``AnnotationEditor`` waits for it)."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
