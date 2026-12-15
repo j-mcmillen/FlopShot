@@ -575,3 +575,121 @@ def test_session_reopened_keeps_tee_settings(tmp_path: Path, enabled: bool) -> N
     info = t.rig.session.info
     stored = read_tee_settings(info)
     assert stored is not None and stored[0] is enabled and stored[1] == config
+
+
+def test_stop_during_gated_shot_keeps_tee_in_both_orders(tmp_path: Path) -> None:
+    """F1: a stop ack that arrives before the shot lines still keeps ShotRecord.tee without
+    starting a GoneCheck or emitting a warning."""
+    from flopshot.storage.model import TeeInfo
+
+    def run_case(sub: Path, ack_first: bool, *, confirm_gate: bool = True) -> TeeInfo:
+        t = _armed_and_watching(sub)
+        if confirm_gate:
+            t.watch_frames(1.5)
+            assert t.core.tee.gate == "open" and t.core.tee._gate_ok
+            t.watch_stop()
+        else:
+            t.watch_frames(0.6)
+            t.watch_stop()
+        t.state(gate="open", watch=False)
+
+        trigger_s = t.rig.clock.now_ns() / S + 0.5
+        lines = t.rig.lines(1, trigger_s)
+        shot = json.loads(lines[0][1:])
+        shot["gate"] = "open"
+        lines[0] = dumps_record(shot)
+        t.rig.at(trigger_s + 0.03)
+        for camera in ("a", "b"):
+            t.rig.frame(camera, trigger_s + 0.000031 + DELAY_S)
+        idle_line = dumps_record(
+            {"t": "state", "state": "idle", "reason": "The command 'stop' was given during a shot."}
+        )
+
+        t.core.handle(cmd.Stop())
+        if ack_first:
+            t.rig.run_jobs()
+            assert not t.core.tee.active
+            assert t.core.tee._ended_open_gate is not None
+            t.rig.feed(lines, at_s=trigger_s + 0.2)
+            t.rig.feed([idle_line], at_s=trigger_s + 0.21)
+        else:
+            t.rig.feed(lines, at_s=trigger_s + 0.2)
+            t.rig.feed([idle_line], at_s=trigger_s + 0.21)
+            t.rig.run_jobs()
+        t.tick(trigger_s + 0.25)
+
+        rec = t.rig.writer.records[-1]
+        assert rec.tee is not None
+        assert t.core.tee.gone is None
+        assert t.core.tee._ended_open_gate is None
+        assert t.w.count("gone") == 0
+        assert t.rig.messages("warning") == []
+        return rec.tee
+
+    ack_tee = run_case(tmp_path / "ack_first", True)
+    shot_tee = run_case(tmp_path / "shot_first", False)
+    assert ack_tee == shot_tee
+    assert ack_tee.gate == "open" and ack_tee.lit is True and ack_tee.gone is None
+    assert ack_tee.still_s is not None and ack_tee.still_s >= 1.0
+    assert ack_tee.ready_dx_mm == 0.0 and ack_tee.ready_dy_mm == 0.0
+
+    unacked_ack = run_case(tmp_path / "unacked_ack", True, confirm_gate=False)
+    unacked_shot = run_case(tmp_path / "unacked_shot", False, confirm_gate=False)
+    assert unacked_ack == unacked_shot
+    assert unacked_ack.gate == "open" and unacked_ack.lit is True and unacked_ack.gone is None
+
+
+def test_stop_open_gate_snapshot_cleared_without_gated_shot(tmp_path: Path) -> None:
+    """An unused open-gate snapshot is cleared on a new arm, on restart, and is never applied
+    to a shot whose gate is closed or null."""
+    from core_rig import make_hello
+
+    from flopshot.link.client import ControllerRestart
+
+    # 1. Stop while the gate is open (no shot), then start a new arm and take a non-gated shot.
+    t1 = _armed_and_watching(tmp_path / "new_arm")
+    t1.watch_frames(1.5)
+    t1.core.handle(cmd.Stop())
+    t1.rig.run_jobs()
+    assert t1.core.tee._ended_open_gate is not None
+    t1.arm()
+    assert t1.core.tee._ended_open_gate is None
+    trigger_s = t1.rig.clock.now_ns() / S + 0.5
+    lines = t1.rig.lines(1, trigger_s)
+    shot = json.loads(lines[0][1:])
+    shot["gate"] = None
+    lines[0] = dumps_record(shot)
+    t1.rig.at(trigger_s + 0.03)
+    for camera in ("a", "b"):
+        t1.rig.frame(camera, trigger_s + 0.000031 + DELAY_S)
+    t1.rig.feed(lines, at_s=trigger_s + 0.2)
+    t1.tick(trigger_s + 0.25)
+    assert t1.rig.writer.records[-1].tee is None
+
+    # 2. A shot with gate "closed" does not consume the snapshot into TeeInfo.
+    t2 = _armed_and_watching(tmp_path / "closed_gate")
+    t2.watch_frames(1.5)
+    t2.core.handle(cmd.Stop())
+    t2.rig.run_jobs()
+    assert t2.core.tee._ended_open_gate is not None
+    trigger_s = t2.rig.clock.now_ns() / S + 0.5
+    lines = t2.rig.lines(2, trigger_s)
+    shot = json.loads(lines[0][1:])
+    shot["gate"] = "closed"
+    lines[0] = dumps_record(shot)
+    t2.rig.at(trigger_s + 0.03)
+    for camera in ("a", "b"):
+        t2.rig.frame(camera, trigger_s + 0.000031 + DELAY_S)
+    t2.rig.feed(lines, at_s=trigger_s + 0.2)
+    t2.tick(trigger_s + 0.25)
+    assert t2.rig.writer.records[-1].tee is None
+    assert t2.core.tee._ended_open_gate is None
+
+    # 3. A controller restart clears any unused snapshot.
+    t3 = _armed_and_watching(tmp_path / "restart")
+    t3.watch_frames(1.5)
+    t3.core.handle(cmd.Stop())
+    t3.rig.run_jobs()
+    assert t3.core.tee._ended_open_gate is not None
+    t3.core.handle(ControllerRestart(t3.rig.clock.now_ns(), 1, 99, make_hello(99, "0.5.0", 3), 1))
+    assert t3.core.tee._ended_open_gate is None
