@@ -399,3 +399,29 @@ def test_key_presses_of_typical_frames(session: Path) -> None:
     print("\nkeys for one frame:", cases)
     assert cases["all correct"] == 1
     assert max(cases.values()) <= 7
+
+
+def test_the_real_editor_writes_under_the_session_lock_and_tells_a_conflict(
+    session: Path,
+) -> None:
+    from label_rig import summary
+
+    from flopshot.dataset.annotation_edit import AnnotationEditor
+    from flopshot.storage.reader import read_shot
+    from flopshot.ui.label_panel import LabelPanel
+
+    seed_finder(record(session), items=BALLS)
+    panel = LabelPanel()  # the default editor: AnnotationEditor of task V9-T1
+    panel.show_record(summary(session), read_shot(record(session), load_images=True))
+    assert isinstance(panel.editor(), AnnotationEditor)
+    press(panel, K.Key_Tab)
+    press(panel, K.Key_Space)
+    assert len(current(record(session), type="ball", source="human")) == 1
+    seed_finder(record(session), items=BALLS[:1])  # a different program outdates the items
+    # The view still shows the old items: the second ball is outdated in the file.
+    press(panel, K.Key_Tab)
+    press(panel, K.Key_Tab)
+    selected = panel.annotations.item(panel.selected)
+    assert selected is not None and selected.source == "finder"
+    press(panel, K.Key_Delete)
+    assert "different program" in panel.message.text()
