@@ -294,3 +294,134 @@ def test_pre_lock_empty_frames_do_not_unlock_newly_locked_gate(
     _feed(rig, empty, 10)
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is False
+
+
+def test_failed_reload_preserves_state_camera_calibration_f3(
+    tmp_path: Path, base: dict[str, Any]
+) -> None:
+    """F3: a failed ReloadCameraCalibration() must not clear the cam_cal for the active state."""
+    rig = _rig(tmp_path, base)
+    _calibrate_first_pose(rig, base)
+    assert _locked(rig)
+
+    # Corrupt active.json and reload -> _camera_values clears, _state_cam_cal remains.
+    active_file = rig.core.calibration.calibration_root / "active.json"
+    active_file.write_text("{not-json", encoding="utf-8")
+    rig.core.handle(cmd.ReloadCameraCalibration(None))
+    rig.run_jobs()
+    assert rig.core.calibration._camera_values is None
+
+    # Cam-B-only B4 ball must still match non_tee_targets and keep the gate locked.
+    p = base["p"]
+    fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+    flashes = FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes()
+    empty = dict(render_frames(Scene((Mat(p.geometry),), Strobe()), p.rig, flashes, seed=12).images)
+    from flopshot.synth.flight import ShotSpec
+    from flopshot.synth.shot import build_scene
+
+    b4_pos = fdef.positions_m()["B4"]
+    shot_b4 = ShotSpec(
+        ball_speed_mps=45.0,
+        vla_deg=15.0,
+        hla_deg=0.0,
+        launch_us=1_000_000.0,
+        ball_fixture_m=tuple(float(v) for v in b4_pos),
+    )
+    fr_b4 = dict(render_frames(build_scene(shot_b4, p.geometry), p.rig, flashes, seed=12).images)
+    rig.at(60.0)
+    _feed(rig, {"a": empty["a"], "b": fr_b4["b"]}, 10)
+    rig.run_jobs()
+    assert _locked(rig)
+
+    # Empty mat unlocks cleanly.
+    rig.at(70.0)
+    _feed(rig, empty, 10)
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+
+
+def test_pre_lock_queued_feed_batch_does_not_unlock_gate_f4(
+    tmp_path: Path, base: dict[str, Any]
+) -> None:
+    """F4: a TAG_FEED batch queued before lock and delivered after lock must not unlock."""
+    from test_tee_core import TeeRig
+
+    from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+
+    t = TeeRig(tmp_path / "tee")
+    store = tmp_path / "tee" / "calibrations"
+    save_camera_calibration(base["cam_cal"], store, active=True)
+    _write_test_fixture(store)
+    t.core.calibration = CalibrationManager(t.core, calibration_root=store)
+
+    p = base["p"]
+    flashes = FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes()
+    empty = dict(render_frames(Scene((Mat(p.geometry),), Strobe()), p.rig, flashes, seed=12).images)
+    zones = {"a": TeeZone(251.0, 562.0, 75.0), "b": TeeZone(280.0, 544.0, 75.0)}
+    t.core.handle(
+        cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones, lit=True, flash_min_delta=2.0))  # type: ignore[arg-type]
+    )
+    t.rig.run_jobs()
+    t.tick(1.1)
+    t.arm()
+    t.watch_start(2.0, flash_div=1)
+    t.state(gate="closed", watch=True)
+
+    # Push 10 pre-lock lit empty frames into the rings and queue one TAG_FEED batch before lock.
+    from flopshot.cameras.interface import Frame
+
+    period_us = 1_000_000 // 19
+    for k in range(10):
+        t_s = (t.start_us + k * period_us) / 1e6 + 0.03
+        t_ns = round(t_s * 1_000_000_000)
+        for cam in ("a", "b"):
+            img = np.array(empty[cam])
+            h, w = img.shape
+            t.rig.frames.push(Frame(cam, k, t_ns, img, "png-gray8", w, h))
+    t.rig.clock.set_ns(round(((t.start_us + 9 * period_us) / 1e6 + 0.03) * 1_000_000_000))
+    t.core.tee.collect()
+    assert len(t.rig.tee_jobs.queued) == 1
+
+    # Advance clock past the captured frames, lock the gate, then drain the queued TAG_FEED.
+    t.rig.at(3.0)
+    t.core.handle(cmd.SetSessionCalibrationState(True))
+    t.rig.run_jobs()
+    assert t.core.calibration.session_cal_active is True
+    assert t.core.tee_may_open() != ""
+
+
+def test_out_of_order_and_zero_timestamps_in_presence_watch_f4(
+    tmp_path: Path, base: dict[str, Any]
+) -> None:
+    """F4: newest frames win even when older frames arrive later, and t_ns == 0 works."""
+    rig = _rig(tmp_path, base)
+    _calibrate_first_pose(rig, base)
+
+    # 5 newer fixture frames followed by 10 older post-lock empty frames -> stay locked.
+    rig.at(50.0)
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    rig.run_jobs()
+    p = base["p"]
+    flashes = FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes()
+    empty = dict(render_frames(Scene((Mat(p.geometry),), Strobe()), p.rig, flashes, seed=12).images)
+    fix1 = base["fix1"]
+
+    for k in range(5):
+        tk = round((51.5 + 0.1 * k) * 1_000_000_000)
+        rig.core.on_lit_watch_images((("a", tk, fix1["a"]), ("b", tk, fix1["b"])))
+    for k in range(10):
+        tk = round((50.5 + 0.1 * k) * 1_000_000_000)
+        rig.core.on_lit_watch_images((("a", tk, empty["a"]), ("b", tk, empty["b"])))
+    rig.run_jobs()
+    assert _locked(rig)
+
+    # t_ns == 0 frames are accepted when entered at clock == 0.
+    rig2 = _rig(tmp_path / "zero", base)
+    rig2.at(0.0)
+    rig2.core.handle(cmd.SetSessionCalibrationState(True))
+    rig2.run_jobs()
+    assert _locked(rig2)
+    for _ in range(10):
+        rig2.core.on_lit_watch_images((("a", 0, empty["a"]), ("b", 0, empty["b"])))
+    rig2.run_jobs()
+    assert rig2.core.calibration.session_cal_active is False
