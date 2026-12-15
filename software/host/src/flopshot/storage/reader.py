@@ -18,7 +18,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import cv2
@@ -236,6 +236,48 @@ def _check_record_dir(record_dir: Path) -> names.RecordName:
     return parsed
 
 
+def frame_file_problem(record_dir: Path, file: object) -> str:
+    """The problem of a frame file name from ``shot.json``, or "" if it is good. A good name is
+    a plain file name (no path separator, no drive) of a file in the record folder."""
+    if not isinstance(file, str) or not file:
+        return "the frame file name is not a text"
+    if (
+        file in (".", "..")
+        or "/" in file
+        or "\\" in file
+        or PureWindowsPath(file).name != file
+        or Path(file).name != file
+    ):
+        return f"the frame file {file!r} is not a plain file name"
+    record_dir = Path(record_dir)
+    try:
+        inside = (record_dir / file).resolve().is_relative_to(record_dir.resolve())
+    except (OSError, ValueError):
+        inside = False
+    if not inside:
+        return f"the frame file {file!r} is not in the record folder"
+    return ""
+
+
+def _drop_bad_frame_files(record: ShotRecord, record_dir: Path) -> None:
+    """A frame file name that is not a plain file name in the record folder is ignored (the
+    frame then has no image file). The log tells the problem."""
+    for camera, cam in record.cameras.items():
+        for frame in cam.frames:
+            if frame.file is None:
+                continue
+            problem = frame_file_problem(record_dir, frame.file)
+            if problem:
+                log.warning(
+                    "%s: camera %s frame %s: %s; ignored",
+                    record_dir.name,
+                    camera,
+                    frame.frame,
+                    problem,
+                )
+                frame.file = None
+
+
 def read_shot(record_dir: Path, load_images: bool = False) -> ShotRecord:
     record_dir = Path(record_dir)
     _check_record_dir(record_dir)
@@ -245,6 +287,7 @@ def read_shot(record_dir: Path, load_images: bool = False) -> ShotRecord:
     if data.get("kind") != names.SHOT:
         raise FormatError(f"{path}: kind is {data.get('kind')!r}")
     record = _parse(path, ShotRecord.from_json, data)
+    _drop_bad_frame_files(record, record_dir)
     record.labels = read_labels(record_dir)
     record.link_lines = read_link_lines(record_dir)
     if record.radar.file:
@@ -283,6 +326,10 @@ def read_record(record_dir: Path, load_images: bool = False) -> Record:
 def load_frame_image(record_dir: Path, frame: FrameRecord) -> ImagePayload | None:
     """The image of one frame: a uint8 2-D array (PNG) or the JPEG bytes. None if no file."""
     if frame.file is None:
+        return None
+    problem = frame_file_problem(Path(record_dir), frame.file)
+    if problem:
+        log.warning("%s: frame %s: %s; ignored", Path(record_dir).name, frame.frame, problem)
         return None
     path = Path(record_dir) / frame.file
     data = path.read_bytes()  # bytes + imdecode: cv2.imread fails on non-ASCII Windows paths
