@@ -497,7 +497,7 @@ Changes of the code that these rules need:
 
 1. **Storage writer (task V9-T1, done).** `StorageWriter.submit_annotation_command` puts one command of the image label store into the queue. The writer thread reads the file, compares the states and writes it (`write_command`). The caller gets a future with the new content or the error. The object of a pending rename keeps a list of the commands that wait for the rename. The writer applies them in order when the rename completes. If the folder stays `.partial` when the writer stops, the writer does not write these commands: their futures get an error.
 2. **Clean-up (task V9-T1, done).** `remove_stale_temp_files` in `flopshot/storage/session.py` also removes `records/*/annotations.json.*.tmp`.
-3. **Dataset index (tasks V9-T4 and V9-T5).** The index reads `annotations.json`. At this time, it reads only `session.json`, `shot.json`, `missed.json` and `labels.json` (capture app design, section 16).
+3. **Dataset index (task V9-T5, done).** The index reads `annotations.json` of each shot record and keeps a small summary: the state of each frame for each kind, and the number of current items of each source (`RecordSummary.image_labels`). A damaged file does not skip the record.
 4. **Data set export.** No change: it does not copy the `*.tmp` files.
 
 The path of a command (task V9-T1). The tools give each command to `AnnotationEditor` (`flopshot/dataset/annotation_edit.py`):
@@ -516,7 +516,7 @@ Rules of the store for the values of a command (task V9-T1):
 
 #### 5.9.10 What the export for training needs
 
-The export of the image labels (task V9-T5) is not designed here. This file gives it the data to select:
+The export of the image labels (task V9-T5) is in [the data set export](dataset-export.md), section 7 (COCO format). This file gives it the data to select:
 
 - by `source`, and by `source_version` for `"finder"` and `"vlm"`;
 - the current items only (`state` `"active"`), or all items for a comparison of the sources;

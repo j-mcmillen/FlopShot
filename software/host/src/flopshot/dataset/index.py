@@ -1,7 +1,8 @@
 """The index of the data root: the sessions and a summary of each finished record.
 
-The index reads only session.json, shot.json / missed.json, labels.json and the analysis
-result files of a shot record (never the images or the radar data), so that the first read
+The index reads only session.json, shot.json / missed.json, labels.json, the analysis
+result files and annotations.json of a shot record (never the images or the radar data; the
+reader of annotations.json only tests that the image files are there), so that the first read
 of a large data root stays short. It caches each session; ``refresh`` reads one session again
 and parses only the records whose files changed (a new record, a labels.json that the app or
 the editor rewrote, or a new analysis result file). It never writes a file.
@@ -41,6 +42,13 @@ Rules (shot record format, sections 3 and 4):
   session and each of its records carry it, so that the statistics keep synthetic sessions
   apart from real sessions. A session without the field (an older session) is real.
 
+Image labels (shot record format, section 5.9.9, change 3): each shot record with
+``annotations.json`` carries a small summary (``RecordSummary.image_labels``,
+``flopshot.dataset.annotation_index``): the state of each frame for each kind and the number
+of current items of each source. The review queue uses it. A damaged file does not skip the
+record: ``image_labels.error`` gives the reason. The cache keeps the file signature of
+annotations.json, so ``refresh`` reads the record again after a change of the image labels.
+
 ``Filter`` and ``apply`` select records for the shot browser and the export.
 """
 
@@ -64,6 +72,11 @@ from flopshot.dataset.analysis_index import (
     RecordAnalysis,
     analysis_signature,
     read_record_analysis,
+)
+from flopshot.dataset.annotation_index import (
+    NO_IMAGE_LABELS,
+    ImageLabelSummary,
+    read_summary,
 )
 from flopshot.dataset.shotdata import ShotData
 from flopshot.storage import names
@@ -129,6 +142,8 @@ class RecordSummary:
     session_id: str = ""
     synthetic: bool = False
     analysis: RecordAnalysis = NO_ANALYSIS
+    #: The summary of annotations.json (``annotation_index``); ``NO_IMAGE_LABELS`` without it.
+    image_labels: ImageLabelSummary = NO_IMAGE_LABELS
 
     @property
     def shot_data(self) -> ShotData:
@@ -374,6 +389,7 @@ def _summarise(
             status_a=_text(_mapping(cams.get("a")).get("status")),
             status_b=_text(_mapping(cams.get("b")).get("status")),
             analysis=read_record_analysis(folder, result_names),
+            image_labels=read_summary(folder),
         )
     return RecordSummary(
         **common,
@@ -405,6 +421,8 @@ class _CachedRecord:
     #: The result files of a shot record at the read (``analysis_signature``). Empty for a
     #: missed-shot record: it has no result.
     analysis_sig: AnalysisSig | None = ()
+    #: annotations.json of a shot record at the read (None: no file).
+    annotations_sig: _Sig = None
     transient: bool = False  # not read now; no signatures, so the next read tries again
 
 
@@ -568,7 +586,7 @@ class DataIndex:
         records_dir = folder / names.RECORDS_DIR
         old = cached.records
         new: dict[str, _CachedRecord] = {}
-        todo: list[tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None]] = []
+        todo: list[tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None, _Sig]] = []
         partial = 0
         try:
             entries = list(os.scandir(records_dir))
@@ -590,12 +608,15 @@ class DataIndex:
             result_sig: AnalysisSig | None = (
                 analysis_signature(rec_folder) if parsed.kind == names.SHOT else ()
             )
+            labels_file = rec_folder / names.ANNOTATIONS_JSON
+            image_sig = _stat_sig(labels_file) if parsed.kind == names.SHOT else None
             prev = old.get(entry.name)
             if (
                 prev is not None
                 and prev.main_sig == main_sig
                 and prev.labels_sig == labels_sig
                 and prev.analysis_sig == result_sig
+                and prev.annotations_sig == image_sig
                 and main_sig is not None
                 and labels_sig is not None
                 and result_sig is not None
@@ -611,14 +632,15 @@ class DataIndex:
                     main_sig,
                     labels_sig,
                     result_sig,
+                    image_sig,
                 )
             )
         meta = cached.meta
 
         def read(
-            item: tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None],
+            item: tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None, _Sig],
         ) -> _CachedRecord:
-            _, rec_folder, number, kind, main_sig, labels_sig, result_sig = item
+            _, rec_folder, number, kind, main_sig, labels_sig, result_sig, image_sig = item
             try:
                 result_names = None if result_sig is None else [f[0] for f in result_sig]
                 summary = _summarise(meta, rec_folder, number, kind, result_names)
@@ -630,7 +652,13 @@ class DataIndex:
                 # A result file cannot be opened now: the record is shown, and the next read
                 # tries again (no signatures).
                 return _CachedRecord(summary, None, None, transient=True)
-            return _CachedRecord(summary, main_sig, labels_sig, analysis_sig=result_sig)
+            return _CachedRecord(
+                summary,
+                main_sig,
+                labels_sig,
+                analysis_sig=result_sig,
+                annotations_sig=image_sig,
+            )
 
         if self.read_threads > 1 and len(todo) >= PARALLEL_MIN:
             threads = self.read_threads
