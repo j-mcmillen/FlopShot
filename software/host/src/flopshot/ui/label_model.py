@@ -341,17 +341,18 @@ def item_command(
     group = object_of(item, frame_items(annotations, item.camera, item.frame))
     ids = [i.id for i in group]
     if draft is not None and draft.changes_shape(item):
-        return store.correct(annotations, ids, geometry, utc)
+        return store.correct(annotations, ids, geometry, utc, **flags_of(geometry))
+    # Without a draft, the confirmation keeps the old values (store.KEEP); with a draft, the
+    # values of the draft are used, also None ("not known") and partial False.
+    flags = flags_of(geometry) if draft is not None else {}
+    return store.confirm(annotations, ids, item.id, utc, **flags)
+
+
+def flags_of(geometry: Geometry) -> dict[str, Any]:
+    """``flash``, ``at_rest`` and ``partial`` of a geometry as values that the store uses as
+    they are (not ``store.KEEP``). A club has no ``at_rest``."""
     at_rest = geometry.at_rest if isinstance(geometry, NewBall) else None
-    return store.confirm(
-        annotations,
-        ids,
-        item.id,
-        utc,
-        flash=geometry.flash,
-        at_rest=at_rest,
-        partial=geometry.partial,
-    )
+    return {"flash": geometry.flash, "at_rest": at_rest, "partial": geometry.partial}
 
 
 def complete_resolutions(
@@ -377,19 +378,13 @@ def complete_resolutions(
         draft = drafts.get(lead.id)
         ids = tuple(i.id for i in group)
         if draft is not None and draft.changes_shape(lead):
-            out.append(Resolution("correct", ids, geometry=draft.geometry))
-            continue
-        geometry = draft.geometry if draft is not None else geometry_of(lead)
-        out.append(
-            Resolution(
-                "confirm",
-                ids,
-                selected=lead.id,
-                flash=geometry.flash,
-                at_rest=geometry.at_rest if isinstance(geometry, NewBall) else None,
-                partial=geometry.partial,
+            out.append(
+                Resolution("correct", ids, geometry=draft.geometry, **flags_of(draft.geometry))
             )
-        )
+            continue
+        # Without a draft: the old values (store.KEEP). With a draft: its values.
+        flags = flags_of(draft.geometry) if draft is not None else {}
+        out.append(Resolution("confirm", ids, selected=lead.id, **flags))
     return out
 
 
