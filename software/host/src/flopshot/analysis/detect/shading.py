@@ -104,8 +104,8 @@ _OFFSETS = (np.arange(SUPERSAMPLE) + 0.5) / SUPERSAMPLE - 0.5
 _SUB_X, _SUB_Y = (a.ravel() for a in np.meshgrid(_OFFSETS, _OFFSETS))
 #: Far inside the circle (more than this from the outline, px) the fit uses each second pixel.
 DEEP_PX = 8.0
-#: Numerical steps of the derivatives for xc, yc and rc (px).
-_GEOMETRY_STEPS_PX = (0.02, 0.02, 0.02)
+#: Smallest denominator for the sphere depth derivative near the limb (ball radii).
+_LIMB_SQ_MIN = 1e-12
 #: The points of the distorted outline for its circle.
 _OUTLINE_POINTS = 64
 #: The parameters of the fit: xc, yc, rc, the light (3), A, and the background plane (3).
@@ -201,11 +201,45 @@ class _Samples:
     across: float = float(SUPERSAMPLE)
 
 
+def _sphere_state(
+    lens: _Lens, p: np.ndarray
+) -> tuple[
+    tuple[float, float, float],
+    tuple[float, float, float],
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+]:
+    """The sphere centre ``C``, unit direction ``c0``, distance, ``sin(alpha)``, ``alpha``,
+    ``1 / |u|``, ``d alpha / d rc`` and ``d dist / d rc``."""
+    rc_raw = float(p[2])
+    rc = max(rc_raw, 1e-3)
+    f = lens.f
+    alpha = math.atan(rc / f)
+    sin_a = math.sin(alpha)
+    dist = 1.0 / sin_a
+    m = lens.model
+    ux = (float(p[0]) - m.cx_px) / m.fx_px
+    uy = (float(p[1]) - m.cy_px) / m.fy_px
+    inv_r0 = 1.0 / math.sqrt(ux * ux + uy * uy + 1.0)
+    c0x, c0y, c0z = ux * inv_r0, uy * inv_r0, inv_r0
+    c = (dist * c0x, dist * c0y, dist * c0z)
+    if rc_raw > 1e-3:
+        dalpha_r = f / (f * f + rc * rc)
+        ddist_r = -dist * (f / rc) * dalpha_r
+    else:
+        dalpha_r = 0.0
+        ddist_r = 0.0
+    return c, (c0x, c0y, c0z), dist, sin_a, alpha, inv_r0, dalpha_r, ddist_r
+
+
 def _sphere(lens: _Lens, p: np.ndarray) -> tuple[np.ndarray, float, float]:
     """The centre ``C`` (camera frame, ball radius = 1), its distance and the angular radius."""
-    alpha = math.atan(max(float(p[2]), 1e-3) / lens.f)
-    dist = 1.0 / math.sin(alpha)
-    return lens.direction(float(p[0]), float(p[1])) * dist, dist, alpha
+    c, _, dist, _, alpha, _, _, _ = _sphere_state(lens, p)
+    return np.array(c, dtype=np.float64), dist, alpha
 
 
 def sub_grid(n: int) -> tuple[np.ndarray, np.ndarray]:
@@ -215,29 +249,730 @@ def sub_grid(n: int) -> tuple[np.ndarray, np.ndarray]:
     return gx.ravel(), gy.ravel()
 
 
+class _SubRayCache:
+    """Memoized sub-pixel unit rays per pixel index inside ``(px, py)``."""
+
+    def __init__(
+        self,
+        lens: _Lens,
+        px: np.ndarray,
+        py: np.ndarray,
+        sub: tuple[np.ndarray, np.ndarray],
+    ) -> None:
+        self.lens = lens
+        self.px = px
+        self.py = py
+        self.sub_x, self.sub_y = sub
+        self.slots = np.full(px.size, -1, dtype=np.intp)
+        self._ex: list[np.ndarray] = []
+        self._ey: list[np.ndarray] = []
+        self._ez: list[np.ndarray] = []
+        self._count = 0
+        self._packed: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+
+    def get(self, idx_e: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        cur = self.slots[idx_e]
+        missing = cur < 0
+        if missing.any():
+            todo = idx_e[missing]
+            sx = (self.px[todo, None] + self.sub_x[None, :]).ravel()
+            sy = (self.py[todo, None] + self.sub_y[None, :]).ravel()
+            ex, ey, ez = self.lens.rays(sx, sy)
+            k = self.sub_x.size
+            n_new = todo.size
+            self.slots[todo] = np.arange(self._count, self._count + n_new, dtype=np.intp)
+            self._ex.append(ex.reshape(n_new, k))
+            self._ey.append(ey.reshape(n_new, k))
+            self._ez.append(ez.reshape(n_new, k))
+            self._count += n_new
+            self._packed = None
+            cur = self.slots[idx_e]
+        if self._packed is None:
+            self._packed = (
+                np.concatenate(self._ex, axis=0),
+                np.concatenate(self._ey, axis=0),
+                np.concatenate(self._ez, axis=0),
+            )
+        px_a, py_a, pz_a = self._packed
+        return px_a[cur].ravel(), py_a[cur].ravel(), pz_a[cur].ravel()
+
+
 def _samples(
     lens: _Lens,
     px: np.ndarray,
     py: np.ndarray,
     p: np.ndarray,
     sub: tuple[np.ndarray, np.ndarray] | None = None,
+    *,
+    center_rays: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+    sub_cache: _SubRayCache | None = None,
+    sub_indices: np.ndarray | None = None,
+    edge_cache: list | None = None,
 ) -> _Samples:
     """The samples of the pixels ``(px, py)`` for the sphere ``p``: a pixel near the outline is
     ``sub`` (default: the grid of ``SUPERSAMPLE`` x ``SUPERSAMPLE``), the others its centre."""
     sub_x, sub_y = (_SUB_X, _SUB_Y) if sub is None else sub
-    c, dist, alpha = _sphere(lens, p)
-    dx, dy, dz = lens.rays(px, py)
+    dx, dy, dz = lens.rays(px, py) if center_rays is None else center_rays
+    k = sub_x.size
+    if k == 1 and float(sub_x[0]) == 0.0 and float(sub_y[0]) == 0.0:
+        return _Samples(
+            (dx, dy, dz),
+            np.arange(px.size, dtype=np.intp),
+            np.ones(px.size, dtype=np.float64),
+            px.size,
+            1.0,
+        )
+    c, _, dist, _, alpha, _, _, _ = _sphere_state(lens, p)
     cosg = (dx * c[0] + dy * c[1] + dz * c[2]) / dist
-    gamma = np.arccos(np.clip(cosg, -1.0, 1.0))
-    edge = np.abs(gamma - alpha) * lens.f <= EDGE_BAND_PX
+    band_rad = EDGE_BAND_PX / lens.f
+    cos_hi = math.cos(alpha - band_rad) if alpha > band_rad else 2.0
+    cos_lo = math.cos(alpha + band_rad) if alpha + band_rad < math.pi else -2.0
+    edge = (cosg >= cos_lo) & (cosg <= cos_hi)
+    if edge_cache is not None and edge_cache[0] is not None and np.array_equal(edge, edge_cache[0]):
+        return edge_cache[1]
     idx_c = np.flatnonzero(~edge)
     idx_e = np.flatnonzero(edge)
-    k = sub_x.size
-    sx = np.concatenate([px[idx_c], (px[idx_e, None] + sub_x[None, :]).ravel()])
-    sy = np.concatenate([py[idx_c], (py[idx_e, None] + sub_y[None, :]).ravel()])
-    owner = np.concatenate([idx_c, np.repeat(idx_e, k)])
-    weight = np.concatenate([np.ones(idx_c.size), np.full(idx_e.size * k, 1.0 / k)])
-    return _Samples(lens.rays(sx, sy), owner, weight, px.size, math.sqrt(k))
+    if idx_e.size:
+        if sub_cache is not None:
+            cache_keys = idx_e if sub_indices is None else sub_indices[idx_e]
+            ex, ey, ez = sub_cache.get(cache_keys)
+        else:
+            sx_e = (px[idx_e, None] + sub_x[None, :]).ravel()
+            sy_e = (py[idx_e, None] + sub_y[None, :]).ravel()
+            ex, ey, ez = lens.rays(sx_e, sy_e)
+        rays = (
+            np.concatenate([dx[idx_c], ex]),
+            np.concatenate([dy[idx_c], ey]),
+            np.concatenate([dz[idx_c], ez]),
+        )
+    else:
+        rays = (dx[idx_c], dy[idx_c], dz[idx_c])
+    owner = np.concatenate([idx_c, np.repeat(idx_e, k)]) if idx_e.size else idx_c
+    weight = (
+        np.concatenate([np.ones(idx_c.size), np.full(idx_e.size * k, 1.0 / k)])
+        if idx_e.size
+        else np.ones(idx_c.size)
+    )
+    res = _Samples(rays, owner, weight, px.size, math.sqrt(k))
+    if edge_cache is not None:
+        edge_cache[0] = edge
+        edge_cache[1] = res
+    return res
+
+
+_SHADE_CHUNK = 32768
+
+
+class _ShadeWork:
+    """Reusable L2-cache-sized workspace buffers for ``_shade_sparse_chunk``."""
+
+    __slots__ = (
+        "b",
+        "u_c",
+        "u_a",
+        "b_a",
+        "dx_a",
+        "dy_a",
+        "dz_a",
+        "w_a",
+        "cover",
+        "delta",
+        "sq",
+        "t",
+        "hx",
+        "hy",
+        "hz",
+        "nx",
+        "ny",
+        "nz",
+        "nn",
+        "tx",
+        "ty",
+        "tz",
+        "d2",
+        "ndot",
+    )
+
+    def __init__(self, size: int = _SHADE_CHUNK) -> None:
+        n = max(1, min(size, _SHADE_CHUNK))
+        self.b = np.empty(n, dtype=np.float64)
+        self.u_c = np.empty(n, dtype=np.float64)
+        self.u_a = np.empty(n, dtype=np.float64)
+        self.b_a = np.empty(n, dtype=np.float64)
+        self.dx_a = np.empty(n, dtype=np.float64)
+        self.dy_a = np.empty(n, dtype=np.float64)
+        self.dz_a = np.empty(n, dtype=np.float64)
+        self.w_a = np.empty(n, dtype=np.float64)
+        self.cover = np.empty(n, dtype=np.float64)
+        self.delta = np.empty(n, dtype=np.float64)
+        self.sq = np.empty(n, dtype=np.float64)
+        self.t = np.empty(n, dtype=np.float64)
+        self.hx = np.empty(n, dtype=np.float64)
+        self.hy = np.empty(n, dtype=np.float64)
+        self.hz = np.empty(n, dtype=np.float64)
+        self.nx = np.empty(n, dtype=np.float64)
+        self.ny = np.empty(n, dtype=np.float64)
+        self.nz = np.empty(n, dtype=np.float64)
+        self.nn = np.empty(n, dtype=np.float64)
+        self.tx = np.empty(n, dtype=np.float64)
+        self.ty = np.empty(n, dtype=np.float64)
+        self.tz = np.empty(n, dtype=np.float64)
+        self.d2 = np.empty(n, dtype=np.float64)
+        self.ndot = np.empty(n, dtype=np.float64)
+
+    def ensure(self, n: int) -> None:
+        if n <= self.b.size:
+            return
+        for name in self.__slots__:
+            setattr(self, name, np.empty(n, dtype=np.float64))
+
+
+def _shade_sparse_chunk(
+    dx: np.ndarray,
+    dy: np.ndarray,
+    dz: np.ndarray,
+    weight: np.ndarray,
+    f: float,
+    fx: float,
+    fy: float,
+    across: float,
+    cx: float | np.ndarray,
+    cy: float | np.ndarray,
+    cz: float | np.ndarray,
+    c0x: float | np.ndarray,
+    c0y: float | np.ndarray,
+    c0z: float | np.ndarray,
+    dist: float | np.ndarray,
+    sin_a: float | np.ndarray,
+    alpha: float | np.ndarray,
+    inv_r0: float | np.ndarray,
+    dalpha_r: float | np.ndarray,
+    ddist_r: float | np.ndarray,
+    lx: float,
+    ly: float,
+    lz: float,
+    cos_lo: float | np.ndarray,
+    cos_hi: float | np.ndarray,
+    *,
+    need_light: bool,
+    need_geom: bool,
+    ball_id: np.ndarray | None = None,
+    lrel_x: float = 0.0,
+    lrel_y: float = 0.0,
+    lrel_z: float = 0.0,
+    scale_light_with_dist: bool = True,
+    work: _ShadeWork | None = None,
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
+    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
+]:
+    """Sparse Lambert shading returning only lit sample indices and values/derivatives."""
+    n = dx.size
+    if work is None:
+        work = _ShadeWork(n)
+    else:
+        work.ensure(n)
+
+    b = work.b[:n]
+    tmp = work.cover[:n]
+    u_c = work.u_c[:n]
+    lcx_s: float | np.ndarray = lx - cx
+    lcy_s: float | np.ndarray = ly - cy
+    lcz_s: float | np.ndarray = lz - cz
+    c_dot_lc_s: float | np.ndarray = cx * lcx_s + cy * lcy_s + cz * lcz_s
+    lc2_s: float | np.ndarray = lcx_s * lcx_s + lcy_s * lcy_s + lcz_s * lcz_s
+
+    if ball_id is not None:
+        assert (
+            isinstance(cx, np.ndarray) and isinstance(cy, np.ndarray) and isinstance(cz, np.ndarray)
+        )
+        assert (
+            isinstance(dist, np.ndarray)
+            and isinstance(sin_a, np.ndarray)
+            and isinstance(alpha, np.ndarray)
+            and isinstance(cos_lo, np.ndarray)
+            and isinstance(cos_hi, np.ndarray)
+            and isinstance(lcx_s, np.ndarray)
+            and isinstance(lcy_s, np.ndarray)
+            and isinstance(lcz_s, np.ndarray)
+            and isinstance(c_dot_lc_s, np.ndarray)
+            and isinstance(lc2_s, np.ndarray)
+        )
+        cx_a: float | np.ndarray = cx[ball_id]
+        cy_a: float | np.ndarray = cy[ball_id]
+        cz_a: float | np.ndarray = cz[ball_id]
+        dist_a: float | np.ndarray = dist[ball_id]
+        sin_aa: float | np.ndarray = sin_a[ball_id]
+        alpha_a: float | np.ndarray = alpha[ball_id]
+        clo_a: float | np.ndarray = cos_lo[ball_id]
+        chi_a: float | np.ndarray = cos_hi[ball_id]
+        lcx_a: float | np.ndarray = lcx_s[ball_id]
+        lcy_a: float | np.ndarray = lcy_s[ball_id]
+        lcz_a: float | np.ndarray = lcz_s[ball_id]
+        cdlc_a: float | np.ndarray = c_dot_lc_s[ball_id]
+    else:
+        assert not isinstance(cx, np.ndarray)
+        assert not isinstance(cy, np.ndarray)
+        assert not isinstance(cz, np.ndarray)
+        cx_a, cy_a, cz_a = cx, cy, cz
+        dist_a, sin_aa, alpha_a = dist, sin_a, alpha
+        clo_a, chi_a = cos_lo, cos_hi
+        lcx_a, lcy_a, lcz_a = lcx_s, lcy_s, lcz_s
+        cdlc_a = c_dot_lc_s
+
+    np.multiply(dx, cx_a, out=b)
+    np.multiply(dy, cy_a, out=tmp)
+    b += tmp
+    np.multiply(dz, cz_a, out=tmp)
+    b += tmp
+    np.multiply(b, sin_aa, out=u_c)
+
+    delta = work.delta[:n]
+    sq = work.sq[:n]
+    t = work.t[:n]
+    np.multiply(b, b, out=delta)
+    if isinstance(dist_a, np.ndarray):
+        np.multiply(dist_a, dist_a, out=sq)
+        sq -= 1.0
+        delta -= sq
+    else:
+        delta -= dist_a * dist_a - 1.0
+    np.maximum(delta, 0.0, out=sq)
+    np.sqrt(sq, out=sq)
+    np.subtract(b, sq, out=t)
+
+    dlc = work.ndot[:n]
+    np.multiply(dx, lcx_a, out=dlc)
+    np.multiply(dy, lcy_a, out=tmp)
+    dlc += tmp
+    np.multiply(dz, lcz_a, out=tmp)
+    dlc += tmp
+
+    # |t*d - c|^2 = 1 on the unit sphere when delta >= 0, and 1 - delta when delta < 0.
+    uu = work.nn[:n]
+    np.minimum(delta, 0.0, out=uu)
+    np.subtract(1.0, uu, out=uu)
+
+    ndot_u = work.hx[:n]
+    np.multiply(t, dlc, out=ndot_u)
+    ndot_u -= cdlc_a
+    ndot_u -= uu
+
+    lit_idx = np.flatnonzero((ndot_u > 0.0) & (u_c > clo_a))
+    if lit_idx.size == 0:
+        z = np.empty(0, dtype=np.float64)
+        jl = (z, z, z) if need_light else None
+        jg = (z, z, z) if need_geom else None
+        return lit_idx, z, jl, jg
+
+    u_l = u_c[lit_idx]
+    chi_l = chi_a[lit_idx] if isinstance(chi_a, np.ndarray) else chi_a
+    alpha_l = alpha_a[lit_idx] if isinstance(alpha_a, np.ndarray) else alpha_a
+    cov_l = np.ones(lit_idx.size, dtype=np.float64)
+    in_band = u_l < chi_l
+    band = f * across
+    if in_band.any():
+        ab = alpha_l[in_band] if isinstance(alpha_l, np.ndarray) else alpha_l
+        gb = np.arccos(np.clip(u_l[in_band], -1.0, 1.0))
+        cov_l[in_band] = np.clip(0.5 - (gb - ab) * band, 0.0, 1.0)
+        if np.any(cov_l[in_band] <= 0.0):
+            keep = cov_l > 0.0
+            lit_idx = lit_idx[keep]
+            if lit_idx.size == 0:
+                z = np.empty(0, dtype=np.float64)
+                jl = (z, z, z) if need_light else None
+                jg = (z, z, z) if need_geom else None
+                return lit_idx, z, jl, jg
+            u_l = u_l[keep]
+            cov_l = cov_l[keep]
+
+    uu_l = uu[lit_idx]
+    nn_l = np.sqrt(uu_l)
+    np.maximum(nn_l, 1e-12, out=nn_l)
+    if ball_id is not None:
+        assert isinstance(lc2_s, np.ndarray) and isinstance(dist_a, np.ndarray)
+        bid_l = ball_id[lit_idx]
+        lc2_l: float | np.ndarray = lc2_s[bid_l]
+        dist_l: float | np.ndarray = dist_a[lit_idx]
+    else:
+        bid_l = None
+        lc2_l = lc2_s
+        dist_l = dist_a
+    udl_l = ndot_u[lit_idx] + uu_l
+    d2_l = np.maximum(lc2_l - 2.0 * udl_l + uu_l, 1e-12)
+    inv = 1.0 / np.sqrt(d2_l)
+    inv3 = inv * inv * inv
+    ndot_l = ndot_u[lit_idx] / nn_l
+    dist2_l = dist_l * dist_l
+    w_l = weight[lit_idx]
+    scale = cov_l * dist2_l * w_l
+    phi = ndot_l * inv3
+    val_l = scale * phi
+    if not need_light and not need_geom:
+        return lit_idx, val_l, None, None
+
+    t_l = t[lit_idx]
+    dx_l, dy_l, dz_l = dx[lit_idx], dy[lit_idx], dz[lit_idx]
+    if ball_id is not None:
+        assert (
+            isinstance(cx, np.ndarray)
+            and isinstance(cy, np.ndarray)
+            and isinstance(cz, np.ndarray)
+            and isinstance(lcx_s, np.ndarray)
+            and isinstance(lcy_s, np.ndarray)
+            and isinstance(lcz_s, np.ndarray)
+            and bid_l is not None
+        )
+        cx_l: float | np.ndarray = cx[bid_l]
+        cy_l: float | np.ndarray = cy[bid_l]
+        cz_l: float | np.ndarray = cz[bid_l]
+        lcx_l: float | np.ndarray = lcx_s[bid_l]
+        lcy_l: float | np.ndarray = lcy_s[bid_l]
+        lcz_l: float | np.ndarray = lcz_s[bid_l]
+    else:
+        cx_l, cy_l, cz_l = cx_a, cy_a, cz_a
+        lcx_l, lcy_l, lcz_l = lcx_a, lcy_a, lcz_a
+    ux_l = t_l * dx_l - cx_l
+    uy_l = t_l * dy_l - cy_l
+    uz_l = t_l * dz_l - cz_l
+    inv_nn = 1.0 / nn_l
+    nx_l, ny_l, nz_l = ux_l * inv_nn, uy_l * inv_nn, uz_l * inv_nn
+    tx_l, ty_l, tz_l = lcx_l - ux_l, lcy_l - uy_l, lcz_l - uz_l
+    inv5 = inv3 * inv * inv
+    ndot_inv5_3 = 3.0 * ndot_l * inv5
+    gtau_x = nx_l * inv3 - ndot_inv5_3 * tx_l
+    gtau_y = ny_l * inv3 - ndot_inv5_3 * ty_l
+    gtau_z = nz_l * inv3 - ndot_inv5_3 * tz_l
+
+    jl = None
+    if need_light:
+        s_dist = scale * dist_l if scale_light_with_dist else scale
+        jl = (s_dist * gtau_x, s_dist * gtau_y, s_dist * gtau_z)
+
+    jg = None
+    if need_geom:
+        inv3_nn = inv3 * inv_nn
+        gu_x = inv3_nn * (tx_l - ndot_l * nx_l)
+        gu_y = inv3_nn * (ty_l - ndot_l * ny_l)
+        gu_z = inv3_nn * (tz_l - ndot_l * nz_l)
+        sd = (gu_x - gtau_x) * dx_l + (gu_y - gtau_y) * dy_l + (gu_z - gtau_z) * dz_l
+
+        # Derivatives of sphere centre C w.r.t. pinhole (xc, yc) depend only on sphere parameters.
+        tmp_s = dist * inv_r0
+        tmp_x = tmp_s / fx
+        tmp_y = tmp_s / fy
+        dcx_x_s = tmp_x * (1.0 - c0x * c0x)
+        dcy_x_s = tmp_x * (-c0x * c0y)
+        dcz_x_s = tmp_x * (-c0x * c0z)
+        dcx_y_s = tmp_y * (-c0y * c0x)
+        dcy_y_s = tmp_y * (1.0 - c0y * c0y)
+        dcz_y_s = tmp_y * (-c0y * c0z)
+
+        if ball_id is not None:
+            assert isinstance(dcx_x_s, np.ndarray) and isinstance(dcy_x_s, np.ndarray)
+            assert isinstance(dcz_x_s, np.ndarray) and isinstance(dcx_y_s, np.ndarray)
+            assert isinstance(dcy_y_s, np.ndarray) and isinstance(dcz_y_s, np.ndarray)
+            assert isinstance(c0x, np.ndarray) and isinstance(c0y, np.ndarray)
+            assert isinstance(c0z, np.ndarray) and isinstance(sin_a, np.ndarray)
+            assert isinstance(dalpha_r, np.ndarray) and isinstance(ddist_r, np.ndarray)
+            assert bid_l is not None
+            dcx_x = dcx_x_s[bid_l]
+            dcy_x = dcy_x_s[bid_l]
+            dcz_x = dcz_x_s[bid_l]
+            dcx_y = dcx_y_s[bid_l]
+            dcy_y = dcy_y_s[bid_l]
+            dcz_y = dcz_y_s[bid_l]
+            c0x_l, c0y_l, c0z_l = c0x[bid_l], c0y[bid_l], c0z[bid_l]
+            sa_l = sin_a[bid_l]
+            da_l = dalpha_r[bid_l]
+            dd_l = ddist_r[bid_l]
+        else:
+            dcx_x, dcy_x, dcz_x = dcx_x_s, dcy_x_s, dcz_x_s
+            dcx_y, dcy_y, dcz_y = dcx_y_s, dcy_y_s, dcz_y_s
+            c0x_l, c0y_l, c0z_l = c0x, c0y, c0z
+            sa_l = sin_a
+            da_l = dalpha_r
+            dd_l = ddist_r
+
+        bx = dx_l * dcx_x + dy_l * dcy_x + dz_l * dcz_x
+        by = dx_l * dcx_y + dy_l * dcy_y + dz_l * dcz_y
+
+        sq_l = sq[lit_idx]
+        inside = sq_l > 0.0
+        sq_safe = np.maximum(sq_l, _LIMB_SQ_MIN)
+        inv_sq = np.where(inside, 1.0 / sq_safe, 0.0)
+        a_sd = np.where(inside, -t_l * inv_sq, 1.0) * sd
+        tr_d = dd_l * sa_l * np.where(inside, (1.0 + t_l * sq_l) * inv_sq, b[lit_idx])
+
+        dphi_x = a_sd * bx - (gu_x * dcx_x + gu_y * dcy_x + gu_z * dcz_x)
+        dphi_y = a_sd * by - (gu_x * dcx_y + gu_y * dcy_y + gu_z * dcz_y)
+        dphi_r = tr_d * sd - dd_l * (gu_x * c0x_l + gu_y * c0y_l + gu_z * c0z_l)
+        if scale_light_with_dist:
+            dphi_r = dphi_r + dd_l * (gtau_x * lrel_x + gtau_y * lrel_y + gtau_z * lrel_z)
+
+        dval_x = scale * dphi_x
+        dval_y = scale * dphi_y
+        dval_r = scale * (dphi_r + (2.0 * dd_l / dist_l) * phi)
+
+        ic = np.flatnonzero(cov_l < 1.0)
+        if ic.size:
+            uc_ic = u_l[ic]
+            sa_ic = sa_l[ic] if isinstance(sa_l, np.ndarray) else sa_l
+            da_ic = da_l[ic] if isinstance(da_l, np.ndarray) else da_l
+            fac = band * sa_ic / np.sqrt(np.maximum(1.0 - uc_ic * uc_ic, 1e-18))
+            d2_ic = dist2_l[ic] if isinstance(dist2_l, np.ndarray) else dist2_l
+            w_d2_phi = d2_ic * w_l[ic] * phi[ic]
+            dval_x[ic] += fac * bx[ic] * w_d2_phi
+            dval_y[ic] += fac * by[ic] * w_d2_phi
+            dval_r[ic] += band * da_ic * w_d2_phi
+
+        jg = (dval_x, dval_y, dval_r)
+
+    return lit_idx, val_l, jl, jg
+
+
+def _shade_sparse(
+    dx: np.ndarray,
+    dy: np.ndarray,
+    dz: np.ndarray,
+    weight: np.ndarray,
+    f: float,
+    fx: float,
+    fy: float,
+    across: float,
+    cx: float | np.ndarray,
+    cy: float | np.ndarray,
+    cz: float | np.ndarray,
+    c0x: float | np.ndarray,
+    c0y: float | np.ndarray,
+    c0z: float | np.ndarray,
+    dist: float | np.ndarray,
+    sin_a: float | np.ndarray,
+    alpha: float | np.ndarray,
+    inv_r0: float | np.ndarray,
+    dalpha_r: float | np.ndarray,
+    ddist_r: float | np.ndarray,
+    lx: float,
+    ly: float,
+    lz: float,
+    cos_lo: float | np.ndarray,
+    cos_hi: float | np.ndarray,
+    *,
+    need_light: bool,
+    need_geom: bool,
+    ball_id: np.ndarray | None = None,
+    lrel_x: float = 0.0,
+    lrel_y: float = 0.0,
+    lrel_z: float = 0.0,
+    scale_light_with_dist: bool = True,
+    work: _ShadeWork | None = None,
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
+    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
+]:
+    """Chunked sparse Lambert shading keeping working arrays within L2 cache."""
+    n = dx.size
+    if work is None:
+        work = _ShadeWork(min(n, _SHADE_CHUNK))
+    if n <= _SHADE_CHUNK:
+        return _shade_sparse_chunk(
+            dx,
+            dy,
+            dz,
+            weight,
+            f,
+            fx,
+            fy,
+            across,
+            cx,
+            cy,
+            cz,
+            c0x,
+            c0y,
+            c0z,
+            dist,
+            sin_a,
+            alpha,
+            inv_r0,
+            dalpha_r,
+            ddist_r,
+            lx,
+            ly,
+            lz,
+            cos_lo,
+            cos_hi,
+            need_light=need_light,
+            need_geom=need_geom,
+            ball_id=ball_id,
+            lrel_x=lrel_x,
+            lrel_y=lrel_y,
+            lrel_z=lrel_z,
+            scale_light_with_dist=scale_light_with_dist,
+            work=work,
+        )
+    idx_l: list[np.ndarray] = []
+    val_l: list[np.ndarray] = []
+    jl0_l: list[np.ndarray] = []
+    jl1_l: list[np.ndarray] = []
+    jl2_l: list[np.ndarray] = []
+    jg0_l: list[np.ndarray] = []
+    jg1_l: list[np.ndarray] = []
+    jg2_l: list[np.ndarray] = []
+    for s0 in range(0, n, _SHADE_CHUNK):
+        s1 = min(n, s0 + _SHADE_CHUNK)
+        li, vv, jl_c, jg_c = _shade_sparse_chunk(
+            dx[s0:s1],
+            dy[s0:s1],
+            dz[s0:s1],
+            weight[s0:s1],
+            f,
+            fx,
+            fy,
+            across,
+            cx,
+            cy,
+            cz,
+            c0x,
+            c0y,
+            c0z,
+            dist,
+            sin_a,
+            alpha,
+            inv_r0,
+            dalpha_r,
+            ddist_r,
+            lx,
+            ly,
+            lz,
+            cos_lo,
+            cos_hi,
+            need_light=need_light,
+            need_geom=need_geom,
+            ball_id=None if ball_id is None else ball_id[s0:s1],
+            lrel_x=lrel_x,
+            lrel_y=lrel_y,
+            lrel_z=lrel_z,
+            scale_light_with_dist=scale_light_with_dist,
+            work=work,
+        )
+        if not li.size:
+            continue
+        idx_l.append(li + s0 if s0 else li)
+        val_l.append(vv)
+        if jl_c is not None:
+            jl0_l.append(jl_c[0])
+            jl1_l.append(jl_c[1])
+            jl2_l.append(jl_c[2])
+        if jg_c is not None:
+            jg0_l.append(jg_c[0])
+            jg1_l.append(jg_c[1])
+            jg2_l.append(jg_c[2])
+    if not idx_l:
+        z = np.empty(0, dtype=np.float64)
+        jl = (z, z, z) if need_light else None
+        jg = (z, z, z) if need_geom else None
+        return np.empty(0, dtype=np.intp), z, jl, jg
+    lit_idx = np.concatenate(idx_l) if len(idx_l) > 1 else idx_l[0]
+    vv_all = np.concatenate(val_l) if len(val_l) > 1 else val_l[0]
+    jl_out = (
+        (
+            np.concatenate(jl0_l) if len(jl0_l) > 1 else jl0_l[0],
+            np.concatenate(jl1_l) if len(jl1_l) > 1 else jl1_l[0],
+            np.concatenate(jl2_l) if len(jl2_l) > 1 else jl2_l[0],
+        )
+        if need_light
+        else None
+    )
+    jg_out = (
+        (
+            np.concatenate(jg0_l) if len(jg0_l) > 1 else jg0_l[0],
+            np.concatenate(jg1_l) if len(jg1_l) > 1 else jg1_l[0],
+            np.concatenate(jg2_l) if len(jg2_l) > 1 else jg2_l[0],
+        )
+        if need_geom
+        else None
+    )
+    return lit_idx, vv_all, jl_out, jg_out
+
+
+def _shade_eval(
+    lens: _Lens,
+    s: _Samples,
+    p: np.ndarray,
+    *,
+    light_jac: bool = False,
+    geom_jac: bool = False,
+    work: _ShadeWork | None = None,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """The light of each pixel for ``A = 1`` and ``B = 0`` (before the limit of 255), with
+    the exact derivatives for the three light parameters and for ``(xc, yc, rc)``."""
+    c, c0, dist, sin_a, alpha, inv_r0, dalpha_r, ddist_r = _sphere_state(lens, p)
+    lrel_x, lrel_y, lrel_z = float(p[3]), float(p[4]), float(p[5])
+    lx, ly, lz = lrel_x * dist, lrel_y * dist, lrel_z * dist
+    dx, dy, dz = s.rays
+    f = lens.f
+    half_band = 0.5 / (f * s.across)
+    cos_lo = math.cos(alpha + half_band) if alpha + half_band < math.pi else -2.0
+    cos_hi = math.cos(alpha - half_band) if alpha - half_band > 0.0 else 2.0
+
+    lit_idx, val_s, jl_s, jg_s = _shade_sparse(
+        dx,
+        dy,
+        dz,
+        s.weight,
+        f,
+        lens.model.fx_px,
+        lens.model.fy_px,
+        s.across,
+        c[0],
+        c[1],
+        c[2],
+        c0[0],
+        c0[1],
+        c0[2],
+        dist,
+        sin_a,
+        alpha,
+        inv_r0,
+        dalpha_r,
+        ddist_r,
+        lx,
+        ly,
+        lz,
+        cos_lo,
+        cos_hi,
+        need_light=light_jac,
+        need_geom=geom_jac,
+        lrel_x=lrel_x,
+        lrel_y=lrel_y,
+        lrel_z=lrel_z,
+        scale_light_with_dist=True,
+        work=work,
+    )
+    if not lit_idx.size:
+        val = np.zeros(s.n_pixels, dtype=np.float64)
+        jl = np.zeros((s.n_pixels, 3), dtype=np.float64) if light_jac else None
+        jg = np.zeros((s.n_pixels, 3), dtype=np.float64) if geom_jac else None
+        return val, jl, jg
+    own_l = s.owner[lit_idx] if lit_idx.size != s.owner.size else s.owner
+    val = np.bincount(own_l, weights=val_s, minlength=s.n_pixels)
+    jl = None
+    if jl_s is not None:
+        jl = np.empty((s.n_pixels, 3), dtype=np.float64)
+        jl[:, 0] = np.bincount(own_l, weights=jl_s[0], minlength=s.n_pixels)
+        jl[:, 1] = np.bincount(own_l, weights=jl_s[1], minlength=s.n_pixels)
+        jl[:, 2] = np.bincount(own_l, weights=jl_s[2], minlength=s.n_pixels)
+    jg = None
+    if jg_s is not None:
+        jg = np.empty((s.n_pixels, 3), dtype=np.float64)
+        jg[:, 0] = np.bincount(own_l, weights=jg_s[0], minlength=s.n_pixels)
+        jg[:, 1] = np.bincount(own_l, weights=jg_s[1], minlength=s.n_pixels)
+        jg[:, 2] = np.bincount(own_l, weights=jg_s[2], minlength=s.n_pixels)
+    return val, jl, jg
 
 
 def _shade(
@@ -245,39 +980,8 @@ def _shade(
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """The light of each pixel for ``A = 1`` and ``B = 0`` (before the limit of 255), and
     (``light_jac``) its derivatives for the three light parameters (n_pixels, 3)."""
-    c, dist, alpha = _sphere(lens, p)
-    lx, ly, lz = (float(v) * dist for v in p[3:6])
-    dx, dy, dz = s.rays
-    b = dx * c[0] + dy * c[1] + dz * c[2]
-    t = b - np.sqrt(np.maximum(b * b - (dist * dist - 1.0), 0.0))
-    hx, hy, hz = t * dx, t * dy, t * dz
-    nx, ny, nz = hx - c[0], hy - c[1], hz - c[2]
-    nn = np.maximum(np.sqrt(nx * nx + ny * ny + nz * nz), 1e-12)
-    nx, ny, nz = nx / nn, ny / nn, nz / nn
-    tx, ty, tz = lx - hx, ly - hy, lz - hz
-    d2 = np.maximum(tx * tx + ty * ty + tz * tz, 1e-12)
-    inv = 1.0 / np.sqrt(d2)
-    ndot = nx * tx + ny * ty + nz * tz
-    lit = ndot > 0.0
-    gamma = np.arccos(np.clip(b / dist, -1.0, 1.0))
-    cover = np.clip(0.5 - (gamma - alpha) * lens.f * s.across, 0.0, 1.0)
-    # value = cover * dist^2 * (n . t) / |t|^3 where the surface faces the light.
-    scale = np.where(lit, cover * (dist * dist) * s.weight, 0.0)
-    inv3 = inv * inv * inv
-    val = np.bincount(s.owner, weights=scale * ndot * inv3, minlength=s.n_pixels)
-    if not light_jac:
-        return val, None
-    # d value / d t_k = scale * (n_k / |t|^3 - 3 (n . t) t_k / |t|^5); t = L dist - hit.
-    inv5 = inv3 * inv * inv
-    cols = [
-        np.bincount(
-            s.owner,
-            weights=scale * dist * (nk * inv3 - 3.0 * ndot * tk * inv5),
-            minlength=s.n_pixels,
-        )
-        for nk, tk in ((nx, tx), (ny, ty), (nz, tz))
-    ]
-    return val, np.stack(cols, axis=1)
+    val, jl, _ = _shade_eval(lens, s, p, light_jac=light_jac, geom_jac=False)
+    return val, jl
 
 
 def _kasa(points: np.ndarray) -> tuple[float, float, float]:
@@ -373,20 +1077,25 @@ def refine_circle(
     y0, y1 = max(0, math.floor(y - reach)), min(h, math.ceil(y + reach) + 1)
     if x1 - x0 < 5 or y1 - y0 < 5:
         return None
-    yy, xx = np.mgrid[y0:y1, x0:x1]
-    sel = (xx - x) ** 2 + (yy - y) ** 2 <= reach * reach
+    xs_w = np.arange(x0, x1, dtype=np.float64)
+    ys_w = np.arange(y0, y1, dtype=np.float64)
+    r2_map = (ys_w[:, None] - y) ** 2 + (xs_w[None, :] - x) ** 2
+    sel = r2_map <= reach * reach
     if use is not None:
         sel &= use[y0:y1, x0:x1]
     # Far inside the circle, each second pixel (a chess board) is enough for the light.
-    deep = (xx - x) ** 2 + (yy - y) ** 2 < max(0.0, r - DEEP_PX) ** 2
-    sel &= ~(deep & ((xx + yy) % 2 == 1))
-    px = xx[sel].astype(np.float64)
-    py = yy[sel].astype(np.float64)
-    obs = img[y0:y1, x0:x1][sel].astype(np.float64)
+    deep_r = max(0.0, r - DEEP_PX)
+    deep = r2_map < deep_r * deep_r
+    chess = ((np.arange(y0, y1)[:, None] + np.arange(x0, x1)[None, :]) & 1) == 1
+    sel &= ~(deep & chess)
+    iy, ix = np.nonzero(sel)
+    px = xs_w[ix]
+    py = ys_w[iy]
+    obs = img[y0:y1, x0:x1][iy, ix].astype(np.float64)
     if obs.size < 50:
         return None
     sat = obs >= 255.0
-    dist_px = np.hypot(px - x, py - y)
+    dist_px = np.sqrt((px - x) ** 2 + (py - y) ** 2)
     outside = dist_px > r + 1.5
     if background is None:
         background = float(np.median(obs[outside])) if outside.any() else 0.0
@@ -407,6 +1116,12 @@ def refine_circle(
             0.0,
         ]
     )
+    center_rays = lens.rays(px, py)
+    sub_cache = _SubRayCache(lens, px, py, (_SUB_X, _SUB_Y))
+    shade_work = _ShadeWork()
+    edge_cache: list = [None, None]
+    jtw_buf = np.empty((_N_PARAMS, obs.size), dtype=np.float64)
+    a_mat_buf = np.empty((_N_PARAMS, _N_PARAMS), dtype=np.float64)
 
     def model(q: np.ndarray, shade: np.ndarray) -> np.ndarray:
         return q[7] + q[8] * bu + q[9] * bv + q[6] * shade
@@ -416,57 +1131,93 @@ def refine_circle(
         res[(val >= 255.0) & sat] = 0.0
         return res
 
-    def cost_of(q: np.ndarray) -> float:
-        rq = residuals(model(q, _shade(lens, _samples(lens, px, py, q), q)[0]))
-        return float(np.sum(_robust(rq) * rq * rq))
+    def eval_trial(q: np.ndarray) -> tuple[float, _Samples, np.ndarray, np.ndarray]:
+        sq = _samples(
+            lens,
+            px,
+            py,
+            q,
+            center_rays=center_rays,
+            sub_cache=sub_cache,
+            edge_cache=edge_cache,
+        )
+        vq = model(q, _shade_eval(lens, sq, q, work=shade_work)[0])
+        rq = residuals(vq)
+        return float(np.sum(_robust(rq) * rq * rq)), sq, vq, rq
 
     lam = 1e-3
     converged = False
     it = 0
     jtj = np.eye(_N_PARAMS)
-    cost = math.inf
+    jac = np.empty((_N_PARAMS, obs.size), dtype=np.float64)
+    jac[7] = 1.0
+    jac[8] = bu
+    jac[9] = bv
+    s_cur: _Samples | None = None
+    val_cur: np.ndarray | None = None
+    res_cur: np.ndarray | None = None
     for it in range(1, ITERATIONS + 1):  # noqa: B007
-        s = _samples(lens, px, py, p)
-        shade, jlight = _shade(lens, s, p, light_jac=True)
-        assert jlight is not None
+        if s_cur is None:
+            s_cur = _samples(
+                lens,
+                px,
+                py,
+                p,
+                center_rays=center_rays,
+                sub_cache=sub_cache,
+                edge_cache=edge_cache,
+            )
+        shade, jlight, jgeom = _shade_eval(
+            lens, s_cur, p, light_jac=True, geom_jac=True, work=shade_work
+        )
+        assert jlight is not None and jgeom is not None
         val = model(p, shade)
         res = residuals(val)
-        cols = []
-        for k, step in enumerate(_GEOMETRY_STEPS_PX):
-            q = p.copy()
-            q[k] += step
-            cols.append(p[6] * (_shade(lens, s, q)[0] - shade) / step)
-        cols += [p[6] * jlight[:, 0], p[6] * jlight[:, 1], p[6] * jlight[:, 2]]
-        cols += [shade, np.ones_like(shade), bu, bv]
-        jac = np.stack(cols, axis=1)
+        amp = p[6]
+        jac[0:3] = amp * jgeom.T
+        jac[3:6] = amp * jlight.T
+        jac[6] = shade
+        jac[7] = 1.0
+        jac[8] = bu
+        jac[9] = bv
         # The model is limited to 255: there its derivatives are 0.
-        jac[val >= 255.0] = 0.0
+        jac[:, val >= 255.0] = 0.0
         wts = _robust(res)
-        jtw = jac.T * wts
-        jtj = jtw @ jac
-        g = jtw @ res
+        np.multiply(jac, wts, out=jtw_buf)
+        np.matmul(jtw_buf, jac.T, out=jtj)
+        g = jtw_buf @ res
         cost = float(np.sum(wts * res * res))
+        diag_jtj = np.diag(jtj) + 1e-12
         accepted = None
         new_cost = cost
+        next_s: _Samples | None = None
+        next_val: np.ndarray | None = None
+        next_res: np.ndarray | None = None
         for _ in range(10):
+            np.copyto(a_mat_buf, jtj)
+            a_mat_buf.flat[:: _N_PARAMS + 1] += lam * diag_jtj
             try:
-                step = np.linalg.solve(jtj + lam * np.diag(np.diag(jtj) + 1e-12), g)
+                step = np.linalg.solve(a_mat_buf, g)
             except np.linalg.LinAlgError:
                 return None
             q = p + step
             if not np.all(np.isfinite(q)) or q[2] <= 1.0:
                 lam *= 10.0
                 continue
-            new_cost = cost_of(q)
+            new_cost, sq, vq, rq = eval_trial(q)
             if new_cost <= cost:
                 accepted = step
                 p = q
+                next_s, next_val, next_res = sq, vq, rq
                 lam = max(lam / 10.0, 1e-9)
                 break
             lam *= 10.0
         if accepted is None:
+            val_cur, res_cur = val, res
             converged = True  # no smaller cost near this point: a minimum
             break
+        s_cur = next_s
+        val_cur, res_cur = next_val, next_res
         # Stop at the minimum: the centre does not move any more, or the cost does not
         # decrease any more. (With a saturated ball, the light parameters can drift along a
         # flat valley of the cost; the circle does not change, thus the cost rule stops it.)
@@ -475,11 +1226,13 @@ def refine_circle(
             or cost - new_cost <= COST_RTOL * cost
         ):
             converged = True
-            cost = new_cost
             break
-        cost = new_cost
-    val = model(p, _shade(lens, _samples(lens, px, py, p), p)[0])
-    res = residuals(val)
+    if val_cur is None or res_cur is None:
+        if s_cur is None:
+            s_cur = _samples(lens, px, py, p, center_rays=center_rays, sub_cache=sub_cache)
+        val_cur = model(p, _shade_eval(lens, s_cur, p, work=shade_work)[0])
+        res_cur = residuals(val_cur)
+    val, res = val_cur, res_cur
     used = ~((val >= 255.0) & sat)
     n_used = int(used.sum())
     rms = float(np.sqrt(np.mean(res[used] ** 2))) if n_used else math.inf
@@ -492,9 +1245,10 @@ def refine_circle(
         c_sig = r_sig = math.inf
     if not (math.isfinite(c_sig) and math.isfinite(r_sig)):
         c_sig = r_sig = math.inf
+    win_img = img[y0:y1, x0:x1]
     noise = _noise_dn(
-        img[y0:y1, x0:x1].astype(np.float64),
-        (np.hypot(xx - x, yy - y) < SMOOTH_FRACTION * r) & (img[y0:y1, x0:x1] < 255),
+        win_img.astype(np.float64),
+        (r2_map < (SMOOTH_FRACTION * r) ** 2) & (win_img < 255),
     )
     outline = _outline(lens, p)
     if outline is None:

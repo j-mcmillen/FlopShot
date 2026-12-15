@@ -116,18 +116,47 @@ def _disc(diameter_px: float) -> np.ndarray:
 
 def _lower_hull(values: np.ndarray) -> np.ndarray:
     """The lower convex hull of the points ``(i, values[i])``, at each ``i`` (monotone chain)."""
-    n = values.size
+    vals = values.tolist()
+    n = len(vals)
     hull: list[int] = []
     for i in range(n):
+        yi = vals[i]
         while len(hull) >= 2:
             a, b = hull[-2], hull[-1]
+            ya = vals[a]
             # Remove b if it is above the line from a to i.
-            if (values[b] - values[a]) * (i - a) >= (values[i] - values[a]) * (b - a):
+            if (vals[b] - ya) * (i - a) >= (yi - ya) * (b - a):
                 hull.pop()
             else:
                 break
         hull.append(i)
-    return np.interp(np.arange(n), hull, values[hull])
+    out = [0.0] * n
+    for k in range(len(hull) - 1):
+        a, b = hull[k], hull[k + 1]
+        ya, yb = vals[a], vals[b]
+        slope = (yb - ya) / (b - a)
+        for idx in range(a, b):
+            out[idx] = ya + slope * (idx - a)
+    if hull:
+        last = hull[-1]
+        out[last] = vals[last]
+    return np.asarray(out, dtype=np.float64)
+
+
+def _morph_cropped(mask: np.ndarray, op: int, kern: np.ndarray) -> np.ndarray:
+    """Apply ``cv2.morphologyEx`` on the padded non-zero bounding box of ``mask``."""
+    ys, xs = np.nonzero(mask)
+    if not xs.size:
+        return np.zeros(mask.shape, dtype=np.uint8)
+    h, w = mask.shape
+    d = kern.shape[0]
+    x0, x1 = max(0, int(xs.min()) - d), min(w, int(xs.max()) + d + 1)
+    y0, y1 = max(0, int(ys.min()) - d), min(h, int(ys.max()) + d + 1)
+    if (x1 - x0) * (y1 - y0) * 2 >= h * w:
+        return cv2.morphologyEx(mask, op, kern)
+    out = np.zeros(mask.shape, dtype=np.uint8)
+    out[y0:y1, x0:x1] = cv2.morphologyEx(mask[y0:y1, x0:x1], op, kern)
+    return out
 
 
 def club_background(image: np.ndarray, level: float) -> np.ndarray:
@@ -137,11 +166,19 @@ def club_background(image: np.ndarray, level: float) -> np.ndarray:
     h, w = image.shape
     step = CLUB_BACKGROUND_STEP
     sh, sw = max(2, h // step), max(2, w // step)
-    small = cv2.resize(image, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float64)
-    hull = np.empty_like(small)
+    small = cv2.resize(image, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float32)
+    xs = np.arange(sh, dtype=np.float32)
+    pts = np.empty((sh, 2), dtype=np.float32)
+    pts[:, 0] = xs
+    hull_t = np.empty((sw, sh), dtype=np.float32)
     for j in range(sw):
-        hull[:, j] = _lower_hull(small[:, j])
-    full = cv2.resize(hull.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+        pts[:, 1] = small[:, j]
+        idx = cv2.convexHull(pts, clockwise=False, returnPoints=False).ravel()
+        p0 = int(np.argmin(idx))
+        p1 = int(np.argmax(idx))
+        arc = idx[p0 : p1 + 1] if p0 <= p1 else np.concatenate([idx[p0:], idx[: p1 + 1]])
+        hull_t[j] = np.interp(xs, arc, small[arc, j])
+    full = cv2.resize(hull_t.T, (w, h), interpolation=cv2.INTER_LINEAR)
     return np.maximum(full, np.float32(level))
 
 
@@ -156,7 +193,10 @@ def club_pixels(
     level = float(search.background_level)
     background = club_background(image, level)
     mask = (image.astype(np.float32) - background) >= CLUB_ABOVE
-    out = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, _disc(CLUB_CLOSE_BALL_RADII * r))
+    if not mask.any():
+        return np.zeros(image.shape, dtype=np.uint8)
+    kern = _disc(CLUB_CLOSE_BALL_RADII * r)
+    out = _morph_cropped(mask.astype(np.uint8), cv2.MORPH_CLOSE, kern)
     for b in balls:
         if not (math.isfinite(b.x) and math.isfinite(b.y) and math.isfinite(b.r)):
             continue
@@ -229,7 +269,9 @@ def find_clubs(
         return ()
     ball_area = math.pi * r * r
     pixels = club_pixels(image, search, context, balls)
-    opened = cv2.morphologyEx(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
+    if not pixels.any():
+        return ()
+    opened = _morph_cropped(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
     n, heads, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
     h, w = image.shape
     big_ball = CLUB_BALL_MAX_AREAS * math.pi * context.ball_r_max_px**2

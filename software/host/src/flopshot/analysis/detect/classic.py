@@ -162,8 +162,10 @@ DETECTOR_NAME = "classic"
 #: refinement; a part of the uncertainty for the cut), and in step 10 two circles that are the
 #: same ball image give one observation (``MERGED_OWN_PART_MIN``; for a pair that the frame cuts
 #: the circle whose refinement with the pixels of the two circles holds: review of pull request
-#: #266, finding F1).
-DETECTOR_VERSION = "1.6.0"
+#: #266, finding F1). 1.6.1 (issue #253): analytic geometry derivatives in step 6a and step 12,
+#: faster shading, overlap and club operations, and step 12 runs before step 10 refinements
+#: when step 10 candidates cannot cover the region.
+DETECTOR_VERSION = "1.6.1"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -374,8 +376,9 @@ def _disc_stats(image: np.ndarray, x: float, y: float, r: float) -> tuple[float,
     y0, y1 = max(0, math.floor(y - r)), min(h, math.ceil(y + r) + 1)
     if x0 >= x1 or y0 >= y1:
         return 0.0, 0.0
-    yy, xx = np.mgrid[y0:y1, x0:x1]
-    inside = (xx - x) ** 2 + (yy - y) ** 2 <= r * r
+    xs = np.arange(x0, x1, dtype=np.float64)[None, :]
+    ys = np.arange(y0, y1, dtype=np.float64)[:, None]
+    inside = (xs - x) ** 2 + (ys - y) ** 2 <= r * r
     values = image[y0:y1, x0:x1][inside]
     if values.size == 0:
         return 0.0, 0.0
@@ -405,9 +408,10 @@ def _fit_mask(
         reach = fit.r + shading.WINDOW_OUT_PX + 1.0
         x0, x1 = max(0, math.floor(fit.x - reach)), min(w, math.ceil(fit.x + reach) + 1)
         y0, y1 = max(0, math.floor(fit.y - reach)), min(h, math.ceil(fit.y + reach) + 1)
-        yy, xx = np.mgrid[y0:y1, x0:x1]
-        ang = np.arctan2(yy - fit.y, xx - fit.x)
-        outer = np.hypot(xx - fit.x, yy - fit.y) > shading.SECTOR_INNER * fit.r
+        dx = np.arange(x0, x1, dtype=np.float64)[None, :] - fit.x
+        dy = np.arange(y0, y1, dtype=np.float64)[:, None] - fit.y
+        ang = np.arctan2(dy, dx)
+        outer = (dx * dx + dy * dy) > (shading.SECTOR_INNER * fit.r) ** 2
         half = math.radians(180.0 / EDGE_RAYS + shading.SECTOR_HALF_DEG)
         near = np.zeros(ang.shape, dtype=bool)
         for a in bad:
@@ -687,14 +691,25 @@ def _outside_pixels(
     assert labels is not None
     x0, x1 = round(region.box_x_min + 0.5), round(region.box_x_max + 0.5)
     y0, y1 = round(region.box_y_min + 0.5), round(region.box_y_max + 0.5)
-    yy, xx = np.mgrid[y0:y1, x0:x1]
     out = labels[y0:y1, x0:x1] == region.label
+    xs = np.arange(x0, x1, dtype=np.float64)
+    ys = np.arange(y0, y1, dtype=np.float64)
     for x, y, r in circles:
-        out &= (xx - x) ** 2 + (yy - y) ** 2 > (r + MERGED_OUTSIDE_PX) ** 2
-    n = int(np.count_nonzero(out))
+        r_out = r + MERGED_OUTSIDE_PX
+        lx0 = max(0, math.floor(x - r_out) - x0)
+        lx1 = min(x1 - x0, math.ceil(x + r_out) + 1 - x0)
+        ly0 = max(0, math.floor(y - r_out) - y0)
+        ly1 = min(y1 - y0, math.ceil(y + r_out) + 1 - y0)
+        if lx0 >= lx1 or ly0 >= ly1:
+            continue
+        dx2 = (xs[lx0:lx1] - x) ** 2
+        dy2 = (ys[ly0:ly1] - y) ** 2
+        out[ly0:ly1, lx0:lx1] &= (dy2[:, None] + dx2[None, :]) > r_out * r_out
+    oy, ox = np.nonzero(out)
+    n = ox.size
     if n == 0:
         return None
-    return float(xx[out].mean()), float(yy[out].mean()), n
+    return float(x0 + ox.mean()), float(y0 + oy.mean()), n
 
 
 def edge_candidates(
@@ -846,8 +861,9 @@ def _disc_mask(shape: tuple[int, ...], circles: list[CircleFit], margin: float) 
         y0, y1 = max(0, math.floor(f.y - r)), min(h, math.ceil(f.y + r) + 1)
         if x0 >= x1 or y0 >= y1:
             continue
-        yy, xx = np.mgrid[y0:y1, x0:x1]
-        mask[y0:y1, x0:x1] |= (xx - f.x) ** 2 + (yy - f.y) ** 2 <= r * r
+        xs = np.arange(x0, x1, dtype=np.float64)[None, :] - f.x
+        ys = np.arange(y0, y1, dtype=np.float64)[:, None] - f.y
+        mask[y0:y1, x0:x1] |= xs * xs + ys * ys <= r * r
     return mask
 
 
@@ -874,6 +890,39 @@ class OverlapBudget:
         return True
 
 
+def _definitely_needs_overlap(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    step5: tuple[EdgePoints, CircleFit] | None,
+    found: list[tuple[CircleFit, EdgePoints]],
+) -> bool:
+    """True when step 10 cannot possibly cover ``region`` even under maximum shift/growth of
+    every candidate circle, guaranteeing ``_needs_overlap_fit`` would return True."""
+    if region.area_px < OVERLAP_MIN_AREA_FACTOR * math.pi * context.ball_r_min_px**2:
+        return False
+    cands = [(f.x, f.y, f.r) for f, _ in found]
+    if step5 is not None:
+        cands.append((step5[1].x, step5[1].y, step5[1].r))
+    if not cands:
+        return True
+    shape = image.shape
+    for cx, cy, cr in cands:
+        if cut_part(cx, cy, (1.0 + 2.0 * CUT_SHIFT_FRACTION_MAX) * cr, shape) > 0.0:
+            return False
+    grow = 1.0 + 2.0 * shading.MAX_SHIFT_FRACTION
+    expanded = [(cx, cy, grow * cr) for cx, cy, cr in cands]
+    rest = _outside_pixels(search, region, expanded)
+    if rest is None:
+        return False
+    r_upper = min(
+        context.ball_r_max_px,
+        max(cr * (1.0 + shading.MAX_SHIFT_FRACTION) for _, _, cr in cands),
+    )
+    return rest[2] > MERGED_OUTSIDE_MAX * math.pi * r_upper * r_upper
+
+
 def balls_in_region(
     image: np.ndarray,
     region: Region,
@@ -884,7 +933,21 @@ def balls_in_region(
     """Steps 4 to 8, step 10 and step 12 for one region: its ball observations (none, one, or
     one for each ball image of a merged region). ``budget``: the fits of step 12 that the frame
     may still do (None: no limit)."""
-    found = _balls_to_step_10(image, region, context, search)
+    step5, found_raw = _step_10_candidates(image, region, context, search)
+    if found_raw is None:
+        assert step5 is not None
+        single = _observe(image, region, context, search, *step5)
+        found = () if single is None else (single,)
+        if not _needs_overlap_fit(region, context, search, found):
+            return found
+        chain = balls_in_chain(image, region, context, search, budget)
+        return found if chain is None else chain
+    if _definitely_needs_overlap(image, region, context, search, step5, found_raw):
+        chain = balls_in_chain(image, region, context, search, budget)
+        if chain is not None:
+            return chain
+        return _finish_step_10(image, region, context, search, step5, found_raw)
+    found = _finish_step_10(image, region, context, search, step5, found_raw)
     if not _needs_overlap_fit(region, context, search, found):
         return found
     chain = balls_in_chain(image, region, context, search, budget)
@@ -895,24 +958,22 @@ def _balls_to_step_10(
     image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
 ) -> tuple[BallObservation, ...]:
     """Steps 4 to 8 and step 10 for one region (detector 1.4.0)."""
+    step5, found_raw = _step_10_candidates(image, region, context, search)
+    if found_raw is None:
+        assert step5 is not None
+        single = _observe(image, region, context, search, *step5)
+        return () if single is None else (single,)
+    return _finish_step_10(image, region, context, search, step5, found_raw)
+
+
+def _step_10_candidates(
+    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
+) -> tuple[tuple[EdgePoints, CircleFit] | None, list[tuple[CircleFit, EdgePoints]] | None]:
     step5 = _edge_circle(image, region, context, search)
     if step5 is not None and not region.merged:
         fit5 = step5[1]
         if outside_fraction(search, region, [(fit5.x, fit5.y, fit5.r)]) <= MERGED_OUTSIDE_MAX:
-            # One ball image (steps 4 to 8 as before step 10 existed).
-            single = _observe(image, region, context, search, *step5)
-            return () if single is None else (single,)
-    # Step 10: the region can have more than one ball image. The refinement of the circle of
-    # step 5 is done only if it is used (it is the slow part).
-    cache: list[BallObservation | None] = []
-
-    def single_observation() -> BallObservation | None:
-        if not cache:
-            cache.append(
-                None if step5 is None else _observe(image, region, context, search, *step5)
-            )
-        return cache[0]
-
+            return step5, None
     reach = (
         0.5 * math.hypot(region.box_x_max - region.box_x_min, region.box_y_max - region.box_y_min)
         + MERGED_REACH_FRACTION * context.ball_r_max_px
@@ -932,6 +993,29 @@ def _balls_to_step_10(
         if rest is None or rest[2] <= MERGED_OUTSIDE_MAX * math.pi * context.ball_r_min_px**2:
             break
         x, y = rest[0], rest[1]
+    return step5, found
+
+
+def _finish_step_10(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    step5: tuple[EdgePoints, CircleFit] | None,
+    found: list[tuple[CircleFit, EdgePoints]],
+) -> tuple[BallObservation, ...]:
+    """Steps 4 to 8 and step 10 circle refinement for ``found``."""
+    # Step 10: the region can have more than one ball image. The refinement of the circle of
+    # step 5 is done only if it is used (it is the slow part).
+    cache: list[BallObservation | None] = []
+
+    def single_observation() -> BallObservation | None:
+        if not cache:
+            cache.append(
+                None if step5 is None else _observe(image, region, context, search, *step5)
+            )
+        return cache[0]
+
     circles = [f for f, _ in found]
     many = len(circles) >= 2 or (
         len(circles) == 1

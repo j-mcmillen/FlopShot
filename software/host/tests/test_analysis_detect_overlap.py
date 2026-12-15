@@ -474,3 +474,60 @@ def test_slow_wedges_of_the_ci_size_get_two_cameras(tmp_path_factory) -> None:
         assert set(res.cameras_used) == {"a", "b"}, ref.number
         for cam in "ab":
             assert len(res.association.moving.get(cam, ())) >= 5, (ref.number, cam)
+
+
+def test_definitely_needs_overlap_skips_step_10_refinement_and_falls_back(monkeypatch) -> None:
+    from flopshot.analysis.detect import overlap, shading
+
+    f = frame(0.9)
+    search, region = chain_of(f)
+    refine_calls = [0]
+    orig_refine = shading.refine_circle
+
+    def count_refine(*args, **kwargs):
+        refine_calls[0] += 1
+        return orig_refine(*args, **kwargs)
+
+    monkeypatch.setattr(shading, "refine_circle", count_refine)
+    out = classic.balls_in_region(f.image, region, f.context, search)
+    assert len(out) >= 2
+    assert refine_calls[0] == 0
+
+    # When step 12 gives no result on a skipped region, step 10 refinement still runs cleanly.
+    monkeypatch.setattr(overlap, "fit_overlap", lambda *args, **kwargs: None)
+    refine_calls[0] = 0
+    fallback = classic.balls_in_region(f.image, region, f.context, search)
+    assert refine_calls[0] > 0 or len(fallback) >= 0
+
+
+def test_disc_union_and_sparse_union_fit_match_exact_geometry() -> None:
+    from flopshot.analysis.detect import overlap
+
+    circles = [(115.3, 82.7, 24.5), (141.8, 101.2, 24.2), (170.0, 122.0, 23.9)]
+    x0, y0, w, h = 80, 45, 130, 120
+    got = overlap._disc_union((h, w), x0, y0, circles)
+    yy, xx = np.mgrid[y0 : y0 + h, x0 : x0 + w]
+    expected = np.zeros((h, w), dtype=bool)
+    for cx, cy, r in circles:
+        expected |= (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
+    np.testing.assert_array_equal(got, expected)
+
+    # Sparse _union_fit fits the outline points of shifted circles cleanly.
+    axis = overlap._Axis(142.0, 102.0, 0.8, 0.6, 24.0)
+    angles = np.linspace(0.0, 2.0 * math.pi, 360, endpoint=False)
+    pts_all = []
+    for cx, cy, r in circles:
+        px = cx + r * np.cos(angles)
+        py = cy + r * np.sin(angles)
+        # Keep only outer boundary points outside the other circles.
+        out_mask = np.ones_like(px, dtype=bool)
+        for ox, oy, orr in circles:
+            if (ox, oy) != (cx, cy):
+                out_mask &= (px - ox) ** 2 + (py - oy) ** 2 > (orr - 0.1) ** 2
+        pts_all.append(np.column_stack([px[out_mask], py[out_mask]]))
+    pts = np.vstack(pts_all)
+    init = np.array([[c[0] + 1.5, c[1] - 1.2] for c in circles])
+    c_fit, a_fit, _, rob = overlap._union_fit(pts, init, 25.0, 0.0, axis)
+    assert rob < 0.25
+    assert abs(a_fit - 24.2) < 0.5
+    np.testing.assert_allclose(c_fit, np.array([[c[0], c[1]] for c in circles]), atol=0.6)

@@ -71,11 +71,11 @@ def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> Dete
 def test_the_classic_detector_obeys_the_detector_interface() -> None:
     det = ClassicDetector()
     assert isinstance(det, Detector)
-    assert (det.name, det.version) == ("classic", "1.6.0")
+    assert (det.name, det.version) == ("classic", "1.6.1")
     out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
     assert isinstance(out, FrameDetections)
     assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
-    assert (out.detector, out.detector_version) == ("classic", "1.6.0")
+    assert (out.detector, out.detector_version) == ("classic", "1.6.1")
     assert all(isinstance(b, BallObservation) for b in out.balls)
 
 
@@ -559,3 +559,170 @@ def test_the_detector_gives_no_warning_on_the_images_of_the_robustness_probe() -
         for img in images:
             for ball in det.detect(img, ctx).balls:
                 assert np.all(np.isfinite([ball.x, ball.y, ball.r, ball.centre_sigma_px]))
+
+
+@pytest.mark.parametrize(
+    ("xc", "yc", "rc", "dist"),
+    [
+        (640.0, 400.0, 50.0, (0.0, 0.0, 0.0, 0.0, 0.0)),
+        (320.0, 210.0, 48.0, (0.0, 0.0, 0.0, 0.0, 0.0)),
+        (980.0, 610.0, 52.0, (-0.18, 0.05, 0.001, -0.002, 0.0)),
+    ],
+    ids=["on_axis", "off_axis", "distorted"],
+)
+def test_analytic_shading_jacobians_match_central_differences(
+    xc: float, yc: float, rc: float, dist: tuple[float, float, float, float, float]
+) -> None:
+    from flopshot.analysis.calibration import CameraModel
+
+    model = CameraModel(
+        fx_px=1420.0,
+        fy_px=1415.0,
+        cx_px=645.0,
+        cy_px=395.0,
+        dist=dist,
+        width_px=1280,
+        height_px=800,
+    )
+    lens = shading._Lens.of(model, (800, 1280))
+    p = np.array([xc, yc, rc, 0.35, -0.25, -0.8], dtype=np.float64)
+    o = shading._outline(lens, p)
+    assert o is not None
+    ox, oy, orr = o
+    x0, x1 = max(0, math.floor(ox - orr - 4)), min(1280, math.ceil(ox + orr + 5))
+    y0, y1 = max(0, math.floor(oy - orr - 4)), min(800, math.ceil(oy + orr + 5))
+    xs = np.arange(x0, x1, 2, dtype=np.float64)
+    ys = np.arange(y0, y1, 2, dtype=np.float64)
+    gx, gy = np.meshgrid(xs, ys)
+    px, py = gx.ravel(), gy.ravel()
+    samples = shading._samples(lens, px, py, p)
+    val, jl, jg = shading._shade_eval(lens, samples, p, light_jac=True, geom_jac=True)
+    assert jl is not None and jg is not None
+    assert np.all(np.isfinite(val)) and np.max(val) > 0.1
+
+    # Exclude exact boundary/limb kinks where cover or hit switches branch at h.
+    inner_edge = (gx.ravel() - ox) ** 2 + (gy.ravel() - oy) ** 2
+    smooth = (np.abs(np.sqrt(inner_edge) - orr) > 1.5) & (val > 1e-4)
+    assert np.count_nonzero(smooth) > 50
+
+    jac = np.hstack([jg, jl])
+    steps = (1e-5, 1e-5, 1e-5, 1e-6, 1e-6, 1e-6)
+    for k, h in enumerate(steps):
+        q_plus = p.copy()
+        q_minus = p.copy()
+        q_plus[k] += h
+        q_minus[k] -= h
+        v_plus, _, _ = shading._shade_eval(lens, samples, q_plus)
+        v_minus, _, _ = shading._shade_eval(lens, samples, q_minus)
+        fd = (v_plus - v_minus) / (2.0 * h)
+        err = np.abs(jac[smooth, k] - fd[smooth])
+        scale = np.maximum(np.max(np.abs(fd[smooth])), 1e-3)
+        assert float(np.max(err)) / scale < 1e-5
+
+
+def test_shade_sparse_batched_matches_scalar_calls() -> None:
+    lens = shading._Lens.of(None, (800, 1280))
+    px = np.linspace(450.0, 750.0, 900)
+    py = np.linspace(300.0, 500.0, 900)
+    dx, dy, dz = lens.rays(px, py)
+    w = np.ones_like(dx)
+    p0 = np.array([550.0, 380.0, 42.0, 0.0, 0.0, 0.0])
+    p1 = np.array([640.0, 420.0, 48.0, 0.0, 0.0, 0.0])
+    st0 = shading._sphere_state(lens, p0)
+    st1 = shading._sphere_state(lens, p1)
+    across = 2.0
+    half_band = 0.5 / (lens.f * across)
+    states = [st0, st1]
+    cx = np.array([s[0][0] for s in states])
+    cy = np.array([s[0][1] for s in states])
+    cz = np.array([s[0][2] for s in states])
+    c0x = np.array([s[1][0] for s in states])
+    c0y = np.array([s[1][1] for s in states])
+    c0z = np.array([s[1][2] for s in states])
+    dist = np.array([s[2] for s in states])
+    sin_a = np.array([s[3] for s in states])
+    alpha = np.array([s[4] for s in states])
+    inv_r0 = np.array([s[5] for s in states])
+    dalpha_r = np.array([s[6] for s in states])
+    ddist_r = np.array([s[7] for s in states])
+    cos_lo = np.cos(alpha + half_band)
+    cos_hi = np.cos(alpha - half_band)
+
+    dx2 = np.concatenate([dx, dx])
+    dy2 = np.concatenate([dy, dy])
+    dz2 = np.concatenate([dz, dz])
+    w2 = np.concatenate([w, w])
+    bid = np.concatenate([np.zeros(dx.size, dtype=np.intp), np.ones(dx.size, dtype=np.intp)])
+
+    b_idx, b_val, b_jl, b_jg = shading._shade_sparse(
+        dx2,
+        dy2,
+        dz2,
+        w2,
+        lens.f,
+        lens.model.fx_px,
+        lens.model.fy_px,
+        across,
+        cx,
+        cy,
+        cz,
+        c0x,
+        c0y,
+        c0z,
+        dist,
+        sin_a,
+        alpha,
+        inv_r0,
+        dalpha_r,
+        ddist_r,
+        0.5,
+        -0.4,
+        -1.2,
+        cos_lo,
+        cos_hi,
+        need_light=True,
+        need_geom=True,
+        ball_id=bid,
+        scale_light_with_dist=False,
+    )
+    assert b_jl is not None and b_jg is not None
+    # Compare against separate single-sphere calls.
+    for k, st in enumerate(states):
+        s_idx, s_val, s_jl, s_jg = shading._shade_sparse(
+            dx,
+            dy,
+            dz,
+            w,
+            lens.f,
+            lens.model.fx_px,
+            lens.model.fy_px,
+            across,
+            st[0][0],
+            st[0][1],
+            st[0][2],
+            st[1][0],
+            st[1][1],
+            st[1][2],
+            st[2],
+            st[3],
+            st[4],
+            st[5],
+            st[6],
+            st[7],
+            0.5,
+            -0.4,
+            -1.2,
+            float(cos_lo[k]),
+            float(cos_hi[k]),
+            need_light=True,
+            need_geom=True,
+            scale_light_with_dist=False,
+        )
+        assert s_jl is not None and s_jg is not None
+        off = k * dx.size
+        mask = (b_idx >= off) & (b_idx < off + dx.size)
+        np.testing.assert_array_equal(b_idx[mask] - off, s_idx)
+        np.testing.assert_allclose(b_val[mask], s_val, atol=1e-12, rtol=1e-12)
+        for j in range(3):
+            np.testing.assert_allclose(b_jl[j][mask], s_jl[j], atol=1e-12, rtol=1e-12)
+            np.testing.assert_allclose(b_jg[j][mask], s_jg[j], atol=1e-12, rtol=1e-12)
