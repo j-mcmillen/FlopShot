@@ -623,6 +623,11 @@ class ShotRecord:
     extra: dict[str, Any] = field(default_factory=dict)
     #: The tee watcher, as known when the app wrote the record (optional; issues #53, #54).
     tee: TeeInfo | None = None
+    #: Set by the reader, not written: (camera, frame) -> the problem of a frame file name
+    #: that the reader ignored (not a plain file name in the record folder, section 5.4).
+    frame_problems: dict[tuple[str, int], str] = field(
+        default_factory=dict, repr=False, compare=False
+    )
 
     @property
     def kind(self) -> str:
