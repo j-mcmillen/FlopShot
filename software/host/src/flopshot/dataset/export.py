@@ -22,6 +22,9 @@ Specification: software/docs/dataset-export.md.
 - A record that cannot be read, or whose files cannot be copied, is skipped (``skipped``,
   with the reason): its files are not copied (a copy that failed is removed) and the export
   continues.
+- Image labels (task V9-T5): each shot line has ``files.annotations_json`` and the summary
+  ``image_labels``. With ``image_labels`` options, the export also writes the COCO file
+  ``image_labels_coco.json`` (``label_export``), from the same folder as the line.
 - The manifest (``manifest.jsonl``) is written last: first to a temporary name, then
   renamed. ``export.json`` is renamed just before it. Thus an export without
   ``manifest.jsonl`` is not complete. If the export fails (or ``progress`` raises, which
@@ -41,11 +44,18 @@ from typing import Any
 
 from flopshot import __version__
 from flopshot.dataset.analysis_index import NO_ANALYSIS, manifest_analysis, read_record_analysis
+from flopshot.dataset.annotation_index import read_summary
 from flopshot.dataset.index import (
     RecordSummary,
     failed_check_names,
     folder_key,
     is_session_folder_name,
+)
+from flopshot.dataset.label_export import (
+    COCO_FILE,
+    CocoBuilder,
+    ImageLabelOptions,
+    read_for_export,
 )
 from flopshot.storage import names
 from flopshot.storage.disk import WARN_FREE_BYTES
@@ -87,6 +97,10 @@ class ExportResult:
     skipped: tuple[SkippedRecord, ...] = ()
     #: The lines of the manifest with an analysis result (``analysis`` is not ``null``).
     with_analysis: int = 0
+    #: The COCO file of the image labels (None: not requested), and its numbers.
+    image_labels_file: Path | None = None
+    image_label_images: int = 0
+    image_label_annotations: int = 0
 
 
 # ---------------------------------------------------------------- checks
@@ -316,6 +330,12 @@ def manifest_entry(
         )
     entry["radar"] = radar_summary
     entry["analysis"] = shown
+    if record.kind == names.SHOT:
+        files["annotations_json"] = file_or_none(names.ANNOTATIONS_JSON)
+        entry["image_labels"] = read_summary(folder).to_json()
+    else:
+        files["annotations_json"] = None
+        entry["image_labels"] = None
     return entry
 
 
@@ -374,14 +394,18 @@ def export_manifest(
     progress: Progress | None = None,
     *,
     description: str = "",
+    image_labels: ImageLabelOptions | Mapping[str, Any] | None = None,
 ) -> ExportResult:
     """Export ``records`` (normally the records that the browser filter shows) to ``dest``.
 
     ``description``: the filter in words (``Filter.describe``), for export.json.
+    ``image_labels``: also write the COCO file of the image labels with these options
+    (``label_export.ImageLabelOptions``, or a mapping of its fields). None: no COCO file.
     ``progress(done, total)`` is called at the start and after each record; an exception
     from it cancels the export. A record that cannot be read is skipped (``skipped``).
     """
     dest = Path(os.path.abspath(dest))
+    options = None if image_labels is None else ImageLabelOptions.from_value(image_labels)
     _check_dest(dest, records, copy_files)
     total = len(records)
     plan: list[list[Path]] = []
@@ -397,6 +421,8 @@ def export_manifest(
     tag = uuid.uuid4().hex[:8]
     manifest_tmp = dest / f"{MANIFEST}.{tag}.tmp"
     export_tmp = dest / f"{EXPORT_JSON}.{tag}.tmp"
+    coco_tmp = dest / f"{COCO_FILE}.{tag}.tmp"
+    coco = CocoBuilder(options) if options is not None else None
     written: list[Path] = []
     try:
         if progress is not None:
@@ -429,6 +455,20 @@ def export_manifest(
                         shutil.rmtree(target, ignore_errors=True)
                         skipped.append(SkippedRecord(record, f"{type(exc).__name__}: {exc}"))
                         entry = None
+            if entry is not None and coco is not None and record.kind == names.SHOT:
+                source = record.folder
+                if copy_files:
+                    source = dest / record.session_folder.name / names.RECORDS_DIR
+                    source = source / record.folder.name
+                try:
+                    labels, problems = read_for_export(source)
+                except OSError as exc:  # cannot be read now: as an analysis file
+                    if copy_files:
+                        shutil.rmtree(source, ignore_errors=True)
+                    skipped.append(SkippedRecord(record, f"{type(exc).__name__}: {exc}"))
+                    entry = None
+                else:
+                    coco.add_record(entry, labels, problems)
             if entry is not None:
                 lines.append(json_line(entry) + "\n")
                 synthetic += 1 if entry["session"]["synthetic"] else 0
@@ -455,7 +495,20 @@ def export_manifest(
                 for s in skipped
             ],
             "manifest": MANIFEST,
+            "image_labels": None,
         }
+        if coco is not None:
+            info["image_labels"] = {
+                "file": COCO_FILE,
+                "format": "coco",
+                "images": len(coco.images),
+                "annotations": len(coco.annotations),
+                "options": coco.options.to_json(),
+            }
+            created_utc = str(info["created_utc"])
+            write_text_durable(coco_tmp, json_text(coco.to_json(created_utc, description or "")))
+            rename_with_retry(coco_tmp, dest / COCO_FILE)
+            written.append(dest / COCO_FILE)
         write_text_durable(manifest_tmp, "".join(lines))
         write_text_durable(export_tmp, json_text(info))
         rename_with_retry(export_tmp, dest / EXPORT_JSON)
@@ -464,6 +517,7 @@ def export_manifest(
     except BaseException:
         manifest_tmp.unlink(missing_ok=True)
         export_tmp.unlink(missing_ok=True)
+        coco_tmp.unlink(missing_ok=True)
         for p in written:
             p.unlink(missing_ok=True)
         if created:
@@ -479,6 +533,9 @@ def export_manifest(
         n_files,
         tuple(skipped),
         with_analysis,
+        dest / COCO_FILE if coco is not None else None,
+        len(coco.images) if coco is not None else 0,
+        len(coco.annotations) if coco is not None else 0,
     )
 
 
