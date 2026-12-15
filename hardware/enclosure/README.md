@@ -21,7 +21,7 @@ A screw M2 goes through the holes of the camera of the owner and a screw M3 does
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. VERSION 1 HAS NO FRONT COVER. IT DOES NOT KEEP THE EYES OF PERSONS AND ANIMALS 100 MM FROM THE EMITTERS. READ [THE SAFETY DOCUMENT](../../docs/safety.md). DO NOT USE VERSION 1 WHERE CHILDREN OR ANIMALS CAN COME NEAR THE UNIT.**
 
-**WARNING: IN REVISION 3 THE EMITTERS ARE 130 MM ABOVE THE GROUND, LEVEL WITH THE CAMERAS. DO NOT LOOK INTO THE EMITTERS FROM THE FRONT OF THE UNIT.**
+**WARNING: IN REVISION 3 THE EMITTERS ARE 130 MM ABOVE THE GROUND, LEVEL WITH THE CAMERAS, AND THEY POINT LEVEL TO THE FRONT. THIS IS THE HEIGHT OF THE EYES OF A CRAWLING CHILD, A PET OR A PERSON WHO KNEELS NEAR THE UNIT. IN REVISION 2 THE EMITTERS WERE 20 MM TO 28 MM ABOVE THE GROUND, BEHIND THE EDGE OF THE MAT. KEEP THE EYES OF PERSONS AND ANIMALS 100 MM OR MORE FROM THE EMITTERS ([SAFETY DOCUMENT](../../docs/safety.md), SECTION 2). IF A FAILURE KEEPS THE EMITTERS ON, THE RADIATION CAN BE DANGEROUS TO THE EYES AT LESS THAN 77 MM (SECTION 2.1). DO NOT LOOK INTO THE EMITTERS FROM THE FRONT OF THE UNIT.**
 
 ## Parts
 
@@ -64,19 +64,19 @@ Positions that the script calculates from the KiCad file (x to the right seen fr
 | --- | --- | --- |
 | Board edges | −49.5 mm to 49.5 mm | 47.0 mm to 146.0 mm |
 | Centre of the emitter rows (D10 to D21) | 0.05 mm | 130.0 mm (rows at 126.5 mm and 133.5 mm) |
-| Radar module A1: pin row / centre of the module | 30.7 mm / 35.8 mm | 72.6 mm / 61.1 mm |
+| Radar module A1 (footprint turned 180 degrees): pin row / centre of the module | 30.7 mm to 40.8 mm / 35.8 mm | 72.6 mm / 61.1 mm (module 48.9 mm to 73.9 mm) |
 | J4 (CAM A) | 44.1 mm (camera A side) | 122.5 mm |
 | J5 (CAM B) | −44.0 mm (camera B side) | 122.5 mm |
 | J1 (USB-C, 15 V) | −46.3 mm (left edge) | 104.0 mm |
 | Controller board (J2, J3), USB end at the left edge | to −47.4 mm (last pin) | 49.5 mm to 74.9 mm (the two socket rows) |
 
-- **The strobe position** (the centre of the two emitter rows, on the front face of the board) relative to the centre of the baseline: x = 0.1 mm, y = +8.2 mm (8.2 mm behind the optical centres), z = 0.0 mm. The strobe is level with the baseline. The analysis uses this position. Issue #283 measures it on the unit.
+- **The strobe position** (the centre of the two emitter rows, on the front face of the board) relative to the centre of the baseline: x = 0.1 mm, y = +8.2 mm (8.2 mm behind the optical centres), z = 0.0 mm. The strobe is level with the baseline. The analysis uses this position. This position is on the front face of the board. The emitting surface of the emitters is a few millimetres farther to the front. Issue #283 measures it on the unit.
 - The camera geometry study did not calculate this strobe position. It used a strobe 50 mm above the baseline (E6, first value) and, in section 19, a strobe 100 mm below the baseline (camera bar revision 2 with tower revision 1).
 - If the optical centre is 22.3 mm in front of the camera board (a calculation of the study, section 13.1), the strobe is 20.2 mm behind the optical centres.
 - Camera B is on the left, seen from the front. Camera A is on the right. For a right-handed player, camera B is then on the side of the target (E2). The analysis uses the nominal mounting only if camera B is on that side.
 - The study gives a height of 100 mm above the mat (E4). The bar holds the optical centres 130 mm above the ground. This is 100 mm above a mat that is 30 mm thick, when the unit is on the floor.
 - If the unit is at the level of the top of the mat, the height is 130 mm. The study gives a pass at 100 mm and a fail at 200 mm for the view of the calibration fixture at 0.5 m. No calculation exists for 130 mm. To change the height, change `LENS_HEIGHT` and the bar. The board moves with the cameras.
-- The radar module is approximately 73 mm above the ground (revision 2: approximately 81 mm) and approximately 61 mm farther to the side of camera A. Issue #284 examines the radar at this position.
+- The pin row of the radar module A1 is 72.6 mm above the ground (revision 2: 81.4 mm). The footprint of A1 is turned 180 degrees on the board. Thus, on the turned board, the module is below its pin row (z = 48.9 mm to 73.9 mm). The centre of the module is approximately 61 mm above the ground (revision 2: approximately 93 mm, above its pin row). The antenna is thus approximately 32 mm lower than in revision 2. The module also moves approximately 71.5 mm to the side, toward camera A (centre x = +35.8 mm; revision 2: −35.8 mm). With a mat of 30 mm, the centre of the module is approximately 31 mm above the top of the mat (revision 2: approximately 63 mm). These values come from the KiCad file with the rotation of the footprint. Issue #284 examines the radar at this position.
 
 ## Connections
 
@@ -85,6 +85,7 @@ Positions that the script calculates from the KiCad file (x to the right seen fr
 - Each camera cable goes from the connector of the camera, in front of the bar plate and between the two rims, to J4 or J5. The distance is approximately 70 mm (from the model, not measured). A cable of 300 mm fits: tie the extra length to the slots near the camera. A shorter cable is possible. Measure it on the unit before you make it.
 - The USB-C socket J1 (15 V) and the USB sockets of the controller board are on the left edge of the board. The script keeps a box free for each plug and the first 30 mm of its cable (plug 12.5 mm x 6.5 mm x 25 mm). The smallest gap from these boxes to a part is 1.75 mm (J1 cable to the bottom rim of the bar). The bottom rim is lower (11 mm in place of 14 mm) from x = −80 mm to x = −55 mm for the plug of J1.
 - The USB cable of each camera goes through the opening in the bar to the rear of the bar.
+- On camera bar revision 3 the board is upside down. Seen from the front, the red lamp IR ON (D8) is to the right of the emitters and below them (x = 23.1 mm, z = 119.2 mm). All the silkscreen text is upside down. On J10, the SAFE position (pins 1-2) is the two pins nearer the centre of the board (pin 1 at x = −41.9 mm, pin 3 at x = −46.9 mm).
 
 ## Cable ties
 
@@ -96,6 +97,7 @@ Use cable ties of 5 mm width or less. All slots are 8 mm x 3 mm.
 | --- | --- | --- |
 | Bar, near camera A (x = 98 mm) and camera B (x = −98 mm), z = 120 mm | 1 pair each | The cable of the camera near the camera: in front of the plate (trigger and strobe cable) or behind it (USB cable). Tie the extra length of a 300 mm cable here. |
 | Bar, near J4 (x = 72 mm) and J5 (x = −72 mm), z = 120 mm | 1 pair each | The camera cable after the plug and its wires (26 mm from the board edge) |
+| Bar arms, next to the tower (x = 62 mm and x = −62 mm), z = 135 mm | 1 pair each | The cables on the rear of the bar, before they cross a gusset to the loops of the tower |
 | Wing of the bar, left of the tower (x = −67.5 mm), z = 100 mm | 1 pair | The cable of J1, on the rear face of the wing |
 | Wing of the bar, left of the tower (x = −67.5 mm), z = 62 mm | 1 pair | The USB cable of the controller board, on the rear face of the wing |
 | Rear face of the tower wall, centre, z = 135, 100, 65 and 30 mm | 4 loops | The bundle of all the cables, down the rear of the tower |
@@ -105,8 +107,8 @@ Use cable ties of 5 mm width or less. All slots are 8 mm x 3 mm.
 The path of the cables:
 
 1. Camera trigger and strobe cables: from each camera to J4 or J5 on its own side, in front of the bar plate. Tie each cable near the camera and near J4 or J5.
-2. Camera USB cables: from each camera through the opening in the bar to the rear. Tie each cable behind the bar near the camera. Then go to the centre, behind the bar, to the top loop of the tower.
-3. USB cables of the board (J1 and the controller board): from the left edge of the board to the left for approximately 55 mm, then turn to the rear, around the left edge of the wing. Tie them on the rear face of the wing. Then go to the top loop or to the second loop of the tower.
+2. Camera USB cables: from each camera through the opening in the bar to the rear. Tie each cable behind the bar near the camera and at the slots on the arm next to the tower (x = ±62 mm). Then cross the gusset near its top and go to the top loop of the tower.
+3. USB cables of the board (J1 and the controller board): from the left edge of the board to the left for approximately 55 mm, then turn to the rear, around the left edge of the wing. The plug of J1 is in front of the wing and the slots are on the rear face. Make a wide loop for the J1 cable below the camera B arm, to the left of the wing. Do not bend the cable sharply around the edge of the wing. Tie the cables on the rear face of the wing. Then cross the left gusset near its top (tie the cables at the slots on the left arm, x = −62 mm, if necessary) and go to the top loop or to the second loop of the tower.
 4. All the cables: down the rear of the tower through the four loops, as one bundle. Then on the base to the rear, through the two pairs of slots at x = ±8 mm, to the computer and to the power supply.
 
 A pull on the bundle at the rear of the base does not pull the connectors.
@@ -138,7 +140,7 @@ Two camera calibrations of the printed camera bar of revision 2 gave these value
 | Screw M3 x 6 | 4 | Board to bar. A nylon screw is better at H1, near the antenna. |
 | Screw M3 x 8 | 4 | Tower to bar, from the rear |
 | Screw M2 x 5 | 8 | Cameras |
-| Cable tie, 5 mm wide or less | approximately 14 | See "Cable ties" |
+| Cable tie, 5 mm wide or less | approximately 16 | See "Cable ties" |
 
 The tower of revision 2 has no inserts.
 
@@ -166,11 +168,11 @@ If an insert is loose or does not go in, change the diameter in the script and m
 Do the steps in this sequence.
 
 1. **Inserts.** Install the four M3 inserts in the rear face of the camera bar, and the four M3 inserts in the posts for the board (from the front). Install the eight M2 inserts in the camera supports. Hold the soldering iron in line with the hole. Each insert must be level with the face or a little below it.
-2. **Board on the bar.** Turn the board upside down: the emitters at the top, J1 and the USB end of the controller board on the left (seen from the front). Put the board on its four posts. Install four M3 x 6 screws (nylon at H1). Do not tighten them with force. Two round pads behind the board have no screw. They hold the board when you push the controller board into its sockets.
+2. **Board on the bar.** Turn the board upside down: the emitters at the top, J1 and the USB end of the controller board on the left (seen from the front). Put the board on its four posts. Install four M3 x 6 screws (nylon at H1). Do not tighten them with force. Three round pads behind the board have no screw: two behind the sockets of the controller board and one behind the radar module. They hold the board when you push the controller board into its sockets.
 3. **Cameras.** Install each camera with four M2 screws. The side with the STROBE and FSIN holes is up. Connect the camera cable to the camera before you install it.
 4. **Bar on the tower.** Put the rear face of the bar on the front face of the tower wall. The tops are level. Install four M3 x 8 screws from the rear of the tower. A screwdriver can reach the screws with the board installed.
-5. **Cables and cable ties.** Connect camera A to J4 and camera B to J5. Connect the USB cables. Attach the cables with cable ties as the section "Cable ties" tells.
-6. **Calibration.** Do the camera calibration again (issue #283).
+5. **Cables and cable ties.** Put the shunt on J10 pins 1-2 (SAFE) or disconnect the USB-C power supply before you work on the cameras, the lenses, the filters or the cables. Connect camera A to J4 and camera B to J5. Connect the USB cables. Attach the cables with cable ties as the section "Cable ties" tells.
+6. **Calibration.** Put the shunt on J10 pins 1-2 (SAFE) or disconnect the USB-C power supply before you work on the cameras, the lenses, the filters or the cables. Do the camera calibration again (issue #283).
 
 If the image of a camera is not upright, remove the camera, turn it and install it again. The four holes are in a square.
 
@@ -178,6 +180,8 @@ If the image of a camera is not upright, remove the camera, turn it and install 
 
 - Put the unit on the ground, 0.5 m to 0.7 m from the ball, with the front to the ball.
 - Do the camera calibration after you install the cameras, and again each time you loosen a camera screw.
+- Do the camera calibration again each time you remove the bar from the tower. A bar that is not fully flat can bend a small quantity when you screw it on the tower, and this can change the turns of the cameras.
+- Put the shunt on J10 pins 1-2 (SAFE) or disconnect the USB-C power supply before you work on the cameras, the lenses, the filters or the cables.
 - Rubber feet below the base prevent movement. The base has four holes of 4.5 mm for screws or pins. The cable ties below the base need the space of the rubber feet.
 
 ## Change the dimensions
@@ -187,7 +191,7 @@ If the image of a camera is not upright, remove the camera, turn it and install 
 3. Run `python3 make_enclosure.py` (add `--render` for the pictures). The script needs `cadquery`, `trimesh` and `shapely`. It reads `../timing-strobe-board/timing-strobe-board.kicad_pcb`.
 4. The script makes the files again and does the checks. A check that fails stops the script with an error.
 
-The checks of the script:
+The checks of the script (77 checks in this commit; all pass):
 
 | Check | Result (this commit) |
 | --- | --- |
@@ -196,8 +200,8 @@ The checks of the script:
 | View of each camera (a pyramid of 25.0 degrees x 16.2 degrees about the turned axis, to 2 m): no part of the bar, the tower, the board, its envelope or the plugs is in it | Pass. Smallest margin 45.8 degrees (the component envelope) |
 | The camera ends of the bar (x beyond ±104 mm) are the same as `enclosure-v1-camera-bar-r2.step` | Pass (difference 0.0000 mm³) |
 | The camera geometry: baseline, turn, crossing point, E2 | Pass |
-| The posts, the pads, the bar screws and the space for a screwdriver behind each bar screw | Pass |
-| The slots are open and at 2 mm or more from a post, a pad, a screw boss or a camera support | Pass |
+| The posts, the three support pads, the bar screws and the space for a screwdriver behind each bar screw. Each support pad is 1 mm or more from each through-hole pad and lead (in the plane of the board) | Pass. Smallest distance 4.50 mm (pad 1 to J3 pin 20) |
+| The slots are open, the tower does not close the rear of a slot, and each slot is at 2 mm or more from a post, a pad, a screw boss or a camera support | Pass (16 slots) |
 | The camera bar fits the bed of the P1S (5 mm margin, front left area) | Pass. 4.15 mm spare |
 | No downward surface steeper than 50 degrees from the vertical, except bridges shorter than 10 mm | Pass. Longest bridge 4.0 mm |
 
