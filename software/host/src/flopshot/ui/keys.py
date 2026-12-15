@@ -286,7 +286,7 @@ LABEL_KEY_HELP: tuple[tuple[str, str], ...] = (
     ("Arrows", "move the item 1 px (Shift: 10 px)"),
     ("Ctrl+Arrows", "move the club point only"),
     ("[ ]  - +", "smaller / larger (Shift: 5 px)"),
-    ("0 to 9", "flash of the item; ` (back quote): flash not known"),
+    ("0 to 9", "the flash of the item; ` (back quote): not known"),
     ("A / P", "at rest (ball) / partial: yes or no"),
     ("B / K", "a mouse drag adds a ball circle / a club box"),
     (

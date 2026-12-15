@@ -242,11 +242,11 @@ def with_attributes(
 ) -> Geometry:
     values: dict[str, Any] = {}
     if flash != "keep":
-        values["flash"] = flash
+        values.update(flash=flash)
     if partial != "keep":
-        values["partial"] = partial
+        values.update(partial=partial)
     if at_rest != "keep" and isinstance(geometry, NewBall):
-        values["at_rest"] = at_rest
+        values.update(at_rest=at_rest)
     return replace(geometry, **values) if values else geometry
 
 
