@@ -261,7 +261,7 @@ def frame_file_problem(record_dir: Path, file: object) -> str:
 
 def _drop_bad_frame_files(record: ShotRecord, record_dir: Path) -> None:
     """A frame file name that is not a plain file name in the record folder is ignored (the
-    frame then has no image file). The log tells the problem."""
+    frame then has no image file). The log and ``record.frame_problems`` tell the problem."""
     for camera, cam in record.cameras.items():
         for frame in cam.frames:
             if frame.file is None:
@@ -275,6 +275,7 @@ def _drop_bad_frame_files(record: ShotRecord, record_dir: Path) -> None:
                     frame.frame,
                     problem,
                 )
+                record.frame_problems[(camera, frame.frame)] = problem
                 frame.file = None
 
 
