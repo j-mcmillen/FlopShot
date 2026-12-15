@@ -175,11 +175,13 @@ class CalibrationManager:
         # epoch (review R1-N1).
         self._state_epoch = 0
         # Review R1-N1: the session calibration result that was made in this state (this
-        # epoch), and its fixture definition. The presence check uses only this result; else
-        # the rule without a result (at most one ball image in each frame). A result of an
+        # epoch), and its fixture definition. The presence check uses only this result for the
+        # non-tee ball check, and always checks the complete image (issue #247). A result of an
         # earlier state, or a restored result, can be of an older pose of the fixture.
         self._state_scal: SessionCalibration | None = None
+        self._state_cam_cal: CameraCalibration | None = None
         self._state_fdef: FixtureDefinition | None = None
+        self._state_entered_ns: int = self.core.clock.now_ns()
         # The calibration numbers of the solve jobs of this epoch that did not end. While
         # one is in flight, no presence job starts and no presence result is used.
         self._pending_solves: set[int] = set()
@@ -195,6 +197,12 @@ class CalibrationManager:
         self._lit_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
             "a": deque(maxlen=16),
             "b": deque(maxlen=16),
+        }
+        # Only lit watch frames that arrive while the current calibration state is active go into
+        # the presence check: pre-lock empty frames must not clear a newly locked gate.
+        self._presence_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
+            "a": deque(maxlen=32),
+            "b": deque(maxlen=32),
         }
         # The recent `watch` and `state` lines of the controller and the last `watch` `start`
         # line, for link.txt of a calibration record (review F4 of #202).
@@ -343,8 +351,13 @@ class CalibrationManager:
         self._state_epoch += 1
         # Review R1-N1: a new epoch has no result and no solve job of its own yet.
         self._state_scal = None
+        self._state_cam_cal = None
         self._state_fdef = None
         self._pending_solves.clear()
+        self._presence_watch["a"].clear()
+        self._presence_watch["b"].clear()
+        if active:
+            self._state_entered_ns = self.core.clock.now_ns()
         if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
             self.core.arm.ball_absent("session calibration")
         elif not active:
@@ -688,7 +701,9 @@ class CalibrationManager:
 
         session_folder = self.core.session.folder
 
-        def job() -> tuple[FixtureSolveResult, int, FixtureDefinition | None, dict[str, Any]]:
+        def job() -> tuple[
+            FixtureSolveResult, int, FixtureDefinition | None, dict[str, Any], CameraCalibration
+        ]:
             res = solve_fixture(
                 fa,
                 fb,
@@ -709,7 +724,7 @@ class CalibrationManager:
                 extra={**res.result_fields(fdef), "reference_geometry": geom},
                 update_session_json=False,
             )
-            return res, cal_num, fdef, geom
+            return res, cal_num, fdef, geom, cam_cal
 
         def job_of_epoch() -> tuple[int, int, Any]:
             """The epoch and the number go back to the core also when the solve fails, so
@@ -751,12 +766,14 @@ class CalibrationManager:
         return link_lines(lines)
 
     def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
-        latest_ns = 0
+        latest_ns: int | None = None
         for cam, t_ns, img in lit_images:
             if cam in ("a", "b") and isinstance(img, np.ndarray) and img.ndim == 2:
                 self._lit_watch[cam].append((t_ns, img))
-                latest_ns = max(latest_ns, t_ns)
-        if latest_ns == 0:
+                if self.session_cal_active and t_ns >= self._state_entered_ns:
+                    self._presence_watch[cam].append((t_ns, img))
+                latest_ns = t_ns if latest_ns is None else max(latest_ns, t_ns)
+        if latest_ns is None:
             return
 
         if self.session_cal_active:
@@ -764,16 +781,25 @@ class CalibrationManager:
             # its result is not known yet, and the frames show the fixture of this state.
             if self._presence_in_flight or self._pending_solves:
                 return
-            cutoff = latest_ns - PRESENCE_WINDOW_NS
-            fa = [im for t, im in self._lit_watch["a"] if t >= cutoff]
-            fb = [im for t, im in self._lit_watch["b"] if t >= cutoff]
-            if len(fa) >= PRESENCE_MIN_FRAMES and len(fb) >= PRESENCE_MIN_FRAMES:
+            times = [t for c in ("a", "b") for t, _ in self._presence_watch[c]]
+            if not times:
+                return
+            cutoff = max(times) - PRESENCE_WINDOW_NS
+            fa_timed = sorted(
+                ((t, im) for t, im in self._presence_watch["a"] if t >= cutoff),
+                key=lambda item: item[0],
+            )
+            fb_timed = sorted(
+                ((t, im) for t, im in self._presence_watch["b"] if t >= cutoff),
+                key=lambda item: item[0],
+            )
+            if len(fa_timed) >= PRESENCE_MIN_FRAMES and len(fb_timed) >= PRESENCE_MIN_FRAMES:
                 self._presence_in_flight = True
-                fa_use = list(fa[-PRESENCE_MIN_FRAMES:])
-                fb_use = list(fb[-PRESENCE_MIN_FRAMES:])
+                fa_use = [im for _, im in fa_timed[-PRESENCE_MIN_FRAMES:]]
+                fb_use = [im for _, im in fb_timed[-PRESENCE_MIN_FRAMES:]]
                 # Only the result of this state (R1-N1); None: the rule without a result.
                 last_scal = self._state_scal
-                cam_cal = self._camera_values
+                cam_cal = self._state_cam_cal or self._camera_values
                 fdef = self._state_fdef
                 epoch = self._state_epoch
                 self.core._disk_jobs.submit(
@@ -906,10 +932,11 @@ class CalibrationManager:
                 self.core.error("calibration", f"Session calibration failed: {error}")
                 self.publish(f"Session calibration error: {error}")
                 return
-            res, cal_num, fdef_used, geom = outcome
+            res, cal_num, fdef_used, geom, cam_cal_used = outcome
             if job_epoch == self._state_epoch and res.calibration.status != "fail":
                 # The result of this state: the presence check uses it (review R1-N1).
                 self._state_scal = res.calibration
+                self._state_cam_cal = cam_cal_used
                 self._state_fdef = fdef_used
             self.solve_result = res
             self.fixture_definition = fdef_used
