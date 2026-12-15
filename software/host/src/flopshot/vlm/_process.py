@@ -19,7 +19,19 @@ from pathlib import Path
 from flopshot.vlm.interface import LabellerError, LabellerUnavailable, scrub
 
 IMAGE_STEM = "frame"
+#: The API key variables of each model service. A command line tool of one service does not get
+#: the keys of the other services (and ``claude`` by default not its own key either).
+ANTHROPIC_KEY_VARIABLES = ("ANTHROPIC_API_KEY",)
+GEMINI_KEY_VARIABLES = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
 MAX_OUTPUT_TEXT = 300
+
+
+def child_environment(remove: Sequence[str]) -> dict[str, str]:
+    """A copy of the environment of the app without the variables ``remove``."""
+    env = dict(os.environ)
+    for name in remove:
+        env.pop(name, None)
+    return env
 
 
 @dataclass(frozen=True)

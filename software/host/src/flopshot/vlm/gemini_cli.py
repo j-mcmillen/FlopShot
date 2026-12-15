@@ -1,7 +1,8 @@
 """Backend "gemini_cli": the Gemini CLI ``gemini`` in headless mode.
 
 It uses the account that the user logged in to with ``gemini`` (or the key in the settings of
-the tool). The app gives no key.
+the tool). The app gives no key. The child does not get the API keys of the other services
+(``ANTHROPIC_API_KEY``).
 
 The command (Gemini CLI documentation, "Headless mode reference" and "CLI reference"):
 
@@ -22,7 +23,6 @@ The command (Gemini CLI documentation, "Headless mode reference" and "CLI refere
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -67,6 +67,11 @@ class GeminiCliLabeller:
             self.model,
         ]
 
+    def environment(self) -> dict[str, str]:
+        """The environment of the child, without the API keys of the other services
+        (``ANTHROPIC_API_KEY``). The Gemini keys stay: the tool can use them."""
+        return _process.child_environment(_process.ANTHROPIC_KEY_VARIABLES)
+
     def label(self, request: LabelRequest) -> LabelResult:
         command = self.command()
         data = request.image_bytes()
@@ -78,7 +83,7 @@ class GeminiCliLabeller:
             suffix,
             build_prompt(request),
             self.timeout_s,
-            dict(os.environ),
+            self.environment(),
             SERVICE,
         )
         report = _read_report(out)
