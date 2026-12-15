@@ -242,11 +242,11 @@ def with_attributes(
 ) -> Geometry:
     values: dict[str, Any] = {}
     if flash != "keep":
-        values["flash"] = flash
+        values.update(flash=flash)
     if partial != "keep":
-        values["partial"] = partial
+        values.update(partial=partial)
     if at_rest != "keep" and isinstance(geometry, NewBall):
-        values["at_rest"] = at_rest
+        values.update(at_rest=at_rest)
     return replace(geometry, **values) if values else geometry
 
 
@@ -393,6 +393,23 @@ def complete_resolutions(
     return out
 
 
+def unresolved(
+    annotations: Annotations, camera: str, frame: int, kinds: Sequence[str], command: Command
+) -> list[int]:
+    """The current items of ``kinds`` from a different source that a completion command does
+    not resolve, in ``annotations`` (a newer read of the file). Not empty: a different program
+    added an item after the view read the file (section 5.9.6, "Completion fails").
+
+    The view checks this in the write job, because ``write_command`` compares only the states
+    that the command changes (see the report of task V9-T2)."""
+    changed = {item_id for item_id, _old, _new in command.state_changes}
+    return [
+        i.id
+        for i in annotations.current_items(camera=camera, frame=frame)
+        if i.type in kinds and i.source != "human" and i.id not in changed
+    ]
+
+
 def tag_command(
     annotations: Annotations, camera: str, frame: int, tag: str, utc: str
 ) -> tuple[Command, str]:
@@ -452,9 +469,9 @@ def frame_state_text(annotations: Annotations, camera: str, frame: int) -> str:
     return "; ".join(parts)
 
 
-def frame_done(annotations: Annotations, camera: str, frame: int) -> bool:
-    """True if a person completed the frame for ball (the first kind of the milestone)."""
-    state = store.frame_state(annotations, camera, frame, "ball")
+def frame_done(annotations: Annotations, camera: str, frame: int, kind: str = "ball") -> bool:
+    """True if a person completed the frame for the kind."""
+    state = store.frame_state(annotations, camera, frame, kind)  # type: ignore[arg-type]
     return state in (FrameState.HUMAN_WITH_LABELS, FrameState.HUMAN_NO_OBJECT)
 
 
