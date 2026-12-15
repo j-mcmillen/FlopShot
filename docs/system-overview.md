@@ -46,7 +46,7 @@ FlopShot has a hardware portion and a software portion.
 | RFbeam K-LC2 radar module | 1 | Side radar. Installs on the board by hand. |
 | USB-C power supply with USB Power Delivery and a 15 V output | 1 | Supplies the strobe and the radar. |
 | Computer | 1 | Operates the computer software and the simulator software. |
-| Enclosure | 1 | Holds the cameras above the board. Not designed at this time. |
+| Enclosure | 1 | Holds the two cameras and the board. Version 1, camera bar revision 3 (design; the printed unit is revision 2): the board is between the cameras, with the emitters level with the cameras ([hardware/enclosure](../hardware/enclosure/README.md)). |
 
 Cables:
 
