@@ -428,10 +428,10 @@ The state of a frame uses the examinations of all versions of a source. The revi
 
 Rules:
 
-- **New examination.** A new examination of a source outdates the older current examination of the same source and kind in that frame. It also outdates the older current items of the same source and kind in that frame. Thus a trained detector does not outdate the items of the first detector.
+- **New examination.** A new examination of a source outdates the older current examination of the same source and kind in that frame. It also outdates the older current items of the same source and kind in that frame. Thus a trained detector does not outdate the items of the first detector. The image label store finds the older items in the content of the file at the time of the write. Thus an item that a different program wrote after the source read the file is also outdated.
 - **Human examination.** A new human examination does not change an older human examination or a human item.
 - **Complete a frame.** The labelling tool writes one examination with the source `"human"` for each kind that the person completes. In the same command, the person confirms, corrects or removes each current item of these kinds from a different source. For two kinds, the command contains two examinations with the same `utc`.
-- **Completion fails.** The command must resolve each current item of the completed kinds from a different source. If not, the image label store refuses the command. This occurs if a different program added an item after the tool read the file. The tool then reads the file again and shows the new items to the person.
+- **Completion fails.** The command must resolve each current item of the completed kinds from a different source. If not, the image label store refuses the command. The store does this check against the content of the file at the time of the write, not against the copy that the tool read. This occurs if a different program added an item after the tool read the file. The tool then reads the file again and shows the new items to the person.
 - **Examination after a person.** A source can examine the frame again after a human examination, for example a newer detector. Its new items stay current. The frame stays "examined by a person". The review queue can show the frame again if the new items do not agree with the human items.
 - **Tags.** An image tag does not have an examination. A frame without a tag is not a statement that the condition is absent.
 
@@ -510,8 +510,8 @@ Rules of the store for the values of a command (task V9-T1):
 
 - A builder refuses a bad value with `ValueError`: a coordinate that is not a finite number, `r` not more than 0, a box with a minimum that is not less than its maximum, a `flash` less than 0, a `confidence` out of 0 to 1, a confidence or a `source_version` for `"human"`, a `prompt_version` for a source that is not `"vlm"`, a tag name that is not a standard tag and does not start with `user_`.
 - `write_command` refuses a new item on a frame that is not in `shot.json` or has no image file, and a club box out of the frame (section 5.9.3).
-- If the same source (same `source_version`) already has the same current tag in the frame, `examine` does not add it again. Thus a second run of a VLM does not add a second `glare` tag.
-- A correction copies `flash` and `at_rest` from the first old item that has a value (two sources for one object), and `partial` if the first old item has `true`. A confirmation copies them from the selected item first.
+- If the same source (same `source_version` and same `prompt_version`) already has the same current tag in the frame, `examine` does not add it again. Thus a second run of a VLM does not add a second `glare` tag.
+- A correction copies `flash` and `at_rest` from the first old item that has a value (two sources for one object), and `partial` if the first old item has `true`. A confirmation copies them from the selected item first. The person can also give a value. The builders have a value "keep" (`KEEP`) for this copy, different from `null`: a person can set `flash` or `at_rest` back to `null` (not known) and `partial` to `false`.
 - The store also refuses a command that makes an item current while a current item has its id in `replaces`. This is the rule of undo in section 5.9.7, applied to each command.
 
 #### 5.9.10 What the export for training needs
