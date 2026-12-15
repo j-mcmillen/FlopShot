@@ -21,7 +21,7 @@ from flopshot.vlm.interface import (
     LabelResult,
     error_text,
 )
-from flopshot.vlm.prompt import ANSWER_SCHEMA, PROMPT_VERSION, build_prompt, parse_answer
+from flopshot.vlm.prompt import ANSWER_SCHEMA, build_prompt, parse_result
 
 NAME = "gemini_api"
 KEY_VARIABLES = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
@@ -91,18 +91,5 @@ class GeminiApiLabeller:
         text = getattr(response, "text", None)
         if not text:
             raise LabellerError("Gemini API: the answer has no text (blocked or empty)")
-        try:
-            items, rejected = parse_answer(text, request)
-        except ValueError as exc:
-            raise LabellerError(f"Gemini API: the answer is not usable: {exc}") from None
         model = getattr(response, "model_version", None) or self.model
-        return LabelResult(
-            NAME,
-            str(model),
-            PROMPT_VERSION,
-            request.camera,
-            request.frame,
-            request.kinds,
-            items,
-            rejected,
-        )
+        return parse_result(NAME, "Gemini API", str(model), text, request)
