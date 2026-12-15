@@ -390,6 +390,7 @@ class TeeManager:
         self._drop_since_ns: int | None = None  # feeds dropped since (a slow detector)
         self._gate_before: TeeStatus | None = None
         self._gate_lit: bool | None = None
+        self._ended_open_gate: tuple[TeeStatus | None, bool] | None = None
         self.gone: GoneCheck | None = None
         self._infos: dict[int, TeeInfo] = {}  # record number -> the object tee
 
@@ -688,6 +689,7 @@ class TeeManager:
         if self._started_arm_no == arm_no:
             return
         self._started_arm_no = arm_no
+        self._ended_open_gate = None
         self._clear_status()
         run = self._open_run()
         start = self._run_start(run) if run is not None else None
@@ -698,6 +700,7 @@ class TeeManager:
         if not isinstance(prep, TeePrep):
             return
         self.sync_arm()
+        self._ended_open_gate = None
         self.arm_prep = prep
         if prep.unknown:
             self.idle_prep = prep  # the reason shows in IDLE too (the arm did not go)
@@ -924,6 +927,17 @@ class TeeManager:
             d = round(self._delay_ns(run, camera))
             run.split_ns[camera] = d + (f_last + max(trigger_ns, f_last)) // 2
 
+    def _keep_info(self, number: int, before: TeeStatus | None, lit: bool | None) -> None:
+        self._infos[number] = TeeInfo(
+            gate="open",
+            lit=lit,
+            ready_dx_mm=_rounded(None if before is None else before.dx_mm),
+            ready_dy_mm=_rounded(None if before is None else before.dy_mm),
+            still_s=_rounded(None if before is None else before.still_for_s, 2),
+        )
+        while len(self._infos) > KEEP_RUNS:
+            self._infos.pop(next(iter(self._infos)))
+
     def on_shot_started(self, number: int, shot_id: int | None) -> None:
         """A new shot record. With the gate open, it gets the object ``tee``."""
         shot = self._last_shot
@@ -934,7 +948,18 @@ class TeeManager:
         self.gate = "closed" if self.gate is not None else None  # R12: closes at the shot
         self._gate_ok = self._gate_unknown = False
         self.watch = False
-        if gate != "open" or not self.active:
+        ended_open = self._ended_open_gate
+        self._ended_open_gate = None
+        if not self.active:
+            if gate == "open" and ended_open is not None:
+                # A ``stop`` ack can end the arm before the interrupted ``shot`` line arrives.
+                before, lit = ended_open
+                self._keep_info(number, before, lit)
+                self.publish(force=True)
+                return
+            self.publish()
+            return
+        if gate != "open":
             self.publish()
             return
         if not confirmed:
@@ -953,15 +978,7 @@ class TeeManager:
         )
         if self.session_mode() == "trigger":
             self._reset_detector()  # review X4: no watch frame of before the shot counts
-        self._infos[number] = TeeInfo(
-            gate="open",
-            lit=self._gate_lit,
-            ready_dx_mm=_rounded(None if before is None else before.dx_mm),
-            ready_dy_mm=_rounded(None if before is None else before.dy_mm),
-            still_s=_rounded(None if before is None else before.still_for_s, 2),
-        )
-        while len(self._infos) > KEEP_RUNS:
-            self._infos.pop(next(iter(self._infos)))
+        self._keep_info(number, before, self._gate_lit)
         self.publish(force=True)
 
     def _setting_ms(self, shot: Shot | None, name: str, default: int) -> int:
@@ -1024,9 +1041,32 @@ class TeeManager:
     def _end_arm(self, t_ns: int) -> None:
         """The end of the arm: no gate, no watch frames, a status of a new arm is needed for
         ``ball present``; a gone check that did not start does not run."""
+        if (
+            self.arm_prep is not None
+            and self.arm_prep.on
+            and (
+                self.gate == "open"
+                or self._gate_ok
+                or self._gate_unknown
+                or self.core.arm.gate_open_out
+            )
+        ):
+            # Keep the open-gate status for one shot if a ``stop`` ack arrives before its
+            # ``shot`` line.
+            if self._gate_ok:
+                before, lit = self._gate_before, bool(self._gate_lit)
+            else:
+                run = self.runs[-1] if self.runs else None
+                trigger = self.session_mode() == "trigger"
+                lit = bool(trigger and (run.lit if run is not None else self.arm_prep.want.lit))
+                before = self.status
+            self._ended_open_gate = (before, lit)
+        else:
+            self._ended_open_gate = None
         self._close_runs(t_ns)
         self.gate, self.watch = None, False
         self._gate_ok = self._gate_unknown = False
+        self._gate_before = self._gate_lit = None
         self.arm_prep = None
         g = self.gone
         if g is not None and g.started_at_ns is None:
@@ -1051,6 +1091,7 @@ class TeeManager:
     def on_restart(self) -> None:
         self.sync_arm()
         self._end_arm(self.core.now_ns())
+        self._ended_open_gate = None
         self.gone = None
         self._idle_key = None
         self.idle_prep = None
