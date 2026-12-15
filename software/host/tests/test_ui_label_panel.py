@@ -418,9 +418,8 @@ def test_the_real_editor_writes_under_the_session_lock_and_tells_a_conflict(
     press(panel, K.Key_Space)
     assert len(current(record(session), type="ball", source="human")) == 1
     seed_finder(record(session), items=BALLS[:1])  # a different program outdates the items
-    # The view still shows the old items: the second ball is outdated in the file.
-    press(panel, K.Key_Tab)
-    press(panel, K.Key_Tab)
+    # The view still shows the old items; Space selected the second ball, which is outdated
+    # in the file now.
     selected = panel.annotations.item(panel.selected)
     assert selected is not None and selected.source == "finder"
     press(panel, K.Key_Delete)
