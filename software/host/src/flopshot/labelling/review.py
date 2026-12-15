@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.storage import annotations as store
-from flopshot.storage.annotations import Annotations, FrameState, Item
+from flopshot.storage.annotations import Annotations, FrameState, Item, Kind
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ BALL_RADIUS_AGREE_PX = 2.0
 CLUB_AGREE_PX = 3.0
 #: An item of a source with a confidence less than this goes into the queue. First value.
 LOW_CONFIDENCE = 0.5
-KINDS = ("ball", "club")
+KINDS: tuple[Kind, ...] = ("ball", "club")
 
 
 class Reason(IntEnum):
@@ -109,11 +109,12 @@ def agree(a: Item, b: Item) -> bool:
     if a.type != b.type:
         return False
     if a.type == "ball":
-        if None in (a.x, a.y, a.r, b.x, b.y, b.r):
+        ax, ay, ar, bx, by, br = a.x, a.y, a.r, b.x, b.y, b.r
+        if ax is None or ay is None or ar is None or bx is None or by is None or br is None:
             return False
         return (
-            math.hypot(a.x - b.x, a.y - b.y) <= BALL_CENTRE_AGREE_PX  # type: ignore[operator]
-            and abs(a.r - b.r) <= BALL_RADIUS_AGREE_PX  # type: ignore[operator]
+            math.hypot(ax - bx, ay - by) <= BALL_CENTRE_AGREE_PX
+            and abs(ar - br) <= BALL_RADIUS_AGREE_PX
         )
     if a.type == "club":
         names = ("box_x_min", "box_y_min", "box_x_max", "box_y_max", "x", "y")
@@ -183,7 +184,7 @@ def frame_reasons(annotations: Annotations, camera: str, frame: int) -> tuple[li
     reasons: set[Reason] = set()
     details: list[str] = []
     for kind in KINDS:
-        state = store.frame_state(annotations, camera, frame, kind)  # type: ignore[arg-type]
+        state = store.frame_state(annotations, camera, frame, kind)
         exams = newest_versions(annotations, camera, frame, kind)
         human_done = state in (FrameState.HUMAN_WITH_LABELS, FrameState.HUMAN_NO_OBJECT)
         if human_done:
@@ -214,15 +215,14 @@ def frame_reasons(annotations: Annotations, camera: str, frame: int) -> tuple[li
                     details.append(
                         f"{kind}: {first.source_version} {len(a)}, {second.source_version} {len(b)}"
                     )
-        low = [
-            i
+        low_conf = [
+            float(i.confidence)
             for i in annotations.current_items(camera=camera, frame=frame, type=kind)
             if i.source != "human" and i.confidence is not None and i.confidence < LOW_CONFIDENCE
         ]
-        if low:
+        if low_conf:
             reasons.add(Reason.LOW_CONFIDENCE)
-            lowest = min(i.confidence for i in low)  # type: ignore[type-var]
-            details.append(f"{kind}: confidence {lowest:.2f}")
+            details.append(f"{kind}: confidence {min(low_conf):.2f}")
     ball_state = store.frame_state(annotations, camera, frame, "ball")
     if ball_state is FrameState.NOT_EXAMINED:
         labels = [

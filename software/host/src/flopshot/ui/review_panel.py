@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot.dataset.index import same_folder
 from flopshot.labelling import review
 
 Job = Callable[[], Any]
@@ -193,12 +194,8 @@ class ReviewPanel(QWidget):
         for n, entry in enumerate(self.entries):
             if (
                 folder is not None
-                and Path(entry.folder) == Path(folder)
-                and (
-                    entry.camera,
-                    entry.frame,
-                )
-                == key
+                and same_folder(entry.folder, folder)
+                and (entry.camera, entry.frame) == key
             ):
                 row = n + 1
                 break

@@ -1298,7 +1298,7 @@ def _newer_examination(annotations: Annotations, item: Item) -> bool:
     if kind is None:
         return False
     return any(
-        ex.id > item.id and ex.kind == kind and ex.id != item.id
+        ex.id > item.id and ex.kind == kind
         for ex in annotations.current_items(
             camera=item.camera,
             frame=item.frame,
@@ -1374,11 +1374,15 @@ def _check_new_items(
     """The frame of each new item must be in shot.json with an image file; a club box stays in
     the frame (section 5.9.3)."""
     for raw in command.new_items:
-        key = (raw.get("camera"), raw.get("frame"))
-        frame = frames.get(key) if frames is not None else None  # type: ignore[arg-type]
+        camera, frame_no = raw.get("camera"), raw.get("frame")
+        frame = (
+            frames.get((camera, frame_no))
+            if frames is not None and isinstance(camera, str) and _is_int(frame_no)
+            else None
+        )
         if frame is None:
             raise ValueError(
-                f"{record}: camera {key[0]} frame {key[1]} is not in shot.json or has no image"
+                f"{record}: camera {camera} frame {frame_no} is not in shot.json or has no image"
             )
         if raw.get("type") != "club" or frame.width is None or frame.height is None:
             continue

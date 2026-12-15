@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import concurrent.futures
 from pathlib import Path
+from typing import Literal
 
 from flopshot.dataset.edit import EditError, EditResult, RunningSession
 from flopshot.dataset.index import RecordSummary, same_folder
@@ -142,12 +143,13 @@ def _summary(session_folder: Path, number: int, kind: str, record_dir: Path) -> 
     """A small ``RecordSummary`` for the result (only the identity of the record is true)."""
     if kind not in names.RECORD_KINDS:
         raise ValueError(f"bad record kind {kind!r}")
+    record_kind: Literal["shot", "missed"] = "shot" if kind == names.SHOT else "missed"
     return RecordSummary(
         session_folder=session_folder,
         session_name=session_folder.name,
         session_start_utc="",
         number=number,
-        kind=kind,  # type: ignore[arg-type]
+        kind=record_kind,
         folder=record_dir,
         created_utc="",
         verdict=None,
