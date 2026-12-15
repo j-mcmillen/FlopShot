@@ -44,9 +44,11 @@ the arm time) follows the firmware source (issue #167, ``flopshot.sim.records``,
 text), for normal and played shots (``flopshot.sim.play.halt_played_records``). The console
 waits for the end of a running flash sequence: the ``ack`` of a ``stop`` or ``disarm`` in the
 sequence, and the lines after it, come at the end of the sequence (``_console``). A fault in
-the sequence is found at its end. Not modelled there: the order of the ``ack`` and the shot
-lines after a ``stop`` is a race in the firmware (the shot task has a higher priority than
-the console); the simulator sends the ``ack`` first. The edges of the shutters stay those of
+the sequence is found at its end. With ``stop_shot_before_ack=False`` (the default), the
+simulator sends the ``ack`` of a ``stop`` before the shot lines and the ``state`` record
+``idle``; with ``stop_shot_before_ack=True``, it sends the shot lines and the ``state``
+record ``idle`` before the ``ack``, to model the race of the firmware (where the shot task
+has a higher priority than the console). The edges of the shutters stay those of
 the model (a real shutter closes at the end of its exposure, also without a flash).
 
 Not modelled: the refusal "The last watch frame did not end in time", a ``stop`` that arrives
@@ -173,6 +175,14 @@ class _Result:
     #: lock) ``then`` gives the result. The lines that arrive meanwhile wait (one console).
     then: Callable[[], _Result] | None = None
     wait_s: float = 0.0
+    #: With ``stop_shot_before_ack``: wait until the shot lines and ``state`` ``idle`` went.
+    wait_idle: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingAck:
+    send: Callable[[], None]
+    wait_idle: bool = False
 
 
 class SimController:
@@ -193,6 +203,7 @@ class SimController:
         proto: int = PROTO,
         watch_late_us: Callable[[int], int] | None = None,
         stop_records_delay_s: float = STOP_RECORDS_DELAY_S,
+        stop_shot_before_ack: bool = False,
         player: SessionPlayer | None = None,
     ) -> None:
         """``on_camera_trigger``: a test hook, called with the controller time (us) of each
@@ -212,6 +223,9 @@ class SimController:
 
         ``stop_records_delay_s``: the time from the ack of ``stop`` to the last records.
 
+        ``stop_shot_before_ack``: if True, a ``stop`` during a shot sends its ``ack`` after
+        the shot lines and the ``state`` record ``idle`` (default False: ``ack`` first).
+
         ``player``: a session player (NOT A FIRMWARE FUNCTION, ``flopshot.sim.play``). Each
         shot then plays the next record of a synthetic session, and the player tells when the
         next shot is due. The rules of the arm and of the ball gate do not change: a shot
@@ -224,6 +238,7 @@ class SimController:
         self.on_watch_frame = on_watch_frame
         self.watch_late_us = watch_late_us
         self.stop_records_delay_s = stop_records_delay_s
+        self.stop_shot_before_ack = stop_shot_before_ack
         self.output = output
         self._rng = random.Random(seed)
         self._seed = self._rng.randrange(2**31)
@@ -266,7 +281,8 @@ class SimController:
         # The console waits for the end of a flash sequence (strobe_disarm, strobe.c 643-653):
         # the lines and the acks that wait, and the end of the wait.
         self._console_until_us: int | None = None
-        self._console: deque[Any] = deque()
+        self._console: deque[str | _PendingAck] = deque()
+        self._console_active = False
         self._shot: ShotRun | None = None
         self._lockout_end_us = 0
         self._next_auto_us = 0
@@ -566,26 +582,48 @@ class SimController:
         """One line from the computer (without the line end)."""
         self.lines_received.append(line)
         with self._lock:
-            if self._console or self._console_busy():
-                self._console.append(line)  # the console waits for the flash sequence
+            if self._console_active or self._console or self._console_busy():
+                # The console waits for the flash sequence, the active command, or the shot ack.
+                self._console.append(line)
                 return
-        self._handle(line)
+            self._console_active = True
+            gen = self._boot_gen
+        try:
+            self._handle(line)
+        finally:
+            with self._lock:
+                if gen == self._boot_gen:
+                    self._console_active = False
 
     def _console_busy(self) -> bool:
         until = self._console_until_us
         return until is not None and self.clock.now_us() < until
 
     def _run_console(self) -> None:
-        """The lines and the acks that waited for the end of a flash sequence."""
+        """The lines and the acks that waited for the flash sequence or for IDLE."""
         while True:
             with self._lock:
-                if not self._console or self._console_busy():
+                if self._console_active or not self._console or self._console_busy():
+                    return
+                head = self._console[0]
+                if (
+                    isinstance(head, _PendingAck)
+                    and head.wait_idle
+                    and self._idle_due_us is not None
+                ):
                     return
                 item = self._console.popleft()
-            if callable(item):
-                item()
-            else:
-                self._handle(item)
+                self._console_active = True
+                gen = self._boot_gen
+            try:
+                if isinstance(item, _PendingAck):
+                    item.send()
+                else:
+                    self._handle(item)
+            finally:
+                with self._lock:
+                    if gen == self._boot_gen:
+                        self._console_active = False
 
     def _handle(self, line: str) -> None:
         req: int | None = None
@@ -598,24 +636,34 @@ class SimController:
             req, command = parsed
         if not command:
             return
+        word = command.split()[0]
+        delay = self.output.faults.ack_delay_s.get(word, 0.0)
         with self._lock:
             gen = self._boot_gen
             self._current_req = req
             result = self._do(command)
-            busy = self._console_busy()
-        word = command.split()[0]
-        delay = self.output.faults.ack_delay_s.get(word, 0.0)
+            if result.then is None and delay <= 0:
+                self._finish_handle(gen, req, word, result)
+                return
         if result.then is not None:
             # ball present: the ack comes after the gate opened (a test delay is part of
             # the wait).
             time.sleep(result.wait_s + delay)
-            delay = 0.0
             with self._lock:
                 if gen != self._boot_gen:
                     return
                 result = result.then()
+                self._finish_handle(gen, req, word, result)
+            return
         if delay > 0:
             time.sleep(delay)
+        with self._lock:
+            self._finish_handle(gen, req, word, result)
+
+    def _finish_handle(self, gen: int, req: int | None, word: str, result: _Result) -> None:
+        """Send the ack now or queue it behind the flash sequence or shot idle (under lock)."""
+        if gen != self._boot_gen:
+            return  # the controller restarted meanwhile: no answer
 
         def send_ack() -> None:
             with self._lock:
@@ -623,9 +671,9 @@ class SimController:
                     return  # the controller restarted meanwhile: no answer
                 self._send_ack(req, word, result)
 
-        if busy:
-            with self._lock:
-                self._console.appendleft(send_ack)  # after the flash sequence
+        wait_idle = result.wait_idle and self._idle_due_us is not None
+        if self._console_busy() or wait_idle:
+            self._console.appendleft(_PendingAck(send_ack, wait_idle=wait_idle))
             return
         send_ack()
 
@@ -809,7 +857,11 @@ class SimController:
             return _Result(True, "Stopped. The sequencer was in IDLE.")
         in_shot = self._halt_shot("stop")
         self._disarm_soon(REASON_STOP_SHOT if in_shot else REASON_STOP, "stop")
-        return _Result(True, "Stopped.")
+        return _Result(
+            True,
+            "Stopped.",
+            wait_idle=in_shot and self.stop_shot_before_ack and self._idle_due_us is not None,
+        )
 
     def _cmd_disarm(self, args: list[str]) -> _Result:
         if self.seq == "idle" and not self.armed:
