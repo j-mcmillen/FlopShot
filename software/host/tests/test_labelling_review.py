@@ -203,3 +203,19 @@ def test_the_queue_shows_its_frames_in_the_labelling_view_and_n_goes_on(
     QTest.keyClick(panel.canvas, K.Key_N)
     settle(rig)
     assert (panel.summary.number, panel.frame().key) == (1, ("a", 0))
+
+
+def test_sets_agree_finds_the_one_to_one_matching_that_a_greedy_matching_misses() -> None:
+    """Fix of finding 4: A1-B1 is the nearest pair, but then A2 has no partner. The exact
+    matching takes A1-B2 and A2-B1."""
+    from flopshot.storage.annotations import Item
+
+    def ball(item_id: int, x: float) -> Item:
+        return Item(item_id, "ball", "a", 0, "finder", "v", "t", "active", x=x, y=100.0, r=40.0)
+
+    first = [ball(1, 100), ball(2, 102)]
+    second = [ball(3, 100.5), ball(4, 98.6)]
+    assert review.sets_agree(first, second)
+    assert review.sets_agree(second, first)
+    assert not review.sets_agree(first, [ball(3, 100.5), ball(4, 110)])
+    assert not review.sets_agree(first, second[:1])
