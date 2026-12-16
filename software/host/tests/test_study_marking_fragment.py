@@ -124,6 +124,11 @@ def test_unknown_pattern_names_are_refused() -> None:
     assert F.make_pattern("ref-line", 0.3).mark_albedo == 0.3
 
 
+def test_the_default_folder_is_in_the_folder_of_the_study() -> None:
+    out = F.default_out()
+    assert out.parts[-3:] == ("docs", "vision-marking-pattern-study", "fragment")
+
+
 @pytest.fixture(scope="module")
 def small_run(tmp_path_factory: pytest.TempPathFactory):
     out = tmp_path_factory.mktemp("fragment")

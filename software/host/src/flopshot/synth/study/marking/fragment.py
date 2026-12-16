@@ -1101,7 +1101,7 @@ def default_out():
     from pathlib import Path
 
     software = Path(__file__).resolve().parents[6]
-    return software / "docs" / "vision-marking-study" / "fragment"
+    return software / "docs" / "vision-marking-pattern-study" / "fragment"
 
 
 def _floats(text: str) -> list[float]:
