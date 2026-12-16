@@ -1631,10 +1631,20 @@ The movement is too slow to show in one frame (less than 0.1 mm in the flashes o
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `pattern` | object | `kind` (`"dots"`, `"line"` or `"logo"`), `size_m` (the radius of a dot, the half width of the line, the half height of the logo), `mark_albedo`. For `"dots"`: `dot_directions_ball` (the direction of the centre of each dot in the frame of the ball). |
+| `pattern` | object | `kind` (`"dots"`, `"line"`, `"logo"`, `"dotset"` or `"bands"`) and `mark_albedo`. For `"dots"`, `"line"` and `"logo"`: `size_m` (the radius of a dot, the half width of the line, the half height of the logo). For `"dots"`: `dot_directions_ball` (the direction of the centre of each dot in the frame of the ball). For `"dotset"` (a set of round dots, for example pattern A1 of the ball marking jig) and `"bands"` (bands on great circles): see the next table. These two kinds have no `size_m`. |
 | `omega_unit_radps` | list | The spin vector in the unit frame: `R_unit_fixture × launch.omega_target_radps` |
 | `R0_unit_ball` | list | The orientation of the ball at rest |
 | `flashes` | list | For each flash: `flash`, `t_us` and `R_unit_ball` (the orientation at `t_us`) |
+
+The fields of `pattern` for the kinds `"dotset"` and `"bands"` (issue #102). A distance on the surface is an arc length on the ball of radius `R` (the ball radius of the shot).
+
+| Field | Kind | Type | Meaning |
+| --- | --- | --- | --- |
+| `name` | both | text | The name of the set, for example `"a1"` or `"lines-3"` (the candidate patterns of `flopshot.synth.objects.marked.candidate_names`) |
+| `dot_directions_ball` | `"dotset"` | list | The unit vector of the centre of each dot in the frame of the ball |
+| `dot_radii_m` | `"dotset"` | list | The radius of each dot on the surface, in the sequence of `dot_directions_ball`. A direction `n` is on dot i when the angle between `n` and its direction is not more than `radius_i / R`. |
+| `band_normals_ball` | `"bands"` | list | The unit normal of the plane of the great circle of each band, in the frame of the ball |
+| `band_half_widths_m` | `"bands"` | list | The half width of each band on the surface, in the sequence of `band_normals_ball`. A direction `n` is on band i when `\|n · normal_i\| ≤ sin(half_width_i / R)`. |
 
 The turn from one flash to the next is `R_unit_ball(t₂) × R_unit_ball(t₁)ᵀ`: the angle is `|ω| × (t₂ − t₁)` about `ω` ([vision design](vision-design.md), section 8.7.1).
 
