@@ -165,7 +165,7 @@ The rotation between two flashes at the largest spin of some clubs, and the spin
 
 With the flash pattern of today (1750 µs) the largest spin of `CLUB_DATA` (10 500 rpm) gives 110 degrees between two flashes. This is less than 180 degrees: the smallest rotation is correct for each full shot of the synthetic sets. The limit of the smallest rotation is 17 143 rpm.
 
-**The back spin prior** (`measure.py`, columns `..._prior_...`): a golf shot has back spin. Of the two rotations that give the same change of orientation (φ n and (φ − 360°) n), the prior takes the one with a positive component along the back spin direction `b = u × Z` (vision-frames.md 8.3; `u` the direction of the ball). This gives the true rotation up to 360 degrees between two flashes: 34 286 rpm at 1750 µs. The prior is wrong for a shot with more side spin than back spin about `b`; a top spin shot is not possible for a full swing or a chip (vision-design.md 8.7.1).
+**The back spin prior** (`measure.py`, columns `..._prior_...`): a golf shot has back spin. Of the two rotations that give the same change of orientation (φ n and (φ − 360°) n), the prior takes the one with a positive component along the back spin direction `b = u × Z` (vision-frames.md 8.3; `u` the direction of the ball). This gives the true rotation up to 360 degrees between two flashes: 34 286 rpm at 1750 µs. The prior is correct while the spin vector has a positive component along `b` (a spin axis less than 90 degrees from pure back spin). A top spin shot is not possible for a full swing or a chip (vision-design.md 8.7.1).
 
 ### 7.3 A longer time between the flashes
 
