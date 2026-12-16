@@ -1,0 +1,2 @@
+variant,option,description,frames,flash_count_max,gap_min_us,span_us,in_safety_2_4,exposure_us,exposure_log2,ambient_factor,extra_delay_us,pattern
+opt1-t3x4,opt1,"Three steps on the club speed before the impact: below 12 m/s 8 flashes 8500 us apart, below 25 m/s 7 flashes 4400 us apart, else the pattern of today. Exposure 2^-4 s (ambient factor 4).",1,8,1750,59500,yes,59712,-4,4.0000,0,12.0:0 8500 17000 25500 34000 42500 51000 59500;25.0:0 4400 8800 13200 17600 22000 26400;inf:0 1750 3500 5250 7000 8750 10500 12250

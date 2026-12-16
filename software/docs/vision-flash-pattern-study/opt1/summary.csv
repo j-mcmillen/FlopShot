@@ -1,0 +1,3 @@
+variant,timing,radar_case,set,distance_m,shots,strict_pass,loose_pass,strict_share,loose_share,lowest_speed_95_mps,slowest_pass_mps,band_5_9,band_9_13,band_13_17,band_17_21,band_21_25,band_25_29,band_29_33,step_d_min,step_d_max,half_turn_share_min,half_turn_share_any,exposure_us,exposure_log2,ambient_factor,flash_count_max,gap_min_us,span_us,in_safety_2_4
+opt1-t3x4,radar,exact,chips,0.50,100,88,95,0.8800,0.9500,32.88,5.175,0.8667,0.7143,1.0000,1.0000,0.7143,1.0000,0.8571,1.031,2.827,0.0000,0.0000,59712,-4,4.0000,8,1750,59500,yes
+opt1-t3x4,radar,exact,chips,0.70,100,87,96,0.8700,0.9600,32.88,5.175,0.8667,0.7143,1.0000,1.0000,0.7857,0.8667,0.8571,1.031,2.827,0.0000,0.0000,59712,-4,4.0000,8,1750,59500,yes
