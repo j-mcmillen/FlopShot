@@ -1,0 +1,2 @@
+variant,option,description,frames,flash_count_max,gap_min_us,span_us,in_safety_2_4,exposure_us,exposure_log2,ambient_factor,extra_delay_us,pattern
+reference,reference,"The pattern of today: 8 flashes, 1750 us apart (the profile measured). No radar speed.",1,8,1750,12250,yes,12462,-6,1.0000,0,0 1750 3500 5250 7000 8750 10500 12250
