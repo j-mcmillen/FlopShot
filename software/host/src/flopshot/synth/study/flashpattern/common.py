@@ -1281,6 +1281,8 @@ def run(
         raise ValueError(f"unknown timings: {', '.join(bad)}")
     builts: list[BuiltSession] = []
     for v in variants:
+        if not any(radar_cases_of(v, t, radar_cases) for t in timings):
+            raise ValueError(f"{v.name}: no radar case for the timings {', '.join(timings)}")
         for s in sets:
             for d in distances:
                 for t in timings:

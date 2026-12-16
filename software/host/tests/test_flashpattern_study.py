@@ -12,10 +12,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import flopshot.synth.study.flashpattern as package
 from flopshot.benchmark import vision4
 from flopshot.benchmark.compare import RecordOutcome
 from flopshot.synth.sets import plan as plans
 from flopshot.synth.sets.build import session_seed, session_spec
+from flopshot.synth.study.flashpattern import __main__ as command
 from flopshot.synth.study.flashpattern import common as c
 from flopshot.synth.study.flashpattern.reference import REFERENCE, RUNS
 
@@ -439,3 +441,13 @@ def test_the_reference_runs_of_the_contract() -> None:
     assert chips.distances == control.distances == (0.5, 0.7)
     assert c.SET_SIZES == {"chips": "full", "full-wedges": "ci", "full-driver": "ci"}
     assert REFERENCE.all_patterns == (c.TODAY,) and not REFERENCE.uses_radar
+
+
+@pytest.mark.light
+def test_the_command_writes_into_the_folder_of_the_option() -> None:
+    assert "flash pattern study" in (package.__doc__ or "")
+    out = command.default_out("reference")
+    assert out.parts[-3:] == ("docs", "vision-flash-pattern-study", "reference")
+    assert (out.parent / "contract.md").is_file()
+    with pytest.raises(SystemExit):
+        command.main(["opt9", "--work", "x"])
