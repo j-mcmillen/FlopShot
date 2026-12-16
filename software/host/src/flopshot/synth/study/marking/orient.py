@@ -18,18 +18,30 @@ the analysis (issue #103). Method: render and compare, with a search of all orie
    the ball frame is ``n_ball = R^T n_unit``. The mark field ``m(n_ball)`` is the share of a
    small cap around ``n_ball`` that is on a mark: ``BallPattern.marked()`` evaluated at
    jittered directions (Gaussian, standard deviation ``sigma``) and kept in a table of the
-   sphere (equirectangular, bilinear interpolation). Thus the method uses the pattern only
+   sphere (a cube map, bilinear interpolation). Thus the method uses the pattern only
    through ``BallPattern.marked()``: it works for each kind of pattern (dots, lines, a logo).
 5. **Score.** The weighted correlation of the observed albedo and ``1 - m`` (weight: the
    shade, approximately the inverse of the noise variance of the albedo). 1 is a perfect
    match. The score does not use the albedo of the marks: the same method for each ink.
-6. **Search.** A coarse level (``sigma`` = 8 degrees, the observed albedo blurred to the same
-   scale) evaluates ``n_coarse`` orientations that cover SO(3) uniformly (super-Fibonacci
-   spiral, Alexa 2022). The best ``N_START`` orientations that are more than 25 degrees from
-   each other are refined with a pattern search (27 points: a 3 x 3 x 3 grid of small
-   rotations, the step halves when the centre is best) at ``sigma`` = 4, 2 degrees and at the
-   fine level (``SIGMA_FINE_DEG``, all pixels, no blur of the image).
-7. **Output.** The best orientation and its fine score, and the best of the other refined
+6. **Search.** A coarse level (``sigma`` = 8 degrees) evaluates ``N_COARSE`` (4096)
+   orientations that cover SO(3) uniformly (super-Fibonacci spiral, Alexa 2022; the nearest
+   grid orientation is up to approximately 14 degrees from any orientation). Then a funnel:
+   the best ``N_KEEP`` (32) grid orientations that are more than 12 degrees apart are refined
+   at the coarse level; the best ``N_START`` (8) of them, more than 10 degrees apart, at
+   ``sigma`` = 4 and 2 degrees; at the fine level (``SIGMA_FINE_DEG``, all pixels) the best
+   3 (more than 4 degrees apart) and the best one more than 20 degrees from the best. The
+   refinement is a pattern search: small rotations on a 3 x 3 x 3 grid (the fine level: the
+   6 axis directions), the step halves when the centre is the best. In the blurred levels
+   only the prediction is blurred (on the sphere); the observed albedo is taken every few
+   pixels with a small blur against aliasing (a blur of the image does not agree with a blur
+   on the sphere near the edge and moves the optimum).
+7. **Ridge scan.** One visible great circle (or one visible dot) leaves a ridge: a rotation
+   about its normal changes the score very little, and the true orientation can be a narrow
+   peak on the ridge (a small part of a second mark near the edge). For the 2 best
+   orientations and the best far one: a quadratic fit of the score on 27 small rotations
+   gives the direction of the smallest curvature; a scan of +-30 degrees in steps of 0.5
+   degree along it, then a short refinement.
+8. **Output.** The best orientation and its fine score, and the best of the other refined
    orientations that is more than ``SECOND_MIN_DEG`` (20 degrees) from it, with its score.
    A score of the second near the best shows a symmetry of the pattern or a false match.
 
@@ -41,7 +53,10 @@ Limits of the method (not of a pattern): the light model has no motion blur and 
 (the fine level predicts the marks with ``SIGMA_FINE_DEG`` of blur on the sphere, the same for
 all pixels; near the edge the true blur is larger in the radial direction); the coarse grid
 can miss the basin of the true orientation for a pattern with few and small visible marks
-(then a gross error); the shade model must agree with the real light.
+(then a gross error; the runner finds these cases with ``score_at`` at the true orientation);
+the shade model is the light model of the renderer (a point strobe, Lambert), thus the
+synthetic images agree with it exactly: on real images the errors are larger. The method is
+the same for dots and for bands (no detector of one mark shape).
 """
 
 from __future__ import annotations
@@ -59,20 +74,22 @@ from flopshot.synth.constants import BALL_RADIUS_M
 from flopshot.synth.objects.marked import BallPattern
 
 #: The pixels used: less than this part of the radius from the circle centre.
-RHO_MAX = 0.92
+RHO_MAX = 0.96
 #: The pixels used: a shade of this part of the largest shade or more.
 SHADE_MIN = 0.2
 #: The orientations of the coarse search (super-Fibonacci spiral on SO(3)).
 N_COARSE = 4096
 #: The funnel of the search: the best ``N_KEEP`` orientations of the coarse grid (more than
 #: ``KEEP_SEPARATION_DEG`` apart) are refined at the coarse level; the best ``N_START`` of
-#: them (more than ``START_SEPARATION_DEG`` apart) at the middle levels; the best ``N_FINE``
-#: (more than ``SECOND_MIN_DEG`` apart) at the fine level.
+#: them (more than ``START_SEPARATION_DEG`` apart) at the middle levels; ``N_FINE`` at the
+#: fine level (``N_FINE - 1`` more than ``FINE_SEPARATION_DEG`` apart and the best one more
+#: than ``SECOND_MIN_DEG`` from the best).
 N_KEEP = 32
 KEEP_SEPARATION_DEG = 12.0
 N_START = 8
-START_SEPARATION_DEG = 20.0
+START_SEPARATION_DEG = 10.0
 N_FINE = 4
+FINE_SEPARATION_DEG = 4.0
 #: The second-best orientation must be more than this from the best (degrees).
 SECOND_MIN_DEG = 20.0
 #: The blur of the marks on the sphere at each level (degrees). The last is the fine level.
@@ -346,14 +363,25 @@ class Level:
     field: MarkField
 
 
+#: The pixels of a blurred level: approximately ``LEVEL_PIXELS_DEG / sigma`` pixels (a regular
+#: step); the observed albedo of that level has a Gaussian blur of ``OBS_BLUR_PER_STRIDE x
+#: step`` pixels.
+LEVEL_PIXELS_DEG = 4000.0
+OBS_BLUR_PER_STRIDE = 0.5
+
+
 def _level(px: Pixels, field: MarkField, sigma_deg: float, fine: bool) -> Level:
     if fine:
         n, wt, a = px.n_unit, px.weight, px.albedo
     else:
-        s_px = math.radians(sigma_deg) * px.r_px
-        stride = max(1, int(s_px / 2.0))
-        aw = cv2.GaussianBlur(px.albedo_map * px.weight_map, (0, 0), s_px)
-        ww = cv2.GaussianBlur(px.weight_map, (0, 0), s_px)
+        # Only the prediction has the blur ``sigma`` (on the sphere). The observed albedo gets
+        # only a small blur against the aliasing of the pixel step: a blur of the image does
+        # not agree with a blur on the sphere near the edge and moves the optimum.
+        target = LEVEL_PIXELS_DEG / sigma_deg
+        stride = max(1, int(math.sqrt(px.n_unit.shape[0] / target)))
+        b_px = OBS_BLUR_PER_STRIDE * stride
+        aw = cv2.GaussianBlur(px.albedo_map * px.weight_map, (0, 0), b_px)
+        ww = cv2.GaussianBlur(px.weight_map, (0, 0), b_px)
         sel = (px.rows % stride == 0) & (px.cols % stride == 0)
         r, c = px.rows[sel], px.cols[sel]
         n = px.n_unit[sel]
@@ -383,9 +411,12 @@ def scores(level: Level, rs: np.ndarray) -> np.ndarray:
 
 
 _AXES7 = np.concatenate([np.zeros((1, 3)), np.eye(3), -np.eye(3)])
+FINE_ITER = 20
+FINE_GROW = 1.0
 _GRID27 = np.stack(np.meshgrid([-1.0, 0.0, 1.0], [-1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]), -1).reshape(
     -1, 3
 )
+FINE_STENCIL = _AXES7
 
 
 def refine(
@@ -395,6 +426,7 @@ def refine(
     end_deg: float,
     max_iter: int = 14,
     stencil: np.ndarray = _GRID27,
+    grow: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Pattern search for each start orientation (S, 3, 3): small rotations around the
     current orientation (left multiplication, unit frame) on the ``stencil`` (27 points: a
@@ -418,12 +450,62 @@ def refine(
             if sc[a, j[a]] > best[i] + 1e-12:
                 best[i] = sc[a, j[a]]
                 cur[i] = cand[a, j[a]]
+                step[i] *= grow
             else:
                 step[i] *= 0.5
     # Keep the matrices orthonormal.
     u, _, vt = np.linalg.svd(cur)
     cur = u @ vt
     return cur, scores(level, cur)
+
+
+#: The ridge scan of the fine level: the half range and the step (degrees), and the step of
+#: the fit of the curvature.
+RIDGE_HALF_DEG = 30.0
+RIDGE_STEP_DEG = 0.5
+RIDGE_FIT_DEG = 1.0
+
+
+def _quad_terms(d: np.ndarray) -> np.ndarray:
+    x, y, z = d[:, 0], d[:, 1], d[:, 2]
+    one = np.ones_like(x)
+    return np.stack([one, x, y, z, x * x, y * y, z * z, x * y, x * z, y * z], axis=1)
+
+
+def ridge_scan(
+    level: Level, rs: np.ndarray, sc: np.ndarray, which: list[int] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """For each orientation: a scan along the direction of the smallest curvature of the score
+    (a ridge: for example a rotation about the normal of the only visible great circle, or
+    about one visible dot), then a short refinement. The curvature comes from a quadratic
+    fit of the score on the 27 points of a 3 x 3 x 3 grid (``RIDGE_FIT_DEG``). This finds a
+    narrow peak on a flat ridge that the pattern search does not find."""
+    rs = rs.copy()
+    sc = sc.copy()
+    h = math.radians(RIDGE_FIT_DEG)
+    a = _quad_terms(_GRID27)
+    ts = np.radians(np.arange(-RIDGE_HALF_DEG, RIDGE_HALF_DEG + 1e-9, RIDGE_STEP_DEG))
+    for i in range(rs.shape[0]) if which is None else which:
+        cand = rotvec_to_matrix(_GRID27 * h) @ rs[i]
+        f = scores(level, cand)
+        coef = np.linalg.lstsq(a, f, rcond=None)[0]
+        hess = np.array(
+            [
+                [2 * coef[4], coef[7], coef[8]],
+                [coef[7], 2 * coef[5], coef[9]],
+                [coef[8], coef[9], 2 * coef[6]],
+            ]
+        )
+        w, v = np.linalg.eigh(hess)
+        e = v[:, int(np.argmax(w))]  # the least negative curvature: along the ridge
+        line = rotvec_to_matrix(ts[:, None] * e[None, :]) @ rs[i]
+        ls = scores(level, line)
+        j = int(np.argmax(ls))
+        if ls[j] > sc[i] + 1e-9:
+            r2, s2 = refine(level, line[j : j + 1], RIDGE_STEP_DEG, 0.1, stencil=_AXES7)
+            if s2[0] > sc[i]:
+                rs[i], sc[i] = r2[0], s2[0]
+    return rs, sc
 
 
 @dataclass(frozen=True, slots=True)
@@ -490,9 +572,23 @@ def orient(
     for sig in SIGMA_LEVELS_DEG:
         cur, sc2 = refine(level(sig), cur, step, sig / 4.0)
         step = sig / 2.0
-    cur = keep(cur, sc2, n_fine, SECOND_MIN_DEG)
+    # The fine level: the best ``n_fine - 1`` (more than ``FINE_SEPARATION_DEG`` apart: two
+    # near basins can change their order at the fine level) and the best orientation that is
+    # more than ``SECOND_MIN_DEG`` from the best (for the second-best result).
+    near = _starts(cur, sc2, n_fine - 1, FINE_SEPARATION_DEG)
+    top = cur[near[0]]
+    far_idx = [
+        int(i) for i in np.argsort(-sc2) if _angles_deg(top[None], cur[i])[0] > SECOND_MIN_DEG
+    ]
+    cur = cur[near + far_idx[:1]]
     fine = _level(px, mark_field(pattern, SIGMA_FINE_DEG, radius_m=radius_m), SIGMA_FINE_DEG, True)
-    cur, fsc = refine(fine, cur, step, 0.1, max_iter=20, stencil=_AXES7)
+    cur, fsc = refine(
+        fine, cur, step, 0.1, max_iter=FINE_ITER, stencil=FINE_STENCIL, grow=FINE_GROW
+    )
+    # The ridge scan for the 2 best orientations and the best one far from the best.
+    order = [int(i) for i in np.argsort(-fsc)]
+    far0 = [i for i in order if _angles_deg(cur[order[0]][None], cur[i])[0] > SECOND_MIN_DEG]
+    cur, fsc = ridge_scan(fine, cur, fsc, sorted(set(order[:2] + far0[:1])))
     b = int(np.argmax(fsc))
     best_r = cur[b]
     ang = _angles_deg(cur, best_r)
@@ -508,7 +604,7 @@ def orient(
         for sig in SIGMA_LEVELS_DEG:
             r2, _ = refine(level(sig), r2, st, sig / 4.0)
             st = sig / 2.0
-        r2, s2 = refine(fine, r2, st, 0.1, max_iter=20, stencil=_AXES7)
+        r2, s2 = refine(fine, r2, st, 0.1, max_iter=FINE_ITER, stencil=FINE_STENCIL, grow=FINE_GROW)
         cur = np.concatenate([cur, r2])
         fsc = np.concatenate([fsc, s2])
         ang = _angles_deg(cur, best_r)
