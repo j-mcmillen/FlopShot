@@ -108,23 +108,34 @@ VARIANTS: tuple[Variant, ...] = TABLES + FIXED
 
 CONTROL_SETS = ("full-wedges", "full-driver")
 
+#: The runs, the most important first (the computer time is limited; each run writes its rows).
+#: T3X4 is the main variant: all radar cases, the fallback "slowest" with the three timings and
+#: the control sets. T3 and T4: the exact radar speed, and the control sets; T3 also the
+#: fallback "slowest" with the radar start (its slow pattern alone on all chips). The fallback
+#: "today" is the reference row (not run again); "fixed-unequal" is measured by the agent of
+#: option 2. The last runs (the error cases of T3 and T4, the slow pattern of T3 with a
+#: microphone start, the middle steps alone) are optional: see report.md for what was run.
 RUNS = (
-    # The tables, chips, radar start: the radar speed exact and with errors. T4 has the same
-    # slow step as T3X4 and differs only above 20 m/s: exact and err20 only.
-    RunSpec((T3X4, T3), timings=("radar",), radar_cases=("exact", "err10", "err20")),
-    RunSpec((T4,), timings=("radar",), radar_cases=("exact", "err20")),
-    # The fallback "slowest" (the pattern of the slow step for each shot). absent-today is the
-    # reference row (not run again); absent-fixed-unequal is measured by the agent of option 2.
-    # T4 has the same slowest pattern as T3X4.
-    RunSpec((T3X4, T3), timings=("radar", "mic", "mic-late"), radar_cases=("absent-slowest",)),
-    # The control sets (10 shots of each).
+    RunSpec((T3X4,), timings=("radar",), radar_cases=("exact",)),
+    RunSpec((T3X4,), timings=("radar",), radar_cases=("err10", "err20")),
+    RunSpec((T3X4,), timings=("radar", "mic", "mic-late"), radar_cases=("absent-slowest",)),
     RunSpec(
-        TABLES,
+        (T3X4,),
         timings=("radar",),
         radar_cases=("exact", "err20", "absent-slowest"),
         sets=CONTROL_SETS,
         count=10,
     ),
-    # The middle steps alone on all chips.
+    RunSpec((T3, T4), timings=("radar",), radar_cases=("exact",)),
+    RunSpec((T3,), timings=("radar",), radar_cases=("absent-slowest",)),
+    RunSpec(
+        (T3, T4),
+        timings=("radar",),
+        radar_cases=("exact", "err20", "absent-slowest"),
+        sets=CONTROL_SETS,
+        count=10,
+    ),
+    RunSpec((T3, T4), timings=("radar",), radar_cases=("err10", "err20")),
+    RunSpec((T3,), timings=("mic", "mic-late"), radar_cases=("absent-slowest",)),
     RunSpec(FIXED, timings=("radar",)),
 )

@@ -108,11 +108,14 @@ def test_the_runs() -> None:
     for name in ("opt1-t3x4", "opt1-t3"):
         for t in ("radar", "mic", "mic-late"):
             assert (name, t, "absent-slowest", "chips") in cases
+    for v in opt1.TABLES:
         for rc in ("exact", "err10", "err20"):
-            assert (name, "radar", rc, "chips") in cases
+            assert (v.name, "radar", rc, "chips") in cases
     for v in opt1.TABLES:
         for s in opt1.CONTROL_SETS:
             for rc in ("exact", "err20", "absent-slowest"):
                 assert (v.name, "radar", rc, s) in cases
     controls = [spec for spec in opt1.RUNS if set(spec.sets) == set(opt1.CONTROL_SETS)]
     assert controls and all(spec.count == 10 for spec in controls)
+    # The main variant runs first.
+    assert opt1.RUNS[0].variants == (opt1.T3X4,)
