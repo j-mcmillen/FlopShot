@@ -1,9 +1,9 @@
 """The comparison tables of the flash pattern study (the join step of the main session).
 
 ``python -m flopshot.synth.study.flashpattern.compare`` reads ``summary.csv`` and
-``variants.csv`` of the folders ``reference``, ``opt1``, ``opt2``, ``opt3`` and ``join`` (the
-folders of ``OPTIONS``) for the tables 1 to 5, and ``summary.csv`` of the folder ``heldout``
-(the chips set with another seed, module ``heldout``) for the table 6. It writes
+``variants.csv`` of the folders ``reference``, ``opt1``, ``opt2``, ``opt3``, ``join`` and
+``multi`` (the folders of ``OPTIONS``) for the tables 1 to 5, and ``summary.csv`` of the folder
+``heldout`` (the chips set with another seed, module ``heldout``) for the table 6. It writes
 ``comparison.md`` next to them. It renders nothing and analyses nothing: each number is a copy
 of a number of these tables, or a sum of two of them.
 """
@@ -96,10 +96,10 @@ def build(folder: Path) -> str:
         "# Flash pattern study: comparison tables",
         "",
         "The command `python -m flopshot.synth.study.flashpattern.compare` makes this file from "
-        "`summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2`, `opt3` and "
-        "`join` (tables 1 to 5), and from `summary.csv` of the folder `heldout` (table 6). "
-        "Do not change it by hand. The contract (`contract.md`) gives the meaning of each column. "
-        "Each pair of numbers is the value at 0.5 m and at 0.7 m.",
+        "`summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2`, `opt3`, "
+        "`join` and `multi` (tables 1 to 5), and from `summary.csv` of the folder `heldout` "
+        "(table 6). Do not change it by hand. The contract (`contract.md`) gives the meaning of "
+        "each column. Each pair of numbers is the value at 0.5 m and at 0.7 m.",
         "",
         "## 1. Chips (100 shots, 5 m/s to 33 m/s), the start that each row names",
         "",
@@ -171,7 +171,8 @@ def build(folder: Path) -> str:
         "## 3. Full swings: the control sets of the options and the run of the join step",
         "",
         "The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step "
-        "(`join-today`, `join-mix8`, `join-4400x7`): the first 50 shots of three sets. Half turn: "
+        "(`join-today`, `join-mix8`, `join-4400x7`) and the option `multi`: the first 50 shots of "
+        "three sets. Half turn: "
         "the share of the shots whose ball turns more than 180 degrees in the shortest interval.",
         "",
     ]

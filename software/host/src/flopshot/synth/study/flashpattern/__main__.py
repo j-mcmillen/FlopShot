@@ -15,7 +15,7 @@ from pathlib import Path
 
 from flopshot.synth.study.flashpattern.common import run
 
-OPTIONS = ("reference", "opt1", "opt2", "opt3", "join")
+OPTIONS = ("reference", "opt1", "opt2", "opt3", "join", "multi")
 
 
 def default_out(option: str) -> Path:

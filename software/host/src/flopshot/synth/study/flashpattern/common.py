@@ -181,6 +181,8 @@ class Variant:
       ``"slowest"`` to replace the common value). ``today`` is ``TODAY`` if not given.
     - ``render_and_analyse``: the hook for patterns with more than one frame (see
       ``FrameSession``). None: one frame only.
+    - ``count_limit``: the largest flash count of a pattern (``FLASH_COUNT_MAX`` of the firmware).
+      Only a study variant that measures a pattern above the firmware limit sets more (``multi``).
     """
 
     name: str
@@ -193,6 +195,7 @@ class Variant:
     steps: tuple[tuple[float, Frames], ...] = ()
     fallbacks: Mapping[str, Frames] = field(default_factory=dict)
     render_and_analyse: Callable[[FrameSession], Sequence[RecordOutcome]] | None = None
+    count_limit: int = FLASH_COUNT_MAX
 
     def __post_init__(self) -> None:
         if not self.name.startswith(self.option):
@@ -202,7 +205,7 @@ class Variant:
         if not self.all_patterns:
             raise ValueError("all_patterns must have one pattern or more")
         for frames in (*self.all_patterns, *self.fallbacks.values()):
-            problems = pattern_problems(frames)
+            problems = pattern_problems(frames, count_max=self.count_limit)
             if problems:
                 raise ValueError(f"{self.name}: {frames}: {'; '.join(problems)}")
             if len(frames) > 1 and self.render_and_analyse is None:
@@ -369,14 +372,16 @@ def _flat(frames: Frames) -> list[int]:
     return sorted(v for fr in frames for v in fr)
 
 
-def pattern_problems(frames: Frames, *, width_us: int = FLASH_WIDTH_US) -> list[str]:
+def pattern_problems(
+    frames: Frames, *, width_us: int = FLASH_WIDTH_US, count_max: int = FLASH_COUNT_MAX
+) -> list[str]:
     """The faults of a pattern against the firmware rules (contract section 4; controller link
-    section 7.7), for all flashes of the shot together: 16 flashes or fewer, 400 us or more
-    from the end of one flash to the start of the next, 500 ms or less from the first flash to
-    the last flash, the first offset 0 and the offsets of each frame increasing. With more than
-    one frame: the exposure step of each frame (``frame_exposure``) must end before the first
-    flash of the next frame (the next camera trigger comes ``FLASH_DELAY_US`` before it). An
-    empty list: no fault."""
+    section 7.7), for all flashes of the shot together: ``count_max`` (16) flashes or fewer,
+    400 us or more from the end of one flash to the start of the next, 500 ms or less from the
+    first flash to the last flash, the first offset 0 and the offsets of each frame increasing.
+    With more than one frame: the exposure step of each frame (``frame_exposure``) must end
+    before the first flash of the next frame (the next camera trigger comes ``FLASH_DELAY_US``
+    before it). An empty list: no fault."""
     out: list[str] = []
     if not frames or any(len(fr) == 0 for fr in frames):
         return ["a pattern needs one flash or more in each frame"]
@@ -389,8 +394,8 @@ def pattern_problems(frames: Frames, *, width_us: int = FLASH_WIDTH_US) -> list[
         if b[0] <= a[-1]:
             out.append("each frame must start after the last flash of the frame before")
     flat = _flat(frames)
-    if len(flat) > FLASH_COUNT_MAX:
-        out.append(f"{len(flat)} flashes: {FLASH_COUNT_MAX} or fewer")
+    if len(flat) > count_max:
+        out.append(f"{len(flat)} flashes: {count_max} or fewer")
     gaps = [b - a - width_us for a, b in zip(flat, flat[1:], strict=False)]
     if gaps and min(gaps) < FLASH_GAP_MIN_US:
         out.append(f"a gap of {min(gaps)} us: {FLASH_GAP_MIN_US} us or more")
@@ -595,7 +600,7 @@ def build_session(
         shot: ShotSpec = item.shot
         seen = club_speed_seen(set_name, k, radar_case, plan.club_speed_mps)
         frames = shot_frames(variant, radar_case, seen)
-        problems = pattern_problems(frames)
+        problems = pattern_problems(frames, count_max=variant.count_limit)
         if problems:
             raise ValueError(f"{variant.name}: shot {k}: {'; '.join(problems)}")
         first = first_flash_us(
