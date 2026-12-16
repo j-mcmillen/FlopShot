@@ -268,7 +268,7 @@ Alternatives for the owner:
 ## 12. How the numbers were made, and what is not done
 
 - **The numbers of the agents.** Each build agent made its tables with 2 processes while two other agents used the same computer (4 cores, load average 12 to 27). The pass numbers do not depend on the load. No number of this document is a time.
-- **The numbers of the main session.** VERIFY_TEXT
+- **The numbers of the main session.** The main session measured the tables of the three options again on the joined branch, on the computer with no other work: each row of `opt1/`, `opt2/` and `opt3/` (66 runs of 100 chips and 56 control runs of 10 shots). The images of the main variants (`opt2-mix8`, `opt1-t3x4`, `opt3-always-p16`, `opt3-hybrid-p16` and `opt3-oneframe-8x4000`) were made new. The other variants used the images of the agents and only the analysis ran again. Result: the files `summary.csv` and `shots.csv` of the three options are the same as the files of the agents, byte for byte. The reference tables (`reference/`) were not measured again. The files `variants.csv` of option 1 and of option 3 changed in the join step: the fallback `fixed-unequal` is now the pattern `opt2-mix8`, thus the longest pattern of `opt1-t3` and of `opt3-hybrid-p16` is 30 462 µs. The tables of section 9.2 (`join/`) are a run of the main session only.
 - **Not done:**
   - A real radar signal, a real frame and ambient light. All numbers are from synthetic images.
   - A spin measurement on images. The spin numbers are a calculation of the turn.

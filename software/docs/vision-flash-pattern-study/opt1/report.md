@@ -5,7 +5,7 @@ Written by the build agent of option 1 (Claude Code), 16 December 2026, for issu
     cd software/host
     uv run python -m flopshot.synth.study.flashpattern opt1 --work <folder out of the repository> --workers 2
 
-Analysis 0.7.2, settings 0.8.0, detector classic 1.6.1 (all shots). Unit: profile `measured`, image scale 1.0. The rows of `absent-today` are the reference row (`../reference/`): this option did not run them again. The rows of `absent-fixed-unequal` are measured by the agent of option 2: the tables of this option have no such row (`opt1.py` has a placeholder pattern for it, `FIXED_UNEQUAL_PLACEHOLDER`, that no run uses).
+Analysis 0.7.2, settings 0.8.0, detector classic 1.6.1 (all shots). Unit: profile `measured`, image scale 1.0. The rows of `absent-today` are the reference row (`../reference/`): this option did not run them again. The rows of `absent-fixed-unequal` are measured by the agent of option 2: the tables of this option have no such row. (Remark of the join step: `opt1.py` now uses the pattern `opt2-mix8` as `fixed-unequal`, and `variants.csv` contains it.)
 
 ## 0. Summary
 
@@ -357,7 +357,7 @@ The agents of option 2 and option 3 used the computer at the same time. The load
 
 ## 7. What is not done
 
-- The fallback `absent-fixed-unequal`: measured by the agent of option 2 (the placeholder pattern of `opt1.py` was not run). `absent-today` is the reference row (not run again).
+- The fallback `absent-fixed-unequal`: measured by the agent of option 2 (this option did not run it). `absent-today` is the reference row (not run again).
 - `opt1-t4`: the fallback `absent-slowest` with the microphone starts (it has the pattern of `opt1-t3x4`).
 - The proof "the true image positions through the fit" for the class "no line" (section 3): only the truth count of the images was done.
 - A table that keeps each full wedge below a half turn (section 4.1).
