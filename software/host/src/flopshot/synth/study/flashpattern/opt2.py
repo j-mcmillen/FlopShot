@@ -86,7 +86,8 @@ V_GEO10 = fixed(
 V_MIX8 = fixed(
     "opt2-mix8",
     OPTION,
-    "8 flashes, intervals 1750 us to 7650 us that increase but are not geometric (the ratios of "
+    "8 flashes, intervals 1750 us to 7650 us that become longer from the start to the end, but "
+    "not at each step (2550 us, then 2500 us) and not as a geometric series (the ratios of "
     "consecutive intervals are all different), last flash 30250 us. No radar speed. In the "
     "range of docs/safety.md 2.4.",
     MIX8,

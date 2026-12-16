@@ -49,7 +49,8 @@ def test_the_steps_of_the_tables() -> None:
         "25.0:0 4400 8800 13200 17600 22000 26400;"
         "inf:0 1750 3500 5250 7000 8750 10500 12250"
     )
-    # The fallbacks: slowest is the slow step; fixed-unequal is a placeholder (not run).
+    # The fallbacks: slowest is the slow step; fixed-unequal is the pattern opt2-mix8 of option 2
+    # (join step), measured in the rows of opt2-mix8.
     assert t3x4.fallback("slowest") == opt1.P8500
     assert t3.fallback("slowest") == opt1.P7500
     assert t4.fallback("slowest") == opt1.P8500

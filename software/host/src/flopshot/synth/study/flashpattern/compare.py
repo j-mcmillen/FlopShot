@@ -1,9 +1,11 @@
 """The comparison tables of the flash pattern study (the join step of the main session).
 
 ``python -m flopshot.synth.study.flashpattern.compare`` reads ``summary.csv`` and
-``variants.csv`` of the folders ``reference``, ``opt1``, ``opt2`` and ``opt3`` and writes
+``variants.csv`` of the folders ``reference``, ``opt1``, ``opt2``, ``opt3`` and ``join`` (the
+folders of ``OPTIONS``) for the tables 1 to 5, and ``summary.csv`` of the folder ``heldout``
+(the chips set with another seed, module ``heldout``) for the table 6. It writes
 ``comparison.md`` next to them. It renders nothing and analyses nothing: each number is a copy
-of a number of the tables of the options, or a sum of two of them.
+of a number of these tables, or a sum of two of them.
 """
 
 from __future__ import annotations
@@ -26,13 +28,16 @@ BANDS = (
     "band_29_33",
 )
 DISTANCES = ("0.50", "0.70")
+#: The folder of the chips set with another seed (module ``heldout``). It is not in ``OPTIONS``:
+#: its rows are of another set and do not go into the tables 1 to 5.
+HELDOUT = "heldout"
 TIMINGS = ("radar", "mic", "mic-late")
 
 
-def read(folder: Path, name: str) -> list[Row]:
-    """The rows of one table of each option, in the sequence of ``OPTIONS``."""
+def read(folder: Path, name: str, options: tuple[str, ...] = OPTIONS) -> list[Row]:
+    """The rows of one table of each option, in the sequence of ``options``."""
     rows: list[Row] = []
-    for option in OPTIONS:
+    for option in options:
         path = folder / option / name
         if path.is_file():
             with path.open(newline="", encoding="utf-8") as fh:
@@ -86,11 +91,13 @@ def build(folder: Path) -> str:
     variants = read(folder, "variants.csv")
     chips = [r for r in summary if r["set"] == "chips"]
     control = [r for r in summary if r["set"] != "chips"]
+    heldout = [r for r in read(folder, "summary.csv", (HELDOUT,)) if r["set"] == "chips"]
     out: list[str] = [
         "# Flash pattern study: comparison tables",
         "",
         "The command `python -m flopshot.synth.study.flashpattern.compare` makes this file from "
-        "`summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2` and `opt3`. "
+        "`summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2`, `opt3` and "
+        "`join` (tables 1 to 5), and from `summary.csv` of the folder `heldout` (table 6). "
         "Do not change it by hand. The contract (`contract.md`) gives the meaning of each column. "
         "Each pair of numbers is the value at 0.5 m and at 0.7 m.",
         "",
@@ -164,8 +171,8 @@ def build(folder: Path) -> str:
         "## 3. Full swings: the control sets of the options and the run of the join step",
         "",
         "The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step "
-        "(`join-today`, `join-mix8`): the first 50 shots of three sets. Half turn: the share of "
-        "the shots whose ball turns more than 180 degrees in the shortest interval.",
+        "(`join-today`, `join-mix8`, `join-4400x7`): the first 50 shots of three sets. Half turn: "
+        "the share of the shots whose ball turns more than 180 degrees in the shortest interval.",
         "",
     ]
     body = []
@@ -196,6 +203,12 @@ def build(folder: Path) -> str:
         "interval, in ball diameters. Half turn: the share of the shots whose ball turns more "
         "than 180 degrees in the shortest interval of its pattern (min) and in one interval or "
         "more (any).",
+        "",
+        "The table shows the rows at 0.50 m. The rows at 0.70 m have the same values, because the "
+        "calculation uses only the truth of the set. The columns of the half turn use only the "
+        "intervals inside one frame: for a variant with two frames, the interval from the last "
+        "flash of frame 0 to the first flash of frame 1 is not in them. The study document "
+        "(section 9.1) gives a separate calculation for that interval.",
         "",
     ]
     body = []
@@ -235,6 +248,12 @@ def build(folder: Path) -> str:
         "the minimum for the longest pattern (the rule of issue #222) and the step `2^n s` that "
         "the app sets. The ambient factor is the total exposure time against today.",
         "",
+        "For a variant with a table, the exposure columns are of its longest pattern, which can be "
+        "a fallback. `opt3-hybrid-p16`: 30462 us and the step -5 are of its fallback "
+        "`opt2-mix8`; its two-frame step needs 12212 us for each frame (the step -6). `opt1-t3`: "
+        "30462 us is of its fallback `opt2-mix8`; its longest step (5 x 7500 us) needs 30212 us, "
+        "with the same step -5.",
+        "",
     ]
     body = [
         [
@@ -266,6 +285,52 @@ def build(folder: Path) -> str:
             body,
         )
     )
+    if heldout:
+        out += [
+            "",
+            "## 6. Chips with another seed (folder `heldout`), start `radar`",
+            "",
+            "The chips set made again with the seed 72102 (the set of the tables 1 to 5 has the "
+            "seed 72101), with the same rules. The bands of ball speed have 14, 14, 15, 14, 14, 14 "
+            "and 15 shots. The columns of the bands give the strict pass in percent.",
+            "",
+        ]
+        body = []
+        for variant, timing, case in keys(heldout, "variant", "timing", "radar_case"):
+            want = {"variant": variant, "timing": timing, "radar_case": case}
+            body.append(
+                [
+                    variant,
+                    timing,
+                    case,
+                    pair(heldout, "strict_pass", **want),
+                    pair(heldout, "loose_pass", **want),
+                    pair(heldout, "slowest_pass_mps", **want),
+                    " / ".join(
+                        "-" if r is None else percent(r["band_5_9"])
+                        for r in (find(heldout, distance_m=d, **want) for d in DISTANCES)
+                    ),
+                    " / ".join(
+                        "-" if r is None else percent(r["band_9_13"])
+                        for r in (find(heldout, distance_m=d, **want) for d in DISTANCES)
+                    ),
+                ]
+            )
+        out.append(
+            table(
+                [
+                    "Variant",
+                    "Start",
+                    "Radar case",
+                    "Strict pass of 100",
+                    "Loose pass of 100",
+                    "Slowest strict pass (m/s)",
+                    "5-9 m/s (%)",
+                    "9-13 m/s (%)",
+                ],
+                body,
+            )
+        )
     return "\n".join(out) + "\n"
 
 

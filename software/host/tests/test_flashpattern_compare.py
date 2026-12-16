@@ -42,6 +42,13 @@ def test_the_tables_copy_the_numbers_of_the_options(tmp_path: Path) -> None:
     assert "| v1 | none | full-driver | 10 / - | 8 / - | 10 / - | 0 / - |" in text
     # A "|" in a cell is escaped.
     assert "12212\\|12212" in text
+    # Without the folder heldout there is no table 6.
+    assert "## 6." not in text
+    _write(tmp_path / "heldout", "summary.csv", head + rows)
+    text = compare.build(tmp_path)
+    # Table 6: the chips of the folder heldout only, with the bands of 5-9 and 9-13 m/s.
+    assert "| v1 | radar | none | 38 / 23 | 76 / 55 | 17.51 / 25.59 | 0 / 0 |  / 0 |" in text
+    assert text.count("| v1 | radar | none | 38 / 23 |") == 2
 
 
 @pytest.mark.light

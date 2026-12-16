@@ -1,6 +1,6 @@
 # Flash pattern study: comparison tables
 
-The command `python -m flopshot.synth.study.flashpattern.compare` makes this file from `summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2` and `opt3`. Do not change it by hand. The contract (`contract.md`) gives the meaning of each column. Each pair of numbers is the value at 0.5 m and at 0.7 m.
+The command `python -m flopshot.synth.study.flashpattern.compare` makes this file from `summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2`, `opt3` and `join` (tables 1 to 5), and from `summary.csv` of the folder `heldout` (table 6). Do not change it by hand. The contract (`contract.md`) gives the meaning of each column. Each pair of numbers is the value at 0.5 m and at 0.7 m.
 
 ## 1. Chips (100 shots, 5 m/s to 33 m/s), the start that each row names
 
@@ -132,7 +132,7 @@ The bands have 15, 14, 14, 14, 14, 15 and 14 shots.
 
 ## 3. Full swings: the control sets of the options and the run of the join step
 
-The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step (`join-today`, `join-mix8`): the first 50 shots of three sets. Half turn: the share of the shots whose ball turns more than 180 degrees in the shortest interval.
+The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step (`join-today`, `join-mix8`, `join-4400x7`): the first 50 shots of three sets. Half turn: the share of the shots whose ball turns more than 180 degrees in the shortest interval.
 
 | Variant | Radar case | Set | Shots | Strict pass | Loose pass | Half turn |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -180,6 +180,8 @@ The options: the first 10 shots of `full-wedges` and of `full-driver`. The join 
 
 A calculation on the truth of the set (no image). Step: the movement of the ball in one interval, in ball diameters. Half turn: the share of the shots whose ball turns more than 180 degrees in the shortest interval of its pattern (min) and in one interval or more (any).
 
+The table shows the rows at 0.50 m. The rows at 0.70 m have the same values, because the calculation uses only the truth of the set. The columns of the half turn use only the intervals inside one frame: for a variant with two frames, the interval from the last flash of frame 0 to the first flash of frame 1 is not in them. The study document (section 9.1) gives a separate calculation for that interval.
+
 | Variant | Radar case | Step min (D) | Step max (D) | Half turn, min | Half turn, any |
 | --- | --- | --- | --- | --- | --- |
 | reference | none | 0.2123 | 1.348 | 0.0000 | 0.0000 |
@@ -211,6 +213,8 @@ A calculation on the truth of the set (no image). Step: the movement of the ball
 
 The row of a variant with a table contains each step and each fallback. The exposure is the minimum for the longest pattern (the rule of issue #222) and the step `2^n s` that the app sets. The ambient factor is the total exposure time against today.
 
+For a variant with a table, the exposure columns are of its longest pattern, which can be a fallback. `opt3-hybrid-p16`: 30462 us and the step -5 are of its fallback `opt2-mix8`; its two-frame step needs 12212 us for each frame (the step -6). `opt1-t3`: 30462 us is of its fallback `opt2-mix8`; its longest step (5 x 7500 us) needs 30212 us, with the same step -5.
+
 | Variant | Frames | Flashes (max) | Shortest interval (us) | First to last flash (us) | Exposure min (us) | Exposure step (log2 s) | Ambient factor | In the range of 2.4 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | reference | 1 | 8 | 1750 | 12250 | 12462 | -6 | 1.0000 | yes |
@@ -230,3 +234,14 @@ The row of a variant with a table contains each step and each fallback. The expo
 | join-4400x7 | 1 | 7 | 4400 | 26400 | 26612 | -5 | 2.0000 | yes |
 | join-mix8 | 1 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
 | join-today | 1 | 8 | 1750 | 12250 | 12462 | -6 | 1.0000 | yes |
+
+## 6. Chips with another seed (folder `heldout`), start `radar`
+
+The chips set made again with the seed 72102 (the set of the tables 1 to 5 has the seed 72101), with the same rules. The bands of ball speed have 14, 14, 15, 14, 14, 14 and 15 shots. The columns of the bands give the strict pass in percent.
+
+| Variant | Start | Radar case | Strict pass of 100 | Loose pass of 100 | Slowest strict pass (m/s) | 5-9 m/s (%) | 9-13 m/s (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| reference | radar | none | 33 / 21 | 70 / 55 | 15.66 / 25.15 | 0 / 0 | 0 / 0 |
+| opt2-mix8 | radar | none | 69 / 63 | 91 / 89 | 8.644 / 9.394 | 7 / 0 | 86 / 57 |
+| opt1-fix-4400x7 | radar | none | 71 / 68 | 82 / 79 | 9.599 / 9.843 | 0 / 0 | 79 / 57 |
+| opt1-t3x4 | radar | exact | 86 / 84 | 94 / 93 | 5.046 / 5.046 | 86 / 86 | 100 / 100 |
