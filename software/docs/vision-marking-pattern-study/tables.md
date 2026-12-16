@@ -1025,6 +1025,130 @@ Rows: the spin rows (shot x camera x distance). Balls: the shots; the 4 rows of 
 | 0.7 | a | 350 | 71.8 | 84.7 | 86.7 | 0.594 | 5.9 | 4.2 |
 | 0.7 | b | 340 | 75.6 | 81.9 | 88.7 | 0.565 | 6.2 | 4.4 |
 
+## Run `low-spin`
+
+### Orientation error for one flash (`low-spin/orientation.csv`)
+
+| Pattern | Distance (m) | Camera | Images | Ball (px) | Median (deg) | 95 % (deg) | Gross | Second close | Score gap to second (median of the images with a second) | Second at (deg, median of the images with a second) | Search miss |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 0.5 | a | 43 | 117 | 1.596 | 2.90 | 0 % | 0 % | 0.324 | 167 | 0 % |
+| `a1` | 0.5 | b | 45 | 118 | 1.714 | 2.68 | 0 % | 0 % | 0.325 | 164 | 0 % |
+| `a1` | 0.7 | a | 64 | 84 | 1.608 | 3.23 | 0 % | 0 % | 0.329 | 165 | 0 % |
+| `a1` | 0.7 | b | 58 | 84 | 1.600 | 2.61 | 0 % | 0 % | 0.328 | 164 | 0 % |
+| `a1-small` | 0.5 | a | 43 | 117 | 1.660 | 3.08 | 0 % | 0 % | 0.304 | 165 | 0 % |
+| `a1-small` | 0.5 | b | 45 | 118 | 1.729 | 2.71 | 0 % | 0 % | 0.312 | 123 | 0 % |
+| `a1-small` | 0.7 | a | 64 | 84 | 1.631 | 3.16 | 0 % | 0 % | 0.304 | 148 | 0 % |
+| `a1-small` | 0.7 | b | 58 | 84 | 1.569 | 2.64 | 0 % | 0 % | 0.290 | 122 | 0 % |
+| `lines-3-wide` | 0.5 | a | 43 | 117 | 1.947 | 4.53 | 0 % | 0 % | 0.121 | 180 | 0 % |
+| `lines-3-wide` | 0.5 | b | 45 | 118 | 2.151 | 4.14 | 0 % | 0 % | 0.116 | 180 | 0 % |
+| `lines-3-wide` | 0.7 | a | 64 | 84 | 2.203 | 4.56 | 0 % | 0 % | 0.133 | 180 | 0 % |
+| `lines-3-wide` | 0.7 | b | 58 | 84 | 2.165 | 4.69 | 0 % | 0 % | 0.124 | 180 | 0 % |
+
+### Orientation error for one flash, all distances and cameras (`low-spin/orientation.csv`)
+
+| Pattern | Images | Ball (px) | Median (deg) | 95 % (deg) | Gross | Second close | Score gap to second (median of the images with a second) | Second at (deg, median of the images with a second) | Search miss |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 210 | 86 | 1.619 | 2.84 | 0 % | 0 % | 0.328 | 165 | 0 % |
+| `a1-small` | 210 | 86 | 1.657 | 2.84 | 0 % | 0 % | 0.300 | 129 | 0 % |
+| `lines-3-wide` | 210 | 86 | 2.134 | 4.55 | 0 % | 0 % | 0.119 | 180 | 0 % |
+
+### Spin, all distances and cameras (`low-spin/spin.csv`)
+
+Spin group `low`: DR, 3W, 5W; `high`: PW, GW, SW, LW. Flashes `2`: the first two images; `all`: all consecutive images of the camera.
+
+| Pattern | Spin | Flashes | Shots (2+ images / all) | Rate median (%) | Rate 95 % (%) | Axis median (deg) | Axis 95 % (deg) | In the targets |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | low | 2 | 48 / 48 | 1.69 | 4.38 | 1.15 | 3.18 | 94 % |
+| `a1` | low | all | 48 / 48 | 1.54 | 3.41 | 0.49 | 2.17 | 100 % |
+| `a1` | all | 2 | 48 / 48 | 1.69 | 4.38 | 1.15 | 3.18 | 94 % |
+| `a1` | all | all | 48 / 48 | 1.54 | 3.41 | 0.49 | 2.17 | 100 % |
+| `a1-small` | low | 2 | 48 / 48 | 1.87 | 5.15 | 1.20 | 3.03 | 94 % |
+| `a1-small` | low | all | 48 / 48 | 1.61 | 3.71 | 0.48 | 2.19 | 100 % |
+| `a1-small` | all | 2 | 48 / 48 | 1.87 | 5.15 | 1.20 | 3.03 | 94 % |
+| `a1-small` | all | all | 48 / 48 | 1.61 | 3.71 | 0.48 | 2.19 | 100 % |
+| `lines-3-wide` | low | 2 | 48 / 48 | 1.03 | 2.94 | 1.08 | 5.01 | 85 % |
+| `lines-3-wide` | low | all | 48 / 48 | 0.50 | 2.53 | 0.69 | 2.87 | 96 % |
+| `lines-3-wide` | all | 2 | 48 / 48 | 1.03 | 2.94 | 1.08 | 5.01 | 85 % |
+| `lines-3-wide` | all | all | 48 / 48 | 0.50 | 2.53 | 0.69 | 2.87 | 96 % |
+
+### Spin for each distance and camera, all shots (`low-spin/spin.csv`)
+
+| Pattern | Distance (m) | Camera | Spin | Flashes | Shots (2+ images / all) | Rate median (%) | Rate 95 % (%) | Axis median (deg) | Axis 95 % (deg) | In the targets |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 0.5 | a | all | 2 | 12 / 12 | 2.18 | 6.64 | 1.16 | 3.74 | 92 % |
+| `a1` | 0.5 | a | all | all | 12 / 12 | 1.50 | 4.47 | 0.48 | 2.51 | 100 % |
+| `a1` | 0.5 | b | all | 2 | 12 / 12 | 1.80 | 3.82 | 1.20 | 2.31 | 100 % |
+| `a1` | 0.5 | b | all | all | 12 / 12 | 2.06 | 3.61 | 0.67 | 2.13 | 100 % |
+| `a1` | 0.7 | a | all | 2 | 12 / 12 | 2.35 | 3.11 | 1.54 | 3.60 | 83 % |
+| `a1` | 0.7 | a | all | all | 12 / 12 | 1.11 | 2.55 | 0.38 | 1.44 | 100 % |
+| `a1` | 0.7 | b | all | 2 | 12 / 12 | 1.07 | 2.24 | 0.85 | 2.53 | 100 % |
+| `a1` | 0.7 | b | all | all | 12 / 12 | 1.43 | 2.39 | 0.52 | 1.43 | 100 % |
+| `a1-small` | 0.5 | a | all | 2 | 12 / 12 | 1.96 | 7.39 | 1.25 | 3.61 | 83 % |
+| `a1-small` | 0.5 | a | all | all | 12 / 12 | 1.59 | 4.93 | 0.49 | 2.67 | 100 % |
+| `a1-small` | 0.5 | b | all | 2 | 12 / 12 | 1.77 | 4.24 | 1.16 | 2.55 | 100 % |
+| `a1-small` | 0.5 | b | all | all | 12 / 12 | 2.26 | 3.71 | 0.61 | 2.17 | 100 % |
+| `a1-small` | 0.7 | a | all | 2 | 12 / 12 | 1.46 | 3.41 | 1.47 | 3.19 | 92 % |
+| `a1-small` | 0.7 | a | all | all | 12 / 12 | 1.18 | 2.75 | 0.37 | 1.37 | 100 % |
+| `a1-small` | 0.7 | b | all | 2 | 12 / 12 | 1.60 | 4.28 | 1.08 | 2.51 | 100 % |
+| `a1-small` | 0.7 | b | all | all | 12 / 12 | 1.40 | 2.85 | 0.56 | 1.54 | 100 % |
+| `lines-3-wide` | 0.5 | a | all | 2 | 12 / 12 | 0.71 | 3.01 | 1.36 | 5.01 | 75 % |
+| `lines-3-wide` | 0.5 | a | all | all | 12 / 12 | 0.87 | 2.32 | 1.11 | 3.50 | 92 % |
+| `lines-3-wide` | 0.5 | b | all | 2 | 12 / 12 | 0.77 | 3.02 | 1.04 | 3.79 | 92 % |
+| `lines-3-wide` | 0.5 | b | all | all | 12 / 12 | 0.63 | 2.77 | 0.51 | 3.27 | 92 % |
+| `lines-3-wide` | 0.7 | a | all | 2 | 12 / 12 | 0.73 | 2.15 | 1.62 | 4.39 | 83 % |
+| `lines-3-wide` | 0.7 | a | all | all | 12 / 12 | 0.24 | 1.68 | 0.63 | 2.22 | 100 % |
+| `lines-3-wide` | 0.7 | b | all | 2 | 12 / 12 | 1.37 | 2.72 | 0.78 | 3.59 | 92 % |
+| `lines-3-wide` | 0.7 | b | all | all | 12 / 12 | 0.51 | 1.78 | 0.76 | 2.03 | 100 % |
+
+### Spin for each distance, low and high spin, all flashes (`low-spin/spin.csv`)
+
+| Pattern | Distance (m) | Spin | Flashes | Shots (2+ images / all) | Rate median (%) | Rate 95 % (%) | Axis median (deg) | Axis 95 % (deg) | In the targets |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 0.5 | low | all | 24 / 24 | 1.93 | 3.82 | 0.59 | 2.27 | 100 % |
+| `a1` | 0.7 | low | all | 24 / 24 | 1.37 | 2.66 | 0.45 | 1.62 | 100 % |
+| `a1-small` | 0.5 | low | all | 24 / 24 | 1.94 | 4.03 | 0.57 | 2.38 | 100 % |
+| `a1-small` | 0.7 | low | all | 24 / 24 | 1.32 | 3.06 | 0.42 | 1.77 | 100 % |
+| `lines-3-wide` | 0.5 | low | all | 24 / 24 | 0.70 | 2.89 | 0.67 | 3.56 | 92 % |
+| `lines-3-wide` | 0.7 | low | all | 24 / 24 | 0.36 | 1.96 | 0.69 | 2.31 | 100 % |
+
+### The formula of vision-design.md 8.7.1 (`low-spin`)
+
+| Pattern | dt (us) | Images | sigma_o one axis (deg) | Formula sigma_rate (rpm) | Shots | Measured RMS rate error, 2 flashes (rpm) | Measured / formula |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 1750 | 210 | 1.034 | 139 | 48 | 54 | 0.39 |
+| `a1-small` | 1750 | 210 | 1.061 | 143 | 48 | 61 | 0.43 |
+| `lines-3-wide` | 1750 | 210 | 1.485 | 200 | 48 | 34 | 0.17 |
+
+### Comparison of the patterns, all shots (`low-spin`)
+
+Rows: the spin rows (shot x camera x distance). Balls: the shots; the 4 rows of a shot share one marked ball (one placement draw) and one flight, thus they are not independent. RMS rate error: rows with 2 images or more, gross errors included.
+
+| Pattern | Rows / balls | Spin (rpm) | In the targets, 2 flashes: rows; balls with a row outside | In the targets, all flashes: rows; balls with a row outside | RMS rate error, 2 flashes (rpm) | Rate error 95 % / largest, 2 flashes (%) | Axis error 95 % / largest, 2 flashes (deg) | RMS rate error, all flashes (rpm) | Rate error 95 % / largest, all flashes (%) | Axis error 95 % / largest, all flashes (deg) | Orientation median / 95 % (deg) | Gross |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 48 / 12 | 1872 to 2507 | 45 / 48; 3 / 12 | 48 / 48; 0 / 12 | 54 | 4.38 / 7.75 | 3.18 / 4.82 | 44 | 3.41 / 5.74 | 2.17 / 2.78 | 1.62 / 2.84 | 0 % |
+| `a1-small` | 48 / 12 | 1872 to 2507 | 45 / 48; 3 / 12 | 48 / 48; 0 / 12 | 61 | 5.15 / 8.71 | 3.03 / 4.28 | 46 | 3.71 / 6.31 | 2.19 / 2.99 | 1.66 / 2.84 | 0 % |
+| `lines-3-wide` | 48 / 12 | 1872 to 2507 | 41 / 48; 5 / 12 | 46 / 48; 2 / 12 | 34 | 2.94 / 3.85 | 5.01 / 5.27 | 24 | 2.53 / 3.38 | 2.87 / 4.46 | 2.13 / 4.55 | 0 % |
+
+### Comparison for each distance, low spin (`low-spin`)
+
+| Pattern | Distance (m) | Rows / balls | Spin (rpm) | In the targets, 2 flashes: rows; balls with a row outside | In the targets, all flashes: rows; balls with a row outside | RMS rate error, 2 flashes (rpm) | Rate error 95 % / largest, 2 flashes (%) | Axis error 95 % / largest, 2 flashes (deg) | RMS rate error, all flashes (rpm) | Rate error 95 % / largest, all flashes (%) | Axis error 95 % / largest, all flashes (deg) | Orientation median / 95 % (deg) | Gross |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 0.5 | 24 / 12 | 1872 to 2507 | 23 / 24; 1 / 12 | 24 / 24; 0 / 12 | 65 | 5.56 / 7.75 | 2.82 / 4.82 | 53 | 3.82 / 5.74 | 2.27 / 2.78 | 1.65 / 2.72 | 0 % |
+| `a1` | 0.7 | 24 / 12 | 1872 to 2507 | 22 / 24; 2 / 12 | 24 / 24; 0 / 12 | 40 | 2.86 / 3.41 | 3.25 / 3.90 | 33 | 2.66 / 3.17 | 1.62 / 2.09 | 1.61 / 2.90 | 0 % |
+| `a1-small` | 0.5 | 24 / 12 | 1872 to 2507 | 22 / 24; 2 / 12 | 24 / 24; 0 / 12 | 72 | 6.15 / 8.71 | 3.04 / 4.28 | 56 | 4.03 / 6.31 | 2.38 / 2.99 | 1.72 / 2.79 | 0 % |
+| `a1-small` | 0.7 | 24 / 12 | 1872 to 2507 | 23 / 24; 1 / 12 | 24 / 24; 0 / 12 | 49 | 4.00 / 4.58 | 2.92 / 3.45 | 35 | 3.06 / 3.55 | 1.77 / 2.13 | 1.61 / 2.92 | 0 % |
+| `lines-3-wide` | 0.5 | 24 / 12 | 1872 to 2507 | 20 / 24; 3 / 12 | 22 / 24; 2 / 12 | 36 | 3.13 / 3.85 | 5.05 / 5.18 | 29 | 2.89 / 3.38 | 3.56 / 4.46 | 2.04 / 4.38 | 0 % |
+| `lines-3-wide` | 0.7 | 24 / 12 | 1872 to 2507 | 21 / 24; 3 / 12 | 24 / 24; 0 / 12 | 33 | 2.48 / 2.96 | 4.40 / 5.27 | 19 | 1.96 / 2.36 | 2.31 / 2.75 | 2.16 / 4.58 | 0 % |
+
+### The ball image diameter (`low-spin/orientation.csv`)
+
+| Distance (m) | Camera | Images | Smallest (px) | Median (px) | Largest (px) | mm for each px at the smallest | Dot of 3.5 mm at the smallest (px) | Dot of 2.5 mm at the smallest (px) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | a | 129 | 97.0 | 117.3 | 120.6 | 0.440 | 8.0 | 5.7 |
+| 0.5 | b | 135 | 103.0 | 117.9 | 124.3 | 0.414 | 8.4 | 6.0 |
+| 0.7 | a | 192 | 68.9 | 84.3 | 86.6 | 0.619 | 5.7 | 4.0 |
+| 0.7 | b | 174 | 76.0 | 84.5 | 88.2 | 0.562 | 6.2 | 4.5 |
+
 ## Run `ci`
 
 ### Orientation error for one flash (`ci/orientation.csv`)
