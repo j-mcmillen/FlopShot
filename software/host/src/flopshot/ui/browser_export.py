@@ -6,10 +6,16 @@ files) or "Manifest and a copy of the files" (a copy of the record folders into 
 folder). The export folder must be a new folder. ``flopshot.dataset.export.export_manifest``
 does the work in the file lane of the browser (a worker thread); the window shows the progress
 and the result. The window does not close while the export runs.
+
+Image labels (task V9-T5): the check box "Image labels (COCO JSON)" adds the file
+``image_labels_coco.json`` (dataset export, section 7). The user selects the sources and if
+the file has only the current labels. The default: the current labels of a person, in the
+frames that a person examined.
 """
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +23,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -34,6 +41,17 @@ from flopshot.ui.browser_jobs import JobRunner
 
 MANIFEST_ONLY_TEXT = "Manifest only (the manifest gives the paths of the original files)"
 COPY_TEXT = "Manifest and a copy of the files (into the new export folder)"
+IMAGE_LABELS_TEXT = "Image labels (COCO JSON file, for the training of a detector)"
+SOURCE_TEXTS = (("human", "a person"), ("finder", "the detectors"), ("vlm", "the VLM"))
+CURRENT_ONLY_TEXT = "Current labels only (else also the replaced and removed labels)"
+
+
+def accepts_keyword(function: Callable[..., Any], name: str) -> bool:
+    """True if ``function`` has a parameter ``name`` (an older export function has not)."""
+    try:
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def default_export_folder(data_root: Path, now: datetime | None = None) -> Path:
@@ -52,6 +70,10 @@ def result_text(result: Any, records: int, dest: Path) -> str:
     with_analysis = getattr(result, "with_analysis", None)
     if isinstance(with_analysis, int) and not isinstance(with_analysis, bool):
         text += f" Shot data: {with_analysis} of {count} records."
+    if getattr(result, "image_labels_file", None) is not None:
+        images = getattr(result, "image_label_images", 0)
+        boxes = getattr(result, "image_label_annotations", 0)
+        text += f" Image labels: {boxes} labels in {images} frames."
     for name in ("problems", "warnings", "errors", "skipped"):
         value = getattr(result, name, None)
         if value:
@@ -92,6 +114,25 @@ class ExportDialog(QDialog):
         self.manifest_only.setChecked(True)
         layout.addWidget(self.manifest_only)
         layout.addWidget(self.copy_files)
+        self.image_labels = QCheckBox(IMAGE_LABELS_TEXT)
+        self.image_labels.setChecked(False)
+        layout.addWidget(self.image_labels)
+        label_row = QHBoxLayout()
+        label_row.addWidget(QLabel("Labels of:"))
+        self.label_sources: dict[str, QCheckBox] = {}
+        for source, text in SOURCE_TEXTS:
+            box = QCheckBox(text)
+            box.setChecked(source == "human")
+            self.label_sources[source] = box
+            label_row.addWidget(box)
+        label_row.addStretch(1)
+        layout.addLayout(label_row)
+        self.current_only = QCheckBox(CURRENT_ONLY_TEXT)
+        self.current_only.setChecked(True)
+        layout.addWidget(self.current_only)
+        self.image_labels.toggled.connect(self._label_inputs)
+        self.image_labels.setEnabled(accepts_keyword(api.export_manifest, "image_labels"))
+        self._label_inputs(False)
         dest_row = QHBoxLayout()
         dest_row.addWidget(QLabel("New folder"))
         self.dest = QLineEdit(str(default_dest))
@@ -170,6 +211,12 @@ class ExportDialog(QDialog):
         keyword = description_keyword(function)
         if keyword is not None:
             extra[keyword] = self.description
+        options = self.label_options()
+        if options is not None:
+            if not options["sources"]:
+                self.show_message("Select a source of the image labels.", error=True)
+                return False
+            extra["image_labels"] = options
         post = self.runner.post
 
         def progress(done: int, total: int) -> None:  # worker thread: no Qt here
@@ -185,6 +232,22 @@ class ExportDialog(QDialog):
         self.runner.submit("files", job, lambda result: self.on_done(result, dest), self.on_error)
         return True
 
+    def label_options(self) -> dict[str, Any] | None:
+        """The options of the image labels (``label_export.ImageLabelOptions`` fields), or None
+        if the user did not select the image labels."""
+        if not (self.image_labels.isEnabled() and self.image_labels.isChecked()):
+            return None
+        sources = [s for s, box in self.label_sources.items() if box.isChecked()]
+        return {
+            "sources": sources,
+            "states": "current" if self.current_only.isChecked() else "all",
+        }
+
+    def _label_inputs(self, enabled: bool) -> None:
+        on = bool(enabled) and self.image_labels.isChecked()
+        for widget in (*self.label_sources.values(), self.current_only):
+            widget.setEnabled(on)
+
     def _set_inputs_enabled(self, enabled: bool) -> None:
         for widget in (
             self.manifest_only,
@@ -195,6 +258,10 @@ class ExportDialog(QDialog):
             self.close_button,
         ):
             widget.setEnabled(enabled)
+        self.image_labels.setEnabled(
+            enabled and accepts_keyword(self.api.export_manifest, "image_labels")
+        )
+        self._label_inputs(enabled)
 
     # ----- results (UI thread) ----------------------------------------------------------------
 
