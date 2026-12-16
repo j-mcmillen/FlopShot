@@ -6,7 +6,8 @@ The command (see ``__main__``)::
     uv run python -m flopshot.synth.study.marking --patterns a1,lines-3 [--out <folder>]
         [--size ci|full] [--seed N] [--mark-albedo 0.08,0.3] [--dt-us 1750,4400]
         [--circle-sigma-px [S]] [--placement-sigma-deg D] [--defect missing|false]
-        [--band-offset-mm H] [--distances 0.5,0.7] [--workers 4]
+        [--band-offset-mm H] [--distances 0.5,0.7] [--clubs DR,SW]
+        [--spin-rpm LOW,HIGH] [--workers 4]
 
 Shots. ``--size`` gives the number of shots (``SIZES``). Shot ``i`` uses the club
 ``CLUB_CYCLE[i mod n]``: the driver and the sand wedge come first, then one club of each other
@@ -15,6 +16,15 @@ group, the lob wedge, and so on. Ball speed, VLA and spin rate are uniform in th
 ``R0_unit_ball`` uniform on SO(3); the image time of the first flash after the launch uniform
 from 100 us to 1650 us. The shots, ``R0`` and the noise depend only on ``--seed`` and the shot
 number: each pattern, distance, camera and option sees the same shots.
+
+Shot options (default: none, the shots above):
+
+- ``--clubs``: the clubs of the shots, in turn (shot ``i`` uses club ``i mod n`` of the list),
+  in the place of ``CLUB_CYCLE``.
+- ``--spin-rpm LOW,HIGH``: the spin rate is uniform from LOW to HIGH, in the place of the range
+  of the club. The range must be inside the spin range of each club of the shots in
+  ``CLUB_DATA``. Ball speed, VLA, HLA and spin axis stay from the ranges of the club, with the
+  same random draws: thus a shot with this option is the same shot with another spin rate.
 
 Images. For each shot, distance and camera: the 6 flashes after the launch of the profile
 ``measured`` (8 flashes, 2 before the impact), ``dt`` apart. A ball image is used if it is
@@ -219,17 +229,25 @@ class Shot:
     noise_seed: int
 
 
-def make_shot(seed: int, index: int) -> Shot:
-    """Shot ``index`` of the seed (the same for each pattern, distance and option)."""
+def make_shot(
+    seed: int,
+    index: int,
+    clubs: Sequence[str] = CLUB_CYCLE,
+    spin_rpm: tuple[float, float] | None = None,
+) -> Shot:
+    """Shot ``index`` of the seed (the same for each pattern, distance and option).
+    ``clubs``: the clubs in turn; ``spin_rpm``: a spin range in the place of the range of the
+    club (see the module text, "Shot options")."""
     rng = np.random.default_rng([int(seed), int(index)])
-    club = CLUB_CYCLE[index % len(CLUB_CYCLE)]
+    club = clubs[index % len(clubs)]
     cr = CLUB_DATA[club]
+    spin_range = cr.spin_rate_rpm if spin_rpm is None else spin_rpm
     spec = ShotSpec(
         ball_speed_mps=float(rng.uniform(*cr.ball_speed_mps)),
         vla_deg=float(rng.uniform(*cr.vla_deg)),
         hla_deg=float(rng.uniform(*HLA_RANGE_DEG)),
         launch_us=rd.LAUNCH_US,
-        spin_rate_rpm=float(rng.uniform(*cr.spin_rate_rpm)),
+        spin_rate_rpm=float(rng.uniform(*spin_range)),
         spin_axis_deg=float(rng.uniform(*SPIN_AXIS_RANGE_DEG)),
     )
     r0 = om.random_rotation(rng)
@@ -414,12 +432,14 @@ class Task:
     distance_m: float
     shot_index: int
     seed: int
+    clubs: tuple[str, ...] = CLUB_CYCLE
+    spin_rpm: tuple[float, float] | None = None
 
 
 def run_task(task: Task) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The orientation rows and the spin rows of one shot at one distance (both cameras)."""
     v = task.variant
-    shot = make_shot(task.seed, task.shot_index)
+    shot = make_shot(task.seed, task.shot_index, task.clubs, task.spin_rpm)
     su = rd.setup(task.distance_m)
     nominal = v.nominal()
     rendered_pat = v.rendered(shot)
@@ -673,12 +693,54 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--placement-sigma-deg", type=float, default=0.0)
     ap.add_argument("--defect", choices=("none", "missing", "false"), default="none")
     ap.add_argument("--band-offset-mm", type=float, default=0.0)
+    ap.add_argument(
+        "--clubs",
+        default=None,
+        help="the clubs of the shots, in turn, separated by commas (default: CLUB_CYCLE)",
+    )
+    ap.add_argument(
+        "--spin-rpm",
+        default=None,
+        help="LOW,HIGH: the spin rate range of the shots (inside the range of each club)",
+    )
     ap.add_argument("--workers", type=int, default=1, help="processes (1)")
     return ap
 
 
+def shot_options(
+    clubs_text: str | None, spin_text: str | None
+) -> tuple[tuple[str, ...], tuple[float, float] | None]:
+    """The clubs and the spin range of ``--clubs`` and ``--spin-rpm`` (ValueError if one is
+    not correct)."""
+    clubs = (
+        CLUB_CYCLE
+        if clubs_text is None
+        else tuple(c.strip() for c in clubs_text.split(",") if c.strip())
+    )
+    if not clubs:
+        raise ValueError("--clubs is empty")
+    for c in clubs:
+        if c not in CLUB_DATA:
+            raise ValueError(f"unknown club {c!r}")
+    if spin_text is None:
+        return clubs, None
+    vals = _floats(spin_text)
+    if len(vals) != 2 or not vals[0] < vals[1]:
+        raise ValueError("--spin-rpm needs two values LOW,HIGH with LOW < HIGH")
+    for c in clubs:
+        lo, hi = CLUB_DATA[c].spin_rate_rpm
+        if vals[0] < lo or vals[1] > hi:
+            raise ValueError(f"--spin-rpm {vals[0]:g},{vals[1]:g} is not inside {c} {lo:g}-{hi:g}")
+    return clubs, (vals[0], vals[1])
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    try:
+        clubs, spin_rpm = shot_options(args.clubs, args.spin_rpm)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     names = [p.strip() for p in args.patterns.split(",") if p.strip()]
     for n in names:
         if n not in candidate_names():
@@ -719,7 +781,7 @@ def main(argv: list[str] | None = None) -> int:
         for dt in _floats(args.dt_us)
     ]
     tasks = [
-        Task(v, d, i, args.seed)
+        Task(v, d, i, args.seed, clubs, spin_rpm)
         for v in variants
         for d in _floats(args.distances)
         for i in range(n_shots)

@@ -42,7 +42,9 @@ def test_the_measurement_finds_a_known_orientation_of_a_pattern_without_symmetry
     r0 = om.rotvec_to_matrix(np.array([0.4, -1.1, 0.7]))
     su, b = _image(pattern, r0)
     res = _orient(su, b, pattern)
-    assert om.angle_deg(res.R_unit_ball, b.R_unit_ball) < 1.0
+    # The ideal error of the method is approximately 0.06 degree (the true circle, the nominal
+    # pattern; the run ``full``); this image gives 0.054 degree. The limit has a margin.
+    assert om.angle_deg(res.R_unit_ball, b.R_unit_ball) < 0.3
     # The best other orientation is clearly worse: no symmetry.
     assert res.second_angle_deg > om.SECOND_MIN_DEG
     assert res.second_score < res.score - 0.02
@@ -159,3 +161,85 @@ def test_the_columns_of_the_csv_files(tmp_path) -> None:
         "spin_axis_err_deg",
         "turns_wrong",
     )
+
+
+def test_the_measurement_gets_the_nominal_pattern_and_the_circle_with_its_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``run_task`` gives the NOMINAL pattern and the circle WITH the error to ``orient``, and
+    the MOVED pattern only to the render."""
+    variant = measure.Variant(
+        "a1", 0.08, rd.DT_DEFAULT_US, circle_sigma_px=0.5, placement_sigma_deg=2.0
+    )
+    task = measure.Task(variant, 0.7, 0, 102)
+    shot = measure.make_shot(task.seed, task.shot_index)
+    rendered_pats: list[BallPattern] = []
+    orient_calls: list[tuple] = []
+    true_circles: list[tuple[float, float, float]] = []
+
+    def fake_ball(spec, geometry, pat):  # noqa: ANN001, ANN202
+        rendered_pats.append(pat)
+        return pat
+
+    def fake_render(su, ball, cam, flash, *, noise_seed):  # noqa: ANN001, ANN202
+        c = rd.Circle(600.0 + 10.0 * flash.flash, 400.0, 40.0)
+        true_circles.append((c.x_px, c.y_px, c.r_px))
+        img = np.zeros((4, 4), dtype=np.uint8)
+        return rd.BallImage(
+            cam, int(flash.flash), float(flash.t_us), img, 0, 0, c, np.eye(3),
+            np.zeros(3), np.zeros(3), np.zeros(3),
+        )  # fmt: skip
+
+    def fake_orient(image, x0, y0, circle, rig, cam, strobe, pattern):  # noqa: ANN001, ANN202
+        orient_calls.append((circle, pattern))
+        return om.OrientResult(np.eye(3), 1.0, None, 0.0, 180.0, 1)
+
+    monkeypatch.setattr(rd, "make_marked_ball", fake_ball)
+    monkeypatch.setattr(rd, "render_flash", fake_render)
+    monkeypatch.setattr(om, "orient", fake_orient)
+    monkeypatch.setattr(om, "score_at", lambda *a, **k: 1.0)
+    o_rows, _ = measure.run_task(task)
+    assert len(o_rows) == len(orient_calls) == len(true_circles) > 0
+    nominal = variant.nominal()
+    # The measurement: the nominal pattern, and the circle with the Gaussian error (the draws
+    # of ``run_task``, in the sequence of the images).
+    rng = np.random.default_rng([shot.noise_seed, 7, 700])
+    for (circle, pattern), true in zip(orient_calls, true_circles, strict=True):
+        assert pattern == nominal
+        e = rng.normal(0.0, 0.5, size=3)
+        assert circle == pytest.approx(tuple(np.add(true, e)), abs=1e-12)
+        assert circle != pytest.approx(true, abs=1e-6)
+    # The render: the moved pattern with the orientation at rest of the shot.
+    assert rendered_pats
+    expected = rd.with_r0(variant.rendered(shot), shot.r0)
+    for pat in rendered_pats:
+        assert pat == expected
+        assert pat.dotset is not None and nominal.dotset is not None
+        d_moved = pat.dotset.directions()
+        d_nom = nominal.dotset.directions()
+        ang = np.degrees(np.arccos(np.clip(np.sum(d_moved * d_nom, axis=1), -1.0, 1.0)))
+        # Each dot moved (2 degrees in each direction: a few degrees in total).
+        assert np.all(ang > 0.0)
+        assert 0.5 < float(np.median(ang)) < 8.0
+
+
+def test_the_shot_options_limit_the_clubs_and_the_spin() -> None:
+    clubs, spin = measure.shot_options("DR", "1800,2600")
+    assert clubs == ("DR",) and spin == (1800.0, 2600.0)
+    assert measure.shot_options(None, None) == (measure.CLUB_CYCLE, None)
+    for i in range(12):
+        s = measure.make_shot(102, i, clubs, spin)
+        assert s.club == "DR"
+        assert 1800.0 <= s.spec.spin_rate_rpm <= 2600.0
+    # The same draws: shot 0 (DR in CLUB_CYCLE) keeps its speed, angles and orientation.
+    a = measure.make_shot(102, 0)
+    b = measure.make_shot(102, 0, clubs, spin)
+    assert a.club == b.club == "DR"
+    assert a.spec.ball_speed_mps == b.spec.ball_speed_mps
+    assert a.spec.spin_axis_deg == b.spec.spin_axis_deg
+    assert np.array_equal(a.r0, b.r0) and a.noise_seed == b.noise_seed
+    assert a.spec.spin_rate_rpm != b.spec.spin_rate_rpm
+    for bad in (("XX", None), ("DR", "1000,2600"), ("DR,SW", "1800,2600"), ("DR", "2600,1800")):
+        with pytest.raises(ValueError):
+            measure.shot_options(*bad)
+    assert measure.main(["--clubs", "DR", "--spin-rpm", "100,200", "--patterns", "a1"]) == 2
