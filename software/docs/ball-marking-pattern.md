@@ -140,7 +140,107 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The mod
 
 ## 5. The results
 
-(This section is written after the runs.)
+How to read the tables: "0.5 m" and "0.7 m" are the distances of the unit; the ball image is approximately 117 px and 84 px in diameter (the column "Ball" gives the median of each group). The targets of Vision 8 are a spin rate error of 10 percent or less and a spin axis error of 3 degrees or less (vision-plan.md, "Vision 8"). "In the targets" is the share of the shots (each shot, camera and distance is one row) with both errors inside the targets; a shot with fewer than 2 images counts as outside. Each number of this section comes from `tables.md` (the run and the table are named), which `tables.py` makes from the CSV files of the run.
+
+### 5.1 The ideal run (`full`): the true circle, the nominal pattern
+
+524 images for each pattern; 96 shots (24 shots × 2 cameras × 2 distances). Source: `full/orientation.csv` and `full/spin.csv`.
+
+| Pattern | Orientation error, median | 95 % value | Gross errors | Spin in the targets, all flashes |
+| --- | --- | --- | --- | --- |
+| `a1` | 0.057° | 0.08° | 0 % | 100 % |
+| `a1-big` | 0.056° | 0.07° | 0 % | 100 % |
+| `a1-small` | 0.059° | 0.08° | 0 % | 100 % |
+| `a1-equal` | 0.056° | 0.08° | 0 % | 100 % |
+| `a1-12` | 0.059° | 0.09° | 0 % | 100 % |
+| `a1-6large` | 0.097° | 150.78° | 32 % | 42 % |
+| `lines-3` | 0.057° | 0.11° | 0 % (1 image of 524) | 99 % |
+| `lines-3-wide` | 0.054° | 0.11° | 0 % | 100 % |
+| `lines-3-mixed` | 0.056° | 0.10° | 0 % (2 images, search misses) | 98 % |
+| `lines-2` | 179.96° | 180.00° | 73 % | 1 % |
+| `ref-dots6` | 0.094° | 179.98° | 40 % | 12 % |
+| `ref-line` | 179.95° | 180.00° | 93 % | 2 % |
+| `ref-logo` | 0.282° | 174.42° | 41 % | 43 % |
+
+The orientation error of each good pattern is approximately 0.06 degree, at each distance and each camera (`tables.md`, run `full`, the first table: `a1` 0.056° to 0.058° median in each of the four groups). This is the lower bound of section 4.4: the light model of the measurement is the light model of the renderer. It does not separate the good patterns. It shows the gross errors (section 6).
+
+### 5.2 The realistic run (`realistic`): circle error 0.25 px and placement error 1.5 degrees
+
+This is the main table of the study. 524 images for each pattern; 96 shots. Source: `realistic/orientation.csv`, `realistic/spin.csv`.
+
+**The orientation error for one flash**, for each distance and camera (degrees; median / 95 % value; gross share in brackets when it is not 0):
+
+| Pattern | 0.5 m, camera A (118 px) | 0.5 m, camera B (115 px) | 0.7 m, camera A (85 px) | 0.7 m, camera B (82 px) | All, median / 95 % / gross |
+| --- | --- | --- | --- | --- | --- |
+| `a1` | 1.58 / 2.67 | 1.66 / 2.80 | 1.54 / 2.70 | 1.59 / 2.73 | 1.59 / 2.74 / 0 % |
+| `a1-big` | 1.54 / 2.69 | 1.56 / 2.69 | 1.49 / 2.65 | 1.60 / 2.75 | 1.55 / 2.70 / 0 % |
+| `a1-small` | 1.63 / 2.74 | 1.67 / 2.82 | 1.55 / 2.77 | 1.65 / 2.78 | 1.62 / 2.77 / 0 % |
+| `a1-equal` | 1.58 / 2.61 | 1.62 / 2.57 | 1.45 / 2.50 | 1.60 / 2.60 | 1.55 / 2.59 / 0 % |
+| `a1-12` | 2.54 / 4.39 (2 %) | 2.38 / 4.06 (2 %) | 2.39 / 3.96 (2 %) | 2.31 / 4.09 (3 %) | 2.41 / 4.20 / 2 % |
+| `a1-6large` | - | - | - | - | 4.57 / 151.19 / 39 % |
+| `lines-3` | 2.37 / 5.03 (3 %) | 2.42 / 5.74 (5 %) | 2.52 / 5.57 (4 %) | 2.50 / 5.35 (4 %) | 2.45 / 5.60 / 4 % |
+| `lines-3-wide` | 2.34 / 4.43 | 2.30 / 4.56 | 2.50 / 4.38 | 2.40 / 4.36 | 2.37 / 4.43 / 0 % |
+| `lines-3-mixed` | 2.34 / 4.37 | 2.34 / 4.60 (1 %) | 2.50 / 4.38 | 2.49 / 4.57 (1 %) | 2.42 / 4.45 / 0 % |
+| `lines-2` | - | - | - | - | 177.52 / 179.79 / 65 % |
+
+Images: 120 (0.5 m, A), 121 (0.5 m, B), 144 (0.7 m, A), 139 (0.7 m, B) for each pattern. The distance changes almost nothing: the error comes from the circle and from the positions of the marks, not from the pixels of the marks.
+
+**The spin**, all distances and cameras together (rate error in percent, axis error in degrees; median / 95 % value):
+
+| Pattern | Spin | Two flashes: rate | Two flashes: axis | Two flashes: in the targets | All flashes: rate | All flashes: axis | All flashes: in the targets |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | low (24 shots) | 0.93 / 3.51 | 0.81 / 2.84 | 96 % | 0.45 / 2.40 | 0.31 / 0.68 | 100 % |
+| `a1` | high (32 shots) | 0.93 / 2.28 | 0.30 / 1.04 | 100 % | 0.10 / 0.33 | 0.15 / 0.51 | 100 % |
+| `a1` | all (96 shots) | 0.80 / 2.98 | 0.37 / 1.87 | 99 % | 0.19 / 1.93 | 0.22 / 0.60 | 100 % |
+| `a1-big` | all | 0.90 / 2.53 | 0.38 / 2.14 | 100 % | 0.17 / 1.62 | 0.23 / 0.66 | 100 % |
+| `a1-small` | all | 0.86 / 2.66 | 0.43 / 2.10 | 100 % | 0.18 / 1.67 | 0.23 / 0.67 | 100 % |
+| `a1-equal` | all | 0.76 / 2.56 | 0.42 / 2.06 | 100 % | 0.19 / 1.52 | 0.21 / 0.62 | 100 % |
+| `a1-12` | low | 1.43 / 8.22 | 0.63 / 2.33 | 92 % | 0.56 / 47.08 | 0.29 / 20.39 | 83 % |
+| `a1-12` | all | 0.88 / 6.54 | 0.40 / 2.08 | 96 % | 0.16 / 4.30 | 0.17 / 11.65 | 92 % |
+| `a1-6large` | all | 8.38 / 203.96 | 4.07 / 156.59 | 46 % | 19.21 / 73.10 | 13.48 / 147.62 | 33 % |
+| `lines-3` | low | 1.38 / 360.98 | 1.25 / 100.10 | 75 % | 0.26 / 42.90 | 0.48 / 71.46 | 75 % |
+| `lines-3` | all | 0.50 / 91.08 | 0.41 / 100.02 | 92 % | 0.09 / 42.28 | 0.30 / 71.21 | 84 % |
+| `lines-3-wide` | low | 1.00 / 1.81 | 1.00 / 2.63 | 96 % | 0.16 / 1.06 | 0.43 / 1.29 | 100 % |
+| `lines-3-wide` | high | 0.26 / 0.66 | 0.29 / 0.98 | 100 % | 0.03 / 0.12 | 0.13 / 0.46 | 100 % |
+| `lines-3-wide` | all | 0.44 / 1.70 | 0.40 / 1.89 | 99 % | 0.09 / 0.60 | 0.28 / 1.38 | 100 % |
+| `lines-3-mixed` | all | 0.41 / 1.93 | 0.42 / 1.88 | 99 % | 0.08 / 0.77 | 0.29 / 1.60 | 98 % |
+| `lines-2` | all | 1.51 / 199.70 | 1.19 / 170.51 | 57 % | 45.56 / 94.98 | 71.12 / 172.18 | 21 % |
+
+The spin for each distance, all flashes (source: `tables.md`, run `realistic`, table "Spin for each distance, low and high spin"; 12 low-spin and 16 high-spin shots at each distance; rate 95 % value in percent / axis 95 % value in degrees / in the targets):
+
+| Pattern | 0.5 m, low spin | 0.5 m, high spin | 0.7 m, low spin | 0.7 m, high spin |
+| --- | --- | --- | --- | --- |
+| `a1` | 2.32 / 0.79 / 100 % | 0.33 / 0.40 / 100 % | 2.22 / 0.54 / 100 % | 0.30 / 0.63 / 100 % |
+| `a1-small` | 2.66 / 0.75 / 100 % | 0.35 / 0.38 / 100 % | 2.39 / 0.58 / 100 % | 0.30 / 0.68 / 100 % |
+| `lines-3` | 42.49 / 74.01 / 75 % | 16.41 / 6.75 / 94 % | 56.57 / 65.09 / 75 % | 16.26 / 6.64 / 94 % |
+| `lines-3-wide` | 1.09 / 1.40 / 100 % | 0.15 / 0.36 / 100 % | 0.36 / 1.00 / 100 % | 0.10 / 0.51 / 100 % |
+
+The readings:
+
+- **Each A1 pattern with 24 dots (`a1`, `a1-big`, `a1-small`, `a1-equal`) keeps the targets for each shot of the run with all flashes** (96 of 96), and for 95 to 96 of 96 with two flashes. The four are equal inside the accuracy of the study: the medians are 1.55 to 1.62 degrees, the differences are smaller than the differences between the cameras of one pattern.
+- **The orientation error of one flash is 1.6 degrees (median) and 2.7 degrees (95 %) for A1**, at 0.5 m and at 0.7 m. The three-line patterns give 2.4 degrees (median) and 4.4 to 5.6 degrees (95 %).
+- **The spin of the good line patterns is as good as or better than the spin of A1.** With all flashes, `lines-3-wide` gives a rate error of 0.60 % (95 %) against 1.93 % for `a1`, and an axis error of 1.38 degrees against 0.60 degree. The reason: a band that is in the wrong position moves the orientation of each flash by almost the same rotation (the same bands are in view), thus the error cancels in the rotation between two flashes. A dot in the wrong position changes the orientation when the dots in view change.
+- **`lines-3` (2.0 mm) has 4 % gross errors** (orientations turned by 180 degrees, section 6): 84 % of the shots in the targets. The wider bands (`lines-3-wide`, `lines-3-mixed`) have no gross error in this run.
+- **`a1-12` has 2 % gross errors** (fewer dots in view): 92 % of the shots in the targets with all flashes. **`a1-6large` and `lines-2` fail.**
+- The low-spin shots (driver, woods) are the difficult case: the same error in rpm is a larger percent, and the axis error is larger at a small spin.
+
+### 5.3 The formula of vision-design.md 8.7.1
+
+The formula `σ_rate ≈ √2 · σ_o / (360 · Δt) × 60` assumes an orientation error that is independent from flash to flash. Source: `tables.md`, run `realistic`, table "The formula". `σ_o` here is the error of one axis: the RMS of the orientation error of the images without a gross error, divided by √3. "Measured" is the RMS of the rate error (rpm) of two flashes, the shots without a gross error.
+
+| Pattern | σ_o, one axis | Formula, Δt = 1750 µs | Measured | Measured / formula |
+| --- | --- | --- | --- | --- |
+| `a1` | 1.01° | 135 rpm | 84 rpm | 0.62 |
+| `a1-small` | 1.03° | 139 rpm | 89 rpm | 0.64 |
+| `a1-12` | 1.48° | 199 rpm | 80 rpm | 0.40 |
+| `lines-3-wide` | 1.58° | 213 rpm | 42 rpm | 0.20 |
+| `lines-3-mixed` | 1.59° | 213 rpm | 43 rpm | 0.20 |
+
+The measured rate error is smaller than the formula: a large part of the orientation error is the same for two consecutive flashes (the same marks in the wrong positions), and it cancels in the rotation. For the line patterns this part is approximately 80 % of the rate error that the formula gives. Thus the formula with the orientation error of one flash is a safe upper value, and the orientation error of one flash alone does not rank the patterns for the spin. The formula stays correct for the part of the error that is independent from flash to flash (the circle error; section 5.4).
+
+### 5.4 The sensitivity
+
+(The numbers of the sweeps come after the runs.)
 
 ## 6. Ambiguity
 
