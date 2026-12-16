@@ -19,11 +19,22 @@ Patterns (first values, not the design of task V8-T1):
 - ``"line"``: a band on the great circle perpendicular to the ball +Z axis.
 - ``"logo"``: a patch like a printed logo: a rectangle on the ball +X side, and a smaller
   rectangle above it on one side (not symmetric).
+- ``"dotset"``: round dots from a ``DotSet``: a direction and a radius for each dot (issue
+  #102). ``dotset_a1`` gives the dot pattern A1 of the ball marking jig
+  (``hardware/ball-marking-jig/dot-pattern-a1.json``; the package has a copy of that file).
+
+``candidate_names`` and ``candidate_pattern`` give the candidate patterns of issue #102 (task
+V8-T1): A1, variants of A1 and the patterns of the first values as reference rows.
 """
 
 from __future__ import annotations
 
+import functools
+import json
+from collections.abc import Sequence
 from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
@@ -39,8 +50,8 @@ from flopshot.synth.projection import outline_points
 from flopshot.synth.scene import Hit, Rect, rect_from_points, sphere_hit
 from flopshot.synth.shot import ShotTruth
 
-PatternKind = Literal["dots", "line", "logo"]
-PATTERN_KINDS: tuple[PatternKind, ...] = ("dots", "line", "logo")
+PatternKind = Literal["dots", "line", "logo", "dotset"]
+PATTERN_KINDS: tuple[PatternKind, ...] = ("dots", "line", "logo", "dotset")
 
 #: The directions of the dots in the ball frame (unit vectors, not symmetric).
 DOT_DIRECTIONS = np.array(
@@ -55,6 +66,97 @@ DOT_DIRECTIONS = np.array(
 )
 DOT_DIRECTIONS = DOT_DIRECTIONS / np.linalg.norm(DOT_DIRECTIONS, axis=1)[:, None]
 
+#: The file of pattern A1 in the package: a copy of
+#: ``hardware/ball-marking-jig/dot-pattern-a1.json`` (a test makes sure that the files are equal).
+A1_FILE = "dot-pattern-a1.json"
+#: A direction of a ``DotSet`` must have a length of 1 within this tolerance.
+UNIT_TOLERANCE = 1e-3
+
+
+@dataclass(frozen=True, slots=True)
+class DotSet:
+    """Round dots on the ball. ``directions_ball``: the unit vector of the centre of each dot,
+    in the ball frame. ``radii_m``: the radius of each dot, as an arc length on the surface."""
+
+    name: str
+    directions_ball: tuple[tuple[float, float, float], ...]
+    radii_m: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        d = np.asarray(self.directions_ball, dtype=np.float64)
+        r = np.asarray(self.radii_m, dtype=np.float64)
+        if d.ndim != 2 or d.shape[0] == 0 or d.shape[1] != 3:
+            raise ValueError("a dot set must have one or more directions of 3 values")
+        if r.shape != (d.shape[0],):
+            raise ValueError("a dot set must have one radius for each direction")
+        if not np.all(np.isfinite(d)) or np.any(
+            np.abs(np.linalg.norm(d, axis=1) - 1.0) > UNIT_TOLERANCE
+        ):
+            raise ValueError("the directions of a dot set must be unit vectors")
+        if not np.all(np.isfinite(r)) or np.any(r <= 0.0) or np.any(r >= BALL_RADIUS_M):
+            raise ValueError("the radius of a dot must be more than 0 and less than R")
+
+    def directions(self) -> np.ndarray:
+        """The directions (N, 3), each with a length of exactly 1."""
+        d = np.asarray(self.directions_ball, dtype=np.float64)
+        return d / np.linalg.norm(d, axis=1)[:, None]
+
+    def radii(self) -> np.ndarray:
+        return np.asarray(self.radii_m, dtype=np.float64)
+
+    def scaled(self, factor: float, name: str) -> DotSet:
+        """The same dots with each radius times ``factor``."""
+        return self.with_radii([r * factor for r in self.radii_m], name)
+
+    def with_radii(self, radii_m: Sequence[float], name: str) -> DotSet:
+        """The same directions with new radii."""
+        return DotSet(name, self.directions_ball, tuple(float(r) for r in radii_m))
+
+    def subset(self, indices: Sequence[int], name: str) -> DotSet:
+        """Some dots only (indices from 0, in this sequence)."""
+        idx = [int(i) for i in indices]
+        return DotSet(
+            name,
+            tuple(self.directions_ball[i] for i in idx),
+            tuple(self.radii_m[i] for i in idx),
+        )
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "dot_directions_ball": [vec(v) for v in self.directions_ball],
+            "dot_radii_m": [float(r) for r in self.radii_m],
+        }
+
+
+def _dotset_from_text(text: str, name: str | None) -> DotSet:
+    """A ``DotSet`` from the JSON format of ``dot-pattern-a1.json``: ``dot_diameter_mm`` gives
+    the diameter of each size, and each dot has ``unit`` and ``size``. The radius of a dot is
+    half its diameter (an arc length on the surface)."""
+    data = json.loads(text)
+    sizes = {k: float(v) for k, v in data["dot_diameter_mm"].items()}
+    dirs = []
+    radii = []
+    for dot in data["dots"]:
+        u = np.asarray(dot["unit"], dtype=np.float64)
+        dirs.append(vec(u / np.linalg.norm(u)))
+        radii.append(sizes[dot["size"]] / 2000.0)
+    return DotSet(name if name is not None else str(data["name"]), tuple(dirs), tuple(radii))
+
+
+def load_dotset(path: str | Path, name: str | None = None) -> DotSet:
+    """Read a dot pattern file (the JSON format of ``dot-pattern-a1.json``). ``name``: the
+    name of the dot set (None: the ``name`` of the file)."""
+    return _dotset_from_text(Path(path).read_text(encoding="utf-8"), name)
+
+
+@functools.cache
+def dotset_a1() -> DotSet:
+    """Pattern A1 of the ball marking jig (24 dots: 18 of 3.5 mm and 6 of 5.5 mm), from the
+    copy of the file in the package. The name is ``"a1"``."""
+    text = resources.files(__package__).joinpath(A1_FILE).read_text(encoding="utf-8")
+    return _dotset_from_text(text, "a1")
+
 
 @dataclass(frozen=True, slots=True)
 class BallPattern:
@@ -67,10 +169,13 @@ class BallPattern:
     size_m: float = 0.004
     mark_albedo: float = 0.08
     R0_unit_ball: tuple[tuple[float, float, float], ...] | None = None
+    dotset: DotSet | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in PATTERN_KINDS:
             raise ValueError(f"the pattern must be one of {', '.join(PATTERN_KINDS)}")
+        if (self.kind == "dotset") != (self.dotset is not None):
+            raise ValueError('the kind "dotset" needs a dot set, and only that kind has one')
         if not 0.0 < self.size_m < BALL_RADIUS_M:
             raise ValueError("the size of the marks must be more than 0 and less than R")
 
@@ -84,6 +189,10 @@ class BallPattern:
 
     def marked(self, n_ball: np.ndarray, radius_m: float) -> np.ndarray:
         """True for the unit directions ``n_ball`` (N, 3) of the ball frame on a mark."""
+        if self.dotset is not None:
+            # One comparison for all dots: the cosine of the angular radius of each dot.
+            cos_max = np.cos(self.dotset.radii() / radius_m)
+            return np.any(n_ball @ self.dotset.directions().T >= cos_max, axis=1)
         s = self.size_m / radius_m  # angle on the surface (radians)
         if self.kind == "dots":
             cos_max = np.cos(s)
@@ -99,6 +208,10 @@ class BallPattern:
         return main | mark
 
     def json(self) -> dict[str, Any]:
+        if self.dotset is not None:
+            return {"kind": self.kind, "mark_albedo": float(self.mark_albedo)} | (
+                self.dotset.json()
+            )
         d: dict[str, Any] = {
             "kind": self.kind,
             "size_m": float(self.size_m),
@@ -107,6 +220,76 @@ class BallPattern:
         if self.kind == "dots":
             d["dot_directions_ball"] = [vec(v) for v in DOT_DIRECTIONS]
         return d
+
+
+# --------------------------------------------------------------------------- candidates (#102)
+
+#: The diameters (mm) of the small and the large dots of the variants of A1 that change only
+#: the sizes: name -> (small, large).
+A1_SIZE_VARIANTS: dict[str, tuple[float, float]] = {
+    "a1-big": (4.5, 7.0),
+    "a1-small": (2.5, 4.0),
+    "a1-equal": (4.5, 4.5),
+}
+#: The 6 small dots of ``a1-12`` (dot numbers of the jig README, from 1). Rule: of all the
+#: 18564 selections of 6 of the 18 small dots (with the 6 large dots), the selection with
+#: (1) the largest smallest count of dots within 55 degrees of the view axis, then (2) the
+#: smallest number of view directions with that count, then (3) the largest smallest angle
+#: between two dots. 4000 view directions on a Fibonacci sphere: smallest count 1 (in 74 of
+#: the 4000 directions), mean count 2.56. Full A1: smallest 2, mean 5.12. The 6 large dots
+#: only: smallest 0, mean 1.28.
+A1_12_SMALL_DOTS = (1, 14, 17, 18, 20, 22)
+#: The candidate patterns of issue #102, in the sequence of the study.
+CANDIDATE_NAMES = (
+    "a1",
+    "a1-big",
+    "a1-small",
+    "a1-equal",
+    "a1-12",
+    "a1-6large",
+    "ref-dots6",
+    "ref-line",
+    "ref-logo",
+)
+
+
+def candidate_names() -> tuple[str, ...]:
+    """The names of the candidate patterns of issue #102."""
+    return CANDIDATE_NAMES
+
+
+def _large_dots(a1: DotSet) -> list[int]:
+    """The indices of the large dots of A1 (the dots with the largest radius)."""
+    r = a1.radii()
+    return [int(i) for i in np.flatnonzero(r >= r.max() - 1e-9)]
+
+
+def candidate_dotset(name: str) -> DotSet:
+    """The dot set of a candidate of the kind ``"dotset"`` (``a1...``)."""
+    a1 = dotset_a1()
+    large = set(_large_dots(a1))
+    if name == "a1":
+        return a1
+    if name in A1_SIZE_VARIANTS:
+        small_mm, large_mm = A1_SIZE_VARIANTS[name]
+        radii = [(large_mm if i in large else small_mm) / 2000.0 for i in range(len(a1.radii_m))]
+        return a1.with_radii(radii, name)
+    if name == "a1-12":
+        return a1.subset(sorted(large) + [i - 1 for i in A1_12_SMALL_DOTS], name)
+    if name == "a1-6large":
+        return a1.subset(sorted(large), name)
+    raise ValueError(f"no dot set for the candidate {name!r}")
+
+
+def candidate_pattern(name: str, mark_albedo: float = 0.08) -> BallPattern:
+    """The pattern of a candidate of ``candidate_names``. The ``ref-...`` names give the kinds
+    ``"dots"``, ``"line"`` and ``"logo"`` with their default size."""
+    if name not in CANDIDATE_NAMES:
+        raise ValueError(f"the candidate must be one of {', '.join(CANDIDATE_NAMES)}")
+    if name.startswith("ref-"):
+        kind = {"ref-dots6": "dots", "ref-line": "line", "ref-logo": "logo"}[name]
+        return BallPattern(kind, mark_albedo=mark_albedo)  # type: ignore[arg-type]
+    return BallPattern("dotset", mark_albedo=mark_albedo, dotset=candidate_dotset(name))
 
 
 @dataclass(frozen=True, slots=True, eq=False)
