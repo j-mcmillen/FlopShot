@@ -315,7 +315,23 @@ HYBRID_VARIANT = step_table(
     render_and_analyse=render_and_analyse,
 )
 
-VARIANTS: tuple[Variant, ...] = (ALWAYS_16_VARIANT, ALWAYS_20_VARIANT, HYBRID_VARIANT)
+#: A control, not an option: the 8 flashes of ``opt3-always-p16`` (4000 us apart) in ONE
+#: exposure (one camera trigger, 28 212 us, the step 2^-5 s). It tells what the second camera
+#: trigger adds to the same flash times. It goes through the one-frame path of the common code.
+ONE_FRAME_CONTROL = fixed(
+    "opt3-oneframe-8x4000",
+    OPTION,
+    "Control: the flash times of opt3-always-p16 (8 flashes, 4000 us apart) in one frame "
+    "(one camera trigger). No radar speed.",
+    ((0, 4000, 8000, 12000, 16000, 20000, 24000, 28000),),
+)
+
+VARIANTS: tuple[Variant, ...] = (
+    ALWAYS_16_VARIANT,
+    ALWAYS_20_VARIANT,
+    HYBRID_VARIANT,
+    ONE_FRAME_CONTROL,
+)
 
 #: The best ``always`` variant (the matrix of the microphone starts and the control sets).
 BEST_ALWAYS = ALWAYS_16_VARIANT
@@ -323,6 +339,8 @@ BEST_ALWAYS = ALWAYS_16_VARIANT
 RUNS: tuple[RunSpec, ...] = (
     # 1. Both frame periods, chips, radar start.
     RunSpec((ALWAYS_16_VARIANT, ALWAYS_20_VARIANT), timings=("radar",), sets=("chips",)),
+    # 1b. The control: the same flash times in one frame.
+    RunSpec((ONE_FRAME_CONTROL,), timings=("radar",), sets=("chips",)),
     # 2. The microphone starts (all flashes after the impact), the best always variant.
     RunSpec((BEST_ALWAYS,), timings=("mic", "mic-late"), sets=("chips",)),
     # 3. The hybrid with the radar speed. absent-today is the reference row, absent-slowest is
@@ -350,6 +368,7 @@ __all__ = [
     "FRAME",
     "FRAME_KEY",
     "HYBRID_LIMIT_MPS",
+    "ONE_FRAME_CONTROL",
     "OPTION",
     "RUNS",
     "VARIANTS",
