@@ -1,6 +1,6 @@
 # Flash pattern study: comparison tables
 
-The command `python -m flopshot.synth.study.flashpattern.compare` makes this file from `summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2`, `opt3` and `join` (tables 1 to 5), and from `summary.csv` of the folder `heldout` (table 6). Do not change it by hand. The contract (`contract.md`) gives the meaning of each column. Each pair of numbers is the value at 0.5 m and at 0.7 m.
+The command `python -m flopshot.synth.study.flashpattern.compare` makes this file from `summary.csv` and `variants.csv` of the folders `reference`, `opt1`, `opt2`, `opt3`, `join` and `multi` (tables 1 to 5), and from `summary.csv` of the folder `heldout` (table 6). Do not change it by hand. The contract (`contract.md`) gives the meaning of each column. Each pair of numbers is the value at 0.5 m and at 0.7 m.
 
 ## 1. Chips (100 shots, 5 m/s to 33 m/s), the start that each row names
 
@@ -46,6 +46,12 @@ Strict: a result from two cameras, the three errors inside the targets of Vision
 | opt3-oneframe-8x4000 | radar | none | 70 / 73 | 86 / 78 | 11.32 / 9.94 | 32.88 / 32.88 |
 | join-4400x7 | mic | none | 27 / 22 | 95 / 95 | 5.175 / 8.43 | - / - |
 | join-4400x7 | mic-late | none | 59 / 59 | 78 / 85 | 7.376 / 8.257 | 32.88 / 32.88 |
+| multi-1x4 | radar | none | 39 / 34 | 87 / 91 | 11.83 / 11.53 | 32.88 / - |
+| multi-2x4 | radar | none | 39 / 38 | 87 / 91 | 11.83 / 7.661 | 32.88 / - |
+| multi-2x4 | mic | none | 42 / 43 | 75 / 75 | 9.94 / 11.32 | - / - |
+| multi-2x4 | mic-late | none | 27 / 45 | 63 / 71 | 10.4 / 11.32 | 32.88 / 32.88 |
+| multi-3x4 | radar | none | 39 / 37 | 87 / 91 | 11.83 / 7.661 | 32.88 / - |
+| multi-4x2 | radar | none | 40 / 29 | 90 / 91 | 13.6 / 7.95 | 32.88 / - |
 
 ## 2. Chips: strict pass in each band of ball speed (percent)
 
@@ -129,10 +135,22 @@ The bands have 15, 14, 14, 14, 14, 15 and 14 shots.
 | join-4400x7 | mic | none | 0.70 | 20 | 7 | 0 | 7 | 14 | 40 | 64 |
 | join-4400x7 | mic-late | none | 0.50 | 40 | 43 | 71 | 86 | 50 | 73 | 50 |
 | join-4400x7 | mic-late | none | 0.70 | 27 | 43 | 71 | 86 | 57 | 80 | 50 |
+| multi-1x4 | radar | none | 0.50 | 0 | 7 | 36 | 29 | 36 | 80 | 86 |
+| multi-1x4 | radar | none | 0.70 | 0 | 7 | 0 | 29 | 43 | 87 | 71 |
+| multi-2x4 | radar | none | 0.50 | 0 | 7 | 36 | 29 | 36 | 80 | 86 |
+| multi-2x4 | radar | none | 0.70 | 13 | 21 | 0 | 29 | 43 | 87 | 71 |
+| multi-2x4 | mic | none | 0.50 | 0 | 36 | 93 | 50 | 14 | 40 | 64 |
+| multi-2x4 | mic | none | 0.70 | 0 | 43 | 79 | 71 | 7 | 40 | 64 |
+| multi-2x4 | mic-late | none | 0.50 | 0 | 36 | 64 | 7 | 0 | 33 | 50 |
+| multi-2x4 | mic-late | none | 0.70 | 0 | 29 | 93 | 50 | 29 | 67 | 50 |
+| multi-3x4 | radar | none | 0.50 | 0 | 7 | 36 | 29 | 36 | 80 | 86 |
+| multi-3x4 | radar | none | 0.70 | 13 | 14 | 0 | 29 | 43 | 87 | 71 |
+| multi-4x2 | radar | none | 0.50 | 0 | 0 | 29 | 29 | 36 | 100 | 86 |
+| multi-4x2 | radar | none | 0.70 | 7 | 7 | 0 | 29 | 36 | 73 | 50 |
 
 ## 3. Full swings: the control sets of the options and the run of the join step
 
-The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step (`join-today`, `join-mix8`, `join-4400x7`): the first 50 shots of three sets. Half turn: the share of the shots whose ball turns more than 180 degrees in the shortest interval.
+The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step (`join-today`, `join-mix8`, `join-4400x7`) and the option `multi`: the first 50 shots of three sets. Half turn: the share of the shots whose ball turns more than 180 degrees in the shortest interval.
 
 | Variant | Radar case | Set | Shots | Strict pass | Loose pass | Half turn |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -175,6 +193,18 @@ The options: the first 10 shots of `full-wedges` and of `full-driver`. The join 
 | join-today | none | full-wedges | 50 / 50 | 41 / 40 | 50 / 48 | 0.0000 / 0.0000 |
 | join-today | none | full-driver | 50 / 50 | 50 / 50 | 50 / 50 | 0.0000 / 0.0000 |
 | join-today | none | full-irons | 50 / 50 | 49 / 49 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-1x4 | none | full-wedges | 50 / 50 | 41 / 37 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-1x4 | none | full-driver | 50 / 50 | 50 / 50 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-1x4 | none | full-irons | 50 / 50 | 49 / 39 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-2x4 | none | full-wedges | 50 / 50 | 41 / 37 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-2x4 | none | full-driver | 50 / 50 | 50 / 50 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-2x4 | none | full-irons | 50 / 50 | 49 / 39 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-3x4 | none | full-wedges | 50 / 50 | 41 / 37 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-3x4 | none | full-driver | 50 / 50 | 50 / 50 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-3x4 | none | full-irons | 50 / 50 | 49 / 39 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-4x2 | none | full-wedges | 50 / 50 | 41 / 42 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-4x2 | none | full-driver | 50 / 50 | 50 / 50 | 50 / 50 | 0.0000 / 0.0000 |
+| multi-4x2 | none | full-irons | 50 / 50 | 49 / 44 | 50 / 50 | 0.0000 / 0.0000 |
 
 ## 4. Chips: the step of the ball and the turn of the ball between two flashes
 
@@ -208,6 +238,10 @@ The table shows the rows at 0.50 m. The rows at 0.70 m have the same values, bec
 | opt3-hybrid-p16 | err10 | 0.4852 | 2.399 | 0.0000 | 0.0000 |
 | opt3-hybrid-p16 | err20 | 0.4852 | 2.843 | 0.0000 | 0.0000 |
 | opt3-oneframe-8x4000 | none | 0.4852 | 3.082 | 0.0000 | 0.0000 |
+| multi-1x4 | none | 0.2123 | 3.082 | 0.0000 | 0.0000 |
+| multi-2x4 | none | 0.2123 | 3.082 | 0.0000 | 0.0000 |
+| multi-3x4 | none | 0.2123 | 3.082 | 0.0000 | 0.0000 |
+| multi-4x2 | none | 0.2123 | 4.623 | 0.0000 | 0.1000 |
 
 ## 5. The patterns: flashes, exposure and the range of docs/safety.md section 2.4
 
@@ -234,6 +268,10 @@ For a variant with a table, the exposure columns are of its longest pattern, whi
 | join-4400x7 | 1 | 7 | 4400 | 26400 | 26612 | -5 | 2.0000 | yes |
 | join-mix8 | 1 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
 | join-today | 1 | 8 | 1750 | 12250 | 12462 | -6 | 1.0000 | yes |
+| multi-1x4 | 2 | 12 | 1750 | 28000 | 12462\|12212 | -6\|-6 | 2.0000 | no |
+| multi-2x4 | 3 | 16 | 1750 | 44000 | 12462\|12212\|12212 | -6\|-6\|-6 | 3.0000 | no |
+| multi-3x4 | 4 | 20 | 1750 | 60000 | 12462\|12212\|12212\|12212 | -6\|-6\|-6\|-6 | 4.0000 | no |
+| multi-4x2 | 5 | 16 | 1750 | 70000 | 12462\|6212\|6212\|6212\|6212 | -6\|-7\|-7\|-7\|-7 | 3.0000 | no |
 
 ## 6. Chips with another seed (folder `heldout`), start `radar`
 
