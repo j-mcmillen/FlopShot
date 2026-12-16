@@ -181,6 +181,8 @@ def orientation_rows(
                 _fmt(_p(e, 95), 2),
                 _pct(float(np.mean(e > measure.GROSS_DEG))),
                 _pct(float(np.mean(gap < measure.SECOND_CLOSE))),
+                _fmt(float(np.median(gap)), 3),
+                _fmt(float(np.median([_f(r["second_angle_deg"]) for r in g])), 0),
                 _pct(float(np.mean(miss))),
             ]
         )
@@ -194,6 +196,8 @@ ORIENTATION_HEADER = (
     "95 % (deg)",
     "Gross",
     "Second close",
+    "Score gap to second (median)",
+    "Second at (deg, median)",
     "Search miss",
 )
 
