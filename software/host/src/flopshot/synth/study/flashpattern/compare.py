@@ -161,36 +161,30 @@ def build(folder: Path) -> str:
     )
     out += [
         "",
-        "## 3. Control sets (the first 10 shots of `full-wedges` and of `full-driver`)",
+        "## 3. Full swings: the control sets of the options and the run of the join step",
+        "",
+        "The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step "
+        "(`join-today`, `join-mix8`): the first 50 shots of three sets. Half turn: the share of "
+        "the shots whose ball turns more than 180 degrees in the shortest interval.",
         "",
     ]
     body = []
-    for variant, timing, case in keys(control, "variant", "timing", "radar_case"):
-        want = {"variant": variant, "timing": timing, "radar_case": case}
+    for variant, timing, case, set_name in keys(control, "variant", "timing", "radar_case", "set"):
+        want = {"variant": variant, "timing": timing, "radar_case": case, "set": set_name}
         body.append(
             [
                 variant,
-                timing,
                 case,
-                pair(control, "strict_pass", set="full-wedges", **want),
-                pair(control, "loose_pass", set="full-wedges", **want),
-                pair(control, "half_turn_share_min", set="full-wedges", **want),
-                pair(control, "strict_pass", set="full-driver", **want),
-                pair(control, "loose_pass", set="full-driver", **want),
+                set_name,
+                pair(control, "shots", **want),
+                pair(control, "strict_pass", **want),
+                pair(control, "loose_pass", **want),
+                pair(control, "half_turn_share_min", **want),
             ]
         )
     out.append(
         table(
-            [
-                "Variant",
-                "Start",
-                "Radar case",
-                "Wedges: strict of 10",
-                "Wedges: loose of 10",
-                "Wedges: share with a half turn in the shortest interval",
-                "Driver: strict of 10",
-                "Driver: loose of 10",
-            ],
+            ["Variant", "Radar case", "Set", "Shots", "Strict pass", "Loose pass", "Half turn"],
             body,
         )
     )

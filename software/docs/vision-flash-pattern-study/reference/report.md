@@ -13,7 +13,7 @@ Analysis 0.7.2, settings 0.8.0, detector classic 1.6.1 (all 608 shots). Unit: pr
 | --- | --- | --- |
 | `reference` | 8 flashes, 1750 us apart, no radar speed | The pattern of today (profiles `study` and `measured`). Each option is compared with this row. |
 
-Runs: chips (100 shots) at 0.5 m and 0.7 m with the timings `radar`, `mic` and `mic-late`; `full-wedges` and `full-driver` (size `ci`: 2 shots each, image scale 1.0) at 0.5 m and 0.7 m with the timing `radar`.
+Runs: chips (100 shots) at 0.5 m and 0.7 m with the timings `radar`, `mic` and `mic-late`; `full-wedges` and `full-driver` (the first 10 shots of each, image scale 1.0; the main session changed the control sets from 2 shots to 10 shots after this report and made these rows again) at 0.5 m and 0.7 m with the timing `radar`.
 
 ## 2. The table of section 6
 
@@ -41,7 +41,7 @@ Strict share in each speed band (14 or 15 shots in each band):
 
 Note on `lowest_speed_95_mps`: with the definition of the contract, the fastest shot alone is a group of 1 shot. If it passes, S is its speed (32.88 m/s) and the value tells nothing about the slow shots. Read it together with the bands.
 
-Control sets (timing `radar`): `full-wedges` and `full-driver`, 2 shots at each distance: strict share 1.0 and loose share 1.0 in each of the 4 rows. 2 shots is a small control: it shows only that the common code does not break the full swings.
+Control sets (timing `radar`), 10 shots at each distance, run of the main session: `full-wedges` strict 9 of 10 and loose 10 of 10 at 0.5 m and at 0.7 m; `full-driver` strict 10 of 10 at 0.5 m and at 0.7 m. (The first run of the build agent had 2 shots for each distance, all with a strict pass.)
 
 ## 3. Failure classes
 
@@ -78,9 +78,9 @@ Nothing: this is the pattern of today (firmware, controller link, shot record fo
 
 ## 6. Load of the computer
 
-The run was alone on the computer (4 cores; no other agent at the same time). Time of one run of the command (render and analysis, 4 processes): 995 s in all. Chips, 6 sessions of 100 shots: render 579 s, analysis 401 s. Control sets, 4 sessions of 2 shots: render 10 s, analysis 3 s. A second run with the rendered sessions in the work folder (analysis only) gave the same three CSV files, byte for byte.
+The run was alone on the computer (4 cores; no other agent at the same time). Time of one run of the command (render and analysis, 4 processes): 995 s in all. Chips, 6 sessions of 100 shots: render 579 s, analysis 401 s. Control sets, 4 sessions of 2 shots (the first run): render 10 s, analysis 3 s. A second run with the rendered sessions in the work folder (analysis only) gave the same three CSV files, byte for byte.
 
 ## 7. What is not done
 
 - The proof of the cause (images or analysis) of each failure class (section 3).
-- The control sets have 2 shots for each distance (size `ci`).
+- The control sets have 10 shots for each distance. This is a small control, not the benchmark of the full swings (issue #289).

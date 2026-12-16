@@ -124,25 +124,42 @@ The bands have 15, 14, 14, 14, 14, 15 and 14 shots.
 | opt3-oneframe-8x4000 | radar | none | 0.50 | 0 | 43 | 100 | 100 | 79 | 87 | 86 |
 | opt3-oneframe-8x4000 | radar | none | 0.70 | 0 | 50 | 100 | 100 | 79 | 100 | 86 |
 
-## 3. Control sets (the first 10 shots of `full-wedges` and of `full-driver`)
+## 3. Full swings: the control sets of the options and the run of the join step
 
-| Variant | Start | Radar case | Wedges: strict of 10 | Wedges: loose of 10 | Wedges: share with a half turn in the shortest interval | Driver: strict of 10 | Driver: loose of 10 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| reference | radar | none | 9 / 9 | 10 / 10 | 0.0000 / 0.0000 | 10 / 10 | 10 / 10 |
-| opt1-t3 | radar | exact | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 | 10 / 10 | 10 / 10 |
-| opt1-t3 | radar | err20 | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 | 10 / 10 | 10 / 10 |
-| opt1-t3 | radar | absent-slowest | 4 / 8 | 6 / 10 | 1.0000 / 1.0000 | 0 / 2 | 0 / 2 |
-| opt1-t3x4 | radar | exact | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 | 10 / 10 | 10 / 10 |
-| opt1-t3x4 | radar | err20 | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 | 10 / 10 | 10 / 10 |
-| opt1-t3x4 | radar | absent-slowest | 3 / 5 | 4 / 8 | 1.0000 / 1.0000 | 0 / 0 | 0 / 2 |
-| opt1-t4 | radar | exact | 10 / 10 | 10 / 10 | 0.1000 / 0.1000 | 10 / 10 | 10 / 10 |
-| opt1-t4 | radar | err20 | 10 / 10 | 10 / 10 | 0.3000 / 0.3000 | 10 / 10 | 10 / 10 |
-| opt1-t4 | radar | absent-slowest | 3 / 5 | 4 / 8 | 1.0000 / 1.0000 | 0 / 0 | 0 / 2 |
-| opt2-mix10 | radar | none | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 | 8 / 10 | 10 / 10 |
-| opt2-mix8 | radar | none | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 | 8 / 10 | 10 / 10 |
-| opt3-always-p16 | radar | none | 9 / 9 | 10 / 10 | 0.9000 / 0.9000 | 9 / 10 | 10 / 10 |
-| opt3-hybrid-p16 | radar | exact | 9 / 10 | 10 / 10 | 0.4000 / 0.4000 | 10 / 10 | 10 / 10 |
-| opt3-hybrid-p16 | radar | err20 | 9 / 10 | 10 / 10 | 0.4000 / 0.4000 | 10 / 10 | 10 / 10 |
+The options: the first 10 shots of `full-wedges` and of `full-driver`. The join step (`join-today`, `join-mix8`): the first 50 shots of three sets. Half turn: the share of the shots whose ball turns more than 180 degrees in the shortest interval.
+
+| Variant | Radar case | Set | Shots | Strict pass | Loose pass | Half turn |
+| --- | --- | --- | --- | --- | --- | --- |
+| reference | none | full-wedges | 10 / 10 | 9 / 9 | 10 / 10 | 0.0000 / 0.0000 |
+| reference | none | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt1-t3 | exact | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 |
+| opt1-t3 | exact | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt1-t3 | err20 | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 |
+| opt1-t3 | err20 | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt1-t3 | absent-slowest | full-wedges | 10 / 10 | 4 / 8 | 6 / 10 | 1.0000 / 1.0000 |
+| opt1-t3 | absent-slowest | full-driver | 10 / 10 | 0 / 2 | 0 / 2 | 0.0000 / 0.0000 |
+| opt1-t3x4 | exact | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 |
+| opt1-t3x4 | exact | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt1-t3x4 | err20 | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.4000 / 0.4000 |
+| opt1-t3x4 | err20 | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt1-t3x4 | absent-slowest | full-wedges | 10 / 10 | 3 / 5 | 4 / 8 | 1.0000 / 1.0000 |
+| opt1-t3x4 | absent-slowest | full-driver | 10 / 10 | 0 / 0 | 0 / 2 | 0.2000 / 0.2000 |
+| opt1-t4 | exact | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.1000 / 0.1000 |
+| opt1-t4 | exact | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt1-t4 | err20 | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.3000 / 0.3000 |
+| opt1-t4 | err20 | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt1-t4 | absent-slowest | full-wedges | 10 / 10 | 3 / 5 | 4 / 8 | 1.0000 / 1.0000 |
+| opt1-t4 | absent-slowest | full-driver | 10 / 10 | 0 / 0 | 0 / 2 | 0.2000 / 0.2000 |
+| opt2-mix10 | none | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt2-mix10 | none | full-driver | 10 / 10 | 8 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt2-mix8 | none | full-wedges | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt2-mix8 | none | full-driver | 10 / 10 | 8 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt3-always-p16 | none | full-wedges | 10 / 10 | 9 / 9 | 10 / 10 | 0.9000 / 0.9000 |
+| opt3-always-p16 | none | full-driver | 10 / 10 | 9 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt3-hybrid-p16 | exact | full-wedges | 10 / 10 | 9 / 10 | 10 / 10 | 0.4000 / 0.4000 |
+| opt3-hybrid-p16 | exact | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| opt3-hybrid-p16 | err20 | full-wedges | 10 / 10 | 9 / 10 | 10 / 10 | 0.4000 / 0.4000 |
+| opt3-hybrid-p16 | err20 | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
 
 ## 4. Chips: the step of the ball and the turn of the ball between two flashes
 
