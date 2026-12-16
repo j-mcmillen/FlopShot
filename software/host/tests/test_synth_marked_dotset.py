@@ -21,6 +21,7 @@ from flopshot.synth import (
     render_shot,
     stereo_rig,
 )
+from flopshot.synth import cli as synth_cli
 from flopshot.synth.constants import BALL_RADIUS_M
 from flopshot.synth.objects import SceneOptions, record_objects
 from flopshot.synth.objects.marked import (
@@ -39,6 +40,7 @@ from flopshot.synth.objects.marked import (
     make_marked_ball,
 )
 from flopshot.synth.objects.shapes import rotation
+from flopshot.synth.truth import read_truth
 
 REPO = Path(__file__).resolve().parents[3]
 JIG_FILE = REPO / "hardware" / "ball-marking-jig" / "dot-pattern-a1.json"
@@ -503,3 +505,27 @@ def test_the_band_width_on_the_image(band: int) -> None:
     measured = float(val.sum() * 0.05)
     assert expected > 3.0
     assert measured == pytest.approx(expected, rel=0.02)
+
+
+# ---------------------------------------------------------------- the command
+
+
+@pytest.mark.parametrize("name", ["dots", "line", "logo", *candidate_names()])
+def test_the_command_accepts_the_kinds_and_the_candidates(name: str, tmp_path: Path) -> None:
+    args = synth_cli.build_parser().parse_args(["session", str(tmp_path), "--marked-ball", name])
+    pattern = synth_cli.scene_options(args).marked_ball
+    if name in ("dots", "line", "logo"):
+        assert pattern == BallPattern(name)  # type: ignore[arg-type]
+    else:
+        assert pattern == candidate_pattern(name)
+
+
+def test_the_command_writes_the_truth_of_a_candidate(tmp_path: Path) -> None:
+    args = ["session", str(tmp_path), "--shots", "1", "--scale", "0.25", "--marked-ball", "a1"]
+    assert synth_cli.main(args) == 0
+    (rec,) = sorted(tmp_path.glob("*/records/0001_shot"))
+    pattern = read_truth(rec)["objects"]["marked_ball"]["pattern"]
+    assert pattern["kind"] == "dotset" and pattern["name"] == "a1"
+    assert len(pattern["dot_directions_ball"]) == 24
+    with pytest.raises(SystemExit):
+        synth_cli.build_parser().parse_args(["session", str(tmp_path), "--marked-ball", "dotset"])
