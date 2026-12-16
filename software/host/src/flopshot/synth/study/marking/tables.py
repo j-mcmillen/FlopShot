@@ -263,7 +263,8 @@ def formula_rows(o_rows: list[dict[str, str]], s_rows: list[dict[str, str]]) -> 
     ``sigma_rate = sqrt(2) sigma_o / (360 dt) x 60`` rpm. ``sigma_o``: the RMS of the
     orientation error of the images without a gross error, divided by sqrt(3) (the error of
     one axis: the orientation error is the length of a 3D rotation vector). Measured: the RMS
-    of the rate error (rpm) of the shots of the group without a gross error, two flashes."""
+    of the rate error (rpm) of the shots of the group without a gross error and with less than
+    180 degrees between two flashes (``turns_wrong`` false), two flashes."""
     out = []
     og = _group(o_rows, ("pattern", "dt_us"))
     sg = _group(s_rows, ("pattern", "dt_us"))
@@ -275,7 +276,11 @@ def formula_rows(o_rows: list[dict[str, str]], s_rows: list[dict[str, str]]) -> 
         sig_o = float(np.sqrt(np.mean(e**2)) / math.sqrt(3.0))
         dt = float(k[1]) * 1e-6
         pred = math.sqrt(2.0) * sig_o / (360.0 * dt) * 60.0
-        s = [r for r in sg.get(k, []) if int(r["n_images"]) >= 2 and int(r["n_gross"]) == 0]
+        s = [
+            r
+            for r in sg.get(k, [])
+            if int(r["n_images"]) >= 2 and int(r["n_gross"]) == 0 and r["turns_wrong"] == "False"
+        ]
         err = np.array([_f(r["spin_rate_err_pct_2"]) * _f(r["spin_rpm"]) / 100.0 for r in s])
         err = err[np.isfinite(err)]
         meas = float(np.sqrt(np.mean(err**2))) if err.size else float("nan")
@@ -350,7 +355,8 @@ SWEEP_HEADER = (
 
 def dt_rows(s_rows: list[dict[str, str]]) -> list[list[str]]:
     """For each pattern and dt: the images for each shot, the shares of the wrong turn counts,
-    and the targets with and without the back spin prior (all flashes)."""
+    and the targets with and without the back spin prior, and the 95 % values of the errors
+    with the prior (all flashes)."""
     out = []
     sg = _group(s_rows, ("pattern", "dt_us"))
     for k in sorted(sg, key=lambda t: (_rank(t[0]), _f(t[1]))):
@@ -369,6 +375,8 @@ def dt_rows(s_rows: list[dict[str, str]]) -> list[list[str]]:
                 _pct(float(twp)),
                 _spin_stats(g, "")[-1],
                 _spin_stats(g, "", prior=True)[-1],
+                _spin_stats(g, "", prior=True)[2],
+                _spin_stats(g, "", prior=True)[4],
             ]
         )
     return out
@@ -384,6 +392,8 @@ DT_HEADER = (
     "Turn count wrong, back spin prior",
     "In the targets, smallest rotation",
     "In the targets, back spin prior",
+    "Rate 95 %, prior (%)",
+    "Axis 95 %, prior (deg)",
 )
 
 
