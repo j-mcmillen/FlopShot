@@ -656,6 +656,17 @@ The shot browser:
 - The browser reads the records again after each new record, each label change and each new analysis result (event `AnalysisWritten`) of the session that this app records. Thus the record tab and the statistics show the shot data of a shot a short time after the capture: the record stays selected, and its images are not read again. The button "Read again" reads the list of the sessions and the selected sessions again: it finds the records and the analysis results that a different program wrote, for example the replay tool `flopshot-analyse`. This read never changes a label field that the user edits: a field with the keyboard focus, a text that the user changed and did not send, or a value that waits for its change.
 - A change of a record of the session that this app records goes to the core (command `EditRecordLabels` with a request number). The storage writer writes it, in sequence with the label keys. The core sends one answer for each command (`LabelEditResult`). The browser shows a refusal of the core in its message line, and the field shows the stored value again. A change of the running session waits until the core answered the change before it. Thus the change starts from the labels that the core accepted. The browser shows the labels of `LabelsChanged` until `labels.json` has them.
 - For a record of a different session, the browser takes the session lock for the time of the change. If a different app holds the lock, the browser shows an error and does not change the record.
+- Tab "Labels" (task V9-T2, issue #107): the labelling view. A person marks the ball images and the club head images in the frames of the selected record (`annotations.json`, [shot record format](shot-record-format.md), section 5.9). The code is in `ui/label_panel.py`, `ui/label_canvas.py` and `ui/label_model.py`. The rules:
+  - The view shows one frame of one camera at a time: camera A first, then camera B, in the frame order. Only a frame with the status `ok` and an image shows. At the last frame, "next frame" selects the next row of the records table; at the first frame, "previous frame" selects the row before it (and shows its last frame). The view gets the record that the tab "Record" read. It reads `annotations.json` only while the tab is shown.
+  - The view draws the current items of the frame: a ball circle with its centre, a club box with its club point, and the id of each item. The colour gives the source: a person green, the finder orange, a VLM violet. The selected item is yellow. A change that is not written yet has a dashed line. The list at the right gives each item with its values, its source and its confidence, the state of the frame for each kind (section 5.9.6) and the image tags.
+  - **Draft.** A move, a change of size, of `flash`, of `at_rest` or of `partial` stays in the view until the person confirms the item (Space), selects another item, goes to another frame or completes the frame. Then the view writes it: a correction if the geometry changed, else a confirmation (section 5.9.5).
+  - **Object of two sources.** A confirmation, a correction or a removal includes the current items of the other sources that agree with the item: two ball circles agree if the centres are within 3 pixels and the radii within 2 pixels; two club boxes agree if each edge and the club point are within 3 pixels (`label_model.BALL_CENTRE_AGREE_PX`, `BALL_RADIUS_AGREE_PX`, `CLUB_AGREE_PX`).
+  - **Complete a frame (Enter).** The person tells that the items of the view are correct and complete, for the kinds ball and club (Shift+Enter: ball only). Each current item of a different source gets a confirmation, or a correction if it has a draft of a changed geometry. Then the next frame shows. Thus a frame with correct items of the finder needs one key. A human item of the same object is replaced in the same command (no second human item for one object). A frame that a person completed before, without a new item of a different source, gets no second examination: Enter only shows the next frame. Before the write, the job reads the file again: if a different program added an item of a completed kind, the view does not write, shows the frame again with the new items and tells the person.
+  - **Tag keys.** A tag key removes the human tag of that name. If the frame has the tag only from a different source, the key confirms it. Else the key adds a human tag.
+  - **Undo** (Ctrl+Z) undoes the last change of a person in the record (section 5.9.7). A second undo is the redo.
+  - **Writes.** Each change is one command of the image label store, through `AnnotationEditor` (task V9-T1), in the worker lane of the record (the order of the changes stays). The view applies the command to its copy at once, so that the next key starts from the new state. When all writes are done, it reads the file again. If the store refuses a command (a different program changed the file) or a write fails, the view reads the file again, shows its items and tells the person (section 5.9.6, "Completion fails"). The browser does not close while a write of the view is not done.
+  - **Mouse.** A click selects an item. A drag of the selected item moves it. A drag of the edge of a ball circle changes the radius. A drag of a corner of a club box changes the box. A drag of the club point moves the point (it stays in the box). A drag on the image outside the items adds a ball circle (centre at the press) or a club box (two corners): the keys B and K select which. Wheel: zoom. Right or middle drag: pan.
+  - The keys are in section 11 ("Keys of the labelling view").
 - Tab "Statistics": the statistics of the selected sessions, one row for each count. "Save CSV" writes one row for each session (UTF-8 with a byte order mark for Excel). "Save report" writes an HTML page with charts. The default folder is `<data root>\reports`.
 - Tab "Statistics", shot data (task V5-T3, issue #92): for each selected session and for the total, the rows "Shot data: ok", "Shot data: partial", "Shot data: failed" and "Shot data: no result" count the shot records by the result of the analysis, and "Shot data: one camera" counts the results from one camera only. Then two rows for each shot data key give the mean and the standard deviation of the measured values (for example "mean 52.00, SD 2.00"), and the number of measured and of estimated values (row "<key>: values"). The texts are short, because a column of the table is not wider than 280 pixels; the tooltip of a cell gives its full text. The standard deviation is the sample standard deviation (divisor n - 1). A key without a measured value has no mean, and a key with fewer than 2 measured values has no standard deviation. The statistics, the CSV file and the report keep the units of the files: m/s, degrees and RPM. The CSV file and the report have the same values (section 16).
 - Synthetic sessions ([shot record format](shot-record-format.md), sections 6.1 and 13): the sessions list and the records table show `[synthetic]` after the name of the session. At the start, the browser selects the newest session of real shots, not a synthetic session. The total of the statistics does not count the records of synthetic sessions when real records are selected too. The summary line gives their number. The statistics of synthetic sessions only start with "Synthetic:". The CSV file and the report mark each synthetic session.
@@ -698,6 +709,31 @@ Rules for Esc (safety):
 | Ctrl+T | Manual trigger (`trig`) |
 
 Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
+
+### 11.1 Keys of the labelling view
+
+These keys operate when the image of the labelling view (shot browser, tab "Labels") has the keyboard focus. They are not keys of the main window: they send no command to the core and no user activity. Esc stays Stop, as in all windows. The code: `keys.label_action_for_key` and `keys.LABEL_KEY_HELP` (the view shows this list).
+
+| Key | Action |
+| --- | --- |
+| Enter | Complete the frame for ball and club, then the next frame |
+| Shift+Enter | Complete the frame for ball only, then the next frame |
+| PgDn or `.` | Next frame (at the last frame: the next record) |
+| PgUp or `,` | Previous frame |
+| Tab, Shift+Tab | Select the next or the previous item (from left to right) |
+| Space | Confirm the selected item, or write its draft. Then the next item. |
+| Delete, Backspace or X | Remove the selected item and the items of other sources that agree with it (the object is not there) |
+| Arrows | Move the selected item by 1 pixel (Shift: 10 pixels) |
+| Ctrl+Arrows | Move the club point only |
+| `]`, `+`, `=` and `[`, `-` | Larger or smaller: the radius, or each edge of a club box, by 0.5 pixels (Shift: 5 pixels) |
+| 0 to 9 | The flash of the selected item. `` ` `` (back quote): the flash is not known |
+| A | At rest: yes or no (ball; the first press after "not known" gives yes) |
+| P | Partial: yes or no |
+| B, K | A mouse drag adds a ball circle, or a club box |
+| G, O, V, E, L, D, U | Tags: `glare`, `club_covers_ball`, `balls_overlap`, `ball_at_edge`, `player_visible`, `dark`, `not_usable` |
+| Ctrl+Z | Undo the last change of a person in the record. Again: redo. |
+| F | Fit the image |
+| H or ? | Show or hide the key help |
 
 ## 12. Errors
 

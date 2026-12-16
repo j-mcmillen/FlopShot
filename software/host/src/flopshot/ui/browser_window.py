@@ -8,6 +8,9 @@ records.
 - Middle: the records table (sortable, several rows at a time).
 - Bottom, tab "Record": the selected record with the widgets of the last-shot view (images,
   checks, radar plot), read from the disk in a worker thread, and the label editor.
+- Bottom, tab "Labels": the labelling view (task V9-T2, ``label_panel``): the frames of the
+  selected record with their image labels (annotations.json). It gets the record that the
+  record tab read, only while the tab is shown.
 - Bottom, tab "Statistics": the statistics of the selected sessions, "Save CSV" and "Save
   report".
 - "Export...": the export window for the records that the filter shows.
@@ -81,6 +84,7 @@ from flopshot.ui.browser_model import (
 )
 from flopshot.ui.browser_stats import StatsPanel
 from flopshot.ui.keys import DEFAULT_CLUBS, Action, action_for_key
+from flopshot.ui.label_panel import LabelPanel
 
 log = logging.getLogger(__name__)
 
@@ -101,6 +105,7 @@ ANSWER_TIMEOUT_MS = 5000
 NO_ANSWER_TEXT = "No answer from the session for {n} label changes. Look at the labels."
 CLOSE_EDIT_TEXT = "Label changes are not complete. Wait, then close."
 CLOSE_EXPORT_TEXT = "The export runs. Wait until it is complete, then close."
+CLOSE_LABELS_TEXT = "Image labels are not written yet. Wait, then close."
 #: The history sources that undo can revert: a change of the user, and the automatic
 #: false-trigger report of the tee watcher (source "auto").
 USER_SOURCES = lab.CHANGE_SOURCES
@@ -330,6 +335,7 @@ class BrowserWindow(QWidget):
         self._detail_generation = 0
         self._detail_key: RecordKey | None = None
         self._detail_state = ""
+        self._detail_shown: tuple[Any, Any] | None = None  # (summary, Detail) of the record tab
         self._sessions_loaded = False
         self._selection: list[Any] | None = None  # the selected records (cache)
         self._build()
@@ -404,7 +410,12 @@ class BrowserWindow(QWidget):
         self.stats_panel.save_csv_requested.connect(self.save_csv)
         self.stats_panel.save_report_requested.connect(self.save_report)
         self.tabs.addTab(record_tab, "Record")
+        self.label_panel = LabelPanel()
+        self.label_panel.submit = self.runner.submit
+        self.label_panel.step_record = self.step_record
+        self.tabs.addTab(self.label_panel, "Labels")
         self.tabs.addTab(self.stats_panel, "Statistics")
+        self.tabs.currentChanged.connect(lambda *_: self._show_labels())
         right.addWidget(self.tabs)
         right.setStretchFactor(0, 2)
         right.setStretchFactor(1, 3)
@@ -845,6 +856,8 @@ class BrowserWindow(QWidget):
             selected = len(self.selected_records())
             text = f"{selected} records selected" if selected else "No record selected"
             self.detail.show_none(text)
+            self._detail_shown = None
+            self._show_labels(text)
             return
         key = record_key(summary)
         self.detail.live_labels = self._live_labels(summary)
@@ -854,20 +867,51 @@ class BrowserWindow(QWidget):
         self._detail_generation += 1
         generation = self._detail_generation
         self._detail_key, self._detail_state = key, "loading"
+        self._detail_shown = None
         self.detail.show_loading(summary)
+        self._show_labels("Loading")
         folder = Path(summary.folder)
 
         def done(detail: Any) -> None:
             if generation == self._detail_generation:
                 self._detail_state = "shown"
                 self.detail.show_record(self.detail.summary or summary, detail)
+                self._detail_shown = (summary, detail)
+                self._show_labels()
 
         def failed(exc: BaseException) -> None:
             if generation == self._detail_generation:
                 self._detail_state = "error"
                 self.detail.show_error(self.detail.summary or summary, error_text(exc))
+                self._show_labels(f"The record cannot be read: {error_text(exc)}")
 
         self.runner.submit("detail", lambda: read_detail(folder), done, failed)
+
+    # ================================================================== labelling view
+
+    def _show_labels(self, text: str = "No record selected") -> None:
+        """Give the record of the record tab to the labelling view, if its tab is shown."""
+        panel = self.label_panel
+        if self.tabs.currentWidget() is not panel:
+            return
+        panel.set_running(self._running())
+        shown = self._detail_shown
+        if shown is None:
+            if panel.summary is not None or panel.title.text() != text:
+                panel.show_none(text)
+        elif panel.summary is None or record_key(panel.summary) != record_key(shown[0]):
+            panel.show_record(shown[0], shown[1].record)
+        panel.activate()
+
+    def step_record(self, step: int) -> bool:
+        """The labelling view goes to the next (+1) or previous (-1) row of the table."""
+        index = self.table.selectionModel().currentIndex()
+        row = (index.row() if index.isValid() else -1) + step
+        if not 0 <= row < self.model.rowCount():
+            return False
+        self.select_rows([row])
+        self.table.scrollTo(self.model.index(row, 0))
+        return True
 
     # ================================================================== edits
 
@@ -1325,12 +1369,16 @@ class BrowserWindow(QWidget):
 
     def close_refusal(self) -> str | None:
         """The reason why the window cannot close now, or None. The export must complete,
-        and no label change may be lost (an edit job that waits or runs)."""
+        and no label change may be lost (an edit job that waits or runs). A draft of the
+        labelling view is written first; the close then waits for that write."""
+        self.label_panel.flush()
         dialog = self.export_dialog
         if dialog is not None and dialog.running:
             return CLOSE_EXPORT_TEXT
         if self.edit_busy():
             return CLOSE_EDIT_TEXT
+        if self.label_panel.pending:
+            return CLOSE_LABELS_TEXT
         return None
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
