@@ -202,6 +202,7 @@ class LabelAction(Enum):
     ADD_BALL = auto()  # a mouse drag on the image makes a ball circle
     ADD_CLUB = auto()  # a mouse drag on the image makes a club box
     TAG = auto()  # tag: the name of the image tag
+    FINDER = auto()  # run the first detector on the frame (V9-T3)
     FIT = auto()
     HELP = auto()
 
@@ -269,6 +270,7 @@ _LABEL_PLAIN = {
     Qt.Key.Key_B.value: LabelAction.ADD_BALL,
     Qt.Key.Key_K.value: LabelAction.ADD_CLUB,
     Qt.Key.Key_F.value: LabelAction.FIT,
+    Qt.Key.Key_R.value: LabelAction.FINDER,
     Qt.Key.Key_H.value: LabelAction.HELP,
     Qt.Key.Key_Question.value: LabelAction.HELP,
 }
@@ -294,6 +296,7 @@ LABEL_KEY_HELP: tuple[tuple[str, str], ...] = (
         "tags: glare, club covers ball, balls overlap, ball at edge,"
         " player visible, dark, not usable",
     ),
+    ("R", "finder labels: the detector on this frame"),
     ("Ctrl+Z", "undo the last change of a person (again: redo)"),
     ("F", "fit the image (wheel: zoom, right drag: pan)"),
     ("Esc", "Stop (as in all windows)"),
