@@ -112,7 +112,7 @@ The sizes on the image, the dark share of the surface and the marks in view (sou
 | `lines-2` | 2 great circles | 2.0 | 3.8 | 5.3 | 9.2 % | 0 | 1.6 | Three half turns |
 | `ref-dots6` | 6 dots | 8.0 | 15.2 | 21.4 | 5.3 % | - | - | None by design; few dots in view |
 | `ref-line` | 1 great circle | 8.0 | 15.2 | 21.4 | 18.6 % | - | - | Each rotation about the normal of the circle, and half turns |
-| `ref-logo` | 1 logo | 8.0 (half height) | 15.2 | 21.4 | 3.9 % | - | - | None, but the logo is on one side of the ball only |
+| `ref-logo` | 1 logo | 8.0 (height) | 15.2 | 21.4 | 3.9 % | - | - | None, but the logo is on one side of the ball only |
 
 The ball images of the runs are larger than the nominal values: the median diameter is 116 px at 0.5 m and 84 px at 0.7 m (`full/orientation.csv`, column `ball_diameter_px`; the profile `measured` with its lens distortion, and the ball moves along the flight).
 
@@ -128,7 +128,7 @@ The ball images of the runs are larger than the nominal values: the median diame
 ### 4.2 The shots
 
 - `--size full`: 24 shots. Shot `i` uses the club `CLUB_CYCLE[i mod 12]`: DR, SW, 3W, 4H, 5i, 7i, 9i, PW, LW, 5W, 6i, GW. Thus each club comes 2 times. Ball speed, VLA and spin rate are uniform in the ranges of `CLUB_DATA` (`flopshot.synth.sets.clubs`); the spin axis and the HLA are uniform in the ranges of the synthetic sets; the orientation of the ball at rest is uniform on all orientations.
-- `--shots 8`: the first 8 shots of the same list (DR, SW, 3W, 4H, 5i, 7i, 9i, PW).
+- `--shots 10` (the sweeps): the first 10 shots of the same list (DR, SW, 3W, 4H, 5i, 7i, 9i, PW, LW, 5W): 3 low-spin and 3 high-spin shots.
 - The shots, the orientations and the noise depend only on the seed (102) and the shot number. Thus each pattern, distance, camera and option sees the same shots.
 - The spin groups of the tables: **low spin** = DR, 3W, 5W (1800 rpm to 5500 rpm in `CLUB_DATA`; 6 of the 24 shots); **high spin** = PW, GW, SW, LW (6800 rpm to 10 500 rpm; 8 of the 24 shots). The other clubs are in "all".
 
