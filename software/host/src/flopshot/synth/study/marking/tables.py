@@ -39,6 +39,7 @@ from flopshot.synth.constants import BALL_RADIUS_M
 from flopshot.synth.objects.marked import candidate_names, candidate_pattern
 from flopshot.synth.sets.clubs import CLUB_DATA
 from flopshot.synth.study.marking import measure
+from flopshot.synth.study.marking import render as rd
 
 LOW_SPIN_CLUBS = frozenset({"DR", "3W", "5W"})
 HIGH_SPIN_CLUBS = frozenset({"PW", "GW", "SW", "LW"})
@@ -78,6 +79,12 @@ def _pct(x: float) -> str:
 def _p(x: np.ndarray, q: float) -> float:
     x = x[np.isfinite(x)]
     return float(np.percentile(x, q)) if x.size else float("nan")
+
+
+def _nanmedian(x: np.ndarray) -> float:
+    """The median of the finite values (an image without a second orientation has no gap)."""
+    x = x[np.isfinite(x)]
+    return float(np.median(x)) if x.size else float("nan")
 
 
 def md_table(header: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
@@ -181,8 +188,8 @@ def orientation_rows(
                 _fmt(_p(e, 95), 2),
                 _pct(float(np.mean(e > measure.GROSS_DEG))),
                 _pct(float(np.mean(gap < measure.SECOND_CLOSE))),
-                _fmt(float(np.median(gap)), 3),
-                _fmt(float(np.median([_f(r["second_angle_deg"]) for r in g])), 0),
+                _fmt(_nanmedian(gap), 3),
+                _fmt(_nanmedian(np.array([_f(r["second_angle_deg"]) for r in g])), 0),
                 _pct(float(np.mean(miss))),
             ]
         )
@@ -196,8 +203,8 @@ ORIENTATION_HEADER = (
     "95 % (deg)",
     "Gross",
     "Second close",
-    "Score gap to second (median)",
-    "Second at (deg, median)",
+    "Score gap to second (median of the images with a second)",
+    "Second at (deg, median of the images with a second)",
     "Search miss",
 )
 
@@ -258,23 +265,29 @@ def spin_rows(
     return out
 
 
-def formula_rows(o_rows: list[dict[str, str]], s_rows: list[dict[str, str]]) -> list[list[str]]:
+def formula_rows(
+    o_rows: list[dict[str, str]], s_rows: list[dict[str, str]], by: str = "dt_us"
+) -> list[list[str]]:
     """The rate error of two flashes against the formula of vision-design.md 8.7.1:
-    ``sigma_rate = sqrt(2) sigma_o / (360 dt) x 60`` rpm. ``sigma_o``: the RMS of the
-    orientation error of the images without a gross error, divided by sqrt(3) (the error of
-    one axis: the orientation error is the length of a 3D rotation vector). Measured: the RMS
-    of the rate error (rpm) of the shots of the group without a gross error and with less than
-    180 degrees between two flashes (``turns_wrong`` false), two flashes."""
+    ``sigma_rate = sqrt(2) sigma_o / (360 dt) x 60`` rpm, for each pattern and each value of the
+    column ``by``. ``sigma_o``: the RMS of the orientation error of the images without a gross
+    error, divided by sqrt(3) (the error of one axis: the orientation error is the length of a
+    3D rotation vector). Measured: the RMS of the rate error (rpm) of the shots of the group
+    without a gross error and with less than 180 degrees between two flashes (``turns_wrong``
+    false), two flashes. The last column is measured / formula."""
     out = []
-    og = _group(o_rows, ("pattern", "dt_us"))
-    sg = _group(s_rows, ("pattern", "dt_us"))
-    for k in sorted(og, key=lambda t: (_rank(t[0]), t[1])):
+    og = _group(o_rows, ("pattern", by))
+    sg = _group(s_rows, ("pattern", by))
+    for k in sorted(og, key=lambda t: (_rank(t[0]), _f(t[1]))):
         e = np.array([_f(r["orient_err_deg"]) for r in og[k]])
         e = e[e <= measure.GROSS_DEG]
         if e.size == 0:
             continue
         sig_o = float(np.sqrt(np.mean(e**2)) / math.sqrt(3.0))
-        dt = float(k[1]) * 1e-6
+        dts = {r["dt_us"] for r in og[k]}
+        if len(dts) != 1:
+            raise ValueError(f"more than one dt in the group {k}")
+        dt = float(dts.pop()) * 1e-6
         pred = math.sqrt(2.0) * sig_o / (360.0 * dt) * 60.0
         s = [
             r
@@ -293,19 +306,197 @@ def formula_rows(o_rows: list[dict[str, str]], s_rows: list[dict[str, str]]) -> 
                 _fmt(pred, 0),
                 str(err.size),
                 _fmt(meas, 0),
+                _fmt(meas / pred, 2),
             ]
         )
     return out
 
 
 FORMULA_HEADER = (
-    "Pattern",
-    "dt (us)",
     "Images",
     "sigma_o one axis (deg)",
     "Formula sigma_rate (rpm)",
     "Shots",
     "Measured RMS rate error, 2 flashes (rpm)",
+    "Measured / formula",
+)
+
+
+# ----------------------------------------------------------------- comparison of patterns
+
+
+def _in(rows: list[dict[str, str]], suffix: str) -> np.ndarray:
+    """For each spin row: True when both errors are inside the targets (2+ images)."""
+    out = []
+    for r in rows:
+        rate = abs(_f(r["spin_rate_err_pct" + suffix]))
+        axis = abs(_f(r["spin_axis_err_deg" + suffix]))
+        ok = int(r["n_images"]) >= 2 and math.isfinite(rate) and math.isfinite(axis)
+        out.append(ok and rate <= measure.TARGET_RATE_PCT and axis <= measure.TARGET_AXIS_DEG)
+    return np.array(out, dtype=bool)
+
+
+def _rms_rpm(rows: list[dict[str, str]], suffix: str) -> float:
+    """The RMS of the rate error in rpm of the rows with 2 images or more (gross errors
+    included)."""
+    err = np.array(
+        [
+            _f(r["spin_rate_err_pct" + suffix]) * _f(r["spin_rpm"]) / 100.0
+            for r in rows
+            if int(r["n_images"]) >= 2
+        ]
+    )
+    err = err[np.isfinite(err)]
+    return float(np.sqrt(np.mean(err**2))) if err.size else float("nan")
+
+
+def compare_rows(
+    o_rows: list[dict[str, str]],
+    s_rows: list[dict[str, str]],
+    keys: Sequence[str] = ("pattern",),
+    spin_group: str = "all",
+) -> list[list[str]]:
+    """For each group of ``keys`` (the shots of ``spin_group``): the spin rows and the
+    independent balls (the shots: the 4 rows of a shot, 2 cameras x 2 distances, share one
+    marked ball and one flight), the rows in the targets and the balls with a row outside the
+    targets (two flashes; all flashes), the RMS rate error (rpm), the 95 % values and the
+    largest value of the rate error (%) and of the axis error (deg), two flashes and all
+    flashes, the orientation error of one flash (median, 95 %) and the gross share."""
+    out = []
+    sel = SPIN_GROUPS[spin_group]
+    og = _group([r for r in o_rows if sel(r["club"])], keys)
+    sg = _group([r for r in s_rows if sel(r["club"])], keys)
+    for k in sorted(sg, key=lambda t: (_rank(t[0]), *t[1:])):
+        g = sg[k]
+        shots = sorted({r["shot"] for r in g}, key=int)
+        spins = np.array([_f(r["spin_rpm"]) for r in g])
+        cells = [f"`{k[0]}`", *k[1:], f"{len(g)} / {len(shots)}"]
+        cells.append(f"{spins.min():.0f} to {spins.max():.0f}")
+        for suffix in ("_2", ""):
+            ins = _in(g, suffix)
+            bad = {r["shot"] for r, ok in zip(g, ins, strict=True) if not ok}
+            cells.append(f"{int(ins.sum())} / {len(g)}; {len(bad)} / {len(shots)}")
+        for suffix in ("_2", ""):
+            ok = [r for r in g if int(r["n_images"]) >= 2]
+            rate = np.abs(np.array([_f(r["spin_rate_err_pct" + suffix]) for r in ok]))
+            axis = np.abs(np.array([_f(r["spin_axis_err_deg" + suffix]) for r in ok]))
+            cells += [
+                _fmt(_rms_rpm(g, suffix), 0),
+                f"{_fmt(_p(rate, 95))} / {_fmt(_p(rate, 100))}",
+                f"{_fmt(_p(axis, 95))} / {_fmt(_p(axis, 100))}",
+            ]
+        e = np.array([_f(r["orient_err_deg"]) for r in og.get(k, [])])
+        cells.append(f"{_fmt(float(np.median(e)))} / {_fmt(_p(e, 95))}" if e.size else "-")
+        cells.append(_pct(float(np.mean(e > measure.GROSS_DEG))) if e.size else "-")
+        out.append(cells)
+    return out
+
+
+COMPARE_HEADER = (
+    "Rows / balls",
+    "Spin (rpm)",
+    "In the targets, 2 flashes: rows; balls with a row outside",
+    "In the targets, all flashes: rows; balls with a row outside",
+    "RMS rate error, 2 flashes (rpm)",
+    "Rate error 95 % / largest, 2 flashes (%)",
+    "Axis error 95 % / largest, 2 flashes (deg)",
+    "RMS rate error, all flashes (rpm)",
+    "Rate error 95 % / largest, all flashes (%)",
+    "Axis error 95 % / largest, all flashes (deg)",
+    "Orientation median / 95 % (deg)",
+    "Gross",
+)
+
+
+def same_rows_dt(
+    s_dt: list[dict[str, str]],
+    s_base: list[dict[str, str]],
+) -> list[list[str]]:
+    """The RMS rate error of two flashes (rpm) at a longer dt against the SAME rows (shot,
+    camera, distance) at 1750 us of ``s_base``: the rows of the dt sweep with 2+ images, no
+    gross error and less than 180 degrees between two flashes, and with 2+ images and no gross
+    error at 1750 us."""
+    out = []
+    base = {
+        (r["pattern"], r["shot"], r["camera"], r["distance_m"]): r
+        for r in s_base
+        if int(r["n_images"]) >= 2 and int(r["n_gross"]) == 0
+    }
+    sg = _group(s_dt, ("pattern", "dt_us"))
+    for k in sorted(sg, key=lambda t: (_rank(t[0]), _f(t[1]))):
+        pairs = []
+        for r in sg[k]:
+            b = base.get((r["pattern"], r["shot"], r["camera"], r["distance_m"]))
+            ok = int(r["n_images"]) >= 2 and int(r["n_gross"]) == 0
+            if b is None or not ok or r["turns_wrong"] != "False":
+                continue
+            e_dt = _f(r["spin_rate_err_pct_2"]) * _f(r["spin_rpm"]) / 100.0
+            e_b = _f(b["spin_rate_err_pct_2"]) * _f(b["spin_rpm"]) / 100.0
+            pairs.append((e_b, e_dt))
+        if not pairs:
+            continue
+        a = np.array(pairs)
+        rms_b = float(np.sqrt(np.mean(a[:, 0] ** 2)))
+        rms_dt = float(np.sqrt(np.mean(a[:, 1] ** 2)))
+        out.append(
+            [
+                f"`{k[0]}`",
+                k[1],
+                str(len(pairs)),
+                _fmt(rms_b, 0),
+                _fmt(rms_dt, 0),
+                _fmt(rms_dt / rms_b, 2),
+                _fmt(float(rd.DT_DEFAULT_US) / _f(k[1]), 2),
+            ]
+        )
+    return out
+
+
+SAME_ROWS_DT_HEADER = (
+    "Pattern",
+    "dt (us)",
+    "Rows",
+    "RMS rate error at 1750 us, 2 flashes (rpm)",
+    "RMS rate error at dt, 2 flashes (rpm)",
+    "Ratio",
+    "1750 / dt",
+)
+
+
+def ball_size_rows(o_rows: list[dict[str, str]]) -> list[list[str]]:
+    """The ball image diameter (px) for each distance and camera: smallest, median, largest;
+    the mm for each px at the smallest image, and the dots of 3.5 mm and 2.5 mm in px there."""
+    out = []
+    d_mm = 2000.0 * BALL_RADIUS_M
+    g = _group(o_rows, ("distance_m", "camera"))
+    for k in sorted(g):
+        px = np.array([_f(r["ball_diameter_px"]) for r in g[k]])
+        lo = float(px.min())
+        out.append(
+            [
+                *k,
+                str(px.size),
+                _fmt(lo, 1),
+                _fmt(float(np.median(px)), 1),
+                _fmt(float(px.max()), 1),
+                _fmt(d_mm / lo, 3),
+                _fmt(3.5 / d_mm * lo, 1),
+                _fmt(2.5 / d_mm * lo, 1),
+            ]
+        )
+    return out
+
+
+BALL_SIZE_HEADER = (
+    "Distance (m)",
+    "Camera",
+    "Images",
+    "Smallest (px)",
+    "Median (px)",
+    "Largest (px)",
+    "mm for each px at the smallest",
+    "Dot of 3.5 mm at the smallest (px)",
+    "Dot of 2.5 mm at the smallest (px)",
 )
 
 
@@ -490,6 +681,43 @@ def inscribed_rows(rows: list[dict[str, str]]) -> list[list[str]]:
     return out
 
 
+def pieces_rows(rows: list[dict[str, str]]) -> list[list[str]]:
+    """The ball finder of the checks, ball in flight, mark albedo 0.08, random orientations:
+    the count of the bright pieces inside the ball image (median, largest) and the share of
+    the largest piece in the ball image (median, smallest; the plain ball smallest), at 0.5 m
+    and 0.7 m."""
+    out = []
+    sel = [
+        r
+        for r in rows
+        if r["scene"] == "flight"
+        and r["finder"] == "ballfind"
+        and r["orientation_set"] == "random"
+        and r["mark_albedo"] == "0.08"
+    ]
+    g = _group(sel, ("pattern",))
+    for k in sorted(g, key=lambda t: _rank(t[0])):
+        cells = [f"`{k[0]}`"]
+        for r in sorted(g[k], key=lambda r: _f(r["distance_m"])):
+            cells += [
+                f"{_fmt(_f(r['pieces_median']), 1)} / {_fmt(_f(r['pieces_max']), 0)}",
+                f"{_pct(_f(r['largest_piece_share_median']))} / "
+                f"{_pct(_f(r['largest_piece_share_min']))} "
+                f"({_pct(_f(r['largest_piece_share_plain_min']))})",
+            ]
+        out.append(cells)
+    return out
+
+
+PIECES_HEADER = (
+    "Pattern",
+    "0.5 m: pieces, median / largest",
+    "0.5 m: largest piece, median / smallest (plain ball smallest)",
+    "0.7 m: pieces, median / largest",
+    "0.7 m: largest piece, median / smallest (plain ball smallest)",
+)
+
+
 # ----------------------------------------------------------------- the file
 
 
@@ -516,6 +744,15 @@ def baseline(
         return r["pattern"] in patterns and r["shot"] in shots
 
     return [r for r in base_o if keep(r)], [r for r in base_s if keep(r)]
+
+
+#: The run folders with the standard tables, in this sequence.
+RUNS = ("full", "realistic", "seed7", "low-spin", "ci")
+COMPARE_NOTE = (
+    "Rows: the spin rows (shot x camera x distance). Balls: the shots; the 4 rows of a shot "
+    "share one marked ball (one placement draw) and one flight, thus they are not "
+    "independent. RMS rate error: rows with 2 images or more, gross errors included."
+)
 
 
 def default_root() -> Path:
@@ -561,12 +798,14 @@ def make(root: Path) -> str:
         "",
         md_table(TURN_HEADER, turn_rows()),
     ]
-    for name in ("full", "realistic", "ci"):
+    runs: dict[str, tuple[list[dict[str, str]], list[dict[str, str]]]] = {}
+    for name in RUNS:
         folder = root / name
         if not (folder / "orientation.csv").exists():
             continue
         o = read(folder / "orientation.csv")
         s = read(folder / "spin.csv")
+        runs[name] = (o, s)
         parts += [
             "",
             f"## Run `{name}`",
@@ -605,7 +844,57 @@ def make(root: Path) -> str:
             "",
             f"### The formula of vision-design.md 8.7.1 (`{name}`)",
             "",
-            md_table(FORMULA_HEADER, formula_rows(o, s)),
+            md_table(("Pattern", "dt (us)", *FORMULA_HEADER), formula_rows(o, s)),
+            "",
+            f"### Comparison of the patterns, all shots (`{name}`)",
+            "",
+            COMPARE_NOTE,
+            "",
+            md_table(("Pattern", *COMPARE_HEADER), compare_rows(o, s)),
+        ]
+        for sg_name in ("low", "high"):
+            rows_sg = compare_rows(o, s, ("pattern", "distance_m"), sg_name)
+            if not rows_sg:
+                continue
+            parts += [
+                "",
+                f"### Comparison for each distance, {sg_name} spin (`{name}`)",
+                "",
+                md_table(("Pattern", "Distance (m)", *COMPARE_HEADER), rows_sg),
+            ]
+        parts += [
+            "",
+            f"### The ball image diameter (`{name}/orientation.csv`)",
+            "",
+            md_table(BALL_SIZE_HEADER, ball_size_rows(o)),
+        ]
+    if "realistic" in runs and "seed7" in runs:
+        so, ss = runs["seed7"]
+        ro, rs = runs["realistic"]
+        pats = {r["pattern"] for r in so}
+        ro, rs = [r for r in ro if r["pattern"] in pats], [r for r in rs if r["pattern"] in pats]
+        first = {r["shot"] for r in ss}
+        blocks = (
+            (
+                f"seed 102, shots 0 to {len(first) - 1}",
+                [r for r in ro if r["shot"] in first],
+                [r for r in rs if r["shot"] in first],
+            ),
+            ("seed 102, all shots", ro, rs),
+            ("seed 7", so, ss),
+        )
+        rows_seed: list[list[str]] = []
+        for label, bo, bs in blocks:
+            rows_seed += [[r[0], label, *r[1:]] for r in compare_rows(bo, bs)]
+        rows_seed.sort(key=lambda r: _rank(r[0].strip("`")))
+        parts += [
+            "",
+            "## Second seed: `realistic/` (seed 102) and `seed7/` (seed 7)",
+            "",
+            "The same settings (circle 0.25 px, placement 1.5 degrees, albedo 0.08, 1750 us). "
+            + COMPARE_NOTE,
+            "",
+            md_table(("Pattern", "Run", *COMPARE_HEADER), rows_seed),
         ]
     sweeps = (
         ("albedo", "mark_albedo", "Mark albedo"),
@@ -645,6 +934,20 @@ def make(root: Path) -> str:
             "",
             md_table(("Pattern", label, *SWEEP_HEADER), sweep_rows(o + bo, s + bs, col)),
         ]
+        if name in ("placement", "circle", "albedo"):
+            parts += [
+                "",
+                "Comparison of the patterns (the baseline rows included). " + COMPARE_NOTE,
+                "",
+                md_table(
+                    ("Pattern", label, *COMPARE_HEADER),
+                    compare_rows(o + bo, s + bs, ("pattern", col)),
+                ),
+                "",
+                "The formula of vision-design.md 8.7.1 (the baseline rows included):",
+                "",
+                md_table(("Pattern", label, *FORMULA_HEADER), formula_rows(o + bo, s + bs, col)),
+            ]
         if name == "dt":
             parts += [
                 "",
@@ -652,7 +955,13 @@ def make(root: Path) -> str:
                 "",
                 md_table(DT_HEADER, dt_rows(s)),
                 "",
-                md_table(FORMULA_HEADER, formula_rows(o, s)),
+                md_table(("Pattern", "dt (us)", *FORMULA_HEADER), formula_rows(o, s)),
+                "",
+                "The RMS rate error of two flashes against the same rows at 1750 us (run "
+                "`realistic`): the rows with 2 images or more, no gross error, and less than "
+                "180 degrees between two flashes at dt.",
+                "",
+                md_table(SAME_ROWS_DT_HEADER, same_rows_dt(s, base_s)),
             ]
     frag = root / "fragment" / "fragment_summary.csv"
     if frag.exists():
@@ -677,6 +986,15 @@ def make(root: Path) -> str:
             "orientations, at 0.5 m and 0.7 m.",
             "",
             md_table(("Pattern", "0.5 m", "0.7 m"), inscribed_rows(f_rows)),
+            "",
+            "### The bright pieces inside the ball image: ball finder of the checks, ball in "
+            "flight, mark albedo 0.08",
+            "",
+            "Random orientations. Pieces: the connected bright pieces (4 px or more) of the "
+            "mask of the finder inside the true disc. Largest piece: its pixels / the pixels "
+            "of the disc (the plain ball also has a dark side away from the strobe).",
+            "",
+            md_table(PIECES_HEADER, pieces_rows(f_rows)),
         ]
     return "\n".join(parts) + "\n"
 

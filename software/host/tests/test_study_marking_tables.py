@@ -43,3 +43,52 @@ def test_the_dark_share_of_one_great_circle() -> None:
     # A band of 8 mm on a ball of 42.67 mm: sin(4 / 21.335) = 18.6 % of the surface.
     assert rows["`ref-line`"][5] == "18.6 %"
     assert rows["`a1`"][6] == "2"
+
+
+def _spin_row(shot: int, cam: str, dist: str, rate_pct: float, axis: float, **kw: str) -> dict:
+    row = {
+        "pattern": "a1",
+        "club": "DR",
+        "shot": str(shot),
+        "camera": cam,
+        "distance_m": dist,
+        "spin_rpm": "2000",
+        "n_images": "3",
+        "n_gross": "0",
+        "turns_wrong": "False",
+        "spin_rate_err_pct": str(rate_pct),
+        "spin_axis_err_deg": str(axis),
+        "spin_rate_err_pct_2": str(rate_pct),
+        "spin_axis_err_deg_2": str(axis),
+    }
+    row.update(kw)
+    return row
+
+
+def test_the_comparison_counts_rows_and_balls() -> None:
+    # Two balls (shots) with 2 rows each; one row of shot 1 is outside the targets (axis).
+    s = [
+        _spin_row(0, "a", "0.5", 1.0, 0.5),
+        _spin_row(0, "b", "0.5", -1.0, 0.5),
+        _spin_row(1, "a", "0.5", 2.0, 0.5),
+        _spin_row(1, "b", "0.5", 2.0, 4.0),
+    ]
+    o = [{"pattern": "a1", "club": "DR", "orient_err_deg": "1.0"}]
+    (row,) = T.compare_rows(o, s)
+    assert row[1] == "4 / 2"
+    assert row[2] == "2000 to 2000"
+    assert row[3] == "3 / 4; 1 / 2"
+    # RMS of 20, 20, 40, 40 rpm.
+    assert row[5] == f"{(0.5 * (20**2 + 40**2)) ** 0.5:.0f}"
+    assert row[7].endswith("/ 4.00")
+
+
+def test_the_same_rows_at_a_longer_dt() -> None:
+    base = [_spin_row(0, "a", "0.5", 2.0, 0.0), _spin_row(1, "a", "0.5", 2.0, 0.0)]
+    dt = [
+        _spin_row(0, "a", "0.5", 1.0, 0.0, dt_us="3500"),
+        # More than 180 degrees between two flashes: not in the comparison.
+        _spin_row(1, "a", "0.5", 50.0, 0.0, dt_us="3500", turns_wrong="True"),
+    ]
+    (row,) = T.same_rows_dt(dt, base)
+    assert row[1:] == ["3500", "1", "40", "20", "0.50", "0.50"]
