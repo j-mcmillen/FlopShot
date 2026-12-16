@@ -2,9 +2,9 @@
 
 ## 1. About this document
 
-This document compares three flash patterns for slow shots (chips from 5 m/s to 33 m/s), and a fourth option that the owner asked for after the review (the option `multi`: the pattern of today in frame 0 and more camera frames after it, for each shot; section 9.5). It gives a recommendation. It is the task V7-T1 of [the vision plan](vision-plan.md) (issue #98). It also contains the comparison that issue #286 asked for.
+This document compares three flash patterns for slow shots (chips from 5 m/s to 33 m/s), and a fourth option that the owner asked for after the review (the option `multi`: the pattern of today in frame 0 and more camera frames after it, for each shot; section 9.5). It gives the options and the reading of the study at its end. It is the task V7-T1 of [the vision plan](vision-plan.md) (issue #98). It also contains the comparison that issue #286 asked for.
 
-**Status: proposal. The owner has not decided.** The selection of the option is a decision of the owner. Section 10 gives the recommendation. Section 13 gives the decisions for the owner.
+**Status: research. No option is selected.** [Vision 7 (chips): research and findings](v7-research-and-findings.md) is the summary of this study, of its exploration path and of its data. The owner decided on 16 December 2026 that the milestone is probably not achievable until there is data from the board on the radar signal and speed of slow swings and on the minimum time between two camera triggers; the issues of the milestone have the label `needs-board` (section 13.3). Section 10 gives the reading of the study at its end and the options. Section 13 gives the open decisions for the owner. The specification documents ([vision design](vision-design.md), [controller link](controller-link.md), [shot record format](shot-record-format.md)) are not changed by this study; section 7 of the summary keeps the interface notes for the later firmware task.
 
 **ALL NUMBERS IN THIS DOCUMENT ARE CALCULATIONS ON SYNTHETIC IMAGES. THEY ARE NOT MEASUREMENTS.** No board was available. No person measured a real ball, a real radar signal or a real camera for this study.
 
@@ -31,7 +31,7 @@ Related documents:
 | [Vision design](vision-design.md) | Section 5 (ball images that touch), 8.2 (associate), 8.4 (fit), 8.10 (radar values), 10.2 and 10.3 (status), 12.5 (the benchmark and the targets of Vision 4) |
 | [Controller link](controller-link.md) | Section 7.7: the settings `frames`, `frame_period_us` and `flash_offsets_us` of issue #42 |
 | [Shot record format](shot-record-format.md) | Section 5.4 (frames and `flash_us`), 5.7 (more than one frame) |
-| [Safety](../../docs/safety.md) | Section 2.4: the range of the flash patterns that has an exposure calculation (8 flashes or fewer, 1500 µs or more apart). The owner said on 16 December 2026 that these requirements will be relaxed (section 13.1); this pull request does not change the safety document. |
+| [Safety](../../docs/safety.md) | Section 2.4: the range of the flash patterns that has an exposure calculation (8 flashes or fewer, 1500 µs or more apart). The owner said on 16 December 2026 that these requirements will be relaxed (section 13.1); this study does not change the safety document. |
 | [Camera geometry study](camera-geometry-study.md) | Section 7.4 (the pattern of today), the profile of the measured unit |
 
 ## 2. Result in short
@@ -69,7 +69,7 @@ The other options:
 - No one-frame pattern of the study is good as the only pattern for each shot. At 0.5 m, 32 (`opt2-mix8`) and 36 (7 × 4400 µs) of 50 drivers pass strict, against 50 of 50 with the pattern of today (section 9.2). The option `multi` keeps the pattern of today in frame 0 and does not have this cost for the drivers.
 - With the strict rule of today, option 3 is not better than one long exposure with the same flash times (70 / 73). The order of option 2 and option 3 depends on the status rule of the HLA (issue #232): with two cameras and the loose rule, two frames give 91 / 95 and `opt2-mix8` gives 92 / 89 (section 7). A difference of a few shots of 100 is noise. The minimum time between two camera triggers is not known (section 7).
 
-**Recommendation (proposal; the owner has not decided): for each shot, the flash sequence of today in frame 0 and one more camera frame after it (the option `multi`, variant `multi-1x4`), together with three analysis changes. No selection, no radar speed, no mode. Without the analysis changes this proposal is not usable: the strict pass of the chips stays at 39 / 34, and the irons at 0.7 m get worse. Alternative 1: the firmware selects the flash offsets from the radar speed. Alternative 2: `opt2-mix8` for each shot.** Section 10 gives the reasons, the conditions and the alternatives. The earlier recommendation, 7 × 4400 µs as a setting for chips, is withdrawn as a product proposal: the owner does not accept a manual mode (section 13.1). Its numbers stay in the study as a comparison.
+**The reading of the study at its end (no option is selected): for each shot, the flash sequence of today in frame 0 and one more camera frame after it (the option `multi`, variant `multi-1x4`), together with three analysis changes. No selection, no radar speed, no mode. Without the analysis changes this option is not usable: the strict pass of the chips stays at 39 / 34, and the irons at 0.7 m get worse. Alternative 1: the firmware selects the flash offsets from the radar speed. Alternative 2: `opt2-mix8` for each shot.** Section 10 gives the reasons, the conditions and the alternatives. The owner then decided that the milestone waits for data from the board (section 13.3): the selection needs it. The earlier recommendation, 7 × 4400 µs as a setting for chips, is withdrawn: the owner does not accept a manual mode (section 13.1). Its numbers stay in the study as a comparison.
 
 ## 3. Method
 
@@ -254,7 +254,7 @@ The cost by ball speed: strict pass of the 150 shots at 0.5 m / 0.7 m (count fro
 
 Thus `opt2-mix8` as the only pattern for each shot has a cost: at 0.5 m approximately one third of the drivers (18 of 50) gets the status `estimated` in place of `measured`. Three methods can remove this cost. The study did not measure them:
 
-1. The pattern of today stays the default, and the slow-shot pattern is a setting for chips (the earlier recommendation; withdrawn as a product proposal, because the owner does not accept a manual mode, section 13.1).
+1. The pattern of today stays the default, and the slow-shot pattern is a setting for chips (the earlier recommendation; withdrawn, because the owner does not accept a manual mode, section 13.1).
 2. A club speed from the radar selects the pattern of today for a fast swing (the table of option 1 with two steps). A fast swing gives a strong radar signal, thus this step is the easy part of option 1. (Alternative 1, section 10.2.)
 3. An analysis change (alternative 2, section 10.3): with two images and a start from the radar, the first flash is before the impact, thus the first image is one of the first flashes. This can remove the rival pair. This is a change of `overlap.py`, which this task did not change.
 
@@ -359,22 +359,22 @@ Other facts of the option:
 
 Not tested: the three analysis changes; the real camera (the minimum time between two triggers, the readout, the frame delay, more than one trigger with both cameras); the ambient light; the darker last flashes; the microphone starts of `multi-1x4`, `multi-3x4` and `multi-4x2`; the chips set with another seed; the eye-safety calculation of the exact patterns.
 
-## 10. Recommendation (proposal)
+## 10. The reading of the study at its end, and the options
 
-**Proposal. The owner has not decided.** The first version of the study recommended option 2 with `opt2-mix8` as the pattern for slow shots. After the review, the recommendation was a second pattern for slow shots: first 7 flashes 4400 µs apart as a setting for chips, then `flash_offsets_us` with `opt2-mix8`. On 16 December 2026 the owner gave three statements (section 13.1). The owner does not accept a manual mode: the system cannot know the next shot. Thus the setting for chips (7 × 4400 µs) is withdrawn as a product proposal. Its numbers stay in the study as a comparison (sections 9.2 and 9.3). The proposal of the main session is now section 10.1, with two alternatives (sections 10.2 and 10.3).
+**No option is selected.** The milestone waits for data from the board (section 13.3). The first version of the study recommended option 2 with `opt2-mix8` as the pattern for slow shots. After the review, the recommendation was a second pattern for slow shots: first 7 flashes 4400 µs apart as a setting for chips, then `flash_offsets_us` with `opt2-mix8`. On 16 December 2026 the owner gave three statements (section 13.1). The owner does not accept a manual mode: the system cannot know the next shot. Thus the setting for chips (7 × 4400 µs) is withdrawn. Its numbers stay in the study as a comparison (sections 9.2 and 9.3). The reading of the study at its end is section 10.1, with two alternatives (sections 10.2 and 10.3). These are options for a later selection, not a proposal for a change of the specification.
 
-### 10.1 Proposal: the pattern of today in frame 0 and one later frame, for each shot
+### 10.1 The reading at the end of the study: the pattern of today in frame 0 and one later frame, for each shot
 
-**Proposal. The owner has not decided.** For each shot: frame 0 with the flash sequence of today (8 flashes, 1750 µs apart), and one more camera frame after it with 4 flashes 4000 µs apart (the option `multi`, variant `multi-1x4`: 12 flashes; frame period 16 000 µs as an assumption). Together with three analysis changes. No selection before the shot, no radar speed, no mode.
+**No option is selected.** For each shot: frame 0 with the flash sequence of today (8 flashes, 1750 µs apart), and one more camera frame after it with 4 flashes 4000 µs apart (the option `multi`, variant `multi-1x4`: 12 flashes; frame period 16 000 µs as an assumption). Together with three analysis changes. No selection before the shot, no radar speed, no mode.
 
 Reasons (section 9.5; the numbers are in `multi/summary.csv` and `multi/report.md`; 0.5 m / 0.7 m):
 
 - **Drivers do not change.** 50 / 50 of 50 drivers pass strict at 0.5 m and at 0.7 m, as today. The ball has left the view before frame 1. A one-frame slow-shot pattern for each shot loses drivers at 0.5 m (`opt2-mix8` 32 of 50, section 9.2).
 - **The later frame shows the slow ball.** The chips with the three values inside the targets (loose pass) are 87 / 91 of 100, against 76 / 55 today. The results from one camera only fall from 44 / 53 to 5 / 1.
-- **The same sequence for each shot.** The player selects nothing (statement 1 of the owner). The firmware needs no club speed, and the proposal does not need a radar signal of a slow swing.
+- **The same sequence for each shot.** The player selects nothing (statement 1 of the owner). The firmware needs no club speed, and the option does not need a radar signal of a slow swing.
 - **Each frame has the exposure of today** (2^-6 s): each image has the ambient light of today. The sum of the two frames is 2 times.
 
-**The proposal is NOT usable without the analysis changes.** With the analysis of today the strict pass does not get better: 39 / 34 with `multi-1x4` and 39 / 38 with `multi-2x4`, against 38 / 23 today. The irons and the wedges at 0.7 m get worse in the status only: irons 49 → 39, wedges 40 → 37 of 50. Their values are the same as today, with the status `estimated`.
+**This option is NOT usable without the analysis changes.** With the analysis of today the strict pass does not get better: 39 / 34 with `multi-1x4` and 39 / 38 with `multi-2x4`, against 38 / 23 today. The irons and the wedges at 0.7 m get worse in the status only: irons 49 → 39, wedges 40 → 37 of 50. Their values are the same as today, with the status `estimated`.
 
 The three analysis changes (section 9.5):
 
@@ -396,14 +396,14 @@ Limits and costs:
 - **The microphone starts are not saved by later frames.** `multi-2x4`: `mic` 42 / 43, `mic-late` 27 / 45; today 44 / 33 and 33 / 47. `multi-1x4` was not measured with these starts.
 - **The chips below 13 m/s** (`multi-1x4`, strict): 0 % / 0 % of 15 chips from 5 m/s to 9 m/s, 7 % / 7 % of 14 chips from 9 m/s to 13 m/s (today 0 % in each). The loose pass in these bands is 8 / 14 of 15 and 10 / 8 of 14 (section 9.5). Only the slow step of option 1 gives a strict pass there now (87 % / 87 % and 71 % / 71 %).
 - **The frame period 16 000 µs is an assumption.** The minimum time between two camera triggers is not measured. If the exposure and the readout cannot overlap, it is approximately 24 ms (section 7). If the real time is much longer, a ball of 10 m/s or more can have left the view before the later frame. The study measured no frame period longer than 20 000 µs (`opt3-always-p20`). **Measure this time on the board first.**
-- **12 flashes are above the 8 flashes of safety 2.4** and inside the firmware limit of 16. The proposal needs the eye-safety calculation for the pattern and the change of the safety document (statement 2 of the owner; section 13.2).
+- **12 flashes are above the 8 flashes of safety 2.4** and inside the firmware limit of 16. The option needs the eye-safety calculation for the pattern and the change of the safety document (statement 2 of the owner; section 13.2).
 - The app has a fault for two camera triggers 16 ms apart (frame matching, section 12).
 - The numbers of the option `multi` come from its build agent, and the main session measured them again; no new reviewer examined the option (section 12).
 - No option gives 95 of 100 chips (section 8). The target of issue #101 also needs the analysis changes of section 11.4.
 
 ### 10.2 Alternative 1: the firmware selects the flash offsets from the radar speed
 
-**Proposal. The owner has not decided.** Option 1 with `flash_offsets_us` as the mechanism. Each row of the table of option 1 is a list of offsets. A fast club: the pattern of today. A slow club: a long pattern. No usable speed: `opt2-mix8` as the fallback, never the slowest step (section 5: the slowest step gives drivers 0 / 0 of 10). The selection is automatic: no mode.
+**No option is selected.** Option 1 with `flash_offsets_us` as the mechanism. Each row of the table of option 1 is a list of offsets. A fast club: the pattern of today. A slow club: a long pattern. No usable speed: `opt2-mix8` as the fallback, never the slowest step (section 5: the slowest step gives drivers 0 / 0 of 10). The selection is automatic: no mode.
 
 - Numbers of the study: 88 / 87 (`opt1-t3x4`, radar case `exact`), 87 / 86 (`err20`), 86 / 84 on the chips with another seed (section 9.4), the full swings 10 / 10 of 10 (wedges and drivers, the control sets), the fallback `opt2-mix8` 72 / 75.
 - Unknowns: the firmware has no club speed at this time; a slow swing possibly gives a weak radar signal or none; a speed that is systematically low was not tested (section 5).
@@ -412,26 +412,26 @@ Limits and costs:
 
 ### 10.3 Alternative 2: `opt2-mix8` for each shot
 
-**Proposal. The owner has not decided.** One pattern for each shot, with `flash_offsets_us` only. No selection, no radar speed.
+**No option is selected.** One pattern for each shot, with `flash_offsets_us` only. No selection, no radar speed.
 
 - Chips: 72 / 75 (69 / 63 on the chips with another seed, section 9.4). The best numbers with the start `mic` (55 / 48).
 - Drivers at 0.5 m: 32 of 50 keep the status `measured`. The other 18 have correct values with the status `estimated` (section 9.2).
 - An analysis rule for two images can possibly recover these drivers: with a start from the radar, the first flash is before the impact, thus the first image is one of the first flashes (section 9.2). Not measured.
 - Exposure 2^-5 s for each shot (2 times the ambient light in one image).
 
-### 10.4 Not proposed
+### 10.4 Not kept as an option
 
 - **A manual mode** (statement 1 of the owner): no setting for chips that the player selects before the shot. This includes the earlier first step with 7 × 4400 µs as a setting for chips.
 - **7 × 4400 µs for each shot**: 36 of 50 drivers pass at 0.5 m, and 6 of the failures have a ball speed error of −43 % to −55 % (section 9.3).
 - **Option 3 with no dense frame 0** (`opt3-always-p16`, 65 / 67): each shot, also a fast ball, gets only 4 flashes 4000 µs apart in frame 0. The study measured this pattern on 10 drivers only: 9 / 10 at 0.5 m and 10 / 10 at 0.7 m strict (`opt3/summary.csv`); not on the 50 drivers of section 9.2. The hybrid (`opt3-hybrid-p16`) needs the club speed of alternative 1.
 
-## 11. What the proposal and the alternatives need
+## 11. What the options need
 
-**Proposal. The owner has not decided.** Section 11.7 gives what the proposal of section 10.1 (the option `multi`, `multi-1x4`) needs. Sections 11.1 to 11.3 give what `flash_offsets_us` needs: this is the mechanism of alternative 1 (section 10.2) and of alternative 2 (section 10.3), and a possible form for the flashes of each frame of the proposal. Section 11.4 gives the changes of the app and of the analysis. Section 11.5 compares the parts of issue #42. Section 11.6 is the earlier first step (7 × 4400 µs as a setting for chips), which is withdrawn as a product proposal (statement 1 of the owner, section 13.1); it stays as a record.
+**No option is selected. Nothing of this section is applied to the specification documents.** Section 11.7 gives what the option of section 10.1 (the option `multi`, `multi-1x4`) needs. Sections 11.1 to 11.3 give what `flash_offsets_us` needs: this is the mechanism of alternative 1 (section 10.2) and of alternative 2 (section 10.3), and a possible form for the flashes of each frame of the option `multi`. Section 11.4 gives the changes of the app and of the analysis. Section 11.5 compares the parts of issue #42. Section 11.6 is the earlier first step (7 × 4400 µs as a setting for chips), which is withdrawn (statement 1 of the owner, section 13.1); it stays as a record.
 
 ### 11.1 Firmware (task V7-T2, issue #99)
 
-For alternatives 1 and 2 (`flash_offsets_us`). The firmware parts of the proposal are in section 11.7.
+For alternatives 1 and 2 (`flash_offsets_us`). The firmware parts of the option `multi` are in section 11.7.
 
 - The setting `flash_offsets_us` (section 11.2).
 - The strobe code uses the count and the period at this time. These functions need the list of offsets: the check of a sequence, the build of the sequence for the pulse generator, the duration of the sequence, and the blanking of the microphone (controller link, section 9.2: "the planned start of flash k is T + k x `flash_period_us`").
@@ -443,15 +443,15 @@ For alternatives 1 and 2 (`flash_offsets_us`). The firmware parts of the proposa
 
 ### 11.2 Controller link, section 7.7
 
-For alternatives 1 and 2. `flash_offsets_us` becomes a real setting. Proposed rules (the text is in the controller link, marked as a proposal):
+For alternatives 1 and 2. `flash_offsets_us` would become a real setting. Possible rules (they are not in the controller link; section 7 of the [summary](v7-research-and-findings.md) keeps them as interface notes):
 
 - A list of the time of the start of each flash from the start of the first flash, in microseconds. The first value is 0. The values increase. An empty list means equal intervals of `flash_period_us`.
 - When the list is not empty, it must have `flash_count` values. Else the firmware refuses the command.
 - The strobe rules apply to the list: 16 flashes or fewer, 400 µs or more from the end of one flash to the start of the next, 500 ms or less from the first flash to the last flash.
 - The sentence "Different intervals show the sequence of the images" gets a condition: 3 or more ball images, and intervals that are not a geometric series.
-- The `flash` object of the controller `shot` record (`count`, `width_us`, `period_us`, `delay_us`) gives the pattern with equal intervals. With a list, its `period_us` is wrong in the same way as `flash_period_us`. In the firmware, the strobe result (`start_offset_us[i]` = i × `period_us`, from which `flash_us` comes) also needs the list. The proposal names them; the firmware task defines the change.
+- The `flash` object of the controller `shot` record (`count`, `width_us`, `period_us`, `delay_us`) gives the pattern with equal intervals. With a list, its `period_us` is wrong in the same way as `flash_period_us`. In the firmware, the strobe result (`start_offset_us[i]` = i × `period_us`, from which `flash_us` comes) also needs the list. The study names them; the firmware task defines the change.
 
-Not defined by the proposal, for issue #99 (design decisions of the firmware task):
+Not defined by the study, for issue #99 (design decisions of the firmware task):
 
 - The line limits. A command line has 127 characters or fewer (controller link 7.1): `@999999 set flash_offsets_us ` and 16 values of 6 digits make approximately 135 characters. The `settings` object is in the `get` ack, in the `shot` record and in the `dump` record, and a line has less than 4000 characters; the worst `dump` line is 3968 characters (controller link 9.5). A list of 8 values adds approximately 60 characters, a list of 16 values approximately 130: a cap of a list in the `dump` record must then become smaller, as in firmware 0.6.0 and 0.6.1.
 - The syntax of `set` for a list, and how to send an empty list.
@@ -461,15 +461,15 @@ Not defined by the proposal, for issue #99 (design decisions of the firmware tas
 
 ### 11.3 Shot record format
 
-For alternatives 1 and 2. The record of the proposal is in section 11.7.
+For alternatives 1 and 2. The record of the option `multi` is in section 11.7.
 
 - **No new field and no new format version.** `flash_us` of each frame gives the time of each flash, and the analysis uses these times. The `settings` object of the controller record contains each setting, thus also `flash_offsets_us`.
-- A reader must not calculate flash times from `flash_period_us` when `flash_offsets_us` is not empty. The record format gets this sentence (marked as a proposal).
-- Section 5.7 says that more frames "cannot show the ball again". This is true for a fast ball only. The proposal corrects the sentence. The proposal of section 10.1 uses a second frame for this reason.
+- A reader must not calculate flash times from `flash_period_us` when `flash_offsets_us` is not empty. The record format does not have this sentence; it is an interface note for the firmware task (summary, section 7.3).
+- Section 5.7 says that more frames "cannot show the ball again". This is true for a fast ball only. The record format is not changed by this study. The option of section 10.1 uses a second frame for this reason.
 
 ### 11.4 App and analysis
 
-- **The exposure rule of issue #222** (`flopshot.core.exposure`) uses the count and the period (alternatives 1 and 2; for the proposal, section 11.7). With `opt2-mix8` it would set 12 462 µs, thus the step 2^-6 s (15 625 µs), and the camera would lose the flashes at 22 600 µs and 30 250 µs (the flash at 15 000 µs ends at 15 212 µs, inside the exposure). The rule must be `flash_delay_us` + the last offset + `flash_width_us`. This is necessary before the first use of the pattern. The documents that give the formula for equal intervals also change: controller link 9.5, [hardware interface](hardware-interface.md) and [capture app design](capture-app-design.md).
+- **The exposure rule of issue #222** (`flopshot.core.exposure`) uses the count and the period (alternatives 1 and 2; for the option `multi`, section 11.7). With `opt2-mix8` it would set 12 462 µs, thus the step 2^-6 s (15 625 µs), and the camera would lose the flashes at 22 600 µs and 30 250 µs (the flash at 15 000 µs ends at 15 212 µs, inside the exposure). The rule must be `flash_delay_us` + the last offset + `flash_width_us`. This is necessary before the first use of the pattern. The documents that give the formula for equal intervals also change: controller link 9.5, [hardware interface](hardware-interface.md) and [capture app design](capture-app-design.md).
 - The app shows and sends `flash_offsets_us`.
 - The analysis reads the pattern without a change. These changes of the analysis give more passes with each pattern (section 8); they are not a part of V7-T2:
   - a ball image that the edge of the frame cuts (the class of issue #100);
@@ -478,11 +478,11 @@ For alternatives 1 and 2. The record of the proposal is in section 11.7.
   - the reason `launch-at-flash` when the other solutions agree (start from the microphone);
   - the velocity at the launch when no flash shows the ball at rest (start from the microphone);
   - 2 ball images in each camera with different intervals (fast drivers, section 9.2; alternative 2).
-- The proposal of section 10.1 also needs the three analysis changes of section 9.5 (the frames of a shot together, the images at the edge of a later frame, the launch window from frame 0). Without them it is not usable.
+- The option of section 10.1 also needs the three analysis changes of section 9.5 (the frames of a shot together, the images at the edge of a later frame, the launch window from frame 0). Without them it is not usable.
 
 ### 11.5 The parts of issue #42
 
-| Part of issue #42 | Proposal (`multi-1x4`, section 10.1) | Alternative 2 (`opt2-mix8` for each shot, `flash_offsets_us`) | Alternative 1 (option 1 with `flash_offsets_us`) | Option 3 (not proposed) |
+| Part of issue #42 | `multi-1x4` (section 10.1) | Alternative 2 (`opt2-mix8` for each shot, `flash_offsets_us`) | Alternative 1 (option 1 with `flash_offsets_us`) | Option 3 (not kept) |
 | --- | --- | --- | --- | --- |
 | Setting `flash_offsets_us` | A possible form for the different flashes of each frame (section 11.7) | **Necessary** | **Necessary**: each step of the table and the fallback `opt2-mix8` | Not necessary for `opt3-always`; necessary for the hybrid with the fallback `opt2-mix8` |
 | Settings `frames` and `frame_period_us` | **Necessary**: `frames` 2, `frame_period_us` 16 000 (an assumption) | Not necessary | Not necessary | Necessary |
@@ -495,9 +495,9 @@ For alternatives 1 and 2. The record of the proposal is in section 11.7.
 | Analysis changes | **Necessary**: the three changes of section 9.5 | Useful: 2 ball images with different intervals (section 9.2) | Not necessary for the numbers of the study | The association of the frames together (section 7) |
 | The first goal of issue #42: the club and the ball in different frames, with the radar 10 ms to 15 ms before the impact | Not a part of this study. It stays open. | The same | The same | The same |
 
-### 11.6 The first step: 7 × 4400 µs for chips, with no change of the firmware (withdrawn as a product proposal)
+### 11.6 The first step: 7 × 4400 µs for chips, with no change of the firmware (withdrawn)
 
-**Withdrawn as a product proposal.** This was the first step of the recommendation after the review. It needs a setting for chips that the player or the app selects before the shot. The owner does not accept a manual mode (statement 1, section 13.1). The text stays as a record. The same settings can still be used for a test on the board (ambient light at 2^-5 s, the trigger of a slow swing), not as a product mode.
+**Withdrawn.** This was the first step of the recommendation after the review. It needs a setting for chips that the player or the app selects before the shot. The owner does not accept a manual mode (statement 1, section 13.1). The text stays as a record. The same settings can still be used for a test on the board (ambient light at 2^-5 s, the trigger of a slow swing), not as a product mode.
 
 - **Firmware: no change.** The settings `flash_count` 7 and `flash_period_us` 4400 exist. The fix agent of the review verified the allowed ranges in the [controller link](controller-link.md), section 9.5: `flash_count` 1 to 16, `flash_period_us` 401 to 100 000 µs. The pattern also obeys the strobe rules of version 1 (7 flashes of 16 or fewer, 26.4 ms from the first flash to the last flash, 4388 µs from the end of one flash to the start of the next with flashes of 12 µs).
 - **App: no change for the exposure.** The exposure rule of the app (`flopshot.core.exposure`) is `flash_delay_us` + (`flash_count` − 1) × `flash_period_us` + `flash_width_us`: correct for equal patterns. It gives 26 612 µs, thus the step 2^-5 s (31 250 µs).
@@ -506,21 +506,21 @@ For alternatives 1 and 2. The record of the proposal is in section 11.7.
 - **Radar.** The radar detector ignores the radar data from the first flash to 1.5 ms after the end of the last flash: approximately 28 ms with this pattern (today approximately 14 ms).
 - **What the first step measures.** The ambient light at 2^-5 s on real frames, and whether the radar or the microphone triggers on a slow swing. The study cannot show these.
 
-### 11.7 What the proposal needs (the option `multi`, `multi-1x4`)
+### 11.7 What the option `multi` needs (`multi-1x4`)
 
-**Proposal. The owner has not decided.** The parts in the sequence of the work:
+**No option is selected.** The parts in the sequence of the work:
 
 1. **Measure the minimum time between two camera triggers on the board first.** The frame period 16 000 µs of the study is an assumption. If the exposure and the readout cannot overlap, the minimum is approximately 24 ms (section 7). If the real time is much longer, a ball of 10 m/s or more can have left the view before frame 1, and the numbers of section 9.5 do not apply. The measurement is necessary before the other work.
 2. **The three analysis changes** of section 9.5: associate the frames of a shot together; do not count one or two images at the edge of a later frame as evidence against the flash numbers; take the launch window from frame 0. A new task. Then measure the strict pass again on the sets of the study (also the irons and the wedges at 0.7 m, and the chips with another seed). The loose pass 87 / 91 is the upper estimate.
 3. **From issue #42, the settings `frames` and `frame_period_us`** (controller link 7.7): `frames` 2, `frame_period_us` 16 000 or the measured minimum. Both are in the ranges of 7.7 (1 to 4; 5000 µs to 100 000 µs).
-4. **Different flashes in each frame.** Controller link 7.7 gives each camera trigger the same `flash_count` and `flash_period_us`. The proposal needs 8 flashes 1750 µs apart in frame 0 and 4 flashes 4000 µs apart in frame 1. Possible forms: a count and an interval for each frame, or one list `flash_offsets_us` for the whole shot that the firmware divides into the frames by the frame period. Not defined yet, for issue #99.
+4. **Different flashes in each frame.** Controller link 7.7 gives each camera trigger the same `flash_count` and `flash_period_us`. The option needs 8 flashes 1750 µs apart in frame 0 and 4 flashes 4000 µs apart in frame 1. Possible forms: a count and an interval for each frame, or one list `flash_offsets_us` for the whole shot that the firmware divides into the frames by the frame period. Not defined yet, for issue #99.
 5. **The strobe rules for all the flashes of a shot together.** 12 flashes are above the 8 flashes of safety 2.4 and inside the firmware limit of 16 flashes for each sequence. The time from the first flash to the last flash is 28 000 µs (limit 500 ms). This changes the code that applies the strobe rules: its own task, with the tests of the strobe rules for more than one frame.
 6. **The eye-safety calculation for the pattern, and the change of the safety document** (statement 2 of the owner). The CAUTION of controller link 7.7 asks for the calculation before the first use of more than one frame. The script cannot calculate different intervals; 16 × 1750 µs is an upper limit that the build agent calculated (section 9.5). The change of the safety document and of its limits is its own task (section 13.2).
 7. **The app.** The frame matching of more than one camera trigger (`flopshot.core.shots`, `fill_slots`: with two triggers 16 ms apart, the first frame goes to the second slot; section 12). The exposure rule of issue #222 for each frame, and the check that each exposure ends before the next camera trigger. For `multi-1x4` each frame needs 2^-6 s (12 462 µs and 12 212 µs), the step of today.
 8. **The simulated controller** (`flopshot.sim`) with more than one camera trigger and different flashes in each frame, for the tests of the app.
 9. **Radar and microphone.** The radar detector ignores the radar data from the first flash to 1.5 ms after the end of the last flash: approximately 30 ms with this pattern (today approximately 14 ms). The blanking of the microphone uses the flash times of both frames.
 
-The shot record format already has more than one frame (shot record format, sections 5.4 and 5.7): a list `frames` for each camera with `trigger_us` and `flash_us` of each frame, and the fields `camera_trigger_us` and `frame_flash_us` of the controller `shot` record (controller link 7.7). The proposal needs no new field and no new format version.
+The shot record format already has more than one frame (shot record format, sections 5.4 and 5.7): a list `frames` for each camera with `trigger_us` and `flash_us` of each frame, and the fields `camera_trigger_us` and `frame_flash_us` of the controller `shot` record (controller link 7.7). The option needs no new field and no new format version.
 
 ## 12. How the numbers were made, and what is not done
 
@@ -536,7 +536,7 @@ The shot record format already has more than one frame (shot record format, sect
   - A search for a pattern with different intervals and more than 8 flashes. `opt2-mix10` was made by hand.
   - The full benchmark of the full swings with the selected pattern: issue #289, at the end of Vision 7.
   - The firmware, the simulated controller, the app and the analysis are not changed.
-  - The three analysis changes of the option `multi` (section 9.5). The strict pass of the proposal after these changes is not known.
+  - The three analysis changes of the option `multi` (section 9.5). The strict pass of the option after these changes is not known.
 - **An idea of the owner that the study did not examine:** the cameras in the stream mode at 120 frames each second with a continuous strobe, with no trigger. The facts that the study knows:
   - At 120 frames each second the frames are 8.3 ms apart. With one flash for each frame, a ball moves 42 mm at 5 m/s and 580 mm at 70 m/s from one frame to the next. Thus a fast ball still needs several flashes in one exposure.
   - A continuous strobe with the interval of today (1750 µs) gives approximately 570 flashes each second. This needs a new eye-safety calculation and a change of the strobe rules of the firmware (16 flashes and 500 ms for each sequence).
@@ -564,20 +564,29 @@ Faults that the study found outside its scope (no correction here):
 
 The owner gave these statements on 16 December 2026, after the review of the study. They are statements of the owner, not proposals of the study:
 
-1. **A manual mode is not acceptable.** The system cannot know the next shot, thus the player must not select a pattern for chips. Consequence for the study: the earlier proposal "7 × 4400 µs as a setting for chips" (sections 10 and 11.6) is withdrawn as a product proposal. Its numbers stay in the study as a comparison.
-2. **The eye-safety requirements will be relaxed.** Physical controls will make sure that no eye is nearer than 100 mm to the IR strobe. Consequence for the study: more than 8 flashes for each shot were permitted in the option `multi` (section 9.5). The [safety document](../../docs/safety.md) is not changed in this pull request: the change of the safety document and of its limits is its own task (section 13.2). The firmware limit of 16 flashes for each sequence still applies.
+1. **A manual mode is not acceptable.** The system cannot know the next shot, thus the player must not select a pattern for chips. Consequence for the study: the earlier recommendation "7 × 4400 µs as a setting for chips" (sections 10 and 11.6) is withdrawn. Its numbers stay in the study as a comparison.
+2. **The eye-safety requirements will be relaxed.** Physical controls will make sure that no eye is nearer than 100 mm to the IR strobe. Consequence for the study: more than 8 flashes for each shot were permitted in the option `multi` (section 9.5). The [safety document](../../docs/safety.md) is not changed by this study: the change of the safety document and of its limits is its own task (section 13.2). The firmware limit of 16 flashes for each sequence still applies.
 3. **The right flash sequence for drivers and irons in each shot.** The owner wants it in each shot, and asked if more frames after it, captured for each shot, help the wedges and the chips. The option `multi` measured this (section 9.5).
 
-### 13.2 Decisions for the owner
+### 13.2 Open decisions for the owner
 
-**Proposal. The owner has not decided.**
+**No option is selected.** The milestone waits for data from the board (section 13.3).
 
-1. **The option.** The proposal of section 10.1 (the pattern of today in frame 0 and one later frame for each shot, `multi-1x4`, with three analysis changes), or alternative 1 (section 10.2: the firmware selects the flash offsets from the radar speed), or alternative 2 (section 10.3: `opt2-mix8` for each shot).
-2. **The three analysis changes as a new task before the proposal is useful** (section 9.5): the frames of a shot together, the images at the edge of a later frame, the launch window from frame 0. Without them the proposal gives 39 / 34 strict chips and the irons at 0.7 m get worse (49 → 39). The upper estimate with them is the loose pass 87 / 91; the strict pass is not known.
+1. **The option.** The option of section 10.1 (the pattern of today in frame 0 and one later frame for each shot, `multi-1x4`, with three analysis changes), or alternative 1 (section 10.2: the firmware selects the flash offsets from the radar speed), or alternative 2 (section 10.3: `opt2-mix8` for each shot).
+2. **The three analysis changes as a new task before the option `multi` is useful** (section 9.5): the frames of a shot together, the images at the edge of a later frame, the launch window from frame 0. Without them the option gives 39 / 34 strict chips and the irons at 0.7 m get worse (49 → 39). The upper estimate with them is the loose pass 87 / 91; the strict pass is not known.
 3. **The measurement of the minimum time between two camera triggers first**, on the board, before the work on the firmware for more than one frame (section 11.7). The frame period 16 000 µs is an assumption.
-4. **The change of the safety document as its own task** (statement 2), with the eye-safety calculation for the selected pattern. The proposal has 12 flashes for each shot; the build agent of the option `multi` calculated 16 × 1750 µs as an upper limit (section 9.5). For alternative 2, the earlier question stays: skip the calculation for `opt2-mix8` because it is in the range of safety 2.4 (8 × 1750 µs is a more severe bound, section 9.1), or run it.
-5. **The firmware limit of 16 flashes for each sequence.** The proposal (12 flashes) and `multi-2x4` (16) obey it; `multi-3x4` (20) does not. Keep the limit, or change it in the task of the strobe rules.
+4. **The change of the safety document as its own task** (statement 2), with the eye-safety calculation for the selected pattern. The option `multi-1x4` has 12 flashes for each shot; the build agent of the option `multi` calculated 16 × 1750 µs as an upper limit (section 9.5). For alternative 2, the earlier question stays: skip the calculation for `opt2-mix8` because it is in the range of safety 2.4 (8 × 1750 µs is a more severe bound, section 9.1), or run it.
+5. **The firmware limit of 16 flashes for each sequence.** `multi-1x4` (12 flashes) and `multi-2x4` (16) obey it; `multi-3x4` (20) does not. Keep the limit, or change it in the task of the strobe rules.
 6. **The change of the strobe code** (for more than one frame with different flashes, or for `flash_offsets_us`) as its own task (sections 11.1 and 11.7), because it changes the code that applies the strobe rules.
-7. **The exposure.** The proposal keeps 2^-6 s for each frame (the sum 2 times the ambient light of today). Alternative 2 needs 2^-5 s, alternative 1 2^-4 s (or 2^-5 s without the step of 8500 µs). Accept it, or first examine the ambient light on real frames (open item 12 of the vision design).
+7. **The exposure.** The option `multi` keeps 2^-6 s for each frame (the sum 2 times the ambient light of today). Alternative 2 needs 2^-5 s, alternative 1 2^-4 s (or 2^-5 s without the step of 8500 µs). Accept it, or first examine the ambient light on real frames (open item 12 of the vision design).
 8. **For alternative 1**: record real slow swings with the radar before the work on a speed estimate in the firmware. This can be a new issue of Vision 7 or later.
-9. **The target of issue #101.** No pattern gives 95 of 100 chips with the analysis of today. 95 of 100 needs the analysis changes of section 11.4, and for the proposal also those of section 9.5. The owner can keep the target and add these changes to Vision 7, or change the target for the chips below 9 m/s.
+9. **The target of issue #101.** No pattern gives 95 of 100 chips with the analysis of today. 95 of 100 needs the analysis changes of section 11.4, and for the option `multi` also those of section 9.5. The owner can keep the target and add these changes to Vision 7, or change the target for the chips below 9 m/s.
+
+### 13.3 Decision of the owner about the milestone (16 December 2026)
+
+The milestone "Vision 7: chips" is probably not achievable until there is data from the board on:
+
+1. the radar signal and the speed of real slow swings: does the radar trigger, and how large and how biased is the error of the speed (option 1, the hybrid, and the start model of each option; sections 5 and 8);
+2. the minimum time between two camera triggers (option 3, the hybrid and the option `multi`; section 7).
+
+The issues of the milestone (#98, #99, #100, #101, #286, #289) have the label `needs-board`. No option is selected. The research stays as this study, its data and its tooling, with [Vision 7 (chips): research and findings](v7-research-and-findings.md) as the summary. The specification documents are not changed.

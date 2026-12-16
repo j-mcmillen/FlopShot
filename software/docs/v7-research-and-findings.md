@@ -119,7 +119,7 @@ The firmware measures the club speed before the first flash and selects a patter
 
 - **Numbers.** `opt1-t3x4`: 88 / 87 (exact), 88 / 87 (±10 %), 87 / 86 (±20 %); 86 / 84 on the chips with another seed; 5 m/s to 9 m/s 87 % / 87 %; control sets 10 / 10 of 10 (wedges and drivers), also with ±20 %. `opt1-t3` (exposure 2^-5 s): 84 / 75. Fallback `opt2-mix8`: 72 / 75; fallback slowest step: drivers 0 / 0 of 10.
 - **Advantages.** The best numbers of the study, also for the slowest chips. The drivers keep the pattern of today. Not sensitive to a symmetric speed error.
-- **Disadvantages.** It depends on a speed that does not exist. A slow swing gives a weak radar signal or none; a chip club below approximately 6 m/s gives no usable frequency. With a start from the microphone the table cannot apply. The exposure is set for the longest pattern: 2^-4 s (4 times the ambient light) for each shot with the step of 8500 µs. Spin of full wedges: 4 of 10 turn more than a half turn in the shortest interval (`opt1-t4`: 1).
+- **Disadvantages.** It depends on a speed that does not exist. A slow swing possibly gives a weak radar signal or none; a chip club below approximately 6 m/s gives a frequency below 300 Hz, the lower limit of the method of the host. With a start from the microphone the table cannot apply. The exposure is set for the longest pattern: 2^-4 s (4 times the ambient light) for each shot with the step of 8500 µs. Spin of full wedges: 4 of 10 turn more than a half turn in the shortest interval (`opt1-t4`: 1).
 - **What it affects.** The radar code of the firmware (a real-time speed estimate), the strobe code (a list or a table), the radar blanking time, the exposure of each shot, the controller record (the club speed and the step that the firmware used).
 - **What must be built.** A recording of real slow swings first; a speed estimate in the firmware that ends before the first flash; a rule for "weak or absent"; a table setting or `flash_offsets_us`; the strobe rules for a list (its own task); the exposure rule of the app for a list; the simulated controller.
 - **What it fixes for the future.** The flash pattern depends on the radar and on its placement (the radar sees a part of the club speed that depends on the angle). A change of the radar placement or of the radar module changes the table. The exposure of each shot stays at the longest pattern.
@@ -197,7 +197,7 @@ Work that does not need the board: step 2; the corrections of the faults of find
 
 ### 7.1 `flash_offsets_us` (options 1 and 2; a possible form for `multi`)
 
-A possible setting of controller link section 7.7 (issue #42): the time of the start of each flash from the start of the first flash, in µs, in place of `flash_period_us`.
+Controller link section 7.7 lists `flash_offsets_us` as a planned setting of issue #42 ("settings for more than one frame, plan for a test"): an optional list of the start of each flash after the first flash, in place of `flash_period_us`, with no range and no rules. The firmware does not have it.
 
 Rules that the research found necessary:
 
@@ -223,7 +223,7 @@ Points not defined yet (design decisions of the firmware task):
 
 ### 7.2 `frames`, `frame_period_us` and different flashes in each frame (option 3, `multi`)
 
-- `frames` and `frame_period_us` exist in controller link 7.7 (issue #42; ranges 1 to 4 and 5000 µs to 100 000 µs). `multi-1x4` needs `frames` 2 and `frame_period_us` 16 000 (an assumption) or the measured minimum. `multi-4x2` would need `frames` 5.
+- `frames` and `frame_period_us` are planned settings of controller link 7.7 (issue #42; ranges 1 to 4 and 5000 µs to 100 000 µs). The firmware does not have them. `multi-1x4` needs `frames` 2 and `frame_period_us` 16 000 (an assumption) or the measured minimum. `multi-4x2` would need `frames` 5.
 - Controller link 7.7 gives each camera trigger the same `flash_count` and `flash_period_us`. `multi` needs different flashes in each frame (frame 0: 8 × 1750 µs; frame 1: 4 × 4000 µs). Possible forms: a count and an interval for each frame, or one `flash_offsets_us` list for the whole shot that the firmware divides into the frames by `frame_period_us`. Not defined.
 - All the flashes of a shot together obey the strobe rules: `multi-1x4` has 12 flashes, 28 000 µs from the first flash to the last flash, 1738 µs or more from the end of one flash to the start of the next with flashes of 12 µs. The CAUTION of controller link 7.7 applies: before the first use of more than one frame, do the exposure calculation of the safety document again.
 - The camera exposure of each frame must end before the next camera trigger. `multi-1x4`: 2^-6 s for each frame (12 462 µs and 12 212 µs). The camera settings of the record have one exposure for each camera and each shot; a pattern with a different exposure in each frame (`multi-4x2`) would need a field for each frame.
