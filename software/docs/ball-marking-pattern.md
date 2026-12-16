@@ -144,7 +144,32 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The mod
 
 ## 6. Ambiguity
 
-(This section is written after the runs.)
+A pattern is ambiguous when two different orientations give the same image. Then the measurement can give the wrong one: a gross error, frequently near 180 degrees. The run `full` (true circle, 524 images for each pattern) shows it best, because no other error hides it. Source: `full/orientation.csv`; `tables.md`, run `full`, table "Orientation error for one flash, all distances and cameras". The score gap is the score of the result less the score of the best other orientation more than 20 degrees from it (a score of 1 is a perfect match).
+
+| Pattern | Gross errors | Gross errors near 180° (more than 170°) | Of them, a search miss | Second close (gap < 0.01) | Score gap to the second, median | Second orientation at, median |
+| --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 0 of 524 | 0 | 0 | 0 % | 0.46 | 145° |
+| `a1-big` | 0 | 0 | 0 | 0 % | 0.45 | 157° |
+| `a1-small` | 0 | 0 | 0 | 0 % | 0.47 | 141° |
+| `a1-equal` | 0 | 0 | 0 | 0 % | 0.45 | 122° |
+| `a1-12` | 0 | 0 | 0 | 0 % | 0.20 | 121° |
+| `a1-6large` | 169 | 8 | 23 | 40 % | 0.04 | 28° |
+| `lines-3` | 1 | 1 | 0 | 1 % | 0.16 | 180° |
+| `lines-3-wide` | 0 | 0 | 0 | 1 % | 0.17 | 180° |
+| `lines-3-mixed` | 2 | 2 | 2 | 0 % | 0.16 | 180° |
+| `lines-2` | 384 | 374 | 2 | 100 % | 0.00 | 180° |
+| `ref-dots6` | 211 | 79 | 43 | 79 % | 0.00 | 176° |
+| `ref-line` | 488 | 304 | 0 | 100 % | 0.00 | 180° |
+| `ref-logo` | 213 | 42 | 4 | 44 % | 0.03 | 153° |
+
+The count of the gross errors, of the errors near 180 degrees and of the search misses comes from a count of `full/orientation.csv` (column `orient_err_deg` more than 20, more than 170, and `search_miss`), made with the same definitions as `tables.py`.
+
+The readings:
+
+- **`lines-2` and `ref-line` are ambiguous by design.** Each half turn of the symmetry gives the same image (score gap 0.00). The measurement gives the wrong orientation in 73 % (`lines-2`) and 93 % (`ref-line`) of the images; the spin is then wrong (section 5.1). These rows confirm that the study finds a symmetry.
+- **`a1-6large`, `ref-dots6` and `ref-logo` have too few marks in view.** A view with 0 or 1 mark has no unique orientation. 32 % (`a1-6large`), 40 % (`ref-dots6`) and 41 % (`ref-logo`) of the images have a gross error. A part of them is a search miss of the script (23 of 169 for `a1-6large`), but most are a property of the image.
+- **The 24 dots of A1 and its size variants have the largest margin.** No gross error, and the best other orientation is 0.45 to 0.47 below the result (median). `a1-12` has no gross error, but its margin is less than half (0.20).
+- **The three-line patterns have a second orientation at 180 degrees.** Its score gap is 0.16 to 0.17 (median), approximately one third of the gap of A1. In this run it gave one gross error of `lines-3` (camera B at 0.5 m, a lob wedge, the score gap 0.00001: the visible parts of the circles were nearly symmetric in that view), and two search misses of `lines-3-mixed`. A smaller margin means that a real image (dimples, gloss, a circle error) can change the order of the two orientations more easily. Sections 5.2 and 5.3 show this with the realistic errors.
 
 ## 7. The number of turns
 
