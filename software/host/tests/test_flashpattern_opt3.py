@@ -136,3 +136,23 @@ def test_join_frames_gives_a_record_of_two_frames_that_the_analysis_reads() -> N
         (1, 0, 21_000),
         (1, 1, 25_000),
     ]
+
+
+@pytest.mark.light
+def test_the_cache_of_the_frames_is_shared_by_the_variants(tmp_path: Path) -> None:
+    root = tmp_path / "work" / "opt3" / "opt3-x" / "radar" / "none" / "chips-full" / "0.50m"
+    assert opt3.cache_root(root) == tmp_path / "work" / "opt3" / "_frames"
+    assert opt3.cache_root(tmp_path / "other") == tmp_path / "other" / "_frames"
+    # Frame 0 of the two-frame pattern and the one-frame pattern with the same flashes have the
+    # same key (the same render); frame 1 has another key.
+    two = c.fixed("opt3-a", "opt3", "a", opt3.ALWAYS_16, render_and_analyse=opt3.render_and_analyse)
+    one = c.fixed("opt3-b", "opt3", "b", (opt3.FRAME,), render_and_analyse=opt3.render_and_analyse)
+    fs2 = c.frame_session(c.build_session(two, "chips", 0.5, "radar", "none", count=2), root, 1)
+    fs1 = c.frame_session(c.build_session(one, "chips", 0.5, "radar", "none", count=2), root, 1)
+    s20, _ = opt3.frame_spec(fs2, 0)
+    s21, _ = opt3.frame_spec(fs2, 1)
+    s10, _ = opt3.frame_spec(fs1, 0)
+    for k in range(2):
+        key = opt3.record_key(fs2, s20.items[k])
+        assert key == opt3.record_key(fs1, s10.items[k])
+        assert key != opt3.record_key(fs2, s21.items[k])
