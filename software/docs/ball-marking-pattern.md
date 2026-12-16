@@ -240,7 +240,48 @@ The measured rate error is smaller than the formula: a large part of the orienta
 
 ### 5.4 The sensitivity
 
-(The numbers of the sweeps come after the runs.)
+The sweeps change one value of the realistic run at a time: a circle error of 0.25 px, a placement error of 1.5 degrees, a mark albedo of 0.08 and 1750 µs, if the row does not name another value. The shortlist: `a1` (the jig), `a1-small` (the dot variant that is best for the finders, section 9, with the same orientation numbers as the other 24-dot variants), `a1-12` (fewer dots), `lines-3`, `lines-3-wide` (the best line variant in section 5.2) and `lines-3-mixed`. The first 10 shots of the list (DR, SW, 3W, 4H, 5i, 7i, 9i, PW, LW, 5W), both distances and both cameras: 211 images and 40 shots (shot × camera × distance) for each pattern and value. The rows of the baseline are the same shots of the run `realistic`. Source: `tables.md`, sections "Sweep `albedo`", "Sweep `placement`", "Sweep `circle`"; the folders `sweep/albedo/`, `sweep/placement-*/`, `sweep/circle-*/`.
+
+**The mark albedo** (the ball is 0.90; contrast = (0.90 − albedo) / 0.90). In the targets, all flashes / gross share:
+
+| Pattern | 0.08 (contrast 91 %) | 0.3 (67 %) | 0.5 (44 %) | 0.7 (22 %) |
+| --- | --- | --- | --- | --- |
+| `a1` | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % |
+| `a1-small` | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % | 82 % / 4 % |
+| `a1-12` | 90 % / 3 % | 90 % / 4 % | 88 % / 4 % | 80 % / 6 % |
+| `lines-3` | 88 % / 4 % | 88 % / 4 % | 88 % / 4 % | 88 % / 4 % |
+| `lines-3-wide` | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % |
+| `lines-3-mixed` | 95 % / 1 % | 95 % / 1 % | 92 % / 1 % | 82 % / 4 % |
+
+The orientation error of `a1` stays at 1.57 to 1.61 degrees (median) and 2.84 to 2.88 degrees (95 %) from albedo 0.08 to 0.7. On these synthetic images the contrast is not a limit down to 22 % for `a1` and `lines-3-wide`: the noise of the sensor is small against the marks, and the ball has no other texture. Small marks lose first (`a1-small`, the 1.5 mm band of `lines-3-mixed`). Section 10 tells why this is not a lower limit for real images.
+
+**The placement error** (section 8.1 has the table with the millimetres). In the targets, all flashes / gross share:
+
+| Pattern | 0.5° | 1.5° | 3.0° | 5.0° |
+| --- | --- | --- | --- | --- |
+| `a1` | 100 % / 0 % | 100 % / 0 % | 92 % / 1 % | 38 % / 39 % |
+| `a1-small` | 100 % / 0 % | 100 % / 0 % | 78 % / 8 % | 32 % / 46 % |
+| `a1-12` | 100 % / 0 % | 90 % / 3 % | 72 % / 13 % | 22 % / 47 % |
+| `lines-3` | 100 % / 0 % | 88 % / 4 % | 68 % / 15 % | 50 % / 28 % |
+| `lines-3-wide` | 100 % / 0 % | 100 % / 0 % | 78 % / 8 % | 68 % / 23 % |
+| `lines-3-mixed` | 100 % / 0 % | 95 % / 1 % | 70 % / 13 % | 50 % / 38 % |
+
+The orientation error of one flash increases with the placement error (`a1`: 0.69, 1.59, 3.50 and 14.30 degrees median). The placement error is the largest part of the error of the realistic run: with 0.5 degree, the median of `a1` falls from 1.59 to 0.69 degree. `a1` is the most tolerant pattern at 3 degrees.
+
+**The circle error** (the centre and the radius of the ball image). In the targets, two flashes / all flashes:
+
+| Pattern | 0.25 px | 0.5 px | 1.0 px |
+| --- | --- | --- | --- |
+| `a1` | 98 % / 100 % | 90 % / 100 % | 78 % / 100 % |
+| `a1-small` | 100 % / 100 % | 88 % / 100 % | 68 % / 85 % |
+| `a1-12` | 100 % / 90 % | 92 % / 88 % | 75 % / 65 % |
+| `lines-3` | 98 % / 88 % | 88 % / 88 % | 65 % / 78 % |
+| `lines-3-wide` | 98 % / 100 % | 88 % / 98 % | 68 % / 92 % |
+| `lines-3-mixed` | 98 % / 95 % | 88 % / 95 % | 65 % / 75 % |
+
+The circle error changes from flash to flash; it does not cancel in the rotation. Thus it decides the spin of two flashes: with 1.0 px, 78 % (`a1`) of the shots stay in the targets with two flashes, and the slope of all flashes brings `a1` back to 100 % (axis error 1.78 degrees, 95 %). The orientation error of `a1` is 1.91 degrees (median) at 0.5 px and 2.61 degrees at 1.0 px. **#103 needs a circle with an error of approximately 0.5 px or less for the spin of two flashes, and the slope of all flashes.**
+
+**The time between the flashes:** section 7.3. **A missing dot, a false dot, a band that is not a great circle:** section 8.3.
 
 ## 6. Ambiguity
 
