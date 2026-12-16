@@ -7,12 +7,16 @@ fixed pattern with different intervals is acceptable for each shot. This run has
 shots of ``full-driver``, ``full-irons`` and ``full-wedges`` (radar start, 0.5 m and 0.7 m).
 It is not the full benchmark of the full swings (issue #289).
 
+After the review (finding A3) the run also has an equal long pattern, 7 flashes 4400 us apart
+(``opt1-fix-4400x7`` of option 1). This pattern needs no new setting of the firmware. The run
+measures it on the same full swings, and on the chips with a start from the microphone.
+
 Results: ``software/docs/vision-flash-pattern-study/join/``.
 """
 
 from __future__ import annotations
 
-from flopshot.synth.study.flashpattern.common import TODAY, RunSpec, fixed
+from flopshot.synth.study.flashpattern.common import TODAY, RunSpec, equal, fixed
 from flopshot.synth.study.flashpattern.opt2 import MIX8
 
 OPTION = "join"
@@ -33,6 +37,17 @@ JOIN_MIX8 = fixed(
     MIX8,
 )
 
-VARIANTS = (JOIN_TODAY, JOIN_MIX8)
+JOIN_4400 = fixed(
+    "join-4400x7",
+    OPTION,
+    "An equal long pattern for each shot (7 flashes, 4400 us apart; no new firmware setting), "
+    "on 50 shots of each full-swing set and on the chips with a start from the microphone.",
+    equal(7, 4400),
+)
 
-RUNS = (RunSpec(VARIANTS, timings=("radar",), sets=SETS, distances=(0.5, 0.7), count=COUNT),)
+VARIANTS = (JOIN_TODAY, JOIN_MIX8, JOIN_4400)
+
+RUNS = (
+    RunSpec(VARIANTS, timings=("radar",), sets=SETS, distances=(0.5, 0.7), count=COUNT),
+    RunSpec((JOIN_4400,), timings=("mic", "mic-late"), sets=("chips",), distances=(0.5, 0.7)),
+)
