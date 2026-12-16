@@ -148,7 +148,28 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The mod
 
 ## 7. The number of turns
 
-(This section is written after the runs.)
+### 7.1 The problem
+
+Two orientations of the ball give the change of the orientation between two flashes. The same change of orientation is also the rotation plus or minus one or more full turns. The spin step of vision-design.md 8.7.1 takes the smallest rotation (0 to 180 degrees). This is correct only when the true rotation between two flashes is less than 180 degrees. **The pattern does not solve the turn count.** Each pattern of this study gives the same orientation for a rotation of φ and of φ + 360 degrees. Only the time between the flashes and a prior on the spin solve it.
+
+### 7.2 The rotation at 1750 µs and the limits
+
+The rotation between two flashes at the largest spin of some clubs, and the spin limits (source: `tables.md`, table "The turn count", calculated by `tables.py` from `CLUB_DATA`; the rotation is spin (rpm) / 60 × 360 × dt):
+
+| dt (µs) | Limit with the smallest rotation (180 degrees) | Limit with the back spin prior (360 degrees) | DR, 4500 rpm | 7i, 7600 rpm | PW, 9800 rpm | SW and LW, 10 500 rpm |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1750 | 17 143 rpm | 34 286 rpm | 47° | 80° | 103° | 110° |
+| 3500 | 8571 rpm | 17 143 rpm | 94° | 160° | 206° | 220° |
+| 4400 | 6818 rpm | 13 636 rpm | 119° | 201° | 259° | 277° |
+| 8500 | 3529 rpm | 7059 rpm | 229° | 388° | 500° | 535° |
+
+With the flash pattern of today (1750 µs) the largest spin of `CLUB_DATA` (10 500 rpm) gives 110 degrees between two flashes. This is less than 180 degrees: the smallest rotation is correct for each full shot of the synthetic sets. The limit of the smallest rotation is 17 143 rpm.
+
+**The back spin prior** (`measure.py`, columns `..._prior_...`): a golf shot has back spin. Of the two rotations that give the same change of orientation (φ n and (φ − 360°) n), the prior takes the one with a positive component along the back spin direction `b = u × Z` (vision-frames.md 8.3; `u` the direction of the ball). This gives the true rotation up to 360 degrees between two flashes: 34 286 rpm at 1750 µs. The prior is wrong for a shot with more side spin than back spin about `b`; a top spin shot is not possible for a full swing or a chip (vision-design.md 8.7.1).
+
+### 7.3 A longer time between the flashes
+
+(The numbers of the run `sweep/dt` come after the run.)
 
 ## 8. How the user puts the pattern on a ball
 
