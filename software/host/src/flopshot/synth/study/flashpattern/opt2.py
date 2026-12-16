@@ -18,9 +18,23 @@ How the patterns were designed (calculation, no render; the report tells the num
   view approximately 0.26 m to 0.58 m after the tee. Thus for each speed the useful time is a
   window of a fixed ratio (approximately 1 to 6), and a geometric series of intervals gives
   approximately the same number of separate images at each speed.
-- Search: 8, 10 and 12 flashes; a first interval of 600 us to 2500 us; equal intervals at the
-  start then a geometric series to a last offset of 24 000 us to 60 000 us. Score: the shots
+- First search: 8, 10 and 12 flashes; a first interval of 600 us to 2500 us; equal intervals at
+  the start then a geometric series to a last offset of 24 000 us to 60 000 us. Score: the shots
   with 2 or more (and 3 or more) separate images in the two cameras, for the three timings.
+  Result: ``GEO8`` and ``GEO10``.
+- The render of ``GEO8`` showed a fault of the geometric series: the images of the flashes
+  k, k + 1, k + 2 have the same ratio of steps as the images of the flashes k + 1, k + 2, k + 3.
+  Thus a shift of the flash numbers fits the images exactly, with a speed that is smaller by
+  the ratio of the series. The analysis then finds a rival assignment whose values do not agree
+  (``few_ball_images``, status ``estimated``). With equal intervals a shift gives the same
+  speed, thus the rival agrees and the status stays ``measured``.
+- Second search: the ratios of consecutive intervals from 1.0, 1.15, ... 2.0 in each order,
+  8 flashes, the last flash at 23 000 us to 30 800 us (the exposure step 2^-5 s). First
+  filter: for each 3 consecutive flashes and each shift of 1 to 3 flashes, the RMS residual of a
+  straight line (true position against the time of the shifted flash) is 2.5 % of the mean step
+  or more. Score: the shots with 2 or more separate images in each camera and, in one camera,
+  3 or more separate images whose shifts all give 3 % or more. Result: ``MIX8``; ``MIX10`` adds
+  two flashes for the slowest chips.
 
 ``FIXED_UNEQUAL`` is the pattern that option 2 recommends as the fallback ``fixed-unequal``
 (contract section 3) for all shots when the radar speed is absent.
@@ -44,10 +58,16 @@ GEO8: Frames = ((0, 2000, 4500, 7650, 11600, 16550, 22750, 30500),)
 #: (ambient factor 4). More separate images of the slowest chips.
 GEO10: Frames = ((0, 2000, 4550, 7850, 12100, 17550, 24550, 33550, 45100, 60000),)
 
-#: 9 flashes: 1500 us intervals at the start (more images of a fast full swing), then longer
-#: intervals to 7500 us. Outside the range of section 2.4 (9 flashes). Exposure 30 712 us: the
-#: step 2^-5 s (ambient factor 2).
-DENSE9: Frames = ((0, 1500, 3000, 4500, 6500, 10000, 15500, 23000, 30500),)
+#: 8 flashes with intervals that increase, but not as a geometric series: the ratios of
+#: consecutive intervals are 1.46, 0.98, 1.18, 1.78, 1.45, 1.01. In the range of
+#: docs/safety.md section 2.4 (8 flashes, 1750 us or more apart). Exposure 30 462 us: the step
+#: 2^-5 s (ambient factor 2).
+MIX8: Frames = ((0, 1750, 4300, 6800, 9750, 15000, 22600, 30250),)
+
+#: MIX8 and 2 more flashes (the ratios 1.14 and 2.40 after it), for more separate images of the
+#: slowest chips. Outside the range of section 2.4 (10 flashes). Exposure 60 212 us: the step
+#: 2^-4 s (ambient factor 4).
+MIX10: Frames = ((0, 1750, 4300, 6800, 9750, 15000, 22600, 30250, 39000, 60000),)
 
 V_GEO8 = fixed(
     "opt2-geo8",
@@ -63,21 +83,29 @@ V_GEO10 = fixed(
     "No radar speed. Outside docs/safety.md 2.4 (10 flashes).",
     GEO10,
 )
-V_DENSE9 = fixed(
-    "opt2-dense9",
+V_MIX8 = fixed(
+    "opt2-mix8",
     OPTION,
-    "9 flashes, 1500 us intervals to 4500 us, then 2000 us to 7500 us, last flash 30500 us. "
-    "No radar speed. Outside docs/safety.md 2.4 (9 flashes).",
-    DENSE9,
+    "8 flashes, intervals 1750 us to 7650 us that increase but are not geometric (the ratios of "
+    "consecutive intervals are all different), last flash 30250 us. No radar speed. In the "
+    "range of docs/safety.md 2.4.",
+    MIX8,
+)
+V_MIX10 = fixed(
+    "opt2-mix10",
+    OPTION,
+    "10 flashes: opt2-mix8 and 2 more flashes at 39000 us and 60000 us. No radar speed. "
+    "Outside docs/safety.md 2.4 (10 flashes).",
+    MIX10,
 )
 
 #: The fallback ``fixed-unequal`` that option 2 recommends (contract section 3): see the report.
-FIXED_UNEQUAL: Frames = GEO8
+FIXED_UNEQUAL: Frames = MIX8
 
-VARIANTS = (V_GEO8, V_GEO10, V_DENSE9)
+VARIANTS = (V_GEO8, V_GEO10, V_MIX8, V_MIX10)
 
 #: The variants of the full matrix (microphone starts and control sets), after the screening.
-KEPT = (V_GEO8, V_GEO10, V_DENSE9)
+KEPT = (V_MIX8, V_MIX10)
 
 RUNS = (
     # Screening: chips, radar start, 0.5 m and 0.7 m.
