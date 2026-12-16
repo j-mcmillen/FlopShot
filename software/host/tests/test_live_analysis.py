@@ -29,6 +29,7 @@ from flopshot.core.analysis import (
     task_number,
 )
 from flopshot.core.config import CoreConfig
+from flopshot.core.core import Core
 from flopshot.runner import cli
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session
@@ -698,6 +699,45 @@ def test_a_played_shot_gets_the_live_result_of_the_replay_tool(
         assert replay["result"] == obj["result"]
         assert replay["shot"] == obj["shot"]
         assert replay["cameras_used"] == obj["cameras_used"]
+
+
+def test_played_shots_written_during_the_wait_of_the_session_end_get_their_result(
+    source: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #293, in the app: a slow writer gives the write results of the shot records only
+    when the wait of the live analysis at the session end starts. Each record gets its live
+    result and the session end has no error. The hold is an event, not a time: the test does
+    not depend on the speed of the computer."""
+    started = threading.Event()
+    real_write = StorageWriter._write_record
+    real_finish = Core._finish_live_analysis
+
+    def held_write(self: StorageWriter, record: Any, t0: float) -> Any:
+        if record.kind == "shot":
+            started.wait(10.0)
+        return real_write(self, record, t0)
+
+    def finish(self: Core, limit_s: float) -> None:
+        started.set()
+        real_finish(self, limit_s)
+
+    monkeypatch.setattr(StorageWriter, "_write_record", held_write)
+    monkeypatch.setattr(Core, "_finish_live_analysis", finish)
+    data_root = tmp_path / "data"
+    args = ["--sim", "--play", str(source), "--every", "1", "--data-root", str(data_root)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    capsys.readouterr()
+    assert started.is_set()
+    assert "job runner is closed" not in caplog.text
+    data = read_session(_played(data_root))
+    shots = [ref for ref in data.records if ref.kind == "shot"]
+    assert len(shots) == 2
+    for ref in shots:
+        assert sorted(p.name for p in ref.path.glob("analysis*.json")) == ["analysis.json"]
 
 
 def test_no_live_analysis_writes_no_result(
