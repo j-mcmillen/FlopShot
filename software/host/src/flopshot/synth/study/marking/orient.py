@@ -23,12 +23,13 @@ the analysis (issue #103). Method: render and compare, with a search of all orie
 5. **Score.** The weighted correlation of the observed albedo and ``1 - m`` (weight: the
    shade, approximately the inverse of the noise variance of the albedo). 1 is a perfect
    match. The score does not use the albedo of the marks: the same method for each ink.
-6. **Search.** A coarse level (``sigma`` = 8 degrees) evaluates ``N_COARSE`` (4096)
-   orientations that cover SO(3) uniformly (super-Fibonacci spiral, Alexa 2022; the nearest
-   grid orientation is up to approximately 14 degrees from any orientation). Then a funnel:
-   the best ``N_KEEP`` (32) grid orientations that are more than 12 degrees apart are refined
-   at the coarse level; the best ``N_START`` (8) of them, more than 10 degrees apart, at
-   ``sigma`` = 4 and 2 degrees; at the fine level (``SIGMA_FINE_DEG``, all pixels) the best
+6. **Search.** A coarse level (``sigma`` = 8 degrees, ``COARSE_PIXELS`` pixels) evaluates
+   ``N_COARSE`` (16384) orientations that cover SO(3) uniformly (super-Fibonacci spiral,
+   Alexa 2022; the nearest grid orientation is 4.8 degrees (median) and 7.3 degrees (largest
+   of 300 random orientations) from an orientation; with 4096 orientations small dots were
+   missed). Then a funnel: the best ``N_KEEP`` (32) grid orientations that are more than
+   12 degrees apart are refined at the coarse level; the best ``N_START`` (8) of them, more
+   than 10 degrees apart, at ``sigma`` = 4 and 2 degrees; at the fine level (``SIGMA_FINE_DEG``, all pixels) the best
    3 (more than 4 degrees apart) and the best one more than 20 degrees from the best. The
    refinement is a pattern search: small rotations on a 3 x 3 x 3 grid (the fine level: the
    6 axis directions), the step halves when the centre is the best. In the blurred levels
@@ -78,7 +79,7 @@ RHO_MAX = 0.96
 #: The pixels used: a shade of this part of the largest shade or more.
 SHADE_MIN = 0.2
 #: The orientations of the coarse search (super-Fibonacci spiral on SO(3)).
-N_COARSE = 4096
+N_COARSE = 16384
 #: The funnel of the search: the best ``N_KEEP`` orientations of the coarse grid (more than
 #: ``KEEP_SEPARATION_DEG`` apart) are refined at the coarse level; the best ``N_START`` of
 #: them (more than ``START_SEPARATION_DEG`` apart) at the middle levels; ``N_FINE`` at the
@@ -367,17 +368,22 @@ class Level:
 #: step); the observed albedo of that level has a Gaussian blur of ``OBS_BLUR_PER_STRIDE x
 #: step`` pixels.
 LEVEL_PIXELS_DEG = 4000.0
+#: The pixels of the coarse level (the grid of SO(3) and its first refinement).
+COARSE_PIXELS = 250.0
 OBS_BLUR_PER_STRIDE = 0.5
 
 
-def _level(px: Pixels, field: MarkField, sigma_deg: float, fine: bool) -> Level:
+def _level(
+    px: Pixels, field: MarkField, sigma_deg: float, fine: bool, target: float | None = None
+) -> Level:
     if fine:
         n, wt, a = px.n_unit, px.weight, px.albedo
     else:
         # Only the prediction has the blur ``sigma`` (on the sphere). The observed albedo gets
         # only a small blur against the aliasing of the pixel step: a blur of the image does
         # not agree with a blur on the sphere near the edge and moves the optimum.
-        target = LEVEL_PIXELS_DEG / sigma_deg
+        if target is None:
+            target = LEVEL_PIXELS_DEG / sigma_deg
         stride = max(1, int(math.sqrt(px.n_unit.shape[0] / target)))
         b_px = OBS_BLUR_PER_STRIDE * stride
         aw = cv2.GaussianBlur(px.albedo_map * px.weight_map, (0, 0), b_px)
@@ -562,7 +568,13 @@ def orient(
     def keep(rs: np.ndarray, sc: np.ndarray, count: int, sep: float) -> np.ndarray:
         return rs[_starts(rs, sc, count, sep)]
 
-    coarse = level(SIGMA_COARSE_DEG)
+    coarse = _level(
+        px,
+        mark_field(pattern, SIGMA_COARSE_DEG, radius_m=radius_m),
+        SIGMA_COARSE_DEG,
+        False,
+        COARSE_PIXELS,
+    )
     grid = so3_grid(n_coarse)
     sc = scores(coarse, grid)
     cur = keep(grid, sc, n_keep, KEEP_SEPARATION_DEG)

@@ -683,6 +683,23 @@ def main(argv: list[str] | None = None) -> int:
         if n not in candidate_names():
             print(f"unknown pattern {n!r}; known: {', '.join(candidate_names())}", file=sys.stderr)
             return 2
+    # The sensitivity options of the rendered pattern need a pattern of the kind that they
+    # change: the other patterns are not run.
+    keep = []
+    for n in names:
+        pat = candidate_pattern(n)
+        ok = True
+        if args.placement_sigma_deg > 0 and pat.dotset is None and pat.bandset is None:
+            ok = False
+        if args.defect != "none" and pat.dotset is None:
+            ok = False
+        if args.band_offset_mm > 0 and pat.bandset is None:
+            ok = False
+        if ok:
+            keep.append(n)
+        else:
+            print(f"pattern {n}: not run (the option does not apply to its kind)", file=sys.stderr)
+    names = keep
     n_shots = args.shots if args.shots is not None else SIZES[args.size]
     out = args.out or default_out(args.size)
     out.mkdir(parents=True, exist_ok=True)
