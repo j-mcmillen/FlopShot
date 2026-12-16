@@ -335,7 +335,35 @@ With the flash pattern of today (1750 µs) the largest spin of `CLUB_DATA` (10 5
 
 ### 7.3 A longer time between the flashes
 
-(The numbers of the run `sweep/dt` come after the run.)
+The open decisions of #98 and #286 can change the time between the flashes for slow shots: the flash pattern study (pull request #290, [vision-flash-pattern-study.md](vision-flash-pattern-study.md)) uses 3500, 4400 and 8500 µs. The sweep `dt` uses these times with the shots of this study as they are: the first 10 shots of the list (full swings, DR to 5W, 17 m/s to 77 m/s), not chips. Thus a fast ball leaves the view after few flashes: the mean count of images for each shot and camera is 3.4 (3500 µs), 2.8 (4400 µs) and 1.6 (8500 µs); at 8500 µs only 57 % of the shots have 2 images or more. A slow chip at these times has more images and less spin; the study did not run chips. Source: `tables.md`, section "Sweep `dt`" (folder `sweep/dt/`; 137, 112 and 65 images and 40 shots for each pattern and value).
+
+| `a1` | 1750 µs | 3500 µs | 4400 µs | 8500 µs |
+| --- | --- | --- | --- | --- |
+| Orientation error of one flash, median / 95 % | 1.59° / 2.86° | 1.67° / 3.18° | 1.72° / 2.98° | 1.63° / 3.10° |
+| Turn count wrong with the smallest rotation | 0 % | 30 % | 40 % | 80 % |
+| Turn count wrong with the back spin prior | 0 % | 0 % | 0 % | 40 % |
+| In the targets, smallest rotation (all flashes) | 100 % | 70 % | 60 % | 10 % |
+| In the targets, back spin prior (all flashes) | 100 % | 100 % | 100 % | 22 % |
+| Rate error 95 %, back spin prior | 2.04 % (1) | 2.12 % | 1.49 % | 98.93 % |
+| RMS rate error of two flashes, shots with less than 180° (rpm) | 84 (2) | 38 | 35 | 43 (4 shots) |
+
+(1) The run `realistic` with the same 10 shots (the smallest rotation and the prior are the same at 1750 µs). (2) The run `realistic`, all 24 shots (section 5.3).
+
+The readings:
+
+- **The orientation of one flash does not depend on the time between the flashes** (1.59 to 1.72 degrees median for `a1`). The pattern does not change with dt.
+- **The spin error decreases with 1 / dt** when the turn count is correct: the RMS rate error of two flashes is 84 rpm at 1750 µs (24 shots) and 38 rpm and 35 rpm at 3500 µs and 4400 µs (the shots below 180 degrees; 28 and 24 shots). 84 × 1750 / 3500 = 42 rpm and 84 × 1750 / 4400 = 33 rpm agree with this.
+- **The turn count becomes ambiguous.** The limits are in the table of section 7.2: with the smallest rotation 8571 rpm (3500 µs), 6818 rpm (4400 µs) and 3529 rpm (8500 µs); with the back spin prior 17 143, 13 636 and 7059 rpm. At 3500 µs and 4400 µs each shot of the sweep is below the limit with the prior, and the prior gives 100 % of the shots of `a1` in the targets. At 8500 µs the full wedge shots (up to 10 500 rpm, 535 degrees between two flashes) are above the limit also with the prior (40 % of the shots).
+- **The line patterns behave the same** (`lines-3-wide`: 70 %, 60 %, 10 % with the smallest rotation; 100 %, 100 %, 22 % with the prior).
+
+**The methods that can solve the turn count** (the pattern does not solve it; #104 must select one):
+
+1. **The back spin prior** (this study): up to 360 degrees between two flashes. It needs only the direction of the ball.
+2. **The spin model of the club as a prior** (vision-design.md 8.7.2, task V4-T8): the model gives an expected spin for the club and the ball speed; the analysis takes the turn count that is nearest to it. This can go above 360 degrees if the model error is less than half a turn (at 8500 µs half a turn is 3529 rpm).
+3. **Unequal times between the flashes** (option 2 of the flash pattern study, `opt2-mix8`, and the option `multi`): two different intervals give two different aliases. Only the true spin agrees with both. The first interval of `opt2-mix8` is 1750 µs: it gives the turn count of the slower interval.
+4. Two flashes near each other at the start of the frame, for the same reason.
+
+The pattern of this study (each candidate) gives the same orientation for each time between the flashes. Thus the selection of the pattern does not depend on the decision of #98 and #286, but the spin step of #104 does.
 
 ## 8. How the user puts the pattern on a ball
 
