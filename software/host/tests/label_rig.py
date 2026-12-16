@@ -70,6 +70,7 @@ def seed_finder(
     frame: int = 0,
     items: tuple[Any, ...] = (),
     version: str = "classic 1.6.0",
+    utc: str = UTC,
 ) -> Annotations:
     annotations = store.read_annotations(record_dir).annotations
     command = store.examine(
@@ -80,13 +81,13 @@ def seed_finder(
         frame=frame,
         kinds=("ball", "club"),
         items=items,
-        utc=UTC,
+        utc=utc,
     )
     return store.write_command(record_dir, command)
 
 
 def seed_vlm(
-    record_dir: Path, items: tuple[Any, ...], camera: str = "a", frame: int = 0
+    record_dir: Path, items: tuple[Any, ...], camera: str = "a", frame: int = 0, utc: str = UTC
 ) -> Annotations:
     annotations = store.read_annotations(record_dir).annotations
     command = store.examine(
@@ -97,7 +98,7 @@ def seed_vlm(
         frame=frame,
         kinds=("ball",),
         items=items,
-        utc=UTC,
+        utc=utc,
     )
     return store.write_command(record_dir, command)
 

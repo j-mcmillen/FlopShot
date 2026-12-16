@@ -203,6 +203,7 @@ class LabelAction(Enum):
     ADD_CLUB = auto()  # a mouse drag on the image makes a club box
     TAG = auto()  # tag: the name of the image tag
     FINDER = auto()  # run the first detector on the frame (V9-T3)
+    NEXT_REVIEW = auto()  # the next frame of the review queue (V9-T4)
     FIT = auto()
     HELP = auto()
 
@@ -271,6 +272,7 @@ _LABEL_PLAIN = {
     Qt.Key.Key_K.value: LabelAction.ADD_CLUB,
     Qt.Key.Key_F.value: LabelAction.FIT,
     Qt.Key.Key_R.value: LabelAction.FINDER,
+    Qt.Key.Key_N.value: LabelAction.NEXT_REVIEW,
     Qt.Key.Key_H.value: LabelAction.HELP,
     Qt.Key.Key_Question.value: LabelAction.HELP,
 }
@@ -297,6 +299,7 @@ LABEL_KEY_HELP: tuple[tuple[str, str], ...] = (
         " player visible, dark, not usable",
     ),
     ("R", "finder labels: the detector on this frame"),
+    ("N", "the next frame of the review queue"),
     ("Ctrl+Z", "undo the last change of a person (again: redo)"),
     ("F", "fit the image (wheel: zoom, right drag: pan)"),
     ("Esc", "Stop (as in all windows)"),

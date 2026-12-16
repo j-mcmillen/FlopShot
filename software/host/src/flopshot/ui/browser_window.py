@@ -11,6 +11,8 @@ records.
 - Bottom, tab "Labels": the labelling view (task V9-T2, ``label_panel``): the frames of the
   selected record with their image labels (annotations.json). It gets the record that the
   record tab read, only while the tab is shown.
+- Bottom, tab "Review queue": the frames to look at (task V9-T4, ``review_panel``). A row
+  shows its frame in the tab "Labels".
 - Bottom, tab "Statistics": the statistics of the selected sessions, "Save CSV" and "Save
   report".
 - "Export...": the export window for the records that the filter shows.
@@ -85,6 +87,7 @@ from flopshot.ui.browser_model import (
 from flopshot.ui.browser_stats import StatsPanel
 from flopshot.ui.keys import DEFAULT_CLUBS, Action, action_for_key
 from flopshot.ui.label_panel import LabelPanel
+from flopshot.ui.review_panel import ReviewPanel
 
 log = logging.getLogger(__name__)
 
@@ -416,6 +419,12 @@ class BrowserWindow(QWidget):
         self.label_panel.post = self.runner.post
         self.label_panel.selected_records = self.selected_records
         self.tabs.addTab(self.label_panel, "Labels")
+        self.review_panel = ReviewPanel()
+        self.review_panel.submit = self.runner.submit
+        self.review_panel.records = lambda: list(self.model.records)
+        self.review_panel.open_entry = self.open_review_entry
+        self.label_panel.next_review = self.next_review
+        self.tabs.addTab(self.review_panel, "Review queue")
         self.tabs.addTab(self.stats_panel, "Statistics")
         self.tabs.currentChanged.connect(lambda *_: self._show_labels())
         right.addWidget(self.tabs)
@@ -915,6 +924,37 @@ class BrowserWindow(QWidget):
         self.table.scrollTo(self.model.index(row, 0))
         return True
 
+    def open_review_entry(self, entry: Any) -> None:
+        """Show a frame of the review queue in the labelling view."""
+        panel = self.label_panel
+        rows = [
+            row
+            for row, record in enumerate(self.model.records)
+            if folder_key(record.folder) == folder_key(entry.folder)
+        ]
+        if not rows:
+            self.show_message(f"Record #{entry.number:04d} is not in the table (filter).", True)
+            return
+        key = (entry.camera, entry.frame)
+        shown = panel.summary is not None and folder_key(panel.summary.folder) == folder_key(
+            entry.folder
+        )
+        if shown:
+            panel.show_key(key)
+        else:
+            panel.target_frame = key
+        self.tabs.setCurrentWidget(panel)
+        if not shown:
+            self.select_rows([rows[0]])
+            self.table.scrollTo(self.model.index(rows[0], 0))
+        panel.activate()
+
+    def next_review(self) -> bool:
+        panel = self.label_panel
+        frame = panel.frame()
+        folder = None if panel.summary is None else Path(panel.summary.folder)
+        return self.review_panel.next_after(folder, None if frame is None else frame.key)
+
     # ================================================================== edits
 
     def _set_own_folder(self, folder: Path | None) -> None:
@@ -1379,7 +1419,7 @@ class BrowserWindow(QWidget):
             return CLOSE_EXPORT_TEXT
         if self.edit_busy():
             return CLOSE_EDIT_TEXT
-        if self.label_panel.busy:
+        if self.label_panel.busy or self.review_panel.busy:
             return CLOSE_LABELS_TEXT
         return None
 

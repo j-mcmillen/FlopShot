@@ -400,7 +400,7 @@ Thus:
 
 - The current image labels of a person are the current items with the source `"human"`.
 - The accuracy of a source is the difference between its items and the human items that replace them (task V10-T3). A confirmation has the difference 0.
-- Two sources for the same object stay apart until a person decides. The review queue (task V9-T4) compares the current items of the different sources in one frame. Two ball circles "agree" if their centres and their radii are near. Task V9-T4 gives the limits. First values: 3 pixels for the centre, 2 pixels for the radius.
+- Two sources for the same object stay apart until a person decides. The review queue (task V9-T4) compares the current items of the different sources in one frame. Two ball circles "agree" if the distance between their centres is 3 pixels or less and the difference of their radii is 2 pixels or less. Two club boxes agree if each edge and the club point are within 3 pixels. Two sets of items of one kind agree if each item of one set agrees with a different item of the other set. These are the first values of task V9-T4 (`flopshot/labelling/review.py`: `BALL_CENTRE_AGREE_PX`, `BALL_RADIUS_AGREE_PX`, `CLUB_AGREE_PX`). The labelling tool uses the same limits to find the items of the same object.
 
 #### 5.9.6 States of an item and of a frame
 
