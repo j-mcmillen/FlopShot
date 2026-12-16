@@ -48,6 +48,7 @@ Strict pass of the 100 chips with a start from the radar (0.5 m / 0.7 m). The pa
 - No option gives 95 of 100 chips. The best is 88 / 87. Approximately 10 of the 100 chips fail with each pattern: they are steep chips (VLA 38° to 45°) that leave the top of the view, and status rules of the analysis (section 8).
 - Option 1 is the best in the numbers, if the firmware knows the club speed. This speed does not exist in the firmware at this time, and the study did not have a real radar signal of a slow swing.
 - Option 2 needs no radar speed. It gives approximately two times to three times the passes of today, with one setting of issue #42.
+- Option 2 as the only pattern has a cost for fast balls at 0.5 m: 32 of 50 drivers pass strict against 50 of 50 with the pattern of today (the values are correct, the status is `estimated`). The wedges get better: 50 of 50 against 41 of 50 (section 9.2).
 - Option 3 is not better than one long exposure with the same flash times (70 / 73), and it is possibly not possible with the cameras (section 7).
 
 **Recommendation (proposal): option 2 now, with the pattern `opt2-mix8`; option 1 later as an addition, with `opt2-mix8` as its fallback.** Section 10 gives the reasons and the conditions.
@@ -190,7 +191,25 @@ Remarks:
 
 ### 9.2 The pattern `opt2-mix8` on full swings (run of the main session)
 
-JOIN_SECTION
+The agents measured the full swings on 10 shots only. The main session measured the pattern of today and `opt2-mix8` on the first 50 shots of three sets, with a start from the radar (command `join`, tables in `vision-flash-pattern-study/join/`). Strict pass (loose pass) of 50 shots:
+
+| Set | Ball speed | Today, 0.5 m | `opt2-mix8`, 0.5 m | Today, 0.7 m | `opt2-mix8`, 0.7 m |
+| --- | --- | --- | --- | --- | --- |
+| `full-wedges` | 17.6 to 47 m/s | 41 (50) | 50 (50) | 40 (48) | 48 (50) |
+| `full-irons` | 26 to 65 m/s | 49 (50) | 46 (50) | 49 (50) | 49 (50) |
+| `full-driver` | 39 to 75 m/s | 50 (50) | **32 (50)** | 50 (50) | 47 (50) |
+| Sum of 150 | | 140 (150) | 128 (150) | 139 (148) | 144 (150) |
+
+- **`opt2-mix8` is better for the wedges** (50 and 48 against 41 and 40). The failures of the pattern of today are the slow wedges (17.6 m/s to 24 m/s at 0.7 m).
+- **`opt2-mix8` loses fast balls at 0.5 m.** All 22 failures at 0.5 m (18 drivers and 4 irons) are balls of 62 m/s or faster. Such a ball is in the view for only two flashes. With different intervals, two images fit more than one pair of flash numbers (reason `rival`), and the analysis gives the status `estimated`. The values are correct: the largest errors of these 22 shots are 0.03 % of ball speed, 0.006° of VLA and 0.059° of HLA. The pattern of today has the same two images, but its intervals are equal and the analysis accepts the adjacent pair.
+- At 0.7 m the view is larger and the loss is small (3 drivers, 71.8 m/s to 75.3 m/s: the HLA has the status `estimated`, with correct values).
+- No full swing turns more than one half turn in the shortest interval. In the longest interval (7650 µs) each wedge and 98 % of the irons turn more than one half turn. A spin measurement must use the short intervals at the start of the pattern.
+
+Thus `opt2-mix8` as the only pattern for each shot has a cost: at 0.5 m approximately one third of the drivers gets the status `estimated` in place of `measured`. Three methods can remove this cost. The study did not measure them:
+
+1. The pattern of today stays the default, and `opt2-mix8` is a setting for chips (the alternative of section 10).
+2. A club speed from the radar selects the pattern of today for a fast swing (the table of option 1 with two steps). A fast swing gives a strong radar signal, thus this step is the easy part of option 1.
+3. An analysis change: with two images and a start from the radar, the first flash is before the impact, thus the first image is one of the first flashes. This can remove the rival pair. This is a change of `overlap.py`, which this task did not change.
 
 ## 10. Recommendation (proposal)
 
@@ -208,7 +227,7 @@ JOIN_SECTION
 Conditions and costs of the recommendation:
 
 - The exposure of each shot becomes 2^-5 s (31.25 ms), 2 times the ambient light of today. The study cannot show the effect. Examine it on real frames with the cap of the lens (open item 12 of the vision design).
-- JOIN_CONDITION
+- **`opt2-mix8` for each shot costs fast balls at 0.5 m**: 32 of 50 drivers pass strict against 50 of 50 (all 50 pass loose), section 9.2. At 0.7 m the numbers are 47 against 50. The wedges get better (50 against 41). The owner decides if `opt2-mix8` is the default pattern or a setting for chips (decision 2 of section 13).
 - The chips below 9 m/s stay weak (27 % / 13 %). Only the slow step of option 1 measures them (87 %).
 - No option gives 95 of 100. The target of issue #101 also needs the analysis changes of section 11.4.
 

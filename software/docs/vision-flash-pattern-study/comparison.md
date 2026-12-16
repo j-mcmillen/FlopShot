@@ -160,6 +160,12 @@ The options: the first 10 shots of `full-wedges` and of `full-driver`. The join 
 | opt3-hybrid-p16 | exact | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
 | opt3-hybrid-p16 | err20 | full-wedges | 10 / 10 | 9 / 10 | 10 / 10 | 0.4000 / 0.4000 |
 | opt3-hybrid-p16 | err20 | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| join-mix8 | none | full-wedges | 50 / 50 | 50 / 48 | 50 / 50 | 0.0000 / 0.0000 |
+| join-mix8 | none | full-driver | 50 / 50 | 32 / 47 | 50 / 50 | 0.0000 / 0.0000 |
+| join-mix8 | none | full-irons | 50 / 50 | 46 / 49 | 50 / 50 | 0.0000 / 0.0000 |
+| join-today | none | full-wedges | 50 / 50 | 41 / 40 | 50 / 48 | 0.0000 / 0.0000 |
+| join-today | none | full-driver | 50 / 50 | 50 / 50 | 50 / 50 | 0.0000 / 0.0000 |
+| join-today | none | full-irons | 50 / 50 | 49 / 49 | 50 / 50 | 0.0000 / 0.0000 |
 
 ## 4. Chips: the step of the ball and the turn of the ball between two flashes
 
@@ -201,7 +207,7 @@ The row of a variant with a table contains each step and each fallback. The expo
 | reference | 1 | 8 | 1750 | 12250 | 12462 | -6 | 1.0000 | yes |
 | opt1-fix-2500x8 | 1 | 8 | 2500 | 17500 | 17712 | -5 | 2.0000 | yes |
 | opt1-fix-4400x7 | 1 | 7 | 4400 | 26400 | 26612 | -5 | 2.0000 | yes |
-| opt1-t3 | 1 | 8 | 1750 | 30000 | 30212 | -5 | 2.0000 | yes |
+| opt1-t3 | 1 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
 | opt1-t3x4 | 1 | 8 | 1750 | 59500 | 59712 | -4 | 4.0000 | yes |
 | opt1-t4 | 1 | 8 | 1750 | 59500 | 59712 | -4 | 4.0000 | yes |
 | opt2-geo10 | 1 | 10 | 2000 | 60000 | 60212 | -4 | 4.0000 | no |
@@ -210,5 +216,7 @@ The row of a variant with a table contains each step and each fallback. The expo
 | opt2-mix8 | 1 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
 | opt3-always-p16 | 2 | 8 | 4000 | 28000 | 12212\|12212 | -6\|-6 | 2.0000 | yes |
 | opt3-always-p20 | 2 | 8 | 4000 | 32000 | 12212\|12212 | -6\|-6 | 2.0000 | yes |
-| opt3-hybrid-p16 | 2 | 8 | 1750 | 28000 | 12212\|12212 | -6\|-6 | 2.0000 | yes |
+| opt3-hybrid-p16 | 2 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
 | opt3-oneframe-8x4000 | 1 | 8 | 4000 | 28000 | 28212 | -5 | 2.0000 | yes |
+| join-mix8 | 1 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
+| join-today | 1 | 8 | 1750 | 12250 | 12462 | -6 | 1.0000 | yes |

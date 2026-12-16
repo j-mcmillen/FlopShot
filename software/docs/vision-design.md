@@ -241,7 +241,7 @@ The recommendation of the study:
 Facts for the design of the pattern and of the analysis:
 
 - Intervals that are a geometric series are a fault: a shift of the flash numbers by one fits the images exactly, with a different speed (study, section 6). The ratios of consecutive intervals must be different.
-- Different intervals confirm the flash numbers only with 3 or more ball images.
+- Different intervals confirm the flash numbers only with 3 or more ball images. A ball of 62 m/s or faster gives only two images at 0.5 m: with the pattern of option 2, 32 of 50 drivers pass strict against 50 of 50 with the pattern of today (the values are correct, the status is `estimated`), and 50 of 50 wedges pass against 41 of 50 (study, section 9.2). The owner decides if the pattern of option 2 is the default or a setting for chips.
 - No pattern gives 95 of 100 chips with analysis 0.7.2. Approximately 10 chips fail with each pattern: steep chips (VLA 38° to 45°) that leave the top of the view, ball images that the edge of the frame cuts, and the status rule of the HLA uncertainty (item 21 of section 14). The study, section 11.4, gives the analysis changes.
 - With a start from the microphone no flash shows the ball at rest. The fit then gives the velocity at the first ball image, not at the launch; for a slow chip, gravity makes an error outside the targets with the status `measured` (study, section 8).
 - The camera exposure for the pattern of option 2 is 30 462 µs or more. The exposure rule of the app must use the last offset of the list.
