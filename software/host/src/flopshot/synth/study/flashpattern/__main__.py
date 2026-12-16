@@ -60,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
             radar_cases=spec.radar_cases,
             sets=spec.sets,
             distances=spec.distances,
+            count=spec.count,
             workers=args.workers,
         )
     print(f"done in {time.perf_counter() - t0:.0f} s; tables: {out}", file=sys.stderr)

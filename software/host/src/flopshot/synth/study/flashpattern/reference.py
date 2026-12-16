@@ -29,5 +29,6 @@ RUNS = (
         timings=("radar",),
         sets=("full-wedges", "full-driver"),
         distances=(0.5, 0.7),
+        count=10,
     ),
 )

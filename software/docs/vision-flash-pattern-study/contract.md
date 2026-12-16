@@ -11,7 +11,7 @@ Owner decisions of the interview of 16 December 2026 are in the comments of #98.
 | Item | Value |
 | --- | --- |
 | Main set | `chips`, size `full`: the 100 shots of `flopshot.synth.sets.plan` (seed 72101), 5 m/s to 33 m/s. The shot data do not change. |
-| Control sets | `full-wedges` and `full-driver`, size `ci`. |
+| Control sets | `full-wedges` and `full-driver`: the first 10 shots of each (`RunSpec(count=10)`), at the image scale 1.0. The size `ci` has only 2 shots: too few for a control. |
 | Unit | Profile `measured` (the measured unit of the owner): the cameras and the placement only. The flash pattern of the profile is not used; the variant gives the pattern. |
 | Distances | 0.5 m and 0.7 m. |
 | Image scale | 1.0 (full size). |
@@ -28,7 +28,7 @@ A variant does not know the impact time. The firmware starts the flashes from a 
 
 | Case | Name | Start of the first flash of the shot |
 | --- | --- | --- |
-| Radar start | `radar` | `impact_us` − `lead_us`, with `lead_us` = 3400 − `phase` × 1550 (1850 µs to 3400 µs before the impact) |
+| Radar start | `radar` | The image time of the first flash (start + half the flash width) is `impact_us` − `lead_us`, with `lead_us` = 3400 − `phase` × 1550 (1850 µs to 3400 µs before the impact). Corrected after part 0: the first text gave the start of the flash, which is 6 µs different from the profile. |
 | Microphone start | `mic` | `impact_us` + 3200 µs (sound delay 2915 µs of the synthetic sets, plus the camera and the flash delay) |
 | Microphone start, late | `mic-late` | `impact_us` + 8000 µs (a camera that needs approximately 5 ms to open: not measured) |
 
@@ -42,7 +42,7 @@ A variant does not know the impact time. The firmware starts the flashes from a 
 The firmware has no speed measurement today. The study assumes one:
 
 - The firmware knows the **club speed before the impact**: `ShotPlan.club_speed_mps` × (1 + `e`).
-- Error cases: `exact` (`e` = 0), `err10` (`e` uniform in −0.10 to +0.10), `err20` (`e` uniform in −0.20 to +0.20). `e` comes from `numpy.random.default_rng([72101, 286, shot_index])`: one uniform value `u`, `e` = limit × (2 `u` − 1). The same `u` for `err10` and `err20`, and for each variant.
+- Error cases: `exact` (`e` = 0), `err10` (`e` uniform in −0.10 to +0.10), `err20` (`e` uniform in −0.20 to +0.20). `e` comes from `numpy.random.default_rng([seed of the set, 286, shot_index])` (chips: 72101): one uniform value `u`, `e` = limit × (2 `u` − 1). The same `u` for `err10` and `err20`, and for each variant.
 - Case `absent`: no radar speed. The variant uses its fallback.
 - The mapping is a table with 4 steps or fewer: club speed limits, and one pattern for each step.
 - The three fallbacks to compare (owner decision 8): `today` (8 flashes, 1750 µs), `slowest` (the pattern of the slowest step of the variant), `fixed-unequal` (one fixed pattern with different intervals, short at the start and long at the end). The agent of option 2 designs `fixed-unequal`; before the join, another agent can use its own first version and tell this in its report.
@@ -76,7 +76,7 @@ For each variant, timing case, radar case and distance:
 | Strict pass | `strict_pass` | A two-camera result; the errors of ball speed (1 %), VLA (0.5°) and HLA (0.5°) inside the targets of `flopshot.benchmark.targets`; the three values have the status `measured`. The rule of `flopshot.benchmark.vision4`. |
 | Loose pass | `loose_pass` | The three errors inside the targets, with any status and any number of cameras. A value that is absent fails. |
 | Share | `strict_share`, `loose_share` | Passes / shots. |
-| Lowest speed that passes | `lowest_speed_95_mps` | The lowest true ball speed S of a shot of the set for which 95 % or more of the shots with a speed of S or more pass the strict rule. Empty if no S exists. |
+| Lowest speed that passes | `lowest_speed_95_mps` | The lowest true ball speed S of a shot of the set for which 95 % or more of the shots with a speed of S or more pass the strict rule. Empty if no S exists. A value near 33 m/s tells only that the fastest shot passes: then read the bands. |
 | Slowest pass | `slowest_pass_mps` | The true ball speed of the slowest shot that passes the strict rule. |
 | Bands | `band_5_9` ... `band_29_33` | Strict passes / shots for the true ball speed in 5–9, 9–13, 13–17, 17–21, 21–25, 25–29 and 29–33 m/s (lower limit included). |
 | Step | `step_d_min`, `step_d_max` | For each shot: the distance between two consecutive ball images after the impact, in ball diameters (true speed × interval / 0.04267 m), the smallest and the largest of the pattern. |

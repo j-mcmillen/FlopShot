@@ -288,6 +288,9 @@ class RunSpec:
     radar_cases: tuple[str, ...] = ("none",)
     sets: tuple[str, ...] = ("chips",)
     distances: tuple[float, ...] = DISTANCES_M
+    #: The number of shots of each set. None: the number of the size of the set (chips: 100;
+    #: a control set: 2). The contract gives 10 for the control sets.
+    count: int | None = None
 
 
 # ---------------------------------------------------------------- timing and radar models
