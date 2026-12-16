@@ -44,6 +44,8 @@ Strict: a result from two cameras, the three errors inside the targets of Vision
 | opt3-hybrid-p16 | radar | err10 | 69 / 70 | 91 / 95 | 7.661 / 9.94 | 32.88 / 32.88 |
 | opt3-hybrid-p16 | radar | err20 | 66 / 70 | 91 / 95 | 7.661 / 9.94 | 32.88 / 32.88 |
 | opt3-oneframe-8x4000 | radar | none | 70 / 73 | 86 / 78 | 11.32 / 9.94 | 32.88 / 32.88 |
+| join-4400x7 | mic | none | 27 / 22 | 95 / 95 | 5.175 / 8.43 | - / - |
+| join-4400x7 | mic-late | none | 59 / 59 | 78 / 85 | 7.376 / 8.257 | 32.88 / 32.88 |
 
 ## 2. Chips: strict pass in each band of ball speed (percent)
 
@@ -123,6 +125,10 @@ The bands have 15, 14, 14, 14, 14, 15 and 14 shots.
 | opt3-hybrid-p16 | radar | err20 | 0.70 | 0 | 50 | 100 | 100 | 71 | 87 | 86 |
 | opt3-oneframe-8x4000 | radar | none | 0.50 | 0 | 43 | 100 | 100 | 79 | 87 | 86 |
 | opt3-oneframe-8x4000 | radar | none | 0.70 | 0 | 50 | 100 | 100 | 79 | 100 | 86 |
+| join-4400x7 | mic | none | 0.50 | 80 | 7 | 0 | 7 | 14 | 27 | 50 |
+| join-4400x7 | mic | none | 0.70 | 20 | 7 | 0 | 7 | 14 | 40 | 64 |
+| join-4400x7 | mic-late | none | 0.50 | 40 | 43 | 71 | 86 | 50 | 73 | 50 |
+| join-4400x7 | mic-late | none | 0.70 | 27 | 43 | 71 | 86 | 57 | 80 | 50 |
 
 ## 3. Full swings: the control sets of the options and the run of the join step
 
@@ -160,6 +166,9 @@ The options: the first 10 shots of `full-wedges` and of `full-driver`. The join 
 | opt3-hybrid-p16 | exact | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
 | opt3-hybrid-p16 | err20 | full-wedges | 10 / 10 | 9 / 10 | 10 / 10 | 0.4000 / 0.4000 |
 | opt3-hybrid-p16 | err20 | full-driver | 10 / 10 | 10 / 10 | 10 / 10 | 0.0000 / 0.0000 |
+| join-4400x7 | none | full-wedges | 50 / 50 | 50 / 50 | 50 / 50 | 1.0000 / 1.0000 |
+| join-4400x7 | none | full-driver | 50 / 50 | 36 / 50 | 44 / 50 | 0.0000 / 0.0000 |
+| join-4400x7 | none | full-irons | 50 / 50 | 49 / 50 | 50 / 50 | 0.2000 / 0.2000 |
 | join-mix8 | none | full-wedges | 50 / 50 | 50 / 48 | 50 / 50 | 0.0000 / 0.0000 |
 | join-mix8 | none | full-driver | 50 / 50 | 32 / 47 | 50 / 50 | 0.0000 / 0.0000 |
 | join-mix8 | none | full-irons | 50 / 50 | 46 / 49 | 50 / 50 | 0.0000 / 0.0000 |
@@ -218,5 +227,6 @@ The row of a variant with a table contains each step and each fallback. The expo
 | opt3-always-p20 | 2 | 8 | 4000 | 32000 | 12212\|12212 | -6\|-6 | 2.0000 | yes |
 | opt3-hybrid-p16 | 2 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
 | opt3-oneframe-8x4000 | 1 | 8 | 4000 | 28000 | 28212 | -5 | 2.0000 | yes |
+| join-4400x7 | 1 | 7 | 4400 | 26400 | 26612 | -5 | 2.0000 | yes |
 | join-mix8 | 1 | 8 | 1750 | 30250 | 30462 | -5 | 2.0000 | yes |
 | join-today | 1 | 8 | 1750 | 12250 | 12462 | -6 | 1.0000 | yes |

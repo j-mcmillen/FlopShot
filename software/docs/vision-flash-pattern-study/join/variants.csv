@@ -1,3 +1,4 @@
 variant,option,description,frames,flash_count_max,gap_min_us,span_us,in_safety_2_4,exposure_us,exposure_log2,ambient_factor,extra_delay_us,pattern
+join-4400x7,join,"An equal long pattern for each shot (7 flashes, 4400 us apart; no new firmware setting), on 50 shots of each full-swing set and on the chips with a start from the microphone.",1,7,4400,26400,yes,26612,-5,2.0000,0,0 4400 8800 13200 17600 22000 26400
 join-mix8,join,"The pattern opt2-mix8 for each shot, on 50 shots of each full-swing set.",1,8,1750,30250,yes,30462,-5,2.0000,0,0 1750 4300 6800 9750 15000 22600 30250
 join-today,join,"The pattern of today (8 flashes, 1750 us apart) on 50 shots of each full-swing set.",1,8,1750,12250,yes,12462,-6,1.0000,0,0 1750 3500 5250 7000 8750 10500 12250
