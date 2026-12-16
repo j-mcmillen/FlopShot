@@ -59,7 +59,7 @@ Related documents:
 - A black ink (albedo 0.08). The spin numbers are the same with an albedo of 0.5 (section 5.4).
 - The limits of the method (section 4.4): the light model of the measurement is the light model of the renderer, the ball has no dimples and no gloss, and each flash is rendered alone (three high-spin shots are slower than 24.4 m/s: their ball images would touch in a real frame).
 
-| Value | At 0.7 m (ball image approximately 81 px nominal; 72 to 89 px in the run) | At 0.5 m (approximately 114 px nominal; 98 to 125 px in the run) |
+| Value | At 0.7 m (ball image approximately 81 px nominal; 72 to 89 px in the run `realistic`) | At 0.5 m (approximately 114 px nominal; 98 to 125 px in the run `realistic`) |
 | --- | --- | --- |
 | Orientation error of one flash: median / 95 % / gross (camera A; camera B) | 1.54° / 2.70° / 0 %; 1.59° / 2.73° / 0 % | 1.58° / 2.67° / 0 %; 1.66° / 2.80° / 0 % |
 | Low spin (DR, 3W, 5W; 2603 rpm to 4209 rpm; 12 rows from 6 balls), **two flashes**: in the targets; rate error 95 %; axis error 95 % / largest | 11 of 12; 3.65 %; **2.94° / 3.05°** | 12 of 12; 3.27 %; 1.39° / 1.57° |
@@ -69,7 +69,7 @@ Related documents:
 | Low end of the driver spin (run `low-spin`: DR, 1872 rpm to 2507 rpm; 24 rows from 12 balls at each distance), **two flashes**: in the targets; rate 95 %; axis 95 % / largest | 22 of 24 (2 of 12 balls); 2.86 %; **3.25° / 3.90°** | 23 of 24 (1 of 12 balls); 5.56 %; 2.82° / 4.82° |
 | Low end of the driver spin, all flashes: in the targets; rate 95 %; axis 95 % / largest | 24 of 24; 2.66 %; 1.62° / 2.09° | 24 of 24; 3.82 %; 2.27° / 2.78° |
 
-All rows together: two flashes, 95 of 96 rows in the targets (1 of 24 balls with a row outside), rate error 2.98 % and axis error 1.87 degrees (95 %); all flashes, 96 of 96 rows, 1.93 % and 0.60 degree. The targets of Vision 8 are 10 percent and 3 degrees. **The hardest case is the low spin at 0.7 m with two flashes: the axis error is at the limit of 3 degrees** (the one row outside: DR, shot 0, 0.7 m, camera A, 3.05 degrees). **At the low end of the driver spin (1800 rpm to 2600 rpm) the two-flash axis error is above the target: 3.25 degrees (95 %) at 0.7 m, and 3 of 48 rows are outside the targets. With all flashes each row is in the targets (axis error 2.27 degrees or less at 95 %).** Thus the low-spin driver needs more than two flashes (a result for #104). With the true circle and the nominal pattern (the lower bound of the method) the orientation error is 0.057 degree (median). Source: `realistic/`, `low-spin/` and `full/`; `tables.md`, tables "Comparison for each distance"; sections 5.1, 5.2 and 5.5.
+All rows together: two flashes, 95 of 96 rows in the targets (1 of 24 balls with a row outside), rate error 2.98 % and axis error 1.87 degrees (95 %); all flashes, 96 of 96 rows, 1.93 % and 0.60 degree. The targets of Vision 8 are 10 percent and 3 degrees. **In the run `realistic` the hardest case is the low spin at 0.7 m with two flashes: the axis error is at the limit of 3 degrees** (the one row outside: DR, shot 0, 2603 rpm, 0.7 m, camera A, 3.05 degrees). **At the low end of the driver spin (1800 rpm to 2600 rpm) the two-flash axis error is above the target: 3.25 degrees (95 %) at 0.7 m, and 3 of 48 rows are outside the targets. With all flashes each row is in the targets (axis error 2.27 degrees or less at 95 %).** Thus the low-spin driver needs more than two flashes (a result for #104). With the true circle and the nominal pattern (the lower bound of the method) the orientation error is 0.057 degree (median). Source: `realistic/`, `low-spin/` and `full/`; `tables.md`, tables "Comparison for each distance"; sections 5.1, 5.2 and 5.5.
 
 **Second-best pattern: two answers, the owner selects.**
 
@@ -87,6 +87,7 @@ All rows together: two flashes, 95 of 96 rows in the targets (1 of 24 balls with
 | Seed 7, all flashes: in the targets (48 rows, 12 balls) | 48 of 48 (0 of 12) | 47 of 48 (1 of 12) | 1 ball: noise | 5.5 |
 | Seed 7, all flashes: RMS rate error; rate 95 %; axis 95 % | 11 rpm; 0.59 %; 0.50° | 21 rpm; 0.81 %; 0.97° | Rate and axis smaller for the dots | 5.5 |
 | Seed 7, two flashes: in the targets | 48 of 48 (0 of 12) | 46 of 48 (1 of 12) | 1 ball: noise | 5.5 |
+| Low end of the driver spin (run `low-spin`, 48 rows, 12 balls): two flashes / all flashes | 45 of 48 (3) / 48 of 48 (0) | 41 of 48 (5) / 46 of 48 (2) | 2 balls: noise | 5.5 |
 | Orientation error of one flash, median / 95 % (seed 102) | 1.59° / 2.74° | 2.37° / 4.43° | Larger for the lines, but it does not rank the patterns for the spin (section 5.3) | 5.2 |
 | Gross errors (images) | 0 (seed 102 and seed 7) | 0 (seed 102); 1 of 263, a turn of 179.2° (seed 7) | - | 5.5, 6 |
 | Placement error σ = 3° (40 rows, 10 balls): two flashes / all flashes | 34 of 40 (4) / 37 of 40 (2) | 37 of 40 (2) / 31 of 40 (3) | Up to 2 balls: noise | 5.4 |
@@ -477,7 +478,7 @@ With the flash pattern of today (1750 µs) the largest spin of `CLUB_DATA` (10 5
 
 ### 7.3 A longer time between the flashes
 
-The open decisions of #98 and #286 can change the time between the flashes for slow shots: the flash pattern study (pull request #290, [vision-flash-pattern-study.md](vision-flash-pattern-study.md)) uses 3500, 4400 and 8500 µs. The sweep `dt` uses these times with the shots of this study as they are: the first 10 shots of the list (full swings, DR to 5W, 22 m/s to 58 m/s), not chips. This is a stress test of the pattern and of the turn count: the flash pattern study gives the long times to slow shots only (see "The shots that get a long time" below), not to full swings. Thus a fast ball leaves the view after few flashes: the mean count of images for each shot and camera is 3.4 (3500 µs), 2.8 (4400 µs) and 1.6 (8500 µs); at 8500 µs only 57 % of the shots have 2 images or more. A slow chip at these times has more images and less spin; the study did not run chips. Source: `tables.md`, section "Sweep `dt`" (folder `sweep/dt/`; 137, 112 and 65 images and 40 shots for each pattern and value).
+The open decisions of #98 and #286 can change the time between the flashes for slow shots: the flash pattern study (pull request #290, [vision-flash-pattern-study.md](vision-flash-pattern-study.md)) uses 3500, 4400 and 8500 µs. The sweep `dt` uses these times with the shots of this study as they are: the first 10 shots of the list (full swings, DR to 5W, 22 m/s to 58 m/s), not chips. This is a stress test of the pattern and of the turn count: the flash pattern study gives the long times to slow shots only (see "The shots that get a long time" below), not to full swings. With these full swings a fast ball leaves the view after few flashes: the mean count of images for each shot and camera is 3.4 (3500 µs), 2.8 (4400 µs) and 1.6 (8500 µs); at 8500 µs only 57 % of the rows have 2 images or more. A slow chip at these times has more images and less spin; the study did not run chips. Source: `tables.md`, section "Sweep `dt`" (folder `sweep/dt/`; 137, 112 and 65 images and 40 rows from 10 balls for each pattern and value).
 
 | `a1` | 1750 µs | 3500 µs | 4400 µs | 8500 µs |
 | --- | --- | --- | --- | --- |
@@ -505,7 +506,7 @@ The readings:
 
 - **The orientation of one flash does not depend on the time between the flashes** (1.59 to 1.72 degrees median for `a1`). The pattern does not change with dt.
 - **The spin error decreases with a longer time, but less than 1 / dt** when the turn count is correct: on the same rows, the RMS rate error of two flashes of `a1` falls to 0.66 (3500 µs) and 0.58 (4400 µs) of its value at 1750 µs, against 0.50 and 0.40 for 1 / dt. A part of the error is not an independent error of each flash. The 4 rows at 8500 µs are too few for a statement.
-- **The turn count becomes ambiguous.** The limits are in the table of section 7.2: with the smallest rotation 8571 rpm (3500 µs), 6818 rpm (4400 µs) and 3529 rpm (8500 µs); with the back spin prior 17 143, 13 636 and 7059 rpm. At 3500 µs and 4400 µs each shot of the sweep is below the limit with the prior, and the prior gives 100 % of the rows of `a1` in the targets. At 8500 µs the shots with more than 7059 rpm are above the limit also with the prior: 4 of the 10 shots (SW 9436 rpm, 9i 8580 rpm, PW 7145 rpm, LW 8846 rpm; 40 % of the rows). No full swing of `CLUB_DATA` gets 8500 µs in the flash pattern study (next paragraph).
+- **The turn count becomes ambiguous.** The limits are in the table of section 7.2: with the smallest rotation 8571 rpm (3500 µs), 6818 rpm (4400 µs) and 3529 rpm (8500 µs); with the back spin prior 17 143, 13 636 and 7059 rpm. At 3500 µs and 4400 µs each shot of the sweep is below the limit with the prior, and the prior gives 100 % of the rows of `a1` in the targets. At 8500 µs the shots with more than 7059 rpm are above the limit also with the prior: 4 of the 10 shots (SW 9436 rpm, 9i 8580 rpm, PW 7145 rpm, LW 8846 rpm; 40 % of the rows). No full swing of `CLUB_DATA` gets 8500 µs in option 1 of the flash pattern study: the slowest club speed of `CLUB_DATA` is 17 / 1.22 = 13.9 m/s (LW), above the step of 12 m/s (next paragraph).
 - **The line patterns behave the same** (`lines-3-wide`: 70 %, 60 %, 10 % with the smallest rotation; 100 %, 100 %, 22 % with the prior).
 
 **The shots that get a long time in the flash pattern study** (vision-flash-pattern-study.md, sections 5, 6 and 9; the chips set `chips` of `flopshot.synth.sets.plan`: ball speed 5 m/s to 33 m/s, spin 100 rpm to 220 rpm for each m/s of ball speed, club speed = ball speed / smash, smash 1.0 to 1.15). The rotation between two flashes is spin / 60 × 360 × dt:
@@ -566,7 +567,7 @@ A great circle on a ball is easy to draw: a line-marking tool holds the ball in 
 
 ### 8.3 A mark in the wrong position
 
-The measurement always uses the nominal pattern. Each row below also has the placement error of 1.5 degrees and the circle error of 0.25 px. Source: `tables.md`, sections "Sweep `defect`" and "Sweep `band-offset`" (folders `sweep/defect-*/` and `sweep/band-offset-*/`; 211 images and 40 shots for each row). In the targets, all flashes / gross share:
+The measurement always uses the nominal pattern. Each row below also has the placement error of 1.5 degrees and the circle error of 0.25 px. Source: `tables.md`, sections "Sweep `defect`" and "Sweep `band-offset`" (folders `sweep/defect-*/` and `sweep/band-offset-*/`; 211 images and 40 rows from 10 balls for each row). In the targets, all flashes / gross share:
 
 | Pattern | No defect | One missing dot | One false dot (the median dot size, a random position) |
 | --- | --- | --- | --- |
@@ -581,8 +582,8 @@ The measurement always uses the nominal pattern. Each row below also has the pla
 | `lines-3-mixed` | 95 % / 1 % | 98 % / 0 % | 82 % / 3 % |
 
 - **With 24 dots, one missing or one false dot does not change the result.** The other dots in view hold the orientation. The orientation error of `a1` stays at 1.56 to 1.59 degrees (median). Thus a dot that the club wore off, or a small smear, is not critical for A1. Two or more defects were not tested.
-- **With 12 dots, a missing dot is critical** (65 % of the shots in the targets, 11 % gross): some views then have one dot only.
-- **A band that is not a great circle** (the pen not in the plane through the centre): an offset of 1.0 mm increases the orientation error of `lines-3-wide` from 2.38 to 4.29 degrees (median) and keeps 95 % of the shots in the targets; the narrow band of `lines-3` loses more (62 %).
+- **With 12 dots, a missing dot is critical** (65 % of the rows in the targets, 11 % gross): some views then have one dot only.
+- **A band that is not a great circle** (the pen not in the plane through the centre): an offset of 1.0 mm increases the orientation error of `lines-3-wide` from 2.38 to 4.29 degrees (median) and keeps 95 % of the rows in the targets (38 of 40); the narrow band of `lines-3` loses more (62 %).
 
 ### 8.4 A bought ball
 
@@ -598,7 +599,7 @@ This section is for #135 (marked balls in the capture app) and for #103. It tell
 
 ### 9.1 The run
 
-`python -m flopshot.synth.study.marking.fragment --mark-albedo 0.08,0.3,0.5` (folder `fragment/`; the run of the build agent of the fragment study; 1 hour). All 13 patterns, 0.5 m and 0.7 m, cameras A and B, 8 random orientations of the ball and 3 worst orientations (the most mark area in the centre of the ball image, the smallest largest bright piece, the most mark area on the outline). One full iron shot (60 m/s, 12 degrees, 3000 rpm). The same scene with a plain ball is the reference. The finders, without a change:
+`uv run python -m flopshot.synth.study.marking.fragment --mark-albedo 0.08,0.3,0.5` (folder `fragment/`; the run of the build agent of the fragment study; 1 hour). All 13 patterns, 0.5 m and 0.7 m, cameras A and B, 8 random orientations of the ball and 3 worst orientations (the most mark area in the centre of the ball image, the smallest largest bright piece, the most mark area on the outline). One full iron shot (60 m/s, 12 degrees, 3000 rpm). The same scene with a plain ball is the reference. The finders, without a change:
 
 - the ball finder of the checks (`flopshot.core.ballfind.find_balls`) on the ball at rest and on each ball image in flight;
 - the check `ball_seen` (`check_ball_seen`) on the full shot frame: it decides the automatic extension of the arm time;
@@ -648,7 +649,7 @@ The counts: 56 (0.5 m) and 80 (0.7 m) ball images in flight, 16 shot frames, 16 
 | `lines-3-mixed` | 2 / 6 | 51 % / 33 % | 2 / 6 | 40 % / 20 % |
 | `lines-2` | 2 / 4 | 70 % / 23 % | 2 / 4 | 49 % / 21 % |
 
-A dot pattern does not cut the bright image: it stays one piece, and its largest piece is approximately 5 to 10 points smaller than for the plain ball. A three-line pattern cuts it into 2 to 4 pieces (median) and up to 7, and the largest piece can be less than one fifth of the disc.
+A dot pattern does not cut the bright image: it stays one piece (the dots are holes in it). A three-line pattern cuts it into 2 to 4 pieces (median) and up to 7, and the largest piece can be less than one fifth of the disc.
 
 ### 9.3 The causes
 
