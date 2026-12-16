@@ -1,0 +1,301 @@
+{
+  "name": "FlopShot dot pattern A1",
+  "status": "first candidate, not the selected pattern of issue #102",
+  "ball_diameter_mm": 42.67,
+  "frame": "Ball frame of the jig: +z is the pole of half A, the split plane of the jig is z = 0. lat_deg is the angle from the split plane, lon_deg is the angle about +z from +x. unit = (cos lat cos lon, cos lat sin lon, sin lat).",
+  "dot_diameter_mm": {
+    "small": 3.5,
+    "large": 5.5
+  },
+  "dots": [
+    {
+      "id": 1,
+      "half": "A",
+      "lat_deg": 19.9,
+      "lon_deg": -174.0,
+      "size": "small",
+      "unit": [
+        -0.935137,
+        -0.098287,
+        0.34038
+      ]
+    },
+    {
+      "id": 2,
+      "half": "A",
+      "lat_deg": 36.4,
+      "lon_deg": -147.9,
+      "size": "large",
+      "unit": [
+        -0.681843,
+        -0.427719,
+        0.593419
+      ]
+    },
+    {
+      "id": 3,
+      "half": "A",
+      "lat_deg": 56.1,
+      "lon_deg": -124.6,
+      "size": "small",
+      "unit": [
+        -0.316712,
+        -0.4591,
+        0.830012
+      ]
+    },
+    {
+      "id": 4,
+      "half": "A",
+      "lat_deg": 28.2,
+      "lon_deg": -95.6,
+      "size": "small",
+      "unit": [
+        -0.086,
+        -0.877097,
+        0.472551
+      ]
+    },
+    {
+      "id": 5,
+      "half": "A",
+      "lat_deg": 45.1,
+      "lon_deg": -51.3,
+      "size": "large",
+      "unit": [
+        0.441341,
+        -0.550884,
+        0.70834
+      ]
+    },
+    {
+      "id": 6,
+      "half": "A",
+      "lat_deg": 27.1,
+      "lon_deg": -34.8,
+      "size": "small",
+      "unit": [
+        0.730998,
+        -0.508057,
+        0.455545
+      ]
+    },
+    {
+      "id": 7,
+      "half": "A",
+      "lat_deg": 44.2,
+      "lon_deg": 13.2,
+      "size": "large",
+      "unit": [
+        0.697969,
+        0.163707,
+        0.697165
+      ]
+    },
+    {
+      "id": 8,
+      "half": "A",
+      "lat_deg": 36.5,
+      "lon_deg": 40.4,
+      "size": "small",
+      "unit": [
+        0.612168,
+        0.520996,
+        0.594823
+      ]
+    },
+    {
+      "id": 9,
+      "half": "A",
+      "lat_deg": 14.7,
+      "lon_deg": 43.6,
+      "size": "small",
+      "unit": [
+        0.700468,
+        0.667047,
+        0.253758
+      ]
+    },
+    {
+      "id": 10,
+      "half": "A",
+      "lat_deg": 27.7,
+      "lon_deg": 69.0,
+      "size": "large",
+      "unit": [
+        0.317297,
+        0.826586,
+        0.464842
+      ]
+    },
+    {
+      "id": 11,
+      "half": "A",
+      "lat_deg": 36.0,
+      "lon_deg": 127.6,
+      "size": "large",
+      "unit": [
+        -0.493618,
+        0.640976,
+        0.587785
+      ]
+    },
+    {
+      "id": 12,
+      "half": "A",
+      "lat_deg": 16.2,
+      "lon_deg": 150.1,
+      "size": "small",
+      "unit": [
+        -0.832475,
+        0.478695,
+        0.278991
+      ]
+    },
+    {
+      "id": 13,
+      "half": "B",
+      "lat_deg": -47.4,
+      "lon_deg": -158.7,
+      "size": "small",
+      "unit": [
+        -0.630639,
+        -0.245876,
+        -0.736097
+      ]
+    },
+    {
+      "id": 14,
+      "half": "B",
+      "lat_deg": -34.5,
+      "lon_deg": -118.9,
+      "size": "small",
+      "unit": [
+        -0.398286,
+        -0.721493,
+        -0.566406
+      ]
+    },
+    {
+      "id": 15,
+      "half": "B",
+      "lat_deg": -55.2,
+      "lon_deg": -90.7,
+      "size": "small",
+      "unit": [
+        -0.006972,
+        -0.570671,
+        -0.821149
+      ]
+    },
+    {
+      "id": 16,
+      "half": "B",
+      "lat_deg": -52.3,
+      "lon_deg": -55.4,
+      "size": "small",
+      "unit": [
+        0.347252,
+        -0.50337,
+        -0.791224
+      ]
+    },
+    {
+      "id": 17,
+      "half": "B",
+      "lat_deg": -27.5,
+      "lon_deg": -52.0,
+      "size": "small",
+      "unit": [
+        0.546098,
+        -0.698974,
+        -0.461749
+      ]
+    },
+    {
+      "id": 18,
+      "half": "B",
+      "lat_deg": -23.1,
+      "lon_deg": -9.2,
+      "size": "small",
+      "unit": [
+        0.907989,
+        -0.147062,
+        -0.392337
+      ]
+    },
+    {
+      "id": 19,
+      "half": "B",
+      "lat_deg": -50.2,
+      "lon_deg": 13.7,
+      "size": "small",
+      "unit": [
+        0.621898,
+        0.151602,
+        -0.768284
+      ]
+    },
+    {
+      "id": 20,
+      "half": "B",
+      "lat_deg": -40.2,
+      "lon_deg": 55.6,
+      "size": "small",
+      "unit": [
+        0.43152,
+        0.630218,
+        -0.645458
+      ]
+    },
+    {
+      "id": 21,
+      "half": "B",
+      "lat_deg": -16.4,
+      "lon_deg": 61.0,
+      "size": "small",
+      "unit": [
+        0.465085,
+        0.839035,
+        -0.282341
+      ]
+    },
+    {
+      "id": 22,
+      "half": "B",
+      "lat_deg": -38.5,
+      "lon_deg": 111.3,
+      "size": "small",
+      "unit": [
+        -0.284283,
+        0.729149,
+        -0.622515
+      ]
+    },
+    {
+      "id": 23,
+      "half": "B",
+      "lat_deg": -16.8,
+      "lon_deg": 161.8,
+      "size": "small",
+      "unit": [
+        -0.909427,
+        0.299004,
+        -0.289032
+      ]
+    },
+    {
+      "id": 24,
+      "half": "B",
+      "lat_deg": -39.0,
+      "lon_deg": 170.2,
+      "size": "large",
+      "unit": [
+        -0.765806,
+        0.132278,
+        -0.62932
+      ]
+    }
+  ],
+  "smallest_angle_between_two_dots_deg": 20.8
+}

@@ -419,6 +419,8 @@ Depends on: Vision 4, the camera geometry study (V2-T6) and the infrared examina
 
 Complete when: On synthetic shots (first targets): the error of the spin rate is less than 10 percent and the error of the spin axis is less than 3 degrees.
 
+Task V8-T1: [the ball marking pattern study](ball-marking-pattern.md) gives a recommended pattern from synthetic images. The recommendation is provisional: it waits for the decision of the owner and for the infrared examination (#134).
+
 ### Vision 9: labelling tool
 
 Let a person mark the ball and the club in the recorded images, to make data for a trained detector.

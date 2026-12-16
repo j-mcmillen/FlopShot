@@ -1261,6 +1261,8 @@ Definition (owner decision, 8 December 2026): FlopShot gives the spin as OpenGol
 5. With 3 images or more, a weighted mean of `ω`. Then `omega_target_radps = Rᵀ · ω`, and `spin_rate_rpm` and `spin_axis_deg` with the definition above.
 6. The spin axis is not defined if `spin_rate_rpm` is less than 100 RPM (first value). Its status is then `none`.
 
+The marking pattern (task V8-T1): [the ball marking pattern study](ball-marking-pattern.md) recommends a pattern from synthetic images. The recommendation is provisional: the owner selects the pattern, and the infrared examination (#134) must confirm it.
+
 Uncertainty: with an orientation error `σ_o` (degrees) for each image, `σ_rate ≈ √2 · σ_o / (360 · Δt) × 60` RPM for 2 images. For `σ_o` = 2 degrees and Δt = 1.5 ms, this is 314 RPM. With 3 images, approximately 157 RPM.
 
 Cases that fail:

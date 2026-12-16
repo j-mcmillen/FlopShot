@@ -5,8 +5,10 @@
 writes one new session folder in ``<data root>`` with full-swing shots of random shot data
 (from the seed). The options ``--club-head``, ``--player``, ``--player-sway``,
 ``--marked-ball``, ``--background`` and ``--glare`` add the objects of task V2-T3
-(``flopshot.synth.objects``) to each record. ``full_swing_session`` gives the ``SessionSpec``
-of this command.
+(``flopshot.synth.objects``) to each record. ``--marked-ball`` takes a kind of the first values
+(``dots``, ``line``, ``logo``) or a candidate pattern of issue #102 (``a1``, ``lines-3``, ...:
+``flopshot.synth.objects.marked.candidate_names``). ``full_swing_session`` gives the
+``SessionSpec`` of this command.
 
     flopshot-synth sets <output folder> [--set NAME] [--size full|ci] ...
 
@@ -45,7 +47,6 @@ from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry, place_unit
 from flopshot.synth.measured import MEASURED_SOURCE, measured_unit
 from flopshot.synth.objects import (
-    PATTERN_KINDS,
     BackgroundOptions,
     BallPattern,
     ClubOptions,
@@ -53,6 +54,7 @@ from flopshot.synth.objects import (
     SceneOptions,
     record_spec,
 )
+from flopshot.synth.objects.marked import candidate_names, candidate_pattern
 from flopshot.synth.parallel import check_workers, default_workers
 from flopshot.synth.session import (
     DEFAULT_CONTROLLER_START_US,
@@ -86,6 +88,10 @@ CLUBS: dict[str, ClubRange] = {
 #: with the nominal lens), ``measured`` (the measured unit of the owner,
 #: ``flopshot.synth.measured``: the real lenses with their distortion).
 UNITS = ("nominal", "study", "measured")
+#: The kinds of the first values that ``--marked-ball`` accepts by their kind name.
+FIRST_PATTERN_KINDS = ("dots", "line", "logo")
+#: The values of ``--marked-ball``: the kinds of the first values and the candidates of #102.
+MARKED_BALL_CHOICES = FIRST_PATTERN_KINDS + candidate_names()
 HLA_RANGE_DEG = (-4.0, 4.0)
 SPIN_AXIS_RANGE_DEG = (-12.0, 12.0)
 #: The first shot comes this time after the start of the session; then one shot each
@@ -391,9 +397,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     o.add_argument(
         "--marked-ball",
-        choices=PATTERN_KINDS,
+        choices=MARKED_BALL_CHOICES,
         default=None,
-        help="a ball with a pattern that turns with the spin",
+        metavar="PATTERN",
+        help="a ball with a pattern that turns with the spin: " + ", ".join(MARKED_BALL_CHOICES),
     )
     o.add_argument(
         "--background",
@@ -409,6 +416,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def marked_ball_pattern(name: str) -> BallPattern:
+    """The pattern of a value of ``--marked-ball``: a kind of the first values with its
+    default size, or a candidate pattern of issue #102."""
+    if name in FIRST_PATTERN_KINDS:
+        return BallPattern(name)  # type: ignore[arg-type]
+    return candidate_pattern(name)
+
+
 def scene_options(args: argparse.Namespace) -> SceneOptions:
     """The objects of the command line options."""
     if args.glare and not args.background:
@@ -420,7 +435,7 @@ def scene_options(args: argparse.Namespace) -> SceneOptions:
     return SceneOptions(
         club=ClubOptions() if args.club_head else None,
         player=PlayerOptions(sway_m=args.player_sway / 1000.0) if args.player else None,
-        marked_ball=BallPattern(args.marked_ball) if args.marked_ball else None,
+        marked_ball=marked_ball_pattern(args.marked_ball) if args.marked_ball else None,
         background=BackgroundOptions(glare=args.glare) if args.background else None,
     )
 
