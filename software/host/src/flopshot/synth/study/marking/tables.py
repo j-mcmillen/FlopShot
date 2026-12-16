@@ -601,8 +601,14 @@ def make(root: Path) -> str:
         ("defect", "defect", "Defect"),
         ("band-offset", "band_offset_mm", "Band offset sigma (mm)"),
     )
-    base_o = read(root / "realistic" / "orientation.csv") if (root / "realistic").exists() else []
-    base_s = read(root / "realistic" / "spin.csv") if (root / "realistic").exists() else []
+    base_o = (
+        read(root / "realistic" / "orientation.csv")
+        if (root / "realistic" / "spin.csv").exists()
+        else []
+    )
+    base_s = (
+        read(root / "realistic" / "spin.csv") if (root / "realistic" / "spin.csv").exists() else []
+    )
     for name, col, label in sweeps:
         folders = sweep_folders(root, name)
         if not folders:
