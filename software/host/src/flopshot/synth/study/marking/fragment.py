@@ -112,8 +112,11 @@ WORST_CANDIDATES = 2000
 WORST_GRID = 64
 #: The centre of the image of the ball for ``worst-centre``, as a fraction of the radius.
 WORST_CENTRE_FRACTION = 0.35
-#: The outline band for ``worst-outline``, as a fraction of the radius.
-WORST_OUTLINE_FRACTION = 0.85
+#: The outline band for ``worst-outline``: the surface at ``WORST_OUTLINE_DEG`` to 90 degrees
+#: from the view direction, sampled uniform in that angle (not in the image area: else a band
+#: on the limb, seen from its pole, has almost no samples). Thus a band along the outline,
+#: seen from its pole, and a large dot on the outline score high.
+WORST_OUTLINE_DEG = 70.0
 WORST_NAMES: tuple[str, ...] = ("worst-centre", "worst-pieces", "worst-outline")
 #: The moving image (index in the moving images of the shot, from 0) that gets the worst
 #: orientation in the flight render of a worst orientation.
@@ -198,6 +201,22 @@ def _canonical_normals(grid: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return n, np.flatnonzero(inside.ravel()), rr[inside]
 
 
+@lru_cache(maxsize=1)
+def _outline_normals() -> np.ndarray:
+    """Normals of the visible surface from ``WORST_OUTLINE_DEG`` to 90 degrees from the view
+    direction (+z, the canonical view), uniform in the angle and the azimuth."""
+    theta = np.radians(np.linspace(WORST_OUTLINE_DEG, 90.0, 16, endpoint=False) + 0.625)
+    phi = np.linspace(0.0, 2.0 * math.pi, 128, endpoint=False)
+    t, p = np.meshgrid(theta, phi)
+    return np.column_stack(
+        [
+            np.sin(t).ravel() * np.cos(p).ravel(),
+            np.sin(t).ravel() * np.sin(p).ravel(),
+            -np.cos(t).ravel(),
+        ]
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ProxyScore:
     """The measures of the orthographic image of one orientation (``worst_orientations``)."""
@@ -217,7 +236,7 @@ def proxy_scores(
 
     normals, index, radius = _canonical_normals(grid)
     centre = radius < WORST_CENTRE_FRACTION
-    edge = radius >= WORST_OUTLINE_FRACTION
+    edge_n = _outline_normals()
     radius_m = BALL_RADIUS_M
     out = []
     for rot in rotations:
@@ -233,7 +252,7 @@ def proxy_scores(
                 float(mk[centre].mean()),
                 largest,
                 int(n - 1),
-                float(mk[edge].mean()),
+                float(pattern.marked(edge_n @ rot, radius_m).mean()),
             )
         )
     return out
@@ -486,6 +505,11 @@ class Pieces:
     largest_piece_share: float
     dark_share: float
     outline_dark_share: float
+    #: The radius of the largest disc in the mask inside the true disc / the true radius
+    #: (sqrt(disc pixels / pi)). The tee watcher starts from this disc (its distance transform,
+    #: ``flopshot.teewatch.finder`` step 1): a dark mark inside the image makes it smaller
+    #: without a cut.
+    inscribed_share: float = 1.0
 
 
 def piece_measures(
@@ -520,7 +544,10 @@ def piece_measures(
         on = reference[ys, xs]
         xs, ys = xs[on], ys[on]
     outline = 1.0 - float(np.count_nonzero(bright[ys, xs])) / xs.size if xs.size else 0.0
-    return Pieces(int(kept.size), largest, dark, outline)
+    padded = np.pad(inside, 1)
+    dist = cv2.distanceTransform(padded, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    inscribed = float(dist.max()) / math.sqrt(area / math.pi)
+    return Pieces(int(kept.size), largest, dark, outline, inscribed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -743,3 +770,385 @@ def tee_results(
             view.state,
         )
     return out, masks
+
+
+# --------------------------------------------------------------------------- the runner
+
+#: The columns of ``fragment.csv``: the columns of the task first, then more columns.
+ROW_COLUMNS: tuple[str, ...] = (
+    "pattern",
+    "mark_albedo",
+    "distance_m",
+    "camera",
+    "ball_diameter_px",
+    "scene",
+    "finder",
+    "orientation",
+    "found",
+    "found_plain",
+    "centre_err_px",
+    "centre_err_plain_px",
+    "radius_err_px",
+    "radius_err_plain_px",
+    "pieces",
+    "largest_piece_share",
+    "dark_share",
+    "outline_dark_share",
+    "family",
+    "orientation_set",
+    "image",
+    "state",
+    "state_plain",
+    "positions_near",
+    "positions_near_plain",
+    "pieces_plain",
+    "largest_piece_share_plain",
+    "dark_share_plain",
+    "outline_dark_share_plain",
+    "inscribed_share",
+    "inscribed_share_plain",
+)
+#: The group of a row of ``fragment_summary.csv``.
+SUMMARY_KEY: tuple[str, ...] = (
+    "pattern",
+    "family",
+    "mark_albedo",
+    "distance_m",
+    "scene",
+    "finder",
+    "orientation_set",
+)
+SUMMARY_COLUMNS: tuple[str, ...] = (
+    *SUMMARY_KEY,
+    "count",
+    "found_share",
+    "found_plain_share",
+    "centre_err_median_px",
+    "centre_err_worst_px",
+    "radius_err_median_px",
+    "radius_err_worst_px",
+    "pieces_median",
+    "pieces_max",
+    "largest_piece_share_median",
+    "largest_piece_share_min",
+    "dark_share_median",
+    "dark_share_max",
+    "outline_dark_share_median",
+    "outline_dark_share_max",
+    "positions_near_max",
+    "pieces_plain_max",
+    "largest_piece_share_plain_min",
+    "inscribed_share_median",
+    "inscribed_share_min",
+    "inscribed_share_plain_min",
+)
+#: The fallback line patterns (the kind ``"line"``) when the candidates have no lines.
+LINE_FALLBACK: tuple[str, ...] = ("line-2mm", "line-3.5mm")
+#: The orientation index of the plain ball in the key of the noise.
+_PLAIN = 9999
+
+
+def default_patterns() -> tuple[str, ...]:
+    names = pattern_names()
+    if any(pattern_family(make_pattern(n, 0.08)) == "lines" and n != "ref-line" for n in names):
+        return names
+    return (*names, *LINE_FALLBACK)
+
+
+def _fmt(v: object) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, float):
+        if not math.isfinite(v):
+            return ""
+        return f"{v:.3f}"
+    return str(v)
+
+
+def _diameter(unit: Unit, scene: str, cam: Cam, image: int) -> float:
+    if scene == "flight":
+        return 2.0 * unit.truth.moving()[image].images[cam].outline_r_px
+    return 2.0 * unit.truth.at_rest_images[cam].outline_r_px
+
+
+def make_row(
+    unit: Unit,
+    pattern: str,
+    family: str,
+    mark_albedo: float,
+    orientation: str,
+    key: Key,
+    res: FinderResult,
+    plain: FinderResult,
+) -> dict[str, str]:
+    scene, cam, finder, image = key
+    pc, pp = res.pieces, plain.pieces
+    row: dict[str, object] = {
+        "pattern": pattern,
+        "mark_albedo": f"{mark_albedo:g}",
+        "distance_m": f"{unit.distance_m:g}",
+        "camera": cam,
+        "ball_diameter_px": round(_diameter(unit, scene, cam, image), 1),
+        "scene": scene,
+        "finder": finder,
+        "orientation": orientation,
+        "found": res.found,
+        "found_plain": plain.found,
+        "centre_err_px": res.centre_err_px,
+        "centre_err_plain_px": plain.centre_err_px,
+        "radius_err_px": res.radius_err_px,
+        "radius_err_plain_px": plain.radius_err_px,
+        "pieces": None if pc is None else pc.pieces,
+        "largest_piece_share": None if pc is None else pc.largest_piece_share,
+        "dark_share": None if pc is None else pc.dark_share,
+        "outline_dark_share": None if pc is None else pc.outline_dark_share,
+        "family": family,
+        "orientation_set": orientation.split("-")[0],
+        "image": "" if image < 0 else image,
+        "state": res.state,
+        "state_plain": plain.state,
+        "positions_near": res.positions_near,
+        "positions_near_plain": plain.positions_near,
+        "pieces_plain": None if pp is None else pp.pieces,
+        "largest_piece_share_plain": None if pp is None else pp.largest_piece_share,
+        "dark_share_plain": None if pp is None else pp.dark_share,
+        "outline_dark_share_plain": None if pp is None else pp.outline_dark_share,
+        "inscribed_share": None if pc is None else pc.inscribed_share,
+        "inscribed_share_plain": None if pp is None else pp.inscribed_share,
+    }
+    out = {k: _fmt(v) for k, v in row.items()}
+    out["ball_diameter_px"] = f"{row['ball_diameter_px']:.1f}"
+    return out
+
+
+def pattern_rows(
+    unit: Unit,
+    distance_index: int,
+    name: str,
+    mark_albedo: float,
+    plain: dict[Key, FinderResult],
+    reference: Masks,
+    seed: int,
+    orientations: int,
+    worst: bool = True,
+    worst_cache: dict[str, dict[str, np.ndarray]] | None = None,
+) -> list[dict[str, str]]:
+    """The rows of ``fragment.csv`` of one pattern, one mark albedo and one distance."""
+    base = make_pattern(name, mark_albedo)
+    family = pattern_family(base)
+    rots = random_rotations(np.random.default_rng([int(seed), 1]), orientations)
+    items: list[tuple[str, np.ndarray, bool]] = [
+        (f"random-{i:02d}", r, False) for i, r in enumerate(rots)
+    ]
+    if worst:
+        cache = {} if worst_cache is None else worst_cache
+        if name not in cache:
+            cache[name] = worst_orientations(base, seed)
+        items.extend((k, v, True) for k, v in cache[name].items())
+    rows: list[dict[str, str]] = []
+    for oi, (oname, rot, is_worst) in enumerate(items):
+        noise = [int(seed), distance_index, oi]
+        r0 = rest_orientation(unit, rot) if is_worst else rot
+        pat = with_orientation(base, r0)
+        res, _ = shot_results(
+            unit,
+            marked_shot(unit, pat),
+            noise,
+            flight=() if is_worst else None,
+            reference=reference,
+        )
+        tee, _ = tee_results(unit, marked_tee(unit, pat), noise, reference=reference)
+        res.update(tee)
+        if is_worst:
+            r0f = flight_orientation(unit, base, rot, FLIGHT_WORST_IMAGE)
+            fl, _ = shot_results(
+                unit,
+                marked_shot(unit, with_orientation(base, r0f)),
+                [*noise, 1],
+                rest=False,
+                flight=(FLIGHT_WORST_IMAGE,),
+                reference=reference,
+            )
+            res.update(fl)
+        for key in sorted(res, key=_key_order):
+            rows.append(make_row(unit, name, family, mark_albedo, oname, key, res[key], plain[key]))
+    return rows
+
+
+def _key_order(key: Key) -> tuple[int, str, int, str]:
+    scene, cam, finder, image = key
+    return SCENES.index(scene), cam, image, finder
+
+
+def _median(values: list[float]) -> float | None:
+    return float(np.median(values)) if values else None
+
+
+def summary_rows(rows: Sequence[dict[str, str]]) -> list[dict[str, str]]:
+    """The rows of ``fragment_summary.csv``: for each group of ``SUMMARY_KEY``, the count, the
+    share found (marked and plain), and the median and the worst of the errors (of the found
+    rows; the worst is the largest absolute value) and of the piece measures."""
+    groups: dict[tuple[str, ...], list[dict[str, str]]] = {}
+    for r in rows:
+        groups.setdefault(tuple(r[k] for k in SUMMARY_KEY), []).append(r)
+    out = []
+    for key, rs in groups.items():
+
+        def col(name: str, group: list[dict[str, str]] = rs) -> list[float]:
+            return [float(r[name]) for r in group if r[name] != ""]
+
+        def worst_abs(values: list[float]) -> float | None:
+            return max(values, key=abs) if values else None
+
+        ce, re = col("centre_err_px"), col("radius_err_px")
+        pieces, largest = col("pieces"), col("largest_piece_share")
+        dark, outline = col("dark_share"), col("outline_dark_share")
+        near, pplain, lplain = (
+            col("positions_near"),
+            col("pieces_plain"),
+            col("largest_piece_share_plain"),
+        )
+        insc, iplain = col("inscribed_share"), col("inscribed_share_plain")
+        s: dict[str, object] = dict(zip(SUMMARY_KEY, key, strict=True))
+        s.update(
+            {
+                "count": len(rs),
+                "found_share": float(np.mean([r["found"] == "1" for r in rs])),
+                "found_plain_share": float(np.mean([r["found_plain"] == "1" for r in rs])),
+                "centre_err_median_px": _median(ce),
+                "centre_err_worst_px": worst_abs(ce),
+                "radius_err_median_px": _median(re),
+                "radius_err_worst_px": worst_abs(re),
+                "pieces_median": _median(pieces),
+                "pieces_max": max(pieces) if pieces else None,
+                "largest_piece_share_median": _median(largest),
+                "largest_piece_share_min": min(largest) if largest else None,
+                "dark_share_median": _median(dark),
+                "dark_share_max": max(dark) if dark else None,
+                "outline_dark_share_median": _median(outline),
+                "outline_dark_share_max": max(outline) if outline else None,
+                "positions_near_max": max(near) if near else None,
+                "pieces_plain_max": max(pplain) if pplain else None,
+                "largest_piece_share_plain_min": min(lplain) if lplain else None,
+                "inscribed_share_median": _median(insc),
+                "inscribed_share_min": min(insc) if insc else None,
+                "inscribed_share_plain_min": min(iplain) if iplain else None,
+            }
+        )
+        out.append({k: _fmt(v) for k, v in s.items()})
+    return out
+
+
+def write_csv(path, columns: Sequence[str], rows: Sequence[dict[str, str]]) -> None:
+    import csv
+
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(columns), lineterminator="\n")
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: r.get(k, "") for k in columns})
+
+
+def run(
+    patterns: Sequence[str],
+    mark_albedos: Sequence[float],
+    out_dir,
+    *,
+    seed: int = 102,
+    orientations: int = 8,
+    distances: Sequence[float] = DISTANCES_M,
+    worst: bool = True,
+    settings: RenderSettings | None = None,
+    log=None,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Render, run the finders and write ``fragment.csv`` and ``fragment_summary.csv`` into
+    ``out_dir``. Returns the rows of the two files."""
+    import time
+    from pathlib import Path
+
+    for name in patterns:
+        make_pattern(name, 0.08)  # an unknown name stops the run before the long work
+    rows: list[dict[str, str]] = []
+    worst_cache: dict[str, dict[str, np.ndarray]] = {}
+    t0 = time.perf_counter()
+    for di, d in enumerate(distances):
+        unit = make_unit(d, settings)
+        plain, ref = shot_results(unit, unit.shot_plain, [int(seed), di, _PLAIN])
+        tee, ref_tee = tee_results(unit, unit.tee_plain, [int(seed), di, _PLAIN])
+        plain.update(tee)
+        ref.update(ref_tee)
+        for name in patterns:
+            for albedo in mark_albedos:
+                rows.extend(
+                    pattern_rows(
+                        unit, di, name, albedo, plain, ref, seed, orientations, worst, worst_cache
+                    )
+                )
+                if log is not None:
+                    log(f"{d:g} m {name} albedo {albedo:g}: {time.perf_counter() - t0:.0f} s")
+    summary = summary_rows(rows)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    write_csv(out / "fragment.csv", ROW_COLUMNS, rows)
+    write_csv(out / "fragment_summary.csv", SUMMARY_COLUMNS, summary)
+    return rows, summary
+
+
+def default_out():
+    """The folder of the results in the documents of this repository."""
+    from pathlib import Path
+
+    software = Path(__file__).resolve().parents[6]
+    return software / "docs" / "vision-marking-study" / "fragment"
+
+
+def _floats(text: str) -> list[float]:
+    return [float(v) for v in text.split(",") if v.strip()]
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+    from pathlib import Path
+
+    ap = argparse.ArgumentParser(
+        prog="python -m flopshot.synth.study.marking.fragment",
+        description="Marking study: how much the marks cut the ball image (issue #102).",
+    )
+    ap.add_argument("--patterns", default=None, help="comma list (default: all candidates)")
+    ap.add_argument("--out", type=Path, default=None, help="the folder of the two CSV files")
+    ap.add_argument("--mark-albedo", default="0.08", help="comma list (default 0.08)")
+    ap.add_argument("--seed", type=int, default=102)
+    ap.add_argument("--orientations", type=int, default=8, help="random orientations (8)")
+    ap.add_argument("--distances", default=",".join(f"{d:g}" for d in DISTANCES_M))
+    ap.add_argument("--no-worst", action="store_true", help="no worst orientations")
+    args = ap.parse_args(argv)
+    patterns = (
+        default_patterns()
+        if args.patterns is None
+        else tuple(p.strip() for p in args.patterns.split(",") if p.strip())
+    )
+    try:
+        for name in patterns:
+            make_pattern(name, 0.08)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    rows, summary = run(
+        patterns,
+        _floats(args.mark_albedo),
+        args.out or default_out(),
+        seed=args.seed,
+        orientations=args.orientations,
+        distances=_floats(args.distances),
+        worst=not args.no_worst,
+        log=lambda text: print(text, file=sys.stderr, flush=True),
+    )
+    print(f"{len(rows)} rows, {len(summary)} summary rows", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
