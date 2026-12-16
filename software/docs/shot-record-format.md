@@ -248,6 +248,12 @@ A second frame can help for the club. The first frame shows the club before the 
 
 The format permits more frames now. Thus a test with more frames does not need a new format version.
 
+**Proposal. The owner has not decided.** The [flash pattern study](vision-flash-pattern-study.md) (task V7-T1, issue #98) proposes these changes of this section, if the owner selects its recommendation (different times between the flashes, one frame for each shot):
+
+- The first paragraph is true for a fast ball only. A chip at 10 m/s moves 0.16 m in 16 ms, thus a second frame can show the ball again. The study measured two frames for each shot on synthetic images: they gave less than one longer exposure with the same flash times (study, section 7). The minimum time between two frames of the cameras was not measured.
+- The format does not change. With the setting `flash_offsets_us` of the controller link, section 7.7, the times between the flashes of one frame are different. `flash_us` of the frame (section 5.4) gives the time of each flash, as before.
+- A reader must use `flash_us` for the time of a flash. It must not calculate a flash time from `flash_period_us` of the settings: when `flash_offsets_us` is not empty, `flash_period_us` does not apply.
+
 ### 5.8 Tee watcher
 
 The tee watcher (issues #53 and #54, capture app design section 7.3) finds the ball on the tee before the shot and checks after the shot that the ball has gone. A shot record gets the object `tee` only when the ball gate opened for the shot.

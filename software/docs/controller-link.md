@@ -428,6 +428,24 @@ The strobe rules of version 1 apply to all the flashes of one shot together: a m
 
 **CAUTION: MORE FLASHES FOR EACH SHOT GIVE MORE INFRARED RADIATION. BEFORE THE FIRST USE OF MORE THAN ONE FRAME, DO THE EXPOSURE CALCULATION OF [THE SAFETY DOCUMENT](../../docs/safety.md) AGAIN FOR THE NEW FLASH PATTERN.**
 
+**Proposal. The owner has not decided.** The [flash pattern study](vision-flash-pattern-study.md) (task V7-T1, issue #98) recommends that the flash pattern for slow shots uses `flash_offsets_us`, and that `frames` and `frame_period_us` stay a plan. If the owner selects this, the row of `flash_offsets_us` and the text below replace the row of the table above:
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `flash_offsets_us` | empty (the default pattern is an owner decision; the study recommends `0,1750,4300,6800,9750,15000,22600,30250`) | Each value 0 to 500000 | us | The start of each flash after the first flash, in place of `flash_period_us`. Empty: equal intervals of `flash_period_us`. |
+
+- The first value is 0. The values increase.
+- A list that is not empty must have `flash_count` values. Else the firmware refuses the command and changes nothing.
+- The strobe rules apply to the list: a maximum of 16 flashes, a maximum of 500 ms from the first flash to the last flash, and 400 us or more from the end of one flash to the start of the next. The firmware refuses a list that does not obey them.
+- The planned start of flash k is T + `flash_offsets_us[k]`. The blanking of the microphone (section 9.2) uses these times.
+- The camera exposure must be `flash_delay_us` + the last value of the list + `flash_width_us` or more (the recommended list: 30 462 us; with the unit `log2 s` the step -5, 31 250 us). The rule of the app must use the list (section 9.5 gives the rule for equal intervals).
+- Different intervals show the sequence of the images only if the frame has 3 or more images of the ball and the intervals are not a geometric series: with a constant ratio of the intervals, a shift of the flash numbers fits the images exactly (flash pattern study, section 6).
+- The recommended list is in the range of the safety document, section 2.4 (8 flashes, 1500 us or more apart). A list with more than 8 flashes, or with less than 1500 us between two flashes, needs the exposure calculation again.
+- The shot record does not change: `settings` contains `flash_offsets_us`, and `flash_us` and `frame_flash_us` give the time of each flash.
+- The change of the strobe code for a list of offsets is its own task (the code applies the strobe rules).
+
+A later addition of the same study (not a part of the first change): a table that selects a pattern from the club speed that the radar measures before the impact. It would add settings for the table and for the fallback, and fields in the `shot` record for the club speed that the firmware used and for the step that it selected. The study does not define them: the firmware has no speed estimate at this time.
+
 New field in the `shot_end` record: `det_chunks`, the number of `shot_det` records that the firmware sent.
 
 Sequence of one shot in version 2:
