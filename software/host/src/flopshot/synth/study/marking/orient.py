@@ -42,7 +42,10 @@ the analysis (issue #103). Method: render and compare, with a search of all orie
    peak on the ridge (a small part of a second mark near the edge). For the 2 best
    orientations and the best far one: a quadratic fit of the score on 27 small rotations
    gives the direction of the smallest curvature; a scan of +-30 degrees in steps of 0.5
-   degree along it, then a short refinement.
+   degree along it, then a short refinement. Last, for the same orientations, the peak of a
+   quadratic fit of the score on 27 rotations of ``POLISH_DEG`` (a Newton step): the pattern
+   search alone stops on a lattice of approximately 0.1 degree (that limit was approximately
+   one third of the median error of the first version).
 8. **Output.** The best orientation and its fine score, and the best of the other refined
    orientations that is more than ``SECOND_MIN_DEG`` (20 degrees) from it, with its score.
    A score of the second near the best shows a symmetry of the pattern or a false match.
@@ -515,6 +518,42 @@ def ridge_scan(
     return rs, sc
 
 
+#: The step (degrees) of the last quadratic fit (``polish``).
+POLISH_DEG = 0.15
+
+
+def _quad_fit(level: Level, r: np.ndarray, h_rad: float) -> tuple[np.ndarray, np.ndarray]:
+    """The gradient and the Hessian of the score at ``r`` (rotation vectors of the unit frame,
+    left multiplication) from a quadratic fit on a 3 x 3 x 3 grid with the step ``h_rad``."""
+    d = _GRID27 * h_rad
+    f = scores(level, rotvec_to_matrix(d) @ r)
+    c = np.linalg.lstsq(_quad_terms(d), f, rcond=None)[0]
+    grad = c[1:4]
+    hess = np.array([[2 * c[4], c[7], c[8]], [c[7], 2 * c[5], c[9]], [c[8], c[9], 2 * c[6]]])
+    return grad, hess
+
+
+def polish(level: Level, rs: np.ndarray, sc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The peak of a quadratic fit of the score near each orientation (a Newton step; finer
+    than the last step of the pattern search). Kept only if the score is higher."""
+    rs = rs.copy()
+    sc = sc.copy()
+    h = math.radians(POLISH_DEG)
+    for i in range(rs.shape[0]):
+        g, hess = _quad_fit(level, rs[i], h)
+        w = np.linalg.eigvalsh(hess)
+        if np.max(w) >= 0.0:
+            continue
+        step = -np.linalg.solve(hess, g)
+        if np.linalg.norm(step) > 2.0 * h:
+            continue
+        r2 = rotvec_to_matrix(step) @ rs[i]
+        s2 = float(scores(level, r2[None])[0])
+        if s2 > sc[i]:
+            rs[i], sc[i] = r2, s2
+    return rs, sc
+
+
 @dataclass(frozen=True, slots=True)
 class OrientResult:
     """``R_unit_ball`` and its score; the best other orientation (more than
@@ -601,7 +640,10 @@ def orient(
     # The ridge scan for the 2 best orientations and the best one far from the best.
     order = [int(i) for i in np.argsort(-fsc)]
     far0 = [i for i in order if _angles_deg(cur[order[0]][None], cur[i])[0] > SECOND_MIN_DEG]
-    cur, fsc = ridge_scan(fine, cur, fsc, sorted(set(order[:2] + far0[:1])))
+    which = sorted(set(order[:2] + far0[:1]))
+    cur, fsc = ridge_scan(fine, cur, fsc, which)
+    pc, ps = polish(fine, cur[which], fsc[which])
+    cur[which], fsc[which] = pc, ps
     b = int(np.argmax(fsc))
     best_r = cur[b]
     ang = _angles_deg(cur, best_r)
