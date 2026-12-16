@@ -1,3 +1,5 @@
 variant,option,description,frames,flash_count_max,gap_min_us,span_us,in_safety_2_4,exposure_us,exposure_log2,ambient_factor,extra_delay_us,pattern
 opt2-geo10,opt2,"10 flashes, intervals 2000 us to 14900 us (geometric, ratio 1.28), last flash 60000 us. No radar speed. Outside docs/safety.md 2.4 (10 flashes).",1,10,2000,60000,no,60212,-4,4.0000,0,0 2000 4550 7850 12100 17550 24550 33550 45100 60000
 opt2-geo8,opt2,"8 flashes, intervals 2000 us to 7750 us (geometric, ratio 1.25), last flash 30500 us. No radar speed. In the range of docs/safety.md 2.4.",1,8,2000,30500,yes,30712,-5,2.0000,0,0 2000 4500 7650 11600 16550 22750 30500
+opt2-mix10,opt2,10 flashes: opt2-mix8 and 2 more flashes at 39000 us and 60000 us. No radar speed. Outside docs/safety.md 2.4 (10 flashes).,1,10,1750,60000,no,60212,-4,4.0000,0,0 1750 4300 6800 9750 15000 22600 30250 39000 60000
+opt2-mix8,opt2,"8 flashes, intervals 1750 us to 7650 us that increase but are not geometric (the ratios of consecutive intervals are all different), last flash 30250 us. No radar speed. In the range of docs/safety.md 2.4.",1,8,1750,30250,yes,30462,-5,2.0000,0,0 1750 4300 6800 9750 15000 22600 30250
