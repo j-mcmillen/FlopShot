@@ -83,6 +83,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.synth.cli import HLA_RANGE_DEG, SPIN_AXIS_RANGE_DEG
 from flopshot.synth.flight import ShotSpec, shot_data
 from flopshot.synth.geometry import SessionGeometry
@@ -124,7 +125,7 @@ ORIENTATION_COLUMNS = (
     "spin_axis_deg",
     "dt_us",
     "shot",
-    "flash",
+    FLASH_KEY,
     "orient_err_deg",
     "score",
     "second_score",
@@ -466,7 +467,7 @@ def run_task(task: Task) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
                     **common,
                     "camera": cam,
                     "ball_diameter_px": round(2.0 * b.circle.r_px, 2),
-                    "flash": k,
+                    FLASH_KEY: k,
                     "orient_err_deg": round(err, 4),
                     "score": round(res.score, 5),
                     "second_score": round(res.second_score, 5),

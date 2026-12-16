@@ -37,6 +37,7 @@ import numpy as np
 
 from flopshot.synth.constants import BALL_RADIUS_M
 from flopshot.synth.objects.marked import candidate_names, candidate_pattern
+from flopshot.synth.sets.clubs import CLUB_DATA
 from flopshot.synth.study.marking import measure
 
 LOW_SPIN_CLUBS = frozenset({"DR", "3W", "5W"})
@@ -382,6 +383,35 @@ DT_HEADER = (
 )
 
 
+# ----------------------------------------------------------------- turns
+
+TURN_DT_US = (1750, 3500, 4400, 8500)
+TURN_CLUBS = ("DR", "7i", "PW", "SW")
+
+
+def turn_rows() -> list[list[str]]:
+    """For each dt: the spin limits (180 degrees between two flashes: the smallest rotation;
+    360 degrees: the back spin prior) and the rotation between two flashes at the largest
+    spin of the clubs ``TURN_CLUBS`` in ``CLUB_DATA``."""
+    out = []
+    for dt in TURN_DT_US:
+        t = dt * 1e-6
+        cells = [str(dt), f"{180.0 / (360.0 * t) * 60.0:.0f}", f"{60.0 / t:.0f}"]
+        for club in TURN_CLUBS:
+            rpm = CLUB_DATA[club].spin_rate_rpm[1]
+            cells.append(f"{rpm / 60.0 * 360.0 * t:.0f}")
+        out.append(cells)
+    return out
+
+
+TURN_HEADER = (
+    "dt (us)",
+    "Limit, smallest rotation (rpm)",
+    "Limit, back spin prior (rpm)",
+    *(f"{c}: rotation at the largest spin (deg)" for c in TURN_CLUBS),
+)
+
+
 # ----------------------------------------------------------------- fragment
 
 FRAGMENT_FINDERS = (
@@ -481,6 +511,16 @@ def make(root: Path) -> str:
             ),
             candidate_rows(),
         ),
+    ]
+    parts += [
+        "",
+        "## The turn count",
+        "",
+        "Calculated from `CLUB_DATA` (`flopshot.synth.sets.clubs`). The largest spin: "
+        + ", ".join(f"{c} {CLUB_DATA[c].spin_rate_rpm[1]:.0f} rpm" for c in TURN_CLUBS)
+        + ".",
+        "",
+        md_table(TURN_HEADER, turn_rows()),
     ]
     for name in ("full", "realistic", "ci"):
         folder = root / name
