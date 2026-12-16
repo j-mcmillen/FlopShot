@@ -14,8 +14,6 @@ import fnmatch
 import json
 import logging
 import shutil
-import subprocess
-import sys
 import warnings
 from datetime import UTC, datetime
 from pathlib import Path
@@ -625,14 +623,3 @@ def test_the_command_is_installed() -> None:
 
     scripts = {e.name: e.value for e in entry_points(group="console_scripts")}
     assert scripts.get("flopshot-synth") == "flopshot.synth.cli:main"
-
-
-def test_the_synth_package_does_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.synth, flopshot.synth.session, flopshot.synth.truth, "
-        "flopshot.synth.cli; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "bad = [m for m in sys.modules if m.split('.')[0] in qt]; "
-        "sys.exit(1 if bad else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

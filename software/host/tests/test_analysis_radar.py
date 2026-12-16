@@ -15,8 +15,6 @@ from __future__ import annotations
 
 import math
 import os
-import subprocess
-import sys
 import time
 
 import numpy as np
@@ -581,15 +579,6 @@ def test_a_late_microphone_time_is_not_the_hint():
     no_mic = _record(c, mic=False)
     assert radar_input(late) == radar_input(no_mic)
     assert radar_input(late).ball_speed_mps == pytest.approx(c.ball_speed_mps, rel=0.02)
-
-
-def test_the_radar_module_does_not_import_qt():
-    code = (
-        "import sys\n"
-        "import flopshot.analysis.radar\n"
-        "assert not any(m.startswith(('PySide6', 'PyQt')) for m in sys.modules)\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_the_version_and_the_defaults_of_the_documents():

@@ -22,8 +22,6 @@ from __future__ import annotations
 
 import math
 import re
-import subprocess
-import sys
 from dataclasses import replace
 
 import numpy as np
@@ -496,16 +494,6 @@ def test_a_measured_spin_takes_precedence_in_analyse_record(analysed, monkeypatc
     assert res.quality.values["spin_rate_rpm"].value == 6400.0
     assert res.quality.values["spin_rate_rpm"].method == "pattern"
     assert res.quality.values["spin_axis_deg"].value == 3.0
-
-
-def test_the_spin_model_does_not_import_qt():
-    code = (
-        "import sys\n"
-        "import flopshot.analysis.spinmodel\n"
-        "qt = ('PySide6', 'shiboken6', 'pyqtgraph', 'PyQt')\n"
-        "assert not any(m.startswith(qt) for m in sys.modules)\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 # ---------------------------------------------------------------- helpers

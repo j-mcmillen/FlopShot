@@ -24,8 +24,6 @@ The tests use the truth only to judge the result. The run prints the measured nu
 from __future__ import annotations
 
 import math
-import subprocess
-import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import cache
@@ -1487,14 +1485,3 @@ def test_a_calibration_error_gives_the_shot_value_bias_of_the_design(profile, di
     assert abs(bias["f A +0.1 %"][2]) < HLA_FOCAL_BIAS_MAX[(profile, distance_m)]
     # The VLA does not depend on the depth: less than 0.05 degrees for all of them.
     assert all(abs(v[1]) < 0.05 for v in bias.values())
-
-
-def test_the_position_module_does_not_import_qt():
-    code = (
-        "import sys\n"
-        "import flopshot.analysis.position\n"
-        "qt = ('PySide6', 'shiboken6', 'pyqtgraph')\n"
-        "bad = [m for m in sys.modules if m.split('.')[0] in qt]\n"
-        "assert not bad, bad\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)

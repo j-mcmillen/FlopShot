@@ -14,8 +14,6 @@ import hashlib
 import json
 import math
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -99,15 +97,6 @@ def _entries(out: Path, set_name: str) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- definitions
-
-
-def test_sets_do_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.synth.sets, flopshot.synth.sets.cli, flopshot.synth.sets.manifest; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
 def test_each_issue_bullet_has_a_set_with_a_fixed_seed() -> None:

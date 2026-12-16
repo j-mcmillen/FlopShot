@@ -1156,5 +1156,5 @@ The last line of a test run tells what the cache did, for example `render cache 
 ## Rules for the code
 
 - Read the design before you change the code.
-- The parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware` must not import Qt.
+- The parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware` must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.
 - Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.

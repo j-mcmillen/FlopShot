@@ -5,8 +5,6 @@ of the calibration input for synthetic images (``flopshot.synth.calibration``)."
 from __future__ import annotations
 
 import math
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -141,16 +139,6 @@ def test_the_context_refuses_a_wrong_radius_range() -> None:
     with pytest.raises(ValueError):
         DetectContext("a", 0, -1, 30.0, 40.0)
     assert DetectContext("b", 2, 7, 30.0, 74.0, Circle(1.0, 2.0, 3.0)).tee_zone == Circle(1, 2, 3)
-
-
-def test_the_analysis_does_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.analysis, flopshot.analysis.types, flopshot.analysis.calibration, "
-        "flopshot.analysis.detect, flopshot.analysis.errors, flopshot.analysis.geometry; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
 def test_the_lens_model_matches_opencv_and_its_inverse_returns_the_point() -> None:

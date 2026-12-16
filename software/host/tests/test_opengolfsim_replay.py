@@ -17,8 +17,6 @@ import hashlib
 import json
 import shutil
 import socket
-import subprocess
-import sys
 import threading
 import time
 import tomllib
@@ -555,17 +553,6 @@ def test_bad_arguments_and_a_folder_that_is_not_a_session(
 def test_the_help_says_that_the_send_is_an_explicit_action_not_the_live_output() -> None:
     text = session_send.build_parser().format_help()
     assert "explicit action of the user, not the live output" in " ".join(text.split())
-
-
-def test_the_command_module_does_not_import_qt() -> None:
-    code = (
-        "import sys\n"
-        "import flopshot.output.session_send\n"
-        "flopshot.output.session_send.build_parser().parse_args(['x', '--records', '1-3'])\n"
-        "bad = [m for m in sys.modules if m.startswith(('PySide', 'PyQt', 'shiboken'))]\n"
-        "assert not bad, bad\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_the_command_is_in_the_project_file_and_installed() -> None:

@@ -174,19 +174,6 @@ def test_series_chart_forms() -> None:
     assert "No attempts" in series_chart("t", [])
 
 
-def test_dataset_package_does_not_import_qt() -> None:
-    import subprocess
-    import sys
-
-    code = (
-        "import sys, flopshot.dataset, flopshot.dataset.report; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "bad = [m for m in sys.modules if m.split('.')[0] in qt]; "
-        "sys.exit(1 if bad else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
-
-
 def test_total_of_two_sessions_keeps_the_reports_of_each_record(tmp_path: Path) -> None:
     """Review data-read F1: record 1 of session b did not overwrite the false-trigger report
     of record 1 of session a in the total (the counter keeps the reports by number)."""

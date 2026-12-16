@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
 
 import cv2
 import numpy as np
@@ -160,14 +158,3 @@ def test_too_few_corners_and_corners_on_one_line_are_refused() -> None:
         "x", "a", (1280, 800), np.arange(12), pts[:12], spec, DetectSettings(min_corners=20)
     )
     assert det.reason == "few_corners"
-
-
-def test_the_calibration_package_does_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.calibration, flopshot.calibration.board, "
-        "flopshot.calibration.detect, flopshot.calibration.solve, flopshot.calibration.result, "
-        "flopshot.calibration.budget, flopshot.synth.camcal; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
