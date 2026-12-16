@@ -865,6 +865,16 @@ def test_a_stopped_run_keeps_the_shots_that_were_measured(
         return shot_line(shot)
 
     monkeypatch.setattr(lt, "_shot_line", stop_at_the_first_line)
+    # The player holds the records after the first one. Without this, the second shot (due
+    # 1 s after the first) can start before the stop on a slow computer: the session end
+    # then completes it, and 2 shots are measured. The stop comes after the first shot in
+    # each case.
+    from flopshot.sim.play import SessionPlayer
+
+    due = SessionPlayer.due
+    monkeypatch.setattr(
+        SessionPlayer, "due", lambda self, now_us: self.started == 0 and due(self, now_us)
+    )
     args = ["--size", "ci", "--set", "full-driver", "--set", "full-wedges", "--count", "2"]
     args += ["--distance", "0.6", "--every", "1", "--workers", "1"]
     args += ["--sets", str(run.cache), "--output", str(output)]
