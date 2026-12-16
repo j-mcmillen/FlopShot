@@ -54,6 +54,7 @@ from flopshot.synth.study.flashpattern.common import (
     fixed,
     step_table,
 )
+from flopshot.synth.study.flashpattern.opt2 import FIXED_UNEQUAL
 
 OPTION = "opt3"
 
@@ -283,9 +284,9 @@ ALWAYS_20 = two(FRAME, FRAME, 20_000)
 #: the pattern of today. Selected from the shots of the ``always`` run (report.md section 1).
 HYBRID_LIMIT_MPS = 24.0
 
-#: A placeholder for the fallback ``fixed-unequal``: option 2 designs that pattern, and the main
-#: session joins its numbers. This study does not run the case ``absent-fixed-unequal``.
-FIXED_UNEQUAL_PLACEHOLDER = TODAY
+#: The fallback ``fixed-unequal``: the pattern of option 2 (join step). The case
+#: ``absent-fixed-unequal`` gives the same one-frame pattern to each shot, thus its rows are the
+#: rows of ``opt2-mix8`` in the tables of option 2. It is not run again here.
 
 ALWAYS_16_VARIANT = fixed(
     "opt3-always-p16",
@@ -309,9 +310,9 @@ HYBRID_VARIANT = step_table(
     f"The hybrid of the owner: club speed below {HYBRID_LIMIT_MPS:g} m/s gives two frames "
     "(each 4 flashes 4000 us apart, frame period 16 000 us); a faster club gives one frame "
     "with the pattern of today (8 flashes, 1750 us). Fallback slowest: two frames for each "
-    "shot (= opt3-always-p16). Fallback fixed-unequal: a placeholder, option 2 gives it.",
+    "shot (= opt3-always-p16). Fallback fixed-unequal: the pattern opt2-mix8 in one frame.",
     [(HYBRID_LIMIT_MPS, ALWAYS_16), (math.inf, TODAY)],
-    fallbacks={"fixed-unequal": FIXED_UNEQUAL_PLACEHOLDER},
+    fallbacks={"fixed-unequal": FIXED_UNEQUAL},
     render_and_analyse=render_and_analyse,
 )
 

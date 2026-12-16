@@ -54,15 +54,16 @@ def test_the_steps_of_the_tables() -> None:
     assert t3.fallback("slowest") == opt1.P7500
     assert t4.fallback("slowest") == opt1.P8500
     assert t3.fallback("today") == c.TODAY
-    assert t3.fallback("fixed-unequal") == opt1.FIXED_UNEQUAL_PLACEHOLDER
+    assert t3.fallback("fixed-unequal") == opt1.FIXED_UNEQUAL
 
 
 @pytest.mark.light
 def test_the_exposure_of_the_longest_pattern() -> None:
-    # t3: 200 + 30 000 + 12 us, step 2^-5 s, ambient factor 2.
+    # t3: its longest step is 200 + 30 000 + 12 us. The row also contains the fallback
+    # fixed-unequal (opt2-mix8: 200 + 30 250 + 12 us). Step 2^-5 s, ambient factor 2.
     row = c.variant_row(opt1.T3)
     assert (row["exposure_us"], row["exposure_log2"], row["ambient_factor"]) == (
-        "30212",
+        "30462",
         "-5",
         "2.0000",
     )

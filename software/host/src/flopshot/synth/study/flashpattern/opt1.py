@@ -34,6 +34,7 @@ from flopshot.synth.study.flashpattern.common import (
     fixed,
     step_table,
 )
+from flopshot.synth.study.flashpattern.opt2 import FIXED_UNEQUAL
 
 OPTION = "opt1"
 
@@ -45,10 +46,9 @@ P4400 = equal(7, 4400)  # 26 400 us
 P7500 = equal(5, 7500)  # 30 000 us
 P8500 = equal(8, 8500)  # 59 500 us
 
-#: A placeholder for the fallback ``fixed-unequal`` (contract section 3). The agent of option 2
-#: designs the real pattern and measures it; this study does not run the case
-#: ``absent-fixed-unequal``. Short intervals at the start, long at the end.
-FIXED_UNEQUAL_PLACEHOLDER: Frames = ((0, 1750, 3500, 6000, 9500, 14000, 20000, 28000),)
+#: The fallback ``fixed-unequal`` (contract section 3): the pattern of option 2 (join step).
+#: The case ``absent-fixed-unequal`` gives the same pattern to each shot, thus its rows are the
+#: rows of ``opt2-mix8`` in the tables of option 2. It is not run again here.
 
 
 def _fixed(name: str, frames: Frames, text: str) -> Variant:
@@ -68,7 +68,7 @@ LIMIT_SLOW = 12.0
 LIMIT_MIDDLE = 20.0
 LIMIT_TODAY = 25.0
 
-FALLBACKS = {"fixed-unequal": FIXED_UNEQUAL_PLACEHOLDER}
+FALLBACKS = {"fixed-unequal": FIXED_UNEQUAL}
 
 T3 = step_table(
     f"{OPTION}-t3",
