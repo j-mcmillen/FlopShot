@@ -281,7 +281,7 @@ ALWAYS_20 = two(FRAME, FRAME, 20_000)
 
 #: The upper club speed limit (m/s) of the two-frame step of the hybrid. Faster: one frame with
 #: the pattern of today. Selected from the shots of the ``always`` run (report.md section 1).
-HYBRID_LIMIT_MPS = 20.0
+HYBRID_LIMIT_MPS = 24.0
 
 #: A placeholder for the fallback ``fixed-unequal``: option 2 designs that pattern, and the main
 #: session joins its numbers. This study does not run the case ``absent-fixed-unequal``.
