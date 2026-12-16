@@ -1,6 +1,6 @@
 # Marking pattern study: the tables
 
-Made by `python -m flopshot.synth.study.marking.tables` from the CSV files of the folders. Do not edit: make the file again. Definitions: the module text of `flopshot.synth.study.marking.tables`.
+Made by `uv run python -m flopshot.synth.study.marking.tables` from the CSV files of the folders. Do not edit: make the file again. Definitions: the module text of `flopshot.synth.study.marking.tables`.
 
 ## The candidates
 

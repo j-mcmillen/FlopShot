@@ -37,7 +37,9 @@ option without a value). ``orient_err_deg`` is the angle of the rotation from th
 measured ``R_unit_ball``. ``true_score`` (an extra column) is the score at the true
 orientation: if it is more than ``score`` + 0.002 (``search_miss``), the search of the script
 missed the best orientation (a fault of the script, not of the pattern); if not, a gross error
-is a property of the image and the pattern (a symmetry or a false match).
+is a property of the image and the pattern (a symmetry or a false match). With a placement
+error the best orientation of the true basin is not at the true orientation and scores higher
+than ``true_score``: then ``search_miss`` is a lower bound (a miss can stay hidden).
 
 Spin (vision-design.md section 8.7.1 steps 3 to 5, section 8.7 for the definitions). For each
 pair of consecutive flashes ``k, k+1`` with an image in the camera: ``q = R_{k+1} R_k^T`` (unit
