@@ -358,7 +358,13 @@ The counts: 56 (0.5 m) and 80 (0.7 m) ball images in flight, 16 shot frames, 16 
 
 ## 10. To confirm with #134
 
-(This section is written after the runs.)
+The infrared examination (#134, task V3-T11) must show these items before the pattern is used. Until then the recommendation stays provisional.
+
+1. **The contrast of the mark at 850 nm.** In this study the measurement keeps the targets with a mark albedo up to 0.7 for `a1` (a contrast (0.90 − 0.7) / 0.90 = 22 %), with the same numbers as a black mark (sweep `albedo`, section 5.4). `a1-small` loses at 0.7 (82 % of the shots in the targets). This is a synthetic ball without dimples and without gloss: a real surface needs more contrast. **Thus the study does not give a lower limit of the contrast for real images; a contrast of 44 % or more (albedo 0.5 or less) is the value with a margin in this study.** The conflict: a black mark (contrast 91 %) is not necessary for the orientation, but it is bad for the finders of today (section 9: the tee watcher finds 0 % of the black dot patterns, the analysis detector 25 % / 29 % of `a1`). A mark with an albedo of 0.5 gives 75 % / 69 % (tee watcher) and 96 % / 92 % (detector) for `a1`. #134 must measure the albedo of the marker at 850 nm, and #135 must correct the finders for the albedo that the marker gives.
+2. **The smallest mark in pixels.** At 0.7 m one pixel is 0.525 mm on the ball (camera geometry study, table `ball_size`). The small dot of A1 (3.5 mm) is 6.6 px and the large dot (5.5 mm) 10.4 px in a ball image of 81 px (section 3). #134 must show that a dot of 3.5 mm is a dark disc of approximately 7 px in a real image at 0.7 m, with a sharp edge (the lens blur of the study is 0.31 px).
+3. **The marker.** The owner ordered a paint marker with carbon black acrylic (pigment PBk7). Carbon black is usually dark also in near infrared, but this is not measured: #134 must show that the dots are dark through the 850 nm filters.
+4. **The ball surface.** The dimples (small shadows) and the gloss (a specular spot of the strobe on the ball) are not in the study. #134 must show that they do not look like a mark of the size of a dot.
+5. **The static check of #136.** A marked ball turned by known angles in front of the cameras: the orientation change that the measurement gives must agree with the known angle. This is the first real check of the orientation, before the spin of a moving ball.
 
 ## 11. Open items, decisions for the owner, and what is not done
 
