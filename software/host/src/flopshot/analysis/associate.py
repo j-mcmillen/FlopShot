@@ -364,9 +364,38 @@ def _line_cov_at(cov: np.ndarray, tau: np.ndarray) -> np.ndarray:
     return cov[:3, :3] + t * (cov[:3, 3:] + cov[3:, :3]) + t * t * cov[3:, 3:]
 
 
+def _solve3_chi2_item(rx: float, ry: float, rz: float, sm: list[list[float]]) -> float | None:
+    """Closed-form 3x3 ``r^T S^-1 r`` when ``S`` is well-conditioned, else ``None``."""
+    a00, a01, a02 = sm[0]
+    a10, a11, a12 = sm[1]
+    a20, a21, a22 = sm[2]
+    c00 = a11 * a22 - a12 * a21
+    c01 = a12 * a20 - a10 * a22
+    c02 = a10 * a21 - a11 * a20
+    det = a00 * c00 + a01 * c01 + a02 * c02
+    scale = abs(a00 * a11 * a22) + abs(a01 * a12 * a20) + abs(a02 * a10 * a21)
+    if not math.isfinite(det) or abs(det) <= 1e-12 * max(scale, 1e-30):
+        return None
+    x0 = (rx * c00 + ry * (a02 * a21 - a01 * a22) + rz * (a01 * a12 - a02 * a11)) / det
+    x1 = (rx * c01 + ry * (a00 * a22 - a02 * a20) + rz * (a02 * a10 - a00 * a12)) / det
+    x2 = (rx * c02 + ry * (a01 * a20 - a00 * a21) + rz * (a00 * a11 - a01 * a10)) / det
+    val = rx * x0 + ry * x1 + rz * x2
+    return val if math.isfinite(val) else None
+
+
 def _chi2(r: np.ndarray, s: np.ndarray) -> np.ndarray:
     """``r^T S^-1 r`` for stacks of 3-vectors and 3 x 3 matrices (the pseudo-inverse for a
     singular matrix of a degenerate observation: no exception)."""
+    batch = r.shape[:-1]
+    nb = math.prod(batch)
+    if nb == 0:
+        return np.empty(batch, dtype=np.float64)
+    if nb == 1 and s.shape[:-2] in ((), batch):
+        r0 = r.reshape(3).tolist()
+        s0 = s.reshape(3, 3).tolist()
+        val = _solve3_chi2_item(r0[0], r0[1], r0[2], s0)
+        if val is not None:
+            return np.full(batch, val, dtype=np.float64) if batch else np.float64(val)
     try:
         x = np.linalg.solve(s, r[..., None])[..., 0]
     except np.linalg.LinAlgError:
@@ -664,14 +693,35 @@ def _rest_count_range(
 def _launch_times(theta: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """For each line of sight ``d`` (n, 3): the time (s) at which the movement (without
     gravity) is nearest to it, and that distance (m)."""
+    n = d.shape[0]
+    if n == 0:
+        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
+    px, py, pz = float(theta[0]), float(theta[1]), float(theta[2])
+    vx, vy, vz = float(theta[3]), float(theta[4]), float(theta[5])
+    if n <= 32:
+        taus = np.empty(n, dtype=np.float64)
+        misses = np.empty(n, dtype=np.float64)
+        for idx, (dx, dy, dz) in enumerate(d.tolist()):
+            pd = px * dx + py * dy + pz * dz
+            vd = vx * dx + vy * dy + vz * dz
+            ax, ay, az = px - pd * dx, py - pd * dy, pz - pd * dz
+            bx, by, bz = vx - vd * dx, vy - vd * dy, vz - vd * dz
+            bb = bx * bx + by * by + bz * bz
+            t = -(ax * bx + ay * by + az * bz) / bb if bb > 0.0 else 0.0
+            cx, cy, cz = ax + bx * t, ay + by * t, az + bz * t
+            taus[idx] = t
+            misses[idx] = math.sqrt(cx * cx + cy * cy + cz * cz)
+        return taus, misses
     p, v = theta[:3], theta[3:]
-    # The parts across the line of sight: |p x d| = |p - (p . d) d| for a unit d.
     a = p[None, :] - (d @ p)[:, None] * d
     b = v[None, :] - (d @ v)[:, None] * d
-    bb = np.sum(b * b, axis=1)
-    tau = -np.sum(a * b, axis=1) / np.where(bb > 0.0, bb, 1.0)
+    bb = b[:, 0] * b[:, 0] + b[:, 1] * b[:, 1] + b[:, 2] * b[:, 2]
+    ab = a[:, 0] * b[:, 0] + a[:, 1] * b[:, 1] + a[:, 2] * b[:, 2]
+    tau = -ab / np.where(bb > 0.0, bb, 1.0)
     tau = np.where(bb > 0.0, tau, 0.0)
-    return tau, np.linalg.norm(a + b * tau[:, None], axis=1)
+    c = a + b * tau[:, None]
+    miss = np.sqrt(c[:, 0] * c[:, 0] + c[:, 1] * c[:, 1] + c[:, 2] * c[:, 2])
+    return tau, miss
 
 
 def _nearest_times(theta: np.ndarray, d: np.ndarray, gdir: np.ndarray) -> np.ndarray:
@@ -679,15 +729,55 @@ def _nearest_times(theta: np.ndarray, d: np.ndarray, gdir: np.ndarray) -> np.nda
     nearest to it (two steps of a linearisation of the path: the first is exact without
     gravity, the second corrects the gravity; over 20 ms the gravity moves the ball 2 mm)."""
     n = d.shape[0]
-    tau = np.zeros(n)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    gx, gy, gz = float(gdir[0]), float(gdir[1]), float(gdir[2])
+    px, py, pz = float(theta[0]), float(theta[1]), float(theta[2])
+    vx0, vy0, vz0 = float(theta[3]), float(theta[4]), float(theta[5])
+    if n <= 32:
+        out = np.empty(n, dtype=np.float64)
+        for idx, (dx, dy, dz) in enumerate(d.tolist()):
+            tau_i = 0.0
+            for _ in range(2):
+                g_t = GRAVITY_MPS2 * tau_i
+                g_half = 0.5 * g_t * tau_i
+                pos_x = px + vx0 * tau_i + g_half * gx
+                pos_y = py + vy0 * tau_i + g_half * gy
+                pos_z = pz + vz0 * tau_i + g_half * gz
+                vel_x = vx0 + g_t * gx
+                vel_y = vy0 + g_t * gy
+                vel_z = vz0 + g_t * gz
+                p_d = pos_x * dx + pos_y * dy + pos_z * dz
+                v_d = vel_x * dx + vel_y * dy + vel_z * dz
+                pax, pay, paz = pos_x - p_d * dx, pos_y - p_d * dy, pos_z - p_d * dz
+                vax, vay, vaz = vel_x - v_d * dx, vel_y - v_d * dy, vel_z - v_d * dz
+                vv = vax * vax + vay * vay + vaz * vaz
+                if vv > 0.0:
+                    tau_i -= (pax * vax + pay * vay + paz * vaz) / vv
+            out[idx] = tau_i
+        return out
+    dx, dy, dz = d[:, 0], d[:, 1], d[:, 2]
+    tau = np.zeros(n, dtype=np.float64)
     for _ in range(2):
-        pos = _trajectory(theta, tau, gdir)
-        vel = theta[3:] + GRAVITY_MPS2 * tau[:, None] * gdir
-        # The point pos + vel s nearest to the line {d u}: minimise |(I - d d^T)(pos + vel s)|.
-        pa = pos - np.sum(pos * d, axis=1)[:, None] * d
-        va = vel - np.sum(vel * d, axis=1)[:, None] * d
-        vv = np.sum(va * va, axis=1)
-        s = -np.sum(pa * va, axis=1) / np.where(vv > 0.0, vv, 1.0)
+        g_t = GRAVITY_MPS2 * tau
+        g_half = 0.5 * g_t * tau
+        pos_x = px + vx0 * tau + g_half * gx
+        pos_y = py + vy0 * tau + g_half * gy
+        pos_z = pz + vz0 * tau + g_half * gz
+        vel_x = vx0 + g_t * gx
+        vel_y = vy0 + g_t * gy
+        vel_z = vz0 + g_t * gz
+        p_d = pos_x * dx + pos_y * dy + pos_z * dz
+        v_d = vel_x * dx + vel_y * dy + vel_z * dz
+        pax = pos_x - p_d * dx
+        pay = pos_y - p_d * dy
+        paz = pos_z - p_d * dz
+        vax = vel_x - v_d * dx
+        vay = vel_y - v_d * dy
+        vaz = vel_z - v_d * dz
+        vv = vax * vax + vay * vay + vaz * vaz
+        pv = pax * vax + pay * vay + paz * vaz
+        s = -pv / np.where(vv > 0.0, vv, 1.0)
         tau = tau + s
     return tau
 
@@ -715,6 +805,37 @@ class _Frame:
     lines: list[_Line] = field(default_factory=list)
     #: False if the search stopped at its budget.
     complete: bool = True
+    #: The cached coordinates/covariances of ``imgs``: ``(n, 3)``, ``(n, 3)``, ``(n, 3, 3)``, bool.
+    p_all: np.ndarray = field(init=False, repr=False)
+    d_all: np.ndarray = field(init=False, repr=False)
+    cov_all: np.ndarray = field(init=False, repr=False)
+    bright_all: np.ndarray = field(init=False, repr=False)
+    grav_times: np.ndarray = field(init=False, repr=False)
+    #: Cached rest-place validity per image index keyed by placement thresholds.
+    _rest_ok_cache: dict[tuple[float, float, float], tuple[bool, ...]] = field(
+        init=False, repr=False, default_factory=dict
+    )
+    min_interval_s: float = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.imgs:
+            object.__setattr__(self, "p_all", np.array([im.p for im in self.imgs]))
+            object.__setattr__(self, "d_all", np.array([im.d for im in self.imgs]))
+            object.__setattr__(self, "cov_all", np.array([im.cov for im in self.imgs]))
+            object.__setattr__(
+                self, "bright_all", np.array([im.bright for im in self.imgs], dtype=bool)
+            )
+        else:
+            object.__setattr__(self, "p_all", np.empty((0, 3), dtype=np.float64))
+            object.__setattr__(self, "d_all", np.empty((0, 3), dtype=np.float64))
+            object.__setattr__(self, "cov_all", np.empty((0, 3, 3), dtype=np.float64))
+            object.__setattr__(self, "bright_all", np.empty(0, dtype=bool))
+        object.__setattr__(
+            self,
+            "grav_times",
+            0.5 * GRAVITY_MPS2 * (self.times_s * self.times_s)[:, None] * self.gdir,
+        )
+        object.__setattr__(self, "min_interval_s", _min_interval(self.times_s))
 
 
 def _choose_rest(
@@ -733,7 +854,7 @@ def _choose_rest(
     value."""
     times = frame.times_s
     first_tau = float(times[line.flashes[0]])
-    gap = _min_interval(times)
+    gap = frame.min_interval_s
     # The ball at rest is lit by one flash or more: the launch is after the first flash (with a
     # margin for the error of the fit).
     earliest = float(times[0]) - (0.1 * gap if math.isfinite(gap) else 0.0)
@@ -741,20 +862,31 @@ def _choose_rest(
     near_flash = 0.1 * gap if math.isfinite(gap) else 0.0
     r_first = frame.imgs[line.images[0]].obs.r
     best: tuple[bool, float, _Image] | None = None
-    used = {id(frame.imgs[k]) for k in line.images}
-    cands = [im for im in frame.imgs if id(im) not in used]
-    if not cands:
+    used = set(line.images)
+    cand_idx = [k for k in range(len(frame.imgs)) if k not in used]
+    if not cand_idx:
         return None, None, False
-    taus, misses = _launch_times(line.theta, np.array([im.d for im in cands]))
-    for im, tau, miss in zip(cands, taus.tolist(), misses.tolist(), strict=True):
+    rest_key = (
+        settings.rest_zone_margin_radii,
+        settings.rest_height_min_m,
+        settings.rest_height_max_m,
+    )
+    rest_ok = frame._rest_ok_cache.get(rest_key)
+    if rest_ok is None:
+        rest_ok = tuple(_rest_place_ok(im, frame, settings) for im in frame.imgs)
+        frame._rest_ok_cache[rest_key] = rest_ok
+    cand_idx = [k for k in cand_idx if rest_ok[k]]
+    if not cand_idx:
+        return None, None, False
+    taus, misses = _launch_times(line.theta, frame.d_all[cand_idx])
+    for k, tau, miss in zip(cand_idx, taus.tolist(), misses.tolist(), strict=True):
+        im = frame.imgs[k]
         if miss > settings.rest_line_radii * BALL_RADIUS_M:
             continue
         if not earliest <= tau < first_tau:
             continue
         ratio = im.obs.r / r_first
         if not settings.rest_radius_ratio_min <= ratio <= settings.rest_radius_ratio_max:
-            continue
-        if not _rest_place_ok(im, frame, settings):
             continue
         at_flash = False
         if not (im.obs.merged or im.rest_candidate):
@@ -790,7 +922,7 @@ def _explained(
     region, an other ball observation or the box of a club head. An unused observation that
     fits the predicted position (``fits_here``) is not an explanation: it is the image, thus
     evidence against the line (penalised as an unused image on the path)."""
-    x, y, r = (float(v) for v in circle)
+    x, y, r = float(circle[0]), float(circle[1]), float(circle[2])
     if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(r)):
         return True
     w, h = frame.size
@@ -836,8 +968,21 @@ def _hint_window(
         a0 = float(up @ (line.theta[:3] - point))
         times = []
         for h in (settings.rest_height_min_m, settings.rest_height_max_m):
-            roots = np.roots([a2, a1, a0 - h]) if abs(a2) > 0.0 else np.array([(h - a0) / a1])
-            real = [float(t.real) for t in np.atleast_1d(roots) if abs(t.imag) < 1e-12]
+            c0 = a0 - h
+            if abs(a2) > 0.0:
+                disc = a1 * a1 - 4.0 * a2 * c0
+                if disc > 0.0:
+                    sq = math.sqrt(disc)
+                    two_a = 2.0 * a2
+                    real = [(-a1 - sq) / two_a, (-a1 + sq) / two_a]
+                elif disc == 0.0:
+                    real = [-a1 / (2.0 * a2)]
+                else:
+                    real = []
+            elif abs(a1) > 0.0:
+                real = [-c0 / a1]
+            else:
+                real = []
             before = [t for t in real if t <= first_tau and a1 + 2.0 * a2 * t > 0.0]
             times.append(max(before) if before else None)
         t_lo, t_hi = times
@@ -852,6 +997,21 @@ def _hint_window(
     return lo, hi
 
 
+def _path_chi2(
+    p_u: np.ndarray,
+    c_u: np.ndarray,
+    d_u: np.ndarray,
+    theta: np.ndarray,
+    cov: np.ndarray,
+    gdir: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Nearest times and chi-square against the path ``theta`` for the selected images."""
+    tau = _nearest_times(theta, d_u, gdir)
+    r = p_u - _trajectory(theta, tau, gdir)
+    chi2 = _chi2(r, c_u + _line_cov_at(cov, tau))
+    return tau, chi2
+
+
 def _on_path(
     ims: Sequence[_Image],
     theta: np.ndarray,
@@ -859,6 +1019,8 @@ def _on_path(
     frame: _Frame,
     launch_s: float | None,
     settings: AnalysisSettings,
+    *,
+    indices: Sequence[int] | None = None,
 ) -> np.ndarray:
     """Step 5: for each image (not bright), True if it is on the path ``theta`` (in the frame
     of its camera) after the launch: its chi-square against the path at its nearest time,
@@ -866,78 +1028,101 @@ def _on_path(
     the first flash minus half an interval."""
     if not ims:
         return np.zeros(0, dtype=bool)
-    p_u = np.array([im.p for im in ims])
-    c_u = np.array([im.cov for im in ims])
-    tau = _nearest_times(theta, np.array([im.d for im in ims]), frame.gdir)
-    r = p_u - _trajectory(theta, tau, frame.gdir)
-    chi2 = _chi2(r, c_u + _line_cov_at(cov, tau))
+    if indices is not None:
+        idx = np.asarray(indices, dtype=np.intp)
+        p_u = frame.p_all[idx]
+        c_u = frame.cov_all[idx]
+        d_u = frame.d_all[idx]
+        bright = frame.bright_all[idx]
+    else:
+        p_u = np.array([im.p for im in ims])
+        c_u = np.array([im.cov for im in ims])
+        d_u = np.array([im.d for im in ims])
+        bright = np.array([im.bright for im in ims])
+    tau, chi2 = _path_chi2(p_u, c_u, d_u, theta, cov, frame.gdir)
     times = frame.times_s
     tau_lo = launch_s if launch_s is not None else float(times[0]) - 0.5 * _min_interval(times)
-    bright = np.array([im.bright for im in ims])
     return (chi2 <= settings.fit_chi2_max) & (tau >= tau_lo) & ~bright
 
 
-def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _CameraHypothesis:
+def _evaluate(
+    frame: _Frame,
+    line: _Line,
+    settings: AnalysisSettings,
+    *,
+    score_cutoff: float | None = None,
+) -> _CameraHypothesis | None:
     """Step 5 for one line: the ball at rest, the missing images, the unused images on the
-    path and the flashes at rest."""
+    path and the flashes at rest. If ``score_cutoff`` is given and the partial lower bound on
+    the score strictly exceeds it, return ``None`` (the line cannot enter the top hypotheses)."""
     times = frame.times_s
     nf = len(times)
     rest, launch, rest_at_flash = _choose_rest(frame, line, settings)
+    has_rest = rest is not None and launch is not None
+    rest_bonus = settings.image_weight if has_rest else 0.0
+    if score_cutoff is not None and line.score - rest_bonus > score_cutoff:
+        return None
     in_line = set(line.images)
     unused = [k for k in range(len(frame.imgs)) if k not in in_line and frame.imgs[k] is not rest]
-    pos = _trajectory(line.theta, times, frame.gdir)
-    circles = sphere_circles(frame.model, pos, BALL_RADIUS_M)
-    fits = np.zeros((len(unused), nf), dtype=bool)
     on_path = 0
     if unused:
         ims = [frame.imgs[k] for k in unused]
-        p_u = np.array([im.p for im in ims])
-        c_u = np.array([im.cov for im in ims])
-        # Each unused image against the prediction of each flash.
-        r = p_u[:, None, :] - pos[None, :, :]
-        s = c_u[:, None] + _line_cov_at(line.cov, times)[None]
-        fits = _chi2(r, s) <= settings.fit_chi2_max
-        # Without a ball at rest, an image on the path before the first flash is evidence too:
-        # it can be the ball at rest that this hypothesis leaves (section 8.2 step 5).
-        lo = launch if rest is not None else -math.inf
-        on_path = int(np.sum(_on_path(ims, line.theta, line.cov, frame, lo, settings)))
-    if rest is not None and launch is not None:
-        # An other image on the path before the launch (also a bright image or a merged
-        # region): the ball was at rest there, thus it can be the true ball at rest.
-        behind = [im for im in frame.imgs if im is not rest]
-        behind = [im for im in behind if all(im is not frame.imgs[k] for k in in_line)]
-        if behind:
-            p_b = np.array([im.p for im in behind])
-            c_b = np.array([im.cov for im in behind])
-            tau_b = _nearest_times(line.theta, np.array([im.d for im in behind]), frame.gdir)
-            r_b = p_b - _trajectory(line.theta, tau_b, frame.gdir)
-            chi2_b = _chi2(r_b, c_b + _line_cov_at(line.cov, tau_b))
+        u_idx = np.asarray(unused, dtype=np.intp)
+        p_u = frame.p_all[u_idx]
+        c_u = frame.cov_all[u_idx]
+        d_u = frame.d_all[u_idx]
+        bright_u = frame.bright_all[u_idx]
+        # ``unused`` and the images checked for being behind the launch are the exact same subset,
+        # so evaluate nearest times and chi2 once for both checks.
+        tau_u, chi2_u = _path_chi2(p_u, c_u, d_u, line.theta, line.cov, frame.gdir)
+        fits_path = chi2_u <= settings.fit_chi2_max
+        tau_lo = launch if has_rest else -math.inf
+        on_path = int(np.sum(fits_path & (tau_u >= tau_lo) & ~bright_u))
+        if has_rest:
+            assert launch is not None
+            # An other image on the path before the launch (also a bright image or a merged
+            # region): the ball was at rest there, thus it can be the true ball at rest.
             speed = max(line.speed_mps, 1e-9)
             early = launch - BALL_RADIUS_M / speed
             # A merged circle of the region of the ball at rest, a quarter radius or more
             # behind it: the two circles cannot both be the ball at rest; this one can be the
             # true ball at rest and the chosen one the first image after the impact.
             region = np.array(
-                [im.obs.merged and _touches(im.obs, rest.obs) for im in behind], dtype=bool
+                [im.obs.merged and _touches(im.obs, rest.obs) for im in ims], dtype=bool
             )
-            region &= tau_b < launch - 0.25 * BALL_RADIUS_M / speed
-            fits_b = chi2_b <= settings.fit_chi2_max
-            on_path += int(np.sum(fits_b & ((tau_b < early) | region)))
+            region &= tau_u < launch - 0.25 * BALL_RADIUS_M / speed
+            on_path += int(np.sum(fits_path & ((tau_u < early) | region)))
     score = line.score + settings.unused_on_path_penalty * on_path
-    lead: list[float] = []
+    if score_cutoff is not None and score - rest_bonus > score_cutoff:
+        return None
     assigned = set(line.flashes)
+    unassigned = [j for j in range(nf) if j not in assigned]
+    lead: list[float] = []
     first = line.flashes[0]
-    for j in range(nf):
-        if j in assigned:
-            continue
-        explained = _explained(frame, circles[j], unused, fits[:, j], rest, settings)
-        if j < first:
-            if not explained:
-                lead.append(float(times[j]))
-        elif not explained:
-            score += settings.missing_image_penalty
+    if unassigned:
+        ua = np.asarray(unassigned, dtype=np.intp)
+        pos_u = line.theta[:3] + line.theta[3:] * times[ua][:, None] + frame.grav_times[ua]
+        circles_u = sphere_circles(frame.model, pos_u, BALL_RADIUS_M)
+        if unused:
+            r = p_u[:, None, :] - pos_u[None, :, :]
+            s = c_u[:, None] + _line_cov_at(line.cov, times[ua])[None]
+            fits_u = _chi2(r, s) <= settings.fit_chi2_max
+        else:
+            fits_u = np.zeros((0, len(unassigned)), dtype=bool)
+        for idx_j, j in enumerate(unassigned):
+            explained = _explained(
+                frame, circles_u[idx_j], unused, fits_u[:, idx_j], rest, settings
+            )
+            if j < first:
+                if not explained:
+                    lead.append(float(times[j]))
+            elif not explained:
+                score += settings.missing_image_penalty
+                if score_cutoff is not None and score - rest_bonus > score_cutoff:
+                    return None
     window = None
-    if rest is not None and launch is not None:
+    if has_rest:
+        assert rest is not None and launch is not None
         score -= settings.image_weight
         # The flashes that lit the circle of the ball at rest: the flashes before the launch,
         # and for a merged region also the flashes of the moving images in it (within 2.2
@@ -1087,12 +1272,16 @@ def _camera_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
     for ln in lines:
         # The score of a hypothesis is at least the line score minus the ball at rest (the
         # other parts are penalties): the later lines cannot enter the best ones.
+        cutoff: float | None = None
         if len(evaluated) >= _HYPOTHESES_PER_CAMERA:
             evaluated.sort(key=lambda h: h.score)
             del evaluated[_HYPOTHESES_PER_CAMERA:]
-            if ln.score - settings.image_weight > evaluated[-1].score:
+            cutoff = evaluated[-1].score
+            if ln.score - settings.image_weight > cutoff:
                 break
-        evaluated.append(_evaluate(frame, ln, settings))
+        hyp = _evaluate(frame, ln, settings, score_cutoff=cutoff)
+        if hyp is not None:
+            evaluated.append(hyp)
     evaluated.sort(key=lambda h: h.score)
     out = [_CameraHypothesis(frame.camera, None, {}, None, None, 0.0)]
     out.extend(evaluated[:_HYPOTHESES_PER_CAMERA])
@@ -1217,7 +1406,15 @@ def _cross_on_path(
     theta = big @ hx.line.theta
     theta[:3] += off
     cov = big @ hx.line.cov @ big.T
-    return _on_path(frame_y.imgs, theta, cov, frame_y, hx.launch_s, settings)
+    return _on_path(
+        frame_y.imgs,
+        theta,
+        cov,
+        frame_y,
+        hx.launch_s,
+        settings,
+        indices=range(len(frame_y.imgs)),
+    )
 
 
 def _joint(
@@ -1663,11 +1860,7 @@ def associate(
         hyps = {c: _camera_hypotheses(frames[c], settings) for c in CAMERAS}
         epipolar = None
         if cal is not None and frames["a"].imgs and frames["b"].imgs:
-            epipolar = epipolar_distance_px(
-                cal,
-                np.array([im.d for im in frames["a"].imgs]),
-                np.array([im.d for im in frames["b"].imgs]),
-            )
+            epipolar = epipolar_distance_px(cal, frames["a"].d_all, frames["b"].d_all)
         impact_window = None
         impact = _number(impact_us)
         if impact is not None:

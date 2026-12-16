@@ -51,6 +51,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -121,11 +122,14 @@ log = logging.getLogger(__name__)
 #: edge of the frame cuts and the circles of one ball image in step 10 (issue #241).
 #: 0.7.1: without a camera calibration the default lens is the measured lens of one unit
 #: (issue #230).
-ANALYSIS_VERSION = "0.7.1"
+#: 0.7.2: detector 1.6.1 and parallel frame detection for ClassicDetector (issue #253).
+ANALYSIS_VERSION = "0.7.2"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
 _IMAGE_MIN_PX = 16
+#: The most worker threads for parallel frame detection (issue #253; owner limit <= 4).
+_DETECT_WORKERS_MAX = 4
 
 
 # ---------------------------------------------------------------- the input
@@ -274,18 +278,18 @@ def detect_frames(
 ) -> tuple[list[FrameDetections], dict[Camera, tuple[int, int]], dict[Camera, str]]:
     """Step 1: the detections of each frame, the image size of each camera and a note for each
     camera without a usable frame."""
-    detections: list[FrameDetections] = []
+    raw_frames = _frames(inp.record)
+    detections: list[FrameDetections | None] = [None] * len(raw_frames)
     sizes: dict[Camera, tuple[int, int]] = {}
     notes: dict[Camera, str] = {}
     zones = _zones(inp)
-    for cam, fr in _frames(inp.record):
+    work: list[tuple[int, np.ndarray, DetectContext]] = []
+    for idx, (cam, fr) in enumerate(raw_frames):
         image = None if getattr(fr, "status", None) != "ok" else _frame_image(fr, inp.record_dir)
         if image is None:
             notes.setdefault(cam, "No usable frame.")
-            detections.append(
-                FrameDetections(
-                    cam, fr.frame, "no_image", (), (), 0.0, detector.name, detector.version
-                )
+            detections[idx] = FrameDetections(
+                cam, fr.frame, "no_image", (), (), 0.0, detector.name, detector.version
             )
             continue
         h, w = image.shape
@@ -308,11 +312,23 @@ def detect_frames(
             tee_zone=zones.get(cam),
             camera_model=model,
         )
-        detections.append(detector.detect(image, ctx))
+        work.append((idx, image, ctx))
+    # ``ClassicDetector`` is stateless; run up to 4 frames in parallel without altering custom
+    # or recording test detectors that may rely on sequential calls.
+    if type(detector) is ClassicDetector and len(work) >= 2:
+        workers = min(_DETECT_WORKERS_MAX, len(work))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [(idx, pool.submit(detector.detect, image, ctx)) for idx, image, ctx in work]
+            for idx, fut in futures:
+                detections[idx] = fut.result()
+    else:
+        for idx, image, ctx in work:
+            detections[idx] = detector.detect(image, ctx)
     for cam in CAMERAS:
         if cam not in sizes:
             notes.setdefault(cam, "No frame of this camera.")
-    return detections, sizes, notes
+    out = [d for d in detections if d is not None]
+    return out, sizes, notes
 
 
 # ---------------------------------------------------------------- the main function

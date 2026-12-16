@@ -47,6 +47,9 @@ _SPHERE_ITERATIONS = 8
 _DISTORTED_ITERATIONS = 4
 #: The points of the distorted outline for the least-squares circle (as the synthetic truth).
 _OUTLINE_POINTS = 64
+_OUTLINE_ANGLES = np.linspace(0.0, 2.0 * np.pi, _OUTLINE_POINTS, endpoint=False)
+_OUTLINE_COS = np.cos(_OUTLINE_ANGLES)[None, :]
+_OUTLINE_SIN = np.sin(_OUTLINE_ANGLES)[None, :]
 
 
 def nominal_camera_model(width_px: int, height_px: int) -> CameraModel:
@@ -259,25 +262,26 @@ def sphere_circles(model: CameraModel, p_cam_m: np.ndarray, radius_m: float) -> 
     small bias of its own relative to this definition.
     """
     p = np.atleast_2d(np.asarray(p_cam_m, dtype=np.float64))
-    dist = np.linalg.norm(p, axis=1)
+    px_c, py_c, pz_c = p[:, 0], p[:, 1], p[:, 2]
+    dist = np.sqrt(px_c * px_c + py_c * py_c + pz_c * pz_c)
     alpha = np.arcsin(np.clip(radius_m / dist, 0.0, 1.0))
-    theta = np.arccos(np.clip(p[:, 2] / dist, -1.0, 1.0))
-    lateral = np.hypot(p[:, 0], p[:, 1])
+    theta = np.arccos(np.clip(pz_c / dist, -1.0, 1.0))
+    lateral = np.hypot(px_c, py_c)
     safe = np.where(lateral > 0.0, lateral, 1.0)
-    ux = np.where(lateral > 0.0, p[:, 0] / safe, 1.0)
-    uy = np.where(lateral > 0.0, p[:, 1] / safe, 0.0)
+    ux = np.where(lateral > 0.0, px_c / safe, 1.0)
+    uy = np.where(lateral > 0.0, py_c / safe, 0.0)
     centre, radius = _outline(theta, alpha)
     cx, cy = centre * ux, centre * uy
     if not has_distortion(model):
-        xy = to_pixels(model, cx, cy)
-        return np.column_stack([xy, radius * model.fx_px])
+        return np.column_stack(
+            [model.fx_px * cx + model.cx_px, model.fy_px * cy + model.cy_px, radius * model.fx_px]
+        )
     _, radial, across = _half_axes(theta, alpha)
-    s = np.linspace(0.0, 2.0 * np.pi, _OUTLINE_POINTS, endpoint=False)
-    cs, sn = np.cos(s)[None, :], np.sin(s)[None, :]
+    cs, sn = _OUTLINE_COS, _OUTLINE_SIN
     px = cx[:, None] + radial[:, None] * cs * ux[:, None] - across[:, None] * sn * uy[:, None]
     py = cy[:, None] + radial[:, None] * cs * uy[:, None] + across[:, None] * sn * ux[:, None]
-    pts = to_pixels(model, px.ravel(), py.ravel())
-    return _kasa(pts[:, 0].reshape(px.shape), pts[:, 1].reshape(py.shape))
+    xd, yd = distort(model, px, py)
+    return _kasa(model.fx_px * xd + model.cx_px, model.fy_px * yd + model.cy_px)
 
 
 def _kasa(x: np.ndarray, y: np.ndarray) -> np.ndarray:

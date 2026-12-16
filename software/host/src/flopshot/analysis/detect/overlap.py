@@ -82,8 +82,11 @@ CONVERGED_PX = 2e-3
 COST_RTOL = 1e-5
 #: The first phase uses a grid of COARSE_GRID x COARSE_GRID samples in a pixel near an
 #: outline (faster); the second phase the grid of step 6a, at most FINE_ITERATIONS times.
-COARSE_GRID = 2
+COARSE_GRID = 1
 FINE_ITERATIONS = 4
+#: Stopping tolerances for the coarse first phase when followed by the fine phase.
+_COARSE_COST_RTOL = 1e-3
+_COARSE_CONVERGED_PX = 0.03
 #: The pixels of the fit: within ``WINDOW_OUT_PX`` of a disc. Farther than ``DEEP_PX`` inside a
 #: disc and from each outline, one pixel of each ``DEEP_GRID`` x ``DEEP_GRID``.
 WINDOW_OUT_PX = shading.WINDOW_OUT_PX
@@ -91,8 +94,6 @@ DEEP_PX = 4.0
 DEEP_GRID = 3
 #: The noise of the image: the pixels inside a disc and at least this far from each outline.
 NOISE_OUTLINE_PX = 3.0
-#: The numerical steps of the derivatives of the centre and of the radius (px).
-_GEOMETRY_STEP_PX = 0.02
 #: The samples of the outline band are made again after a move of more than this (px).
 RESAMPLE_PX = 0.5
 #: A sphere that the image does not need: its brightness is less than this part of the median
@@ -215,53 +216,102 @@ def _union_fit(
     radius of disc ``k`` is ``a + b s_k``. Returns the centres, ``a``, ``b`` and the robust RMS
     of the outline residuals (px)."""
     n = centres.shape[0]
+    n_pts = len(pts)
+    n_par = 2 * n + 2
     p = np.concatenate([centres.ravel(), [a, b]])
     lam = 1e-2
+    px_pts = np.ascontiguousarray(pts[:, 0])
+    py_pts = np.ascontiguousarray(pts[:, 1])
+    px_col = px_pts[:, None]
+    py_col = py_pts[:, None]
+    rows = np.arange(n_pts)
+    dx_buf = np.empty((n_pts, n), dtype=np.float64)
+    dy_buf = np.empty((n_pts, n), dtype=np.float64)
+    d_buf = np.empty((n_pts, n), dtype=np.float64)
+    jtj_buf = np.empty((n_par, n_par), dtype=np.float64)
+    a_buf = np.empty((n_par, n_par), dtype=np.float64)
+    g_buf = np.empty(n_par, dtype=np.float64)
+    mx, my, ux, uy, inv_scale = axis.mx, axis.my, axis.ux, axis.uy, 1.0 / axis.scale
+    ux_s = ux * inv_scale
+    uy_s = uy * inv_scale
+    ar = np.arange(n)
 
-    def unpack(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def residuals(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         c = q[: 2 * n].reshape(n, 2)
-        s = axis.s(c[:, 0], c[:, 1])
-        return c, q[2 * n] + q[2 * n + 1] * s, s
-
-    def residuals(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        c, r, _ = unpack(q)
-        d = np.hypot(pts[:, None, 0] - c[None, :, 0], pts[:, None, 1] - c[None, :, 1])
-        e = d - r[None, :]
-        k = np.argmin(e, axis=1)
-        rows = np.arange(len(pts))
-        return e[rows, k], k, d[rows, k]
+        s = ((c[:, 0] - mx) * ux + (c[:, 1] - my) * uy) * inv_scale
+        r = q[2 * n] + q[2 * n + 1] * s
+        np.subtract(px_col, c[None, :, 0], out=dx_buf)
+        np.subtract(py_col, c[None, :, 1], out=dy_buf)
+        np.multiply(dx_buf, dx_buf, out=d_buf)
+        np.multiply(dy_buf, dy_buf, out=dx_buf)
+        np.add(d_buf, dx_buf, out=d_buf)
+        np.sqrt(d_buf, out=d_buf)
+        np.subtract(d_buf, r[None, :], out=d_buf)
+        k = np.argmin(d_buf, axis=1)
+        ek = d_buf[rows, k]
+        return ek, k, ek + r[k], s
 
     def weights(res: np.ndarray) -> np.ndarray:
         a_ = np.abs(res)
         return np.where(a_ <= OUTLINE_HUBER_PX, 1.0, OUTLINE_HUBER_PX / np.maximum(a_, 1e-9))
 
-    res, k, d = residuals(p)
-    cost = float(np.sum(weights(res) * res * res))
+    res, k, d, s = residuals(p)
+    w = weights(res)
+    cost = float(np.sum(w * res * res))
     for _ in range(OUTLINE_ITERATIONS):
-        c, _, _ = unpack(p)
-        bb = p[2 * n + 1]
-        rows = np.arange(len(pts))
-        jac = np.zeros((len(pts), 2 * n + 2))
+        c = p[: 2 * n].reshape(n, 2)
+        bb = float(p[2 * n + 1])
         dd = np.maximum(d, 1e-9)
-        jac[rows, 2 * k] = -(pts[:, 0] - c[k, 0]) / dd - bb * axis.ux / axis.scale
-        jac[rows, 2 * k + 1] = -(pts[:, 1] - c[k, 1]) / dd - bb * axis.uy / axis.scale
-        jac[:, 2 * n] = -1.0
-        jac[:, 2 * n + 1] = -axis.s(c[k, 0], c[k, 1])
-        w = weights(res)
-        jtw = jac.T * w
-        jtj = jtw @ jac
-        g = -(jtw @ res)
+        jx = -(px_pts - c[k, 0]) / dd - bb * ux_s
+        jy = -(py_pts - c[k, 1]) / dd - bb * uy_s
+        jb = -s[k]
+        wjx = w * jx
+        wjy = w * jy
+        wr = w * res
+        jtj_buf.fill(0.0)
+        jtj_buf[2 * ar, 2 * ar] = np.bincount(k, weights=wjx * jx, minlength=n)
+        jtj_buf[2 * ar + 1, 2 * ar + 1] = np.bincount(k, weights=wjy * jy, minlength=n)
+        xy_v = np.bincount(k, weights=wjx * jy, minlength=n)
+        jtj_buf[2 * ar, 2 * ar + 1] = xy_v
+        jtj_buf[2 * ar + 1, 2 * ar] = xy_v
+        ja_x = -np.bincount(k, weights=wjx, minlength=n)
+        ja_y = -np.bincount(k, weights=wjy, minlength=n)
+        jb_x = np.bincount(k, weights=wjx * jb, minlength=n)
+        jb_y = np.bincount(k, weights=wjy * jb, minlength=n)
+        jtj_buf[2 * ar, 2 * n] = ja_x
+        jtj_buf[2 * n, 2 * ar] = ja_x
+        jtj_buf[2 * ar + 1, 2 * n] = ja_y
+        jtj_buf[2 * n, 2 * ar + 1] = ja_y
+        jtj_buf[2 * ar, 2 * n + 1] = jb_x
+        jtj_buf[2 * n + 1, 2 * ar] = jb_x
+        jtj_buf[2 * ar + 1, 2 * n + 1] = jb_y
+        jtj_buf[2 * n + 1, 2 * ar + 1] = jb_y
+        w_sum = float(np.sum(w))
+        w_jb = float(np.sum(w * jb))
+        jtj_buf[2 * n, 2 * n] = w_sum
+        jtj_buf[2 * n, 2 * n + 1] = -w_jb
+        jtj_buf[2 * n + 1, 2 * n] = -w_jb
+        jtj_buf[2 * n + 1, 2 * n + 1] = float(np.sum(w * jb * jb))
+        g_buf[0 : 2 * n : 2] = -np.bincount(k, weights=wjx * res, minlength=n)
+        g_buf[1 : 2 * n : 2] = -np.bincount(k, weights=wjy * res, minlength=n)
+        g_buf[2 * n] = float(np.sum(wr))
+        g_buf[2 * n + 1] = -float(np.sum(wr * jb))
+        diag_jtj = np.diag(jtj_buf) + 1e-6
         accepted = False
+        small = False
         for _ in range(8):
+            np.copyto(a_buf, jtj_buf)
+            a_buf.flat[:: n_par + 1] += lam * diag_jtj
             try:
-                step = np.linalg.solve(jtj + lam * np.diag(np.diag(jtj) + 1e-6), g)
+                step = np.linalg.solve(a_buf, g_buf)
             except np.linalg.LinAlgError:
                 break
             q = p + step
-            r2, k2, d2 = residuals(q)
-            c2 = float(np.sum(weights(r2) * r2 * r2))
+            r2, k2, d2, s2 = residuals(q)
+            w2 = weights(r2)
+            c2 = float(np.sum(w2 * r2 * r2))
             if c2 <= cost:
-                p, res, k, d, accepted = q, r2, k2, d2, True
+                p, res, k, d, s, w, accepted = q, r2, k2, d2, s2, w2, True
                 small = cost - c2 <= 1e-6 * cost
                 cost = c2
                 lam = max(lam / 10.0, 1e-9)
@@ -269,7 +319,7 @@ def _union_fit(
             lam *= 10.0
         if not accepted or small:
             break
-    c, _, _ = unpack(p)
+    c = p[: 2 * n].reshape(n, 2)
     robust = float(1.4826 * np.median(np.abs(res)))
     return c, float(p[2 * n]), float(p[2 * n + 1]), robust
 
@@ -278,10 +328,22 @@ def _disc_union(
     shape: tuple[int, int], x0: int, y0: int, circles: list[tuple[float, float, float]]
 ) -> np.ndarray:
     h, w = shape
-    yy, xx = np.mgrid[y0 : y0 + h, x0 : x0 + w]
     out = np.zeros(shape, dtype=bool)
+    xs = np.arange(x0, x0 + w, dtype=np.float64)
+    ys = np.arange(y0, y0 + h, dtype=np.float64)
     for cx, cy, r in circles:
-        out |= (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
+        if not math.isfinite(cx + cy + r):
+            continue
+        ar = abs(r)
+        bx0 = max(0, math.floor(cx - ar) - x0)
+        bx1 = min(w, math.ceil(cx + ar) + 1 - x0)
+        by0 = max(0, math.floor(cy - ar) - y0)
+        by1 = min(h, math.ceil(cy + ar) + 1 - y0)
+        if bx0 >= bx1 or by0 >= by1:
+            continue
+        dx2 = (xs[bx0:bx1] - cx) ** 2
+        dy2 = (ys[by0:by1] - cy) ** 2
+        out[by0:by1, bx0:bx1] |= (dy2[:, None] + dx2[None, :]) <= r * r
     return out
 
 
@@ -351,11 +413,70 @@ def _outline_start(
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class _Ball:
-    """The pixels of one sphere: the indices into the pixels of the fit, and the samples."""
+class _PackedSamples:
+    """Flattened samples when total count fits inside one shading chunk."""
 
-    idx: np.ndarray
-    samples: shading._Samples
+    dx: np.ndarray
+    dy: np.ndarray
+    dz: np.ndarray
+    weight: np.ndarray
+    sample_ball_id: np.ndarray
+    sample_slot: np.ndarray
+    sample_pix: np.ndarray
+    slices: tuple[tuple[int, int, np.ndarray], ...]
+    n_slots: int
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _BallSamples:
+    """Per-sphere samples for a joint shading fit."""
+
+    samples: tuple[shading._Samples, ...]
+    pix_indices: tuple[np.ndarray, ...]
+    across: float
+    packed: _PackedSamples | None = None
+
+
+def _window_frame(
+    lens: shading._Lens, spheres: list[tuple[float, float, float]], shape: tuple[int, int]
+) -> tuple[list[tuple[float, float, float]], int, int, int, int, float, float, float] | None:
+    """Window bounds and background-plane coordinates for ``spheres``."""
+    h, w = shape
+    circles = []
+    for xc, yc, rc in spheres:
+        o = shading._outline(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
+        circles.append(o if o is not None else (xc, yc, rc))
+    reach = max(c[2] for c in circles) + WINDOW_OUT_PX
+    bx0 = max(0, math.floor(min(c[0] for c in circles) - reach))
+    bx1 = min(w, math.ceil(max(c[0] for c in circles) + reach) + 1)
+    by0 = max(0, math.floor(min(c[1] for c in circles) - reach))
+    by1 = min(h, math.ceil(max(c[1] for c in circles) + reach) + 1)
+    if bx1 - bx0 < 5 or by1 - by0 < 5:
+        return None
+    cxw, cyw = 0.5 * (bx0 + bx1 - 1), 0.5 * (by0 + by1 - 1)
+    half = max(1.0, 0.5 * math.hypot(bx1 - bx0, by1 - by0))
+    return circles, bx0, bx1, by0, by1, cxw, cyw, half
+
+
+def _prune_params(
+    p: np.ndarray,
+    keep: list[bool],
+    old_frame: tuple[float, float, float],
+    new_frame: tuple[float, float, float],
+) -> np.ndarray:
+    """Slice joint-fit parameters to ``keep`` spheres and remap background plane."""
+    n = len(keep)
+    keep_arr = np.asarray(keep, dtype=bool)
+    c = p[: 2 * n].reshape(n, 2)[keep_arr].ravel()
+    ab_l = p[2 * n : 2 * n + 5]
+    amps = p[2 * n + 5 : 3 * n + 5][keep_arr]
+    b0, bx0, by0 = float(p[3 * n + 5]), float(p[3 * n + 6]), float(p[3 * n + 7])
+    cx_old, cy_old, half_old = old_frame
+    cx_new, cy_new, half_new = new_frame
+    b_new = b0 + bx0 * (cx_new - cx_old) / half_old + by0 * (cy_new - cy_old) / half_old
+    bx_new = bx0 * (half_new / half_old)
+    by_new = by0 * (half_new / half_old)
+    return np.concatenate([c, ab_l, amps, [b_new, bx_new, by_new]])
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -421,11 +542,12 @@ def unshaded(image: np.ndarray, circles: list[tuple[float, float, float]]) -> li
         if x1 <= x0 or y1 <= y0 or not r > SHADED_BAND_PX:
             out.append(k)
             continue
-        yy, xx = np.mgrid[y0:y1, x0:x1]
-        own = (xx - x) ** 2 + (yy - y) ** 2 <= (r - SHADED_BAND_PX) ** 2
+        xs = np.arange(x0, x1, dtype=np.float64)[None, :]
+        ys = np.arange(y0, y1, dtype=np.float64)[:, None]
+        own = (xs - x) ** 2 + (ys - y) ** 2 <= (r - SHADED_BAND_PX) ** 2
         for j, (ox, oy, orr) in enumerate(circles):
             if j != k:
-                own &= (xx - ox) ** 2 + (yy - oy) ** 2 > orr * orr
+                own &= (xs - ox) ** 2 + (ys - oy) ** 2 > orr * orr
         n = int(np.count_nonzero(own))
         if n == 0 or np.count_nonzero(img[y0:y1, x0:x1][own] < SHADED_LEVEL) < SHADED_FREE_MIN * n:
             out.append(k)
@@ -519,16 +641,35 @@ def fit_overlap(
     spheres = [shading._start_centre(lens, cx, cy, r) for cx, cy, r in circles]
     coarse = ((COARSE_GRID, ITERATIONS),)
     got2 = None
-    for _ in range(PRUNE_PASSES + 1):
-        got2 = _shading_fit(img, use, background, lens, spheres, axis, coarse)
+    p_init: np.ndarray | None = None
+    for prune_pass in range(PRUNE_PASSES + 1):
+        got2 = _shading_fit(
+            img,
+            use,
+            background,
+            lens,
+            spheres,
+            axis,
+            coarse,
+            p_init,
+            early_prune=prune_pass < PRUNE_PASSES,
+            final=False,
+        )
         if got2 is None:
             return None
-        fitted, keep, _ = got2
-        if all(keep) or not any(keep):
+        fitted, keep, p_out = got2
+        if all(keep) or not any(keep) or prune_pass == PRUNE_PASSES:
             break
         # A sphere that the image does not need (a weak brightness, or the same image as an
         # other sphere): the coarse fit again without it, from the fitted values.
-        spheres = [s for s, k in zip(fitted.spheres, keep, strict=True) if k]
+        old_win = _window_frame(lens, list(fitted.spheres), img.shape)
+        kept_spheres = [s for s, k in zip(fitted.spheres, keep, strict=True) if k]
+        new_win = _window_frame(lens, kept_spheres, img.shape)
+        if old_win is not None and new_win is not None:
+            p_init = _prune_params(p_out, keep, old_win[5:], new_win[5:])
+        else:
+            p_init = None
+        spheres = kept_spheres
         circles = [c for c, k in zip(circles, keep, strict=True) if k]
     assert got2 is not None
     fitted, _, p = got2
@@ -563,6 +704,9 @@ def _shading_fit(
     axis: _Axis,
     phases: tuple[tuple[int, int], ...],
     p_start: np.ndarray | None = None,
+    *,
+    early_prune: bool = False,
+    final: bool = True,
 ) -> tuple[OverlapFit, list[bool], np.ndarray] | None:
     """Stage 2 from the start spheres (xc, yc, rc), or from all the parameters ``p_start`` of an
     earlier fit of the same spheres. ``phases``: for each phase the samples across a pixel near
@@ -571,88 +715,373 @@ def _shading_fit(
     n = len(spheres)
     h, w = img.shape
     law = _Law(lens, axis)
-    circles = []
-    for xc, yc, rc in spheres:
-        o = shading._outline(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
-        circles.append(o if o is not None else (xc, yc, rc))
-    reach = max(c[2] for c in circles) + WINDOW_OUT_PX
-    bx0 = max(0, math.floor(min(c[0] for c in circles) - reach))
-    bx1 = min(w, math.ceil(max(c[0] for c in circles) + reach) + 1)
-    by0 = max(0, math.floor(min(c[1] for c in circles) - reach))
-    by1 = min(h, math.ceil(max(c[1] for c in circles) + reach) + 1)
-    if bx1 - bx0 < 5 or by1 - by0 < 5:
+    win_frame = _window_frame(lens, spheres, (h, w))
+    if win_frame is None:
         return None
-    yy, xx = np.mgrid[by0:by1, bx0:bx1]
-    dist = np.stack([np.hypot(xx - cx, yy - cy) - r for cx, cy, r in circles])  # (n, h, w)
-    near = np.min(dist, axis=0)
+    circles, bx0, bx1, by0, by1, cxw, cyw, half = win_frame
+    bh, bw = by1 - by0, bx1 - bx0
+    xs_w = np.arange(bx0, bx1, dtype=np.float64)
+    ys_w = np.arange(by0, by1, dtype=np.float64)
+    near = np.full((bh, bw), WINDOW_OUT_PX + 1.0, dtype=np.float64)
+    outline = np.full((bh, bw), DEEP_PX + 1.0, dtype=np.float64)
+    pad_dist = max(WINDOW_OUT_PX, DEEP_PX) + 1.0
+    for cx, cy, r in circles:
+        rk_box = r + pad_dist
+        lx0 = max(0, math.floor(cx - rk_box) - bx0)
+        lx1 = min(bw, math.ceil(cx + rk_box) + 1 - bx0)
+        ly0 = max(0, math.floor(cy - rk_box) - by0)
+        ly1 = min(bh, math.ceil(cy + rk_box) + 1 - by0)
+        if lx0 >= lx1 or ly0 >= ly1:
+            continue
+        dk = np.sqrt((ys_w[ly0:ly1, None] - cy) ** 2 + (xs_w[None, lx0:lx1] - cx) ** 2) - r
+        np.minimum(near[ly0:ly1, lx0:lx1], dk, out=near[ly0:ly1, lx0:lx1])
+        np.minimum(outline[ly0:ly1, lx0:lx1], np.abs(dk), out=outline[ly0:ly1, lx0:lx1])
     sel = near <= WINDOW_OUT_PX
     if use is not None:
         sel &= use[by0:by1, bx0:bx1]
-    outline = np.min(np.abs(dist), axis=0)
     # Far from each outline, one pixel of each DEEP_GRID x DEEP_GRID (the light changes slowly).
     deep = (near < 0.0) & (outline > DEEP_PX)
-    sel &= ~(deep & ((xx % DEEP_GRID != 0) | (yy % DEEP_GRID != 0)))
-    px = xx[sel].astype(np.float64)
-    py = yy[sel].astype(np.float64)
-    obs = img[by0:by1, bx0:bx1][sel].astype(np.float64)
+    gx_skip = (np.arange(bx0, bx1) % DEEP_GRID != 0)[None, :]
+    gy_skip = (np.arange(by0, by1) % DEEP_GRID != 0)[:, None]
+    sel &= ~(deep & (gx_skip | gy_skip))
+    iy, ix = np.nonzero(sel)
+    px = xs_w[ix]
+    py = ys_w[iy]
+    obs = img[by0:by1, bx0:bx1][iy, ix].astype(np.float64)
     m = obs.size
     if m < 50 * n:
         return None
     sat = obs >= 255.0
-    cxw, cyw = 0.5 * (bx0 + bx1 - 1), 0.5 * (by0 + by1 - 1)
-    half = max(1.0, 0.5 * math.hypot(bx1 - bx0, by1 - by0))
     bu, bv = (px - cxw) / half, (py - cyw) / half
-    near_px = near[sel]
-    own = [dist[k][sel] for k in range(n)]
-    outside = near_px > 1.5
-    bg0 = float(np.median(obs[outside])) if np.count_nonzero(outside) > 20 else background
-    amps = []
-    for k in range(n):
-        alone = own[k] < -0.2 * circles[k][2]
-        for j in range(n):
-            if j != k:
-                alone &= own[j] > 0.0
-        vals = obs[alone] if np.count_nonzero(alone) > 10 else obs[own[k] < 0.0]
-        amps.append(max(float(np.percentile(vals, 95)) - bg0, 10.0) if vals.size else 100.0)
     # The parameters: xc_k, yc_k (2 n), a, b (the law), the light (3), A_k (n), B, Bx, By.
     i_ab, i_l, i_a = 2 * n, 2 * n + 2, 2 * n + 5
     i_b = 3 * n + 5
     n_par = 3 * n + 8
-    sc = np.array([[s[0], s[1]] for s in spheres], dtype=np.float64)
-    a0, b0 = law.start(sc[:, 0], sc[:, 1], np.array([s[2] for s in spheres]))
-    p = np.zeros(n_par)
-    p[:i_ab] = sc.ravel()
-    p[i_ab], p[i_ab + 1] = a0, b0
-    p[i_a:i_b] = amps
-    p[i_b] = bg0
     if p_start is not None:
         p = np.array(p_start, dtype=np.float64)
+    else:
+        near_px = near[iy, ix]
+        own = [np.sqrt((px - cx) ** 2 + (py - cy) ** 2) - r for cx, cy, r in circles]
+        outside = near_px > 1.5
+        bg0 = float(np.median(obs[outside])) if np.count_nonzero(outside) > 20 else background
+        amps = []
+        for k in range(n):
+            alone = own[k] < -0.2 * circles[k][2]
+            for j in range(n):
+                if j != k:
+                    alone &= own[j] > 0.0
+            vals = obs[alone] if np.count_nonzero(alone) > 10 else obs[own[k] < 0.0]
+            amps.append(max(float(np.percentile(vals, 95)) - bg0, 10.0) if vals.size else 100.0)
+        sc = np.array([[s[0], s[1]] for s in spheres], dtype=np.float64)
+        a0, b0 = law.start(sc[:, 0], sc[:, 1], np.array([s[2] for s in spheres]))
+        p = np.zeros(n_par)
+        p[:i_ab] = sc.ravel()
+        p[i_ab], p[i_ab + 1] = a0, b0
+        p[i_a:i_b] = amps
+        p[i_b] = bg0
+    px_rays = lens.rays(px, py)
+    f = lens.f
+    fx_px = lens.model.fx_px
+    fy_px = lens.model.fy_px
+    cx_px = lens.model.cx_px
+    cy_px = lens.model.cy_px
 
     def geometry(q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         c = q[:i_ab].reshape(n, 2)
         return c, law.rc(q[i_ab], q[i_ab + 1], c[:, 0], c[:, 1])
 
-    def balls_of(q: np.ndarray, grid: tuple[np.ndarray, np.ndarray]) -> list[_Ball]:
+    def balls_of(
+        q: np.ndarray,
+        grid: tuple[np.ndarray, np.ndarray],
+        sub_cache: shading._SubRayCache | None = None,
+    ) -> _BallSamples:
         c, rk = geometry(q)
-        out = []
+        smps: list[shading._Samples] = []
+        pix_idxs: list[np.ndarray] = []
+        total_samp = 0
         for k in range(n):
-            d = np.hypot(px - c[k, 0], py - c[k, 1])
-            idx = np.flatnonzero(d <= rk[k] * 1.02 + shading.EDGE_BAND_PX + 3.0)
+            lim = rk[k] * 1.02 + shading.EDGE_BAND_PX + 3.0
+            idx = np.flatnonzero((px - c[k, 0]) ** 2 + (py - c[k, 1]) ** 2 <= lim * lim)
             pk = np.array([c[k, 0], c[k, 1], rk[k], 0.0, 0.0, 0.0])
-            out.append(_Ball(idx, shading._samples(lens, px[idx], py[idx], pk, grid)))
-        return out
+            c_rays = (px_rays[0][idx], px_rays[1][idx], px_rays[2][idx])
+            s = shading._samples(
+                lens,
+                px[idx],
+                py[idx],
+                pk,
+                grid,
+                center_rays=c_rays,
+                sub_cache=sub_cache,
+                sub_indices=idx,
+                edge_cache=None,
+            )
+            smps.append(s)
+            pix_idxs.append(idx)
+            total_samp += s.owner.size
+        packed: _PackedSamples | None = None
+        if 0 < total_samp <= shading._SHADE_CHUNK:
+            dx_l = [s.rays[0] for s in smps]
+            dy_l = [s.rays[1] for s in smps]
+            dz_l = [s.rays[2] for s in smps]
+            w_l = [s.weight for s in smps]
+            sball_l: list[np.ndarray] = []
+            sslot_l: list[np.ndarray] = []
+            slices: list[tuple[int, int, np.ndarray]] = []
+            slot_off = 0
+            for k, (s, idx) in enumerate(zip(smps, pix_idxs, strict=True)):
+                sball_l.append(np.full(s.owner.size, k, dtype=np.intp))
+                sslot_l.append(s.owner + slot_off)
+                n_px = s.n_pixels
+                slices.append((slot_off, slot_off + n_px, idx))
+                slot_off += n_px
+            pix_flat_all = np.concatenate(pix_idxs)
+            sample_slot_all = np.concatenate(sslot_l)
+            packed = _PackedSamples(
+                dx=np.concatenate(dx_l),
+                dy=np.concatenate(dy_l),
+                dz=np.concatenate(dz_l),
+                weight=np.concatenate(w_l),
+                sample_ball_id=np.concatenate(sball_l),
+                sample_slot=sample_slot_all,
+                sample_pix=pix_flat_all[sample_slot_all],
+                slices=tuple(slices),
+                n_slots=slot_off,
+            )
+        return _BallSamples(
+            samples=tuple(smps),
+            pix_indices=tuple(pix_idxs),
+            across=math.sqrt(grid[0].size),
+            packed=packed,
+        )
 
-    def sphere_params(q: np.ndarray, k: int, c: np.ndarray, rk: np.ndarray):
-        dk = 1.0 / math.sin(math.atan(max(float(rk[k]), 1e-3) / lens.f))
-        lrel = q[i_l : i_l + 3] / dk
-        return np.array([c[k, 0], c[k, 1], rk[k], lrel[0], lrel[1], lrel[2]]), dk
+    def _sphere_arrays(c: np.ndarray, rk: np.ndarray, across: float) -> tuple[np.ndarray, ...]:
+        rc = np.maximum(rk, 1e-3)
+        alpha = np.arctan(rc / f)
+        sin_a = np.sin(alpha)
+        dist = 1.0 / sin_a
+        ux = (c[:, 0] - cx_px) / fx_px
+        uy = (c[:, 1] - cy_px) / fy_px
+        inv_r0 = 1.0 / np.sqrt(ux * ux + uy * uy + 1.0)
+        c0x, c0y, c0z = ux * inv_r0, uy * inv_r0, inv_r0
+        cx, cy, cz = dist * c0x, dist * c0y, dist * c0z
+        active = rk > 1e-3
+        dalpha_r = np.where(active, f / (f * f + rc * rc), 0.0)
+        ddist_r = np.where(active, -dist * (f / rc) * dalpha_r, 0.0)
+        half_band = 0.5 / (f * across)
+        a_lo = alpha + half_band
+        a_hi = alpha - half_band
+        cos_lo = np.where(a_lo < math.pi, np.cos(a_lo), -2.0)
+        cos_hi = np.where(a_hi > 0.0, np.cos(a_hi), 2.0)
+        return (
+            cx,
+            cy,
+            cz,
+            c0x,
+            c0y,
+            c0z,
+            dist,
+            sin_a,
+            alpha,
+            inv_r0,
+            dalpha_r,
+            ddist_r,
+            cos_lo,
+            cos_hi,
+        )
 
-    def model(q: np.ndarray, balls: list[_Ball]) -> np.ndarray:
+    jac_buf = np.empty((n_par, m), dtype=np.float64)
+    shade_work = shading._ShadeWork()
+
+    def _eval_batch(
+        q: np.ndarray, balls: _BallSamples, *, need_jac: bool
+    ) -> tuple[np.ndarray, np.ndarray | None]:
         c, rk = geometry(q)
         val = q[i_b] + q[i_b + 1] * bu + q[i_b + 2] * bv
-        for k, ball in enumerate(balls):
-            pk, _ = sphere_params(q, k, c, rk)
-            val[ball.idx] += q[i_a + k] * shading._shade(lens, ball.samples, pk)[0]
+        (
+            cx,
+            cy,
+            cz,
+            c0x,
+            c0y,
+            c0z,
+            dist,
+            sin_a,
+            alpha,
+            inv_r0,
+            dalpha_r,
+            ddist_r,
+            cos_lo,
+            cos_hi,
+        ) = _sphere_arrays(c, rk, balls.across)
+        amps = q[i_a:i_b]
+        lx, ly, lz = float(q[i_l]), float(q[i_l + 1]), float(q[i_l + 2])
+        jac: np.ndarray | None = None
+        if need_jac:
+            d_a, d_b, d_x, d_y = law.derivatives(q[i_ab], q[i_ab + 1], c[:, 0], c[:, 1])
+            jac = jac_buf
+            jac[:i_b] = 0.0
+            jac[i_b] = 1.0
+            jac[i_b + 1] = bu
+            jac[i_b + 2] = bv
+            ab_0 = jac[i_ab]
+            ab_1 = jac[i_ab + 1]
+            l_0 = jac[i_l]
+            l_1 = jac[i_l + 1]
+            l_2 = jac[i_l + 2]
+        single_sample = balls.across == 1.0
+        pkd = balls.packed
+        if pkd is not None:
+            lit_idx, val_l, jl_l, jg_l = shading._shade_sparse_chunk(
+                pkd.dx,
+                pkd.dy,
+                pkd.dz,
+                pkd.weight,
+                f,
+                fx_px,
+                fy_px,
+                balls.across,
+                cx,
+                cy,
+                cz,
+                c0x,
+                c0y,
+                c0z,
+                dist,
+                sin_a,
+                alpha,
+                inv_r0,
+                dalpha_r,
+                ddist_r,
+                lx,
+                ly,
+                lz,
+                cos_lo,
+                cos_hi,
+                need_light=need_jac,
+                need_geom=need_jac,
+                ball_id=pkd.sample_ball_id,
+                scale_light_with_dist=False,
+                work=shade_work,
+            )
+            if lit_idx.size:
+                pix_l = pkd.sample_pix[lit_idx]
+                bid_l = pkd.sample_ball_id[lit_idx]
+                amp_l = amps[bid_l]
+                val += np.bincount(pix_l, weights=amp_l * val_l, minlength=m)
+                if need_jac:
+                    assert jac is not None and jl_l is not None and jg_l is not None
+                    slot_l = lit_idx if single_sample else pkd.sample_slot[lit_idx]
+                    if single_sample:
+                        sh_all = np.zeros(pkd.n_slots, dtype=np.float64)
+                        sh_all[slot_l] = val_l
+                        jg0 = np.zeros(pkd.n_slots, dtype=np.float64)
+                        jg0[slot_l] = jg_l[0]
+                        jg1 = np.zeros(pkd.n_slots, dtype=np.float64)
+                        jg1[slot_l] = jg_l[1]
+                        jg2 = np.zeros(pkd.n_slots, dtype=np.float64)
+                        jg2[slot_l] = jg_l[2]
+                    else:
+                        sh_all = np.bincount(slot_l, weights=val_l, minlength=pkd.n_slots)
+                        jg0 = np.bincount(slot_l, weights=jg_l[0], minlength=pkd.n_slots)
+                        jg1 = np.bincount(slot_l, weights=jg_l[1], minlength=pkd.n_slots)
+                        jg2 = np.bincount(slot_l, weights=jg_l[2], minlength=pkd.n_slots)
+                    for k, (s0, s1, b_idx) in enumerate(pkd.slices):
+                        amp_k = float(amps[k])
+                        dr_k = amp_k * jg2[s0:s1]
+                        jac[2 * k, b_idx] = amp_k * jg0[s0:s1] + dr_k * float(d_x[k])
+                        jac[2 * k + 1, b_idx] = amp_k * jg1[s0:s1] + dr_k * float(d_y[k])
+                        jac[i_a + k, b_idx] = sh_all[s0:s1]
+                    dr_l = amp_l * jg_l[2]
+                    jac[i_ab] = np.bincount(pix_l, weights=dr_l * d_a[bid_l], minlength=m)
+                    jac[i_ab + 1] = np.bincount(pix_l, weights=dr_l * d_b[bid_l], minlength=m)
+                    jac[i_l] = np.bincount(pix_l, weights=amp_l * jl_l[0], minlength=m)
+                    jac[i_l + 1] = np.bincount(pix_l, weights=amp_l * jl_l[1], minlength=m)
+                    jac[i_l + 2] = np.bincount(pix_l, weights=amp_l * jl_l[2], minlength=m)
+            if need_jac:
+                assert jac is not None
+                jac[:, val >= 255.0] = 0.0
+                return val, jac
+            return val, None
+        for k in range(n):
+            sk = balls.samples[k]
+            if not sk.n_pixels:
+                continue
+            lit_idx, val_s, jl_s, jg_s = shading._shade_sparse(
+                sk.rays[0],
+                sk.rays[1],
+                sk.rays[2],
+                sk.weight,
+                f,
+                fx_px,
+                fy_px,
+                sk.across,
+                float(cx[k]),
+                float(cy[k]),
+                float(cz[k]),
+                float(c0x[k]),
+                float(c0y[k]),
+                float(c0z[k]),
+                float(dist[k]),
+                float(sin_a[k]),
+                float(alpha[k]),
+                float(inv_r0[k]),
+                float(dalpha_r[k]),
+                float(ddist_r[k]),
+                lx,
+                ly,
+                lz,
+                float(cos_lo[k]),
+                float(cos_hi[k]),
+                need_light=need_jac,
+                need_geom=need_jac,
+                scale_light_with_dist=False,
+                work=shade_work,
+            )
+            if not lit_idx.size:
+                continue
+            idx_k = balls.pix_indices[k]
+            amp_k = float(amps[k])
+            if single_sample:
+                pix_l = idx_k[lit_idx]
+                val[pix_l] += amp_k * val_s
+                if need_jac:
+                    assert jac is not None and jl_s is not None and jg_s is not None
+                    dr_k = amp_k * jg_s[2]
+                    jac[2 * k, pix_l] = amp_k * jg_s[0] + dr_k * float(d_x[k])
+                    jac[2 * k + 1, pix_l] = amp_k * jg_s[1] + dr_k * float(d_y[k])
+                    jac[i_a + k, pix_l] = val_s
+                    ab_0[pix_l] += dr_k * float(d_a[k])
+                    ab_1[pix_l] += dr_k * float(d_b[k])
+                    l_0[pix_l] += amp_k * jl_s[0]
+                    l_1[pix_l] += amp_k * jl_s[1]
+                    l_2[pix_l] += amp_k * jl_s[2]
+            else:
+                own_l = sk.owner[lit_idx] if lit_idx.size != sk.owner.size else sk.owner
+                m_k = sk.n_pixels
+                sh_k = np.bincount(own_l, weights=val_s, minlength=m_k)
+                val[idx_k] += amp_k * sh_k
+                if need_jac:
+                    assert jac is not None and jl_s is not None and jg_s is not None
+                    jg0 = np.bincount(own_l, weights=jg_s[0], minlength=m_k)
+                    jg1 = np.bincount(own_l, weights=jg_s[1], minlength=m_k)
+                    jg2 = np.bincount(own_l, weights=jg_s[2], minlength=m_k)
+                    dr_k = amp_k * jg2
+                    jac[2 * k, idx_k] = amp_k * jg0 + dr_k * float(d_x[k])
+                    jac[2 * k + 1, idx_k] = amp_k * jg1 + dr_k * float(d_y[k])
+                    jac[i_a + k, idx_k] = sh_k
+                    ab_0[idx_k] += dr_k * float(d_a[k])
+                    ab_1[idx_k] += dr_k * float(d_b[k])
+                    l_0[idx_k] += amp_k * np.bincount(own_l, weights=jl_s[0], minlength=m_k)
+                    l_1[idx_k] += amp_k * np.bincount(own_l, weights=jl_s[1], minlength=m_k)
+                    l_2[idx_k] += amp_k * np.bincount(own_l, weights=jl_s[2], minlength=m_k)
+        if need_jac:
+            assert jac is not None
+            jac[:, val >= 255.0] = 0.0
+            return val, jac
+        return val, None
+
+    def model(q: np.ndarray, balls: _BallSamples) -> np.ndarray:
+        val, _ = _eval_batch(q, balls, need_jac=False)
         return val
 
     def residuals(val: np.ndarray) -> np.ndarray:
@@ -660,64 +1089,53 @@ def _shading_fit(
         res[(val >= 255.0) & sat] = 0.0
         return res
 
-    def cost_of(res: np.ndarray) -> float:
-        return float(np.sum(shading._robust(res) * res * res))
-
-    def jacobian(q: np.ndarray, balls: list[_Ball]) -> tuple[np.ndarray, np.ndarray]:
-        c, rk = geometry(q)
-        d_a, d_b, d_x, d_y = law.derivatives(q[i_ab], q[i_ab + 1], c[:, 0], c[:, 1])
-        # The transposed Jacobian (one row for each parameter): the rows of one parameter are
-        # contiguous, thus the writes of the pixels of one sphere are fast.
-        jac = np.zeros((n_par, m))
-        val = q[i_b] + q[i_b + 1] * bu + q[i_b + 2] * bv
-        for k, ball in enumerate(balls):
-            pk, dk = sphere_params(q, k, c, rk)
-            sh, jl = shading._shade(lens, ball.samples, pk, light_jac=True)
-            assert jl is not None
-            amp = q[i_a + k]
-            val[ball.idx] += amp * sh
-            derivs = []
-            for j in range(3):
-                qq = pk.copy()
-                qq[j] += _GEOMETRY_STEP_PX
-                moved = shading._shade(lens, ball.samples, qq)[0]
-                derivs.append(amp * (moved - sh) / _GEOMETRY_STEP_PX)
-            dr = derivs[2]
-            jac[2 * k, ball.idx] = derivs[0] + dr * d_x[k]
-            jac[2 * k + 1, ball.idx] = derivs[1] + dr * d_y[k]
-            jac[i_ab, ball.idx] += dr * d_a[k]
-            jac[i_ab + 1, ball.idx] += dr * d_b[k]
-            jac[i_l : i_l + 3, ball.idx] += (amp / dk) * jl.T
-            jac[i_a + k, ball.idx] = sh
-        jac[i_b] = 1.0
-        jac[i_b + 1] = bu
-        jac[i_b + 2] = bv
-        jac[:, val >= 255.0] = 0.0
+    def jacobian(q: np.ndarray, balls: _BallSamples) -> tuple[np.ndarray, np.ndarray]:
+        val, jac = _eval_batch(q, balls, need_jac=True)
+        assert jac is not None
         return jac, val
 
     lam = 1e-3
     converged = False
     it = 0
     jtj = np.eye(n_par)
+    jtw_buf = np.empty((n_par, m), dtype=np.float64)
+    a_mat_buf = np.empty((n_par, n_par), dtype=np.float64)
+    balls: _BallSamples
+    grid = shading.sub_grid(phases[0][0])
+    last_val: np.ndarray | None = None
+    dirty = True
+    sub_cache: shading._SubRayCache | None = (
+        None if phases[0][0] == 1 else shading._SubRayCache(lens, px, py, grid)
+    )
+    at = geometry(p)
+    phase_conv_px = CONVERGED_PX if final else _COARSE_CONVERGED_PX
+    phase_cost_rtol = COST_RTOL if final else _COARSE_COST_RTOL
     for grid_n, max_it in phases:
         grid = shading.sub_grid(grid_n)
-        balls = balls_of(p, grid)
+        if grid_n != phases[0][0]:
+            sub_cache = None if grid_n == 1 else shading._SubRayCache(lens, px, py, grid)
+        balls = balls_of(p, grid, sub_cache)
         at = geometry(p)
         converged = False
+        dirty = True
         for _ in range(max_it):
             it += 1
             jac, val = jacobian(p, balls)
             res = residuals(val)
             wts = shading._robust(res)
-            jtw = jac * wts
-            jtj = jtw @ jac.T
-            g = jtw @ res
+            np.multiply(jac, wts, out=jtw_buf)
+            np.matmul(jtw_buf, jac.T, out=jtj)
+            g = jtw_buf @ res
             cost = float(np.sum(wts * res * res))
+            diag_jtj = np.diag(jtj) + 1e-12
             accepted = None
             new_cost = cost
+            next_val: np.ndarray | None = None
             for _ in range(10):
+                np.copyto(a_mat_buf, jtj)
+                a_mat_buf.flat[:: n_par + 1] += lam * diag_jtj
                 try:
-                    step = np.linalg.solve(jtj + lam * np.diag(np.diag(jtj) + 1e-12), g)
+                    step = np.linalg.solve(a_mat_buf, g)
                 except np.linalg.LinAlgError:
                     return None
                 q = p + step
@@ -728,36 +1146,57 @@ def _shading_fit(
                 if np.any(rq <= 1.0) or not np.all(np.isfinite(rq)):
                     lam *= 10.0
                     continue
-                new_cost = cost_of(residuals(model(q, balls)))
+                vq = model(q, balls)
+                rq_res = residuals(vq)
+                new_cost = float(np.sum(shading._robust(rq_res) * rq_res * rq_res))
                 if new_cost <= cost:
                     accepted = step
                     p = q
+                    next_val = vq
                     lam = max(lam / 10.0, 1e-9)
                     break
                 lam *= 10.0
             if accepted is None:
+                last_val = val
+                dirty = False
                 converged = True
                 break
+            dirty = True
+            last_val = next_val
+            # Stop early in prune passes when a sphere has clearly collapsed below the prune
+            # threshold instead of burning all remaining iterations on its ill-conditioned block.
+            if early_prune and it >= 6 and n >= 2:
+                amps_cur = p[i_a:i_b]
+                if float(np.min(amps_cur)) < 0.30 * float(np.median(amps_cur)):
+                    break
+                c_cur, r_cur = geometry(p)
+                if _early_collapsed(lens, c_cur, r_cur):
+                    break
             # The samples of the outline band are made again after a large move.
             cq, rq = geometry(p)
             if max(float(np.max(np.abs(cq - at[0]))), float(np.max(np.abs(rq - at[1])))) > (
                 RESAMPLE_PX
             ):
-                balls = balls_of(p, grid)
+                balls = balls_of(p, grid, sub_cache)
                 at = (cq, rq)
             if (
-                float(np.max(np.abs(accepted[:i_ab]))) < CONVERGED_PX
-                or cost - new_cost <= COST_RTOL * cost
+                float(np.max(np.abs(accepted[:i_ab]))) < phase_conv_px
+                or cost - new_cost <= phase_cost_rtol * cost
             ):
                 converged = True
                 break
     # The uncertainty with the samples of the last phase (the grid of step 6a in the fine phase).
-    balls = balls_of(p, grid)
-    jac, val = jacobian(p, balls)
-    res = residuals(val)
-    jtw = jac * shading._robust(res)
-    jtj = jtw @ jac.T
-    res = residuals(val)
+    if dirty or last_val is None:
+        cq, rq = geometry(p)
+        if max(float(np.max(np.abs(cq - at[0]))), float(np.max(np.abs(rq - at[1])))) > RESAMPLE_PX:
+            balls = balls_of(p, grid, sub_cache)
+        jac, val = jacobian(p, balls)
+        res = residuals(val)
+        np.multiply(jac, shading._robust(res), out=jtw_buf)
+        np.matmul(jtw_buf, jac.T, out=jtj)
+    else:
+        val = last_val
+        res = residuals(val)
     used = ~((val >= 255.0) & sat)
     n_used = int(used.sum())
     if n_used < 50:
@@ -776,37 +1215,54 @@ def _shading_fit(
         if o is None:
             return None
         outlines.append(o)
-    win = img[by0:by1, bx0:bx1].astype(np.float64)
-    dist_f = np.stack([np.hypot(xx - ox, yy - oy) - orr for ox, oy, orr in outlines])
-    smooth = (
-        (np.min(dist_f, axis=0) < -NOISE_OUTLINE_PX)
-        & (np.min(np.abs(dist_f), axis=0) > NOISE_OUTLINE_PX)
-        & (img[by0:by1, bx0:bx1] < 255)
-    )
-    noise = shading._noise_dn(win, smooth)
+    noise = math.nan
+    if final:
+        win = img[by0:by1, bx0:bx1].astype(np.float64)
+        inside_any = np.zeros((bh, bw), dtype=bool)
+        near_outline = np.zeros((bh, bw), dtype=bool)
+        for ox, oy, orr in outlines:
+            r_box = orr + NOISE_OUTLINE_PX + 1.0
+            lx0 = max(0, math.floor(ox - r_box) - bx0)
+            lx1 = min(bw, math.ceil(ox + r_box) + 1 - bx0)
+            ly0 = max(0, math.floor(oy - r_box) - by0)
+            ly1 = min(bh, math.ceil(oy + r_box) + 1 - by0)
+            if lx0 >= lx1 or ly0 >= ly1:
+                continue
+            d2 = (ys_w[ly0:ly1, None] - oy) ** 2 + (xs_w[None, lx0:lx1] - ox) ** 2
+            if orr > NOISE_OUTLINE_PX:
+                inside_any[ly0:ly1, lx0:lx1] |= d2 < (orr - NOISE_OUTLINE_PX) ** 2
+            lo_r = max(0.0, orr - NOISE_OUTLINE_PX)
+            hi_r = orr + NOISE_OUTLINE_PX
+            near_outline[ly0:ly1, lx0:lx1] |= (d2 >= lo_r * lo_r) & (d2 <= hi_r * hi_r)
+        smooth = inside_any & (~near_outline) & (img[by0:by1, bx0:bx1] < 255)
+        noise = shading._noise_dn(win, smooth)
     out: list[OverlapBall] = []
     for k in range(n):
         ox, oy, orr = outlines[k]
         block = cov[2 * k : 2 * k + 2, 2 * k : 2 * k + 2]
         if not np.all(np.isfinite(block)):
             return None
-        c_sig = math.sqrt(max(0.0, float(np.linalg.eigvalsh(block)[-1])))
-        grad = np.zeros(n_par)
-        grad[i_ab], grad[i_ab + 1] = d_a[k], d_b[k]
-        grad[2 * k], grad[2 * k + 1] = d_x[k], d_y[k]
-        r_sig = math.sqrt(max(0.0, float(grad @ cov @ grad)))
-        others = [outlines[j] for j in range(n) if j != k]
-        overlap, free_arc = _cover(ox, oy, orr, others)
-        step = min(
-            (math.hypot(ox - qx, oy - qy) / (2.0 * orr) for qx, qy, _ in others),
-            default=math.inf,
-        )
-        mine = (np.hypot(px - ox, py - oy) <= orr) & used
-        rob = (
-            float(1.4826 * np.median(np.abs(res[mine])))
-            if np.count_nonzero(mine) > 10
-            else math.nan
-        )
+        if final:
+            c_sig = math.sqrt(max(0.0, float(np.linalg.eigvalsh(block)[-1])))
+            grad = np.zeros(n_par)
+            grad[i_ab], grad[i_ab + 1] = d_a[k], d_b[k]
+            grad[2 * k], grad[2 * k + 1] = d_x[k], d_y[k]
+            r_sig = math.sqrt(max(0.0, float(grad @ cov @ grad)))
+            others = [outlines[j] for j in range(n) if j != k]
+            overlap, free_arc = _cover(ox, oy, orr, others)
+            step = min(
+                (math.hypot(ox - qx, oy - qy) / (2.0 * orr) for qx, qy, _ in others),
+                default=math.inf,
+            )
+            mine = ((px - ox) ** 2 + (py - oy) ** 2 <= orr * orr) & used
+            rob = (
+                float(1.4826 * np.median(np.abs(res[mine])))
+                if np.count_nonzero(mine) > 10
+                else math.nan
+            )
+        else:
+            c_sig = r_sig = 0.0
+            overlap, free_arc, step, rob = 0.0, 360.0, math.inf, math.nan
         out.append(
             OverlapBall(
                 x=ox,
@@ -837,6 +1293,35 @@ def _shading_fit(
     return fit, keep, p
 
 
+def _early_collapsed(lens: shading._Lens, c_cur: np.ndarray, r_cur: np.ndarray) -> bool:
+    """True when two spheres are close enough in distorted outline space to trigger pruning."""
+    diff = c_cur[:, None, :] - c_cur[None, :, :]
+    dist2 = np.sum(diff * diff, axis=2)
+    np.fill_diagonal(dist2, math.inf)
+    rsum = (r_cur[:, None] + r_cur[None, :]) * 0.15
+    if not bool(np.any(dist2 < rsum * rsum)):
+        return False
+    n = c_cur.shape[0]
+    outlines = [
+        shading._outline(
+            lens,
+            np.array([float(c_cur[k, 0]), float(c_cur[k, 1]), float(r_cur[k]), 0.0, 0.0, 0.0]),
+        )
+        for k in range(n)
+    ]
+    for i in range(n):
+        oi = outlines[i]
+        if oi is None:
+            continue
+        for j in range(i + 1, n):
+            oj = outlines[j]
+            if oj is None:
+                continue
+            if math.hypot(oi[0] - oj[0], oi[1] - oj[1]) < 0.95 * PRUNE_STEP_D * (oi[2] + oj[2]):
+                return True
+    return False
+
+
 def _needed(balls: list[OverlapBall]) -> list[bool]:
     """For each sphere, if the image needs it: not if its brightness is less than
     ``PRUNE_AMPLITUDE_FRACTION`` x the median brightness, and of two spheres nearer than
@@ -860,6 +1345,16 @@ def _needed(balls: list[OverlapBall]) -> list[bool]:
     return keep
 
 
+_COVER_UNIT = (np.arange(24) + 0.5) / 24.0 * 2.0 - 1.0
+_COVER_GX, _COVER_GY = np.meshgrid(_COVER_UNIT, _COVER_UNIT)
+_COVER_INSIDE = _COVER_GX * _COVER_GX + _COVER_GY * _COVER_GY <= 1.0
+_COVER_GX_IN = _COVER_GX[_COVER_INSIDE]
+_COVER_GY_IN = _COVER_GY[_COVER_INSIDE]
+_COVER_ANGLES = np.linspace(0.0, 2.0 * math.pi, 360, endpoint=False)
+_COVER_COS = np.cos(_COVER_ANGLES)
+_COVER_SIN = np.sin(_COVER_ANGLES)
+
+
 def _cover(
     x: float, y: float, r: float, others: list[tuple[float, float, float]]
 ) -> tuple[float, float]:
@@ -867,12 +1362,8 @@ def _cover(
     and the angle of its outline outside the other discs (360 points)."""
     if not others:
         return 0.0, 360.0
-    g = (np.arange(24) + 0.5) / 24.0 * 2.0 - 1.0
-    gx, gy = np.meshgrid(g, g)
-    inside = gx * gx + gy * gy <= 1.0
-    qx, qy = x + r * gx[inside], y + r * gy[inside]
-    a = np.linspace(0.0, 2.0 * math.pi, 360, endpoint=False)
-    ex, ey = x + r * np.cos(a), y + r * np.sin(a)
+    qx, qy = x + r * _COVER_GX_IN, y + r * _COVER_GY_IN
+    ex, ey = x + r * _COVER_COS, y + r * _COVER_SIN
     covered = np.zeros(qx.shape, dtype=bool)
     hidden = np.zeros(ex.shape, dtype=bool)
     for ox, oy, orr in others:
