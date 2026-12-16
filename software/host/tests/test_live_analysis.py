@@ -586,6 +586,52 @@ def test_the_session_end_names_the_records_that_its_wait_did_not_cover(
     assert any("1 shot records have no live analysis result (records 1)" in t for t in texts)
 
 
+def test_a_write_result_during_the_wait_of_the_session_end_can_check_the_disk(
+    tmp_path: Path,
+) -> None:
+    """Issue #293: the write result of a shot record comes during the wait of the live
+    analysis at the session end (a slow computer). Its check of the free disk space needs the
+    disk job runner: the runner closes after the wait. The record gets its live analysis and
+    its output, and the session end has no error."""
+    rig = _real_writer_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    bridge = rig.core.opengolfsim
+    assert isinstance(bridge, FakeBridge)
+    writer = rig.real_writer  # type: ignore[attr-defined]
+    gate = threading.Event()
+    real_write = writer._write_record
+
+    def held_write(record: Any, t0: float) -> Any:
+        gate.wait(10.0)  # the record is written only when the wait of the session end starts
+        return real_write(record, t0)
+
+    writer._write_record = held_write
+    real_finish = rig.core._finish_live_analysis
+    disk_closed_at_wait: list[bool] = []
+
+    def finish(limit_s: float) -> None:
+        disk_closed_at_wait.append(rig.disk_jobs.closed)
+        assert writer.pending >= 1  # the record is not written yet
+        gate.set()  # its WRITTEN result comes during the wait
+        real_finish(limit_s)
+
+    rig.core._finish_live_analysis = finish  # type: ignore[method-assign]
+    try:
+        _one_shot(rig)
+        rig.core._link = None  # no grace time at the end
+        rig.core.end_session()
+    finally:
+        gate.set()
+        writer.close(10.0)
+    assert disk_closed_at_wait == [False]
+    assert rig.disk_jobs.closed  # the runner closes at the end
+    assert "disk" in [d.tag for d in rig.disk_jobs.after_close]  # the check of the late record
+    (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+    assert event.ok and event.number == 1
+    assert bridge.written == [(1, True)]
+    texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+    assert not any("have no live analysis result" in t for t in texts)
+
+
 # ---------------------------------------------------------------- the app (played shots)
 
 
