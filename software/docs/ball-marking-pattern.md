@@ -536,4 +536,31 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 
 ## 11. Open items, decisions for the owner, and what is not done
 
-(This section is written after the runs.)
+### 11.1 Decisions for the owner
+
+1. **The pattern.** The recommendation is `a1` (section 2); the second-best is `lines-3-wide`. The selection changes the design. It stays provisional until #134.
+2. **The ink.** The black marker that the owner ordered, or a dark grey mark (albedo approximately 0.5) that helps the finders of today (section 2, section 9). This decision needs the result of #134.
+3. **The correction of the placement error** (section 8.5): measure the real dots of each ball once, or accept the placement error of the jig. This is for #103.
+4. **The turn count with a longer time between the flashes** (section 7.3): the back spin prior is sufficient up to 3500 µs and 4400 µs for the clubs of `CLUB_DATA`; at 8500 µs a second method is necessary. This depends on #98 and #286, and is for #104.
+
+### 11.2 Open items for the later tasks
+
+- #103: the orientation code; a detector that does not take a dark dot for the outline (section 9.4); a circle error of approximately 0.5 px or less (section 5.4).
+- #104: the turn count (section 7.3); an outlier rejection of the orientations (the study has none: one gross error makes the spin of the shot wrong).
+- #135: the tee watcher and a marked ball; the ball type in the labels (section 9.4).
+- #134: the items of section 10. #136: the static check.
+- The jig: print it and do the checks of the jig README (the nib width is not measured).
+
+### 11.3 What is not done
+
+- No real image. No dimples, no gloss, no dirt, no wear of the dots. The light model of the measurement is the light model of the renderer (section 4.4).
+- The circle error is a Gaussian error, independent for each flash. A bias of the real detector (for example the bias toward the strobe of the risks table of vision-plan.md) is not in the study.
+- The ball is alone in the crop: no club, no mat, no other ball image of the same frame.
+- One seed (102). 24 shots in the runs `full` and `realistic`, 10 shots in the sweeps. The 95 % values of a group of 24 to 40 rows are not accurate. Differences of a few percent between two patterns are noise.
+- The sweeps change one value at a time. Combinations (for example a weak contrast and a large placement error) are not tested.
+- The sweep `dt` uses full swings, not chips. The slow chips of the flash pattern study were not run.
+- Two or more missing or false dots were not tested.
+- `a1-big` and `a1-equal` are not in the sweeps (they are equal to `a1` in the realistic run).
+- The fragment study uses the finders of today. The study corrected no finder.
+- The patches and bought printed balls were not compared (decision of the owner).
+- No reviewer examined this version. The main session did not measure the numbers again.
