@@ -29,8 +29,9 @@ the analysis (issue #103). Method: render and compare, with a search of all orie
    of 300 random orientations) from an orientation; with 4096 orientations small dots were
    missed). Then a funnel: the best ``N_KEEP`` (32) grid orientations that are more than
    12 degrees apart are refined at the coarse level; the best ``N_START`` (8) of them, more
-   than 10 degrees apart, at ``sigma`` = 4 and 2 degrees; at the fine level (``SIGMA_FINE_DEG``, all pixels) the best
-   3 (more than 4 degrees apart) and the best one more than 20 degrees from the best. The
+   than 10 degrees apart, at ``sigma`` = 4 and 2 degrees; at the fine level
+   (``SIGMA_FINE_DEG``, all pixels) the best 3 (more than 4 degrees apart) and the best one
+   more than 20 degrees from the best. The
    refinement is a pattern search: small rotations on a 3 x 3 x 3 grid (the fine level: the
    6 axis directions), the step halves when the centre is the best. In the blurred levels
    only the prediction is blurred (on the sphere); the observed albedo is taken every few
