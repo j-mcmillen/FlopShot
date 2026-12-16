@@ -479,6 +479,31 @@ def inscribed_rows(rows: list[dict[str, str]]) -> list[list[str]]:
 # ----------------------------------------------------------------- the file
 
 
+def sweep_folders(root: Path, name: str) -> list[Path]:
+    """The folders of one sweep: ``sweep/<name>/`` and ``sweep/<name>-<value>/``."""
+    sweep = root / "sweep"
+    if not sweep.exists():
+        return []
+    found = [sweep / name] + sorted(sweep.glob(f"{name}-*"))
+    return [f for f in found if (f / "orientation.csv").exists()]
+
+
+def baseline(
+    base_o: list[dict[str, str]], base_s: list[dict[str, str]], o: list[dict[str, str]]
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """The rows of the run ``realistic`` with the patterns and the shots of a sweep (the
+    shots depend only on the seed and the shot number)."""
+    if not o:
+        return [], []
+    patterns = {r["pattern"] for r in o}
+    shots = {r["shot"] for r in o}
+
+    def keep(r: dict[str, str]) -> bool:
+        return r["pattern"] in patterns and r["shot"] in shots
+
+    return [r for r in base_o if keep(r)], [r for r in base_s if keep(r)]
+
+
 def default_root() -> Path:
     return measure.default_out("x").parent
 
@@ -576,19 +601,29 @@ def make(root: Path) -> str:
         ("defect", "defect", "Defect"),
         ("band-offset", "band_offset_mm", "Band offset sigma (mm)"),
     )
+    base_o = read(root / "realistic" / "orientation.csv") if (root / "realistic").exists() else []
+    base_s = read(root / "realistic" / "spin.csv") if (root / "realistic").exists() else []
     for name, col, label in sweeps:
-        folder = root / "sweep" / name
-        if not (folder / "orientation.csv").exists():
+        folders = sweep_folders(root, name)
+        if not folders:
             continue
-        o = read(folder / "orientation.csv")
-        s = read(folder / "spin.csv")
+        o: list[dict[str, str]] = []
+        s: list[dict[str, str]] = []
+        for folder in folders:
+            o += read(folder / "orientation.csv")
+            s += read(folder / "spin.csv")
+        bo, bs = baseline(base_o, base_s, o)
         parts += [
             "",
-            f"## Sweep `{name}` (`sweep/{name}/`)",
+            f"## Sweep `{name}` ("
+            + ", ".join(f"`{f.relative_to(root).as_posix()}/`" for f in folders)
+            + ")",
             "",
-            "All distances and cameras together. Spin: all shots of the run.",
+            "All distances and cameras together. Spin: all shots of the run. The rows of the "
+            f"baseline come from `realistic/` ({len(bo)} images: the same shots and patterns; "
+            "circle 0.25 px, placement 1.5 degrees, albedo 0.08, dt 1750 us, no defect).",
             "",
-            md_table(("Pattern", label, *SWEEP_HEADER), sweep_rows(o, s, col)),
+            md_table(("Pattern", label, *SWEEP_HEADER), sweep_rows(o + bo, s + bs, col)),
         ]
         if name == "dt":
             parts += [
