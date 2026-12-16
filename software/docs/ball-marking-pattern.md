@@ -42,41 +42,70 @@ Related documents:
 
 ## 2. The recommendation in short
 
-**Recommended pattern (provisional, for the decision of the owner): `a1`, the 24 dots of the ball marking jig as they are.** 18 dots of 3.5 mm and 6 dots of 5.5 mm, at the positions of `hardware/ball-marking-jig/dot-pattern-a1.json` (the dot table of the jig README; a copy is in `flopshot/synth/objects/dot-pattern-a1.json`). Put on the ball with the jig of #261 and the paint marker. No change of the jig is necessary.
+**Recommended pattern (provisional, for the decision of the owner): `a1`, the 24 dots of the ball marking jig as they are.** 18 dots of 3.5 mm and 6 dots of 5.5 mm, at the positions of `hardware/ball-marking-jig/dot-pattern-a1.json` (the dot table of the jig README; a copy is in `flopshot/synth/objects/dot-pattern-a1.json`). The user puts it on the ball with the jig of #261 (a design that nobody printed at this time) and a marker. No change of the jig design is necessary. The ink strength (black or a dark grey) is not a part of the recommended pattern: it is an open item for #134 (section 10).
 
-**Expected accuracy** (synthetic images; the run `realistic`: a circle error of 0.25 px and a placement error of the dots of 1.5 degrees = 0.56 mm; 24 shots of all clubs, cameras A and B):
+**Why `a1`.** The accuracy of `a1` and of the best line pattern `lines-3-wide` is equal inside the noise of the study (the table "Dots against lines" below). The reasons for `a1` are the differences that are not noise:
 
-| Value | At 0.7 m (ball image approximately 81 px nominal, 82 to 85 px in the run) | At 0.5 m (approximately 114 px nominal, 115 to 118 px in the run) |
+- the ball finder of the checks and the check `ball_seen` find 100 % of the black dot patterns; three black great circles cut the ball image into 4 pieces (median) and the ball finder of the checks then finds 7 % / 11 % of the ball images in flight (section 9);
+- the margin against a false orientation: the score gap to the best other orientation is 0.35 for `a1` and 0.14 for `lines-3-wide` (median, run `realistic`), and the second orientation of the lines is the turn of 180 degrees, which gave one gross error of `lines-3-wide` with seed 7 (sections 5.5 and 6);
+- how the user makes it: the jig design of #261 makes A1; no tool exists for three great circles at given angles (section 8.2);
+- the marks in view: 2 dots or more in each view (mean 5.1), against 1 great circle or more (mean 2.5) (section 3).
+
+**Expected accuracy of `a1`** (synthetic images). The conditions of these numbers:
+
+- The run `realistic` (seed 102, 24 balls of all clubs, 96 rows: 2 cameras × 2 distances for each ball; the 4 rows of a ball are not independent, section 4.2).
+- A circle of the ball image with a Gaussian error of 0.25 px for each flash (the value of the design of the detector). **The analysis detector of today finds only 25 % / 29 % of the flight images of a black `a1` ball (section 9): #103 needs a detector that finds the marked ball.** When it finds it, the circle is good (section 5.4).
+- A placement error of the dots with σ = 1.5 degrees in each direction (95 % of the dots within 1.37 mm). **This is an assumption**: nobody printed the jig (section 8.1).
+- A black ink (albedo 0.08). The spin numbers are the same with an albedo of 0.5 (section 5.4).
+- The limits of the method (section 4.4): the light model of the measurement is the light model of the renderer, the ball has no dimples and no gloss, and each flash is rendered alone (three high-spin shots are slower than 24.4 m/s: their ball images would touch in a real frame).
+
+| Value | At 0.7 m (ball image approximately 81 px nominal; 72 to 89 px in the run) | At 0.5 m (approximately 114 px nominal; 98 to 125 px in the run) |
 | --- | --- | --- |
 | Orientation error of one flash: median / 95 % / gross (camera A; camera B) | 1.54° / 2.70° / 0 %; 1.59° / 2.73° / 0 % | 1.58° / 2.67° / 0 %; 1.66° / 2.80° / 0 % |
-| Spin, all flashes, low spin (DR, 3W, 5W): rate error 95 % / axis error 95 % / in the targets | 2.22 % / 0.54° / 100 % | 2.32 % / 0.79° / 100 % |
-| Spin, all flashes, high spin (wedges): rate / axis / in the targets | 0.30 % / 0.63° / 100 % | 0.33 % / 0.40° / 100 % |
+| Low spin (DR, 3W, 5W; 2603 rpm to 4209 rpm; 12 rows from 6 balls), **two flashes**: in the targets; rate error 95 %; axis error 95 % / largest | 11 of 12; 3.65 %; **2.94° / 3.05°** | 12 of 12; 3.27 %; 1.39° / 1.57° |
+| Low spin, all flashes: in the targets; rate 95 %; axis 95 % | 12 of 12; 2.22 %; 0.54° | 12 of 12; 2.32 %; 0.79° |
+| High spin (wedges; 7145 rpm to 10 490 rpm; 16 rows from 8 balls), two flashes: in the targets; rate 95 %; axis 95 % | 16 of 16; 2.20 %; 0.99° | 16 of 16; 2.13 %; 0.96° |
+| High spin, all flashes: in the targets; rate 95 %; axis 95 % | 16 of 16; 0.30 %; 0.63° | 16 of 16; 0.33 %; 0.40° |
+| Low end of the driver spin (run `low-spin`: DR, 1872 rpm to 2507 rpm; 24 rows from 12 balls at each distance), **two flashes**: in the targets; rate 95 %; axis 95 % / largest | 22 of 24 (2 of 12 balls); 2.86 %; **3.25° / 3.90°** | 23 of 24 (1 of 12 balls); 5.56 %; 2.82° / 4.82° |
+| Low end of the driver spin, all flashes: in the targets; rate 95 %; axis 95 % / largest | 24 of 24; 2.66 %; 1.62° / 2.09° | 24 of 24; 3.82 %; 2.27° / 2.78° |
 
-Two flashes only, all distances and cameras: rate error 2.98 % and axis error 1.87 degrees (95 %), 99 % of the shots in the targets (low spin: 3.51 % and 2.84 degrees, 96 %). The targets of Vision 8 are 10 percent and 3 degrees. With the true circle and the nominal pattern (the lower bound of the method) the orientation error is 0.057 degree (median). Source: `realistic/` and `full/`, sections 5.1 and 5.2.
+All rows together: two flashes, 95 of 96 rows in the targets (1 of 24 balls with a row outside), rate error 2.98 % and axis error 1.87 degrees (95 %); all flashes, 96 of 96 rows, 1.93 % and 0.60 degree. The targets of Vision 8 are 10 percent and 3 degrees. **The hardest case is the low spin at 0.7 m with two flashes: the axis error is at the limit of 3 degrees** (the one row outside: DR, shot 0, 0.7 m, camera A, 3.05 degrees). **At the low end of the driver spin (1800 rpm to 2600 rpm) the two-flash axis error is above the target: 3.25 degrees (95 %) at 0.7 m, and 3 of 48 rows are outside the targets. With all flashes each row is in the targets (axis error 2.27 degrees or less at 95 %).** Thus the low-spin driver needs more than two flashes (a result for #104). With the true circle and the nominal pattern (the lower bound of the method) the orientation error is 0.057 degree (median). Source: `realistic/`, `low-spin/` and `full/`; `tables.md`, tables "Comparison for each distance"; sections 5.1, 5.2 and 5.5.
 
-**Second-best pattern: `lines-3-wide`** (3 great circles of 3.5 mm, 40, 61 and 80 degrees between the normals). In the realistic run it also gives 100 % of the shots in the targets, with a smaller rate error (0.60 % against 1.93 %, 95 %, all flashes) and a larger axis error (1.38 against 0.60 degrees).
+**Second-best pattern: two answers, the owner selects.**
 
-**Dots against lines (the question of the owner: "If lines are better then we can shift").** The lines are not better. With the realistic errors, the spin of the best line pattern is equal to the spin of A1 (both 100 % in the targets); each other result is better for the dots:
+- **By the data of this study: `a1-small`** (the same 24 positions, dots of 2.5 mm and 4.0 mm). The same spin numbers as `a1` in the realistic run (96 of 96 rows with all flashes; RMS rate error of two flashes 89 rpm against 84 rpm) and with seed 7. It is better for the analysis detector of today (it finds 70 % / 61 % of the flight images, against 25 % / 29 % for `a1`) and has less dark area (2.9 % of the surface against 5.5 %). Its weak points: at a circle error of 1.0 px, 6 of 10 balls have a row outside the targets (all flashes; `a1`: 0 of 10); at a mark albedo of 0.7 (a contrast of 22 %) 33 of 40 rows stay in the targets (82 %; `a1`: 40 of 40); and the small hole of the jig is 2.5 mm for a nib of 2 mm (section 8.1).
+- **The best pattern of the other kind (lines): `lines-3-wide`** (3 great circles of 3.5 mm, 40, 61 and 80 degrees between the normals). Its accuracy is equal to `a1` inside the noise (the table below). Its weak points are the finders of the capture app (section 9), the false orientation at 180 degrees, and the tool (section 8.2).
 
-| Subject | `a1` | `lines-3-wide` | Section |
-| --- | --- | --- | --- |
-| Orientation of one flash, median / 95 % | 1.59° / 2.74° | 2.37° / 4.43° | 5.2 |
-| Spin in the targets, all flashes | 100 % | 100 % | 5.2 |
-| Margin against a false orientation (score gap, median, realistic) | 0.35 (the second at 155°) | 0.14 (the second at 180°) | 6 |
-| Placement error 3 degrees (1.1 mm): in the targets | 92 % | 78 % | 5.4 |
-| Circle error 1.0 px: in the targets, two flashes / all flashes | 78 % / 100 % | 68 % / 92 % | 5.4 |
-| One missing dot; band offset 1.0 mm | 100 % | 95 % | 8.3 |
-| Ball finder of the checks in flight / `ball_seen` (black ink, 0.5 m) | 100 % / 100 % | 7 % / 38 % | 9 |
-| Dark share of the surface | 5.5 % | 23.0 % | 3 |
-| How to make it | The jig of #261 exists | No tool; three circles at given angles are difficult | 8 |
+**Dots against lines (the question of the owner: "If lines are better then we can shift").** The plain answer: **the lines are not better, and not worse, for the accuracy.** In the first seed (102) the lines gave the smaller spin rate error and the dots the smaller spin axis error; the second seed (7) does not repeat the rate advantage. The differences that are larger than the noise are the finders, the margin against a false orientation and the tool, and they are better for the dots. The table (rows in the targets, and in brackets the balls with a row outside):
 
-The narrow lines (`lines-3`, 2.0 mm) are worse: 4 % gross errors and 84 % of the shots in the targets.
+| Subject | `a1` | `lines-3-wide` | Noise? | Section |
+| --- | --- | --- | --- | --- |
+| Seed 102, two flashes: in the targets (96 rows, 24 balls) | 95 of 96 (1 of 24) | 95 of 96 (1 of 24) | Equal | 5.2 |
+| Seed 102, two flashes: RMS rate error; rate 95 %; axis 95 % | 84 rpm; 2.98 %; 1.87° | 42 rpm; 1.70 %; 1.89° | The rate is smaller for the lines; not repeated with seed 7 | 5.2 |
+| Seed 102, all flashes: in the targets | 96 of 96 (0 of 24) | 96 of 96 (0 of 24) | Equal | 5.2 |
+| Seed 102, all flashes: RMS rate error; rate 95 %; axis 95 % | 23 rpm; 1.93 %; 0.60° | 13 rpm; 0.60 %; 1.38° | Rate smaller for the lines, axis smaller for the dots | 5.2 |
+| Seed 7, all flashes: in the targets (48 rows, 12 balls) | 48 of 48 (0 of 12) | 47 of 48 (1 of 12) | 1 ball: noise | 5.5 |
+| Seed 7, all flashes: RMS rate error; rate 95 %; axis 95 % | 11 rpm; 0.59 %; 0.50° | 21 rpm; 0.81 %; 0.97° | Rate and axis smaller for the dots | 5.5 |
+| Seed 7, two flashes: in the targets | 48 of 48 (0 of 12) | 46 of 48 (1 of 12) | 1 ball: noise | 5.5 |
+| Orientation error of one flash, median / 95 % (seed 102) | 1.59° / 2.74° | 2.37° / 4.43° | Larger for the lines, but it does not rank the patterns for the spin (section 5.3) | 5.2 |
+| Gross errors (images) | 0 (seed 102 and seed 7) | 0 (seed 102); 1 of 263, a turn of 179.2° (seed 7) | - | 5.5, 6 |
+| Placement error σ = 3° (40 rows, 10 balls): two flashes / all flashes | 34 of 40 (4) / 37 of 40 (2) | 37 of 40 (2) / 31 of 40 (3) | Up to 2 balls: noise | 5.4 |
+| Placement error σ = 5°: two flashes / all flashes | 21 of 40 (6) / 15 of 40 (7) | 31 of 40 (5) / 27 of 40 (5) | More rows for the lines; neither pattern works | 5.4 |
+| Circle error 1.0 px: two flashes / all flashes | 31 of 40 (5) / 40 of 40 (0) | 27 of 40 (6) / 37 of 40 (3) | 3 balls: at the limit of the noise | 5.4 |
+| A defect of the marking (different defects; not compared) | One missing dot: 40 of 40 | A band offset of 1.0 mm (σ): 38 of 40 | - | 8.3 |
+| Margin against a false orientation (score gap, median, realistic) | 0.35 (the second at 155°) | 0.14 (the second at 180°) | No: a property of the pattern | 6 |
+| Ball finder of the checks in flight / `ball_seen` (black ink, 0.5 m) | 100 % / 100 % | 7 % / 38 % | No | 9 |
+| Bright pieces of the ball image (median / largest, 0.5 m) | 1 / 1 | 4 / 7 | No | 9 |
+| Dark share of the surface | 5.5 % | 23.0 % | - | 3 |
+| How to make it | The jig design of #261 (nobody printed it) | No tool; three circles at given angles are difficult | - | 8 |
 
-**The variants of A1.** `a1-big`, `a1-equal` and `a1-small` give the same orientation and spin as `a1` inside the accuracy of the study (median 1.55 to 1.62 degrees, 100 % in the targets): the differences are smaller than the differences between the two cameras. `a1` comes first because the jig exists and because it is the most tolerant in the sweeps: `a1-small` loses at a weak contrast (82 % at albedo 0.7) and at a placement error of 3 degrees (78 %), and needs a hole of 2.5 mm for a nib of 2 mm. Fewer dots are worse: `a1-12` has 2 % gross errors (92 % in the targets) and fails with one missing dot (65 %); `a1-6large` fails (33 %).
+The narrow lines (`lines-3`, 2.0 mm) are worse: 4 % gross errors (turns of 180 degrees) and 81 of 96 rows in the targets with all flashes (6 of 24 balls with a row outside).
 
-**The trade-off with the finders (for #135 and #103).** A black A1 is good for the orientation, but bad for two finders of today (section 9): the tee watcher finds 0 % of the black dot patterns (a dark dot near the centre halves the largest bright disc), and the analysis detector finds only 25 % / 29 % of the flight images of `a1` (it takes the edge of a dark dot for the outline). The ball finder of the checks and `ball_seen` stay at 100 %. In this study the orientation does not need a black mark: `a1` keeps 100 % of the shots in the targets with a mark albedo of 0.5 and 0.7 (section 5.4), and with an albedo of 0.5 the tee watcher finds 75 % / 69 % and the detector 96 % / 92 % of `a1`. Thus a dark grey mark is possibly the better compromise, but the synthetic ball has no dimples and no gloss: the contrast that a real ball needs is not known. The recommendation is the black marker that the owner ordered, and #135 and #103 must correct the finders (section 9.4). If #134 shows that the marker is grey at 850 nm, that is not a problem for the orientation in this study.
+**The variants of A1.** `a1-big`, `a1-equal` and `a1-small` give the same orientation and spin as `a1` inside the accuracy of the study (median 1.55 to 1.62 degrees, 96 of 96 rows in the targets with all flashes). `a1` comes first because the jig design makes it without a change, and because it is the most tolerant in the sweeps of the circle error and of the contrast (above, `a1-small`). `a1-small` is better for the analysis detector of today (above). Fewer dots are worse: `a1-12` has 2 % gross errors (88 of 96 rows in the targets, 3 of 24 balls with a row outside) and fails with one missing dot (65 %); `a1-6large` fails (32 of 96 rows).
 
-**The limits of the recommendation.** All numbers are synthetic. The method has the light model of the renderer (section 4.4). The circle error and the placement error are assumptions (0.25 px from the design of the detector; 1.5 degrees for a jig). The infrared examination (#134) is not done (section 10).
+**The ink strength and the finders (for #134, #135 and #103).** The ink strength is an open item, not a part of the pattern. A black A1 is bad for two finders of today (section 9): the tee watcher finds 0 % of the black dot patterns (a dark dot near the centre halves the largest bright disc), and the analysis detector finds only 25 % / 29 % of the flight images of `a1` (the edges of the dots stop the circle fit). The ball finder of the checks and `ball_seen` stay at 100 %. In the synthetic data the orientation does not need a black mark: `a1` keeps 40 of 40 rows in the targets with a mark albedo of 0.3, 0.5 and 0.7, with the same rate error (section 5.4), and with an albedo of 0.5 the tee watcher finds 75 % / 69 % and the detector 96 % / 92 % of `a1`. A statement that a real ball needs a black mark has no data: the synthetic ball has no dimples and no gloss, and the contrast that a real ball needs is not known. #134 measures the albedo of the marker at 850 nm; #135 and #103 must correct the finders for the ink that the owner selects (section 9.4).
+
+**The limits of the recommendation.** All numbers are synthetic. The method has the light model of the renderer (section 4.4). The circle error and the placement error are assumptions (0.25 px from the design of the detector; 1.5 degrees for a jig that nobody printed). The infrared examination (#134) is not done (section 10).
 
 ## 3. The candidates
 
@@ -129,7 +158,7 @@ The ball images of the runs are larger than the nominal values: the median diame
 
 - `--size full`: 24 shots. Shot `i` uses the club `CLUB_CYCLE[i mod 12]`: DR, SW, 3W, 4H, 5i, 7i, 9i, PW, LW, 5W, 6i, GW. Thus each club comes 2 times. Ball speed, VLA and spin rate are uniform in the ranges of `CLUB_DATA` (`flopshot.synth.sets.clubs`); the spin axis and the HLA are uniform in the ranges of the synthetic sets; the orientation of the ball at rest is uniform on all orientations.
 - `--shots 10` (the sweeps): the first 10 shots of the same list (DR, SW, 3W, 4H, 5i, 7i, 9i, PW, LW, 5W): 3 low-spin and 3 high-spin shots.
-- The shots, the orientations and the noise depend only on the seed (102) and the shot number. Thus each pattern, distance, camera and option sees the same shots.
+- The shots, the orientations and the noise depend only on the seed (102, if the text does not name another seed) and the shot number. Thus each pattern, distance, camera and option sees the same shots.
 - The spin groups of the tables: **low spin** = DR, 3W, 5W (1800 rpm to 5500 rpm in `CLUB_DATA`; 6 of the 24 shots, with spins of 2603 rpm to 4209 rpm in the sample of seed 102); **high spin** = PW, GW, SW, LW (6800 rpm to 10 500 rpm; 8 of the 24 shots, 7145 rpm to 10 490 rpm in the sample). The other clubs are in "all". The low end of the driver spin (1800 rpm to 2600 rpm) is not in the sample of seed 102: the run `low-spin` adds it (section 5.5).
 - **Rows and balls.** A spin row is one shot, one camera and one distance. The 4 rows of a shot (2 cameras, 2 distances) share one marked ball (one draw of the placement error) and one flight. Thus they are not independent: the 96 rows of the run `realistic` are 24 independent balls, and the 40 rows of a sweep are 10 balls. The tables give both counts ("rows / balls"), and "balls with a row outside" counts the balls that have one row or more outside the targets. With 10 balls, a difference of up to approximately 3 balls between two patterns is noise.
 - Options for other shots (`--clubs`, `--spin-rpm`): the clubs of the shots, and a spin range in the place of the range of the club; the speed and the angles stay from the ranges of the club (module text of `measure`).
@@ -182,20 +211,20 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The com
 | `sweep/dt/` | `--patterns S --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --dt-us 3500,4400,8500 --shots 10 --out <folder> --workers 4` | 1884 | 11 min |
 | `sweep/defect-missing/`, `defect-false/` | `--patterns a1,a1-small,a1-12 --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --defect missing` (false) `--shots 10 --out <folder> --workers 4` | 633 each | 4 min each |
 | `sweep/band-offset-0.5/`, `-1.0/` | `--patterns lines-3,lines-3-wide,lines-3-mixed --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --band-offset-mm 0.5` (1.0) `--shots 10 --out <folder> --workers 4` | 633 each | 4 min each |
-| `seed7/` | `--seed 7 --shots 12 --patterns a1,a1-small,lines-3-wide,lines-3,a1-12 --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --out ../docs/vision-marking-pattern-study/seed7 --workers 4` | SEED7_IMG | SEED7_TIME |
-| `low-spin/` | `--clubs DR --spin-rpm 1800,2600 --shots 12 --patterns a1,a1-small,lines-3-wide --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --out ../docs/vision-marking-pattern-study/low-spin --workers 4` | LOW_IMG | LOW_TIME |
+| `seed7/` | `--seed 7 --shots 12 --patterns a1,a1-small,lines-3-wide,lines-3,a1-12 --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --out ../docs/vision-marking-pattern-study/seed7 --workers 4` | 1315 | 9 min |
+| `low-spin/` | `--clubs DR --spin-rpm 1800,2600 --shots 12 --patterns a1,a1-small,lines-3-wide --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --out ../docs/vision-marking-pattern-study/low-spin --workers 4` | 630 | 4 min |
 | `fragment/` | `uv run python -m flopshot.synth.study.marking.fragment --mark-albedo 0.08,0.3,0.5` | - | 1 hour |
 | `tables.md` | `uv run python -m flopshot.synth.study.marking.tables` (reads all folders) | - | seconds |
 
-`S` = `a1,a1-small,a1-12,lines-3,lines-3-wide,lines-3-mixed`. The wall times of the first rows are of the join build agent; no other run was on the computer (only short test runs of less than one minute during the run `full`); the sweeps ran one after the other. Approximately 0.33 s to 0.41 s of wall time for each image with 4 processes. The runs `seed7` and `low-spin` are of the fix agent; LOAD_NOTE
+`S` = `a1,a1-small,a1-12,lines-3,lines-3-wide,lines-3-mixed`. The wall times of the first rows are of the join build agent; no other run was on the computer (only short test runs of less than one minute during the run `full`); the sweeps ran one after the other. Approximately 0.33 s to 0.41 s of wall time for each image with 4 processes. The runs `seed7` and `low-spin` are of the fix agent; they ran one after the other, and during `seed7` the fix agent also ran one unit test file (35 s) and the tables command (seconds).
 
 ## 5. The results
 
-How to read the tables: "0.5 m" and "0.7 m" are the distances of the unit; the ball image is approximately 116 px and 84 px in diameter (the column "Ball" gives the median of each group). The targets of Vision 8 are a spin rate error of 10 percent or less and a spin axis error of 3 degrees or less (vision-plan.md, "Vision 8"). "In the targets" is the share of the shots (each shot, camera and distance is one row) with both errors inside the targets; a shot with fewer than 2 images counts as outside. Each number of this section comes from `tables.md` (the run and the table are named), which `tables.py` makes from the CSV files of the run.
+How to read the tables: "0.5 m" and "0.7 m" are the distances of the unit; the ball image is approximately 116 px and 84 px in diameter (the column "Ball" gives the median of each group). The targets of Vision 8 are a spin rate error of 10 percent or less and a spin axis error of 3 degrees or less (vision-plan.md, "Vision 8"). "In the targets" is the share of the rows (each shot, camera and distance is one row; the 4 rows of a shot share one ball, section 4.2) with both errors inside the targets; a row with fewer than 2 images counts as outside. Each number of this section comes from `tables.md` (the run and the table are named), which `tables.py` makes from the CSV files of the run.
 
 ### 5.1 The ideal run (`full`): the true circle, the nominal pattern
 
-524 images for each pattern; 96 shots (24 shots × 2 cameras × 2 distances). Source: `full/orientation.csv` and `full/spin.csv`.
+524 images for each pattern; 96 rows (24 balls × 2 cameras × 2 distances). Source: `full/orientation.csv` and `full/spin.csv`.
 
 | Pattern | Orientation error, median | 95 % value | Gross errors | Spin in the targets, all flashes |
 | --- | --- | --- | --- | --- |
@@ -207,7 +236,7 @@ How to read the tables: "0.5 m" and "0.7 m" are the distances of the unit; the b
 | `a1-6large` | 0.097° | 150.78° | 32 % | 42 % |
 | `lines-3` | 0.057° | 0.11° | 0 % (1 image of 524) | 99 % |
 | `lines-3-wide` | 0.054° | 0.11° | 0 % | 100 % |
-| `lines-3-mixed` | 0.056° | 0.10° | 0 % (2 images, search misses) | 98 % |
+| `lines-3-mixed` | 0.056° | 0.10° | 0 % (2 images, search misses: failures of the script, section 6) | 98 % (94 of 96) |
 | `lines-2` | 179.96° | 180.00° | 73 % | 1 % |
 | `ref-dots6` | 0.094° | 179.98° | 40 % | 12 % |
 | `ref-line` | 179.95° | 180.00° | 93 % | 2 % |
@@ -270,7 +299,7 @@ The readings:
 
 - **Each A1 pattern with 24 dots (`a1`, `a1-big`, `a1-small`, `a1-equal`) keeps the targets for each row of the run with all flashes** (96 of 96 rows, 24 balls), and for 95 to 96 of 96 rows with two flashes. The four are equal inside the accuracy of the study: the medians are 1.55 to 1.62 degrees.
 - **The orientation error of one flash is 1.6 degrees (median) and 2.7 degrees (95 %) for A1**, at 0.5 m and at 0.7 m. The three-line patterns give 2.4 degrees (median) and 4.4 to 5.6 degrees (95 %). This does not rank the patterns for the spin (section 5.3).
-- **The spin of `lines-3-wide` and of `a1` is equal inside the noise of the study.** With seed 102, `lines-3-wide` gives the smaller rate error (RMS of two flashes 42 rpm against 84 rpm; 95 % value of all flashes 0.60 % against 1.93 %) and `a1` the smaller axis error with all flashes (0.60 against 1.38 degrees, 95 %). The 1.93 % of `a1` comes from 2 balls (shots 0 and 2). The second seed does not repeat the rate advantage of the lines (section 5.5). Both keep 96 of 96 rows in the targets with all flashes.
+- **The spin of `lines-3-wide` and of `a1` is equal inside the noise of the study.** With seed 102, `lines-3-wide` gives the smaller rate error (RMS of two flashes 42 rpm against 84 rpm; 95 % value of all flashes 0.60 % against 1.93 %) and `a1` the smaller axis error with all flashes (0.60 against 1.38 degrees, 95 %). The 7 largest rate errors of `a1` with all flashes come from 2 balls (shots 0 and 2). The second seed does not repeat the rate advantage of the lines (section 5.5). Both keep 96 of 96 rows in the targets with all flashes.
 - **`lines-3` (2.0 mm) has 4 % gross errors** (orientations turned by 180 degrees, section 6): 81 of 96 rows in the targets (84 %), 6 of 24 balls with a row outside. The wider bands (`lines-3-wide`, `lines-3-mixed`) have no gross error in this run; with seed 7 `lines-3-wide` has one gross error, a turn of 179.2 degrees (section 5.5).
 - **`a1-12` has 2 % gross errors** (fewer dots in view): 88 of 96 rows in the targets with all flashes (92 %), 3 of 24 balls with a row outside. **`a1-6large` and `lines-2` fail.**
 - The low-spin shots (driver, woods) are the difficult case: the same error in rpm is a larger percent, and the axis error is larger at a small spin.
@@ -352,6 +381,49 @@ At 3 degrees the difference between `a1` and `lines-3-wide` is 1 or 2 balls: noi
 The circle error changes from flash to flash. It decides the spin of two flashes: with 1.0 px, 31 of 40 rows of `a1` stay in the targets with two flashes (5 of 10 balls with a row outside), and the slope of all flashes brings `a1` back to 40 of 40 (axis error 1.78 degrees, 95 %). At 1.0 px with all flashes, `lines-3-wide` keeps 37 of 40 rows (3 of 10 balls with a row outside) and `a1-small` 34 of 40 (6 of 10 balls). The orientation error of `a1` is 1.91 degrees (median) at 0.5 px and 2.61 degrees at 1.0 px. With two flashes, 0.5 px already gives 4 of 10 balls with a row outside for `a1` (36 of 40 rows), against 1 of 10 at 0.25 px. **#103 needs a circle with an error of 0.25 px or less** (the value of the realistic run, and of the design of the detector). Evidence that this is possible: when the analysis detector of today finds the flight image of a black `a1` ball, the centre error is 0.16 px / 0.06 px (median) and 0.27 px / 0.14 px (largest) at 0.5 m / 0.7 m (`fragment/fragment_summary.csv`, columns `centre_err_*`); but it finds only 25 % / 29 % of these images (section 9).
 
 **The time between the flashes:** section 7.3. **A missing dot, a false dot, a band that is not a great circle:** section 8.3.
+
+### 5.5 Two check runs: a second seed and the low end of the driver spin
+
+**The second seed** (`seed7/`: seed 7, 12 shots, one cycle of the clubs, the settings of the run `realistic`; 263 images for each pattern; 48 rows from 12 balls). Source: `tables.md`, section "Second seed", which also gives the 12 first shots of seed 102 (the same club of each shot, other speeds, spins and orientations). Rows in the targets, and in brackets the balls with a row outside; the RMS rate error includes the gross errors:
+
+| Pattern | Run | Two flashes: in the targets | Two flashes: RMS rate error / rate 95 % / axis 95 % | All flashes: in the targets | All flashes: RMS rate error / rate 95 % / axis 95 % | Orientation median / 95 %; gross images |
+| --- | --- | --- | --- | --- | --- | --- |
+| `a1` | seed 102, shots 0 to 11 | 47 of 48 (1 of 12) | 98 rpm / 3.29 % / 1.88° | 48 of 48 (0 of 12) | 28 rpm / 2.00 % / 0.55° | 1.63° / 2.86°; 0 |
+| `a1` | seed 102, all 24 shots | 95 of 96 (1 of 24) | 84 rpm / 2.98 % / 1.87° | 96 of 96 (0 of 24) | 23 rpm / 1.93 % / 0.60° | 1.59° / 2.74°; 0 |
+| `a1` | seed 7 | 48 of 48 (0 of 12) | 47 rpm / 1.85 % / 1.07° | 48 of 48 (0 of 12) | 11 rpm / 0.59 % / 0.50° | 1.36° / 2.84°; 0 |
+| `a1-small` | seed 102, shots 0 to 11 | 48 of 48 (0 of 12) | 105 rpm / 3.28 % / 2.13° | 48 of 48 (0 of 12) | 29 rpm / 2.13 % / 0.60° | 1.69° / 2.88°; 0 |
+| `a1-small` | seed 7 | 48 of 48 (0 of 12) | 49 rpm / 2.15 % / 1.12° | 48 of 48 (0 of 12) | 12 rpm / 0.53 % / 0.50° | 1.37° / 2.84°; 0 |
+| `lines-3-wide` | seed 102, shots 0 to 11 | 47 of 48 (1 of 12) | 47 rpm / 1.83 % / 1.87° | 48 of 48 (0 of 12) | 11 rpm / 0.53 % / 1.67° | 2.18° / 4.56°; 0 |
+| `lines-3-wide` | seed 102, all 24 shots | 95 of 96 (1 of 24) | 42 rpm / 1.70 % / 1.89° | 96 of 96 (0 of 24) | 13 rpm / 0.60 % / 1.38° | 2.37° / 4.43°; 0 |
+| `lines-3-wide` | seed 7 | 46 of 48 (1 of 12) | 707 rpm / 3.41 % / 2.50° | 47 of 48 (1 of 12) | 21 rpm / 0.81 % / 0.97° | 2.07° / 5.79°; 1 of 263 |
+| `lines-3` | seed 7 | 45 of 48 (1 of 12) | 1258 rpm / 63.82 % / 69.67° | 44 of 48 (2 of 12) | 684 rpm / 8.56 % / 59.58° | 2.12° / 5.75°; 6 of 263 |
+| `a1-12` | seed 7 | 44 of 48 (1 of 12) | 629 rpm / 4.19 % / 4.81° | 44 of 48 (3 of 12) | 673 rpm / 43.10 % / 33.52° | 2.33° / 4.60°; 6 of 263 |
+
+The readings:
+
+- **The order of the patterns stays:** `a1` and `a1-small` keep 48 of 48 rows with all flashes, `lines-3-wide` 47 of 48, and `lines-3` and `a1-12` have gross errors (44 of 48).
+- **The rate advantage of the lines does not repeat.** With seed 7 the rate error of all flashes is 0.59 % (`a1`) against 0.81 % (`lines-3-wide`) at 95 %, and the RMS 11 against 21 rpm. With seed 102 it was 1.93 % against 0.60 %. Thus the difference of the rate error between `a1` and `lines-3-wide` is inside the noise of the study, and it is not a stable result.
+- **`lines-3-wide` also has the false orientation at 180 degrees.** Seed 7, shot 3 (4H), 0.5 m, camera B, flash 0: an orientation error of 179.2 degrees, with a score of 0.9828 against 0.9812 for the second orientation at 180 degrees (`seed7/orientation.csv`). This one image puts one row outside the targets with all flashes and makes the RMS rate error of two flashes 707 rpm. The main session of pull request #291 rendered this image again and got the same result.
+- The values of seed 7 for `a1` are smaller than those of seed 102. With seed 102 the 7 largest rate errors of the 96 rows of `a1` (all flashes) come from 2 balls, shots 0 and 2 (a count of `realistic/spin.csv`). The 95 % values of 12 balls change from seed to seed.
+
+**The low end of the driver spin** (`low-spin/`: 12 driver shots with a spin of 1800 rpm to 2600 rpm, `--clubs DR --spin-rpm 1800,2600`; the speed and the angles from the range of DR; seed 102; the settings of the run `realistic`; 210 images for each pattern; 24 rows from 12 balls at each distance). The sample of seed 102 had no driver below 2603 rpm (section 4.2). Source: `tables.md`, run `low-spin`, tables "Comparison of the patterns" and "Comparison for each distance, low spin". Rows in the targets, and in brackets the balls with a row outside:
+
+| Pattern | Distance | Two flashes: in the targets | Two flashes: rate 95 %; axis 95 % / largest | All flashes: in the targets | All flashes: rate 95 %; axis 95 % / largest |
+| --- | --- | --- | --- | --- | --- |
+| `a1` | 0.5 m | 23 of 24 (1 of 12) | 5.56 %; 2.82° / 4.82° | 24 of 24 (0 of 12) | 3.82 %; 2.27° / 2.78° |
+| `a1` | 0.7 m | 22 of 24 (2 of 12) | 2.86 %; 3.25° / 3.90° | 24 of 24 (0 of 12) | 2.66 %; 1.62° / 2.09° |
+| `a1` | both | 45 of 48 (3 of 12) | 4.38 %; 3.18° / 4.82° | 48 of 48 (0 of 12) | 3.41 %; 2.17° / 2.78° |
+| `a1-small` | both | 45 of 48 (3 of 12) | 5.15 %; 3.03° / 4.28° | 48 of 48 (0 of 12) | 3.71 %; 2.19° / 2.99° |
+| `lines-3-wide` | 0.5 m | 20 of 24 (3 of 12) | 3.13 %; 5.05° / 5.18° | 22 of 24 (2 of 12) | 2.89 %; 3.56° / 4.46° |
+| `lines-3-wide` | 0.7 m | 21 of 24 (3 of 12) | 2.48 %; 4.40° / 5.27° | 24 of 24 (0 of 12) | 1.96 %; 2.31° / 2.75° |
+| `lines-3-wide` | both | 41 of 48 (5 of 12) | 2.94 %; 5.01° / 5.27° | 46 of 48 (2 of 12) | 2.53 %; 2.87° / 4.46° |
+
+The readings:
+
+- **With two flashes the axis error of the low-spin driver is above the target of 3 degrees** at 95 % (`a1`: 3.18 degrees for both distances, 3.25 degrees at 0.7 m; largest 4.82 degrees). The axis error in degrees increases at a small spin, because the same orientation error is a larger part of a small rotation. **The low-spin driver needs more than two flashes** (a result for #104). The rate error stays inside 10 percent (largest 7.75 % for `a1`, 8.71 % for `a1-small`).
+- **With all flashes `a1` keeps each row in the targets** (48 of 48; axis error 2.17 degrees at 95 %, largest 2.78 degrees: near the target).
+- `lines-3-wide` has a larger axis error here (2.87 degrees at 95 % with all flashes, 2 of 12 balls with a row outside); `a1-small` is equal to `a1`. With 12 balls a difference of 2 balls is noise.
+- The smallest ball image of this run is 68.9 px (camera A at 0.7 m; `tables.md`, run `low-spin`, table "The ball image diameter").
 
 ## 6. Ambiguity
 
@@ -596,7 +668,7 @@ A dot pattern does not cut the bright image: it stays one piece, and its largest
 The infrared examination (#134, task V3-T11) must show these items before the pattern is used. Until then the recommendation stays provisional.
 
 1. **The contrast of the mark at 850 nm.** In this study the measurement keeps the targets with a mark albedo up to 0.7 for `a1` (a contrast (0.90 − 0.7) / 0.90 = 22 %), with the same numbers as a black mark (sweep `albedo`, section 5.4): the sweep found no contrast limit for `a1` down to 22 %. At 22 % the smaller marks lose: `a1-small` (33 of 40 rows in the targets), `a1-12` (80 %) and `lines-3-mixed` (82 %); `a1` and `lines-3-wide` do not. This is a synthetic ball without dimples and without gloss: a real surface possibly needs more contrast, but this is not known. **Thus the study does not give a lower limit of the contrast for real images. The value of 44 % or more (albedo 0.5 or less) is a choice with a margin: it is one step of the sweep (albedo 0.5) above the albedo where the small marks lose (0.7, a contrast of 22 %).** The ink strength is an open item for #134, not a part of the recommended pattern. In the synthetic data a black mark (contrast 91 %) is not necessary for the orientation, and it is bad for the finders of today (section 9: the tee watcher finds 0 % of the black dot patterns, the analysis detector 25 % / 29 % of `a1`). A mark with an albedo of 0.5 gives 75 % / 69 % (tee watcher) and 96 % / 92 % (detector) for `a1`, with the same spin numbers. #134 must measure the albedo of the marker at 850 nm, and #135 must correct the finders for the albedo that the marker gives.
-2. **The smallest mark in pixels.** The smallest ball image of the runs is 72.3 px (camera A at 0.7 m, the profile `measured`, at the far end of the view; `tables.md`, table "The ball image diameter"). There one pixel is 0.590 mm on the ball: the small dot of A1 (3.5 mm) is 5.9 px wide, and the small dot of `a1-small` (2.5 mm) 4.2 px. In the nominal ball image of 81 px (camera geometry study) the same dots are 6.6 px and 4.7 px (section 3). #134 must show that a dot of 3.5 mm is a dark disc of approximately 6 px or more in a real image at 0.7 m, with a sharp edge (the lens blur of the study is 0.31 px).
+2. **The smallest mark in pixels.** The smallest ball image of the run `realistic` is 72.3 px (camera A at 0.7 m, the profile `measured`, at the far end of the view; `tables.md`, table "The ball image diameter"). There one pixel is 0.590 mm on the ball: the small dot of A1 (3.5 mm) is 5.9 px wide, and the small dot of `a1-small` (2.5 mm) 4.2 px. The run `low-spin` has one image of 68.9 px (0.619 mm for each px: 5.7 px and 4.0 px). In the nominal ball image of 81 px (camera geometry study) the same dots are 6.6 px and 4.7 px (section 3). #134 must show that a dot of 3.5 mm is a dark disc of approximately 6 px in a real image at 0.7 m (5.7 px at the far end of the view), with a sharp edge (the lens blur of the study is 0.31 px).
 3. **The marker.** The owner ordered a paint marker with carbon black acrylic (pigment PBk7). Carbon black is usually dark also in near infrared, but this is not measured: #134 must show that the dots are dark through the 850 nm filters.
 4. **The ball surface.** The dimples (small shadows) and the gloss (a specular spot of the strobe on the ball) are not in the study. #134 must show that they do not look like a mark of the size of a dot.
 5. **The static check of #136.** A marked ball turned by known angles in front of the cameras: the orientation change that the measurement gives must agree with the known angle. This is the first real check of the orientation, before the spin of a moving ball.
@@ -613,7 +685,7 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 ### 11.2 Open items for the later tasks
 
 - #103: the orientation code; a detector that the edges of the dark dots do not stop (section 9.4); a circle error of 0.25 px or less (section 5.4).
-- #104: the turn count (section 7.3); an outlier rejection of the orientations (the study has none: one gross error makes the spin of the shot wrong). **The low-spin driver: LOWSPIN_104** **The formula of vision-design.md 8.7.1** (the paragraph "Uncertainty") is high by a factor of approximately 1.6 to 5 in the run `realistic` (section 5.3): use it as an upper value. **Step 4 of vision-design.md 8.7.1** ("less than 180 degrees") is the limit of the smallest rotation; the back spin prior doubles it (360 degrees between two flashes, section 7.2).
+- #104: the turn count (section 7.3); an outlier rejection of the orientations (the study has none: one gross error makes the spin of the shot wrong). **The low-spin driver: with two flashes the axis error is above 3 degrees (95 %) at the low end of the driver spin (section 5.5); use all flashes (or more than two) for a low spin.** **The formula of vision-design.md 8.7.1** (the paragraph "Uncertainty") is high by a factor of approximately 1.6 to 5 in the run `realistic` (section 5.3): use it as an upper value. **Step 4 of vision-design.md 8.7.1** ("less than 180 degrees") is the limit of the smallest rotation; the back spin prior doubles it (360 degrees between two flashes, section 7.2).
 - #135: the tee watcher and a marked ball; the ball type in the labels (section 9.4); the numbers of the pieces (section 9.2).
 - #134: the items of section 10, with the ink strength. #136: the static check.
 - The jig: print it and do the checks of the jig README (the nib width is not measured); measure its angular accuracy against the assumption of 1.5 degrees (section 8.1).
