@@ -136,7 +136,20 @@ A gross error is an orientation error of more than 20 degrees. "Second close": t
 
 Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The module is `python -m flopshot.synth.study.marking` (below: `M`). The README of the result folder gives the same list.
 
-(The list of the runs comes after the runs.)
+| Folder | Command (after `M`) | Images | Wall time (4 cores) |
+| --- | --- | --- | --- |
+| `full/` | `--size full --out ../docs/vision-marking-pattern-study/full --workers 4` | 6812 | 38 min |
+| `realistic/` | `--size full --patterns a1,a1-big,a1-small,a1-equal,a1-12,a1-6large,lines-3,lines-3-wide,lines-3-mixed,lines-2 --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --mark-albedo 0.08 --out ../docs/vision-marking-pattern-study/realistic --workers 4` | 5240 | 29 min |
+| `sweep/albedo/` | `--patterns S --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --mark-albedo 0.3,0.5,0.7 --shots 10 --out <folder> --workers 4` | 3798 | 23 min |
+| `sweep/placement-0.5/`, `-3/`, `-5/` | `--patterns S --circle-sigma-px 0.25 --placement-sigma-deg 0.5` (3, 5) `--shots 10 --out <folder> --workers 4` | 1266 each | 8 min each |
+| `sweep/circle-0.5/`, `-1.0/` | `--patterns S --circle-sigma-px 0.5` (1.0) `--placement-sigma-deg 1.5 --shots 10 --out <folder> --workers 4` | 1266 each | 8 min each |
+| `sweep/dt/` | `--patterns S --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --dt-us 3500,4400,8500 --shots 10 --out <folder> --workers 4` | 1884 | 11 min |
+| `sweep/defect-missing/`, `defect-false/` | `--patterns a1,a1-small,a1-12 --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --defect missing` (false) `--shots 10 --out <folder> --workers 4` | 633 each | 4 min each |
+| `sweep/band-offset-0.5/`, `-1.0/` | `--patterns lines-3,lines-3-wide,lines-3-mixed --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --band-offset-mm 0.5` (1.0) `--shots 10 --out <folder> --workers 4` | 633 each | 4 min each |
+| `fragment/` | `python -m flopshot.synth.study.marking.fragment --mark-albedo 0.08,0.3,0.5` | - | 1 hour |
+| `tables.md` | `python -m flopshot.synth.study.marking.tables` (reads all folders) | - | seconds |
+
+`S` = `a1,a1-small,a1-12,lines-3,lines-3-wide,lines-3-mixed`. The wall times are of the join build agent with no other run on the computer; the sweeps ran one after the other. Approximately 0.33 s to 0.41 s of wall time for each image with 4 processes.
 
 ## 5. The results
 
@@ -395,7 +408,23 @@ A great circle on a ball is easy to draw: a line-marking tool holds the ball in 
 
 ### 8.3 A mark in the wrong position
 
-(The numbers of the sweeps `defect` and `band-offset` come after the runs.)
+The measurement always uses the nominal pattern. Each row below also has the placement error of 1.5 degrees and the circle error of 0.25 px. Source: `tables.md`, sections "Sweep `defect`" and "Sweep `band-offset`" (folders `sweep/defect-*/` and `sweep/band-offset-*/`; 211 images and 40 shots for each row). In the targets, all flashes / gross share:
+
+| Pattern | No defect | One missing dot | One false dot (the median dot size, a random position) |
+| --- | --- | --- | --- |
+| `a1` | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % |
+| `a1-small` | 100 % / 0 % | 100 % / 0 % | 100 % / 0 % |
+| `a1-12` | 90 % / 3 % | 65 % / 11 % | 88 % / 4 % |
+
+| Pattern | Great circles | Offset 0.5 mm (standard deviation) | Offset 1.0 mm |
+| --- | --- | --- | --- |
+| `lines-3` | 88 % / 4 % | 82 % / 5 % | 62 % / 13 % |
+| `lines-3-wide` | 100 % / 0 % | 100 % / 0 % | 95 % / 0 % |
+| `lines-3-mixed` | 95 % / 1 % | 98 % / 0 % | 82 % / 3 % |
+
+- **With 24 dots, one missing or one false dot does not change the result.** The other dots in view hold the orientation. The orientation error of `a1` stays at 1.56 to 1.59 degrees (median). Thus a dot that the club wore off, or a small smear, is not critical for A1. Two or more defects were not tested.
+- **With 12 dots, a missing dot is critical** (65 % of the shots in the targets, 11 % gross): some views then have one dot only.
+- **A band that is not a great circle** (the pen not in the plane through the centre): an offset of 1.0 mm increases the orientation error of `lines-3-wide` from 2.38 to 4.29 degrees (median) and keeps 95 % of the shots in the targets; the narrow band of `lines-3` loses more (62 %).
 
 ### 8.4 A bought ball
 
