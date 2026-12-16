@@ -1091,7 +1091,7 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 | Tier | Command | What it runs | When |
 | --- | --- | --- | --- |
-| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and the 3 fastest tests of each test file if they took less than 1 s. A test that measures a time (a time limit fails on a busy computer) is not a light test. Approximately 2000 tests. Some test files have only slow tests and thus no light test. | During the work, and for each push of a pull request (GitHub, mandatory). |
+| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and the 3 fastest tests of each test file if they took less than 1 s. A test that measures a time (a time limit fails on a busy computer) is not a light test. Approximately 2000 tests. Some test files have only slow tests and thus no light test. Some tests have the mark `light` in their file (for example `test_core_set.py`, `test_no_qt.py`). | During the work, and for each push of a pull request (GitHub, mandatory). |
 | Changed | `uv run pytest` with the files that the command below prints | All tests of each test file that can see a changed file. | Before a pull request is ready, and for each push of a pull request (GitHub, in up to 4 groups at the same time). |
 | Full | `uv run pytest` | All tests. | Each day on `main` (GitHub, workflow "Capture app full tests"), and by hand when a change is wide. |
 
@@ -1157,5 +1157,5 @@ The last line of a test run tells what the cache did, for example `render cache 
 ## Rules for the code
 
 - Read the design before you change the code.
-- The parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware` must not import Qt.
+- The parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware` must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.
 - Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.

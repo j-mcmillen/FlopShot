@@ -14,8 +14,6 @@ from __future__ import annotations
 import json
 import math
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -727,12 +725,3 @@ def test_the_result_writer_takes_the_next_free_name(sessions: list[Path]) -> Non
         write_analysis_file(partial, build)
     with pytest.raises(ValueError, match="run"):
         write_analysis_file(record, lambda run: {"run": run + 1})
-
-
-def test_benchmark_does_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.benchmark, flopshot.benchmark.cli, flopshot.storage.results; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

@@ -9,8 +9,6 @@ calibration-fixture-spec.md sections 5.3 and 5.4 are test vectors.
 from __future__ import annotations
 
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -337,12 +335,3 @@ def test_mount_bar_geometry() -> None:
     assert pt.toe_deg(0.25) == pytest.approx(11.77, abs=0.01)
     b = pt.largest_baseline_m(38.0, 40.0)
     assert pt.bar_length_mm(b, 38.0) <= lim < pt.bar_length_mm(b + 0.001, 38.0)
-
-
-def test_study_and_analysis_do_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.analysis.errors, flopshot.synth.study.run; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

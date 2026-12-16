@@ -123,7 +123,7 @@ The three places call one function, `analyse_record` (section 12.2). They give t
 
 ### 4.3 Rules
 
-- **No Qt.** The package `flopshot.analysis` does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), directly or through a different package. A test examines this, as the tests of the camera layer do.
+- **No Qt.** The package `flopshot.analysis` does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), directly or through a different package. A test examines this (`tests/test_no_qt.py`, which examines each module out of `flopshot.ui`).
 - **The raw data does not change.** The analysis opens the files of a record for reading only. It adds only its result files (`analysis.json`, `analysis_<n>.json`), as section 12 of the shot record format tells. It does not change `shot.json`, `labels.json`, `annotations.json`, the images, `radar.npy`, `detector.npy` or `link.txt`. No program writes a result into a `.partial` folder.
 - **No truth in the analysis.** The analysis does not read `truth.json`. Only the benchmark reads it.
 - **Same input, same result.** The analysis uses no random numbers and no clock time in its calculations. If a method needs random samples, it uses a fixed seed. The result contains the analysis version, the settings version, the detector name and the detector version (section 12 of the shot record format gives the fields). Thus the debug view and the benchmark can calculate the outputs of the steps again. The result file does not keep them.
@@ -2269,7 +2269,7 @@ What a small part can show, and what it cannot show:
 ### 12.6 Tests
 
 - A unit test for each step with a known input and no images. Example: project known 3D positions to the two cameras with the nominal lens, then examine the associate, position and fit steps against the known velocity.
-- A test that imports `flopshot.analysis` in a new Python process and fails if a Qt module is loaded (as the test of the camera layer does).
+- A test that imports `flopshot.analysis` in a new Python process and fails if a Qt module is loaded. `tests/test_no_qt.py` does this for each module out of `flopshot.ui` (issue #250).
 - A test that runs `analyse_record` and the writer on a copy of the example session. It examines that the files of the record have the same content and time as before (except the new result file), and that no file goes into a `.partial` folder.
 - A test of the error formulas of `errors.py` against a Monte Carlo simulation with fixed seeds (section 9).
 

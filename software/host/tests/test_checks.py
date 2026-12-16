@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import copy
 import json
-import subprocess
-import sys
 from typing import Any
 
 import cv2
@@ -768,13 +766,3 @@ def test_run_checks_refuses_a_result_with_the_wrong_name(monkeypatch: pytest.Mon
 
 
 # --- package rules -----------------------------------------------------------------------------
-
-
-def test_core_does_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.core, flopshot.core.checks, flopshot.core.ballfind; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "bad = [m for m in sys.modules if m.split('.')[0] in qt]; "
-        "sys.exit(1 if bad else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

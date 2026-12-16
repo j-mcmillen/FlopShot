@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 
 import numpy as np
 from conftest import EXAMPLE
@@ -161,16 +159,6 @@ def test_session_notes_ball_and_camera_settings_are_optional_fields() -> None:
 def test_orphan_file_name() -> None:
     o = OrphanFrame("b", "2026-12-20T19:30:05.123456Z", "png-gray8", np.zeros((2, 2), np.uint8))
     assert o.file_name() == "2026-12-20T19-30-05-123456Z_b.png"
-
-
-def test_storage_does_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.storage, flopshot.storage.writer, flopshot.storage.reader; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "bad = [m for m in sys.modules if m.split('.')[0] in qt]; "
-        "sys.exit(1 if bad else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
 def test_rewrites_keep_unknown_nested_fields(tmp_path) -> None:  # noqa: ANN001

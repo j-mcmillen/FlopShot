@@ -20,8 +20,6 @@ The tests use the truth only to judge the result. The run prints the measured nu
 from __future__ import annotations
 
 import math
-import subprocess
-import sys
 from dataclasses import replace
 
 import associate_rig as rig
@@ -984,13 +982,3 @@ def test_a_flash_of_another_frame_is_not_counted():
     f = fit(_exact_positions(t), session.R_unit_fixture[:, 2], flashes=other)
     assert f.checks.flashes_before_launch is None and f.checks.launch_lead_us is not None
     assert isinstance(flashes[0], Flash)
-
-
-def test_the_new_modules_do_not_import_qt():
-    code = (
-        "import sys\n"
-        "import flopshot.analysis.fit, flopshot.analysis.reference, flopshot.analysis.quality\n"
-        "import flopshot.analysis.pipeline\n"
-        "assert not any(m.startswith(('PySide6', 'PyQt')) for m in sys.modules)\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)

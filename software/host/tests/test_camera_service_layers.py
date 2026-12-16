@@ -451,15 +451,3 @@ def test_test_layer_settings_have_the_keys_of_the_core() -> None:
     settings = layer.settings()
     assert settings["pixels"] == PIXELS_UNCHANGED
     assert settings["format"] == "test-synthetic" and settings["frame_note"] is None
-
-
-def test_camera_service_modules_do_not_import_qt() -> None:
-    import subprocess
-    import sys
-
-    code = (
-        "import sys, flopshot.cameras.service, flopshot.cameras.test_layer; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

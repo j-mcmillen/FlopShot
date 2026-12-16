@@ -538,14 +538,3 @@ def test_python_m_runs_the_command(session: Path) -> None:
     assert done.returncode == 0, done.stderr
     assert "record 0001: analysis.json" in done.stdout
     assert (_records(session)[0] / "analysis.json").is_file()
-
-
-def test_the_analysis_package_and_the_command_do_not_import_qt() -> None:
-    code = (
-        "import sys, flopshot.analysis, flopshot.analysis.result, flopshot.analysis.cli, "
-        "flopshot.storage.results, flopshot.synth.calibration; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "bad = [m for m in sys.modules if m.split('.')[0] in qt]; "
-        "sys.exit(1 if bad else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

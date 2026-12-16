@@ -404,12 +404,12 @@ def test_the_firmware_build_takes_the_descriptor_version_from_fw_version() -> No
     assert cmake.index("set(PROJECT_VER") < cmake.index("project(flopshot)")
 
 
-def test_the_firmware_package_does_not_import_qt_or_esptool() -> None:
+def test_the_firmware_package_does_not_import_esptool() -> None:
+    # Qt: tests/test_no_qt.py examines all the modules out of flopshot.ui (issue #250).
     code = (
         "import sys, flopshot.firmware, flopshot.firmware.image, flopshot.firmware.update, "
         "flopshot.firmware.esptool_flasher, flopshot.firmware.cli; "
-        "bad = [m for m in sys.modules if m.split('.')[0] in "
-        "('PySide6', 'pyqtgraph', 'shiboken6', 'esptool')]; "
+        "bad = [m for m in sys.modules if m.split('.')[0] == 'esptool']; "
         "sys.exit(1 if bad else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

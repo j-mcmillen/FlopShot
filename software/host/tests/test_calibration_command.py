@@ -400,18 +400,12 @@ def test_a_capture_folder_must_be_new(tmp_path) -> None:
         cli.main(["capture", str(tmp_path)], layers={})
 
 
-def test_the_command_module_imports_no_opencv_and_no_qt() -> None:
+def test_the_command_module_imports_no_opencv() -> None:
+    # Qt: tests/test_no_qt.py examines all the modules out of flopshot.ui (issue #250).
     code = (
         "import sys, flopshot.calibration.cli, flopshot.calibration; "
-        "bad = [m for m in sys.modules if m.split('.')[0] in ('cv2', 'PySide6', 'pyqtgraph')]; "
+        "bad = [m for m in sys.modules if m.split('.')[0] == 'cv2']; "
         "sys.exit(1 if bad else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
-    code = (
-        "import sys, flopshot.calibration.cli as c, flopshot.calibration.capture, "
-        "flopshot.calibration.guidance; "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in ('PySide6', 'pyqtgraph')] "
-        "else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 

@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import logging
 import math
-import subprocess
-import sys
 import time
 from dataclasses import dataclass, replace
 
@@ -937,14 +935,3 @@ def test_the_settings_have_the_benchmark_fields():
     assert s.unused_on_path_penalty > s.image_weight
     assert s.missing_image_penalty > s.image_weight
     assert s.search_budget > 0 and s.lines_evaluated_max > 0
-
-
-def test_the_new_modules_do_not_import_qt():
-    code = (
-        "import sys\n"
-        "import flopshot.analysis.associate, flopshot.analysis.settings\n"
-        "import flopshot.analysis.geometry, flopshot.analysis.types\n"
-        "bad = [m for m in sys.modules if m.startswith(('PySide', 'PyQt', 'shiboken'))]\n"
-        "assert not bad, bad\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)

@@ -1164,16 +1164,3 @@ def test_the_default_backend_is_dshow_on_windows(monkeypatch: pytest.MonkeyPatch
     assert cli.parse_args(["--backend", "MSMF"]).backend == ["MSMF"]
     monkeypatch.setattr(opencv_capture.sys, "platform", "linux")
     assert opencv_capture.default_backends() == ["ANY"]
-
-
-def test_camera_packages_do_not_import_qt() -> None:
-    import subprocess
-    import sys
-
-    code = (
-        "import sys, flopshot.cameras.probe.cli, flopshot.cameras.probe.runner;"
-        "import flopshot.cameras.devices, flopshot.cameras.windows.mf;"
-        "print([m for m in sys.modules if m.startswith(('PySide6', 'pyqtgraph'))])"
-    )
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    assert out.stdout.strip() == "[]"

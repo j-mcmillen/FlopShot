@@ -401,15 +401,3 @@ def test_place_unit_passes_the_checks_of_section_6_5() -> None:
     assert gn.R_unit_fixture == pytest.approx(nominal_R_unit_fixture("right"), abs=1e-12)
     gnl = place_unit(0.6, height_m=0.0, look_at_fixture_m=(0.0, 0.0, 0.0), hand="left")
     assert gnl.R_unit_fixture == pytest.approx(nominal_R_unit_fixture("left"), abs=1e-12)
-
-
-def test_synth_does_not_import_qt() -> None:
-    import subprocess
-    import sys
-
-    code = (
-        "import sys, flopshot.synth, flopshot.synth.objects; "
-        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
-        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

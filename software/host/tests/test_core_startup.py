@@ -35,17 +35,3 @@ def test_runner_sets_the_opencv_environment_before_cv2_loads() -> None:
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_core_packages_do_not_import_qt() -> None:
-    import subprocess
-    import sys
-
-    code = (
-        "import sys, flopshot.core.app, flopshot.core.core, flopshot.runner.cli, "
-        "flopshot.runner.simulate; "
-        "bad = [m for m in sys.modules if m.split('.')[0] in ('PySide6', 'pyqtgraph')]; "
-        "print(bad); sys.exit(1 if bad else 0)"
-    )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
