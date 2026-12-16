@@ -30,6 +30,7 @@ from flopshot.core import outputs as out
 from flopshot.core.analysis import LiveAnalysis
 from flopshot.core.config import CoreConfig
 from flopshot.output import OpenGolfSimConfig
+from flopshot.output import integration as ogs_integration
 from flopshot.output import opengolfsim as ogs
 from flopshot.output.opengolfsim import DEFAULT_PORT
 from flopshot.storage.writer import StorageWriter
@@ -240,21 +241,40 @@ def test_a_last_shot_without_a_live_result_gives_its_not_sent_line_and_its_statu
     assert last.last_refusal == line
 
 
+#: The time of one send in the test below (connect, write, wait for the answer). It is more
+#: than the limit of the app (``MAX_TIMEOUT_S``, 10 s): the session end with the live analysis
+#: can take more than 10 s on a slow computer (``live_analysis_close_s``), and the send must
+#: not end by its time-out before the output closes.
+SEND_S = 60.0
+
+
 @pytest.mark.parametrize("persistent", [True, False])
 def test_the_session_end_is_bounded_when_the_output_cannot_end_its_send(
-    tmp_path: Path, persistent: bool
+    tmp_path: Path, persistent: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The receiver takes the shot and never answers: the worker waits for the answer (10 s).
-    The session end waits at most 1 s (the flush) and 0.5 s (the close), and each record still
-    gets exactly one line."""
+    """The receiver takes the shot and never answers: the worker waits for the answer
+    (``SEND_S``). The session end waits at most 1 s (the flush) and 0.5 s (the close) for the
+    output, and each record still gets exactly one line.
+
+    The proof does not depend on the speed of the computer: the send cannot end before
+    ``SEND_S``. In per-shot mode the connection of the send is still open when the end
+    returns, and record 1 has the line of a send without an outcome."""
+    monkeypatch.setattr(ogs_integration, "MAX_TIMEOUT_S", SEND_S)
     server = _SilentServer()
     try:
-        rig = _rig(tmp_path, _config(server.port, persistent=persistent, timeout_s=10.0))
+        rig = _rig(tmp_path, _config(server.port, persistent=persistent, timeout_s=SEND_S))
         _shots(rig, 2)
         seconds = _end(rig)
+        still_open = server.open_connections()
+        got = server.shot_lines
     finally:
         server.close()
-    assert seconds < 6.0  # much less than the 10 s of one send; about 1.5 s on an idle computer
+    assert got >= 1  # the receiver got the shot of record 1
+    # The end did not wait for the send. About 1.5 s on an idle computer, with the live
+    # analysis; a wait for the send is SEND_S or more.
+    assert seconds < SEND_S
+    if not persistent:
+        assert still_open == 1  # the send of record 1 had not ended when the end returned
     (first,) = _lines_of(rig, 1)
     (second,) = _lines_of(rig, 2)
     if persistent:
