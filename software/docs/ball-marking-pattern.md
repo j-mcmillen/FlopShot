@@ -28,7 +28,7 @@ Files of the study:
 | `software/host/src/flopshot/synth/objects/marked.py` | The candidates (`candidate_names()`, `candidate_pattern()`) |
 | `software/host/src/flopshot/synth/study/marking/` | The code of the study: `render.py`, `orient.py`, `measure.py`, `fragment.py`, `tables.py` |
 
-Who made the numbers: three build agents made the code of the candidates, of the orientation measurement and of the fragment study. The build agent of the fragment study made the run in `fragment/`. The join build agent made the runs `full`, `realistic` and `sweep/*` and wrote this document. No reviewer examined the numbers at the time of this version. A number of this document has its source file next to it, or in the title of its table. Each table with a source in `tables.md` is a copy of that table, rounded.
+Who made the numbers: three build agents made the code of the candidates, of the orientation measurement and of the fragment study. The build agent of the fragment study made the run in `fragment/`. The join build agent made the runs `full`, `realistic` and `sweep/*` and wrote this document. Each run had the 4 cores of the computer alone. The main session did not measure the numbers again, and no reviewer examined them at the time of this version. A number of this document has its source file next to it, or in the title of its table. Each table with a source in `tables.md` is a copy of that table, rounded.
 
 Related documents:
 
@@ -42,7 +42,41 @@ Related documents:
 
 ## 2. The recommendation in short
 
-(This section is written after the runs.)
+**Recommended pattern (provisional, for the decision of the owner): `a1`, the 24 dots of the ball marking jig as they are.** 18 dots of 3.5 mm and 6 dots of 5.5 mm, at the positions of `hardware/ball-marking-jig/dot-pattern-a1.json` (the dot table of the jig README; a copy is in `flopshot/synth/objects/dot-pattern-a1.json`). Put on the ball with the jig of #261 and the paint marker. No change of the jig is necessary.
+
+**Expected accuracy** (synthetic images; the run `realistic`: a circle error of 0.25 px and a placement error of the dots of 1.5 degrees = 0.56 mm; 24 shots of all clubs, cameras A and B):
+
+| Value | At 0.7 m (ball image approximately 81 px nominal, 82 to 85 px in the run) | At 0.5 m (approximately 114 px nominal, 115 to 118 px in the run) |
+| --- | --- | --- |
+| Orientation error of one flash: median / 95 % / gross (camera A; camera B) | 1.54° / 2.70° / 0 %; 1.59° / 2.73° / 0 % | 1.58° / 2.67° / 0 %; 1.66° / 2.80° / 0 % |
+| Spin, all flashes, low spin (DR, 3W, 5W): rate error 95 % / axis error 95 % / in the targets | 2.22 % / 0.54° / 100 % | 2.32 % / 0.79° / 100 % |
+| Spin, all flashes, high spin (wedges): rate / axis / in the targets | 0.30 % / 0.63° / 100 % | 0.33 % / 0.40° / 100 % |
+
+Two flashes only, all distances and cameras: rate error 2.98 % and axis error 1.87 degrees (95 %), 99 % of the shots in the targets (low spin: 3.51 % and 2.84 degrees, 96 %). The targets of Vision 8 are 10 percent and 3 degrees. With the true circle and the nominal pattern (the lower bound of the method) the orientation error is 0.057 degree (median). Source: `realistic/` and `full/`, sections 5.1 and 5.2.
+
+**Second-best pattern: `lines-3-wide`** (3 great circles of 3.5 mm, 40, 61 and 80 degrees between the normals). In the realistic run it also gives 100 % of the shots in the targets, with a smaller rate error (0.60 % against 1.93 %, 95 %, all flashes) and a larger axis error (1.38 against 0.60 degrees).
+
+**Dots against lines (the question of the owner: "If lines are better then we can shift").** The lines are not better. With the realistic errors, the spin of the best line pattern is equal to the spin of A1 (both 100 % in the targets); each other result is better for the dots:
+
+| Subject | `a1` | `lines-3-wide` | Section |
+| --- | --- | --- | --- |
+| Orientation of one flash, median / 95 % | 1.59° / 2.74° | 2.37° / 4.43° | 5.2 |
+| Spin in the targets, all flashes | 100 % | 100 % | 5.2 |
+| Margin against a false orientation (score gap, median, realistic) | 0.35 (the second at 155°) | 0.14 (the second at 180°) | 6 |
+| Placement error 3 degrees (1.1 mm): in the targets | 92 % | 78 % | 5.4 |
+| Circle error 1.0 px: in the targets, two flashes / all flashes | 78 % / 100 % | 68 % / 92 % | 5.4 |
+| One missing dot; band offset 1.0 mm | 100 % | 95 % | 8.3 |
+| Ball finder of the checks in flight / `ball_seen` (black ink, 0.5 m) | 100 % / 100 % | 7 % / 38 % | 9 |
+| Dark share of the surface | 5.5 % | 23.0 % | 3 |
+| How to make it | The jig of #261 exists | No tool; three circles at given angles are difficult | 8 |
+
+The narrow lines (`lines-3`, 2.0 mm) are worse: 4 % gross errors and 84 % of the shots in the targets.
+
+**The variants of A1.** `a1-big`, `a1-equal` and `a1-small` give the same orientation and spin as `a1` inside the accuracy of the study (median 1.55 to 1.62 degrees, 100 % in the targets): the differences are smaller than the differences between the two cameras. `a1` comes first because the jig exists and because it is the most tolerant in the sweeps: `a1-small` loses at a weak contrast (82 % at albedo 0.7) and at a placement error of 3 degrees (78 %), and needs a hole of 2.5 mm for a nib of 2 mm. Fewer dots are worse: `a1-12` has 2 % gross errors (92 % in the targets) and fails with one missing dot (65 %); `a1-6large` fails (33 %).
+
+**The trade-off with the finders (for #135 and #103).** A black A1 is good for the orientation, but bad for two finders of today (section 9): the tee watcher finds 0 % of the black dot patterns (a dark dot near the centre halves the largest bright disc), and the analysis detector finds only 25 % / 29 % of the flight images of `a1` (it takes the edge of a dark dot for the outline). The ball finder of the checks and `ball_seen` stay at 100 %. In this study the orientation does not need a black mark: `a1` keeps 100 % of the shots in the targets with a mark albedo of 0.5 and 0.7 (section 5.4), and with an albedo of 0.5 the tee watcher finds 75 % / 69 % and the detector 96 % / 92 % of `a1`. Thus a dark grey mark is possibly the better compromise, but the synthetic ball has no dimples and no gloss: the contrast that a real ball needs is not known. The recommendation is the black marker that the owner ordered, and #135 and #103 must correct the finders (section 9.4). If #134 shows that the marker is grey at 850 nm, that is not a problem for the orientation in this study.
+
+**The limits of the recommendation.** All numbers are synthetic. The method has the light model of the renderer (section 4.4). The circle error and the placement error are assumptions (0.25 px from the design of the detector; 1.5 degrees for a jig). The infrared examination (#134) is not done (section 10).
 
 ## 3. The candidates
 
@@ -149,7 +183,7 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The mod
 | `fragment/` | `python -m flopshot.synth.study.marking.fragment --mark-albedo 0.08,0.3,0.5` | - | 1 hour |
 | `tables.md` | `python -m flopshot.synth.study.marking.tables` (reads all folders) | - | seconds |
 
-`S` = `a1,a1-small,a1-12,lines-3,lines-3-wide,lines-3-mixed`. The wall times are of the join build agent with no other run on the computer; the sweeps ran one after the other. Approximately 0.33 s to 0.41 s of wall time for each image with 4 processes.
+`S` = `a1,a1-small,a1-12,lines-3,lines-3-wide,lines-3-mixed`. The wall times are of the join build agent; no other run was on the computer (only short test runs of less than one minute during the run `full`); the sweeps ran one after the other. Approximately 0.33 s to 0.41 s of wall time for each image with 4 processes.
 
 ## 5. The results
 
