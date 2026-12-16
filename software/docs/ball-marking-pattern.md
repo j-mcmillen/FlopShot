@@ -114,7 +114,7 @@ The sizes on the image, the dark share of the surface and the marks in view (sou
 | `ref-line` | 1 great circle | 8.0 | 15.2 | 21.4 | 18.6 % | - | - | Each rotation about the normal of the circle, and half turns |
 | `ref-logo` | 1 logo | 8.0 (half height) | 15.2 | 21.4 | 3.9 % | - | - | None, but the logo is on one side of the ball only |
 
-The ball images of the runs are larger than the nominal values: the median diameter is approximately 117 px at 0.5 m and 84 px at 0.7 m (`full/orientation.csv`, column `ball_diameter_px`; the profile `measured` with its lens distortion, and the ball moves along the flight).
+The ball images of the runs are larger than the nominal values: the median diameter is 116 px at 0.5 m and 84 px at 0.7 m (`full/orientation.csv`, column `ball_diameter_px`; the profile `measured` with its lens distortion, and the ball moves along the flight).
 
 ## 4. The method
 
@@ -187,7 +187,7 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The mod
 
 ## 5. The results
 
-How to read the tables: "0.5 m" and "0.7 m" are the distances of the unit; the ball image is approximately 117 px and 84 px in diameter (the column "Ball" gives the median of each group). The targets of Vision 8 are a spin rate error of 10 percent or less and a spin axis error of 3 degrees or less (vision-plan.md, "Vision 8"). "In the targets" is the share of the shots (each shot, camera and distance is one row) with both errors inside the targets; a shot with fewer than 2 images counts as outside. Each number of this section comes from `tables.md` (the run and the table are named), which `tables.py` makes from the CSV files of the run.
+How to read the tables: "0.5 m" and "0.7 m" are the distances of the unit; the ball image is approximately 116 px and 84 px in diameter (the column "Ball" gives the median of each group). The targets of Vision 8 are a spin rate error of 10 percent or less and a spin axis error of 3 degrees or less (vision-plan.md, "Vision 8"). "In the targets" is the share of the shots (each shot, camera and distance is one row) with both errors inside the targets; a shot with fewer than 2 images counts as outside. Each number of this section comes from `tables.md` (the run and the table are named), which `tables.py` makes from the CSV files of the run.
 
 ### 5.1 The ideal run (`full`): the true circle, the nominal pattern
 
