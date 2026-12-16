@@ -450,3 +450,296 @@ def outline_samples(
     d = pts - centre
     d /= np.linalg.norm(d, axis=1)[:, None]
     return pts - inset_px * d - np.asarray(offset, dtype=np.float64)[None, :]
+
+
+# --------------------------------------------------------------------------- the measures
+
+#: A connected piece of the bright image inside the true disc counts if it has this many
+#: pixels or more (single noise pixels in a dark mark do not count).
+PIECE_MIN_PX = 4
+#: A finder found the ball if one of its results is within this fraction of the true radius of
+#: the true centre (the centre of the outline circle, ``BallProjection.outline_*``).
+MATCH_FRACTION = 0.25
+#: ``positions_near``: the results of a finder within this fraction of the true radius of the
+#: true centre (more than 1: the pieces of one ball image became more than one position).
+NEAR_FRACTION = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class Pieces:
+    """How the bright mask of a finder covers the true disc of one ball image.
+
+    ``pieces``: the connected pieces (8-connected) of the mask inside the disc with
+    ``PIECE_MIN_PX`` pixels or more. ``largest_piece_share``: the pixels of the largest piece /
+    the pixels of the disc. ``dark_share``: the pixels of the disc that are not in the mask /
+    the pixels of the disc. ``outline_dark_share``: the outline samples (in the image) that are
+    not in the mask / the outline samples.
+
+    With a reference mask (the same finder on the plain ball): ``dark_share`` and
+    ``outline_dark_share`` count only the pixels and samples that the reference has bright,
+    that is the dark part that the marks make. The outline share is then a share of the
+    outline samples that are bright in the reference (the lit part of the outline). Without a
+    reference: all dark pixels and samples (for the plain ball: the dark part that the light
+    makes, the side of the ball away from the strobe)."""
+
+    pieces: int
+    largest_piece_share: float
+    dark_share: float
+    outline_dark_share: float
+
+
+def piece_measures(
+    bright: np.ndarray,
+    disc: np.ndarray,
+    outline_xy: np.ndarray,
+    reference: np.ndarray | None = None,
+) -> Pieces:
+    """The measures of ``Pieces`` for a bright mask and a true disc (bool arrays of the same
+    shape), the outline samples (n, 2) in the pixel coordinates of the arrays, and the mask of
+    the reference (``None``: no reference)."""
+    import cv2
+
+    if bright.shape != disc.shape or (reference is not None and reference.shape != disc.shape):
+        raise ValueError("the masks and the disc must have the same shape")
+    area = int(np.count_nonzero(disc))
+    if area == 0:
+        raise ValueError("the disc has no pixels")
+    inside = (bright & disc).astype(np.uint8)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(inside, connectivity=8)
+    sizes = stats[1:, cv2.CC_STAT_AREA]
+    kept = sizes[sizes >= PIECE_MIN_PX]
+    largest = float(sizes.max()) / area if sizes.size else 0.0
+    lit = disc if reference is None else disc & reference
+    dark = float(np.count_nonzero(lit & ~bright)) / area
+    h, w = bright.shape
+    xs = np.rint(outline_xy[:, 0]).astype(np.int64)
+    ys = np.rint(outline_xy[:, 1]).astype(np.int64)
+    ok = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
+    xs, ys = xs[ok], ys[ok]
+    if reference is not None:
+        on = reference[ys, xs]
+        xs, ys = xs[on], ys[on]
+    outline = 1.0 - float(np.count_nonzero(bright[ys, xs])) / xs.size if xs.size else 0.0
+    return Pieces(int(kept.size), largest, dark, outline)
+
+
+@dataclass(frozen=True, slots=True)
+class FinderResult:
+    """The result of one finder for one ball image (one row of ``fragment.csv`` without the
+    reference). ``centre_err_px`` and ``radius_err_px``: None if not found (and the radius for
+    a finder that gives no radius). ``state``: the view state of the tee watcher, or the text of
+    the check ``ball_seen``."""
+
+    found: bool
+    centre_err_px: float | None
+    radius_err_px: float | None
+    positions_near: int
+    pieces: Pieces | None
+    state: str = ""
+
+
+def match(
+    results: Sequence[tuple[float, float, float | None]], truth: BallProjection, offset=(0, 0)
+) -> tuple[bool, float | None, float | None, int]:
+    """Compare the results (x, y, r or None) of a finder with the true ball image: found, the
+    error of the centre and of the radius (px) of the nearest result, and ``positions_near``.
+    ``offset``: the (x, y) of the coordinates of the results in the full image."""
+    cx = truth.outline_x_px - offset[0]
+    cy = truth.outline_y_px - offset[1]
+    r = truth.outline_r_px
+    dists = [math.dist((x, y), (cx, cy)) for x, y, _ in results]
+    near = sum(1 for d in dists if d <= NEAR_FRACTION * r)
+    if not dists:
+        return False, None, None, 0
+    k = int(np.argmin(dists))
+    if dists[k] > MATCH_FRACTION * r:
+        return False, None, None, near
+    rr = results[k][2]
+    return True, dists[k], None if rr is None else rr - r, near
+
+
+# --------------------------------------------------------------------------- the finders
+
+FINDERS: dict[str, tuple[str, ...]] = {
+    "tee": ("teewatch",),
+    "rest": ("ballfind", "classic"),
+    "flight": ("ballfind", "classic"),
+    "frame": ("ball_seen",),
+}
+#: The tee zone of the tee watcher: a circle at the true ball centre with this radius, as a
+#: fraction of the ball radius (a zone of about 30 mm diameter on the mat).
+TEE_ZONE_FRACTION = 0.75
+
+
+def ballfind_bright(
+    image: np.ndarray,
+) -> tuple[list[tuple[float, float, float | None]], np.ndarray]:
+    """The ball finder of the checks (``flopshot.core.ballfind.find_balls``): its positions
+    and its bright mask (the box filter of ``BALL_BLUR_PX`` and its threshold)."""
+    import cv2
+
+    from flopshot.core.ballfind import BALL_BLUR_PX, find_balls
+
+    res = find_balls(image)
+    smooth = cv2.blur(image, (BALL_BLUR_PX, BALL_BLUR_PX))
+    return [(x, y, None) for x, y in res.positions], smooth >= res.threshold
+
+
+def classic_context(unit: Unit, cam: Cam):  # -> DetectContext
+    """The detect context of the analysis for ``cam``: the calibration of the synthetic unit
+    (as the tests of the detector make it, ``tests/test_analysis_detect_synth.py``)."""
+    from flopshot.analysis.calibration import ball_radius_range_px
+    from flopshot.analysis.detect import DetectContext
+    from flopshot.synth.calibration import (
+        synthetic_camera_calibration,
+        synthetic_session_calibration,
+    )
+
+    cameras = synthetic_camera_calibration(unit.rig)
+    session = synthetic_session_calibration(unit.geometry, unit.rig)
+    lo, hi = ball_radius_range_px(session, cameras, cam)
+    flashes = len(unit.pattern.flashes())
+    return DetectContext(cam, 0, flashes, lo, hi, camera_model=cameras.cameras[cam])
+
+
+def classic_bright(
+    image: np.ndarray, context
+) -> tuple[list[tuple[float, float, float | None]], np.ndarray]:
+    """The first detector of the analysis (``ClassicDetector.detect``): its ball circles and
+    its bright mask (the regions of ``find_regions``: the threshold and the close of 3 px)."""
+    from flopshot.analysis.detect import ClassicDetector, find_regions
+
+    det = ClassicDetector().detect(image, context)
+    rs = find_regions(image, context)
+    bright = np.zeros(image.shape, bool) if rs.labels is None else rs.labels != 0
+    return [(b.x, b.y, b.r) for b in det.balls], bright
+
+
+def ball_seen(image: np.ndarray, cam: Cam) -> FinderResult:
+    """The check ``ball_seen_<cam>`` (``flopshot.core.checks.check_ball_seen``) on one frame."""
+    from flopshot.core.checks import FrameInput, check_ball_seen
+
+    r = check_ball_seen(cam, [FrameInput("ok", image)])
+    value = r["value"]
+    count = int(value) if isinstance(value, (int, float)) else -1
+    return FinderResult(bool(r["pass"]), None, None, count, None, r["text"])
+
+
+Key = tuple[str, Cam, str, int]
+"""(scene, camera, finder, image): image is the index of a moving image for the scene
+``flight``, else -1."""
+Masks = dict[tuple[str, Cam, str], np.ndarray]
+"""The bright masks of the finders: (``shot`` or ``tee``, camera, finder)."""
+
+
+def shot_results(
+    unit: Unit,
+    electrons: dict[Cam, np.ndarray],
+    rng_key: Sequence[int],
+    *,
+    rest: bool = True,
+    flight: Sequence[int] | None = None,
+    reference: Masks | None = None,
+) -> tuple[dict[Key, FinderResult], Masks]:
+    """The finders on the shot frames of ``electrons`` (with the noise of ``rng_key``).
+    ``rest``: the rows of the ball at rest and of the check. ``flight``: the moving images
+    (indices) to measure; None: all that are fully inside. ``reference``: the masks of the
+    plain ball (``piece_measures``). Returns the results and the bright masks."""
+    from flopshot.synth.render import expose
+
+    out: dict[Key, FinderResult] = {}
+    masks: Masks = {}
+    moving = unit.truth.moving()
+    for ci, cam in enumerate(CAMERAS):
+        rng = np.random.default_rng([*map(int, rng_key), 0, ci])
+        image = expose(electrons[cam], unit.rig.sensor(cam), rng)
+        finders = {
+            "ballfind": ballfind_bright(image),
+            "classic": classic_bright(image, classic_context(unit, cam)),
+        }
+        targets: list[tuple[str, int, BallProjection, np.ndarray]] = []
+        if rest:
+            targets.append(("rest", -1, unit.truth.at_rest_images[cam], unit.truth.p0_unit_m))
+            out[("frame", cam, "ball_seen", -1)] = ball_seen(image, cam)
+        for k, p in unit.flight_images(cam):
+            if flight is None or k in flight:
+                targets.append(("flight", k, p, moving[k].p_unit_m))
+        for finder, (_, bright) in finders.items():
+            masks[("shot", cam, finder)] = bright
+        for scene, k, p, centre in targets:
+            disc = disc_mask(unit.rig, cam, centre, image.shape)
+            edge = outline_samples(unit.rig, cam, centre, OUTLINE_INSET_PX)
+            for finder, (results, bright) in finders.items():
+                ref = None if reference is None else reference[("shot", cam, finder)]
+                ok, ce, re, near = match(results, p)
+                out[(scene, cam, finder, k)] = FinderResult(
+                    ok, ce, re, near, piece_measures(bright, disc, edge, ref)
+                )
+    return out, masks
+
+
+def tee_results(
+    unit: Unit,
+    electrons: dict[Cam, np.ndarray],
+    rng_key: Sequence[int],
+    *,
+    reference: Masks | None = None,
+) -> tuple[dict[Key, FinderResult], Masks]:
+    """The tee watcher (``flopshot.teewatch.TeeWatcher.feed``) on ``TEE_FRAMES`` watch frames
+    of each camera: lit frames from ``electrons`` (the lit watch frame), unlit frames dark,
+    each with its own noise. The view of the last lit frame gives the result: found if it is
+    ``still`` with the ball at the true centre. The mask: the difference image of the last lit
+    frame and the unlit frame before it (what the watcher searches), with the box filter and
+    the threshold of ``flopshot.teewatch.finder.find_spots``. ``reference``: as
+    ``shot_results``."""
+    import cv2
+
+    from flopshot.synth.render import expose
+    from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
+    from flopshot.teewatch.finder import TEE_BLUR_PX, find_spots
+
+    out: dict[Key, FinderResult] = {}
+    masks: Masks = {}
+    period_s = (1_000_000 // WATCH_HZ) * 1e-6
+    for ci, cam in enumerate(CAMERAS):
+        tee = unit.tee[cam]
+        x0, y0, _, _ = tee.crop
+        p = tee.projection
+        r = p.outline_r_px
+        zone = TeeZone(p.outline_x_px - x0, p.outline_y_px - y0, TEE_ZONE_FRACTION * r)
+        watcher = TeeWatcher(TeeWatchConfig(zones={cam: zone}, ball_r_ref_px={cam: r}))
+        lit_e = crop(electrons[cam], tee.crop)
+        dark_e = np.zeros_like(lit_e)
+        sensor = unit.rig.sensor(cam)
+        view = None
+        last_unlit: np.ndarray | None = None
+        search: np.ndarray | None = None
+        for i in range(TEE_FRAMES):
+            lit = i % WATCH_FLASH_DIV == 0
+            rng = np.random.default_rng([*map(int, rng_key), 1, ci, i])
+            image = expose(lit_e if lit else dark_e, sensor, rng)
+            v = watcher.feed(cam, i * period_s, image, lit)
+            if lit:
+                view = v
+                search = image if last_unlit is None else cv2.subtract(image, last_unlit)
+            else:
+                last_unlit = image
+        assert view is not None and search is not None
+        results = [] if view.ball is None else [(view.ball.x, view.ball.y, view.ball.r)]
+        ok, ce, re, near = match(results, p, (x0, y0))
+        r_min, r_max = watcher.radius_range(cam)
+        fs = find_spots(search, r_min, r_max)
+        bright = cv2.blur(search, (TEE_BLUR_PX, TEE_BLUR_PX)) >= fs.threshold
+        masks[("tee", cam, "teewatch")] = bright
+        ref = None if reference is None else reference[("tee", cam, "teewatch")]
+        disc = disc_mask(unit.rig, cam, unit.truth.p0_unit_m, search.shape, (x0, y0))
+        edge = outline_samples(unit.rig, cam, unit.truth.p0_unit_m, OUTLINE_INSET_PX, (x0, y0))
+        out[("tee", cam, "teewatch", -1)] = FinderResult(
+            ok and view.state == "still",
+            ce if ok else None,
+            re if ok else None,
+            near,
+            piece_measures(bright, disc, edge, ref),
+            view.state,
+        )
+    return out, masks
