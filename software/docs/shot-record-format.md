@@ -179,7 +179,7 @@ Fields of each object in `frames`:
 | --- | --- | --- |
 | `frame` | number | The number of the camera trigger in the shot, from 0 |
 | `status` | text | `"ok"`, `"missing"` (no frame in the time limit) or `"error"` |
-| `file` | text | The name of the image file, or `null` |
+| `file` | text | The name of the image file, or `null`. A plain file name in the record folder: a reader ignores a name with a path separator or a name out of the folder, and tells the problem |
 | `width`, `height` | number | Pixels |
 | `encoding` | text | `"png-gray8"` or `"jpeg"` |
 | `trigger_us` | number | The camera trigger of this frame, in controller time |
@@ -428,10 +428,10 @@ The state of a frame uses the examinations of all versions of a source. The revi
 
 Rules:
 
-- **New examination.** A new examination of a source outdates the older current examination of the same source and kind in that frame. It also outdates the older current items of the same source and kind in that frame. Thus a trained detector does not outdate the items of the first detector.
+- **New examination.** A new examination of a source outdates the older current examination of the same source and kind in that frame. It also outdates the older current items of the same source and kind in that frame. Thus a trained detector does not outdate the items of the first detector. The image label store finds the older items in the content of the file at the time of the write. Thus an item that a different program wrote after the source read the file is also outdated.
 - **Human examination.** A new human examination does not change an older human examination or a human item.
 - **Complete a frame.** The labelling tool writes one examination with the source `"human"` for each kind that the person completes. In the same command, the person confirms, corrects or removes each current item of these kinds from a different source. For two kinds, the command contains two examinations with the same `utc`.
-- **Completion fails.** The command must resolve each current item of the completed kinds from a different source. If not, the image label store refuses the command. This occurs if a different program added an item after the tool read the file. The tool then reads the file again and shows the new items to the person.
+- **Completion fails.** The command must resolve each current item of the completed kinds from a different source. If not, the image label store refuses the command. The store does this check against the content of the file at the time of the write, not against the copy that the tool read. This occurs if a different program added an item after the tool read the file. The tool then reads the file again and shows the new items to the person.
 - **Examination after a person.** A source can examine the frame again after a human examination, for example a newer detector. Its new items stay current. The frame stays "examined by a person". The review queue can show the frame again if the new items do not agree with the human items.
 - **Tags.** An image tag does not have an examination. A frame without a tag is not a statement that the condition is absent.
 
@@ -493,12 +493,26 @@ To add a tag:
 - **Wrong references.** A reader ignores an item if its camera or frame is not in `shot.json`, or if its frame has no image file. It tells the problem. A reader ignores an id in `replaces` that is not in the file.
 - **Size.** Less than 50 KB for one record (first estimate). Section 9 does not change.
 
-Changes of the code that these rules need (not done at this time):
+Changes of the code that these rules need:
 
-1. **Storage writer (task V9-T1).** A new task in the queue applies one command of the image label store: it reads the file, compares and writes, in the writer thread. `submit_labels` takes a complete `Labels` object, thus it cannot do this. The object of a pending rename has one `labels` slot only. It needs a list of the commands of the image label store that wait for the rename.
-2. **Clean-up (task V9-T1).** `remove_stale_temp_files` in `flopshot/storage/session.py` also removes `records/*/annotations.json.*.tmp`.
+1. **Storage writer (task V9-T1, done).** `StorageWriter.submit_annotation_command` puts one command of the image label store into the queue. The writer thread reads the file, compares the states and writes it (`write_command`). The caller gets a future with the new content or the error. The object of a pending rename keeps a list of the commands that wait for the rename. The writer applies them in order when the rename completes. If the folder stays `.partial` when the writer stops, the writer does not write these commands: their futures get an error.
+2. **Clean-up (task V9-T1, done).** `remove_stale_temp_files` in `flopshot/storage/session.py` also removes `records/*/annotations.json.*.tmp`.
 3. **Dataset index (tasks V9-T4 and V9-T5).** The index reads `annotations.json`. At this time, it reads only `session.json`, `shot.json`, `missed.json` and `labels.json` (capture app design, section 16).
 4. **Data set export.** No change: it does not copy the `*.tmp` files.
+
+The path of a command (task V9-T1). The tools give each command to `AnnotationEditor` (`flopshot/dataset/annotation_edit.py`):
+
+- A record of the session that the app records now: the editor gives the command to the running session. The shot browser sends it to the core (command `EditRecordAnnotations`, with the session folder), and the core gives it to the storage writer. The core refuses the command if the folder is not the folder of the running session. The editor waits for the result (first value 30 s). If the command waits for a rename, the result tells that the command was sent and is not written yet.
+- A record of a different session: the editor takes the session lock, writes, and releases the lock.
+- A `ConflictError` gives a result that is not ok, with a text for the user. The tool then reads the file again.
+
+Rules of the store for the values of a command (task V9-T1):
+
+- A builder refuses a bad value with `ValueError`: a coordinate that is not a finite number, `r` not more than 0, a box with a minimum that is not less than its maximum, a `flash` less than 0, a `confidence` out of 0 to 1, a confidence or a `source_version` for `"human"`, a `prompt_version` for a source that is not `"vlm"`, a tag name that is not a standard tag and does not start with `user_`.
+- `write_command` refuses a new item on a frame that is not in `shot.json` or has no image file, and a club box out of the frame (section 5.9.3).
+- If the same source (same `source_version` and same `prompt_version`) already has the same current tag in the frame, `examine` does not add it again. Thus a second run of a VLM does not add a second `glare` tag.
+- A correction copies `flash` and `at_rest` from the first old item that has a value (two sources for one object), and `partial` if the first old item has `true`. A confirmation copies them from the selected item first. The person can also give a value. The builders have a value "keep" (`KEEP`) for this copy, different from `null`: a person can set `flash` or `at_rest` back to `null` (not known) and `partial` to `false`.
+- The store also refuses a command that makes an item current while a current item has its id in `replaces`. This is the rule of undo in section 5.9.7, applied to each command.
 
 #### 5.9.10 What the export for training needs
 

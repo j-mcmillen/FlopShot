@@ -576,7 +576,8 @@ def _complete_record_verdict(path: Path, number: int, kind: str) -> str | None |
 def remove_stale_temp_files(session_folder: Path) -> list[Path]:
     """Remove the temporary files of atomic rewrites that a stop of the app left.
 
-    ``session.json.<id>.tmp`` and ``records/*/labels.json.<id>.tmp``. The old file is complete
+    ``session.json.<id>.tmp``, ``records/*/labels.json.<id>.tmp`` and
+    ``records/*/annotations.json.<id>.tmp`` (format section 5.9.9). The old file is complete
     in that case, so nothing is lost. Orphan ``.tmp`` files are kept (they can contain the only
     copy of a frame). Call it only while the session lock is held.
     """
@@ -585,6 +586,7 @@ def remove_stale_temp_files(session_folder: Path) -> list[Path]:
     patterns = (
         f"{names.SESSION_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.LABELS_JSON}.*.tmp",
+        f"{names.RECORDS_DIR}/*/{names.ANNOTATIONS_JSON}.*.tmp",
     )
     for pattern in patterns:
         for path in folder.glob(pattern):

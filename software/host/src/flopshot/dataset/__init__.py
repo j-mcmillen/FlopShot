@@ -2,6 +2,7 @@
 
 - ``index``: the sessions of the data root and a summary of each record; ``Filter``, ``apply``.
 - ``edit``: label changes of the shot browser (one record or many, undo, mark as bad).
+- ``annotation_edit``: the path of a change of the image labels (annotations.json).
 - ``stats``: the statistics of each session, the CSV file and the HTML report (``report``).
 - ``export``: the manifest of a data set, with or without a copy of the record folders.
 """
