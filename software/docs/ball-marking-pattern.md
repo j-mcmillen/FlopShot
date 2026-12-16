@@ -298,7 +298,43 @@ With the flash pattern of today (1750 µs) the largest spin of `CLUB_DATA` (10 5
 
 ## 8. How the user puts the pattern on a ball
 
-(This section is written after the runs.)
+### 8.1 Dots: the jig of #261 and a paint marker
+
+The ball marking jig ([`hardware/ball-marking-jig/`](../../hardware/ball-marking-jig/README.md), pull request #261) puts the 24 dots of A1 on a ball: a printed shell in two halves with 24 conical holes, and a paint marker (carbon black acrylic, chisel nib of 2 mm; the nib width is not measured). The jig README gives the procedure. No person printed the jig at this time.
+
+- **For `a1`: no change of the jig.** The holes are 3.5 mm and 5.5 mm at the inside surface.
+- For `a1-big` (4.5 / 7.0 mm) or `a1-equal` (4.5 mm): only the hole diameters change (the pattern file `dot-pattern-a1.json` and `make_ball_marking_jig.py`). The script checks the distances between the holes; the smallest gap between two dot edges of these candidates is 1.2 mm or more (`tests/test_synth_marked_dotset.py`, `test_no_two_dots_of_a_candidate_overlap`).
+- For `a1-small` (2.5 / 4.0 mm): the small hole is 2.5 mm. A nib of 2 mm must go into it and touch the ball. This is tight, and the nib width is not measured (jig README, "If the nib is not 2 mm"). A finer marker can be necessary.
+- For `a1-12`: the user leaves 12 holes of the jig empty (the dots 3, 4, 6, 8, 9, 12, 13, 15, 16, 19, 21 and 23 of the jig table), or a jig with 12 holes is printed. The pattern file must then have 12 dots.
+
+How accurate the jig must be: a placement error of 1.5 degrees (0.56 mm on the surface, standard deviation in each direction) keeps the targets for each shot of the runs (section 5.2). The sweep `placement` (section 5.4; 211 images and 40 shots for each value):
+
+| Placement error (standard deviation) | On the surface | `a1`: orientation median / 95 % | `a1`: gross | `a1`: in the targets, all flashes | `lines-3-wide`: in the targets, all flashes |
+| --- | --- | --- | --- | --- | --- |
+| 0.5° | 0.19 mm | 0.69° / 1.29° | 0 % | 100 % | 100 % |
+| 1.5° (realistic) | 0.56 mm | 1.59° / 2.86° | 0 % | 100 % | 100 % |
+| 3.0° | 1.12 mm | 3.50° / 7.94° | 1 % | 92 % | 78 % |
+| 5.0° | 1.86 mm | 14.30° / 164.34° | 39 % | 38 % | 68 % |
+
+Thus each dot must be within approximately 0.5 mm of its nominal position (1.5 degrees). A jig with a clearance of 0.10 mm and holes on radial axes can give this; a person with a pen and no jig probably cannot. With an error of 1.1 mm (3 degrees) 92 % of the shots of `a1` stay in the targets; with 1.9 mm (5 degrees) the pattern does not work. A1 keeps the targets at 3 degrees better than each line pattern (`lines-3-wide` 78 %, `lines-3` 68 %, `lines-3-mixed` 70 %).
+
+A dot in the wrong position, a missing dot and a false dot (a smear, a dot of paint at the wrong place): section 8.3.
+
+### 8.2 Lines: a line tool and why three great circles are more difficult
+
+A great circle on a ball is easy to draw: a line-marking tool holds the ball in a cup and turns it under a fixed pen (as for the alignment line of a putt). The difficulty of `lines-3` is the relative position of the three circles: the angles between their planes must be 40, 61 and 80 degrees, each within approximately 1.5 degrees (the placement sweep: at 3 degrees `lines-3-wide` keeps 78 % of the shots in the targets). The user must put the ball back in the tool two times, each time turned by a known angle about a known axis. A tool that turns the ball in a cup does not hold such an angle; a second tool (a jig with three slots, or a printed cap that sets the ball for each line) is necessary. In addition, a pen that is not in the plane through the centre gives a small circle, not a great circle (the sweep `band-offset`, section 8.3). No such tool exists for this project, and the study did not design one.
+
+### 8.3 A mark in the wrong position
+
+(The numbers of the sweeps `defect` and `band-offset` come after the runs.)
+
+### 8.4 A bought ball
+
+The study did not compare bought balls with a printed pattern (decision of the owner). A ball with one printed alignment line is like `ref-line`: one great circle is ambiguous (93 % gross errors in the run `full`, section 6). A ball with only a logo is like `ref-logo` (41 % gross errors). Thus a bought ball needs a pattern on all sides, without a symmetry, and its pattern must be known to the analysis.
+
+### 8.5 An idea for #103: measure the real pattern of each ball once
+
+The placement error is a property of each ball: it does not change from shot to shot. If the analysis measures the real positions of the dots of each ball once (for example the static check of #136: the ball turned by known angles in front of the cameras), the placement error goes away, and the error of the realistic run decreases to the circle error part. This is an idea for #103. The study did not do it.
 
 ## 9. How much a dark mark cuts the image of the ball into pieces
 
