@@ -335,7 +335,7 @@ The recommendation has two steps (section 10). Section 11.6 gives what the first
 - When the list is not empty, it must have `flash_count` values. Else the firmware refuses the command.
 - The strobe rules apply to the list: 16 flashes or fewer, 400 µs or more from the end of one flash to the start of the next, 500 ms or less from the first flash to the last flash.
 - The sentence "Different intervals show the sequence of the images" gets a condition: 3 or more ball images, and intervals that are not a geometric series.
-- The `flash` object of the controller `shot` record (`count`, `width_us`, `period_us`, `delay_us`) and the strobe record (`period_us`, `start_offset_us` = i × `period_us`) give the pattern with equal intervals. With a list, `period_us` is wrong in the same way as `flash_period_us`. The proposal names them; the firmware task defines the change.
+- The `flash` object of the controller `shot` record (`count`, `width_us`, `period_us`, `delay_us`) gives the pattern with equal intervals. With a list, its `period_us` is wrong in the same way as `flash_period_us`. In the firmware, the strobe result (`start_offset_us[i]` = i × `period_us`, from which `flash_us` comes) also needs the list. The proposal names them; the firmware task defines the change.
 
 Not defined by the proposal, for issue #99 (design decisions of the firmware task):
 
