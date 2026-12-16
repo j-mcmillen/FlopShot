@@ -373,7 +373,7 @@ More rules for the club box:
 | --- | --- | --- | --- |
 | `"finder"` | Any detector of the analysis (vision design, section 7), for example the first detector `classic` (task V4-T1) or a trained detector (task V11-T3). It is not the ball finder of the capture checks. | The name and the version of the detector, from `detector` and `detector_version` of its result, for example `"classic 0.1.0"` | The confidence of the detector |
 | `"human"` | A person, in the labelling tool | `null` | `null` |
-| `"vlm"` | A vision language model, through the VLM labeller (task V10-T1) | The name of the model, as the API gives it, for example `"claude-sonnet-4-5"` | The confidence that the model gives, or `null` |
+| `"vlm"` | A vision language model, through the VLM labeller (task V10-T1): the Claude API, the Gemini API, Claude Code or the Gemini CLI ([vision plan](vision-plan.md), Vision 10) | The name of the model, as the service gives it, for example `"claude-sonnet-4-5"` or `"gemini-3.8-flash"`. If the service does not give it, the model name of the settings. | The confidence that the model gives, or `null` |
 
 An item has one source. The image label store does not merge the items of two sources. Thus the items of two sources for the same object stay apart (section 5.9.5).
 
