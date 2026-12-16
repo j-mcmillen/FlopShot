@@ -473,8 +473,32 @@ Rules:
 - A command line tool runs in a new temporary folder that contains only the image, and the folder is removed after the run. Claude Code gets only its Read tool, no MCP tool, and the permission mode `dontAsk`. The child process does not get `ANTHROPIC_API_KEY`, so that the tool uses the subscription. The Gemini CLI runs in the read-only mode `plan`. A command line tool never gets the API keys of the other service: Claude Code does not get `GEMINI_API_KEY` and `GOOGLE_API_KEY`, the Gemini CLI does not get `ANTHROPIC_API_KEY`.
 - The model name of the settings must be 1 to 100 characters: a letter or a digit first, then letters, digits and `. _ : / @ -`. The labeller refuses a different name (it goes to a command line).
 - On Windows, a tool that is a `.cmd` file (an npm installation) cannot get the JSON schema as an argument, because `cmd.exe` changes the quotes. Claude Code then runs without `--json-schema`, and the parser reads the JSON from the text of the answer.
-- The images go out of the computer with each backend. Task V10-T2 shows a clear message before a batch run.
+- The images go out of the computer with each backend. Task V10-T2 shows a clear message before a batch run: the shot browser, tab "Labels", button "VLM: selected records" ([capture app design](capture-app-design.md), section about the shot browser, "VLM labels").
 - The tests use fakes only: fake SDK clients and a fake command line tool. They make no network call.
+
+#### The accuracy report (task V10-T3)
+
+The module `flopshot.labelling.vlm_accuracy` compares the VLM labels with the human labels of the same frames. The reference is the human labels in `annotations.json` ([shot record format](shot-record-format.md), section 5.9.5): the accuracy of a source is the difference between its items and the human items that replace them. A confirmation has the difference 0. The report never reads `truth.json`.
+
+Command:
+
+    python -m flopshot.labelling.vlm_accuracy <folders> --json report.json --text report.md
+
+`<folders>`: session folders or data roots (folders that contain session folders). Without `--json` and `--text`, the command writes the Markdown report to the standard output.
+
+Rules:
+
+- **Groups.** One group for each model (`source_version`), prompt version (`prompt_version`) and type of images. The type of images comes from the session: `"synthetic"` if `session.json` has the synthetic mark (shot record format, section 6.1), else `"real"`. The report gives `images`: `"synthetic"`, `"real"` or `"mixed"`, and the number of sessions of each type. The groups never mix synthetic and real images.
+- **The VLM items of a frame.** For each group, frame and kind (`"ball"`, `"club"`), the newest VLM examination. Its items are the VLM items of the same kind, model, prompt version, frame and time (`created_utc`): the items of the same command.
+- **Reviewed frame.** A current human examination of the kind, made at or after the VLM examination, and before a newer examination of the same model outdated it (else the person did not see its items). A frame that is not reviewed is counted in `frames_not_reviewed` only.
+- **Matched.** A VLM item that a current human item replaces. The chain of replacements is followed: if a person corrects a human item later, the last human item is the reference. `confirmed`: the person confirmed this VLM item (`confirmed_from` is its id).
+- **False.** A VLM item that the person removed, or whose chain ends in a removed item. A second VLM item for the same human item is also false.
+- **Missed.** A current human item of a reviewed frame that no VLM item of the examination gave.
+- **Errors**, in pixels, for each matched item. Ball: `centre` (the distance between the centres) and `radius` (the absolute difference). Club: `box_edge_max` (the largest absolute difference of the four box edges) and `club_point` (the distance between the club points). For each error: `n`, `median`, `p90` (90th percentile, linear interpolation) and `max`.
+- **Tags.** For each tag name: `confirmed` (a person accepted the VLM tag), `false` (a person removed or replaced it), `missed` (a current human tag of a reviewed frame that the VLM did not give), `open` (nobody decided yet). A frame is reviewed for the tags if a person examined it for a kind after the run. The tags of a run are the tags that it wrote and the current tags of the same model and prompt version at the time of the run: the store does not write a tag again (section 5.9.9). Thus a tag of an earlier run counts for the newest run. `agreement` = confirmed / (confirmed + false + missed). A frame without a tag is not a statement that the condition is absent (section 5.9.8). Thus `missed` counts only the tags that a person added.
+- **Target.** `target_met` is true when one group has 200 reviewed frames or more (the first target of this milestone).
+
+The JSON report has `format` `"flopshot-vlm-accuracy"` and `format_version` `1`.
 
 ### Vision 11: trained detector
 
