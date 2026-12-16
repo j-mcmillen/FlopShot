@@ -428,43 +428,6 @@ The strobe rules of version 1 apply to all the flashes of one shot together: a m
 
 **CAUTION: MORE FLASHES FOR EACH SHOT GIVE MORE INFRARED RADIATION. BEFORE THE FIRST USE OF MORE THAN ONE FRAME, DO THE EXPOSURE CALCULATION OF [THE SAFETY DOCUMENT](../../docs/safety.md) AGAIN FOR THE NEW FLASH PATTERN.**
 
-**Proposal. The owner has not decided.** The [flash pattern study](vision-flash-pattern-study.md) (task V7-T1, issue #98) proposes, for each shot, the flash sequence of today in frame 0 and one more camera frame after it (study, sections 9.5 and 10.1: the option `multi`, `multi-1x4`). The owner said on 16 December 2026 that a manual mode is not acceptable; thus the earlier first step (7 flashes 4400 us apart as a setting for chips) is withdrawn as a product proposal. If the owner selects the proposal, it needs these parts of this section:
-
-- `frames` 2 and `frame_period_us` 16000. 16000 us is an assumption: the minimum time between two camera triggers is not measured. Measure it on the board first. If the exposure and the readout of the camera cannot overlap, it is approximately 24 ms.
-- Different flashes in each frame: frame 0 has 8 flashes 1750 us apart (the default pattern), frame 1 has 4 flashes 4000 us apart. The table above gives each camera trigger the same `flash_count` and `flash_period_us`. A setting for different flashes in each frame is necessary. Possible forms: a count and an interval for each frame, or one `flash_offsets_us` list for the whole shot (below) that the firmware divides into the frames by `frame_period_us`. Not defined yet, for issue #99.
-- All the flashes of a shot together obey the strobe rules of version 1 (above): the pattern has 12 flashes (a maximum of 16), 28 ms from the first flash to the last flash (a maximum of 500 ms), and 1738 us or more from the end of one flash to the start of the next with flashes of 12 us (as the default pattern). The change of the strobe code for more than one frame is its own task (the code applies the strobe rules).
-- The CAUTION above applies: before the first use of more than one frame, do the exposure calculation of the safety document again for the new flash pattern. 12 flashes are more than the 8 flashes of the safety document, section 2.4. The owner said on 16 December 2026 that the eye-safety requirements will be relaxed (physical controls keep each eye 100 mm or more from the IR strobe); the change of the safety document is its own task.
-- The camera exposure of each frame must end before the next camera trigger. For the proposal each frame needs the step 2^-6 s (frame 0: 12 462 us; frame 1: 12 212 us).
-- The records do not change: `camera_trigger_us` and `frame_flash_us` (above) get one value for each frame.
-
-The alternatives of the study use `flash_offsets_us` (study, sections 10.2 and 10.3): the firmware selects a list of offsets from the radar club speed (alternative 1), or one list (`opt2-mix8`) for each shot (alternative 2). `flash_offsets_us` is also a possible form for the flashes of each frame of the proposal. If the owner selects an alternative, the row of `flash_offsets_us` and the text below replace the row of the table above:
-
-| Name | Default | Range | Unit | Function |
-| --- | --- | --- | --- | --- |
-| `flash_offsets_us` | empty (the default is an owner decision) | Each value 0 to 500000 | us | The time of the start of each flash from the start of the first flash, in place of `flash_period_us`. Empty: equal intervals of `flash_period_us`. |
-
-- The first value is 0. The values increase.
-- A list that is not empty must have `flash_count` values. Else the firmware refuses the command and changes nothing.
-- The strobe rules apply to the list: a maximum of 16 flashes, a maximum of 500 ms from the first flash to the last flash, and 400 us or more from the end of one flash to the start of the next. The firmware refuses a list that does not obey them.
-- The planned start of flash k is T + `flash_offsets_us[k]`. The blanking of the microphone (section 9.2) uses these times.
-- The radar detector ignores the radar data from the start of the first flash to 1.5 ms after the end of the last flash (sections 8 and 9). With the pattern of the study for slow shots (`0,1750,4300,6800,9750,15000,22600,30250`) this time is approximately 32 ms (with the default pattern approximately 14 ms).
-- The camera exposure must be `flash_delay_us` + the last value of the list + `flash_width_us` or more (the pattern of the study: 30 462 us; with the unit `log2 s` the step -5, 31 250 us). The rule of the app must use the list. Section 9.5, the [hardware interface](hardware-interface.md) and the [capture app design](capture-app-design.md) give the rule for equal intervals.
-- Different intervals show the sequence of the images only if the frame has 3 or more images of the ball and the intervals are not a geometric series: with a constant ratio of the intervals, a shift of the flash numbers fits the images exactly (flash pattern study, section 6).
-- The flash count and the shortest interval of the pattern of the study are in the range of the safety document, section 2.4 (8 flashes, 1500 us or more apart), but section 2.4 calculated only equal patterns. Issue #42 asks for the exposure calculation of the safety document again before the first use of a new pattern. The script of the calculation cannot calculate different intervals; 8 flashes 1750 us apart (calculated in section 2.4) is a more severe bound for the pattern of the study (the same count and its shortest interval). The owner decides if this bound is sufficient. A list with more than 8 flashes, or with less than 1500 us between two flashes, needs the calculation again.
-- The shot record does not change: `settings` contains `flash_offsets_us`, and `flash_us` and `frame_flash_us` give the time of each flash. The `flash` object of the `shot` record (`count`, `width_us`, `period_us`, `delay_us`) gives a pattern with equal intervals: with a list, its `period_us` does not apply, as `flash_period_us`. In the firmware, the strobe result (`start_offset_us[i]` = i x `period_us`), from which `flash_us` comes, also needs the list.
-- The change of the strobe code for a list of offsets is its own task (the code applies the strobe rules).
-
-Not defined yet, for issue #99. The proposal does not define these points; they are design decisions of the firmware task:
-
-- The line limits. A command line has 127 characters or fewer (section 7.1): `@999999 set flash_offsets_us ` and 16 values of 6 digits make approximately 135 characters. A line of a record has less than 4000 characters, and `settings` is in the `get` ack, in the `shot` record and in the `dump` record; the worst line of the `dump` record is 3968 characters (section 9.5). A list of 8 values adds approximately 60 characters, a list of 16 values approximately 130: a cap of a list in the `dump` record must then become smaller, as in firmware 0.6.0 and 0.6.1.
-- The syntax of `set` for a list, and the command for an empty list.
-- The JSON type of the value in `settings`.
-- The entry in `ranges` (section 7.3). The host reads a list of two numbers, for example `[0,500000]`, as the minimum and the maximum of a number, and the settings window shows a number box.
-- The order of `set flash_count` and `set flash_offsets_us`: which command the firmware refuses when the count and the list do not agree, and how the user changes both.
-- The maximum interval. The firmware refuses a `flash_period_us` of more than 100000 us (`STROBE_PERIOD_MAX_US`). The rules must say if this limit applies to each interval of the list.
-
-Alternative 1 of the same study: a table that selects a pattern (a list of offsets) from the club speed that the radar measures before the impact. It would add settings for the table and for the fallback, and fields in the `shot` record for the club speed that the firmware used and for the step that it selected. The study does not define them: the firmware has no speed estimate at this time.
-
 New field in the `shot_end` record: `det_chunks`, the number of `shot_det` records that the firmware sent.
 
 Sequence of one shot in version 2:
