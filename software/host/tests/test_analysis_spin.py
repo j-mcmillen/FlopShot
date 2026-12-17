@@ -405,6 +405,16 @@ def test_turn_candidates() -> None:
     assert all(r <= 16000.0 for r in rates)
 
 
+def test_no_candidate_near_180_degrees_at_1750_us() -> None:
+    """A rotation of 168 to 180 degrees in 1750 us needs more than 16 000 RPM in each sense:
+    no candidate (finding 1 of the review of #303; ``measure_spin`` then gives the reason
+    ``rate_too_high``)."""
+    dt = 1750e-6
+    for deg, count in ((160.0, 1), (167.0, 1), (168.0, 0), (175.0, 0), (179.9, 0)):
+        v = np.array([0.0, math.radians(deg), 0.0])
+        assert len(turn_candidates(v, dt, 16000.0)) == count
+
+
 def test_the_model_selects_the_turns_and_refuses_a_top_spin() -> None:
     # 3500 us between two flashes. A back spin of 8000 RPM turns 168 degrees; the opposite
     # sense (a top spin) of 192 degrees is 9143 RPM: both are near a model rate of 8500 RPM.

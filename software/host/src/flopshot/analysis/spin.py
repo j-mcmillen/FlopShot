@@ -48,7 +48,10 @@ for a different ball the spin model of section 8.7.2 stays as it is.
    the model rate, and the distance is the length of the difference of the two spin vectors
    without the spin about the direction of the ball (``_model_distance``). Thus the model also
    refuses a top spin of a similar rate (the opposite sense). The images give the value; the
-   model only selects the number of turns. Without a model rate: the smallest rate.
+   model only selects the number of turns. Without a model rate (no club label): when only one
+   candidate fits the images, it is the result; when more than one fits, nothing can select,
+   thus no spin (``turns_unknown``). No candidate up to ``rate_max_rpm`` (the rotation between
+   the anchors needs a higher rate): no spin (``rate_too_high``).
    ``SpinMeasurement.turns_by_data`` is the candidate with the smallest
    ``chi2``; when it is not the selected candidate, the data prefer another number of turns
    (``turns_disagree``).
@@ -60,10 +63,18 @@ for a different ball the spin model of section 8.7.2 stays as it is.
    ``axis_rate_min_rpm`` gives no spin axis.
 6. **Uncertainty.** The covariance of ``ω`` from the fit, multiplied by ``max(1, chi2 / dof)``
    (the residuals give the real scatter when it is more than the assumed one), through the
-   Jacobian of the spin rate and the spin axis.
+   Jacobian of the spin rate and the spin axis. Each image of the fit gets the uncertainty of
+   its orientation (``ImageOrientation.sigma_deg``, each axis): ``orientation_sigma_deg ×
+   sqrt(max(1, chi2 / dof))`` (``image_sigma_deg``), the same value for each image of the
+   shot. The mean orientation of one flash (``SpinResult.orientations``) gets the same value,
+   not divided by the square root of the number of cameras: the errors of the two cameras at
+   one flash are not independent (the same dots are in view). The value comes from the scatter
+   of the images about the fit; an error common to all images (a turn of the ball frame, as in
+   a near-symmetry of the visible marks, vision-design.md section 8.7.1) is not in it.
 
 ``measure_spin`` does not raise for bad input: an image that it cannot use gets a reason, and
-too few images give no spin with a reason (``SpinMeasurement.reason``).
+too few images give no spin with a reason (``SpinMeasurement.reason``, ``SPIN_REASONS``). The
+pipeline also catches an exception of the step (``pipeline.measured_spin``, reason ``error``).
 """
 
 from __future__ import annotations
@@ -108,8 +119,25 @@ IMAGE_REASONS = (
     "outlier",
     "not_searched",
 )
-#: The reasons of a shot without a measured spin.
-SPIN_REASONS = ("no_images", "no_anchor", "few_orientations", "fit_failed")
+#: The reasons of a shot without a measured spin. ``no_images``: fewer than 2 flashes with a
+#: usable image (step 1). ``no_anchor``: no flash of the first ``anchor_tries`` flashes gives
+#: an accepted anchor (step 2). ``few_orientations``: no second anchor (step 2).
+#: ``fit_failed``: the fit of step 3 gives no result (fewer than ``images_min`` images of 2
+#: flashes after the outliers, or a singular fit). ``rate_too_high``: no number of turns gives
+#: a spin of ``rate_max_rpm`` or less (step 4; for example a spin of more than
+#: ``rate_max_rpm``, or a wrong anchor orientation). ``turns_unknown``: no model rate and more
+#: than one number of turns fits the images (step 4). ``error``: the spin step raised an
+#: exception; the pipeline gives it (``pipeline.measured_spin``), with the text of the
+#: exception in ``SpinMeasurement.detail``.
+SPIN_REASONS = (
+    "no_images",
+    "no_anchor",
+    "few_orientations",
+    "fit_failed",
+    "rate_too_high",
+    "turns_unknown",
+    "error",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +184,12 @@ class ImageOrientation:
     reason: str | None = None
     #: The angle of the residual of the fit (degrees), for the images of the fit.
     residual_deg: float | None = None
+    #: The standard uncertainty of the orientation for each axis (degrees), for the images of
+    #: the fit: ``orientation_sigma_deg × sqrt(max(1, chi2 / dof))`` of the fit of the shot
+    #: (step 6). The same value for each image of one shot. It does not contain an error that
+    #: is common to all images (a turn of the ball frame, for example a near-symmetry of the
+    #: visible marks, or the placement error of the dots seen in all images).
+    sigma_deg: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +212,8 @@ class SpinMeasurement:
     model_rate_rpm: float | None = None
     #: chi2 / dof of the selected fit.
     chi2_per_dof: float | None = None
+    #: A text for a person with the reason ``error`` (the exception), else ``None``.
+    detail: str | None = None
 
 
 # ---------------------------------------------------------------- rotations
@@ -557,7 +593,8 @@ def _select(
     u: np.ndarray | None,
     back: np.ndarray | None,
 ) -> np.ndarray:
-    """The candidate of step 4 nearest to the spin of the model (``_model_distance``)."""
+    """The candidate of step 4 nearest to the spin of the model (``_model_distance``).
+    ``cands`` must not be empty."""
     return min(cands, key=lambda w: _model_distance(w, model_rpm, u, back))
 
 
@@ -742,10 +779,12 @@ def measure_spin(
                 im.search,
                 im.reason or ("not_searched" if im.R is None else None),
                 kw.get("residuals", {}).get(im.index),  # type: ignore[union-attr]
+                kw.get("sigma_deg") if im.reason is None and im.R is not None else None,
             )
             for im in imgs
         )
         kw.pop("residuals", None)
+        kw.pop("sigma_deg", None)
         return SpinMeasurement(spin, out, reason, model_rate_rpm=model_rate_rpm, **kw)  # type: ignore[arg-type]
 
     tracker = _Tracker(imgs, pat, st)
@@ -795,6 +834,9 @@ def measure_spin(
     rows = _flash_rotations(tracker.done)
     (t0, _, r0), (t1, _, r1) = rows[0], rows[1]
     cands = turn_candidates(_log(r1 @ r0.T), t1 - t0, st.rate_max_rpm)
+    if not cands:
+        # The rotation between the anchors needs more than ``rate_max_rpm`` (step 4).
+        return result(None, "rate_too_high")
     omega = _select(cands, model_rate_rpm, u, back_unit)
     pending = [f for f in groups if f not in (anchor_flash, second)]
     if pending:
@@ -817,8 +859,11 @@ def measure_spin(
     rows = _flash_rotations([done[i] for i in base.used])
     dt = rows[1][0] - rows[0][0]
     wrapped = _log(_exp(base.omega * dt))
+    starts = turn_candidates(wrapped, dt, st.rate_max_rpm)
+    if not starts:
+        return result(None, "rate_too_high")
     fits: list[SpinFit] = []
-    for w0 in turn_candidates(wrapped, dt, st.rate_max_rpm):
+    for w0 in starts:
         f2 = fit_spin(rs, ts, fl, w0, st)
         if f2 is not None and rate_rpm(f2.omega, u) <= st.rate_max_rpm * 1.05:
             fits.append(f2)
@@ -826,8 +871,21 @@ def measure_spin(
         return result(None, "fit_failed")
     best = min(fits, key=lambda f: f.chi2)
     ok = [f for f in fits if f.chi2 <= best.chi2 + st.turns_chi2_margin]
-    chosen = min(ok, key=lambda f: _model_distance(f.omega, model_rate_rpm, u, back_unit))
+    # Two starts can end in the same fit: count the different spins (1 RPM or more apart).
+    distinct: list[SpinFit] = []
+    for f in sorted(ok, key=lambda f: f.chi2):
+        if all(_rpm_apart(f.omega, g.omega) > 1.0 for g in distinct):
+            distinct.append(f)
     by_data = rate_rpm(best.omega, u)
+    if model_rate_rpm is None and len(distinct) > 1:
+        # Step 4: without a model rate, nothing selects the number of turns.
+        return result(
+            None,
+            "turns_unknown",
+            turns_by_data_rpm=by_data,
+            turns_candidates=len(distinct),
+        )
+    chosen = min(ok, key=lambda f: _model_distance(f.omega, model_rate_rpm, u, back_unit))
     sel = rate_rpm(chosen.omega, u)
     residuals = {}
     for k, i in enumerate(chosen.used):
@@ -836,18 +894,33 @@ def measure_spin(
     for i, im in enumerate(done):
         if i not in used:
             im.reason = "outlier"
-    spin = _spin_values(chosen, done, R_unit_fixture, u, level_sigma_deg, st)
+    sigma_img = image_sigma_deg(chosen, st)
+    spin = _spin_values(chosen, done, R_unit_fixture, u, level_sigma_deg, st, sigma_img)
     return result(
         spin,
         None,
         residuals=residuals,
+        sigma_deg=sigma_img,
         turns_by_data_rpm=by_data,
         turns_selected_rpm=sel,
-        turns_disagree=chosen is not best
-        and float(np.linalg.norm(chosen.omega - best.omega)) * 60.0 / (2.0 * math.pi) > 1.0,
-        turns_candidates=len(ok),
+        turns_disagree=chosen is not best and _rpm_apart(chosen.omega, best.omega) > 1.0,
+        turns_candidates=len(distinct),
         chi2_per_dof=chosen.chi2 / chosen.dof,
     )
+
+
+def _rpm_apart(w1: np.ndarray, w2: np.ndarray) -> float:
+    """The length of the difference of two spin vectors (RPM)."""
+    return float(np.linalg.norm(np.asarray(w1) - np.asarray(w2))) * 60.0 / (2.0 * math.pi)
+
+
+def image_sigma_deg(fit: SpinFit, st: SpinSettings) -> float:
+    """The uncertainty of the orientation of one image of the fit (degrees, each axis; step 6):
+    the scatter of the residuals of the fit, ``orientation_sigma_deg × sqrt(chi2 / dof)``, with
+    ``orientation_sigma_deg`` as the lowest value. The same scale as the covariance of the
+    fit."""
+    ratio = fit.chi2 / fit.dof if fit.dof > 0 and math.isfinite(fit.chi2) else 1.0
+    return st.orientation_sigma_deg * math.sqrt(max(1.0, ratio))
 
 
 def _spin_values(
@@ -857,8 +930,12 @@ def _spin_values(
     u_unit: np.ndarray | None,
     level_sigma_deg: float | None,
     st: SpinSettings,
+    sigma_img_deg: float,
 ) -> SpinResult:
-    """Steps 5 and 6 of the module text."""
+    """Steps 5 and 6 of the module text. ``sigma_img_deg``: the uncertainty of the orientation
+    of one image (``image_sigma_deg``); the mean orientation of one flash gets the same value
+    (the errors of the two cameras at one flash are not independent: no division by the
+    square root of the number of images)."""
     r = np.asarray(r_fix, dtype=np.float64)
     w_t = r.T @ fit.omega
     cov_t = r.T @ fit.omega_cov @ r
@@ -869,7 +946,7 @@ def _spin_values(
         (
             f,
             ori.matrix_to_quat(mean_rotation([im.R for im in v])),
-            st.orientation_sigma_deg / math.sqrt(len(v)),
+            sigma_img_deg,
         )
         for f, v in sorted(per_flash.items())
     )
