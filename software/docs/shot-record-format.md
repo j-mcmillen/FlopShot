@@ -1112,7 +1112,7 @@ The keys of `shot` are the shot data keys. Each key has a value object (section 
 
 The units are SI units, with the unit in the key. RPM is the unit of the spin rate. Only the OpenGolfSim output changes a speed to miles per hour. [The vision frames](vision-frames.md), section 8.2, give the formulas and the signs. The signs in this table are a summary. If the two documents do not agree, the vision frames document applies.
 
-Until Vision 8 measures the spin, `spin_rate_rpm` comes from the spin model (method `"model"`, status `"estimated"`), and `spin_axis_deg` has the status `"none"`.
+For a ball of the type `"marked"` or `"radar-marked"` (`labels.ball`, section 5.2), the analysis measures the spin from the pattern of the ball (`analysis_version` 0.9.0 or later; [vision design](vision-design.md), section 8.7.1): `spin_rate_rpm` and `spin_axis_deg` have the method `"pattern"`, and the status of section 12.4 (`"measured"` or `"estimated"`; a spin axis of more than 90 degrees from back spin, a top spin, is never better than `"estimated"`). A spin rate of less than 100 RPM gives no spin axis (status `"none"`). When the pattern gives no spin (for example the ball images touch, or they are saturated), and for each other ball type, `spin_rate_rpm` comes from the spin model (method `"model"`, status `"estimated"`), and `spin_axis_deg` has the status `"none"`. The format of the file does not change.
 
 ### 12.6 Cameras, times, ball at rest and quality flags
 

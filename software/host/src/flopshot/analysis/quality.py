@@ -36,10 +36,12 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
   ``calibration_scale_not_known`` (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
 
 ``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
-``with_spin`` then adds the spin of step 7 (task V4-T8: the spin model, best status
-``estimated``), because the spin model needs the status of the ball speed and the VLA first
-(section 8.7.2). ``with_club`` adds the club speed of step 6 (task V6-T2, section 8.6) with
-its own causes (see ``with_club``). The spin axis has no step yet (Vision 8).
+``with_spin`` then adds the spin of step 7: the spin model (task V4-T8, best status
+``estimated`` for the spin rate, no spin axis), because the spin model needs the status of the
+ball speed and the VLA first (section 8.7.2), or the measured spin of a marked ball (Vision 8,
+section 8.7.1, method ``pattern``: the spin rate and the spin axis, best status ``measured``,
+``estimated`` for a top spin). ``with_club`` adds the club speed of step 6 (task V6-T2,
+section 8.6) with its own causes (see ``with_club``).
 """
 
 from __future__ import annotations
@@ -372,18 +374,28 @@ def quality(
     )
 
 
+def is_top_spin(spin_axis_deg: float | None) -> bool:
+    """True for a spin axis of more than 90 degrees from back spin (vision-frames.md, section
+    8.3): a top spin."""
+    return spin_axis_deg is not None and math.isfinite(spin_axis_deg) and abs(spin_axis_deg) > 90.0
+
+
 def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     """``q`` with the spin rate and the spin axis of step 7 (section 8.7; task V4-T8).
 
     A spin from the model (``method`` ``"model"``, section 8.7.2) has the best status
     ``estimated`` for the spin rate (section 10.3, rule 3) and the status ``none`` for the spin
-    axis. A measured spin (``"pattern"``, Vision 8) has the best status ``measured``; Vision 8
-    adds its own limits (section 8.7.1). ``None`` or ``method`` ``"none"``: no spin values.
+    axis. A measured spin (``"pattern"``, Vision 8) has the best status ``measured``, except a
+    top spin (a spin axis of more than 90 degrees from back spin, section 8.7.1): a full swing
+    or a chip does not give it, thus its two values have the best status ``estimated``.
+    ``None`` or ``method`` ``"none"``: no spin values.
     """
     if spin is None or spin.method not in ("model", "pattern"):
         return q
     rate_best: ValueStatus = "estimated" if spin.method == "model" else "measured"
     axis_best: ValueStatus = "none" if spin.method == "model" else "measured"
+    if spin.method == "pattern" and is_top_spin(spin.spin_axis_deg):
+        rate_best = axis_best = "estimated"
     values = dict(q.values)
     values["spin_rate_rpm"] = shot_value(
         "spin_rate_rpm", spin.spin_rate_rpm, spin.spin_rate_sigma_rpm, spin.method, rate_best

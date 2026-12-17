@@ -17,10 +17,13 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
    radar. Its status comes after the spin (``with_club``), then ``club_differences`` applies
    the null rules of the comparison values. When the frame has a club observation and the
    step gives no club speed, the cameras get a note in ``AnalysisResult.camera_text``.
-7. Spin (section 8.7): the measured spin of Vision 8 (``measured_spin``, not yet: ``None``),
-   else the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the club label, the
-   ball speed and the VLA. The model runs only if the ball speed and the VLA do not have the
-   status ``none`` (section 8.7.2), thus after the first part of step 8.
+7. Spin (section 8.7): the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the
+   club label, the ball speed and the VLA. The model runs only if the ball speed and the VLA
+   do not have the status ``none`` (section 8.7.2), thus after the first part of step 8. For a
+   marked ball (``labels.ball`` ``marked`` or ``radar-marked``) the measured spin of Vision 8
+   (``measured_spin``, ``flopshot.analysis.spin``) takes its place when it gives a spin rate;
+   the model rate selects the number of turns. The measured spin needs the images of the
+   frames, thus step 1 keeps them for a marked ball.
 8. Quality (``flopshot.analysis.quality``): the values and their status, then the spin values
    (``with_spin``), the club speed (``with_club``) and the flags of section 10.1 with their
    best status and their factors of the confidence (``flags_of``, ``with_flags``; task V4-T5).
@@ -88,6 +91,7 @@ from flopshot.analysis.quality import (
 from flopshot.analysis.radar import radar_input
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
+from flopshot.analysis.spin import SpinMeasurement, is_marked, measure_spin
 from flopshot.analysis.spinmodel import model_spin, select_spin
 from flopshot.analysis.types import (
     CAMERAS,
@@ -124,7 +128,9 @@ log = logging.getLogger(__name__)
 #: (issue #230).
 #: 0.7.2: detector 1.6.1 and parallel frame detection for ClassicDetector (issue #253).
 #: 0.8.0: detector 1.7.0, a ball with dark marks (issue #295).
-ANALYSIS_VERSION = "0.8.0"
+#: 0.9.0: the measured spin of a marked ball (Vision 8, issues #103 and #104; spin step
+#: ``spin.SPIN_VERSION`` 1.0.0). A ball that is not marked gives the results of 0.8.0.
+ANALYSIS_VERSION = "0.9.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -276,9 +282,11 @@ def detect_frames(
     flash_count: Mapping[int, int],
     camera_calibration: CameraCalibration | None,
     session_calibration: SessionCalibration | None,
+    images: dict[tuple[Camera, int], np.ndarray] | None = None,
 ) -> tuple[list[FrameDetections], dict[Camera, tuple[int, int]], dict[Camera, str]]:
     """Step 1: the detections of each frame, the image size of each camera and a note for each
-    camera without a usable frame."""
+    camera without a usable frame. ``images``: if given, it gets the image of each frame that
+    the detector got, by camera and frame (for the spin step of a marked ball)."""
     raw_frames = _frames(inp.record)
     detections: list[FrameDetections | None] = [None] * len(raw_frames)
     sizes: dict[Camera, tuple[int, int]] = {}
@@ -314,6 +322,8 @@ def detect_frames(
             camera_model=model,
         )
         work.append((idx, image, ctx))
+        if images is not None:
+            images[(cam, fr.frame)] = image
     # ``ClassicDetector`` is stateless; run up to 4 frames in parallel without altering custom
     # or recording test detectors that may rely on sequential calls.
     if type(detector) is ClassicDetector and len(work) >= 2:
@@ -595,12 +605,73 @@ def mic_possibly_late(record: object) -> bool:
     return float(mic) > float(blank)  # type: ignore[arg-type]
 
 
-def measured_spin(inp: AnalysisInput) -> SpinResult | None:
-    """Step 7 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3): not yet.
+def _r_unit_fixture(session_cal: SessionCalibration | None, nominal: np.ndarray) -> np.ndarray:
+    """The orientation of the reference step (section 8.5)."""
+    if session_cal is not None and session_cal.status != "fail":
+        return np.asarray(session_cal.R_unit_fixture, dtype=np.float64)
+    return nominal
 
-    The seam of Vision 8: when this gives a spin rate, ``select_spin`` takes it in place of
-    the model."""
-    return None
+
+def _level_sigma(
+    session_cal: SessionCalibration | None, settings: AnalysisSettings
+) -> float | None:
+    """The level uncertainty of the reference step (section 8.5), or ``None``."""
+    value = (
+        session_cal.level_sigma_deg
+        if session_cal is not None and session_cal.status != "fail"
+        else settings.nominal_level_sigma_deg
+    )
+    return float(value) if _finite_number(value) and float(value) >= 0.0 else None  # type: ignore[arg-type]
+
+
+def measured_spin(
+    inp: AnalysisInput,
+    *,
+    association: Association,
+    detections: list[FrameDetections],
+    images: Mapping[tuple[Camera, int], np.ndarray],
+    lenses: Mapping[Camera, Any],
+    ball_fit: BallFit,
+    R_unit_fixture: np.ndarray,
+    level_sigma_deg: float | None,
+    model: SpinResult | None,
+) -> SpinMeasurement | None:
+    """Step 7 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3,
+    ``flopshot.analysis.spin``). ``None`` for a ball type without the marking pattern or a fit
+    without a velocity: the spin model of section 8.7.2 then gives the spin as before.
+
+    The seam of Vision 8: when the result has a spin rate, ``select_spin`` takes it in place of
+    the model.
+
+    An exception of the spin step does not fail the shot: this function logs it and gives a
+    measurement without a spin with the reason ``error`` (the text of the exception in
+    ``SpinMeasurement.detail``). The spin model then gives the spin as for each other failed
+    measurement."""
+    labels = inp.labels if isinstance(inp.labels, Labels) else None
+    if labels is None or not is_marked(labels.ball):
+        return None
+    if not ball_fit.ok or ball_fit.v_unit_mps is None:
+        return None
+    rate = None if model is None else model.spin_rate_rpm
+    try:
+        return measure_spin(
+            association,
+            images,
+            detections,
+            lenses,
+            R_unit_fixture=R_unit_fixture,
+            v_unit=np.asarray(ball_fit.v_unit_mps, dtype=np.float64),
+            level_sigma_deg=level_sigma_deg,
+            model_rate_rpm=rate,
+        )
+    except Exception as exc:  # A fault of the spin step must not fail the shot.
+        log.exception("The spin step failed; the spin model gives the spin.")
+        return SpinMeasurement(
+            None,
+            reason="error",
+            model_rate_rpm=rate,
+            detail=f"{type(exc).__name__}: {exc}",
+        )
 
 
 def _model_spin(inp: AnalysisInput, q: Quality) -> SpinResult | None:
@@ -645,7 +716,11 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     counts: dict[int, int] = {}
     for f in flashes:
         counts[f.frame] = counts.get(f.frame, 0) + 1
-    detections, sizes, notes = detect_frames(inp, detector, counts, camera_cal, session_cal)
+    marked = isinstance(inp.labels, Labels) and is_marked(inp.labels.ball)
+    frame_images: dict[tuple[Camera, int], np.ndarray] | None = {} if marked else None
+    detections, sizes, notes = detect_frames(
+        inp, detector, counts, camera_cal, session_cal, frame_images
+    )
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
@@ -722,7 +797,21 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
     )
     q = quality(association, positions, ball_fit, angles, rivals)
-    spin = select_spin(measured_spin(inp), _model_spin(inp, q))
+    model = _model_spin(inp, q)
+    measurement = None
+    if marked and frame_images is not None:
+        measurement = measured_spin(
+            inp,
+            association=association,
+            detections=detections,
+            images=frame_images,
+            lenses=camera_lenses(camera_cal, session_cal, sizes),
+            ball_fit=ball_fit,
+            R_unit_fixture=_r_unit_fixture(session_cal, nominal),
+            level_sigma_deg=_level_sigma(session_cal, settings),
+            model=model,
+        )
+    spin = select_spin(None if measurement is None else measurement.spin, model)
     q = with_spin(q, spin)
     club_scale_known = _scale_sigma(session_cal, club_result.method) is not None
     q = with_club(
@@ -789,6 +878,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         ambiguous_reasons=tuple(association.reasons),
         rival_check=rivals,
         input_problems=tuple(problems),
+        spin_measurement=measurement,
     )
 
 
