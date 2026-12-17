@@ -943,14 +943,16 @@ def test_a_shot_in_flight_at_the_stop_is_measured_by_the_session_end(
     - the analysis of shot 1 waits until the app started shot 2, thus the stop (at the result
       line of shot 1) comes while shot 2 is in flight;
     - the analysis of shot 2 waits until the session end starts (``CaptureApp.end``), thus its
-      result comes after the stop;
-    - the player starts no third shot.
+      result comes after the stop.
 
-    Each wait ends after ``STOP_HOLD_S`` at the latest: a fault makes the test fail at an
-    assertion, not hang."""
+    The first session has 2 shots (``--count 2``). The two waits have one common limit: they
+    end at the latest ``STOP_HOLD_S`` after the start of the test, thus a fault makes the
+    test fail at an assertion, not hang.
+
+    The output: the line of shot 1 raised the error that stops the run, and the tool does not
+    give it again after the stop; the line of shot 2 comes one time, after the end."""
     from flopshot.core.analysis import LiveAnalysis
     from flopshot.core.app import CaptureApp
-    from flopshot.sim.play import SessionPlayer
 
     output = tmp_path / "out"
     second_started = threading.Event()  # the app started shot 2 of the first session
@@ -959,13 +961,15 @@ def test_a_shot_in_flight_at_the_stop_is_measured_by_the_session_end(
     waited: list[tuple[int, bool]] = []  # (shot, the wait ended by its event)
     until = time.monotonic() + STOP_HOLD_S
     raised: list[int] = []
+    lines: list[str] = []  # the lines of the shots that the tool got without an error
     shot_line = lt._shot_line
 
     def stop_at_the_first_line(shot: lt.ShotTimes) -> str:
         if not raised:
             raised.append(shot.number)
             raise OSError("cannot write the line of the shot")
-        return shot_line(shot)
+        lines.append(shot_line(shot))
+        return lines[-1]
 
     started = lt.Probe._started
 
@@ -982,14 +986,6 @@ def test_a_shot_in_flight_at_the_stop_is_measured_by_the_session_end(
             waited.append((job.number, event.wait(max(0.0, until - time.monotonic()))))
         one(self, job)
 
-    due = SessionPlayer.due
-
-    def due_with_hold(self: SessionPlayer, now_us: int) -> bool:
-        mine = first.setdefault("player", self) is self
-        if mine and self.started >= 2 and time.monotonic() < until:
-            return False
-        return due(self, now_us)
-
     end = CaptureApp.end
 
     def end_after_the_stop(self: CaptureApp, *args: Any, **kwargs: Any) -> Any:
@@ -999,7 +995,6 @@ def test_a_shot_in_flight_at_the_stop_is_measured_by_the_session_end(
     monkeypatch.setattr(lt, "_shot_line", stop_at_the_first_line)
     monkeypatch.setattr(lt.Probe, "_started", probe_started)
     monkeypatch.setattr(LiveAnalysis, "_one", held_one)
-    monkeypatch.setattr(SessionPlayer, "due", due_with_hold)
     monkeypatch.setattr(CaptureApp, "end", end_after_the_stop)
     args = ["--size", "ci", "--set", "full-driver", "--set", "full-wedges", "--count", "2"]
     args += ["--distance", "0.6", "--every", "1", "--workers", "1"]
@@ -1016,6 +1011,12 @@ def test_a_shot_in_flight_at_the_stop_is_measured_by_the_session_end(
     said = capsys.readouterr().out
     assert "Traceback" not in said
     assert "The run was stopped: 2 of 4 shots were measured." in said
+    # The line of shot 1 raised the error: the tool counted it as said and does not try it
+    # again after the stop. The line of shot 2 comes after the end, one time.
+    assert len(lines) == 1 and lines[0].startswith("  #0002 "), lines
+    said_lines = said.splitlines()
+    assert said_lines.count(lines[0]) == 1, said
+    assert not [ln for ln in said_lines if ln.startswith("  #0001 ")], said
     report, text = _read(output)
     assert report["stopped"]["reason"].startswith("error: OSError: cannot write the line")
     stopped = report["stopped"]
