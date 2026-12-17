@@ -12,8 +12,8 @@ Before this change the tee watcher found 0 % of these balls with black ink (mark
 The limits (capture-app-design.md, the tee watcher): the found share is 100 %; the centre of
 a marked ball is within ``CENTRE_LIMIT_PX`` of the centre of the plain ball; its radius is
 within ``RADIUS_LIMIT`` of the radius of the plain ball. The largest values of the build run
-were 0.98 px and -1.7 % (8 random orientations x 2 cameras x 2 distances x 3 mark albedos),
-and 1.31 px and -2.2 % for the worst orientations.
+were 0.97 px and -1.7 % (8 random orientations x 2 cameras x 2 distances x 3 mark albedos),
+and 1.31 px and -2.0 % for the worst orientations.
 """
 
 from __future__ import annotations
@@ -116,9 +116,9 @@ def test_the_tee_watcher_finds_the_marked_ball(distance_m: float, albedo: float)
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
 def test_the_worst_orientations_with_black_ink(distance_m: float) -> None:
     """The 3 worst orientations of ``fragment.worst_orientations`` (the most mark area in the
-    centre, the smallest largest bright piece, the most mark area on the outline), black ink.
-    (At albedo 0.3 and 0.5, ``worst-pieces`` of camera B at 0.5 m is a miss: see
-    capture-app-design.md, the tee watcher.)"""
+    centre, the smallest largest bright piece, the most mark area on the outline), black ink
+    (the worst orientations of the fragment run are those of black ink also for the other mark
+    albedos)."""
     rows = marked_rows(distance_m, 0.08, worst=True)
     assert len(rows) == 6
     assert all(found for _, _, found, _, _ in rows)
