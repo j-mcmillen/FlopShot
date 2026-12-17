@@ -9,12 +9,22 @@ Steps (all thresholds are first values):
    through three samples (sub-pixel). The point is kept if the gradient is more than
    ``edge_threshold(contrast)`` grey levels for each pixel: 0.1 x the contrast of the region
    (95th percentile of its pixels minus the background), not below 4 (the noise) and not above
-   10 (the value of the first version). Its weight is its gradient.
+   10 (the value of the first version). Its weight is its gradient. Version 1.7.0 (issue
+   #295; ``mark_edge_index``): a maximum that is the near edge of a dark mark is not used (the
+   grey level rises again after it by more than ``EDGE_RISE_FRACTION`` of its drop, and its
+   lowest sample is a pixel of the region or of a hole in it, ``filled_region``); the line
+   then takes its outermost other local maximum, or gives no point. A line without a mark
+   keeps its point of version 1.6.1.
 5. The circle fit, ``circlefit.fit_circle``.
-6. Accept the circle of step 5 for the refinement if: ``r`` is in the range of the context, 16
+5a. Version 1.7.0 (issue #295; ``_fit_without_inner_points``): while the RMS of the residuals
+   is more than ``INNER_TRIM_RMS_FRACTION`` (0.06) x ``r``, the fit again without the points
+   more than max(2 px, 0.04 x ``r``) inside the circle (the edges of marks that step 4 kept),
+   at most 3 times.
+6. Accept the circle of step 5a for the refinement if: ``r`` is in the range of the context, 16
    or more edge points remain, ``arc_deg`` is 120 degrees or more, and the RMS of the
    residuals is 0.15 x ``r`` or less (a loose gate: the edge of a ball lit from the side or of
-   a marked ball is not a circle).
+   a marked ball is not a circle). If it does not pass, the circle of step 5 with the same
+   gate (version 1.7.0).
 6a. The shading refinement, ``shading.refine_circle``: the fit of the image of a lit sphere
    removes the bias of the side light (the circle of step 5 is 0.5 px to 3 px wrong on
    ``flopshot.synth`` frames). The refined circle is used if the fit gives a result (it
@@ -23,7 +33,9 @@ Steps (all thresholds are first values):
    circle of step 5, and the model fits the image: ``fit_ratio`` (robust RMS of the grey
    level residuals / pixel noise of the image) is 3 or less, or not known (a saturated ball).
    Else the circle of step 5 is used only if the RMS of its residuals is 1.0 px or less (the
-   strict gate), and ``refined`` is false.
+   strict gate), and ``refined`` is false. Version 1.7.0 (issue #295; ``mark_pixels``): the
+   dark pixels of marks inside the circle do not go into the refinement, if they are 0.03 x
+   pi r^2 or more.
 6b. A ball image that the edge of the frame cuts (version 1.6.0, issue #241; ``_refine``,
    ``cut_part``). The circle of step 5 of a cut image is too small and inside the frame, thus
    the gate of the shift of step 6a refused a refinement that was correct. Only if the frame
@@ -164,8 +176,9 @@ DETECTOR_NAME = "classic"
 #: the circle whose refinement with the pixels of the two circles holds: review of pull request
 #: #266, finding F1). 1.6.1 (issue #253): analytic geometry derivatives in step 6a and step 12,
 #: faster shading, overlap and club operations, and step 12 runs before step 10 refinements
-#: when step 10 candidates cannot cover the region.
-DETECTOR_VERSION = "1.6.1"
+#: when step 10 candidates cannot cover the region. 1.7.0 (issue #295): a ball with dark marks
+#: (steps 4, 5a, 6 and 6a); a line, a circle and a refinement without a mark do not change.
+DETECTOR_VERSION = "1.7.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -196,6 +209,20 @@ INNER_TRIM_RMS_FRACTION = 0.06
 INNER_TRIM_FRACTION = 0.04
 INNER_TRIM_MIN_PX = 2.0
 INNER_TRIM_PASSES = 3
+#: Step 6a (version 1.7.0, issue #295; ``mark_pixels``): the dark pixels of marks do not go into
+#: the refinement. A pixel inside ``r`` - 1 px is dark if it is below the grey level close of the
+#: image (an ellipse of ``MARK_CLOSE_FRACTION`` x ``r``; it fills a dark mark) by more than
+#: ``MARK_DARK_FRACTION`` x (close - background), and the close is ``MARK_MIN_CONTRAST`` grey
+#: levels or more above the background. The dark pixels are grown by ``MARK_GROW_PX`` (the blur
+#: of the edge of a mark). They are removed only if they are ``MARK_MIN_SHARE`` x pi r^2 or
+#: more: a plain ball has 0.009 or less, a black ``a1`` ball 0.08 or more (synthetic frames).
+MARK_CLOSE_FRACTION = 0.45
+MARK_DARK_FRACTION = 0.5
+MARK_MIN_CONTRAST = 10.0
+MARK_GROW_PX = 1
+MARK_MIN_SHARE = 0.03
+#: ``mark_pixels``: the window of the close is the circle plus this margin (px).
+MARK_WINDOW_OUT_PX = 6.0
 #: Step 6: the limits of an accepted circle. The RMS limit of the circle of step 5 before the
 #: refinement is loose, relative to the radius (the edge of a ball lit from the side is not a
 #: circle: RMS 1 px to 2 px on synthetic frames with toed cameras; the marks of a marked ball
@@ -503,10 +530,15 @@ def _accept(fit: CircleFit, context: DetectContext, max_rms_px: float) -> bool:
 
 
 def _fit_mask(
-    search: RegionSearch, region: Region, edges: EdgePoints, fit: CircleFit
+    search: RegionSearch,
+    region: Region,
+    edges: EdgePoints,
+    fit: CircleFit,
+    image: np.ndarray | None = None,
 ) -> np.ndarray:
-    """The pixels that the shading refinement may use: not in another bright region, and not
-    in the outer part of a sector around an edge point that the circle fit removed."""
+    """The pixels that the shading refinement may use: not in another bright region, not in
+    the outer part of a sector around an edge point that the circle fit removed, and (with
+    ``image``, version 1.7.0) not a dark pixel of a mark (``mark_pixels``)."""
     labels = search.labels
     assert labels is not None
     use = (labels == 0) | (labels == region.label)
@@ -525,7 +557,46 @@ def _fit_mask(
         for a in bad:
             near |= np.abs((ang - a + math.pi) % (2.0 * math.pi) - math.pi) <= half
         use[y0:y1, x0:x1] &= ~(near & outer)
+    if image is not None:
+        marks = mark_pixels(image, fit.x, fit.y, fit.r, search.background_level)
+        if marks is not None:
+            x0, y0, dark = marks
+            use[y0 : y0 + dark.shape[0], x0 : x0 + dark.shape[1]] &= ~dark
     return use
+
+
+def mark_pixels(
+    image: np.ndarray, x: float, y: float, r: float, background: float
+) -> tuple[int, int, np.ndarray] | None:
+    """Step 6a (version 1.7.0, issue #295): the dark pixels of marks inside the circle ``(x, y,
+    r)``, as ``(x0, y0, mask)`` (the mask of the window whose first pixel is ``(x0, y0)``), or
+    ``None`` if they are less than ``MARK_MIN_SHARE`` x pi r^2 (see the constants ``MARK_*``).
+    The refinement models a ball of one albedo: a dark mark is a large negative residual. The
+    robust weight reduces it, but the marks still move the centre (median error 0.087 px
+    against 0.068 px with this mask, black ``a1`` at 0.5 m, vision-design.md section 7.3)."""
+    h, w = image.shape
+    reach = r + MARK_WINDOW_OUT_PX
+    x0, x1 = max(0, math.floor(x - reach)), min(w, math.ceil(x + reach) + 1)
+    y0, y1 = max(0, math.floor(y - reach)), min(h, math.ceil(y + reach) + 1)
+    if x1 - x0 < 3 or y1 - y0 < 3 or r <= 2.0:
+        return None
+    win = np.ascontiguousarray(image[y0:y1, x0:x1])
+    k = max(3, round(MARK_CLOSE_FRACTION * r) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    closed = cv2.morphologyEx(win, cv2.MORPH_CLOSE, kernel).astype(np.float64)
+    level = closed - background
+    dark = (win.astype(np.float64) < closed - MARK_DARK_FRACTION * np.maximum(level, 0.0)) & (
+        level > MARK_MIN_CONTRAST
+    )
+    dy = np.arange(y0, y1, dtype=np.float64)[:, None] - y
+    dx = np.arange(x0, x1, dtype=np.float64)[None, :] - x
+    dark &= dx * dx + dy * dy < (r - 1.0) ** 2
+    if np.count_nonzero(dark) < MARK_MIN_SHARE * math.pi * r * r:
+        return None
+    if MARK_GROW_PX > 0:
+        g = 2 * MARK_GROW_PX + 1
+        dark = cv2.dilate(dark.astype(np.uint8), np.ones((g, g), np.uint8)).astype(bool)
+    return x0, y0, dark
 
 
 def region_contrast(image: np.ndarray, region: Region, search: RegionSearch) -> float:
@@ -634,7 +705,7 @@ def _refine(
     circle with a cut part of more than ``CUT_PART_MAX`` gives no observation, and a cut circle
     without a refinement gives no observation (the circle of step 5 is not given: its error is
     far more than its uncertainty)."""
-    use = _fit_mask(search, region, edges, fit)
+    use = _fit_mask(search, region, edges, fit, image)
     if exclude is not None:
         use &= ~exclude
 
@@ -1233,7 +1304,7 @@ def _hold_shift(
     """Step 10, ``_without_same_image``: the shift (px) of the centre of the refinement of step
     6a from the circle of ``obs``, with the pixels of the mask of step 6a of ``edges`` and
     ``fit`` without ``exclude``; ``math.inf`` if the refinement gives no result."""
-    use = _fit_mask(search, region, edges, fit)
+    use = _fit_mask(search, region, edges, fit, image)
     if exclude is not None:
         use &= ~exclude
     c = shading.refine_circle(

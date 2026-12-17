@@ -123,7 +123,8 @@ log = logging.getLogger(__name__)
 #: 0.7.1: without a camera calibration the default lens is the measured lens of one unit
 #: (issue #230).
 #: 0.7.2: detector 1.6.1 and parallel frame detection for ClassicDetector (issue #253).
-ANALYSIS_VERSION = "0.7.2"
+#: 0.8.0: detector 1.7.0, a ball with dark marks (issue #295).
+ANALYSIS_VERSION = "0.8.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
