@@ -157,6 +157,57 @@ def test_the_worst_orientations_of_a_black_a1_ball_are_found() -> None:
     assert found >= 5
 
 
+# --- A plain ball: the new steps must not make it worse -----------------------------------------
+
+#: A plain shot of the study profile ``study-7`` at 0.5 m with 2 flashes on the ball at rest (a
+#: saturated ball at rest in camera B). These are the values of record 2 of the session
+#: ``full-irons``, ``study-7``, 0.5 m of the Vision 4 benchmark (section 12.5.2 of
+#: vision-design.md; the same frames). Rendered here (``core_set.build``, with the cache of the
+#: rendered frames): no core set scene shows the fault, and the test adds no data file.
+SATURATED_REST_SHOT = {
+    "profile": "study-7",
+    "distance_m": 0.5,
+    "speed_mps": 34.3741189254179,
+    "vla_deg": 14.92642543528682,
+    "hla_deg": 3.616912868225122,
+    "phase": 0.0855,
+    "seed": 1466936350,
+}
+
+
+def test_the_saturated_plain_ball_at_rest_keeps_its_refined_circle() -> None:
+    # Review of #295, finding F1. The circle of step 5 of this ball at rest (camera B) has an
+    # RMS of 3.4 px. Step 5a removes the points inside it (RMS 0.6 px), the refinements from
+    # both circles are refused (fit ratio 4.7 and 3.8), and the first version of 1.7.0 then
+    # gave the circle of step 5a without a refinement: 1.63 px wrong. The strict gate is on the
+    # RMS of the circle of step 5, thus that circle is not given, and step 10 finds the ball as
+    # detector 1.6.1 did: refined, 0.12 px.
+    import core_set
+
+    from flopshot.analysis.calibration import ball_radius_range_px
+    from flopshot.analysis.detect import DetectContext
+    from flopshot.synth.calibration import (
+        synthetic_camera_calibration,
+        synthetic_session_calibration,
+    )
+
+    built = core_set.build("shot", SATURATED_REST_SHOT)
+    setup = core_set.shot_setup(SATURATED_REST_SHOT)
+    cams = synthetic_camera_calibration(setup.rig)
+    session = synthetic_session_calibration(setup.geometry, setup.rig)
+    lo, hi = ball_radius_range_px(session, cams, "b")
+    context = DetectContext("b", 0, built.truth["flashes"], lo, hi, camera_model=cams.cameras["b"])
+    image = built.images["b"]
+    rest = built.truth["cameras"]["b"]["at_rest"]
+    det = ClassicDetector().detect(image, context)
+    near = [b for b in det.balls if math.hypot(b.x - rest["x"], b.y - rest["y"]) < 0.25 * rest["r"]]
+    assert len(near) == 1
+    ball = near[0]
+    assert ball.saturated_fraction > 0.1  # the case of the finding: a saturated ball
+    assert ball.refined
+    assert math.hypot(ball.x - rest["x"], ball.y - rest["y"]) <= 0.25
+
+
 # --- edge_points: the behaviour of the fixture solver does not change -------------------------
 
 

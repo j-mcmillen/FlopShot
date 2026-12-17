@@ -773,13 +773,28 @@ def ball_in_region(
     step5 = _edge_circle(image, region, context, search)
     if step5 is None:
         return None
-    return _observe(image, region, context, search, *step5)
+    return _observe_step5(image, region, context, search, step5)[0]
+
+
+@dataclass(frozen=True, slots=True)
+class _Step5:
+    """The result of steps 4 to 6 for one region."""
+
+    #: The edge points and the accepted circle: the first circle for the refinement.
+    edges: EdgePoints
+    fit: CircleFit
+    #: The other accepted circle (step 5a or step 5), for the refinement if the refinement of
+    #: the first circle is not used; ``None`` if there is no other.
+    other: tuple[EdgePoints, CircleFit] | None
+    #: The RMS of the residuals of the circle of step 5 (before step 5a): the strict gate.
+    rms5_px: float
 
 
 def _edge_circle(
     image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
-) -> tuple[EdgePoints, CircleFit] | None:
-    """Steps 4 to 6 for one region: the edge points and the accepted circle of step 5."""
+) -> _Step5 | None:
+    """Steps 4 to 6 for one region: the edge points and the accepted circles (``_Step5``), or
+    ``None``. A ``ValueError`` of the fit of step 5a keeps the circle of step 5."""
     r0 = min(max(region.radius_px, context.ball_r_min_px), context.ball_r_max_px)
     contrast0 = region_contrast(image, region, search)
     inside = filled_region(search, region, region.x, region.y, EDGE_OUTER_FACTOR * r0 + 2.0)
@@ -790,14 +805,26 @@ def _edge_circle(
         return None
     try:
         fit = fit_circle(edges.points, edges.gradients)
-        trimmed = _fit_without_inner_points(edges, fit)
     except ValueError:
         return None
-    # Step 6: the circle of step 5a if it passes the gate, else the circle of step 5.
-    for cand_edges, cand_fit in (trimmed, (edges, fit)):
-        if _accept(cand_fit, context, ACCEPT_MAX_RMS_FRACTION_REFINE * cand_fit.r):
-            return cand_edges, cand_fit
-    return None
+    try:
+        trimmed: tuple[EdgePoints, CircleFit] | None = _fit_without_inner_points(edges, fit)
+    except ValueError:
+        trimmed = None
+    if trimmed is not None and trimmed[1] is fit:
+        trimmed = None
+    ok5 = _accept(fit, context, ACCEPT_MAX_RMS_FRACTION_REFINE * fit.r)
+    ok5a = trimmed is not None and _accept(
+        trimmed[1], context, ACCEPT_MAX_RMS_FRACTION_REFINE * trimmed[1].r
+    )
+    # Step 6: the circle of step 5a first; the circle of step 5 is the other circle for the
+    # refinement (or the first circle if step 5a gives no circle that passes the gate).
+    c5 = (edges, fit) if ok5 else None
+    c5a = trimmed if ok5a else None
+    first, other = (c5a, c5) if c5a is not None else (c5, None)
+    if first is None:
+        return None
+    return _Step5(first[0], first[1], other, fit.rms_px)
 
 
 def _fit_without_inner_points(edges: EdgePoints, fit: CircleFit) -> tuple[EdgePoints, CircleFit]:
@@ -822,6 +849,28 @@ def _fit_without_inner_points(edges: EdgePoints, fit: CircleFit) -> tuple[EdgePo
     return edges, fit
 
 
+def _observe_step5(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    step5: _Step5,
+    exclude: np.ndarray | None = None,
+) -> tuple[BallObservation | None, tuple[EdgePoints, CircleFit]]:
+    """Steps 6a to 8 for the circles of ``step5``: the observation and the edge points and the
+    circle that gave it. The refinement of the first circle; if it is not used, the refinement
+    of the other circle; if it is also not used, the first circle with the strict gate on the
+    RMS of the circle of step 5."""
+    refined = _refine(image, region, context, search, step5.edges, step5.fit, exclude)
+    pair = (step5.edges, step5.fit)
+    if refined is None and step5.other is not None:
+        again = _refine(image, region, context, search, *step5.other, exclude)
+        if again is not None:
+            refined, pair = again, step5.other
+    obs = _finish(image, region, context, search, pair[1], refined, step5.rms5_px)
+    return obs, pair
+
+
 def _observe(
     image: np.ndarray,
     region: Region,
@@ -834,9 +883,22 @@ def _observe(
     """Steps 6a to 8 for the accepted circle ``fit`` of step 5. ``exclude``: pixels that the
     refinement must not use (bool, the shape of the image; the other ball images of a merged
     region)."""
-    background = search.background_level
-    # Step 6a: the shading refinement (module ``shading``) and its gates.
     refined = _refine(image, region, context, search, edges, fit, exclude)
+    return _finish(image, region, context, search, fit, refined, fit.rms_px)
+
+
+def _finish(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    fit: CircleFit,
+    refined: _Refined | str | None,
+    strict_rms_px: float,
+) -> BallObservation | None:
+    """Steps 7 and 8: the observation of the refined circle, or of the circle ``fit`` if
+    ``strict_rms_px`` passes the strict gate."""
+    background = search.background_level
     if isinstance(refined, str):
         return None  # a circle that the frame cuts: no observation (step 6a)
     if refined is not None:
@@ -846,7 +908,7 @@ def _observe(
     else:
         # The circle of step 5 only with the strict gate, and with the bias of the side
         # light in its uncertainty (see the module text, step 7).
-        if fit.rms_px > ACCEPT_MAX_RMS_PX:
+        if strict_rms_px > ACCEPT_MAX_RMS_PX:
             return None
         cx, cy, cr = fit.x, fit.y, fit.r
         bias = EDGE_BIAS_FRACTION * fit.r
@@ -1103,7 +1165,7 @@ def _definitely_needs_overlap(
     region: Region,
     context: DetectContext,
     search: RegionSearch,
-    step5: tuple[EdgePoints, CircleFit] | None,
+    step5: _Step5 | None,
     found: list[tuple[CircleFit, EdgePoints]],
 ) -> bool:
     """True when step 10 cannot possibly cover ``region`` even under maximum shift/growth of
@@ -1112,7 +1174,7 @@ def _definitely_needs_overlap(
         return False
     cands = [(f.x, f.y, f.r) for f, _ in found]
     if step5 is not None:
-        cands.append((step5[1].x, step5[1].y, step5[1].r))
+        cands.append((step5.fit.x, step5.fit.y, step5.fit.r))
     if not cands:
         return True
     shape = image.shape
@@ -1144,7 +1206,7 @@ def balls_in_region(
     step5, found_raw = _step_10_candidates(image, region, context, search)
     if found_raw is None:
         assert step5 is not None
-        single = _observe(image, region, context, search, *step5)
+        single = _observe_step5(image, region, context, search, step5)[0]
         found = () if single is None else (single,)
         if not _needs_overlap_fit(region, context, search, found):
             return found
@@ -1169,17 +1231,17 @@ def _balls_to_step_10(
     step5, found_raw = _step_10_candidates(image, region, context, search)
     if found_raw is None:
         assert step5 is not None
-        single = _observe(image, region, context, search, *step5)
+        single = _observe_step5(image, region, context, search, step5)[0]
         return () if single is None else (single,)
     return _finish_step_10(image, region, context, search, step5, found_raw)
 
 
 def _step_10_candidates(
     image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
-) -> tuple[tuple[EdgePoints, CircleFit] | None, list[tuple[CircleFit, EdgePoints]] | None]:
+) -> tuple[_Step5 | None, list[tuple[CircleFit, EdgePoints]] | None]:
     step5 = _edge_circle(image, region, context, search)
     if step5 is not None and not region.merged:
-        fit5 = step5[1]
+        fit5 = step5.fit
         if outside_fraction(search, region, [(fit5.x, fit5.y, fit5.r)]) <= MERGED_OUTSIDE_MAX:
             return step5, None
     reach = (
@@ -1209,20 +1271,22 @@ def _finish_step_10(
     region: Region,
     context: DetectContext,
     search: RegionSearch,
-    step5: tuple[EdgePoints, CircleFit] | None,
+    step5: _Step5 | None,
     found: list[tuple[CircleFit, EdgePoints]],
 ) -> tuple[BallObservation, ...]:
     """Steps 4 to 8 and step 10 circle refinement for ``found``."""
     # Step 10: the region can have more than one ball image. The refinement of the circle of
     # step 5 is done only if it is used (it is the slow part).
-    cache: list[BallObservation | None] = []
+    cache: list[tuple[BallObservation | None, tuple[EdgePoints, CircleFit] | None]] = []
 
     def single_observation() -> BallObservation | None:
         if not cache:
             cache.append(
-                None if step5 is None else _observe(image, region, context, search, *step5)
+                (None, None)
+                if step5 is None
+                else _observe_step5(image, region, context, search, step5)
             )
-        return cache[0]
+        return cache[0][0]
 
     circles = [f for f, _ in found]
     many = len(circles) >= 2 or (
@@ -1250,7 +1314,7 @@ def _finish_step_10(
         if out:
             # The circle of steps 4 to 8 is also kept if it is not near a circle of step 10
             # (a ball image whose refinement failed here, beside a round object).
-            fit5 = None if step5 is None else step5[1]
+            fit5 = None if step5 is None else step5.fit
             if fit5 is not None and all(
                 math.hypot(fit5.x - o.x, fit5.y - o.y) >= separation for o in out
             ):
@@ -1259,8 +1323,9 @@ def _finish_step_10(
                     math.hypot(single.x - o.x, single.y - o.y) >= separation for o in out
                 ):
                     out.append(_merged(single, MERGED_SIGMA_FRACTION * single.r))
-                    assert step5 is not None
-                    sources.append(step5)
+                    pair = cache[0][1]
+                    assert pair is not None
+                    sources.append(pair)
 
             def shift(i: int, j: int) -> float:
                 # Observation i with the pixels of i and j: the other observations of the
@@ -1635,7 +1700,7 @@ def balls_in_saturated_core(
         step5 = _edge_circle(image, region, context, search)
         if step5 is None:
             continue
-        obs = _observe(image, region, context, search, *step5)
+        obs = _observe_step5(image, region, context, search, step5)[0]
         if obs is None:
             continue
         # The circle must contain the core that gave it (not a circle beside it).
