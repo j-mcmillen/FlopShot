@@ -76,6 +76,9 @@ def test_watch_gate_shot_gone_and_auto_false_trigger(
         app.command(cmd.Ready())
         # The settings in the order of the contract, before the arm command.
         _wait(lambda: sim.armed, what="armed")
+        # The link.log writer has its own thread (flopshot.link.linklog): the simulator can
+        # get a line before the line is in the file. Wait for the line in the file.
+        _wait(lambda: any(c.startswith("ready") for c in _sent(app)), what="ready in link.log")
         sent = _sent(app)
         first_arm = next(i for i, c in enumerate(sent) if c.startswith("ready"))
         sets = [c for c in sent[:first_arm] if c.startswith("set ")]
@@ -90,7 +93,7 @@ def test_watch_gate_shot_gone_and_auto_false_trigger(
         events.wait(out.TeeEvent, pred=lambda e: e.watch)
         events.wait(out.TeeEvent, pred=_gate("open"), timeout=10)
         assert sim.gate_open and not sim.watch_on
-        assert "ball present" in _sent(app)
+        _wait(lambda: "ball present" in _sent(app), what="ball present in link.log")
         w = watchers[0]
         assert w.count("reset") >= 1
         lit = [c[3] for c in w.feeds("a")]
@@ -206,12 +209,17 @@ def test_health_check_fault_when_the_flash_does_not_light(
         scene.flash_lights = False  # the watch flashes do not light the scene
     app, events, _ = _start(tmp_path, s)
     try:
+        # Each session sends one stop at its start, before Ready. Count the stops when that
+        # stop is in link.log (the writer thread writes the file a short time after the send).
+        _wait(lambda: "stop" in _sent(app), what="the stop of the session start in link.log")
+        stops = _sent(app).count("stop")
         app.command(cmd.Ready())
         fault = events.wait(out.FaultRaised, timeout=10)[0]
         assert "Watch flash not seen" in fault.text and not fault.power_off
         events.wait(out.TeeEvent, pred=lambda e: e.flash_ok is False)
+        # The fault sends one more stop.
+        _wait(lambda: _sent(app).count("stop") > stops, what="the stop of the fault in link.log")
         _wait(lambda: not s.server.controller.armed, what="disarmed")
-        assert "stop" in _sent(app)
         events.wait(out.ArmState, pred=lambda e: e.state == "fault")
         assert "ball present" not in _sent(app)
     finally:
