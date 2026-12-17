@@ -188,6 +188,54 @@ def test_a_marked_ball_gets_the_ball_label_marked(tmp_path: Path) -> None:
     assert "marked_ball" in truth["objects"]
 
 
+def test_a_session_with_mixed_ball_labels_keeps_the_ball_normal(tmp_path: Path) -> None:
+    """``notes.ball`` of the session is the ball label of the records only when all records
+    have the same label: a marked and a plain record give ``normal``."""
+    from flopshot.storage.reader import read_session, read_shot
+    from flopshot.synth.session import write_session
+
+    (job,) = jobs(sets=["spin-placed"], profiles=["measured"], distances=[0.7], count=2, scale=0.25)
+    spec = job.spec()
+    items = (spec.items[0], replace(spec.items[1], ball="normal"))
+    session = write_session(replace(spec, items=items), tmp_path)
+    data = read_session(session.folder)
+    assert data.info.notes.ball == "normal"
+    labels = [read_shot(r.path).labels.ball for r in data.records]
+    assert labels == ["marked", "normal"]
+
+
+def test_flopshot_synth_sets_knows_the_spin_sets(tmp_path: Path, capsys) -> None:
+    """``--list`` and the help show the spin sets; ``--verify`` of a folder with a spin session
+    passes with a clear line; ``--write-manifest`` does not put a spin set into the manifest
+    (finding 4 of the review of #304)."""
+    from flopshot.synth.cli import main as synth_main
+    from flopshot.synth.sets.manifest import MANIFEST_PATH, load_manifest, update_manifest
+
+    assert synth_main(["sets", "--list"]) == 0
+    out = capsys.readouterr().out
+    assert "spin-placed: seed 72111" in out and "spin-nominal: seed 72110" in out
+    with pytest.raises(SystemExit):
+        synth_main(["sets", "--help"])
+    assert "spin-placed" in capsys.readouterr().out
+    manifest = tmp_path / "manifest.json"
+    manifest.write_bytes(MANIFEST_PATH.read_bytes())
+    sets = tmp_path / "sets"
+    args = ["sets", str(sets), "--set", "spin-placed", "--count", "1", "--scale", "0.25"]
+    args += ["--distance", "0.7", "--profile", "measured", "--workers", "1"]
+    assert synth_main([*args, "--write-manifest", "--manifest", str(manifest)]) == 0
+    assert "not put into the manifest" in capsys.readouterr().out
+    assert manifest.read_bytes() == MANIFEST_PATH.read_bytes()
+    assert synth_main(["sets", str(sets), "--verify", "--manifest", str(manifest)]) == 0
+    out = capsys.readouterr().out
+    assert "a spin set of Vision 8, not in the manifest" in out and "1 of 1 sessions pass" in out
+    # update_manifest itself drops an entry of a spin set.
+    (job,) = jobs(sets=["spin-placed"], profiles=["measured"], distances=[0.7], count=1)
+    new = update_manifest(manifest, {job.key: {"platform": "x", "spec": "y"}})
+    assert not any("spin-" in k for k in new["sessions"])
+    assert not set(SPIN_SETS) & set(new["sets"])
+    assert load_manifest(manifest)["sessions"].keys() == load_manifest()["sessions"].keys()
+
+
 # ---------------------------------------------------------------- rows and check
 
 

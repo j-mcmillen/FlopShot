@@ -670,7 +670,13 @@ def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
             "Time",
             f"{t.get('wall', '-')} s on {_processes(meta.get('jobs'))} (render "
             f"{t.get('render', '-')} s, of which {t.get('render_in_run', '-')} s in this run; "
-            f"analysis {t.get('analysis', '-')} s; sums of the processes)",
+            f"analysis {t.get('analysis', '-')} s; sums of the processes)"
+            + (
+                ". The render time of the sessions that this run did not make is the time of "
+                'the run that made them (row "Load")'
+                if t.get("render") != t.get("render_in_run")
+                else ""
+            ),
         ),
         ("Platform", str(meta.get("platform"))),
         ("Load", str(meta.get("load") or "not told")),
