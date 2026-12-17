@@ -306,7 +306,7 @@ def _disc_fit(source: np.ndarray, dmax: float, px: float, py: float) -> tuple[fl
     return float(xx[lit].mean()), float(yy[lit].mean()), math.sqrt(n / math.pi)
 
 
-def fill_dents(comp: np.ndarray) -> np.ndarray:
+def fill_dents(comp: np.ndarray, dmax: float | None = None) -> np.ndarray:
     """``comp`` (0/1 uint8, one region with a dark border) with its narrow dents filled. A dent
     is a part of the outline between two points of its convex hull (a convexity defect): it is
     filled when its mouth (the hull edge) is not more than ``TEE_DENT_MOUTH`` and its depth
@@ -314,12 +314,14 @@ def fill_dents(comp: np.ndarray) -> np.ndarray:
     its depth is at least ``TEE_DENT_MIN_DEPTH_PX``. A dark mark on the edge of the ball image
     is such a dent. The tee under the ball and a second ball that touches make a dent with a
     long mouth: it stays, but the dents inside it are found again on its part of the outline
-    (``TEE_DENT_LEVELS``). Returns a new array."""
+    (``TEE_DENT_LEVELS``). ``dmax``: the radius of the largest disc in ``comp``, if the caller
+    has it. Returns a new array."""
     out = comp.copy()
     contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours:
         return out
-    dmax = float(cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE).max())
+    if dmax is None:
+        dmax = float(cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE).max())
     for contour in contours:
         _fill_dents_of(out, contour[:, 0, :], dmax, 0)
     return out
@@ -332,22 +334,28 @@ def _fill_dents_of(out: np.ndarray, pts: np.ndarray, dmax: float, level: int) ->
     if n < 4:
         return
     hull = np.sort(cv2.convexHull(pts, returnPoints=False).ravel())
-    pairs = list(zip(hull[:-1], hull[1:], strict=True))
+    starts, ends = hull[:-1], hull[1:]
     if level == 0:
-        pairs.append((hull[-1], hull[0] + n))
-    for a, b in pairs:
-        if b - a < 2:
-            continue
+        starts, ends = hull, np.append(hull[1:], hull[0] + n)
+    if len(starts) == 0:
+        return
+    # The depth of each hull edge: the largest distance of the outline points between its two
+    # hull points from the edge (all edges at once; most edges of a pixel outline have no
+    # point between their hull points).
+    count = ends - starts + 1
+    first = np.concatenate(([0], np.cumsum(count)[:-1]))
+    seg = np.repeat(np.arange(len(starts)), count)
+    idx = (np.repeat(starts, count) + np.arange(int(count.sum())) - np.repeat(first, count)) % n
+    p0 = pts[starts % n].astype(np.float64)
+    chord = pts[ends % n].astype(np.float64) - p0
+    mouth = np.hypot(chord[:, 0], chord[:, 1])
+    rel = pts[idx].astype(np.float64) - p0[seg]
+    cross = np.abs(chord[seg, 0] * rel[:, 1] - chord[seg, 1] * rel[:, 0])
+    depth = np.maximum.reduceat(cross, first) / np.maximum(mouth, 1e-9)
+    for k in np.flatnonzero((depth >= TEE_DENT_MIN_DEPTH_PX) & (mouth > 0)).tolist():
+        a, b = int(starts[k]), int(ends[k])
         part = pts[np.arange(a, b + 1) % n]
-        chord = (part[-1] - part[0]).astype(np.float64)
-        mouth = math.hypot(*chord)
-        if mouth == 0.0:
-            continue
-        rel = (part - part[0]).astype(np.float64)
-        depth = float(np.abs(chord[0] * rel[:, 1] - chord[1] * rel[:, 0]).max()) / mouth
-        if depth < TEE_DENT_MIN_DEPTH_PX:
-            continue
-        if mouth <= TEE_DENT_MOUTH * dmax and depth <= TEE_DENT_MAX_DEPTH * dmax:
+        if mouth[k] <= TEE_DENT_MOUTH * dmax and depth[k] <= TEE_DENT_MAX_DEPTH * dmax:
             cv2.fillPoly(out, [part.reshape(-1, 1, 2)], 1)
         elif level < TEE_DENT_LEVELS:
             # The part, and the part with the outline on each side of it as long as the longest
@@ -356,23 +364,31 @@ def _fill_dents_of(out: np.ndarray, pts: np.ndarray, dmax: float, level: int) ->
             _fill_dents_of(out, part, dmax, level + 1)
             add = math.ceil(TEE_DENT_MOUTH * dmax)
             if b - a + 2 * add < n:
-                _fill_dents_of(out, pts[np.arange(a - add, b + add + 1) % n], dmax, level + 1)
+                wider = pts[np.arange(a - add, b + add + 1) % n]
+                _fill_dents_of(out, wider, dmax, level + 1)
 
 
 def _peel(
-    comp: np.ndarray, r_min: float, r_max: float, ring: np.ndarray | None = None
+    comp: np.ndarray,
+    r_min: float,
+    r_max: float,
+    ring: np.ndarray | None = None,
+    dist: np.ndarray | None = None,
 ) -> list[Spot] | None:
     """The disc spots of one region (``comp``: 0/1 uint8, the bounding box with a 1 px border).
 
     Returns None if the region is not ball-like (too large, or its largest disc fails the ring
     test). Coordinates are those of ``comp``. ``ring``: the region for the ring test (the same
-    shape; None: ``comp``). The discs are peeled from both arrays.
+    shape; None: ``comp``). The discs are peeled from both arrays. ``dist``: the distance
+    transform of ``comp``, if the caller has it.
     """
     ring = comp if ring is None else ring
     spots: list[Spot] = []
     for _ in range(TEE_MAX_PEEL):
-        dist = cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        if dist is None:
+            dist = cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         _, dmax, _, (px, py) = cv2.minMaxLoc(dist)
+        dist = None  # the next disc: after the peel
         if dmax < r_min - 0.5:
             break
         if dmax > r_max + 1.0:
@@ -506,7 +522,10 @@ def _region_spots(
     # is inside the ball; bright specks of the mat that touch the ball make dents too, near
     # the ring). The extra area uses the region as it is.
     holes = fill_holes(comp, r_max)
-    found = _peel(fill_dents(holes), r_min, r_max, holes)
+    dist = cv2.distanceTransform(holes, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    filled = fill_dents(holes, float(dist.max()))
+    same = np.array_equal(filled, holes)
+    found = _peel(filled, r_min, r_max, holes, dist if same else None)
     if not found:
         return []
     extra = float(extra_area(comp, found, edges))
