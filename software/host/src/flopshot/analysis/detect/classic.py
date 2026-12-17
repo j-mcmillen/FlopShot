@@ -17,9 +17,9 @@ Steps (all thresholds are first values):
    its point of version 1.6.1.
 5. The circle fit, ``circlefit.fit_circle``.
 5a. Version 1.7.0 (issue #295; ``_fit_without_inner_points``): while the RMS of the residuals
-   is more than ``INNER_TRIM_RMS_FRACTION`` (0.06) x ``r``, the fit again without the points
-   more than max(2 px, 0.04 x ``r``) inside the circle (the edges of marks that step 4 kept),
-   at most 3 times.
+   is more than ``INNER_TRIM_RMS_FRACTION`` (0.06) x ``r`` and 2 px, the fit again without the
+   points more than max(2 px, 0.04 x ``r``) inside the circle (the edges of marks that step 4
+   kept), at most 3 times.
 6. Accept the circle of step 5a for the refinement if: ``r`` is in the range of the context, 16
    or more edge points remain, ``arc_deg`` is 120 degrees or more, and the RMS of the
    residuals is 0.15 x ``r`` or less (a loose gate: the edge of a ball lit from the side or of
@@ -201,11 +201,13 @@ EDGE_GRADIENT_FLOOR = 4.0
 EDGE_RISE_FRACTION = 0.5
 EDGE_RISE_WINDOW = 0.5
 #: Step 5a (version 1.7.0, issue #295; ``_fit_without_inner_points``): while the RMS of the
-#: residuals is more than ``INNER_TRIM_RMS_FRACTION`` x ``r``, the fit again without the edge
+#: residuals is more than ``INNER_TRIM_RMS_FRACTION`` x ``r`` and ``INNER_TRIM_RMS_MIN_PX`` (a
+#: small ball image, for example of the frames of the size ``ci``), the fit again without the edge
 #: points more than ``INNER_TRIM_FRACTION`` x ``r`` (not below ``INNER_TRIM_MIN_PX``) inside the
 #: circle, at most ``INNER_TRIM_PASSES`` times. The RMS of a plain ball lit from the side is 0.02
 #: x ``r`` to 0.04 x ``r`` (1 px to 2 px), thus a plain ball does not get this step.
 INNER_TRIM_RMS_FRACTION = 0.06
+INNER_TRIM_RMS_MIN_PX = 2.0
 INNER_TRIM_FRACTION = 0.04
 INNER_TRIM_MIN_PX = 2.0
 INNER_TRIM_PASSES = 3
@@ -800,7 +802,8 @@ def _edge_circle(
 
 def _fit_without_inner_points(edges: EdgePoints, fit: CircleFit) -> tuple[EdgePoints, CircleFit]:
     """Step 5a (version 1.7.0, issue #295): while the RMS of the residuals of ``fit`` is more
-    than ``INNER_TRIM_RMS_FRACTION`` x ``r``, the fit again without the points that are more than
+    than ``INNER_TRIM_RMS_FRACTION`` x ``r`` and ``INNER_TRIM_RMS_MIN_PX``, the fit again
+    without the points that are more than
     ``max(INNER_TRIM_MIN_PX, INNER_TRIM_FRACTION x r)`` inside the circle (at most
     ``INNER_TRIM_PASSES`` times, and only if ``ACCEPT_MIN_POINTS`` points or more remain). Such a
     point is the edge of a dark mark that step 4 kept (for example a mark on the dark side of the
@@ -808,7 +811,7 @@ def _fit_without_inner_points(edges: EdgePoints, fit: CircleFit) -> tuple[EdgePo
     stays for the outlier step of ``fit_circle``. Returns the points of the last fit and the
     fit (``edges`` and ``fit`` if nothing is removed). Raises ``ValueError`` as ``fit_circle``."""
     for _ in range(INNER_TRIM_PASSES):
-        if fit.rms_px <= INNER_TRIM_RMS_FRACTION * fit.r:
+        if fit.rms_px <= max(INNER_TRIM_RMS_MIN_PX, INNER_TRIM_RMS_FRACTION * fit.r):
             break
         inner = fit.residuals < -max(INNER_TRIM_MIN_PX, INNER_TRIM_FRACTION * fit.r)
         keep = ~inner
