@@ -4,7 +4,7 @@ Section 5 gives a largest orientation error of 23 degrees for `spin-nominal` at 
 
 ### 8.2 The time of one shot
 
-On 1 process without other work, 11 of the 104 shots at 0.5 m take more than 2 s (largest 2.47 s), and none at 0.7 m. In the earlier render run on 4 processes with the tests running at the same time, 158 of 208 shots took more than 2 s (median 2.66 s, largest 4.68 s). The budget of 2 s is reported, not a rule.
+On 1 process without other work, 6 of the 104 shots at 0.5 m take more than 2 s (largest 2.40 s), and none at 0.7 m. In the render run on 4 processes that made the sessions of this report (no other work), 142 of 208 shots took more than 2 s (median 2.36 s, largest 3.96 s). A first run on 1 process directly after that render run gave times approximately 30 % longer for the first 22 shots (the other shots had the same times): it was not used; the computer was possibly still hot from the render. The budget of 2 s is reported, not a rule.
 
 ### 8.3 Numbers of other issues (measured only, nothing corrected)
 

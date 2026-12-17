@@ -10,16 +10,16 @@ Limit: synthetic shot data proves the calculations only. The images and the trut
 | --- | --- |
 | Part | `full`: The full run: all the shots of spin-placed and spin-nominal, full size. |
 | Versions | analysis 0.9.0 |
-| Commit | `ae4f7c28bd196a52876bb6cabf43f1cd9abd7671` |
-| Date (UTC) | 2026-12-17T14:53:59Z |
+| Commit | `7e9c22437fa2b51d544222307a7107ee9440fd19` |
+| Date (UTC) | 2026-12-17T16:39:25Z |
 | Profiles | `measured` |
 | Distances | 0.5 m, 0.7 m |
 | Image size | 1280 x 800 |
 | Shots | 208 |
 | Sets and seeds | `spin-nominal` 72110 (sessions 721103000, 721103200); `spin-placed` 72111 (sessions 721113000, 721113200) |
-| Time | 326.0 s on 1 processes (render 2389.1 s, of which 0.0 s in this run; analysis 325.1 s; sums of the processes) |
+| Time | 325.9 s on 1 process (render 2101.5 s, of which 0.0 s in this run; analysis 325.1 s; sums of the processes). The render time of the sessions that this run did not make is the time of the run that made them (row "Load") |
 | Platform | Windows AMD64, Python 3.13.18 |
-| Load | no other work (1 process; the sessions were rendered by an earlier run on 4 processes) |
+| Load | no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4 |
 | Command | `flopshot-benchmark-v8 run --part full --profile measured --distance 0.5,0.7 --jobs 1` |
 | Note | Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes). |
 
@@ -33,15 +33,22 @@ Which shots count:
 - Reading (a): a measured spin with the two errors less than the limits, whatever the status. Reading (b): reading (a), and the two values have the status `measured`. The rules use reading (a); the tables give both.
 - A spin axis error is the difference of the angles (degrees). A measured spin without a spin axis (a spin rate of less than 100 RPM) is outside.
 
-The rules (the set `spin-placed`, each distance):
+The rules:
 
-1. No measured spin value (each status) has an error of more than its limit.
+0. The shots are the part: each set of the part at each distance (0.5 m and 0.7 m) with all its shots, no other shot, and the run is complete. A run of only a part of the sets, shots or distances does not pass.
+
+The other rules apply to the set `spin-placed`, each distance:
+
+1. No measured spin value (each status) has an error of the limit or more. A value that is not a finite number counts as outside.
 2. Reading (a) for 95 of 100 of the shots with a measured spin.
 3. Part `full`: 85 of 100 of the shots or more have a measured spin. Part `ci`: 11 shots or more of the part inside by reading (a).
-4. The orientation error of one image, for each camera: 95 % of the images within 4 degrees and none above 5 degrees.
+4. The orientation error of one image, for each camera: 95 % of the images within 4 degrees and none above 5 degrees. A camera without an image with an orientation fails.
+
+Rule 4 checks only a part of the limit of the orientation error of one image of vision-design.md section 8.7.1: the 95 % value and the largest value of the set `spin-placed`. The median of 2 degrees and the limit of 0.5 degrees of the nominal dots (set `spin-nominal`) are not checked. The set `spin-nominal` breaks the limit of the nominal dots: one shot at 0.5 m has an orientation error of approximately 23 degrees in each image (a near-symmetry of the visible dots; the spin of that shot is correct; section 5 and section 8).
 
 Result:
 
+- PASS rule 0: the shots of the part: 208 of 208
 - PASS rule 1: measured spin values outside the limits: 0
 - PASS rule 2: 0.5 m: reading (a) 48 of 48 shots with a measured spin, 46 required
 - PASS rule 2: 0.7 m: reading (a) 48 of 48 shots with a measured spin, 46 required
@@ -56,7 +63,7 @@ Result:
 
 ## 3. Errors by set, distance and club group
 
-Measured: shots with a measured spin. Outside: measured spin values with an error of more than the limit (rule 1). Required: 95 of 100 of the shots with a measured spin. Errors: absolute values. z: the error divided by the uncertainty (an honest uncertainty gives an RMS of approximately 1 and few values above 3); the uncertainty of the spin axis contains the uncertainty of the level. `driver-low`: driver shots of 2600 RPM or less.
+Measured: shots with a measured spin. Outside: measured spin values with an error of the limit or more (rule 1). Required: 95 of 100 of the shots with a measured spin. Errors: absolute values. z: the error divided by the uncertainty (an honest uncertainty gives an RMS of approximately 1 and few values above 3); the uncertainty of the spin axis contains the uncertainty of the level. `driver-low`: driver shots of 2600 RPM or less.
 
 | Set | D | Group | Shots | Measured | (a) | (b) | Outside | Required | Rate error median / max (%) | Axis error median / max (deg) | Rate z RMS / > 3 | Axis z RMS / > 3 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -91,7 +98,7 @@ Measured: shots with a measured spin. Outside: measured spin values with an erro
 
 ## 4. Shots without a measured spin, and the status
 
-Reason: the reason of the spin step (`no_images`: too few moving ball images give an orientation; `few_orientations`, `fit_failed`), or `no_fit` (the fit of the trajectory is not `ok`: the spin step does not run). Image reasons: the reasons of the images of the shot (vision-design.md section 8.7.1 step 4). Status: of the measured spin rate.
+Reason: the reason of the spin step (`no_images`: too few moving ball images give an orientation; `no_anchor`, `few_orientations`, `fit_failed`, `rate_too_high`, `turns_unknown`, `error`: vision-design.md section 8.7.1 step 6), or `no_fit` (the fit of the trajectory is not `ok`: the spin step does not run). Image reasons: the reasons of the images of the shot (vision-design.md section 8.7.1 step 4). Status: of the measured spin rate.
 
 | Set | D | Shots | No measured spin | Reasons | Status measured / estimated | The shots |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -119,14 +126,14 @@ The angle between the orientation of the ball in one moving ball image and the t
 
 ## 6. Time of the analysis of one shot
 
-The time of `analyse_record` for each shot, against the live budget of 2 s (reported, not a rule). The mark fields of the pattern are made before the first shot of each process. The run had 1 processes at the same time (row "Load" of section 1): a time with more than one process is longer than the time of a computer that does only this analysis.
+The time of `analyse_record` for each shot, against the live budget of 2 s (reported, not a rule). The mark fields of the pattern are made before the first shot of each process. The run had 1 process at the same time (row "Load" of section 1): a time with more than one process, or with other work on the computer, is longer than the time of a computer that does only this analysis.
 
 | Set | D | Shots | Median (s) | 90 % (s) | Largest (s) | Above 2 s |
 | --- | --- | --- | --- | --- | --- | --- |
-| `spin-placed` | 0.5 m | 52 | 1.65 | 2.00 | 2.47 | 6 |
-| `spin-placed` | 0.7 m | 52 | 1.40 | 1.57 | 1.84 | 0 |
-| `spin-nominal` | 0.5 m | 52 | 1.60 | 1.96 | 2.15 | 5 |
-| `spin-nominal` | 0.7 m | 52 | 1.42 | 1.66 | 1.91 | 0 |
+| `spin-placed` | 0.5 m | 52 | 1.63 | 1.91 | 2.40 | 1 |
+| `spin-placed` | 0.7 m | 52 | 1.41 | 1.57 | 1.83 | 0 |
+| `spin-nominal` | 0.5 m | 52 | 1.60 | 1.96 | 2.13 | 5 |
+| `spin-nominal` | 0.7 m | 52 | 1.41 | 1.67 | 1.91 | 0 |
 
 ## 7. Number of turns
 
@@ -142,7 +149,7 @@ Section 5 gives a largest orientation error of 23 degrees for `spin-nominal` at 
 
 ### 8.2 The time of one shot
 
-On 1 process without other work, 11 of the 104 shots at 0.5 m take more than 2 s (largest 2.47 s), and none at 0.7 m. In the earlier render run on 4 processes with the tests running at the same time, 158 of 208 shots took more than 2 s (median 2.66 s, largest 4.68 s). The budget of 2 s is reported, not a rule.
+On 1 process without other work, 6 of the 104 shots at 0.5 m take more than 2 s (largest 2.40 s), and none at 0.7 m. In the render run on 4 processes that made the sessions of this report (no other work), 142 of 208 shots took more than 2 s (median 2.36 s, largest 3.96 s). A first run on 1 process directly after that render run gave times approximately 30 % longer for the first 22 shots (the other shots had the same times): it was not used; the computer was possibly still hot from the render. The budget of 2 s is reported, not a rule.
 
 ### 8.3 Numbers of other issues (measured only, nothing corrected)
 

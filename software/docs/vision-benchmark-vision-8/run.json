@@ -3,17 +3,17 @@
   "0.9.0"
  ],
  "command": "flopshot-benchmark-v8 run --part full --profile measured --distance 0.5,0.7 --jobs 1",
- "commit": "ae4f7c28bd196a52876bb6cabf43f1cd9abd7671",
+ "commit": "7e9c22437fa2b51d544222307a7107ee9440fd19",
  "complete": true,
  "count": null,
- "created_utc": "2026-12-17T14:53:59Z",
+ "created_utc": "2026-12-17T16:39:25Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "image_size": "1280 x 800",
  "jobs": 1,
- "load": "no other work (1 process; the sessions were rendered by an earlier run on 4 processes)",
+ "load": "no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4",
  "note": "Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes).",
  "part": "full",
  "platform": "Windows AMD64, Python 3.13.18",
@@ -41,8 +41,8 @@
  "shots": 208,
  "time_s": {
   "analysis": 325.1,
-  "render": 2389.1,
+  "render": 2101.5,
   "render_in_run": 0.0,
-  "wall": 326.0
+  "wall": 325.9
  }
 }
