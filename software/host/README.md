@@ -702,10 +702,12 @@ The benchmark of the measured spin of a marked ball (task V8-T4, issue #105). Th
 
 Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 for a bad argument.
 
-To make the committed report again (the second command uses the sessions of the first one and measures the time of each shot on 1 process; do not run other work at the same time):
+To make the committed report again (the second command uses the sessions of the first one and measures the time of each shot on 1 process; do not run other work at the same time). The texts of `--load` and `--note` are the texts of the committed `run.json`; change them when the conditions of your run are different:
 
     uv run flopshot-benchmark-v8 run --part full --work <empty folder> --data <other folder> --jobs 4
-    uv run flopshot-benchmark-v8 run --part full --work <the same folder> --data ../docs/vision-benchmark-vision-8 --doc ../docs/vision-benchmark-vision-8.md --jobs 1 --check --load "no other work"
+    uv run flopshot-benchmark-v8 run --part full --work <the same folder> --data ../docs/vision-benchmark-vision-8 --doc ../docs/vision-benchmark-vision-8.md --jobs 1 --check --load "no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4" --note "Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes)."
+
+The row "Time" of section 1 gives the render time of the sessions that the run did not make from the index of the work folder: it is the time of the run that made them (the first command), not of this run.
 
 ### Analysis of a recorded session (flopshot-analyse)
 
