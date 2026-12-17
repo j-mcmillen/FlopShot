@@ -118,6 +118,26 @@ def test_the_ball_at_rest_of_a_black_a1_ball_is_found(distance_m: float) -> None
     assert max(r[1] for r in res if r[1] is not None) <= 2.0 * DESIGN_PX
 
 
+def test_step_4_moves_the_edge_of_a_line_across_a_mark_to_the_outline() -> None:
+    # Review of #295, finding F3: the gain of step 4 (``mark_edge_index``), black ink, 0.5 m,
+    # the flight images of this module. Measured: the largest radius error 0.100 px and the
+    # largest centre error 0.209 px; with step 4 turned off 0.269 px and 0.308 px (and 27 of 28
+    # found). The limits are between the two.
+    found = [r for r in _random_results(0.5, 0.08) if r[0]]
+    assert max(abs(r[2]) for r in found) <= 0.18
+    assert max(r[1] for r in found) <= 0.27
+
+
+def test_the_mark_mask_of_step_6a_makes_the_refined_circle_better() -> None:
+    # Review of #295, finding F3: the gain of the mask of the dark pixels of marks in step 6a
+    # (``mark_pixels``), black ink, 0.5 m, the flight images of this module. Measured: the
+    # median centre error 0.070 px and the largest radius error 0.100 px; with the mask turned
+    # off 0.101 px and 0.162 px. The limits are between the two.
+    found = [r for r in _random_results(0.5, 0.08) if r[0]]
+    assert float(np.median([r[1] for r in found])) <= 0.085
+    assert max(abs(r[2]) for r in found) <= 0.13
+
+
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
 def test_the_flight_images_of_a_grey_a1_ball_are_found(distance_m: float) -> None:
     # Mark albedo 0.3 (a dark grey ink). Detector 1.6.1: 62 % / 56 %.
@@ -206,6 +226,29 @@ def test_the_saturated_plain_ball_at_rest_keeps_its_refined_circle() -> None:
     assert ball.saturated_fraction > 0.1  # the case of the finding: a saturated ball
     assert ball.refined
     assert math.hypot(ball.x - rest["x"], ball.y - rest["y"]) <= 0.25
+
+
+def test_a_value_error_of_step_5a_keeps_the_circle_of_step_5(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of #295, finding F7: the fit of step 5a is in its own ``try``.
+    from flopshot.analysis.detect import DetectContext, classic, find_regions
+
+    image = _disc_with_dot(False)
+    context = DetectContext("a", 0, 1, 30.0, 50.0)
+    search = find_regions(image, context)
+    region = max(search.regions, key=lambda r: r.area_px)
+    good = classic._edge_circle(image, region, context, search)
+    assert good is not None
+
+    def fails(*args: object) -> None:
+        raise ValueError("the points are all at one position")
+
+    monkeypatch.setattr(classic, "_fit_without_inner_points", fails)
+    got = classic._edge_circle(image, region, context, search)
+    assert got is not None
+    assert (got.fit.x, got.fit.y, got.fit.r) == (good.fit.x, good.fit.y, good.fit.r)
+    assert got.other is None
 
 
 # --- edge_points: the behaviour of the fixture solver does not change -------------------------

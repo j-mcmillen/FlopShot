@@ -19,12 +19,13 @@ Steps (all thresholds are first values):
 5a. Version 1.7.0 (issue #295; ``_fit_without_inner_points``): while the RMS of the residuals
    is more than ``INNER_TRIM_RMS_FRACTION`` (0.06) x ``r`` and 2 px, the fit again without the
    points more than max(2 px, 0.04 x ``r``) inside the circle (the edges of marks that step 4
-   kept), at most 3 times.
-6. Accept the circle of step 5a for the refinement if: ``r`` is in the range of the context, 16
-   or more edge points remain, ``arc_deg`` is 120 degrees or more, and the RMS of the
-   residuals is 0.15 x ``r`` or less (a loose gate: the edge of a ball lit from the side or of
-   a marked ball is not a circle). If it does not pass, the circle of step 5 with the same
-   gate (version 1.7.0).
+   kept), at most 3 times. A ``ValueError`` of this fit keeps the circle of step 5.
+6. Accept a circle for the refinement if: ``r`` is in the range of the context, 16 or more edge
+   points remain, ``arc_deg`` is 120 degrees or more, and the RMS of the residuals is 0.15 x
+   ``r`` or less (a loose gate: the edge of a ball lit from the side or of a marked ball is not
+   a circle). Version 1.7.0 (``_edge_circle``, ``_Step5``): the circle of step 5a first, and
+   the circle of step 5 as the other circle (review of #295, finding F1); if the circle of step
+   5a does not pass, the circle of step 5 alone.
 6a. The shading refinement, ``shading.refine_circle``: the fit of the image of a lit sphere
    removes the bias of the side light (the circle of step 5 is 0.5 px to 3 px wrong on
    ``flopshot.synth`` frames). The refined circle is used if the fit gives a result (it
@@ -32,10 +33,12 @@ Steps (all thresholds are first values):
    in the range of the context, its centre and its radius are within 0.15 x ``r`` of the
    circle of step 5, and the model fits the image: ``fit_ratio`` (robust RMS of the grey
    level residuals / pixel noise of the image) is 3 or less, or not known (a saturated ball).
-   Else the circle of step 5 is used only if the RMS of its residuals is 1.0 px or less (the
-   strict gate), and ``refined`` is false. Version 1.7.0 (issue #295; ``mark_pixels``): the
-   dark pixels of marks inside the circle do not go into the refinement, if they are 0.03 x
-   pi r^2 or more.
+   Version 1.7.0: if the refinement of the first circle of step 6 is not used, the refinement of
+   the other circle (``_observe_step5``). Else the circle of step 5 is used only if the RMS of
+   its residuals is 1.0 px or less (the strict gate, on the circle of step 5 before step 5a: a
+   circle that step 5a changed is never given without a refinement), and ``refined`` is false.
+   Version 1.7.0 (issue #295; ``mark_pixels``): the dark pixels of marks inside the circle do
+   not go into the refinement, if they are 0.03 x pi r^2 or more.
 6b. A ball image that the edge of the frame cuts (version 1.6.0, issue #241; ``_refine``,
    ``cut_part``). The circle of step 5 of a cut image is too small and inside the frame, thus
    the gate of the shift of step 6a refused a refinement that was correct. Only if the frame
@@ -177,7 +180,8 @@ DETECTOR_NAME = "classic"
 #: #266, finding F1). 1.6.1 (issue #253): analytic geometry derivatives in step 6a and step 12,
 #: faster shading, overlap and club operations, and step 12 runs before step 10 refinements
 #: when step 10 candidates cannot cover the region. 1.7.0 (issue #295): a ball with dark marks
-#: (steps 4, 5a, 6 and 6a); a line, a circle and a refinement without a mark do not change.
+#: (steps 4, 5a, 6 and 6a; steps 10 and 11 use the same steps 4 to 6a). A line without a mark
+#: keeps its point; some plain regions change (vision-design.md section 7.3).
 DETECTOR_VERSION = "1.7.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -204,8 +208,12 @@ EDGE_RISE_WINDOW = 0.5
 #: residuals is more than ``INNER_TRIM_RMS_FRACTION`` x ``r`` and ``INNER_TRIM_RMS_MIN_PX`` (a
 #: small ball image, for example of the frames of the size ``ci``), the fit again without the edge
 #: points more than ``INNER_TRIM_FRACTION`` x ``r`` (not below ``INNER_TRIM_MIN_PX``) inside the
-#: circle, at most ``INNER_TRIM_PASSES`` times. The RMS of a plain ball lit from the side is 0.02
-#: x ``r`` to 0.04 x ``r`` (1 px to 2 px), thus a plain ball does not get this step.
+#: circle, at most ``INNER_TRIM_PASSES`` times. The RMS of a plain ball lit from the side is
+#: usually 0.02 x ``r`` to 0.04 x ``r`` (1 px to 2 px), below the limit. Some plain regions
+#: still get this step: a club scene (19 of 282 calls on the core set), and the saturated ball
+#: at rest of camera B of the study profile at 0.5 m with the mat below it (RMS 3.4 px: review
+#: of #295, finding F1). Thus step 6 refines the circle of step 5 if the refinement of the
+#: circle of step 5a is refused, and never gives a circle of step 5a without a refinement.
 INNER_TRIM_RMS_FRACTION = 0.06
 INNER_TRIM_RMS_MIN_PX = 2.0
 INNER_TRIM_FRACTION = 0.04
@@ -214,10 +222,16 @@ INNER_TRIM_PASSES = 3
 #: Step 6a (version 1.7.0, issue #295; ``mark_pixels``): the dark pixels of marks do not go into
 #: the refinement. A pixel inside ``r`` - 1 px is dark if it is below the grey level close of the
 #: image (an ellipse of ``MARK_CLOSE_FRACTION`` x ``r``; it fills a dark mark) by more than
-#: ``MARK_DARK_FRACTION`` x (close - background), and the close is ``MARK_MIN_CONTRAST`` grey
-#: levels or more above the background. The dark pixels are grown by ``MARK_GROW_PX`` (the blur
-#: of the edge of a mark). They are removed only if they are ``MARK_MIN_SHARE`` x pi r^2 or
-#: more: a plain ball has 0.009 or less, a black ``a1`` ball 0.08 or more (synthetic frames).
+#: ``MARK_DARK_FRACTION`` x (close - background), and the close is more than
+#: ``MARK_MIN_CONTRAST`` grey levels above the background. The dark pixels are grown by
+#: ``MARK_GROW_PX`` (the blur of the edge of a mark). They are removed only if they are
+#: ``MARK_MIN_SHARE`` x pi r^2 or more: a black ``a1`` ball has 0.08 or more, a plain ball lit
+#: by the strobe alone 0.009 or less (synthetic frames). A plain region can also pass the limit
+#: (review of #295, finding F2): a ball next to a bright mat or a club head, where the close fills
+#: the darker lower part of the ball as if it were a mark (on the plain frames of the core set,
+#: 4 of 267 calls: the ball at rest of ``glare-d05`` camera B, 0.092 after the growth, a moving
+#: ball of ``club-d05-7i`` camera B, 0.095, and 2 club head regions). The effect on these circles
+#: is small (0.011 px -> 0.008 px and 0.691 px -> 0.669 px from the truth).
 MARK_CLOSE_FRACTION = 0.45
 MARK_DARK_FRACTION = 0.5
 MARK_MIN_CONTRAST = 10.0
@@ -228,9 +242,9 @@ MARK_WINDOW_OUT_PX = 6.0
 #: Step 6: the limits of an accepted circle. The RMS limit of the circle of step 5 before the
 #: refinement is loose, relative to the radius (the edge of a ball lit from the side is not a
 #: circle: RMS 1 px to 2 px on synthetic frames with toed cameras; the marks of a marked ball
-#: give edge points inside the ball: RMS 3 px to 7 px). The refinement then decides (its own
-#: gates). The strict limit (px) applies to a circle of step 5 that the detector gives without
-#: the refinement.
+#: give edge points inside the ball: RMS 3 px to 11 px with detector 1.6.1). The refinement then
+#: decides (its own gates). The strict limit (px) applies to the RMS of the circle of step 5
+#: (before step 5a), for a circle that the detector gives without the refinement.
 ACCEPT_MIN_POINTS = 16
 ACCEPT_MIN_ARC_DEG = 120.0
 ACCEPT_MAX_RMS_PX = 1.0
@@ -573,8 +587,9 @@ def mark_pixels(
     r)``, as ``(x0, y0, mask)`` (the mask of the window whose first pixel is ``(x0, y0)``), or
     ``None`` if they are less than ``MARK_MIN_SHARE`` x pi r^2 (see the constants ``MARK_*``).
     The refinement models a ball of one albedo: a dark mark is a large negative residual. The
-    robust weight reduces it, but the marks still move the centre (median error 0.087 px
-    against 0.068 px with this mask, black ``a1`` at 0.5 m, vision-design.md section 7.3)."""
+    robust weight reduces it, but the marks still move the centre (median error 0.091 px
+    without this mask against 0.066 px with it, black ``a1`` at 0.5 m, the 8 random orientations
+    of the fragment run, vision-design.md section 7.3)."""
     h, w = image.shape
     reach = r + MARK_WINDOW_OUT_PX
     x0, x1 = max(0, math.floor(x - reach)), min(w, math.ceil(x + reach) + 1)
