@@ -841,6 +841,12 @@ def _wait_for_threads(before: set[threading.Thread]) -> list[threading.Thread]:
         time.sleep(0.05)
 
 
+# The longest time that the test below holds the records after the first one. The stop comes
+# right after the first shot, thus a normal run never gets to this limit. It is only the time
+# after which a run that a fault did not stop continues and fails at an assertion.
+STOP_HOLD_S = 30.0
+
+
 @pytest.mark.parametrize("cause", ["error", "ctrl_c"])
 def test_a_stopped_run_keeps_the_shots_that_were_measured(
     cause: str,
@@ -865,16 +871,27 @@ def test_a_stopped_run_keeps_the_shots_that_were_measured(
         return shot_line(shot)
 
     monkeypatch.setattr(lt, "_shot_line", stop_at_the_first_line)
-    # The player holds the records after the first one. Without this, the second shot (due
-    # 1 s after the first) can start before the stop on a slow computer: the session end
-    # then completes it, and 2 shots are measured. The stop comes after the first shot in
-    # each case.
+    # The player of the first session holds the records after the first one. Without this,
+    # the second shot (due 1 s after the first) can start before the stop on a slow computer:
+    # the session end then completes it, and 2 shots are measured. The stop comes after the
+    # first shot in each case. The hold applies only to the first player, and it ends
+    # STOP_HOLD_S after the first call: then the original `due` decides. Thus a fault that
+    # does not end the run at the stop makes the test fail at an assertion, not hang
+    # (without `due`, `player.done` is never set and the session does not end).
     from flopshot.sim.play import SessionPlayer
 
     due = SessionPlayer.due
-    monkeypatch.setattr(
-        SessionPlayer, "due", lambda self, now_us: self.started == 0 and due(self, now_us)
-    )
+    held: list[tuple[SessionPlayer, float]] = []  # (the first player, the end of the hold)
+
+    def due_with_hold(self: SessionPlayer, now_us: int) -> bool:
+        if not held:
+            held.append((self, time.monotonic() + STOP_HOLD_S))
+        player, until = held[0]
+        if self is player and self.started > 0 and time.monotonic() < until:
+            return False
+        return due(self, now_us)
+
+    monkeypatch.setattr(SessionPlayer, "due", due_with_hold)
     args = ["--size", "ci", "--set", "full-driver", "--set", "full-wedges", "--count", "2"]
     args += ["--distance", "0.6", "--every", "1", "--workers", "1"]
     args += ["--sets", str(run.cache), "--output", str(output)]
