@@ -379,17 +379,16 @@ def ring_dark_parts(comp: np.ndarray, cx: float, cy: float, r: float) -> Ring:
     the disc) in the region ``comp``: a sample in the region is lit. Samples outside ``comp``
     (the bounding box of the region) are dark by definition."""
     h, w = comp.shape
-    lits = []
-    for add, scale in (TEE_RING_INNER, TEE_RING_OUTER):
-        rr = r + max(add, scale * r)
-        xs = np.rint(cx + rr * _COS).astype(np.int64)
-        ys = np.rint(cy + rr * _SIN).astype(np.int64)
-        inside = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
-        lit = np.zeros(xs.shape, dtype=bool)
-        lit[inside] = comp[ys[inside], xs[inside]] != 0
-        lits.append(lit)
-    inner, outer = (1.0 - np.count_nonzero(lit) / lit.size for lit in lits)
-    return Ring(inner, outer, lits[0])
+    # Both rings at once (issue #300, the time of a frame): row 0 inner, row 1 outer.
+    rr = np.array([[r + max(add, scale * r)] for add, scale in (TEE_RING_INNER, TEE_RING_OUTER)])
+    xs = np.rint(cx + rr * _COS).astype(np.int64)
+    ys = np.rint(cy + rr * _SIN).astype(np.int64)
+    inside = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
+    lit = np.zeros(xs.shape, dtype=bool)
+    lit[inside] = comp[ys[inside], xs[inside]] != 0
+    size = lit.shape[1]
+    inner, outer = (1.0 - n / size for n in np.count_nonzero(lit, axis=1).tolist())
+    return Ring(inner, outer, lit[0])
 
 
 def ring_passes(ring: Ring, r: float) -> bool:

@@ -46,7 +46,7 @@ def first_disc_rings(image: np.ndarray, r_min: float, r_max: float) -> tuple[Fi.
     """The ring of the first disc of the largest bright region of ``image`` (steps 0 to 3 of
     ``flopshot.teewatch.finder``; no step 7) and the radius of the ring test. None: no region
     of ball size."""
-    background = Fi.background_level(image, Fi.TEE_BACKGROUND_STEP)
+    background = Fi.median_int(image[:: Fi.TEE_BACKGROUND_STEP, :: Fi.TEE_BACKGROUND_STEP])
     threshold = Fi.bright_threshold(background, Fi.TEE_ABOVE_BACKGROUND, Fi.TEE_MIN_LEVEL)
     smooth = cv2.blur(image, (Fi.TEE_BLUR_PX, Fi.TEE_BLUR_PX))
     _, mask = cv2.threshold(smooth, threshold - 1, 1, cv2.THRESH_BINARY)
