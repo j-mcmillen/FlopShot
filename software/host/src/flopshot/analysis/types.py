@@ -690,9 +690,10 @@ class LaunchAngles:
 class SpinResult:
     """The output of step 7 (section 8.7): the spin rate and the spin axis.
 
-    Until Vision 8 measures the spin (section 8.7.1), the spin model (section 8.7.2, task V4-T8,
-    ``flopshot.analysis.spinmodel``) gives the spin rate with ``method`` ``"model"`` and no spin
-    axis.
+    For a marked ball, ``flopshot.analysis.spin`` measures the spin from the pattern (section
+    8.7.1, ``method`` ``"pattern"``). Else, and when that measurement gives no spin, the spin
+    model (section 8.7.2, task V4-T8, ``flopshot.analysis.spinmodel``) gives the spin rate with
+    ``method`` ``"model"`` and no spin axis.
     """
 
     #: The spin rate (RPM, the definition of section 8.7) and its standard uncertainty.

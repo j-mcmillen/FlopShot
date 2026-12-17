@@ -28,6 +28,7 @@ from flopshot.analysis.pattern import (
 )
 from flopshot.analysis.spin import (
     SpinSettings,
+    _select,
     axis_deg,
     fit_spin,
     image_check,
@@ -402,6 +403,26 @@ def test_turn_candidates() -> None:
     # 100 degrees in 1750 us is 9524 RPM; the opposite sense is 260 degrees: 24 762 RPM.
     assert rates[0] == pytest.approx(100.0 / 360.0 / dt * 60.0)
     assert all(r <= 16000.0 for r in rates)
+
+
+def test_the_model_selects_the_turns_and_refuses_a_top_spin() -> None:
+    # 3500 us between two flashes. A back spin of 8000 RPM turns 168 degrees; the opposite
+    # sense (a top spin) of 192 degrees is 9143 RPM: both are near a model rate of 8500 RPM.
+    u = np.array([1.0, 0.0, 0.0])
+    back = np.array([0.0, -1.0, 0.0])
+    dt = 3500e-6
+    w_true = back * 8000.0 * 2 * math.pi / 60
+    cands = turn_candidates(w_true * dt, dt, 16000.0)
+    assert len(cands) == 2
+    rates = sorted(_rpm(w) for w in cands)
+    assert abs(rates[1] - 8500.0) < abs(rates[0] - 8500.0) + 200.0  # rates alone hardly decide
+    chosen = _select(cands, 8500.0, u, back)
+    assert np.allclose(chosen, w_true)
+    # A model rate nearer to the top spin rate still gives the back spin.
+    assert np.allclose(_select(cands, 9100.0, u, back), w_true)
+    # Without the direction of the back spin: the nearest rate; without a model: the smallest.
+    assert _rpm(_select(cands, 9100.0, u, None)) == pytest.approx(rates[1])
+    assert _rpm(_select(cands, None, u, back)) == pytest.approx(rates[0])
 
 
 def test_rate_and_axis_of_the_definitions() -> None:

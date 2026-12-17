@@ -43,10 +43,13 @@ for a different ball the spin model of section 8.7.2 stays as it is.
    a negative ``k`` is the opposite sense) give the same images. Each candidate up to
    ``rate_max_rpm`` is fitted (step 3). The candidates whose ``chi2`` is less than the best
    ``chi2`` plus ``turns_chi2_margin`` fit the images (with equal times between the flashes all
-   candidates fit equally; unequal times can exclude some). Of these, the candidate with the
-   spin rate nearest to the rate of the spin model (section 8.7.2) is the result. The images
-   give the value; the model only selects the number of turns. Without a model rate: the
-   smallest rate. ``SpinMeasurement.turns_by_data`` is the candidate with the smallest
+   candidates fit equally; unequal times can exclude some). Of these, the candidate nearest to
+   the spin of the spin model (section 8.7.2) is the result: the model spin is a back spin at
+   the model rate, and the distance is the length of the difference of the two spin vectors
+   without the spin about the direction of the ball (``_model_distance``). Thus the model also
+   refuses a top spin of a similar rate (the opposite sense). The images give the value; the
+   model only selects the number of turns. Without a model rate: the smallest rate.
+   ``SpinMeasurement.turns_by_data`` is the candidate with the smallest
    ``chi2``; when it is not the selected candidate, the data prefer another number of turns
    (``turns_disagree``).
 5. **Values.** ``omega_target = R_unit_fixture^T ω`` (as the velocity, section 8.5), then the
@@ -531,11 +534,31 @@ def _flash_rotations(done: list[_Img]) -> list[tuple[float, int, np.ndarray]]:
     return sorted(out, key=lambda x: x[0])
 
 
-def _select(cands: list[np.ndarray], model_rpm: float | None, u: np.ndarray | None) -> np.ndarray:
-    """The candidate of step 4 nearest to the model rate (without a model: the smallest)."""
+def _model_distance(
+    w: np.ndarray, model_rpm: float | None, u: np.ndarray | None, back: np.ndarray | None
+) -> float:
+    """The distance of the spin ``w`` from the spin of the model (rad/s). The spin of the model
+    is a back spin at the model rate: its vector is ``back`` × the model rate. The part of ``w``
+    along the direction of the ball ``u`` (the spin about the direction of flight) is not used.
+    Without the direction of the back spin: the difference of the rates. Without a model rate:
+    the size of ``w`` (the smallest candidate)."""
     if model_rpm is None:
-        return min(cands, key=lambda w: float(np.linalg.norm(w)))
-    return min(cands, key=lambda w: abs(rate_rpm(w, u) - model_rpm))
+        return float(np.linalg.norm(w))
+    w_model = model_rpm * 2.0 * math.pi / 60.0
+    if back is None or u is None:
+        return abs(rate_rpm(w, u) - model_rpm) * 2.0 * math.pi / 60.0
+    w_perp = w - float(w @ u) * u
+    return float(np.linalg.norm(w_perp - back * w_model))
+
+
+def _select(
+    cands: list[np.ndarray],
+    model_rpm: float | None,
+    u: np.ndarray | None,
+    back: np.ndarray | None,
+) -> np.ndarray:
+    """The candidate of step 4 nearest to the spin of the model (``_model_distance``)."""
+    return min(cands, key=lambda w: _model_distance(w, model_rpm, u, back))
 
 
 def _refit(done: list[_Img], omega: np.ndarray, st: SpinSettings) -> np.ndarray:
@@ -772,7 +795,7 @@ def measure_spin(
     rows = _flash_rotations(tracker.done)
     (t0, _, r0), (t1, _, r1) = rows[0], rows[1]
     cands = turn_candidates(_log(r1 @ r0.T), t1 - t0, st.rate_max_rpm)
-    omega = _select(cands, model_rate_rpm, u)
+    omega = _select(cands, model_rate_rpm, u, back_unit)
     pending = [f for f in groups if f not in (anchor_flash, second)]
     if pending:
         workers = max(1, min(st.workers, 2 * len(pending)))
@@ -803,10 +826,7 @@ def measure_spin(
         return result(None, "fit_failed")
     best = min(fits, key=lambda f: f.chi2)
     ok = [f for f in fits if f.chi2 <= best.chi2 + st.turns_chi2_margin]
-    if model_rate_rpm is None:
-        chosen = min(ok, key=lambda f: float(np.linalg.norm(f.omega)))
-    else:
-        chosen = min(ok, key=lambda f: abs(rate_rpm(f.omega, u) - model_rate_rpm))
+    chosen = min(ok, key=lambda f: _model_distance(f.omega, model_rate_rpm, u, back_unit))
     by_data = rate_rpm(best.omega, u)
     sel = rate_rpm(chosen.omega, u)
     residuals = {}
@@ -823,7 +843,8 @@ def measure_spin(
         residuals=residuals,
         turns_by_data_rpm=by_data,
         turns_selected_rpm=sel,
-        turns_disagree=chosen is not best and abs(by_data - sel) > 1.0,
+        turns_disagree=chosen is not best
+        and float(np.linalg.norm(chosen.omega - best.omega)) * 60.0 / (2.0 * math.pi) > 1.0,
         turns_candidates=len(ok),
         chi2_per_dof=chosen.chi2 / chosen.dof,
     )

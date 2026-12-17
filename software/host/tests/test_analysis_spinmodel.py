@@ -334,6 +334,18 @@ def test_a_measured_spin_takes_precedence_over_the_model():
     assert q.values["spin_axis_deg"].status == "measured"
 
 
+def test_a_measured_top_spin_is_estimated_at_best():
+    """Section 8.7.1: a spin axis of more than 90 degrees from back spin (a top spin) is not
+    possible for a full swing or a chip; its two values are ``estimated`` at best."""
+    for axis in (120.0, -95.0, 180.0):
+        q = with_spin(_ok_quality(), SpinResult(3000.0, 20.0, axis, 0.5, method="pattern"))
+        assert q.values["spin_rate_rpm"].status == "estimated"
+        assert q.values["spin_axis_deg"].status == "estimated"
+    q = with_spin(_ok_quality(), SpinResult(3000.0, 20.0, 89.0, 0.5, method="pattern"))
+    assert q.values["spin_rate_rpm"].status == "measured"
+    assert q.values["spin_axis_deg"].status == "measured"
+
+
 def test_the_model_status_is_never_measured_even_with_a_small_uncertainty():
     """Rule 3 of section 10.3: the method ``model`` is not a measurement."""
     small = SpinResult(7000.0, 10.0, method="model")
