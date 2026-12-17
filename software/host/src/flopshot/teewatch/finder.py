@@ -404,11 +404,12 @@ def _plateau(dist: np.ndarray, dmax: float, px: float, py: float) -> tuple[float
     h, w = dist.shape
     x0, x1 = max(0, math.floor(px - reach)), min(w, math.ceil(px + reach) + 1)
     y0, y1 = max(0, math.floor(py - reach)), min(h, math.ceil(py + reach) + 1)
-    yy, xx = np.mgrid[y0:y1, x0:x1]
+    yy, xx = np.ogrid[y0:y1, x0:x1]
     near = ((xx - px) ** 2 + (yy - py) ** 2 <= reach * reach) & (
         dist[y0:y1, x0:x1] >= dmax - TEE_PLATEAU_DEPTH_PX
     )
-    return float(xx[near].mean()), float(yy[near].mean())
+    ys, xs = np.nonzero(near)
+    return float((xs + x0).mean()), float((ys + y0).mean())
 
 
 def fill_dents(
@@ -545,8 +546,7 @@ def _peel(
         if dist is None:
             dist = cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         _, dmax, _, (px, py) = cv2.minMaxLoc(dist)
-        centre = _plateau(dist, dmax, px, py) if plateau else None
-        dist = None  # the next disc: after the peel
+        this_dist, dist = dist, None  # the next disc: after the peel
         if dmax < r_min - 0.5:
             break
         if dmax > r_max + 1.0:
@@ -554,9 +554,6 @@ def _peel(
         cx, cy, r = _disc_fit(comp, dmax, px, py)
         if r == 0.0:
             break
-        sx, sy, sr = (cx, cy, r) if centre is None else _disc_fit(comp, dmax, *centre)
-        if sr == 0.0:
-            sx, sy, sr = cx, cy, r
         # The ring of the first disc is measured from the radius of the largest disc in the
         # region (not from ``r``, which the corners of a square make larger). The distance
         # transform gives the distance to the centre of the nearest dark pixel: half a pixel
@@ -567,6 +564,13 @@ def _peel(
             if not spots:
                 return None  # the largest disc is not round: not a ball-like region
             break
+        # The spot: the disc around the centre of the plateau (after the ring test: a region
+        # that fails it needs no plateau; issue #300, the time of a frame).
+        sx, sy, sr = cx, cy, r
+        if plateau:
+            sx, sy, sr = _disc_fit(comp, dmax, *_plateau(this_dist, dmax, px, py))
+            if sr == 0.0:
+                sx, sy, sr = cx, cy, r
         if r_min <= sr <= r_max:
             spots.append(Spot(sx, sy, sr))
         peel_r = r + TEE_PEEL_ADD_PX
@@ -646,7 +650,7 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
             region = smooth[y : y + h, x : x + w][comp[1:-1, 1:-1] != 0]
             if region.size == 0:
                 continue  # never for a component (it has pixels); no percentile of nothing
-            high = float(np.percentile(region, TEE_HIGH_PERCENTILE))
+            high = percentile(region, TEE_HIGH_PERCENTILE)
             level = (background + high) / 2.0
             if level > threshold:
                 bright = np.zeros_like(comp)
@@ -661,6 +665,22 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
             r = _half_level_radius(image, background, spot)
             spots.append(Spot(spot.x, spot.y, r if r_min <= r <= r_max else spot.r, s.extra))
     return FindResult(tuple(spots), background, threshold)
+
+
+def percentile(values: np.ndarray, p: float) -> float:
+    """The same value as ``np.percentile(values, p)`` (linear interpolation) for a non-empty
+    1-D array, with a partial sort: ``np.percentile`` takes more time for the small arrays of
+    step 7 (issue #300, the time of a frame)."""
+    n = values.size
+    q = np.true_divide(p, 100)
+    virtual = q * (n - 1)
+    lo = int(np.floor(virtual))
+    hi = min(lo + 1, n - 1)
+    part = np.partition(values, [lo, hi]) if hi != lo else np.partition(values, lo)
+    a, b = float(part[lo]), float(part[hi])
+    t = float(virtual - lo)
+    # The interpolation of numpy (``_lerp``): from the nearer of the two values.
+    return b - (b - a) * (1.0 - t) if t >= 0.5 else a + (b - a) * t
 
 
 def _edges(x: int, y: int, w: int, h: int, shape: tuple[int, ...]) -> tuple[bool, bool, bool, bool]:
