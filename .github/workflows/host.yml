@@ -68,7 +68,7 @@ jobs:
   light:
     name: Light (lint, format, light tests)
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: software/host
