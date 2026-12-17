@@ -119,8 +119,8 @@ def test_the_ball_at_rest_of_a_black_a1_ball_is_found(distance_m: float) -> None
 
 
 def test_step_4_moves_the_edge_of_a_line_across_a_mark_to_the_outline() -> None:
-    # Review of #295, finding F3: the gain of step 4 (``mark_edge_index``), black ink, 0.5 m,
-    # the flight images of this module. Measured: the largest radius error 0.100 px and the
+    # Review of pull request #297, finding F3: the gain of step 4 (``mark_edge_index``), black ink,
+    # 0.5 m, the flight images of this module. Measured: the largest radius error 0.100 px and the
     # largest centre error 0.209 px; with step 4 turned off 0.269 px and 0.308 px (and 27 of 28
     # found). The limits are between the two.
     found = [r for r in _random_results(0.5, 0.08) if r[0]]
@@ -129,10 +129,10 @@ def test_step_4_moves_the_edge_of_a_line_across_a_mark_to_the_outline() -> None:
 
 
 def test_the_mark_mask_of_step_6a_makes_the_refined_circle_better() -> None:
-    # Review of #295, finding F3: the gain of the mask of the dark pixels of marks in step 6a
-    # (``mark_pixels``), black ink, 0.5 m, the flight images of this module. Measured: the
-    # median centre error 0.070 px and the largest radius error 0.100 px; with the mask turned
-    # off 0.101 px and 0.162 px. The limits are between the two.
+    # Review of pull request #297, finding F3: the gain of the mask of the dark pixels of marks in
+    # step 6a (``mark_pixels``), black ink, 0.5 m, the flight images of this module. Measured: the
+    # median centre error 0.070 px and the largest radius error 0.100 px; with the mask turned off
+    # 0.101 px and 0.162 px. The limits are between the two.
     found = [r for r in _random_results(0.5, 0.08) if r[0]]
     assert float(np.median([r[1] for r in found])) <= 0.085
     assert max(abs(r[2]) for r in found) <= 0.13
@@ -196,12 +196,12 @@ SATURATED_REST_SHOT = {
 
 
 def test_the_saturated_plain_ball_at_rest_keeps_its_refined_circle() -> None:
-    # Review of #295, finding F1. The circle of step 5 of this ball at rest (camera B) has an
-    # RMS of 3.4 px. Step 5a removes the points inside it (RMS 0.6 px), the refinements from
-    # both circles are refused (fit ratio 4.7 and 3.8), and the first version of 1.7.0 then
-    # gave the circle of step 5a without a refinement: 1.63 px wrong. The strict gate is on the
-    # RMS of the circle of step 5, thus that circle is not given, and step 10 finds the ball as
-    # detector 1.6.1 did: refined, 0.12 px.
+    # Review of pull request #297, finding F1. The circle of step 5 of this ball at rest (camera B)
+    # has an RMS of 3.4 px. Step 5a removes the points inside it (RMS 0.6 px), the refinements from
+    # both circles are refused (fit ratio 4.7 and 3.8), and the first version of 1.7.0 then gave the
+    # circle of step 5a without a refinement: 1.63 px wrong. The strict gate is on the RMS of the
+    # circle of step 5, thus that circle is not given, and step 10 finds the ball as detector 1.6.1
+    # did: refined, 0.12 px.
     import core_set
 
     from flopshot.analysis.calibration import ball_radius_range_px
@@ -231,7 +231,7 @@ def test_the_saturated_plain_ball_at_rest_keeps_its_refined_circle() -> None:
 def test_a_value_error_of_step_5a_keeps_the_circle_of_step_5(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Review of #295, finding F7: the fit of step 5a is in its own ``try``.
+    # Review of pull request #297, finding F7: the fit of step 5a is in its own ``try``.
     from flopshot.analysis.detect import DetectContext, classic, find_regions
 
     image = _disc_with_dot(False)
