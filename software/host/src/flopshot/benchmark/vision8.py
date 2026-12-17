@@ -49,6 +49,7 @@ import numpy as np
 
 from flopshot.benchmark.report import LIMIT_TEXT
 from flopshot.benchmark.targets import TARGETS
+from flopshot.storage.fields import FLASH_KEY
 
 #: The set of the targets and the set that is only reported.
 TARGET_SET = "spin-placed"
@@ -264,7 +265,7 @@ def analyse_session(
         t_rate = float(truth["shot"]["spin_rate_rpm"])
         t_axis = float(truth["shot"]["spin_axis_deg"])
         flashes = (truth.get("objects") or {}).get("marked_ball", {}).get("flashes", [])
-        t_ori = {int(f["flash"]): np.asarray(f["R_unit_ball"], dtype=float) for f in flashes}
+        t_ori = {int(f[FLASH_KEY]): np.asarray(f["R_unit_ball"], dtype=float) for f in flashes}
         q = res.quality.values
         sr, sa = q["spin_rate_rpm"], q["spin_axis_deg"]
         m = res.spin_measurement
