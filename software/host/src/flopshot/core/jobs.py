@@ -123,6 +123,8 @@ class ManualJobs:
         self.after_close: list[JobDone] = []
 
     def submit(self, tag: str, fn: Callable[[], Any], **data: Any) -> None:
+        if self.closed:  # as JobRunner.submit (issue #293)
+            raise RuntimeError("the job runner is closed")
         self.queued.append((tag, fn, data))
         self.tags.append(tag)
 
