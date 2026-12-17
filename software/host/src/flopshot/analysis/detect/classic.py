@@ -448,7 +448,9 @@ def mark_edge_index(
     the near edge of a mark, else the outermost candidate that is not; if there is no such
     candidate, ``i`` (step 5a and the outlier step of ``fit_circle`` then remove the point; the
     sector of a removed point does not go into step 6a). Thus a line without a mark keeps the
-    point of version 1.6.1."""
+    point of version 1.6.1. A limit: for a mark less than ``EDGE_RISE_WINDOW`` x ``r`` from the
+    outline, the lowest sample is usually the background outside the ball; then the mark is not
+    found here, and step 5a removes its point."""
     rays, n = prof.shape
     win = max(4, round(EDGE_RISE_WINDOW * r / EDGE_STEP_PX))
     g0, g1, g2 = grad[:, :-2], grad[:, 1:-1], grad[:, 2:]
