@@ -149,10 +149,14 @@ TEE_DENT_LEVELS = 2
 #   than this many searches of a hull (calls of ``_fill_dents_of``) for one image, the long
 #   dents first. The regions get them in their sequence (the largest first, then the parts
 #   of step 7). A region that comes after the limit gets no step 0: steps 1 to 6 use it as it
-#   is (as before step 0). A marked ball on a tee takes 14 to 28 searches (in the drawn and
-#   rendered scenes of the tests, 24 searches gave the same spots as no limit); a ball-size
-#   square with many dark dots on its outline took up to 73.
+#   is (as before step 0). One region (also a part of step 7) takes not more than
+#   ``TEE_DENT_REGION_CALLS`` of them: a hand on the ball took 40 searches in the first
+#   region, and the part of step 7 with the ball then got none. A marked ball on a tee takes
+#   14 to 28 searches (in the drawn and rendered scenes of the tests, 24 searches gave the
+#   same spots as no limit); a ball-size square with many dark dots on its outline took up
+#   to 73.
 TEE_DENT_MAX_CALLS = 32
+TEE_DENT_REGION_CALLS = 24
 # - The disc of a spot after step 0 is around the centre of the plateau of the distance
 #   transform (``_plateau``): the pixels within this fraction of the largest radius from the
 #   maximum, at most this many pixels below the maximum.
@@ -619,7 +623,12 @@ def _region_spots(
     if budget[0] <= 0:
         found = _peel(comp.copy(), r_min, r_max)  # no step 0 (_peel changes its array)
     else:
-        found = _filled_spots(comp, r_min, r_max, budget)
+        # Not more than TEE_DENT_REGION_CALLS for one region: a region that is no ball (a
+        # hand on the ball) must not take the searches of the part of step 7 with the ball.
+        own = [min(TEE_DENT_REGION_CALLS, budget[0])]
+        start = own[0]
+        found = _filled_spots(comp, r_min, r_max, own)
+        budget[0] -= start - own[0]
     if not found:
         return []
     extra = float(extra_area(comp, found, edges))

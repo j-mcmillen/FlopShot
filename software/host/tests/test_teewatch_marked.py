@@ -228,6 +228,7 @@ def test_the_work_of_the_dent_fill_is_limited(monkeypatch: pytest.MonkeyPatch) -
     assert 0 < calls[0] <= limit
     calls[0] = 0
     monkeypatch.setattr(finder, "TEE_DENT_MAX_CALLS", 100_000)
+    monkeypatch.setattr(finder, "TEE_DENT_REGION_CALLS", 100_000)
     assert find_spots(img, 13.5, 23.4).spots == ()
     assert calls[0] > 3 * limit  # without the limit: 254 searches
 
@@ -243,11 +244,39 @@ def test_a_marked_ball_on_a_tee_is_inside_the_limit(
     half = max(1, round(0.15 * r))
     cv2.rectangle(img, (150 - half, 140), (150 + half, 140 + round(2.5 * r)), 100, -1)
     draw_ball(img, 150.3, 139.8, r, 170.0, dots)
-    calls = _count_searches(monkeypatch)
     limited = one_spot(img)
-    assert calls[0] < finder.TEE_DENT_MAX_CALLS
     monkeypatch.setattr(finder, "TEE_DENT_MAX_CALLS", 100_000)
+    monkeypatch.setattr(finder, "TEE_DENT_REGION_CALLS", 100_000)
+    calls = _count_searches(monkeypatch)
     assert one_spot(img) == limited
+    assert calls[0] <= 28  # the largest of these scenes; the first 24 give the same spot
+
+
+def test_a_hand_on_a_marked_ball_does_not_take_all_the_searches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three thin fingers on the marked ball: the region of the hand and the ball is no ball,
+    and its dent fill takes 40 searches; the ball is found in the part of step 7. With one
+    limit for the whole image only (``TEE_DENT_REGION_CALLS`` as large as
+    ``TEE_DENT_MAX_CALLS``), the part got no search and the ball was lost (the hand runs of
+    review 2: 14 of 252 runs)."""
+    img = scene([IN_ZONE], lit=True, seed=3).astype(np.float64)
+    bx, by = IN_ZONE
+    for k in range(3):
+        a = math.radians(-60 + 25 * k)
+        p0 = (round(bx + 10 * math.cos(a)), round(by + 10 * math.sin(a)))
+        p1 = (round(bx + 90 * math.cos(a)), round(by + 90 * math.sin(a)))
+        cv2.line(img, p0, p1, 130, 6)
+    for dx, dy, dr in CENTRE:
+        centre = (round(bx + dx * BALL_R), round(by + dy * BALL_R))
+        if abs(img[centre[1], centre[0]] - 160.0) < 30:  # not under a finger
+            sub = (round((bx + dx * BALL_R) * 16), round((by + dy * BALL_R) * 16))
+            cv2.circle(img, sub, round(dr * BALL_R * 16), 4.0 + 0.08 * 156.0, -1, cv2.LINE_AA, 4)
+    frame = u8(img)
+    [spot] = find_spots(frame, 6.0, 60.0).spots
+    assert math.dist((spot.x, spot.y), IN_ZONE) <= 2.0
+    monkeypatch.setattr(finder, "TEE_DENT_REGION_CALLS", finder.TEE_DENT_MAX_CALLS)
+    assert find_spots(frame, 6.0, 60.0).spots == ()
 
 
 # ---------------------------------------------------------------- two balls, a hand
