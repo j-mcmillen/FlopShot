@@ -2174,14 +2174,21 @@ class Core:
         for frame in leftovers:  # the frames that the core took are not in the rings
             if not self.tee.is_watch_frame(frame):
                 self._submit_orphan(frame)
-        self._disk_jobs.close(5.0)
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
-        if self.analysis is not None:
-            self._finish_live_analysis(self.config.live_analysis_close_s)
-        if self.opengolfsim is not None:
-            self._finish_opengolfsim()
+        # The disk job runner (the checks of the free disk space and the calibration jobs)
+        # closes last, also when a step fails (issue #293): a write result that the live
+        # analysis handles at the end can submit a check of the free disk space. The close
+        # waits at most 5 s for the queued jobs, as before; these jobs now run during the two
+        # steps. Their JobDone results come to the inbox; _end_item drops them.
+        try:
+            if self.analysis is not None:
+                self._finish_live_analysis(self.config.live_analysis_close_s)
+            if self.opengolfsim is not None:
+                self._finish_opengolfsim()
+        finally:
+            self._disk_jobs.close(5.0)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
