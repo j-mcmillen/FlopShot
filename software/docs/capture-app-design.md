@@ -716,7 +716,7 @@ Rules for Esc (safety):
 | Ctrl+Z | Undo the last label change |
 | 1 to 9, 0 | Select a club from the first 10 clubs of the session list |
 | C, Shift+C | Next club, previous club |
-| T | Ball type: normal or radar |
+| T | Ball type: the next value of the list normal, radar, marked, radar-marked (after the last, the first) |
 | P | Next player |
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record |

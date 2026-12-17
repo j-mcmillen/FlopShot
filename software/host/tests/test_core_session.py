@@ -118,6 +118,23 @@ def test_queued_change_is_lost_with_a_failed_write_and_reported(tmp_path: Any) -
     assert any("label change is lost" in m for m in rig.messages("warning"))
 
 
+def test_marked_ball_types_go_to_the_records_and_the_session(tmp_path: Any) -> None:
+    """The ball types "marked" and "radar-marked" (issue #135) are current values like
+    "normal" and "radar": in labels.json of the next record and in session.json."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    for number, ball in ((1, "marked"), (2, "radar-marked")):
+        rig.clock.advance(0.001)
+        rig.core.handle(cmd.SetCurrent("ball", ball))
+        assert rig.core.current.ball == ball
+        assert rig.of(out.CurrentValues)[-1].ball == ball
+        shot(rig, number, 3.0 + 2.0 * number)
+        rig.written()
+        assert labels_on_disk(rig, number).ball == ball
+        assert read_session_info(rig.session.folder).notes.ball == ball
+    assert not rig.messages("warning")
+
+
 def test_bad_ball_type_is_refused(tmp_path: Any) -> None:
     rig = Rig(tmp_path)
     rig.core.handle(cmd.SetCurrent("ball", "golf"))

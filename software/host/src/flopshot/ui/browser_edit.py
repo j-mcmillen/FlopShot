@@ -140,6 +140,16 @@ class EditPanel(QGroupBox):
             )
         self.show_records([])
 
+    def _ball_items(self, text: str) -> None:
+        """The list of the ball types, plus ``text`` if it is not a known ball type (for
+        example a ball type of a later app): the panel shows the stored value as it is."""
+        items = [NONE_TEXT, *BALL_TYPES]
+        if text not in items:
+            items.append(text)
+        if [self.ball.itemText(i) for i in range(self.ball.count())] != items:
+            self.ball.clear()
+            self.ball.addItems(items)
+
     @staticmethod
     def _combo(editable: bool) -> QComboBox:
         combo = QComboBox()
@@ -269,7 +279,10 @@ class EditPanel(QGroupBox):
                 if widget.isEditable():
                     widget.setEditText("")
             else:
-                widget.setCurrentText(NONE_TEXT if value is None else str(value))
+                text = NONE_TEXT if value is None else str(value)
+                if widget is self.ball:
+                    self._ball_items(text)
+                widget.setCurrentText(text)
             line = widget.lineEdit()
             if line is not None:
                 line.setModified(False)

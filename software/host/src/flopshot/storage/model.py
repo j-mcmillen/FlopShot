@@ -398,7 +398,11 @@ class DetectorInfo:
 
 LABEL_FIELDS = ("club", "ball", "player", "note", "reports.false_trigger", "reports.bad_capture")
 REPORT_FIELDS = ("reports.false_trigger", "reports.bad_capture")
-BALL_TYPES = ("normal", "radar")
+#: The ball types of ``ball`` in labels.json (section 5.2), in this order. "radar": a ball with a
+#: metal dot for the radar. "marked": a ball with dark marks (for the measured spin).
+#: "radar-marked": a ball with a metal dot for the radar and with dark marks. A reader keeps a
+#: value that it does not know (a value of a later app).
+BALL_TYPES = ("normal", "radar", "marked", "radar-marked")
 SOURCES = ("capture", "key", "browser", "auto")
 
 
@@ -911,7 +915,7 @@ class OrphanFrame:
 class SessionNotes:
     """``notes`` of session.json: text from the user.
 
-    ``ball``: the ball type at the start of the session ("normal" or "radar"). The format has no
+    ``ball``: the ball type at the start of the session (one of ``BALL_TYPES``). The format has no
     session field for it, so it is an additional field of ``notes``, written only when set.
     """
 

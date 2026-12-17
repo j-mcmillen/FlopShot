@@ -116,6 +116,23 @@ def test_mapper_club_edges() -> None:
     assert mapper.commands_for(KeyAction(Action.BALL_TOGGLE))[1] == cmd.SetCurrent("ball", "normal")
 
 
+def test_key_t_steps_through_the_ball_types() -> None:
+    """Key T: the next ball type of BALL_TYPES; after the last, the first (issue #135)."""
+    mapper = ActionMapper(lambda: 0, ["7i"], [])
+    seen = []
+    ball: str | None = None
+    for _ in range(5):
+        mapper.current = {"club": None, "ball": ball, "player": None}
+        command = mapper.commands_for(KeyAction(Action.BALL_TOGGLE))[1]
+        assert isinstance(command, cmd.SetCurrent) and command.field == "ball"
+        ball = command.value
+        seen.append(ball)
+    assert seen == ["normal", "radar", "marked", "radar-marked", "normal"]
+    # A ball type that the app does not know (a later app): the first.
+    mapper.current = {"club": None, "ball": "future-ball", "player": None}
+    assert mapper.commands_for(KeyAction(Action.BALL_TOGGLE))[1] == cmd.SetCurrent("ball", "normal")
+
+
 # ---------------------------------------------------------------- keys in the main window
 
 
@@ -253,7 +270,7 @@ def test_keys_follow_the_current_values_of_the_core(rig: UiRig) -> None:
     QTest.keyClick(rig.window.centralWidget(), K.Key_P)
     assert app.commands[1::2] == [
         cmd.SetCurrent("club", "Dr"),
-        cmd.SetCurrent("ball", "normal"),
+        cmd.SetCurrent("ball", "marked"),  # key T: the next ball type after "radar"
         cmd.SetCurrent("player", "Justin"),
     ]
     assert rig.window.labels_bar.current("club") == "PW"
