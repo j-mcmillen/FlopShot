@@ -74,6 +74,7 @@ import numpy as np
 
 from flopshot.analysis import orientation as ori
 from flopshot.analysis.calibration import CameraModel
+from flopshot.analysis.geometry import sphere_from_circles
 from flopshot.analysis.pattern import MarkPattern, load_pattern
 from flopshot.analysis.types import (
     Association,
@@ -120,7 +121,8 @@ class SpinSettings:
     mark_pixels_min: int = 15
     score_min: float = 0.6
     margin_min: float = 0.15
-    agree_deg: float = 4.0
+    agree_deg: float = 6.0
+    region_deg: float = 45.0
     anchor_tries: int = 3
     predict_deg: float = 10.0
     orientation_sigma_deg: float = 1.0
@@ -144,7 +146,8 @@ class ImageOrientation:
     #: ``R_unit_ball`` (3 x 3), or ``None``.
     R_unit_ball: np.ndarray | None = None
     score: float | None = None
-    #: ``"global"`` (search of all orientations) or ``"local"`` (refined from a start).
+    #: ``"global"`` (search of all orientations), ``"region"`` (search near the prediction of
+    #: the spin model) or ``"local"`` (refined from a start).
     search: str | None = None
     #: One of ``IMAGE_REASONS`` when the image is not used by the fit, else ``None``.
     reason: str | None = None
@@ -461,11 +464,28 @@ class _Tracker:
             v.sort(key=lambda i: -(i.pixels.n_unit.shape[0] if i.pixels is not None else 0))
         return out
 
-    def anchor(self, group: list[_Img]) -> bool:
-        """The anchor at one flash (step 2 of the module text)."""
+    def anchor(self, group: list[_Img], around: np.ndarray | None = None) -> bool:
+        """The anchor at one flash (step 2 of the module text). ``around``: first a search of
+        the region near this orientation (the prediction of the spin model), accepted only
+        when the other camera agrees."""
         st = self.st
         first = group[0]
         assert first.levels is not None
+        if around is not None and len(group) > 1:
+            g = ori.search_global(
+                first.levels, around=around, within_deg=st.region_deg, keep=6, starts=3
+            )
+            o = group[1]
+            assert o.levels is not None
+            if _accept(first, g, "region", self.pattern, st):
+                loc = ori.search_local(o.levels, g.R_unit_ball)
+                if (
+                    _accept(o, loc, "local", self.pattern, st)
+                    and ori.angle_deg(loc.R_unit_ball, g.R_unit_ball) <= st.agree_deg
+                ):
+                    self.done += [first, o]
+                    return True
+            first.reason = o.reason = None
         g = ori.search_global(first.levels)
         ok = _accept(first, g, "global", self.pattern, st)
         others = group[1:]
@@ -635,6 +655,23 @@ def measure_spin(
             frame = flash_frame.get(bi.flash, bi.obs.frame)
             imgs.append(_Img(len(imgs), bi, cam, frame, bi.flash, float(bi.t_us) * 1e-6))
 
+    # The line of sight and the cone of each circle, for each camera in one call.
+    spheres: dict[int, tuple[np.ndarray, float]] = {}
+    for cam in {im.camera for im in imgs}:
+        lens = lenses.get(cam)
+        group = [im for im in imgs if im.camera == cam]
+        if lens is None or not group:
+            continue
+        obs = [im.image.obs for im in group]
+        d, alpha = sphere_from_circles(
+            lens[0],
+            np.array([o.x for o in obs], dtype=np.float64),
+            np.array([o.y for o in obs], dtype=np.float64),
+            np.array([o.r for o in obs], dtype=np.float64),
+        )
+        for k, im in enumerate(group):
+            spheres[im.index] = (d[k], float(alpha[k]))
+
     def prepare(im: _Img) -> None:
         image = images.get((im.camera, im.frame))
         lens = lenses.get(im.camera)
@@ -650,7 +687,12 @@ def measure_spin(
         o = im.image.obs
         try:
             im.pixels = ori.image_pixels(
-                image, (o.x, o.y, o.r), model, r_unit_cam, saturated_max=st.saturated_max
+                image,
+                (o.x, o.y, o.r),
+                model,
+                r_unit_cam,
+                saturated_max=st.saturated_max,
+                sphere=spheres.get(im.index),
             )
         except ori.NoPixels as exc:
             im.reason = exc.reason
@@ -687,11 +729,16 @@ def measure_spin(
     groups = tracker.by_flash()
     if len(groups) < 2:
         return result(None, "no_images")
-    u = None
+    u = back_unit = None
     if v_unit is not None:
         v = np.asarray(v_unit, dtype=np.float64)
         if np.all(np.isfinite(v)) and np.linalg.norm(v) > 0:
             u = v / np.linalg.norm(v)
+            # The back spin direction b = u x Z (vision-frames.md section 8.3) in the unit
+            # frame: Z of the target frame is the third column of R_unit_fixture.
+            b = np.cross(u, np.asarray(R_unit_fixture, dtype=np.float64)[:, 2])
+            if np.linalg.norm(b) > 1e-6:
+                back_unit = b / np.linalg.norm(b)
 
     def size(f: int) -> tuple[int, int]:
         px = groups[f][0].pixels
@@ -710,8 +757,14 @@ def measure_spin(
         (f for f in groups if f != anchor_flash), key=lambda f: abs(groups[f][0].t_s - t_a)
     )
     second = None
+    first_rows = _flash_rotations(tracker.done)
     for f in rest[: st.anchor_tries]:
-        if tracker.anchor(groups[f]):
+        around = None
+        if back_unit is not None and model_rate_rpm is not None:
+            # The prediction of the spin model: back spin at the model rate.
+            w = back_unit * model_rate_rpm * 2.0 * math.pi / 60.0
+            around = _exp(w * (groups[f][0].t_s - first_rows[0][0])) @ first_rows[0][2]
+        if tracker.anchor(groups[f], around):
             second = f
             break
     if second is None:

@@ -77,7 +77,10 @@ FINE_PIXELS = 2500.0
 SECOND_MIN_DEG = 20.0
 #: The light fit: the iterations, and the ratio to the fit below which a pixel is a mark.
 LIGHT_ITERATIONS = 3
+#: A grey level of this or more is saturated (it is not used, and it counts for the share).
 GREY_SATURATED = 250
+#: The 95th percentile of the grey levels in the circle must be this or more.
+LIGHT_MIN_GREY = 20.0
 
 _CHUNK = 1 << 18
 
@@ -86,19 +89,26 @@ _CHUNK = 1 << 18
 
 
 def rotvec_to_matrix(v: np.ndarray) -> np.ndarray:
-    """Rotation matrices (..., 3, 3) from rotation vectors (..., 3) (Rodrigues)."""
+    """Rotation matrices (..., 3, 3) from rotation vectors (..., 3) (Rodrigues:
+    ``cos t I + sin t [k]x + (1 - cos t) k k^T``)."""
     v = np.asarray(v, dtype=np.float64)
-    t = np.linalg.norm(v, axis=-1)
+    t = np.sqrt(np.sum(v * v, axis=-1))
     k = v / np.maximum(t, 1e-12)[..., None]
-    th = t[..., None, None]
-    kx, ky, kz = k[..., 0], k[..., 1], k[..., 2]
-    z = np.zeros_like(kx)
-    km = np.stack(
-        [np.stack([z, -kz, ky], -1), np.stack([kz, z, -kx], -1), np.stack([-ky, kx, z], -1)],
-        -2,
-    )
-    eye = np.broadcast_to(np.eye(3), km.shape)
-    return eye + np.sin(th) * km + (1.0 - np.cos(th)) * (km @ km)
+    c = np.cos(t)
+    s = np.sin(t)
+    c1 = 1.0 - c
+    x, y, z = k[..., 0], k[..., 1], k[..., 2]
+    out = np.empty((*v.shape[:-1], 3, 3))
+    out[..., 0, 0] = c + c1 * x * x
+    out[..., 0, 1] = c1 * x * y - s * z
+    out[..., 0, 2] = c1 * x * z + s * y
+    out[..., 1, 0] = c1 * x * y + s * z
+    out[..., 1, 1] = c + c1 * y * y
+    out[..., 1, 2] = c1 * y * z - s * x
+    out[..., 2, 0] = c1 * x * z - s * y
+    out[..., 2, 1] = c1 * y * z + s * x
+    out[..., 2, 2] = c + c1 * z * z
+    return out
 
 
 def matrix_to_rotvec(r: np.ndarray) -> np.ndarray:
@@ -189,6 +199,8 @@ class Pixels:
     saturated_share: float
     #: The RMS of the relative residual of the light fit on the pixels that are not marks.
     light_rms: float
+    #: The step of the pixel grid (1: each pixel; 2: each second row and column).
+    stride: int = 1
 
 
 class NoPixels(ValueError):
@@ -214,34 +226,44 @@ def image_pixels(
     r_unit_cam: np.ndarray,
     *,
     rho_max: float = 0.96,
+    max_pixels: int = 3000,
+    sphere: tuple[np.ndarray, float] | None = None,
     shade_min: float = 0.2,
     mark_ratio: float = 0.75,
     saturated_max: float = 0.05,
     radius_m: float = BALL_RADIUS_M,
 ) -> Pixels:
     """The pixels of a ball image (steps 1 and 2 of the module text). ``image``: the full frame
-    (8 bits). ``NoPixels`` if the image cannot give an orientation."""
+    (8 bits). ``sphere``: the line of sight and the cone half-angle of the circle
+    (``geometry.sphere_from_circles``), if the caller has them. ``NoPixels`` if the image
+    cannot give an orientation."""
     cx, cy, r = (float(v) for v in circle)
     if not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(r)) or r < 4.0:
         raise NoPixels("no_light", "The circle is not usable.")
     h, w = image.shape
     x0, x1 = max(0, int(math.floor(cx - r))), min(w, int(math.ceil(cx + r)) + 1)
     y0, y1 = max(0, int(math.floor(cy - r))), min(h, int(math.ceil(cy + r)) + 1)
-    rows, cols = np.mgrid[y0:y1, x0:x1]
+    # A regular grid of approximately ``max_pixels`` pixels or fewer in the circle: the fine
+    # level does not use more (``FINE_PIXELS``).
+    area = math.pi * (rho_max * r) ** 2
+    stride = max(1, int(math.ceil(math.sqrt(area / max_pixels))))
+    rows, cols = np.mgrid[y0:y1:stride, x0:x1:stride]
     inside = (cols - cx) ** 2 + (rows - cy) ** 2 <= (rho_max * r) ** 2
     rr, cc = rows[inside], cols[inside]
-    if rr.size < 50:
+    if rr.size < 30:
         raise NoPixels("no_light", "Too few pixels in the circle.")
     grey = image[rr, cc].astype(np.float64)
     sat = grey >= GREY_SATURATED
     saturated_share = float(np.mean(sat))
     if saturated_share > saturated_max:
         raise NoPixels("saturated", "The ball image is saturated.")
-    d, alpha = sphere_from_circles(model, np.array([cx]), np.array([cy]), np.array([r]))
-    a = float(alpha[0])
-    if not (math.isfinite(a) and a > 0.0):
+    if sphere is None:
+        d, alpha = sphere_from_circles(model, np.array([cx]), np.array([cy]), np.array([r]))
+        sphere = (d[0], float(alpha[0]))
+    a = float(sphere[1])
+    if not (math.isfinite(a) and a > 0.0) or not np.all(np.isfinite(sphere[0])):
         raise NoPixels("no_light", "The circle gives no sphere.")
-    centre = d[0] * (radius_m / math.sin(a))
+    centre = np.asarray(sphere[0], dtype=np.float64) * (radius_m / math.sin(a))
     rx, ry, rz = rays_cam(model, cc.astype(np.float64), rr.astype(np.float64))
     ray = np.stack([rx, ry, rz], axis=1)
     b = ray @ centre
@@ -254,7 +276,7 @@ def image_pixels(
     basis = _sh2(n_cam)
     ok = hit & ~sat
     bright = np.percentile(grey[ok], 95) if np.any(ok) else 0.0
-    if bright < 8.0:
+    if bright < LIGHT_MIN_GREY:
         raise NoPixels("no_light", "The ball image is too dark.")
     use = ok & (grey > 0.15 * bright)
     coef = None
@@ -270,7 +292,7 @@ def image_pixels(
     if not top > 0.0:
         raise NoPixels("no_light", "The light fit gives no lit pixel.")
     keep = ok & (shade >= shade_min * top)
-    if int(np.sum(keep)) < 50:
+    if int(np.sum(keep)) < 30:
         raise NoPixels("no_light", "Too few lit pixels.")
     rel = (grey[use] - shade[use]) / np.maximum(shade[use], 1e-9)
     light_rms = float(np.sqrt(np.mean(rel * rel))) if rel.size else float("nan")
@@ -286,6 +308,7 @@ def image_pixels(
         r,
         saturated_share,
         light_rms,
+        stride,
     )
 
 
@@ -499,24 +522,41 @@ def _finish(lv: Levels, cur: np.ndarray, step: float) -> tuple[np.ndarray, np.nd
     return refine(fine, cur, step, 0.1, max_iter=20, stencil=_AXES7)
 
 
-def _last(lv: Levels, r: np.ndarray, sc: float) -> tuple[np.ndarray, float, np.ndarray]:
+def _last(
+    lv: Levels, r: np.ndarray, sc: float, ridge: bool = True
+) -> tuple[np.ndarray, float, np.ndarray]:
     fine = lv.get(SIGMA_FINE_DEG)
-    r, sc = ridge_scan(fine, r, sc)
+    if ridge:
+        r, sc = ridge_scan(fine, r, sc)
     return polish(fine, r, sc)
 
 
 def search_global(
-    lv: Levels, *, grid_size: int = 8192, keep: int = 24, starts: int = 6
+    lv: Levels,
+    *,
+    grid_size: int = 8192,
+    keep: int = 12,
+    starts: int = 4,
+    around: np.ndarray | None = None,
+    within_deg: float = 45.0,
 ) -> SearchResult:
-    """The search of all orientations (step 5 of the module text)."""
+    """The search of all orientations (step 5 of the module text). With ``around``: only the
+    orientations of the grid less than ``within_deg`` from ``around`` (a search of a region,
+    for example near the prediction of the spin model; ``second_score`` is then the best
+    orientation of the region far from the result)."""
     coarse = lv.get(SIGMA_COARSE_DEG)
     grid = so3_grid(grid_size)
+    if around is not None:
+        grid = grid[_angles_deg(grid, np.asarray(around, dtype=np.float64)) <= within_deg]
+        if grid.shape[0] == 0:
+            grid = np.asarray(around, dtype=np.float64)[None]
     sc = scores(coarse, grid)
-    cur = grid[_separated(grid, sc, keep, 12.0)]
-    cur, sc1 = refine(coarse, cur, 0.6 * SIGMA_COARSE_DEG, SIGMA_COARSE_DEG / 4.0, max_iter=10)
-    cur = cur[_separated(cur, sc1, starts, 10.0)]
+    cur0 = grid[_separated(grid, sc, keep, 12.0)]
+    cur0, sc1 = refine(coarse, cur0, 0.6 * SIGMA_COARSE_DEG, SIGMA_COARSE_DEG / 4.0, max_iter=10)
+    first = _separated(cur0, sc1, starts, 10.0)
+    cur = cur0[first]
     step = SIGMA_COARSE_DEG / 2.0
-    sc2 = sc1
+    sc2 = sc1[first]
     for sig in SIGMA_LEVELS_DEG:
         cur, sc2 = refine(lv.get(sig), cur, step, sig / 4.0, max_iter=10)
         step = sig / 2.0
@@ -524,8 +564,19 @@ def search_global(
     top = cur[order[0]]
     far = [i for i in order if _angles_deg(top[None], cur[i])[0] > SECOND_MIN_DEG]
     near = [i for i in order[1:] if i not in far][:1]
-    pick = [order[0], *near, *far[:1]]
-    fr, fsc = _finish(lv, cur[pick], step)
+    picked = cur[[order[0], *near, *far[:1]]]
+    if not far:
+        # All the starts are near the best: the best far orientation of the coarse level, at
+        # the middle levels.
+        away = [i for i in np.argsort(-sc1) if _angles_deg(top[None], cur0[i])[0] > SECOND_MIN_DEG]
+        if away:
+            extra = cur0[[int(away[0])]]
+            st = SIGMA_COARSE_DEG / 2.0
+            for sig in SIGMA_LEVELS_DEG:
+                extra, _ = refine(lv.get(sig), extra, st, sig / 4.0, max_iter=10)
+                st = sig / 2.0
+            picked = np.concatenate([picked, extra])
+    fr, fsc = _finish(lv, picked, step)
     b = int(np.argmax(fsc))
     best, bsc, hess = _last(lv, fr[b], float(fsc[b]))
     ang = _angles_deg(fr, best)
@@ -534,9 +585,6 @@ def search_global(
     if others:
         k = max(others, key=lambda i: fsc[i])
         second, second_ang = float(fsc[k]), float(ang[k])
-    elif far == [] and len(order) > 1:
-        # All the starts are near the best: the best far orientation of the middle level.
-        second = float("nan")
     return SearchResult(best, bsc, hess, second, second_ang)
 
 
@@ -554,7 +602,8 @@ def search_local(lv: Levels, start: np.ndarray, *, from_sigma: float = 4.0) -> S
         cur, _ = refine(lv.get(sig), cur, step, sig / 4.0, max_iter=10)
         step = sig / 2.0
     fr, fsc = _finish(lv, cur, step)
-    best, bsc, hess = _last(lv, fr[0], float(fsc[0]))
+    # No ridge scan: the start of a local search comes from images with more marks in view.
+    best, bsc, hess = _last(lv, fr[0], float(fsc[0]), ridge=False)
     return SearchResult(best, bsc, hess)
 
 
@@ -562,9 +611,11 @@ def search_local(lv: Levels, start: np.ndarray, *, from_sigma: float = 4.0) -> S
 
 
 def marks_in_view(px: Pixels, pattern: MarkPattern, r_unit_ball: np.ndarray, min_px: int) -> int:
-    """The number of marks of the pattern that cover ``min_px`` or more of the used pixels at
-    the orientation ``r_unit_ball``."""
+    """The number of marks of the pattern that cover ``min_px`` image pixels or more of the
+    used pixels at the orientation ``r_unit_ball`` (a used pixel of the grid with the step
+    ``stride`` counts as ``stride^2`` image pixels)."""
     n_ball = px.n_unit @ np.asarray(r_unit_ball, dtype=np.float64)
+    min_px = max(1, int(math.ceil(min_px / (px.stride * px.stride))))
     count = 0
     if pattern.dot_directions:
         d = np.asarray(pattern.dot_directions, dtype=np.float64)
