@@ -243,7 +243,16 @@ Limits of the sets:
   A driver covers most (camera A at 0.5 m: median 54 %, maximum 71 %), an iron and a wedge less (median 25 % to 27 %, maximum 35 % to 42 %). Camera B of the `study` arrangement is in front of the face: it sees only the part that the face cuts from the compressed ball (5 % or less). In the set `two-images`, at the position of each profile, the club head covers 5 % or less of a ball image. The cover decreases quickly after the separation: the ball moves away from the face at approximately 20 m/s (wedge) to 37 m/s (driver), and the cover is 0 approximately 500 µs to 1000 µs after the separation.
 - **Two ball images.** With the `default` profile, each shot has 1 flash before the impact and 2 after it. Thus each set of the `default` profile has only 2 ball images after the impact. The set `two-images` is different from the full swings only by the club head. With the `study` profile it has 6 flashes before the impact and 2 after it (`study-7`: 5 and 2).
 - **Movement.** The sets have the movement only in the frames of the shots. The watch frames of a session are not in the shot record format (shot record format, section 13.1).
-- **Spin.** No set has a marked ball. Vision 8 needs a set of marked balls (task V8-T4).
+- **Spin.** The sets of the table above have no marked ball. The spin sets of Vision 8 (below) have one.
+
+The spin sets of Vision 8 (task V8-T4, issue #105; `flopshot.synth.sets.plan`, `SPIN_SETS`). They are not in the table above and not in the manifest of the sets: the benchmark of Vision 8 (`flopshot-benchmark-v8`) makes them, and its work folder keeps their spec hashes. Thus the manifest and the hashes of the sets above do not change.
+
+| Set | Seed | Count `full` / `ci` | Shots | Ball | Used by |
+| --- | --- | --- | --- | --- | --- |
+| `spin-nominal` | 72110 | 52 / 6 | Full swings, the clubs `DR`, `3W`, `4H`, `5i`, `7i`, `PW`, `SW`, `DR`, `5W`, `3H`, `9i`, `GW`, `LW` in turn (each club group); the first driver of each turn has a low spin (1800 RPM to 2600 RPM) | Marked ball, the pattern `a1` with the nominal dots, a random orientation at rest for each shot | Vision 8 (V8-T4), reported |
+| `spin-placed` | 72111 | 52 / 6 | The shots of `spin-nominal` | The balls of `spin-nominal`, each dot moved by a random placement error of 1.5 degrees (owner decision 4 of 17 December 2026; an assumption: nobody printed the jig) | Vision 8 (V8-T4), the targets |
+
+The two spin sets have the same shot data and the same orientation of each ball at rest (the seeds `SPIN_SHOTS_SEED` and `SPIN_BALL_SEED` of the plan); the analysis uses the nominal pattern in both. The benchmark uses the profile `measured` (the measured unit of the owner, 8 flashes 1750 µs apart) at 0.5 m and 0.7 m, full size (the size `ci`, 320 x 200 pixels, is too small for the pattern). A synthetic marked ball has the ball label `marked` (`labels.json` and `notes.ball` of `session.json`).
 
 ## 5. Milestones
 
@@ -420,6 +429,8 @@ Depends on: Vision 4, the camera geometry study (V2-T6) and the infrared examina
 Complete when: On synthetic shots (first targets): the error of the spin rate is less than 10 percent and the error of the spin axis is less than 3 degrees.
 
 Task V8-T1: [the ball marking pattern study](ball-marking-pattern.md) gives a recommended pattern from synthetic images. The recommendation is provisional: it waits for the decision of the owner and for the infrared examination (#134).
+
+Task V8-T4: [the benchmark of Vision 8](vision-benchmark-vision-8.md) gives the result against these targets on the spin sets of section 4.8.1, with the rule of the shots that count. The small part (the first 6 shots of `spin-placed` at each distance) runs in the CI job "Light" of each pull request.
 
 ### Vision 9: labelling tool
 
