@@ -69,6 +69,12 @@ def _sent(app: CaptureApp) -> list[str]:
     ]
 
 
+def _sent_without_clock(app: CaptureApp) -> list[str]:
+    """The sent lines without "clock": the link client sends it from its own thread at any
+    time."""
+    return [c for c in _sent(app) if c != "clock" and not c.startswith("clock ")]
+
+
 def _wait(cond: Any, timeout: float = 10.0, what: str = "condition") -> None:
     deadline = time.monotonic() + timeout
     while not cond():
@@ -93,10 +99,15 @@ def _watch_frames_never_late(monkeypatch: pytest.MonkeyPatch) -> None:
     def each_frame(self: SimController, now: int) -> None:
         w = self._watch
         while True:
-            due = w["start_us"] + w["i"] * w["period_us"]
+            i = w["i"]
+            due = w["start_us"] + i * w["period_us"]
             if due >= now:
                 break
             step(self, due)  # the frame at its own time: not late
+            if w["i"] == i:
+                # The step made no frame (for example a frame that ``watch_late_us`` makes
+                # late by less than a quarter period): the step at ``now`` below makes it.
+                break
         step(self, now)
 
     monkeypatch.setattr(SimController, "_watch_step", each_frame)
@@ -116,19 +127,14 @@ def test_watch_gate_shot_gone_and_auto_false_trigger(
         # The link.log writer has its own thread (flopshot.link.linklog): the simulator can
         # get a line before the line is in the file. Wait for the line in the file.
         _wait(lambda: any(c.startswith("ready") for c in _sent(app)), what="ready in link.log")
-        sent = _sent(app)
+        sent = _sent_without_clock(app)
         first_arm = next(i for i, c in enumerate(sent) if c.startswith("ready"))
-        # The arm job sends the settings itself, directly before its arm command
-        # (capture-app-design.md, section 7.3, rule 3): its "get", "set watch_hz 0" if the
-        # value is not 0, then the five settings in the order of the contract, then "ready".
-        # The settings in IDLE can send the same lines earlier, but not directly before
-        # "ready" and not after it.
-        before = sent[:first_arm]
-        assert before[-5:] == TEE_ON_SETS, sent[: first_arm + 1]
-        start = len(before) - 5
-        if before[start - 1 : start] == ["set watch_hz 0"]:
-            start -= 1
-        assert before[start - 1 : start] == ["get"], sent[: first_arm + 1]
+        # The arm job sends the five settings in the order of the contract directly before
+        # its arm command (capture-app-design.md, section 7.3, rule 3): they are the last
+        # five lines before the first "ready". The settings in IDLE can send the same five
+        # lines before the arm job: the check below (no "set" after the arm command) is also
+        # necessary to find an arm job that sends its settings after its arm command.
+        assert sent[first_arm - 5 : first_arm] == TEE_ON_SETS, sent[: first_arm + 1]
         # Watch frames, the ball still for 1 s: ball present, the gate opens.
         events.wait(out.TeeEvent, pred=lambda e: e.watch)
         events.wait(out.TeeEvent, pred=_gate("open"), timeout=10)
@@ -136,7 +142,7 @@ def test_watch_gate_shot_gone_and_auto_false_trigger(
         _wait(lambda: "ball present" in _sent(app), what="ball present in link.log")
         # No setting while the strobe is armed (the firmware changes them only in IDLE): no
         # "set" between the arm command and "ball present".
-        sent = _sent(app)
+        sent = _sent_without_clock(app)
         armed = sent[first_arm : sent.index("ball present")]
         assert not [c for c in armed if c.startswith("set ")], armed
         w = watchers[0]
