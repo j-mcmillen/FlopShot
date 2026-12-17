@@ -30,7 +30,9 @@ from flopshot.core.analysis import (
 )
 from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core
+from flopshot.core.jobs import JobDone
 from flopshot.runner import cli
+from flopshot.storage.disk import DiskLevel, DiskStatus
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session
 from flopshot.storage.results import check_analysis_object
@@ -609,15 +611,22 @@ def test_a_write_result_during_the_wait_of_the_session_end_can_check_the_disk(
     real_finish = rig.core._finish_live_analysis
     disk_closed_at_wait: list[bool] = []
 
+    # A disk result that comes during the wait is dropped: low free space, which gives a
+    # warning and a disk status event if the core handles it.
+    late_disk = JobDone("disk", DiskStatus(tmp_path, 5 * 10**9, 500 * 10**9, DiskLevel.LOW))
+
     def finish(limit_s: float) -> None:
         disk_closed_at_wait.append(rig.disk_jobs.closed)
         assert writer.pending >= 1  # the record is not written yet
+        rig.core.put(late_disk)
         gate.set()  # its WRITTEN result comes during the wait
         real_finish(limit_s)
 
     rig.core._finish_live_analysis = finish  # type: ignore[method-assign]
     try:
         _one_shot(rig)
+        level_before = rig.core.disk_level
+        disk_events_before = len([e for e in rig.events if isinstance(e, out.DiskStatusEvent)])
         rig.core._link = None  # no grace time at the end
         rig.core.end_session()
     finally:
@@ -631,6 +640,20 @@ def test_a_write_result_during_the_wait_of_the_session_end_can_check_the_disk(
     assert bridge.written == [(1, True)]
     texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
     assert not any("have no live analysis result" in t for t in texts)
+    # The late disk result: read from the inbox and dropped (no event, no warning).
+    assert late_disk not in _inbox_items(rig.core)
+    assert rig.core.disk_level == level_before
+    disk_events = [e for e in rig.events if isinstance(e, out.DiskStatusEvent)]
+    assert len(disk_events) == disk_events_before
+    disk_texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "disk"]
+    assert not any("less than 10 GB" in t for t in disk_texts)
+
+
+def _inbox_items(core: Core) -> list[object]:
+    items: list[object] = []
+    while not core.inbox.empty():
+        items.append(core.inbox.get_nowait())
+    return items
 
 
 # ---------------------------------------------------------------- the app (played shots)
