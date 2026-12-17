@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import tiers
+import yaml
 
 HOST = "software/host/"
 
@@ -47,7 +48,6 @@ def test_a_later_push_to_a_pull_request_cancels_only_the_runs_of_that_pull_reque
     """host.yml: the runs of one pull request share a group and a later run cancels the earlier
     one. Each other run has a group with its run id and is not cancelled (README, "The tiers of
     the tests"). The workflow has no other trigger, and "checks" runs also in a cancelled run."""
-    yaml = pytest.importorskip("yaml")
     path = tiers.REPO / ".github" / "workflows" / "host.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert set(workflow[True]) == {"pull_request", "push"}  # "on" is True in YAML 1.1
