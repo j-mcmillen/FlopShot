@@ -243,7 +243,7 @@ def _job_of(entry: Mapping[str, Any]) -> Job:
     size = str(entry["size"])
     count = int(entry["count"])
     base = "full" if size == "custom" else size
-    default_count = plans.SETS[str(entry["set"])].counts[base]
+    default_count = plans.set_def(str(entry["set"])).counts[base]
     for job in jobs(
         sets=[str(entry["set"])],
         profiles=[str(entry["profile"])],
@@ -288,7 +288,9 @@ def verify(out: Path, manifest: Mapping[str, Any]) -> list[Check]:
             ok = False
             lines.append("the code gives another spec than the run (index)")
         m = m_sessions.get(key)
-        if m is None:
+        if m is None and str(e.get("set")) in plans.SPIN_SETS:
+            lines.append("a spin set of Vision 8, not in the manifest: no manifest check")
+        elif m is None:
             lines.append("not in the manifest (a custom count or scale): no manifest check")
         else:
             if spec != m.get("spec"):

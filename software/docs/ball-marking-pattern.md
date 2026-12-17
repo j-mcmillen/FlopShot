@@ -755,6 +755,7 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 ### 11.2 Open items for the later tasks
 
 - #103 and #104: done in pull request #303 ([vision design](vision-design.md), section 8.7.1): the orientation of each image from the circle of the detector on the full frame (the uncertainty of the circle is not used; the scatter of the fit gives the uncertainty), an outlier rejection of the orientations, the fit of all flashes of the two cameras with the real times, and the number of turns selected by the spin model. The low-spin driver (1800 RPM to 2600 RPM, all flashes, dots with 1.5 degrees error): the largest axis error is 0.7 degrees in 16 shots. The formula of vision-design.md 8.7.1 is now told as an upper value; the method uses the uncertainty of the fit. Step 4 of the old text ("less than 180 degrees") is replaced by the selection of the turns by the spin model.
+- #105: done in pull request #304 ([the benchmark of Vision 8](vision-benchmark-vision-8.md)): the spin sets with the nominal dots and with a placement error of 1.5 degrees, the targets in CI (the small part).
 - #135: done in pull request #297 (the tee watcher and a marked ball, section 9.5; the ball types `marked` and `radar-marked` in the labels). The line patterns stay not corrected (section 9.5).
 - #134: the items of section 10, with the ink strength. #136: the static check.
 - The jig: print it and do the checks of the jig README (the nib width is not measured); measure its angular accuracy against the assumption of 1.5 degrees (section 8.1).

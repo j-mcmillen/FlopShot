@@ -12,6 +12,11 @@ to the index ``<output>/sets.json`` with its hashes. A session that the index ha
 written again (a stopped run continues). ``--verify`` checks the sessions of the index against
 the files, the code and the manifest. ``--write-manifest`` puts the hashes of the run into the
 manifest (for the owner of the sets, after a change of the generator).
+
+The spin sets of Vision 8 (``plans.SPIN_SETS``; the benchmark ``flopshot-benchmark-v8`` makes
+them) can also be made with ``--set``. ``--list`` shows them. They are not in the manifest of
+the package: ``--verify`` checks their files and their spec against the index only, and
+``--write-manifest`` does not put them into the manifest.
 """
 
 from __future__ import annotations
@@ -64,7 +69,11 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # t
         "sets",
         help="make the fixed shot sets of the benchmark (task V2-T4)",
         description="Make the fixed shot sets of the benchmark from fixed seeds. Each run "
-        "gives the same images. The sets: " + ", ".join(plans.SETS) + ".",
+        "gives the same images. The sets: "
+        + ", ".join(plans.SETS)
+        + ". The spin sets of Vision 8 (only with --set; not in the manifest): "
+        + ", ".join(plans.SPIN_SETS)
+        + ".",
     )
     s.add_argument("output", type=Path, nargs="?", help="the output folder of the sets")
     s.add_argument(
@@ -123,12 +132,17 @@ def _set_names(values: Sequence[str] | None) -> list[str] | None:
 
 
 def _list() -> int:
-    for name, d in plans.SETS.items():
-        unit = "sessions" if d.shots_per_session else "shots"
-        counts = ", ".join(f"{k} {v}" for k, v in d.counts.items())
-        print(f"{name}: seed {d.seed}, {counts} {unit}, objects {d.objects}")
-        print(f"    {d.purpose}")
-        print(f"    Used by: {d.used_by}")
+    for title, sets in (
+        ("The sets of the manifest:", plans.SETS),
+        ("The spin sets of Vision 8 (only with --set; not in the manifest):", plans.SPIN_SETS),
+    ):
+        print(title)
+        for name, d in sets.items():
+            unit = "sessions" if d.shots_per_session else "shots"
+            counts = ", ".join(f"{k} {v}" for k, v in d.counts.items())
+            print(f"{name}: seed {d.seed}, {counts} {unit}, objects {d.objects}")
+            print(f"    {d.purpose}")
+            print(f"    Used by: {d.used_by}")
     return 0
 
 
@@ -240,8 +254,15 @@ def run(args: argparse.Namespace) -> int:
         f"{out / INDEX_FILE}"
     )
     if args.write_manifest:
+        spin = sorted({j.set_name for j in todo if j.set_name in plans.SPIN_SETS})
+        if spin:
+            print(f"The spin sets are not put into the manifest: {', '.join(spin)}")
+        keys = [j.key for j in todo if j.set_name not in plans.SPIN_SETS]
+        if not keys:
+            print("No session of the manifest: the manifest was not written.")
+            return 0
         try:
-            update_manifest(args.manifest, entries_of(out, [j.key for j in todo]))
+            update_manifest(args.manifest, entries_of(out, keys))
         except (OSError, ValueError) as exc:
             print(f"flopshot-synth sets: the manifest was not written: {exc}", file=sys.stderr)
             return 1

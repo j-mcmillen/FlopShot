@@ -153,7 +153,10 @@ def record_spec(
     record (also given to ``RecordSpec.geometry``). ``kwargs``: the other fields of
     ``RecordSpec`` (``club``, ``noise``, ``seed``, ...). With the club head, the record gets the
     shot with the contact time of the club model (``club.club_shot``): the ball, the truth and
-    the controller records use the same contact phase."""
+    the controller records use the same contact phase. With a marked ball the ball label is
+    ``"marked"`` (shot record format section 5.2), unless ``kwargs`` give another one."""
+    if options.marked_ball is not None:
+        kwargs.setdefault("ball", "marked")
     if options.club is not None:
         shot = club_shot(shot, options.club, kwargs.get("club"))
     objs = record_objects(options, shot, geometry, rig, pattern, club_label=kwargs.get("club"))

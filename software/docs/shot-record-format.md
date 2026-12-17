@@ -1629,7 +1629,7 @@ Fields of each object in `flashes` of `club`:
 
 The movement is too slow to show in one frame (less than 0.1 mm in the flashes of one frame). The image shows the legs at the position of the middle of the frame.
 
-**`marked_ball`**: the ball of the shot with a pattern (a marked ball for the measured spin, Vision 8). It replaces the plain ball (`scene.ball` is `"marked_ball"`). The positions and the images of the ball are those of `flashes`. The orientation is `R_unit_ball(t) = Rot(ω, |ω| × (t − launch_us)) × R0_unit_ball` after the launch and `R0_unit_ball` before it. `ω` is `omega_unit_radps`, `Rot(a, φ)` is the turn by `φ` about `a`, and the time is in seconds.
+**`marked_ball`**: the ball of the shot with a pattern (a marked ball for the measured spin, Vision 8). It replaces the plain ball (`scene.ball` is `"marked_ball"`). The positions and the images of the ball are those of `flashes`. The orientation is `R_unit_ball(t) = Rot(ω, |ω| × (t − launch_us)) × R0_unit_ball` after the launch and `R0_unit_ball` before it. `ω` is `omega_unit_radps`, `Rot(a, φ)` is the turn by `φ` about `a`, and the time is in seconds. A synthetic record with a marked ball has the ball type `"marked"` in `labels.json` (section 5.2), and its session has `notes.ball` `"marked"` when all its records have a marked ball (since issue #105; before, `"normal"`).
 
 | Field | Type | Meaning |
 | --- | --- | --- |

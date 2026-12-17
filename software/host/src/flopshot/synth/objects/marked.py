@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import resources
@@ -420,6 +421,63 @@ def candidate_pattern(name: str, mark_albedo: float = 0.08) -> BallPattern:
     if name in LINE_WIDTHS_MM:
         return BallPattern("bands", mark_albedo=mark_albedo, bandset=candidate_bandset(name))
     return BallPattern("dotset", mark_albedo=mark_albedo, dotset=candidate_dotset(name))
+
+
+def tangent_turn(d: np.ndarray, sigma_rad: float, rng: np.random.Generator) -> np.ndarray:
+    """Turn each unit vector of ``d`` (N, 3) by a 2D Gaussian of ``sigma_rad`` in its tangent
+    plane: the placement error of the dots of a real ball (ball-marking-pattern.md section 8.1).
+    """
+    out = np.empty_like(d)
+    for i, v in enumerate(d):
+        helper = np.array([1.0, 0.0, 0.0]) if abs(v[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        e1 = np.cross(v, helper)
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(v, e1)
+        a, b = rng.normal(0.0, sigma_rad, size=2)
+        ang = math.hypot(a, b)
+        if ang < 1e-15:
+            out[i] = v
+            continue
+        t = (a * e1 + b * e2) / ang
+        out[i] = math.cos(ang) * v + math.sin(ang) * t
+    return out
+
+
+def _uniform_rotation(rng: np.random.Generator) -> np.ndarray:
+    """A rotation that is uniform on SO(3) (a uniform unit quaternion ``w, x, y, z``)."""
+    q = rng.normal(size=4)
+    w, x, y, z = q / np.linalg.norm(q)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def placed_pattern(
+    name: str, seed: int, placement_deg: float = 0.0, mark_albedo: float = 0.08
+) -> BallPattern:
+    """The dot pattern ``name`` (a candidate of kind ``"dotset"``, for example ``"a1"``) of one
+    real ball: a random orientation at rest (uniform on SO(3)) and, with ``placement_deg`` more
+    than 0, each dot moved by a random placement error (``tangent_turn``, ``placement_deg`` for
+    each of the two tangent axes). Both come from ``numpy.random.default_rng([seed, 103])``.
+    The spin set of Vision 8 (``flopshot.synth.sets.plan``) uses it: the analysis uses the
+    nominal pattern."""
+    base = candidate_pattern(name, mark_albedo=mark_albedo)
+    if base.dotset is None:
+        raise ValueError(f"the pattern {name} has no dots")
+    if not (math.isfinite(placement_deg) and placement_deg >= 0.0):
+        raise ValueError("the placement error must be 0 or more")
+    rng = np.random.default_rng([int(seed), 103])
+    r0 = _uniform_rotation(rng)
+    ds = base.dotset
+    d = ds.directions()
+    if placement_deg > 0.0:
+        d = tangent_turn(d, math.radians(placement_deg), rng)
+        ds = DotSet(f"{ds.name}-placed", _tuples(d), ds.radii_m)
+    return BallPattern("dotset", mark_albedo=mark_albedo, R0_unit_ball=_tuples(r0), dotset=ds)
 
 
 @dataclass(frozen=True, slots=True, eq=False)

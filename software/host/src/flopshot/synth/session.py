@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -147,7 +147,8 @@ class RecordSpec:
       example a marked ball (task V2-T3). None: the plain ball.
     - ``noise``: False gives frames without noise. ``seed``: the seed of the noise. None: a
       seed from the session seed and the position of the item.
-    - ``club``, ``ball``, ``player``: the labels at the start of the record.
+    - ``club``, ``ball``, ``player``: the labels at the start of the record. ``record_spec``
+      (``flopshot.synth.objects``) gives ``ball`` ``"marked"`` for a marked ball.
     """
 
     shot: ShotSpec
@@ -498,6 +499,11 @@ class _Writer:
             raise ValueError("a synthetic session needs one item or more")
         players = list(dict.fromkeys([*spec.players, *(i.player for i in spec.items if i.player)]))
         notes = spec.notes or default_notes(spec.geometry.distance_m, spec.seed)
+        # The ball type of the session (``notes.ball``): the ball label of the records when all
+        # records have the same one (for example ``"marked"``), else the notes as they are.
+        balls = {i.ball for i in spec.items}
+        if len(balls) == 1 and notes.ball == "normal" and None not in balls:
+            notes = replace(notes, ball=balls.pop())
         cameras = {c: CameraDevice(*_camera_identity(c).to_dict().values()) for c in CAMERAS}
         session = Session.create(
             self.data_root,

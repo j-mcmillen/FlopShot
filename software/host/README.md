@@ -678,6 +678,37 @@ To make the committed report again (on the development PC with other work at the
 
 The workflow `.github/workflows/vision-benchmark.yml` does the same on GitHub (started by hand only; it has no schedule) and pushes the report to a new branch `benchmark/vision-4-<run number>`. A person opens the pull request.
 
+### Benchmark of Vision 8 (flopshot-benchmark-v8)
+
+    uv run flopshot-benchmark-v8 run --work <folder> --data <folder> [--doc <file>]
+                                     [--part ci|full] [--profile measured]
+                                     [--distance 0.5,0.7] [--set <names>] [--count N]
+                                     [--jobs N] [--check] [--load <text>] [--note <text>]
+    uv run flopshot-benchmark-v8 report --data <folder> --doc <file>
+    uv run flopshot-benchmark-v8 check --data <folder> [--part ci|full]
+
+The benchmark of the measured spin of a marked ball (task V8-T4, issue #105). The sets are the spin sets `spin-placed` (the targets) and `spin-nominal` (reported) of `flopshot.synth.sets.plan` (`SPIN_SETS`; `../docs/vision-plan.md`, section 4.8.1). The rule of the shots that count and the rules of the check are in the module text of `flopshot.benchmark.vision8` and in section 2 of the committed report `../docs/vision-benchmark-vision-8.md`.
+
+`run` makes the sessions in the work folder (full size; the index of the work folder as for `flopshot-benchmark-v4`: a session with the same size, count and spec hash is not made again), analyses each record (the time of each shot; the mark fields of the pattern are made before the first shot), compares the spin and the orientation of each image with `truth.json`, and writes `shots.csv`, `images.csv`, `cells.csv` and `run.json` after each session. `report` makes `cells.csv` and the report again. `check` is the check of the targets. A file `notes.md` in the data folder is a text of a person: the report gives it as its last section ("8. Notes"), and `run` does not change it.
+
+| Option | Meaning |
+| --- | --- |
+| `--part` | `ci` (the default): the first 6 shots of `spin-placed` at each distance (12 shots). The CI job "Light" runs it for each pull request (on the development PC 61 s on 2 processes without other work, the render included). `full`: the 52 shots of each spin set at each distance (208 shots; the render approximately 13 minutes on 4 processes, the analysis approximately 5.5 minutes on 1 process). |
+| `--profile`, `--distance` | Default: `measured` and `0.5,0.7`. |
+| `--set`, `--count` | Other spin sets and another number of shots (for a partial run by hand). |
+| `--jobs` | The number of processes (1). A time of a shot with more than one process is longer than on a computer that does only this analysis. |
+| `--load` | A text for the row "Load" of the report: the other work of the computer during the run. |
+| `--note` | A text for the row "Note" of the report. |
+
+Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 for a bad argument.
+
+To make the committed report again (the second command uses the sessions of the first one and measures the time of each shot on 1 process; do not run other work at the same time). The texts of `--load` and `--note` are the texts of the committed `run.json`; change them when the conditions of your run are different:
+
+    uv run flopshot-benchmark-v8 run --part full --work <empty folder> --data <other folder> --jobs 4
+    uv run flopshot-benchmark-v8 run --part full --work <the same folder> --data ../docs/vision-benchmark-vision-8 --doc ../docs/vision-benchmark-vision-8.md --jobs 1 --check --load "no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4" --note "Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes)."
+
+The row "Time" of section 1 gives the render time of the sessions that the run did not make from the index of the work folder: it is the time of the run that made them (the first command), not of this run.
+
 ### Analysis of a recorded session (flopshot-analyse)
 
     uv run flopshot-analyse <session folder> [--records 3-10] [--detector classic]
