@@ -68,7 +68,7 @@ jobs:
   light:
     name: Light (lint, format, light tests)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: software/host
@@ -123,6 +123,24 @@ jobs:
         with:
           name: vision-4-benchmark-small-part
           path: ${{ runner.temp }}/v4-report
+          if-no-files-found: ignore
+      # The small fixed part of the benchmark of Vision 8 with the check of the spin targets
+      # (task V8-T4, issue #105): the first 6 shots of the set spin-placed at 0.5 m and 0.7 m,
+      # full size (software/docs/vision-benchmark-vision-8.md). The full run is made by hand
+      # (software/host/README.md).
+      - name: Vision 8 targets (small part)
+        run: >-
+          uv run flopshot-benchmark-v8 run --part ci --jobs 2 --check
+          --work "${{ runner.temp }}/v8-sets"
+          --data "${{ runner.temp }}/v8-report"
+          --doc "${{ runner.temp }}/v8-report/vision-benchmark-vision-8.md"
+          --load "GitHub runner, 2 processes"
+      - name: Vision 8 report (small part)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-8-benchmark-small-part
+          path: ${{ runner.temp }}/v8-report
           if-no-files-found: ignore
       - name: Environment
         run: uv run flopshot --env
