@@ -2177,9 +2177,11 @@ class Core:
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
-        # The disk job runner closes last (issue #293): a write result that the live analysis
-        # handles at the end can submit a check of the free disk space. Its JobDone comes to
-        # the inbox; _end_item drops it.
+        # The disk job runner (the checks of the free disk space and the calibration jobs)
+        # closes last, also when a step fails (issue #293): a write result that the live
+        # analysis handles at the end can submit a check of the free disk space. The close
+        # waits at most 5 s for the queued jobs, as before; these jobs now run during the two
+        # steps. Their JobDone results come to the inbox; _end_item drops them.
         try:
             if self.analysis is not None:
                 self._finish_live_analysis(self.config.live_analysis_close_s)
