@@ -29,20 +29,23 @@ How ``select`` finds the test files of a change:
    that only a command runs) selects the test files of its nearest package: the module itself if
    it is a package, then each package above it, down to the package below ``flopshot``. A test
    file of a package can load the package or a module in it (``package_users``). Example: no test
-   file loads ``flopshot.synth.study.marking.render``; the test files of
-   ``flopshot.synth.study.marking`` are selected. If no such package has a test file, ALL test
+   file loads ``flopshot.synth.study.flashpattern.heldout``; the test files of
+   ``flopshot.synth.study.flashpattern`` are selected. If no such package has a test file, ALL test
    files are selected (the package ``flopshot`` itself does not count: each test file loads a
    module in it). The reason of the selection names the module and the package.
 2b. A changed helper of ``tests`` that no test file imports (for example a helper that runs only
    as a subprocess) selects ALL test files.
-3. A changed file of ``src/flopshot`` that is not a Python file (data of a package), or a
-   module that is gone, counts as a change of each module of its folder.
+3. A changed file of ``src/flopshot`` that is not a Python file (data of a package) counts as a
+   change of each module of its folder (thus rule 2a applies to these modules). A Python module
+   of ``src/flopshot`` that is gone selects ALL test files: a test file that still imports it
+   must run, and the import graph of the new state does not show that test file.
 4. A change that this method cannot follow selects ALL test files: ``flopshot/__init__.py``,
    ``conftest.py``, this module
    and its lists, ``pyproject.toml``, ``uv.lock``, the workflows, the example records of
    ``software/docs/examples``, and each file of ``software/host`` that is not known.
 5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
-   sources as text (the scans of the safety rules).
+   sources as text (the scans of the safety rules in ``test_core_safety.py``, and the check of
+   ``test_core_set.py`` that no source file names the core set of frames).
 6. A file out of ``software/host`` that a test reads (``READ_BY_TESTS``) selects its test files.
 7. A data file of ``tests/data`` (the core set of frames) counts as a change of the module
    that reads it (``core_set.py``).
@@ -98,9 +101,10 @@ READ_BY_TESTS = {
 #: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
 #: A changed data file selects each test file that imports this module.
 DATA_READER = "core_set"
-#: Test files that read all the sources of the app as text (the scans of the safety rules). Each
-#: change of ``src/flopshot`` selects them.
-SCANS_OF_SRC = ("test_core_safety.py",)
+#: Test files that read all the sources of the app as text: the scans of the safety rules
+#: (``test_core_safety.py``), and the check that no source file names the core set of frames
+#: (``test_core_set.py``). Each change of ``src/flopshot`` selects them.
+SCANS_OF_SRC = ("test_core_safety.py", "test_core_set.py")
 #: The package of the app. A changed module that no test file imports selects the test files of
 #: its nearest package below this one (``package_users``).
 TOP_PACKAGE = "flopshot"
@@ -265,8 +269,12 @@ def select(changed: list[str]) -> tuple[list[str], str]:
             name = _module_name(REPO / s) if p.suffix == ".py" else None
             if name in known:
                 changed_modules.add(name)
+            elif p.suffix == ".py":
+                # A module that is gone: a test file that still imports it must run, and the
+                # imports of the new state do not show that test file.
+                return tests, f"all: the module {s} is gone"
             else:
-                # Data of a package, or a module that is gone: each module of its folder.
+                # Data of a package: each module of its folder.
                 folder = (REPO / s).parent.resolve()
                 mods = {n for n, path in known.items() if path.parent.resolve() == folder}
                 if not mods:
@@ -326,9 +334,8 @@ def package_users(
     (also a module of a sub-package). For example a test file that imports
     ``flopshot.synth.objects`` is a test file of ``flopshot.synth``. The first candidate with a
     test file gives the result. The top package itself is not a candidate: each test file
-    imports a module in it. Thus
-    ``(None, set())`` means: no package of the module below the top has a test file (also a
-    module of ``tests``, which has no package)."""
+    imports a module in it. Thus ``(None, set())`` means: no package of the module below the top
+    has a test file (also a module of ``tests``, which has no package)."""
     parts = module.split(".")
     if len(parts) < 2 or parts[0] != TOP_PACKAGE:
         return None, set()

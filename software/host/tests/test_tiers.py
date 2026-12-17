@@ -17,10 +17,11 @@ def all_files() -> list[str]:
 
 
 def test_a_document_or_the_firmware_selects_no_test() -> None:
-    files, _ = tiers.select(
+    files, reason = tiers.select(
         ["software/docs/vision-design.md", "software/firmware/main/strobe.c", "README.md"]
     )
     assert files == []
+    assert reason == "0 changed modules"
 
 
 @pytest.mark.parametrize(("path", "tests"), sorted(tiers.READ_BY_TESTS.items()))
@@ -63,10 +64,14 @@ def test_a_later_push_to_a_pull_request_cancels_only_the_runs_of_that_pull_reque
 
 
 def test_each_change_of_the_app_selects_the_scans_of_the_sources() -> None:
-    """``test_core_safety`` reads each source file as text (the arm command, the data key)."""
-    for path in ("src/flopshot/analysis/fit.py", "src/flopshot/ui/a_new_module.py"):
+    """``test_core_safety`` reads each source file as text (the arm command, the data key).
+    ``test_core_set`` reads each source file as text (no source names the core set of frames)."""
+    assert set(tiers.SCANS_OF_SRC) == {"test_core_safety.py", "test_core_set.py"}
+    for name in tiers.SCANS_OF_SRC:
+        assert "SRC.rglob(" in (tiers.TESTS / name).read_text(encoding="utf-8"), name
+    for path in ("src/flopshot/analysis/fit.py", "src/flopshot/storage/a_data_file.json"):
         files, _ = tiers.select([HOST + path])
-        assert "test_core_safety.py" in files, path
+        assert {"test_core_safety.py", "test_core_set.py"} <= set(files), path
 
 
 @pytest.mark.parametrize(
@@ -144,8 +149,12 @@ FAKE_MODULES = {
     "flopshot.z.lone": "lone.py",
     "flopshot.y": "__init__.py",
     "flopshot.y.y1": "y1.py",
+    # A package whose name starts with the name of the package flopshot.a, without the dot.
+    "flopshot.ab": "__init__.py",
+    "flopshot.ab.thing": "thing.py",
 }
 FAKE_DEPENDENCIES = {
+    "test_ab_thing": frozenset({"flopshot.ab.thing"}),
     "test_a_core": frozenset({"flopshot.a.core"}),
     "test_ab_used": frozenset({"flopshot.a.b.used"}),
     "test_sibling": frozenset({"flopshot.a.sib.part"}),
@@ -182,6 +191,17 @@ def test_a_module_that_no_test_imports_selects_the_test_files_of_its_package(
     assert files == ["test_a_core.py", "test_ab_used.py", "test_core_safety.py", "test_sibling.py"]
     assert not reason.startswith("all"), reason
     assert "test_y.py" not in files
+
+
+def test_a_package_with_a_longer_name_is_not_a_part_of_the_package(fake_app: list[str]) -> None:
+    """``flopshot.ab`` is not in ``flopshot.a``: its test file is not a test file of
+    ``flopshot.a``. And the reverse: a module of ``flopshot.ab`` gives only its own package."""
+    files, reason = tiers.select([_src("flopshot.a.cmd")])
+    assert "test_ab_thing.py" not in files, reason
+    assert "the test files of flopshot.a" in reason
+    files, reason = tiers.select([_src("flopshot.ab")])
+    assert files == ["test_ab_thing.py", "test_core_safety.py"]
+    assert reason.endswith("the test files of flopshot.ab"), reason
 
 
 def test_the_nearest_package_with_a_test_file_gives_the_test_files(fake_app: list[str]) -> None:
@@ -237,18 +257,26 @@ def test_the_reason_names_each_module_and_its_package(fake_app: list[str]) -> No
     )
 
 
-def test_a_module_that_no_test_imports_in_the_real_app() -> None:
+def test_a_module_that_no_test_imports_in_the_real_app(all_files: list[str]) -> None:
     """The case of the issue #293 (pull request 290): a module of a study that only its command
-    runs. The test files of its package, not all test files. The name is not one text constant:
-    ``tiers`` reads such a constant as an import of this file."""
-    module = ".".join(("flopshot", "synth", "study", "flashpattern", "heldout"))
+    runs. The test files of its nearest package, not all test files. The module is the first
+    (sorted) module of the app that no test file imports and that has a package with a test file."""
+    known = tiers._modules()
     deps = tiers.dependencies()
-    if module not in tiers._modules() or any(module in d for d in deps.values()):
-        pytest.skip(f"{module} is gone or a test file imports it now")
-    files, reason = tiers.select([HOST + "src/" + module.replace(".", "/") + ".py"])
-    assert f"no test file imports {module}: the test files of" in reason
-    assert "test_flashpattern_study.py" in files
-    assert len(files) < len(tiers.all_test_files())
+    imported = {dep for d in deps.values() for dep in d}
+    cases = [
+        (module, *tiers.package_users(module, known, deps))
+        for module in sorted(known)
+        if module.startswith(tiers.TOP_PACKAGE + ".") and module not in imported
+    ]
+    cases = [case for case in cases if case[1] is not None]
+    if not cases:
+        pytest.skip("each module of the app that no test file imports has no tested package")
+    module, package, users = cases[0]
+    files, reason = tiers.select([known[module].relative_to(tiers.REPO).as_posix()])
+    assert f"no test file imports {module}: the test files of {package}" in reason
+    assert users <= set(files)
+    assert len(files) < len(all_files)
 
 
 def test_the_imports_of_a_file(tmp_path: Path) -> None:
@@ -337,17 +365,35 @@ def test_a_data_file_of_the_tests_selects_the_test_files_of_its_reader() -> None
     assert files == tiers.select(["software/host/tests/core_set.py"])[0]
 
 
-def test_a_changed_data_file_of_a_package_counts_as_its_modules() -> None:
+def test_a_changed_data_file_of_a_package_counts_as_its_modules(all_files: list[str]) -> None:
     package = tiers.SRC / "flopshot" / "storage"
     files, reason = tiers.select([HOST + "src/flopshot/storage/a_data_file.json"])
     assert package.is_dir()
     assert "test_storage_reader.py" in files, reason
+    assert len(files) < len(all_files), reason
 
 
-def test_a_removed_module_counts_as_its_package() -> None:
-    files, reason = tiers.select([HOST + "src/flopshot/storage/a_module_that_is_gone.py"])
-    assert files, reason
-    assert any(name.startswith("test_storage_") for name in files)
+def test_a_removed_module_selects_all_tests(all_files: list[str]) -> None:
+    """A test file that still imports the module must run: the imports of the new state do not
+    show it (tiers.py, rule 3)."""
+    path = HOST + "src/flopshot/storage/a_module_that_is_gone.py"
+    files, reason = tiers.select([path])
+    assert files == all_files
+    assert reason == f"all: the module {path} is gone"
+
+
+def test_a_data_file_in_the_fake_app_selects_the_test_files_of_its_package(
+    fake_app: list[str],
+) -> None:
+    """A data file of ``flopshot.a.b.c``: its modules have no test file, thus the test files of
+    ``flopshot.a.b`` (rule 2a). A removed module of the same folder selects all test files."""
+    folder = HOST + "src/flopshot/a/b/c/"
+    files, reason = tiers.select([folder + "table.json"])
+    assert files == ["test_ab_used.py", "test_core_safety.py"]
+    assert "the test files of flopshot.a.b" in reason
+    files, reason = tiers.select([folder + "gone.py"])
+    assert files == fake_app
+    assert reason == f"all: the module {folder}gone.py is gone"
 
 
 def test_each_test_file_can_load_a_module_of_the_app_or_is_named_here() -> None:
