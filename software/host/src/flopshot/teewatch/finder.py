@@ -14,8 +14,14 @@ analysis (``flopshot.analysis.detect.regions``), with the values of the tee watc
    the largest disc of step 1 less than half of the ball radius, and a dot on the dim edge
    made it a little smaller (the ring test of step 3 then failed). A ring with a large hole,
    a ring with a narrow gap (a dent that is too deep), and a square or a bar with dark holes
-   (filled, it is a square or a bar) stay refused. Steps 1 to 5 use the filled region, step 6
-   the region as it is.
+   (filled, it is a square or a bar) stay refused. Steps 1, 2 and 4 use the filled region;
+   the ring test of step 3 uses the region with only its holes filled; steps 6 and 7 use the
+   region as it is. After a fill, the spot of step 2 is the disc around the centre of the
+   plateau of the distance transform (``_plateau``), not around its maximum: a dent that
+   stays makes the plateau long, and its maximum moves with the noise. The dent fill has a
+   limit of work for each image (``TEE_DENT_MAX_CALLS``): a region after the limit gets no
+   step 0. A dent of the lower half of the ball, between the tangent lines from the bottom
+   of the tee to the ball, is not filled (see ``fill_dents``).
 1. For each bright region (largest first): the distance transform gives the largest disc
    inside the region. Its centre is the ball centre candidate.
 2. The bright pixels in that disc give the centre (centroid, sub-pixel) and the radius
@@ -123,7 +129,10 @@ TEE_PEEL_ADD_PX = 1.5
 #   more than this fraction of the area of the filled region and of a disc of radius
 #   ``r_max``. A dark dot inside the ball image is a small hole (2.5 % of the region at most
 #   for the dot pattern a1 in the synthetic images of the marking study); the hole of a ring
-#   is large. A disc with a hole of approximately 0.2 R or less thus is a ball.
+#   is large. A disc with a hole of approximately 0.25 R or less (0.3 R for a small ball
+#   image: the blur makes the hole smaller in the threshold region) thus is a ball. Other
+#   round objects of ball size now pass too: a wheel with spokes, a disc of mesh, a disc with
+#   shallow notches (review 2, finding 7).
 TEE_HOLE_MAX_FRACTION = 0.05
 # - A dent of the outline (a dark dot on the edge of the ball image, often where the edge is
 #   dim) is filled when its mouth is not more than ``TEE_DENT_MOUTH`` and its depth not more
@@ -140,13 +149,14 @@ TEE_DENT_LEVELS = 2
 #   than this many searches of a hull (calls of ``_fill_dents_of``) for one image, the long
 #   dents first. The regions get them in their sequence (the largest first, then the parts
 #   of step 7). A region that comes after the limit gets no step 0: steps 1 to 6 use it as it
-#   is (as before step 0). A ball on a tee takes 14 to 28 searches, of which the first 16 to
-#   24 give the fill; a ball-size square with many dark dots on its outline took up to 73.
+#   is (as before step 0). A marked ball on a tee takes 14 to 28 searches (in the drawn and
+#   rendered scenes of the tests, 24 searches gave the same spots as no limit); a ball-size
+#   square with many dark dots on its outline took up to 73.
 TEE_DENT_MAX_CALLS = 32
 # - The disc of a spot after step 0 is around the centre of the plateau of the distance
 #   transform (``_plateau``): the pixels within this fraction of the largest radius from the
 #   maximum, at most this many pixels below the maximum.
-TEE_PLATEAU_RADIUS = 0.25
+TEE_PLATEAU_RADIUS = 0.05
 TEE_PLATEAU_DEPTH_PX = 0.5
 
 # Half-level radius: the ball level is the median of the pixels within this fraction of the

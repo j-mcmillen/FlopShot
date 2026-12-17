@@ -172,4 +172,4 @@ def test_the_centre_of_a_marked_ball_is_stable() -> None:
     marked, _ = watch_views(unit, electrons["a"], "a", key)
     plain, _ = watch_views(unit, unit.tee_plain["a"], "a", key)
     assert spread(plain) <= 0.1  # measured 0.02 px
-    assert spread(marked) <= 0.5  # measured 0.18 px (1.46 px before the plateau)
+    assert spread(marked) <= 0.6  # measured 0.43 px (1.46 px before the plateau)

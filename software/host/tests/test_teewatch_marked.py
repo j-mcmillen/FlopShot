@@ -143,7 +143,8 @@ def test_a_dent_of_a_mark_on_the_edge_is_filled() -> None:
 def test_a_mark_where_the_tee_meets_the_ball(r: int) -> None:
     """A limit: a dot on the edge where the tee meets the ball is part of the long dent
     between the ball and the tee; it is not filled. The largest disc is a little smaller and
-    the centre moves away from the dot (2.2 px at R = 40 px, 0.06 R)."""
+    the centre moves away from the dot (2.2 px at R = 40 px, 0.05 R). A larger dot on the
+    lower half can lose the ball: see ``test_a_dot_on_the_lower_half_above_the_tee``."""
 
     def frame(marks: Sequence[tuple[float, float, float]]) -> np.ndarray:
         img = region()
