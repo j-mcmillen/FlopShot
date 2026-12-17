@@ -4,8 +4,8 @@ Vision 8, task V8-T2, issue #103).
 The method is the method of the marking pattern study (``flopshot.synth.study.marking.orient``,
 ball-marking-pattern.md section 4.3): render the known pattern and compare it with the image.
 The differences: the analysis does not know the position of the strobe (the light comes from
-the image, step 2), the search is faster (step 5), and each result has an uncertainty and
-the checks of step 6.
+the image, step 2) and the search is faster (step 5). The checks of an image and the
+uncertainty of an orientation are in ``flopshot.analysis.spin`` (step 6).
 
 1. **Geometry of the pixels.** The circle of the detector on the full frame (``BallObservation``
    ``x``, ``y``, ``r``) gives the line of sight to the centre of the ball and its distance
@@ -37,14 +37,15 @@ the checks of step 6.
    The refinement is a pattern search on small rotations (the step halves when the centre is
    the best), then at the fine level a scan along the direction of the smallest curvature (a
    ridge: one visible mark) and a Newton step on a quadratic fit (``polish``).
-6. **Checks and uncertainty** (``ImageOrientation``). An image gives NO orientation, with a
-   reason, when: its saturated share is too large (``saturated``), the club covers a part of
-   it (``club``), the edge of the frame cuts it (``edge``), it touches another ball image or
-   the detector merged it (``touches``), fewer than ``marks_min`` marks are in view
-   (``few_marks``), the light fit fails (``no_light``), or the score is too low
-   (``low_score``). The pipeline (``flopshot.analysis.spin``) makes the first four checks
-   before the search. The uncertainty: ``sigma_deg`` (one axis, degrees) from the curvature of
-   the score at the result and the remaining misfit (see ``_sigma_of``).
+6. **Checks and uncertainty.** This module makes only two checks: ``image_pixels`` raises
+   ``NoPixels`` with the reason ``saturated`` (the saturated share is more than
+   ``saturated_max``) or ``no_light`` (the circle, the light fit or the lit pixels are not
+   usable). ``marks_in_view`` counts the marks in view at a result. The other checks of an
+   image (``club``, ``edge``, ``touches`` before the search; ``few_marks`` and ``low_score``
+   after it) and the uncertainty of an orientation are in ``flopshot.analysis.spin``
+   (``ImageOrientation.reason`` and ``ImageOrientation.sigma_deg``). The uncertainty comes
+   from the scatter of the orientations of the shot about the fit of the spin, not from this
+   module: ``SearchResult.hessian`` (the curvature of the score) is not used for it.
 
 The circle of the detector: the orientation needs a centre error of approximately 0.25 px or
 less (ball-marking-pattern.md section 5.4). The sigma of the detector is not used: for a marked

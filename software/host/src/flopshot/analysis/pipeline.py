@@ -641,23 +641,37 @@ def measured_spin(
     without a velocity: the spin model of section 8.7.2 then gives the spin as before.
 
     The seam of Vision 8: when the result has a spin rate, ``select_spin`` takes it in place of
-    the model."""
+    the model.
+
+    An exception of the spin step does not fail the shot: this function logs it and gives a
+    measurement without a spin with the reason ``error`` (the text of the exception in
+    ``SpinMeasurement.detail``). The spin model then gives the spin as for each other failed
+    measurement."""
     labels = inp.labels if isinstance(inp.labels, Labels) else None
     if labels is None or not is_marked(labels.ball):
         return None
     if not ball_fit.ok or ball_fit.v_unit_mps is None:
         return None
     rate = None if model is None else model.spin_rate_rpm
-    return measure_spin(
-        association,
-        images,
-        detections,
-        lenses,
-        R_unit_fixture=R_unit_fixture,
-        v_unit=np.asarray(ball_fit.v_unit_mps, dtype=np.float64),
-        level_sigma_deg=level_sigma_deg,
-        model_rate_rpm=rate,
-    )
+    try:
+        return measure_spin(
+            association,
+            images,
+            detections,
+            lenses,
+            R_unit_fixture=R_unit_fixture,
+            v_unit=np.asarray(ball_fit.v_unit_mps, dtype=np.float64),
+            level_sigma_deg=level_sigma_deg,
+            model_rate_rpm=rate,
+        )
+    except Exception as exc:  # A fault of the spin step must not fail the shot.
+        log.exception("The spin step failed; the spin model gives the spin.")
+        return SpinMeasurement(
+            None,
+            reason="error",
+            model_rate_rpm=rate,
+            detail=f"{type(exc).__name__}: {exc}",
+        )
 
 
 def _model_spin(inp: AnalysisInput, q: Quality) -> SpinResult | None:

@@ -36,10 +36,12 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
   ``calibration_scale_not_known`` (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
 
 ``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
-``with_spin`` then adds the spin of step 7 (task V4-T8: the spin model, best status
-``estimated``), because the spin model needs the status of the ball speed and the VLA first
-(section 8.7.2). ``with_club`` adds the club speed of step 6 (task V6-T2, section 8.6) with
-its own causes (see ``with_club``). The spin axis has no step yet (Vision 8).
+``with_spin`` then adds the spin of step 7: the spin model (task V4-T8, best status
+``estimated`` for the spin rate, no spin axis), because the spin model needs the status of the
+ball speed and the VLA first (section 8.7.2), or the measured spin of a marked ball (Vision 8,
+section 8.7.1, method ``pattern``: the spin rate and the spin axis, best status ``measured``,
+``estimated`` for a top spin). ``with_club`` adds the club speed of step 6 (task V6-T2,
+section 8.6) with its own causes (see ``with_club``).
 """
 
 from __future__ import annotations
