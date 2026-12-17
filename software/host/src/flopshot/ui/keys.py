@@ -20,6 +20,7 @@ from typing import Any
 from PySide6.QtCore import Qt
 
 from flopshot.core import commands as cmd
+from flopshot.storage.model import BALL_TYPES
 
 DEFAULT_CLUBS: tuple[str, ...] = (
     "Dr",
@@ -38,7 +39,8 @@ DEFAULT_CLUBS: tuple[str, ...] = (
     "LW",
     "Putter",
 )
-BALL_TYPES: tuple[str, ...] = ("normal", "radar")
+# BALL_TYPES (the ball types, in the order of the lists and of key T) comes from the storage
+# model (shot record format, section 5.2). The UI imports it from here.
 
 
 class Action(Enum):
@@ -50,7 +52,7 @@ class Action(Enum):
     UNDO = auto()
     CLUB_NEXT = auto()
     CLUB_PREVIOUS = auto()
-    BALL_TOGGLE = auto()
+    BALL_TOGGLE = auto()  # key T: the next ball type of BALL_TYPES
     PLAYER_NEXT = auto()
     APPLY = auto()
     NOTE = auto()
@@ -167,8 +169,11 @@ class ActionMapper:
             if club is not None:
                 out.append(cmd.SetCurrent("club", club))
         elif action is Action.BALL_TOGGLE:
-            ball = "radar" if self.current["ball"] == "normal" else "normal"
-            out.append(cmd.SetCurrent("ball", ball))
+            # The next ball type, in the order of BALL_TYPES; after the last, the first.
+            # A current ball type that is not known (None) gives the first ("normal").
+            ball = _next(BALL_TYPES, self.current["ball"], 1)
+            if ball is not None:
+                out.append(cmd.SetCurrent("ball", ball))
         elif action is Action.PLAYER_NEXT:
             player = _next(self.players, self.current["player"], 1)
             if player is not None:

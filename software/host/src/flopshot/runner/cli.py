@@ -39,6 +39,9 @@ from typing import Any
 from flopshot.cameras import prepare_environment
 from flopshot.sim.play import PLAY_SIM_ONLY
 
+#: The ball types for --ball: equal to ``flopshot.storage.model.BALL_TYPES`` (a test checks it).
+#: Written here because the storage model loads OpenCV (see the import above).
+BALL_CHOICES = ("normal", "radar", "marked", "radar-marked")
 KEYS_TEXT = "Keys: m missed shot, f false trigger, b bad capture, u undo, q quit."
 NO_ARM_TEXT = "This program does not arm the strobe."
 ENDING_TEXT = "The session ends. Wait: the records are written. Ctrl+C does not stop this."
@@ -94,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--name", default="record", help="session name (default: record)")
     p.add_argument("--club", help="current club, e.g. 7i")
-    p.add_argument("--ball", choices=("normal", "radar"), help="current ball type")
+    p.add_argument("--ball", choices=BALL_CHOICES, help="current ball type")
     p.add_argument("--player", help="current player")
     p.add_argument("--camera-a", help="camera A: USB serial number or device path")
     p.add_argument("--camera-b", help="camera B: USB serial number or device path")

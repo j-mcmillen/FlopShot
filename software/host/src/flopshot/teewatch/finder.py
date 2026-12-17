@@ -8,6 +8,20 @@ small box filter, threshold above the background, connected components) and then
 shape test. The background and the threshold use the functions of the first detector of the
 analysis (``flopshot.analysis.detect.regions``), with the values of the tee watcher below:
 
+0. Dark marks on the ball (issue #135): the small holes of each bright region and the narrow
+   dents of its outline are filled (``fill_holes``, ``fill_dents``; the constants
+   ``TEE_HOLE_*`` and ``TEE_DENT_*``). One dark dot near the centre of the ball image made
+   the largest disc of step 1 less than half of the ball radius, and a dot on the dim edge
+   made it a little smaller (the ring test of step 3 then failed). A ring with a large hole,
+   a ring with a narrow gap (a dent that is too deep), and a square or a bar with dark holes
+   (filled, it is a square or a bar) stay refused. Steps 1, 2 and 4 use the filled region;
+   the ring test of step 3 uses the region with only its holes filled; steps 6 and 7 use the
+   region as it is. After a fill, the spot of step 2 is the disc around the centre of the
+   plateau of the distance transform (``_plateau``), not around its maximum: a dent that
+   stays makes the plateau long, and its maximum moves with the noise. The dent fill has a
+   limit of work for each image (``TEE_DENT_MAX_CALLS``): a region after the limit gets no
+   step 0. A dent of the lower half of the ball, between the tangent lines from the bottom
+   of the tee to the ball, is not filled (see ``fill_dents``).
 1. For each bright region (largest first): the distance transform gives the largest disc
    inside the region. Its centre is the ball centre candidate.
 2. The bright pixels in that disc give the centre (centroid, sub-pixel) and the radius
@@ -21,7 +35,10 @@ analysis (``flopshot.analysis.detect.regions``), with the values of the tee watc
    balls that touch give two spots, and the thin tee is left over and ignored.
 5. The radius of each spot is measured again on the image without smoothing, at half the
    level between the background and the ball (the edge of a blurred disc). The threshold of
-   step 1 is low, so its region is a little larger than the ball.
+   step 1 is low, so its region is a little larger than the ball. The ball level is the
+   median of the core pixels that are above the half level of their first median, and the
+   small holes of the half-level pixels count: dark marks do not make the radius smaller (a ball
+   without marks gets the same value).
 6. The bright area of the region that is not part of a ball (``Spot.extra``): the region
    less its thin vertical parts (a horizontal opening as wide as ``TEE_STEM_FRACTION`` of
    the radius), less the discs of its balls, less the tee stem under each ball. The stem is
@@ -106,6 +123,45 @@ TEE_BALL_EDGE = (2.0, 0.15)
 # A peeled disc is this much larger than the ball image, so that its bright edge pixels do not
 # stay as a crescent. Small, so that a second ball that touches keeps most of its image.
 TEE_PEEL_ADD_PX = 1.5
+
+# Dark marks on the ball (issue #135, step 0 of the module docstring).
+# - A hole of a region (a dark area that the region encloses) is filled when its area is not
+#   more than this fraction of the area of the filled region and of a disc of radius
+#   ``r_max``. A dark dot inside the ball image is a small hole (2.5 % of the region at most
+#   for the dot pattern a1 in the synthetic images of the marking study); the hole of a ring
+#   is large. A disc with a hole of approximately 0.25 R or less (0.3 R for a small ball
+#   image: the blur makes the hole smaller in the threshold region) thus is a ball. Other
+#   round objects of ball size now pass too: a wheel with spokes, a disc of mesh, a disc with
+#   shallow notches (review 2, finding 7).
+TEE_HOLE_MAX_FRACTION = 0.05
+# - A dent of the outline (a dark dot on the edge of the ball image, often where the edge is
+#   dim) is filled when its mouth is not more than ``TEE_DENT_MOUTH`` and its depth not more
+#   than ``TEE_DENT_MAX_DEPTH`` times the radius of the largest disc of the region, and its
+#   depth is ``TEE_DENT_MIN_DEPTH_PX`` or more (the steps of the pixel outline are not
+#   dents). The tee under the ball and a second ball that touches make dents with a long
+#   mouth; the dents in their part of the outline are searched again, ``TEE_DENT_LEVELS``
+#   times. A ring with a narrow gap makes a dent that is too deep.
+TEE_DENT_MOUTH = 0.7
+TEE_DENT_MIN_DEPTH_PX = 1.0
+TEE_DENT_MAX_DEPTH = 0.5
+TEE_DENT_LEVELS = 2
+# - The work of the dent fill is limited (finding 2 of review 2): ``find_spots`` makes not more
+#   than this many searches of a hull (calls of ``_fill_dents_of``) for one image, the long
+#   dents first. The regions get them in their sequence (the largest first, then the parts
+#   of step 7). A region that comes after the limit gets no step 0: steps 1 to 6 use it as it
+#   is (as before step 0). One region (also a part of step 7) takes not more than
+#   ``TEE_DENT_REGION_CALLS`` of them: a hand on the ball took 40 searches in the first
+#   region, and the part of step 7 with the ball then got none. A marked ball on a tee takes
+#   14 to 28 searches (in the drawn and rendered scenes of the tests, 24 searches gave the
+#   same spots as no limit); a ball-size square with many dark dots on its outline took up
+#   to 73.
+TEE_DENT_MAX_CALLS = 32
+TEE_DENT_REGION_CALLS = 24
+# - The disc of a spot after step 0 is around the centre of the plateau of the distance
+#   transform (``_plateau``): the pixels within this fraction of the largest radius from the
+#   maximum, at most this many pixels below the maximum.
+TEE_PLATEAU_RADIUS = 0.05
+TEE_PLATEAU_DEPTH_PX = 0.5
 
 # Half-level radius: the ball level is the median of the pixels within this fraction of the
 # radius; the pixels at the half level are counted within the radius plus this margin (px).
@@ -219,6 +275,27 @@ def extra_area(
     return int(np.count_nonzero(rest))
 
 
+def fill_holes(comp: np.ndarray, r_max: float) -> np.ndarray:
+    """``comp`` (0/1 uint8, one region with a dark border) with its small holes filled: each
+    dark area that the region encloses, with an area of not more than
+    ``TEE_HOLE_MAX_FRACTION`` of the area of the filled region and of a disc of radius
+    ``r_max`` (dark marks on the ball, not the hole of a ring). Returns a new array."""
+    out = comp.copy()
+    # The dark pixels: 4-connected (the region is 8-connected). The border is dark, thus the
+    # label of the pixel (0, 0) is the outside.
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(1 - comp, connectivity=4)
+    if n <= 2:
+        return out  # no hole
+    outside = int(labels[0, 0])
+    holes = [i for i in range(1, n) if i != outside]
+    filled = int(np.count_nonzero(comp)) + int(stats[holes, cv2.CC_STAT_AREA].sum())
+    limit = TEE_HOLE_MAX_FRACTION * min(filled, math.pi * r_max * r_max)
+    small = [i for i in holes if stats[i, cv2.CC_STAT_AREA] <= limit]
+    if small:
+        out[np.isin(labels, small)] = 1
+    return out
+
+
 def _ring_dark_fraction(comp: np.ndarray, cx: float, cy: float, r: float) -> float:
     """Fraction of the ring samples around (cx, cy) that are not in the region ``comp``.
 
@@ -239,48 +316,201 @@ def _ring_dark_fraction(comp: np.ndarray, cx: float, cy: float, r: float) -> flo
     return dark / total
 
 
-def _peel(comp: np.ndarray, r_min: float, r_max: float) -> list[Spot] | None:
+def _disc_fit(source: np.ndarray, dmax: float, px: float, py: float) -> tuple[float, float, float]:
+    """Step 2: the bright pixels of ``source`` in the disc of radius dmax + 1 around (px, py)
+    give the centre (centroid) and the radius (sqrt(area / pi)). (0, 0, 0): no pixel."""
+    h, w = source.shape
+    reach = dmax + 1.0
+    x0, x1 = max(0, int(px - reach - 1)), min(w, int(px + reach + 2))
+    y0, y1 = max(0, int(py - reach - 1)), min(h, int(py + reach + 2))
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    inside = (xx - px) ** 2 + (yy - py) ** 2 <= reach * reach
+    lit = inside & (source[y0:y1, x0:x1] != 0)
+    n = int(np.count_nonzero(lit))
+    if n == 0:
+        return 0.0, 0.0, 0.0
+    return float(xx[lit].mean()), float(yy[lit].mean()), math.sqrt(n / math.pi)
+
+
+def _plateau(dist: np.ndarray, dmax: float, px: float, py: float) -> tuple[float, float]:
+    """The centre of the plateau of the distance transform ``dist`` around its maximum (px, py):
+    the mean position of the pixels within ``TEE_PLATEAU_RADIUS`` x ``dmax`` of (px, py) with a
+    distance of ``dmax - TEE_PLATEAU_DEPTH_PX`` or more. A dent that stays makes the plateau
+    long: its maximum then moves between frames with the noise, and the disc of step 2
+    with it (finding 4 of review 2: 1.5 px). A disc gives (px, py)."""
+    reach = TEE_PLATEAU_RADIUS * dmax
+    h, w = dist.shape
+    x0, x1 = max(0, math.floor(px - reach)), min(w, math.ceil(px + reach) + 1)
+    y0, y1 = max(0, math.floor(py - reach)), min(h, math.ceil(py + reach) + 1)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    near = ((xx - px) ** 2 + (yy - py) ** 2 <= reach * reach) & (
+        dist[y0:y1, x0:x1] >= dmax - TEE_PLATEAU_DEPTH_PX
+    )
+    return float(xx[near].mean()), float(yy[near].mean())
+
+
+def fill_dents(
+    comp: np.ndarray, dmax: float | None = None, budget: list[int] | None = None
+) -> np.ndarray:
+    """``comp`` (0/1 uint8, one region with a dark border) with its narrow dents filled. A dent
+    is a part of the outline between two points of its convex hull (a convexity defect): it is
+    filled when its mouth (the hull edge) is not more than ``TEE_DENT_MOUTH`` and its depth
+    not more than ``TEE_DENT_MAX_DEPTH`` x the radius of the largest disc in the region, and
+    its depth is at least ``TEE_DENT_MIN_DEPTH_PX``. A dark mark on the edge of the ball image
+    is such a dent. The tee under the ball and a second ball that touches make a dent with a
+    long mouth: it stays, and the dents inside it are searched again on its part of the
+    outline (``TEE_DENT_LEVELS``). This search finds the dents of the upper half of the ball
+    in such a part, but not those of the lower half: between the two tangent lines from the
+    bottom of the tee to the ball (approximately 20 to 160 degrees, 0 degrees to the right
+    and 90 degrees down), the hull of the part is on the side of the ball, and a mark that
+    cuts into the outline there is no dent (finding 3 of review 2; capture-app-design.md,
+    18.5). ``dmax``: the radius of the largest disc in ``comp``, if the caller has it.
+    ``budget``: the searches that are left (a list of one number, ``TEE_DENT_MAX_CALLS``
+    when None); each search of a hull takes one. Returns a new array."""
+    out = comp.copy()
+    contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return out
+    if dmax is None:
+        dmax = float(cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE).max())
+    if budget is None:
+        budget = [TEE_DENT_MAX_CALLS]
+    for contour in contours:
+        _fill_dents_of(out, contour[:, 0, :], dmax, 0, budget)
+    return out
+
+
+def _hull_dents(pts: np.ndarray, closed: bool) -> list[tuple[int, int, float]]:
+    """The dents of the outline ``pts`` (n, 2): the edges of its convex hull with outline
+    points between their two hull points, at least ``TEE_DENT_MIN_DEPTH_PX`` deep. For each:
+    the index of the first and of the last hull point (the last can be more than n - 1 for the
+    closing edge of a closed outline) and the depth (the largest distance of the points
+    between from the edge). ``closed`` False: a part of an outline, its closing edge is no
+    dent."""
+    n = len(pts)
+    hull = cv2.convexHull(pts, returnPoints=False)
+    try:
+        defects = cv2.convexityDefects(pts, hull)
+    except cv2.error:
+        defects = None  # hull indices that are not monotonous: an outline that touches itself
+    else:
+        if defects is None:
+            return []
+        d = defects.reshape(-1, 4)
+        d = d[d[:, 3] >= TEE_DENT_MIN_DEPTH_PX * 256.0]
+        out = []
+        for a, b, _, depth in d.tolist():
+            if b < a:
+                if not closed:
+                    continue
+                b += n
+            out.append((a, b, depth / 256.0))
+        return out
+    # The same with numpy: all edges at once (most edges of a pixel outline have no point
+    # between their hull points).
+    order = np.sort(hull.ravel())
+    starts, ends = order[:-1], order[1:]
+    if closed:
+        starts, ends = order, np.append(order[1:], order[0] + n)
+    if len(starts) == 0:
+        return []
+    count = ends - starts + 1
+    first = np.concatenate(([0], np.cumsum(count)[:-1]))
+    seg = np.repeat(np.arange(len(starts)), count)
+    idx = (np.repeat(starts, count) + np.arange(int(count.sum())) - np.repeat(first, count)) % n
+    p0 = pts[starts % n].astype(np.float64)
+    chord = pts[ends % n].astype(np.float64) - p0
+    rel = pts[idx].astype(np.float64) - p0[seg]
+    cross = np.abs(chord[seg, 0] * rel[:, 1] - chord[seg, 1] * rel[:, 0])
+    depth = np.maximum.reduceat(cross, first) / np.maximum(np.hypot(chord[:, 0], chord[:, 1]), 1e-9)
+    keep = np.flatnonzero(depth >= TEE_DENT_MIN_DEPTH_PX)
+    return [(int(starts[k]), int(ends[k]), float(depth[k])) for k in keep]
+
+
+def _fill_dents_of(
+    out: np.ndarray, pts: np.ndarray, dmax: float, level: int, budget: list[int]
+) -> None:
+    """Fill the dents of the outline ``pts`` (n, 2) in ``out`` (see ``fill_dents``). Level 0:
+    a closed outline; a higher level: a part of an outline (the closing edge is no dent).
+    ``budget``: the searches that are left."""
+    n = len(pts)
+    if n < 4 or budget[0] <= 0:
+        return
+    budget[0] -= 1
+    large = []
+    for a, b, depth in _hull_dents(pts, level == 0):
+        (x0, y0), (x1, y1) = pts[a % n], pts[b % n]
+        mouth = math.hypot(float(x1 - x0), float(y1 - y0))
+        if mouth <= 0.0:
+            continue
+        if mouth <= TEE_DENT_MOUTH * dmax and depth <= TEE_DENT_MAX_DEPTH * dmax:
+            cv2.fillPoly(out, [pts[np.arange(a, b + 1) % n].reshape(-1, 1, 2)], 1)
+        else:
+            large.append((mouth, a, b))
+    if level >= TEE_DENT_LEVELS:
+        return
+    # The other dents, the longest first (the tee, a second ball): the part, and the part with
+    # the outline on each side of it as long as the longest mouth (a dent next to an end of
+    # the part is at an end of the first, not of the second).
+    add = math.ceil(TEE_DENT_MOUTH * dmax)
+    for _, a, b in sorted(large, key=lambda e: -e[0]):
+        _fill_dents_of(out, pts[np.arange(a, b + 1) % n], dmax, level + 1, budget)
+        if b - a + 2 * add < n:
+            wider = pts[np.arange(a - add, b + add + 1) % n]
+            _fill_dents_of(out, wider, dmax, level + 1, budget)
+
+
+def _peel(
+    comp: np.ndarray,
+    r_min: float,
+    r_max: float,
+    ring: np.ndarray | None = None,
+    dist: np.ndarray | None = None,
+    plateau: bool = False,
+) -> list[Spot] | None:
     """The disc spots of one region (``comp``: 0/1 uint8, the bounding box with a 1 px border).
 
     Returns None if the region is not ball-like (too large, or its largest disc fails the ring
-    test). Coordinates are those of ``comp``.
+    test). Coordinates are those of ``comp``. ``ring``: the region for the ring test (the same
+    shape; None: ``comp``). The discs are peeled from both arrays. ``dist``: the distance
+    transform of ``comp``, if the caller has it. ``plateau``: the spot is the disc of step 2
+    around the centre of the plateau of the distance transform (``_plateau``); the ring test
+    and the peel use the disc around its maximum, as without ``plateau``.
     """
+    ring = comp if ring is None else ring
     spots: list[Spot] = []
-    h, w = comp.shape
     for _ in range(TEE_MAX_PEEL):
-        dist = cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        if dist is None:
+            dist = cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         _, dmax, _, (px, py) = cv2.minMaxLoc(dist)
+        centre = _plateau(dist, dmax, px, py) if plateau else None
+        dist = None  # the next disc: after the peel
         if dmax < r_min - 0.5:
             break
         if dmax > r_max + 1.0:
             return None  # a bright area larger than a ball
-        # Refine: the bright pixels in the disc of radius dmax + 1 around the maximum.
-        reach = dmax + 1.0
-        x0, x1 = max(0, int(px - reach - 1)), min(w, int(px + reach + 2))
-        y0, y1 = max(0, int(py - reach - 1)), min(h, int(py + reach + 2))
-        yy, xx = np.mgrid[y0:y1, x0:x1]
-        inside = (xx - px) ** 2 + (yy - py) ** 2 <= reach * reach
-        lit = inside & (comp[y0:y1, x0:x1] != 0)
-        n = int(np.count_nonzero(lit))
-        if n == 0:
+        cx, cy, r = _disc_fit(comp, dmax, px, py)
+        if r == 0.0:
             break
-        cx = float(xx[lit].mean())
-        cy = float(yy[lit].mean())
-        r = math.sqrt(n / math.pi)
+        sx, sy, sr = (cx, cy, r) if centre is None else _disc_fit(comp, dmax, *centre)
+        if sr == 0.0:
+            sx, sy, sr = cx, cy, r
         # The ring of the first disc is measured from the radius of the largest disc in the
         # region (not from ``r``, which the corners of a square make larger). The distance
         # transform gives the distance to the centre of the nearest dark pixel: half a pixel
         # more than the edge. After a peel, the rest of a second ball is cut where it touched
         # the first ball; its largest disc is too small, thus ``r`` is used.
         base = min(r, dmax - 0.5) if not spots else r
-        if _ring_dark_fraction(comp, cx, cy, base) < ring_min_dark(base):
+        if _ring_dark_fraction(ring, cx, cy, base) < ring_min_dark(base):
             if not spots:
                 return None  # the largest disc is not round: not a ball-like region
             break
-        if r_min <= r <= r_max:
-            spots.append(Spot(cx, cy, r))
+        if r_min <= sr <= r_max:
+            spots.append(Spot(sx, sy, sr))
         peel_r = r + TEE_PEEL_ADD_PX
         cv2.circle(comp, (round(cx), round(cy)), max(1, round(peel_r)), 0, thickness=-1)
+        if ring is not comp:
+            cv2.circle(ring, (round(cx), round(cy)), max(1, round(peel_r)), 0, thickness=-1)
     return spots
 
 
@@ -297,9 +527,17 @@ def _half_level_radius(image: np.ndarray, background: float, spot: Spot) -> floa
     if core.size == 0:
         return spot.r
     level = (background + float(np.median(core))) / 2.0
+    # Dark marks in the core: the ball level is the median of the core pixels at or above the
+    # first half level (the same value for a ball without marks).
+    core = core[core >= level]
+    if core.size:
+        level = (background + float(np.median(core))) / 2.0
     if level - background < TEE_ABOVE_BACKGROUND / 2.0:
         return spot.r
-    n = int(np.count_nonzero((d2 <= reach * reach) & (window >= level)))
+    mask = ((d2 <= reach * reach) & (window >= level)).astype(np.uint8)
+    # The dark marks inside the ball image count as ball (the holes of the mask).
+    mask = fill_holes(np.pad(mask, 1), math.inf)[1:-1, 1:-1]
+    n = int(np.count_nonzero(mask))
     return math.sqrt(n / math.pi) if n > 0 else spot.r
 
 
@@ -329,6 +567,7 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
     idx = np.flatnonzero(keep)
     idx = idx[np.argsort(-area[idx], kind="stable")][:TEE_MAX_REGIONS]
     spots: list[Spot] = []
+    budget = [TEE_DENT_MAX_CALLS]  # the searches of the dent fill for this image (step 0)
     for i in idx:
         label = int(i) + 1
         x = int(stats[label, cv2.CC_STAT_LEFT])
@@ -339,7 +578,7 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
         comp = np.zeros((h + 2, w + 2), np.uint8)
         comp[1:-1, 1:-1] = labels[y : y + h, x : x + w] == label
         edges = _edges(x, y, w, h, image.shape)
-        found = _region_spots(comp, r_min, r_max, edges)  # does not change comp
+        found = _region_spots(comp, r_min, r_max, edges, budget)  # does not change comp
         if not found:
             # Step 7: the brighter part of the region.
             region = smooth[y : y + h, x : x + w][comp[1:-1, 1:-1] != 0]
@@ -354,7 +593,7 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
                 kept = int(np.count_nonzero(bright))
                 band = TEE_RETRY_MIN_BAND_PX * 2.0 * math.sqrt(math.pi * kept)  # x perimeter
                 if region.size - kept > band:
-                    found = _parts_spots(bright, r_min, r_max, (x, y), image.shape)
+                    found = _parts_spots(bright, r_min, r_max, (x, y), image.shape, budget)
         for s in found:
             spot = Spot(s.x + x - 1, s.y + y - 1, s.r)
             r = _half_level_radius(image, background, spot)
@@ -373,16 +612,59 @@ def _region_spots(
     r_min: float,
     r_max: float,
     edges: tuple[bool, bool, bool, bool] = (False, False, False, False),
+    budget: list[int] | None = None,
 ) -> list[Spot]:
-    """The ball spots of one region (``comp`` with a dark border; steps 1 to 6), with their
+    """The ball spots of one region (``comp`` with a dark border; steps 0 to 6), with their
     ``extra`` area. Coordinates are those of ``comp``. ``comp`` does not change: the caller
     uses it again for step 7 (final check finding F1: a region that was peeled to nothing
-    gave an empty step 7 region and an exception for each frame)."""
-    found = _peel(comp.copy(), r_min, r_max)  # _peel removes the discs from its array
+    gave an empty step 7 region and an exception for each frame). ``budget``: the searches of
+    the dent fill that are left for the image (``TEE_DENT_MAX_CALLS``; None: a new one)."""
+    budget = [TEE_DENT_MAX_CALLS] if budget is None else budget
+    if budget[0] <= 0:
+        found = _peel(comp.copy(), r_min, r_max)  # no step 0 (_peel changes its array)
+    else:
+        # Not more than TEE_DENT_REGION_CALLS for one region: a region that is no ball (a
+        # hand on the ball) must not take the searches of the part of step 7 with the ball.
+        own = [min(TEE_DENT_REGION_CALLS, budget[0])]
+        start = own[0]
+        found = _filled_spots(comp, r_min, r_max, own)
+        budget[0] -= start - own[0]
     if not found:
         return []
     extra = float(extra_area(comp, found, edges))
     return [Spot(s.x, s.y, s.r, extra) for s in found]
+
+
+def _filled_spots(comp: np.ndarray, r_min: float, r_max: float, budget: list[int]) -> list[Spot]:
+    """Steps 0 to 4 of one region: the holes and the dents of the dark marks are filled (new
+    arrays; _peel removes the discs from its arrays). The ring test uses the region with only
+    its holes filled (a dent is inside the ball; bright specks of the mat that touch the ball
+    make dents too, near the ring). A region without holes and dents gives the spots of steps
+    1 to 4 on the region as it is."""
+    holes = fill_holes(comp, r_max)
+    dist = cv2.distanceTransform(holes, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    filled = holes
+    if _dents_can_give_a_ball(holes, dist, r_min, r_max):
+        filled = fill_dents(holes, float(dist.max()), budget)
+    same = filled is holes or np.array_equal(filled, holes)
+    plateau = not (same and np.array_equal(holes, comp))
+    return _peel(filled, r_min, r_max, holes, dist if same else None, plateau) or []
+
+
+def _dents_can_give_a_ball(holes: np.ndarray, dist: np.ndarray, r_min: float, r_max: float) -> bool:
+    """False if the dent fill cannot change the region ``holes`` (``dist``: its distance
+    transform) into a ball: its largest disc is already larger than a ball (the fill makes it
+    only larger), or the largest disc of its convex hull is too small (the filled dents are
+    inside the hull)."""
+    if float(dist.max()) > r_max + 1.0:
+        return False
+    contours, _ = cv2.findContours(holes, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if len(contours) != 1:
+        return True  # never for a component (one region, 8-connected)
+    hull = np.zeros_like(holes)
+    cv2.fillConvexPoly(hull, cv2.convexHull(contours[0]), 1)
+    hull_max = float(cv2.distanceTransform(hull, cv2.DIST_L2, cv2.DIST_MASK_PRECISE).max())
+    return hull_max + 1.0 >= r_min - 0.5  # 1 px for the pixels of the filled polygons
 
 
 def _parts_spots(
@@ -391,10 +673,12 @@ def _parts_spots(
     r_max: float,
     origin: tuple[int, int],
     shape: tuple[int, ...],
+    budget: list[int] | None = None,
 ) -> list[Spot]:
     """The ball spots of each part of ``mask`` (step 7). Coordinates are those of ``mask``.
     ``origin``: the image position (x, y) of the pixel (1, 1) of ``mask`` (the first pixel
-    inside its dark border); ``shape``: the shape of the image."""
+    inside its dark border); ``shape``: the shape of the image; ``budget``: see
+    ``_region_spots``."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     spots: list[Spot] = []
     for label in range(1, n):
@@ -407,6 +691,6 @@ def _parts_spots(
         comp = np.zeros((h + 2, w + 2), np.uint8)
         comp[1:-1, 1:-1] = labels[y : y + h, x : x + w] == label
         edges = _edges(origin[0] + x - 1, origin[1] + y - 1, w, h, shape)
-        for s in _region_spots(comp, r_min, r_max, edges):
+        for s in _region_spots(comp, r_min, r_max, edges, budget):
             spots.append(Spot(s.x + x - 1, s.y + y - 1, s.r, s.extra))
     return spots
