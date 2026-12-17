@@ -693,7 +693,7 @@ The benchmark of the measured spin of a marked ball (task V8-T4, issue #105). Th
 
 | Option | Meaning |
 | --- | --- |
-| `--part` | `ci` (the default): the first 6 shots of `spin-placed` at each distance (12 shots). The CI job "Light" runs it for each pull request (on the development PC approximately 1.5 minutes on 2 processes, the render included). `full`: the 52 shots of each spin set at each distance (208 shots; the render approximately 13 minutes on 4 processes, the analysis approximately 5.5 minutes on 1 process). |
+| `--part` | `ci` (the default): the first 6 shots of `spin-placed` at each distance (12 shots). The CI job "Light" runs it for each pull request (on the development PC 61 s on 2 processes without other work, the render included). `full`: the 52 shots of each spin set at each distance (208 shots; the render approximately 13 minutes on 4 processes, the analysis approximately 5.5 minutes on 1 process). |
 | `--profile`, `--distance` | Default: `measured` and `0.5,0.7`. |
 | `--set`, `--count` | Other spin sets and another number of shots (for a partial run by hand). |
 | `--jobs` | The number of processes (1). A time of a shot with more than one process is longer than on a computer that does only this analysis. |
