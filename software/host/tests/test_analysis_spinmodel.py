@@ -487,8 +487,12 @@ def test_analyse_record_without_a_ball_speed_gives_no_spin(analysed):
 
 def test_a_measured_spin_takes_precedence_in_analyse_record(analysed, monkeypatch):
     inp, _ = analysed[0]
+    from flopshot.analysis.spin import SpinMeasurement
+
     measured = SpinResult(6400.0, 150.0, 3.0, 1.0, method="pattern")
-    monkeypatch.setattr(pipeline, "measured_spin", lambda _inp: measured)
+    monkeypatch.setattr(pipeline, "measured_spin", lambda _inp, **_kw: SpinMeasurement(measured))
+    # Only a marked ball (``labels.ball``) gets the measured spin.
+    inp = replace(inp, labels=replace(inp.labels, ball="marked"))
     res = analyse_record(inp)
     assert res.spin is measured
     assert res.quality.values["spin_rate_rpm"].value == 6400.0

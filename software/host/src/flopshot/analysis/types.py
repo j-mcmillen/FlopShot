@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         SessionCalibration,
     )
     from flopshot.analysis.settings import AnalysisSettings
+    from flopshot.analysis.spin import SpinMeasurement
     from flopshot.storage.model import Labels, ShotRecord
 
 # --- Constants (vision-design.md section 6.2) ---------------------------------------------------
@@ -931,6 +932,10 @@ class AnalysisResult:
     #: task V4-T4), for example ``camera_calibration_not_valid`` (a lens value that is not a
     #: finite positive number: the analysis uses no camera calibration) or ``no_record``.
     input_problems: tuple[str, ...] = ()
+    #: The measured spin of a marked ball (section 8.7.1, ``flopshot.analysis.spin``): the
+    #: orientation of each image, the reasons and the selection of the turns. ``None`` for a
+    #: ball that is not marked. In the memory only. An addition of Vision 8.
+    spin_measurement: SpinMeasurement | None = None
 
 
 def _largest_sigma(cov: np.ndarray) -> float:
