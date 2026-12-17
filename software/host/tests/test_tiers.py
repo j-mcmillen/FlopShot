@@ -42,6 +42,26 @@ def test_the_workflow_starts_for_each_file_that_a_test_reads() -> None:
         assert workflow.count(f'- "{path}"') == 2, path  # pull_request and push
 
 
+def test_a_later_push_to_a_pull_request_cancels_only_the_runs_of_that_pull_request() -> None:
+    """host.yml: the runs of one pull request share a group and a later run cancels the earlier
+    one. Each other run has a group with its run id and is not cancelled (README, "The tiers of
+    the tests"). The workflow has no other trigger, and "checks" runs also in a cancelled run."""
+    yaml = pytest.importorskip("yaml")
+    path = tiers.REPO / ".github" / "workflows" / "host.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert set(workflow[True]) == {"pull_request", "push"}  # "on" is True in YAML 1.1
+    assert workflow[True]["push"]["branches"] == ["main"]
+    group = workflow["concurrency"]["group"]
+    assert "format('pr-{0}', github.event.pull_request.number)" in group
+    assert "format('run-{0}', github.run_id)" in group
+    assert "github.event_name == 'pull_request' &&" in group
+    cancel = workflow["concurrency"]["cancel-in-progress"]
+    assert cancel == "${{ github.event_name == 'pull_request' }}"
+    checks = workflow["jobs"]["checks"]
+    assert checks["if"] == "always()"
+    assert set(checks["needs"]) == {"plan", "light", "changed"}
+
+
 def test_each_change_of_the_app_selects_the_scans_of_the_sources() -> None:
     """``test_core_safety`` reads each source file as text (the arm command, the data key)."""
     for path in ("src/flopshot/analysis/fit.py", "src/flopshot/ui/a_new_module.py"):
