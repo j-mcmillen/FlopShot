@@ -119,6 +119,48 @@ def _end(rig: Rig) -> float:
         rig.real_writer.close(10.0)  # type: ignore[attr-defined]
 
 
+#: The margin above the two waits of the output part of the session end (``OGS_END_FLUSH_S``
+#: for the flush and ``CLOSE_WAIT_S`` for the close). The part also reads the inbox three
+#: times and handles the lines and the statuses of the output, and on a loaded computer a
+#: thread can start late. The margin is much less than ``SEND_S``: a wait for the send fails.
+OGS_END_MARGIN_S = 2.5
+#: The limit of the output part of the session end (``_finish_opengolfsim``).
+OGS_END_LIMIT_S = OGS_END_FLUSH_S + CLOSE_WAIT_S + OGS_END_MARGIN_S
+
+
+def _time_the_output_end(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Measure the output part of the session end (``_finish_opengolfsim``) by itself. The
+    full end also has the wait for the live analysis (at most ``live_analysis_close_s``,
+    10 s), whose time depends on the speed of the computer: it is not in this time (issue
+    #293). Gives the list that gets the time of each call."""
+    finish = rig.core._finish_opengolfsim
+    seconds: list[float] = []
+
+    def timed_finish() -> None:
+        start = time.perf_counter()
+        try:
+            finish()
+        finally:
+            seconds.append(time.perf_counter() - start)
+
+    monkeypatch.setattr(rig.core, "_finish_opengolfsim", timed_finish)
+    return seconds
+
+
+def _assert_the_output_end_is_bounded(
+    rig: Rig, seconds: list[float], end_s: float, end_limit_s: float | None = None
+) -> None:
+    """The session end called the output part one time, and that part waited at most its
+    two limits (about 1.5 s on an idle computer). The full end (``end_s``) is less than
+    ``end_limit_s``, by default a wide limit: the longest wait for the live analysis
+    (``live_analysis_close_s``) and the limit of the output part."""
+    assert len(seconds) == 1, "the session end did not call _finish_opengolfsim"
+    assert seconds[0] < OGS_END_LIMIT_S
+    if end_limit_s is None:
+        end_limit_s = rig.core.config.live_analysis_close_s + OGS_END_LIMIT_S
+    assert end_s < end_limit_s
+
+
 def _wait(predicate: Any, timeout_s: float) -> bool:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -168,18 +210,25 @@ def test_the_last_shots_of_a_session_give_their_sent_line_and_their_status(
 
 @pytest.mark.parametrize("persistent", [True, False])
 def test_the_last_shots_of_a_session_give_their_not_sent_line_and_their_status(
-    tmp_path: Path, no_receiver: int, refused: None, persistent: bool
+    tmp_path: Path,
+    no_receiver: int,
+    refused: None,
+    persistent: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The outcome "not sent" comes at once (``refused``): each of the last records gets the
-    line of its true outcome, and the status agrees."""
+    line of its true outcome, and the status agrees. The output part of the session end is
+    bounded (``_assert_the_output_end_is_bounded``)."""
     rig = _rig(tmp_path, _config(no_receiver, persistent=persistent))
     bridge = rig.core.opengolfsim
     assert bridge is not None
     if persistent:
         # The first connect of the worker failed before the shots: the sequence is fixed.
         assert _wait(lambda: bridge.snapshot().state == "disconnected", 10.0)
+    ogs_seconds = _time_the_output_end(rig, monkeypatch)
     _shots(rig, 2)
     seconds = _end(rig)
+    _assert_the_output_end_is_bounded(rig, ogs_seconds, seconds)
     assert [(e.number, e.ok) for e in rig.of(out.AnalysisWritten)] == [(1, True), (2, True)]
     for number in (1, 2):
         (line,) = _lines_of(rig, number)
@@ -191,22 +240,23 @@ def test_the_last_shots_of_a_session_give_their_not_sent_line_and_their_status(
     assert last.state == "closed"
     assert last.last_sent_record is None and last.last_sent_shot is None
     assert last.last_error == _lines_of(rig, 2)[0]
-    assert seconds < 8.0  # the limits of the end are about 1.5 s
 
 
 @pytest.mark.parametrize("persistent", [True, False])
 def test_each_last_record_gets_exactly_one_line_with_a_real_port_without_a_receiver(
-    tmp_path: Path, no_receiver: int, persistent: bool
+    tmp_path: Path, no_receiver: int, persistent: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A real connect to a local port without a receiver. The time of the refusal depends on
     the operating system (at once, or after some seconds). In each case the session end is
     bounded and each of the last records gets exactly one line: its outcome (not sent), or
     the text that it has no outcome because the send did not end before the output closed.
-    The status agrees with each line."""
+    The status agrees with each line. The output part of the session end does not wait for
+    the 10 s of a connect (``_assert_the_output_end_is_bounded``)."""
     rig = _rig(tmp_path, _config(no_receiver, persistent=persistent, timeout_s=10.0))
+    ogs_seconds = _time_the_output_end(rig, monkeypatch)
     _shots(rig, 2)
     seconds = _end(rig)
-    assert seconds < 6.0  # not the 10 s of a connect
+    _assert_the_output_end_is_bounded(rig, ogs_seconds, seconds)
     statuses = rig.of(out.OpenGolfSimStatus)
     for number in (1, 2):
         (line,) = _lines_of(rig, number)
@@ -249,12 +299,6 @@ def test_a_last_shot_without_a_live_result_gives_its_not_sent_line_and_its_statu
 #: not end by its time-out before the output closes.
 SEND_S = 60.0
 
-#: The margin above the two waits of the output part of the session end (``OGS_END_FLUSH_S``
-#: for the flush and ``CLOSE_WAIT_S`` for the close). The part also reads the inbox three
-#: times and handles the lines and the statuses of the output, and on a loaded computer a
-#: thread can start late. The margin is much less than ``SEND_S``: a wait for the send fails.
-OGS_END_MARGIN_S = 2.5
-
 
 @pytest.mark.parametrize("persistent", [True, False])
 def test_the_session_end_is_bounded_when_the_output_cannot_end_its_send(
@@ -281,17 +325,7 @@ def test_the_session_end_is_bounded_when_the_output_cannot_end_its_send(
     server = _SilentServer()
     try:
         rig = _rig(tmp_path, _config(server.port, persistent=persistent, timeout_s=SEND_S))
-        finish = rig.core._finish_opengolfsim
-        ogs_seconds: list[float] = []
-
-        def timed_finish() -> None:
-            start = time.perf_counter()
-            try:
-                finish()
-            finally:
-                ogs_seconds.append(time.perf_counter() - start)
-
-        monkeypatch.setattr(rig.core, "_finish_opengolfsim", timed_finish)
+        ogs_seconds = _time_the_output_end(rig, monkeypatch)
         _shots(rig, 2)
         seconds = _end(rig)
         still_open = server.open_connections()
@@ -299,11 +333,9 @@ def test_the_session_end_is_bounded_when_the_output_cannot_end_its_send(
     finally:
         server.close()
     assert got >= 1  # the receiver got the shot of record 1
-    assert len(ogs_seconds) == 1, "the session end did not call _finish_opengolfsim"
-    # The output part waited at most its two limits (about 1.5 s on an idle computer).
-    assert ogs_seconds[0] < OGS_END_FLUSH_S + CLOSE_WAIT_S + OGS_END_MARGIN_S
-    # The full end also waits for the live analysis. A wait for the send is SEND_S or more.
-    assert seconds < SEND_S / 2
+    # The output part waited at most its two limits. The full end also waits for the live
+    # analysis; a wait for the send is SEND_S or more.
+    _assert_the_output_end_is_bounded(rig, ogs_seconds, seconds, SEND_S / 2)
     if not persistent:
         assert still_open == 1  # the send of record 1 had not ended when the end returned
     (first,) = _lines_of(rig, 1)
