@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 from integration_rig import Events, session_folder, start_app
 from tee_fake import FakeTeeWatcher
 
@@ -18,6 +19,7 @@ from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp
 from flopshot.link.linklog import SENT, read_link_log
 from flopshot.runner.simulate import TEE_BALL, SimSetup, make_sim_setup
+from flopshot.sim.controller import SimController
 from flopshot.storage.labels import AUTO
 from flopshot.storage.model import tee_of
 from flopshot.storage.reader import read_session, read_shot
@@ -74,12 +76,39 @@ def _wait(cond: Any, timeout: float = 10.0, what: str = "condition") -> None:
         time.sleep(0.02)
 
 
+def _watch_frames_never_late(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The simulated controller makes each watch frame of its schedule, also when its thread
+    runs late.
+
+    The simulator skips a watch frame that it makes more than a quarter period late, as the
+    firmware does (``SimController._watch_step``). The lateness of the firmware comes from the
+    firmware; the lateness of the simulator comes from a busy test computer. On a busy
+    computer the simulator thread can be late for several periods (issue #293: 0.26 s, 5
+    periods). If it is late in the first 0.5 s of watch frames after a shot
+    (``GONE_FRAMES_S``), the gone check gets no lit frame and its correct result is
+    "unknown" ("No usable frame"), not "gone" or "still_there". With this patch each frame of
+    the schedule comes, with its schedule time: the result depends only on the scene."""
+    step = SimController._watch_step
+
+    def each_frame(self: SimController, now: int) -> None:
+        w = self._watch
+        while True:
+            due = w["start_us"] + w["i"] * w["period_us"]
+            if due >= now:
+                break
+            step(self, due)  # the frame at its own time: not late
+        step(self, now)
+
+    monkeypatch.setattr(SimController, "_watch_step", each_frame)
+
+
 def test_watch_gate_shot_gone_and_auto_false_trigger(
-    tmp_path: Path, tee_sim_setup: SimSetup
+    tmp_path: Path, tee_sim_setup: SimSetup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     s = tee_sim_setup
     sim = s.server.controller
     assert s.scenes is not None
+    _watch_frames_never_late(monkeypatch)
     app, events, watchers = _start(tmp_path, s)
     try:
         app.command(cmd.Ready())
@@ -128,9 +157,11 @@ def test_watch_gate_shot_gone_and_auto_false_trigger(
         )
         assert sim.watch_on
         # Shot 2: the ball comes back and stays on the tee (a practice swing).
+        # Count the gate events before the ball comes back: on a busy computer the gate can
+        # open before this thread counts them.
+        n_open = len(events.of(out.TeeEvent, _gate("open")))
         s.scenes["a"].place(*TEE_BALL["a"])
         s.scenes["b"].place(*TEE_BALL["b"])
-        n_open = len(events.of(out.TeeEvent, _gate("open")))
         events.wait(out.TeeEvent, n_open + 1, pred=_gate("open"), timeout=10)
         assert sim.inject_shot("radar")
         events.wait(out.RecordCompleted, 2, pred=lambda e: e.kind == "shot")
