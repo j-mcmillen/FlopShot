@@ -63,16 +63,18 @@ def _balls(distance_m: float, cam: str, image: np.ndarray) -> list[tuple[float, 
     return [(b.x, b.y, b.r) for b in det.balls]
 
 
+Result = tuple[bool, float | None, float | None]
+
+
 @lru_cache(maxsize=8)
-def _random_results(
-    distance_m: float, albedo: float
-) -> tuple[tuple[bool, float | None, float | None], ...]:
-    """(found, centre error, radius error) of each flight image of the random orientations
-    ``0`` to ``ORIENTATIONS - 1``, both cameras."""
+def _all_results(distance_m: float, albedo: float) -> tuple[tuple[Result, ...], tuple[Result, ...]]:
+    """(found, centre error, radius error) of each flight image and of each ball at rest of the
+    random orientations ``0`` to ``ORIENTATIONS - 1``, both cameras."""
     unit = _unit(distance_m)
     base = fragment.make_pattern("a1", albedo)
     rots = fragment.random_rotations(np.random.default_rng([SEED, 1]), 8)[:ORIENTATIONS]
-    out = []
+    flight: list[Result] = []
+    rest: list[Result] = []
     for oi, rot in enumerate(rots):
         pattern = fragment.with_orientation(base, rot)
         key = [SEED, _distance_index(distance_m), oi]
@@ -81,8 +83,14 @@ def _random_results(
             balls = _balls(distance_m, cam, frames[cam])
             for _, p in unit.flight_images(cam):
                 found, ce, re, _ = fragment.match(balls, p)
-                out.append((found, ce, re))
-    return tuple(out)
+                flight.append((found, ce, re))
+            found, ce, re, _ = fragment.match(balls, unit.truth.at_rest_images[cam])
+            rest.append((found, ce, re))
+    return tuple(flight), tuple(rest)
+
+
+def _random_results(distance_m: float, albedo: float) -> tuple[Result, ...]:
+    return _all_results(distance_m, albedo)[0]
 
 
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
@@ -97,6 +105,17 @@ def test_the_flight_images_of_a_black_a1_ball_are_found(distance_m: float) -> No
     assert float(np.median(centre)) <= DESIGN_PX
     assert max(centre) <= 2.0 * DESIGN_PX
     assert max(radius) <= 2.0 * DESIGN_PX
+
+
+@pytest.mark.parametrize("distance_m", [0.5, 0.7])
+def test_the_ball_at_rest_of_a_black_a1_ball_is_found(distance_m: float) -> None:
+    # The ball at rest (the analysis and the first labels of the labelling tool use the same
+    # detector). Detector 1.6.1: 81 % / 69 % on the 8 orientations of the fragment run (the
+    # same cause as in flight); here 6 of 8 at 0.5 m and 5 of 8 at 0.7 m.
+    res = _all_results(distance_m, 0.08)[1]
+    assert len(res) == 2 * ORIENTATIONS
+    assert all(r[0] for r in res)
+    assert max(r[1] for r in res if r[1] is not None) <= 2.0 * DESIGN_PX
 
 
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
@@ -189,3 +208,46 @@ def test_edge_points_with_the_arguments_of_1_6_1_give_the_same_points(rays: int)
             assert np.array_equal(got.points, ref[0])
             assert np.array_equal(got.gradients, ref[1])
             assert np.array_equal(got.angles, ref[2])
+
+
+def test_the_edge_of_a_line_across_a_dark_dot_is_the_outline() -> None:
+    # A disc of r = 60 px lit from the left (the right side is dark, its outline a soft edge of
+    # 2 px) with a dark dot 25 px to 35 px right of the centre. With the arguments of 1.6.1 the
+    # edge of the line at angle 0 is the near edge of the dot (its gradient is larger than the
+    # gradient of the soft outline); with ``inside`` it is the outline.
+    h = w = 200
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    d = np.hypot(xx - 100.0, yy - 100.0)
+    shade = 1.0 - 0.7 * (xx - 40.0) / 120.0
+    img = 15.0 + 180.0 * np.clip((60.0 - d) / 2.0, 0.0, 1.0) * shade
+    img = np.where(np.hypot(xx - 130.0, yy - 100.0) <= 5.0, 20.0, img)
+    img = img + np.random.default_rng(4).normal(0.0, 1.0, img.shape)
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    inside = d <= 60.0
+    old = edge_points(img, 100.0, 100.0, 60.0, min_gradient=6.0)
+    new = edge_points(img, 100.0, 100.0, 60.0, min_gradient=6.0, inside=inside)
+    assert old.angles[0] == new.angles[0] == 0.0
+    assert old.points[0, 0] - 100.0 == pytest.approx(25.0, abs=1.0)
+    assert new.points[0, 0] - 100.0 == pytest.approx(59.0, abs=1.5)
+    # The 3 lines that cross the dot move to the outline; the others keep their point of 1.6.1.
+    assert np.array_equal(old.angles, new.angles)
+    crosses = np.abs((old.angles + math.pi) % (2.0 * math.pi) - math.pi) < 0.15
+    assert np.count_nonzero(crosses) == 3
+    assert np.all(np.hypot(*(new.points[crosses] - 100.0).T) > 58.0)
+    assert np.array_equal(old.points[~crosses], new.points[~crosses])
+
+
+def test_the_dark_pixels_of_a_mark_are_found_and_a_plain_disc_has_none() -> None:
+    from flopshot.analysis.detect.classic import mark_pixels
+
+    assert mark_pixels(_disc_with_dot(False), 80.0, 80.0, 40.0, 15.0) is None
+    img = _disc_with_dot(False).astype(np.float64)
+    yy, xx = np.mgrid[0 : img.shape[0], 0 : img.shape[1]]
+    for cx, cy in ((70.0, 70.0), (95.0, 85.0), (75.0, 100.0)):
+        img[np.hypot(xx - cx, yy - cy) <= 5.0] = 20.0
+    got = mark_pixels(img.astype(np.uint8), 80.0, 80.0, 40.0, 15.0)
+    assert got is not None
+    x0, y0, dark = got
+    for cx, cy in ((70, 70), (95, 85), (75, 100)):
+        assert dark[cy - y0, cx - x0]
+    assert not dark[80 - y0, 80 - x0]
