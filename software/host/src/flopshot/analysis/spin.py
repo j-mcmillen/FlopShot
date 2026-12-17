@@ -701,7 +701,8 @@ def measure_spin(
     the reference step (section 8.5). ``v_unit``: the velocity of the fit (unit frame), for the
     direction of the ball; ``None``: no spin values. ``level_sigma_deg``: the level uncertainty
     (``None``: not known, the spin axis then has no uncertainty). ``model_rate_rpm``: the spin
-    rate of the model, for the number of turns (``None``: the smallest rate).
+    rate of the model, for the number of turns (``None``: when more than one number of turns
+    fits the images, no spin with the reason ``turns_unknown``; step 4).
     """
     st = settings or SpinSettings()
     pat = pattern or load_pattern()
