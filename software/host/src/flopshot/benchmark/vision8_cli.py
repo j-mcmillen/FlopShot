@@ -278,9 +278,13 @@ def _write_doc(
     meta: dict[str, Any],
 ) -> None:
     rel = os.path.relpath(Path(data).resolve(), Path(doc).resolve().parent).replace(os.sep, "/")
+    notes_file = Path(data) / vision8.NOTES_FILE
+    notes = notes_file.read_text(encoding="utf-8") if notes_file.is_file() else ""
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text(
-        vision8.markdown(shots, images, meta, data_folder=rel), encoding="utf-8", newline="\n"
+        vision8.markdown(shots, images, meta, data_folder=rel, notes=notes),
+        encoding="utf-8",
+        newline="\n",
     )
 
 

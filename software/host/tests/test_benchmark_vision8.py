@@ -281,6 +281,11 @@ def test_the_command_reports_and_checks_the_data_tables(tmp_path: Path, capsys) 
     doc = tmp_path / "report.md"
     assert cli.main(["report", "--data", str(tmp_path / "data"), "--doc", str(doc)]) == 0
     assert "(data/)" in doc.read_text(encoding="utf-8")
+    assert "## 8. Notes" not in doc.read_text(encoding="utf-8")
+    (tmp_path / "data" / vision8.NOTES_FILE).write_text("A text of a person.", encoding="utf-8")
+    assert cli.main(["report", "--data", str(tmp_path / "data"), "--doc", str(doc)]) == 0
+    text = doc.read_text(encoding="utf-8")
+    assert "## 8. Notes" in text and text.rstrip().endswith("A text of a person.")
     assert (tmp_path / "data" / "cells.csv").is_file()
     bad = [*shots[1:], _shot(record=1, axis_deg=9.0)]
     vision8.write_data(tmp_path / "data", bad, images, meta)

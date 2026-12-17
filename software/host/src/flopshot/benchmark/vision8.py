@@ -597,8 +597,18 @@ def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
+NOTES_FILE = "notes.md"
+"""A text of a person in the data folder. The report gives it as its last section, "8. Notes"
+(for example the analysis of a value of the tables, or numbers of other issues)."""
+
+
 def markdown(
-    shots: Sequence[Shot], images: Sequence[Image], meta: Mapping[str, Any], *, data_folder: str
+    shots: Sequence[Shot],
+    images: Sequence[Image],
+    meta: Mapping[str, Any],
+    *,
+    data_folder: str,
+    notes: str = "",
 ) -> str:
     part = str(meta.get("part", "full"))
     lines = [
@@ -850,6 +860,15 @@ def markdown(
         + ".",
         "",
     ]
+    if notes.strip():
+        lines += [
+            "## 8. Notes",
+            "",
+            f"Written by a person, not by the command (the file `{data_folder}/{NOTES_FILE}`).",
+            "",
+            notes.strip(),
+            "",
+        ]
     return "\n".join(lines)
 
 
