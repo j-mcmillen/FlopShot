@@ -13,8 +13,8 @@ Steps (all thresholds are first values):
    #295; ``mark_edge_index``): a maximum that is the near edge of a dark mark is not used (the
    grey level rises again after it by more than ``EDGE_RISE_FRACTION`` of its drop, and its
    lowest sample is a pixel of the region or of a hole in it, ``filled_region``); the line
-   then takes its outermost other local maximum, or gives no point. A line without a mark
-   keeps its point of version 1.6.1.
+   then takes its outermost other local maximum, if it has one. A line without a mark keeps
+   its point of version 1.6.1.
 5. The circle fit, ``circlefit.fit_circle``.
 5a. Version 1.7.0 (issue #295; ``_fit_without_inner_points``): while the RMS of the residuals
    is more than ``INNER_TRIM_RMS_FRACTION`` (0.06) x ``r``, the fit again without the points
@@ -399,7 +399,7 @@ def edge_points(
     1.6.1 and before, bit for bit. The detector gives a bool image of the shape of ``image``:
     the pixels of the region and of the holes in it (``filled_region``). Then a maximum that is
     the near edge of a dark mark is not used: the edge of its line is the outermost other local
-    maximum, and a line without one gives no point (``mark_edge_index``).
+    maximum (``mark_edge_index``).
     """
     img = np.asarray(image, dtype=np.float32)
     angles = np.linspace(0.0, 2.0 * math.pi, rays, endpoint=False)
@@ -410,18 +410,17 @@ def edge_points(
     grad = -np.gradient(prof, EDGE_STEP_PX, axis=1)
     i = np.argmax(grad[:, 1:-1], axis=1) + 1
     rows = np.arange(rays)
-    line_has_edge = np.ones(rays, dtype=bool)
     if inside is not None:
         h, w = inside.shape
         ix = np.clip(np.rint(px).astype(np.intp), 0, w - 1)
         iy = np.clip(np.rint(py).astype(np.intp), 0, h - 1)
-        i, line_has_edge = mark_edge_index(prof, grad, i, r, min_gradient, inside[iy, ix])
+        i = mark_edge_index(prof, grad, i, r, min_gradient, inside[iy, ix])
     g0, g1, g2 = grad[rows, i - 1], grad[rows, i], grad[rows, i + 1]
     den = g0 - 2.0 * g1 + g2
     safe = np.where(den < 0.0, den, -1.0)
     off = np.where(den < 0.0, 0.5 * (g0 - g2) / safe, 0.0)
     rr = s[i] + off * EDGE_STEP_PX
-    keep = (g1 > min_gradient) & line_has_edge
+    keep = g1 > min_gradient
     pts = np.stack([x + rr * ca, y + rr * sa], axis=1)
     return EdgePoints(pts[keep], g1[keep], angles[keep])
 
@@ -433,12 +432,11 @@ def mark_edge_index(
     r: float,
     min_gradient: float,
     inside: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> np.ndarray:
     """Step 4 of version 1.7.0 (issue #295). ``prof``: the grey levels of the lines (rays x
     samples, from the inside out); ``grad``: their falling gradient; ``i``: the index of the
     maximum of ``grad`` of each line; ``inside`` (bool, the shape of ``prof``): the sample is a
-    pixel of the region or of a hole in it. Returns the index of the edge of each line, and if
-    the line has an edge.
+    pixel of the region or of a hole in it. Returns the index of the edge of each line.
 
     A candidate is a local maximum of ``grad`` of more than ``min_gradient``. Its drop: the
     highest grey level in the ``EDGE_RISE_WINDOW`` / 2 x ``r`` before it, minus the lowest grey
@@ -447,16 +445,17 @@ def mark_edge_index(
     a dark mark if its rise is more than ``EDGE_RISE_FRACTION`` x its drop (the grey level comes
     back on the far side of the mark) and its lowest sample is ``inside`` (a mark is in the ball
     image; a gap to another bright object is not). The edge of a line is ``i`` if ``i`` is not
-    the near edge of a mark, else the outermost candidate that is not; a line without such a
-    candidate has no edge. Thus a line without a mark keeps the point of version 1.6.1."""
+    the near edge of a mark, else the outermost candidate that is not; if there is no such
+    candidate, ``i`` (step 5a and the outlier step of ``fit_circle`` then remove the point; the
+    sector of a removed point does not go into step 6a). Thus a line without a mark keeps the
+    point of version 1.6.1."""
     rays, n = prof.shape
     win = max(4, round(EDGE_RISE_WINDOW * r / EDGE_STEP_PX))
     g0, g1, g2 = grad[:, :-2], grad[:, 1:-1], grad[:, 2:]
     pr, pc = np.nonzero((g1 > g0) & (g1 >= g2) & (g1 > min_gradient))
     pc = pc + 1
-    found = np.ones(rays, dtype=bool)
     if pr.size == 0:
-        return i, found
+        return i
     k = np.arange(pr.size)
     after_idx = np.minimum(pc[:, None] + 1 + np.arange(win)[None, :], n - 1)
     after = prof[pr[:, None], after_idx]
@@ -472,12 +471,10 @@ def mark_edge_index(
     max_is_mark = np.zeros(rays, dtype=bool)
     max_is_mark[pr[mark & (pc == i[pr])]] = True
     if not max_is_mark.any():
-        return i, found
+        return i
     outer = np.full(rays, -1, dtype=np.intp)
     np.maximum.at(outer, pr[~mark], pc[~mark])
-    out = np.where(max_is_mark, outer, i)
-    found = out >= 0
-    return np.where(found, out, i), found
+    return np.where(max_is_mark & (outer >= 0), outer, i)
 
 
 def filled_region(
