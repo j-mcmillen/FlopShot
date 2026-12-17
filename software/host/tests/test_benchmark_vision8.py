@@ -3,11 +3,16 @@ synthetic marked ball, the rows and the check of ``flopshot.benchmark.vision8``,
 ``flopshot-benchmark-v8`` on one shot.
 
 - The spin sets are not in ``SETS`` (the manifest and the hashes of the other sets do not
-  change); the two spin sets have the same shots and balls, only the placement error differs.
+  change). The two spin sets have the same shot data and the same orientation of each ball at
+  rest, and differ by the placement error of the dots and by the image noise (the session seeds
+  come from the set seeds). Each ball (its placement error) is the same at 0.5 m and at 0.7 m:
+  52 different balls in ``spin-placed``, not 104. ``flopshot-synth sets`` knows the spin sets
+  (``--list``, ``--verify``) and does not put them into the manifest of the package.
 - ``placed_pattern``: the nominal dots without a placement error, and a placement error of the
   stated size.
 - A marked ball gets the ball label ``marked`` (``labels.json`` and ``notes.ball``).
-- The errors, the readings and the rules of the check, with shots made by hand.
+- The errors, the readings and the rules of the check, with shots made by hand, also on empty
+  and partial data (rule 0) and with values that are not finite numbers.
 - The CSV files give the same rows; the report has the sections.
 """
 
@@ -64,6 +69,25 @@ def _shot(**kw: object) -> Shot:
     )
     base.update(kw)
     return Shot(**base)  # type: ignore[arg-type]
+
+
+def _part(part: str) -> tuple[list[Shot], list[Image]]:
+    """All the shots of a part (each with a good measured spin) and 3 good images of each
+    camera of each shot set and distance."""
+    shots = [
+        _shot(set=name, distance_m=d, record=k)
+        for name, n in vision8.part_counts(part).items()
+        for d in vision8.DISTANCES_M
+        for k in range(1, n + 1)
+    ]
+    images = [
+        _image(set=name, distance_m=d, camera=c, error_deg=1.0 + 0.1 * k)
+        for name in vision8.part_counts(part)
+        for d in vision8.DISTANCES_M
+        for c in "ab"
+        for k in range(3)
+    ]
+    return shots, images
 
 
 def _image(**kw: object) -> Image:
@@ -188,39 +212,113 @@ def test_the_errors_and_the_readings() -> None:
 
 
 def test_the_check_of_the_rules() -> None:
-    good = [_shot(record=k, distance_m=d) for d in (0.5, 0.7) for k in range(1, 21)]
-    imgs = [
-        _image(distance_m=d, camera=c, error_deg=1.0 + 0.1 * k)
-        for d in (0.5, 0.7)
-        for c in "ab"
-        for k in range(20)
-    ]
-    lines = check(good, imgs, "full")
+    good, imgs = _part("full")
+    assert len(good) == 4 * 52
+    lines = check(good, imgs, "full", complete=True)
     assert all(line.ok for line in lines)
-    assert {line.rule for line in lines} == {1, 2, 3, 4}
-    # Rule 1: one measured value outside.
-    bad = [*good[1:], _shot(record=1, rate_rpm=7000.0)]
-    assert not next(line for line in check(bad, imgs, "full") if line.rule == 1).ok
-    # Shots of the nominal set do not count.
-    nom = [*good, _shot(set="spin-nominal", rate_rpm=7000.0)]
-    assert all(line.ok for line in check(nom, imgs, "full"))
+    assert {line.rule for line in lines} == {0, 1, 2, 3, 4}
+
+    def rule(shots, images, n, part="full", complete=True):
+        return [line.ok for line in check(shots, images, part, complete=complete) if line.rule == n]
+
+    # Rule 1: one measured value outside, also at exactly the limit.
+    bad = [*good[1:], replace(good[0], rate_rpm=7000.0)]
+    assert rule(bad, imgs, 1) == [False]
+    assert rule([*good[1:], replace(good[0], rate_rpm=6600.0)], imgs, 1) == [False]
+    # Shots of the nominal set do not count for the rules 1 to 4.
+    nom = [replace(s, rate_rpm=7000.0) if s.set == "spin-nominal" else s for s in good]
+    assert all(line.ok for line in check(nom, imgs, "full", complete=True))
     # Rule 3 of the full part: 85 of 100 of the shots with a measured spin.
     few = [
         replace(s, method="model", reason="no_images")
-        if s.record <= 4 and s.distance_m == 0.5
+        if s.record <= 8 and s.distance_m == 0.5 and s.set == "spin-placed"
         else s
         for s in good
     ]
-    r3 = [line for line in check(few, imgs, "full") if line.rule == 3]
-    assert [line.ok for line in r3] == [False, True]
+    assert rule(few, imgs, 3) == [False, True]
     # Rule 3 of the ci part: the count of reading (a).
-    ci = good[:6] + good[20:26]
-    assert next(line for line in check(ci, imgs, "ci") if line.rule == 3).ok
-    assert not next(line for line in check(ci[:10], imgs, "ci") if line.rule == 3).ok
+    ci, ci_imgs = _part("ci")
+    assert rule(ci, ci_imgs, 3, "ci") == [True]
+    two_bad = [replace(s, rate_rpm=7000.0) if s.record == 1 else s for s in ci]
+    assert rule(two_bad, ci_imgs, 3, "ci") == [False]
     # Rule 4: one image above 5 degrees.
     worse = [*imgs, _image(error_deg=5.5)]
-    r4 = [line for line in check(good, worse, "full") if line.rule == 4]
-    assert [line.ok for line in r4] == [False, True, True, True]
+    assert rule(good, worse, 4) == [False, True, True, True]
+
+
+def test_the_check_on_empty_and_partial_data() -> None:
+    """Rule 0 (finding 1 of the review of #304): a partial or empty run does not pass."""
+    good, imgs = _part("full")
+    ci, ci_imgs = _part("ci")
+
+    def ok(shots, images, part="full", complete=True) -> bool:
+        return all(line.ok for line in check(shots, images, part, complete=complete))
+
+    def rule0(shots, part="full", complete=True) -> bool:
+        lines = check(shots, imgs, part, complete=complete)
+        return next(line for line in lines if line.rule == 0).ok
+
+    assert ok(good, imgs) and ok(ci, ci_imgs, "ci")
+    # Empty data.
+    assert not ok([], [])
+    assert not ok([], [], "ci")
+    lines = check([], [], "full", complete=True)
+    assert not next(line for line in lines if line.rule == 1).ok
+    assert [line.ok for line in lines if line.rule == 4] == [False] * 4
+    # One distance missing.
+    assert not rule0([s for s in good if s.distance_m != 0.7])
+    # 3 shots only of each set and distance (--count 3).
+    assert not rule0([s for s in good if s.record <= 3])
+    # No rows of spin-placed (--set spin-nominal), and no rows of spin-nominal.
+    assert not rule0([s for s in good if s.set != "spin-placed"])
+    assert not ok([s for s in good if s.set != "spin-placed"], imgs)
+    assert not rule0([s for s in good if s.set != "spin-nominal"])
+    # A shot that is not in the part, or the same record two times.
+    assert not rule0([*good, _shot(record=53)])
+    assert not rule0([*good[1:], good[1]])
+    # No image of camera B: rule 4 fails for camera B.
+    no_b = [i for i in imgs if i.camera != "b"]
+    r4 = {
+        line.text.split(":")[0]: line.ok
+        for line in check(good, no_b, "full", complete=True)
+        if line.rule == 4
+    }
+    assert r4 == {
+        "0.5 m camera A": True,
+        "0.5 m camera B": False,
+        "0.7 m camera A": True,
+        "0.7 m camera B": False,
+    }
+    # Images of camera B without an orientation (all with a reason): the same.
+    no_orient = [
+        replace(i, error_deg=None, reason="saturated") if i.camera == "b" else i for i in imgs
+    ]
+    assert not ok(good, no_orient)
+    # 11 of 12 records of the part ci.
+    assert not rule0(ci[1:], "ci")
+    assert not ok(ci[1:], ci_imgs, "ci")
+    # The run is not complete.
+    assert not rule0(good, complete=False)
+    with pytest.raises(ValueError):
+        check(good, imgs, "other", complete=True)
+
+
+def test_a_value_that_is_not_finite_is_outside() -> None:
+    """Finding 7 of the review of #304: a ``nan`` (a CSV file edited by hand) is outside."""
+    nan = float("nan")
+    assert _shot(rate_rpm=nan).outside and not _shot(rate_rpm=nan).inside_a
+    assert _shot(axis_deg=nan).outside
+    assert _shot(truth_rate_rpm=nan).outside
+    assert _shot(axis_deg=float("inf")).outside
+    good, imgs = _part("full")
+    bad = [replace(good[0], rate_rpm=nan), *good[1:]]
+    assert not all(line.ok for line in check(bad, imgs, "full", complete=True))
+    nan_img = [replace(imgs[0], error_deg=nan), *imgs[1:]]
+    assert not all(line.ok for line in check(good, nan_img, "full", complete=True))
+    # Through the CSV file.
+    text = vision8.shots_csv([good[0]]).replace("6060.0", "nan")
+    (row,) = vision8.read_shots_csv(text)
+    assert row.outside
 
 
 def test_the_csv_files_give_the_same_rows() -> None:
@@ -242,10 +340,9 @@ def test_the_csv_files_give_the_same_rows() -> None:
 
 
 def test_the_report_has_the_sections_and_the_result() -> None:
-    shots = [_shot(record=k, distance_m=d) for d in (0.5, 0.7) for k in range(1, 7)]
-    shots.append(_shot(set="spin-nominal", record=1))
-    shots.append(_shot(record=9, method="model", reason="no_images", image_reasons="touches:8"))
-    images = [_image(), _image(camera="b", reason="touches", error_deg=None)]
+    shots, images = _part("ci")
+    shots[5] = replace(shots[5], method="model", reason="no_images", image_reasons="touches:8")
+    images.append(_image(camera="b", reason="touches", error_deg=None))
     meta = {
         "part": "ci",
         "analysis_versions": ["0.9.0"],
@@ -255,6 +352,7 @@ def test_the_report_has_the_sections_and_the_result() -> None:
         "sets": {"spin-placed": {"seed": 72111, "session_seeds": [1]}},
         "time_s": {"wall": 1.0, "render": 1.0, "render_in_run": 1.0, "analysis": 1.0},
         "load": "none",
+        "complete": True,
     }
     text = vision8.markdown(shots, images, meta, data_folder="data")
     for head in (
@@ -267,14 +365,22 @@ def test_the_report_has_the_sections_and_the_result() -> None:
         "## 7. Number of turns",
     ):
         assert head in text
-    assert "record 9 7i no_images (touches:8)" in text
+    assert "record 6 7i no_images (touches:8)" in text
     assert "**The check of the targets (ci): pass.**" in text
+    assert "on 1 process (render" in text and "1 processes" not in text
+    assert "the limit or more" in text and "only a part of the limit" in text
+    # A run of a part of the shots (for example --count 1) does not write "pass".
+    part = vision8.markdown([s for s in shots if s.record == 1], images, meta, data_folder="d")
+    assert "**The check of the targets (ci): fail.**" in part
+    assert "FAIL rule 0" in part
+    # A run that is not complete does not write "pass".
+    open_run = vision8.markdown(shots, images, {**meta, "complete": False}, data_folder="d")
+    assert "**The check of the targets (ci): fail.**" in open_run
 
 
 def test_the_command_reports_and_checks_the_data_tables(tmp_path: Path, capsys) -> None:
-    shots = [_shot(record=k, distance_m=d) for d in (0.5, 0.7) for k in range(1, 7)]
-    images = [_image(distance_m=d, camera=c) for d in (0.5, 0.7) for c in "ab"]
-    meta = {"part": "ci", "analysis_versions": ["0.9.0"], "jobs": 1, "time_s": {}}
+    shots, images = _part("ci")
+    meta = {"part": "ci", "analysis_versions": ["0.9.0"], "jobs": 1, "time_s": {}, "complete": True}
     vision8.write_data(tmp_path / "data", shots, images, meta)
     assert cli.main(["check", "--data", str(tmp_path / "data")]) == 0
     assert "Check of the targets (ci): pass" in capsys.readouterr().out
@@ -289,6 +395,11 @@ def test_the_command_reports_and_checks_the_data_tables(tmp_path: Path, capsys) 
     assert (tmp_path / "data" / "cells.csv").is_file()
     bad = [*shots[1:], _shot(record=1, axis_deg=9.0)]
     vision8.write_data(tmp_path / "data", bad, images, meta)
+    assert cli.main(["check", "--data", str(tmp_path / "data")]) == 1
+    # A partial run: 11 of 12 shots, or a run that is not complete.
+    vision8.write_data(tmp_path / "data", shots[1:], images, meta)
+    assert cli.main(["check", "--data", str(tmp_path / "data")]) == 1
+    vision8.write_data(tmp_path / "data", shots, images, {**meta, "complete": False})
     assert cli.main(["check", "--data", str(tmp_path / "data")]) == 1
     assert cli.main(["check", "--data", str(tmp_path / "missing")]) == 1
     assert (

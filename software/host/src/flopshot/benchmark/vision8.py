@@ -22,14 +22,25 @@ Which shots count (the decision of this task; vision-benchmark-vision-8.md secti
   10 %, spin axis 3 degrees), whatever the status. Reading (b): reading (a), and the two values
   have the status ``measured``. The rules use reading (a); the report gives both.
 
-The rules of ``check`` (the set ``spin-placed``, each distance):
+The rules of ``check``:
 
-1. No measured spin value (each status) has an error of more than its limit.
+0. The shots are the part (``complete_line``): each set of the part at each profile of
+   ``PROFILES`` and each distance of ``DISTANCES_M``, with the number of shots of the part
+   (``part_counts``), no other shot, and the run is complete (``complete`` of ``run.json``). A
+   run of a part of the sets, shots or distances (``--set``, ``--count``, ``--distance``) does
+   not pass.
+
+The other rules apply to the set ``spin-placed``, each distance:
+
+1. No measured spin value (each status) has an error of the limit or more. A value that is not
+   a finite number counts as outside.
 2. Reading (a) for 95 of 100 of the shots with a measured spin (``TARGETS``).
 3. ``COVERAGE_MIN`` of the shots have a measured spin (part ``full``), or at least
    ``CI_MEASURED_MIN`` shots of the part ``ci`` are inside by reading (a).
 4. The orientation error of one image, for each camera: 95 % within ``ORIENT_P95_MAX_DEG`` and
-   none above ``ORIENT_MAX_DEG``.
+   none above ``ORIENT_MAX_DEG``. A camera without an image with an orientation fails. This is
+   only a part of the limit of vision-design.md section 8.7.1: the median (2 degrees) and the
+   limit of the nominal dots (0.5 degrees, set ``spin-nominal``) are not checked.
 """
 
 from __future__ import annotations
@@ -156,12 +167,15 @@ class Shot:
 
     @property
     def outside(self) -> bool:
-        """A measured spin value with an error of more than its limit (rule 1). A spin axis
-        ``None`` (a spin rate of less than 100 RPM) is outside: the truth has an axis."""
+        """A measured spin value with an error of its limit or more (rule 1). A spin axis
+        ``None`` (a spin rate of less than 100 RPM) is outside: the truth has an axis. An error
+        that is not a finite number (for example a ``nan`` in a CSV file) is outside."""
         if not self.measured_spin:
             return False
         r, a = self.rate_err_pct, self.axis_err_deg
-        return r is None or a is None or abs(r) >= RATE_LIMIT_PCT or abs(a) >= AXIS_LIMIT_DEG
+        if r is None or a is None or not (math.isfinite(r) and math.isfinite(a)):
+            return True
+        return abs(r) >= RATE_LIMIT_PCT or abs(a) >= AXIS_LIMIT_DEG
 
     @property
     def inside_a(self) -> bool:
@@ -485,16 +499,67 @@ class CheckLine:
     text: str
 
 
-def check(shots: Sequence[Shot], images: Sequence[Image], part: str) -> list[CheckLine]:
-    """The rules of the module text on the set ``spin-placed``."""
+#: The cameras of rule 4.
+CAMERAS: tuple[str, ...] = ("a", "b")
+
+
+def part_counts(part: str) -> dict[str, int]:
+    """The number of shots of each set of a part at each profile and distance (``PARTS``; for
+    the part without a count, the ``full`` size of ``flopshot.synth.sets.plan.SPIN_SETS``)."""
+    from flopshot.synth.sets.plan import SPIN_SETS
+
+    p = PARTS[part]
+    return {n: p.count if p.count is not None else SPIN_SETS[n].counts["full"] for n in p.sets}
+
+
+def _mm(d: float) -> float:
+    return round(float(d), 3)
+
+
+def complete_line(shots: Sequence[Shot], part: str, complete: bool) -> CheckLine:
+    """Rule 0: each set of the part at each profile of ``PROFILES`` and each distance of
+    ``DISTANCES_M`` has the records 1 to the number of shots of the part, there is no other
+    shot, and the run is complete (``complete``: the value of ``run.json``)."""
+    want = part_counts(part)
+    have: dict[tuple[str, float, str], list[int]] = {}
+    for s in shots:
+        have.setdefault((s.profile, _mm(s.distance_m), s.set), []).append(s.record)
+    wrong = []
+    for profile in PROFILES:
+        for d in DISTANCES_M:
+            for name, n in want.items():
+                got = have.pop((profile, _mm(d), name), [])
+                if sorted(got) != list(range(1, n + 1)):
+                    wrong.append(f"{profile} {d:g} m {name}: {len(got)} of {n} shots")
+    wrong += [f"{p} {d:g} m {n}: not in the part" for (p, d, n) in sorted(have)]
+    if not complete:
+        wrong.append("the run is not complete")
+    total = len(PROFILES) * len(DISTANCES_M) * sum(want.values())
+    return CheckLine(
+        0,
+        not wrong and len(shots) == total,
+        f"the shots of the part: {len(shots)} of {total}"
+        + (f" ({'; '.join(wrong[:10])})" if wrong else ""),
+    )
+
+
+def check(
+    shots: Sequence[Shot], images: Sequence[Image], part: str, *, complete: bool
+) -> list[CheckLine]:
+    """The rules of the module text: rule 0 on all the shots, the other rules on the set
+    ``spin-placed``. ``complete``: the value ``complete`` of ``run.json``."""
+    if part not in PARTS:
+        raise ValueError(f"unknown part {part!r}")
     rows = [s for s in shots if s.set == TARGET_SET]
-    lines = []
+    lines = [complete_line(shots, part, complete)]
     out = [s for s in rows if s.outside]
     lines.append(
         CheckLine(
             1,
-            not out,
-            f"measured spin values outside the limits: {len(out)}"
+            not out and bool(rows),
+            "no shots"
+            if not rows
+            else f"measured spin values outside the limits: {len(out)}"
             + (
                 " ("
                 + ", ".join(f"{s.distance_m:g} m record {s.record} {s.club}" for s in out[:10])
@@ -538,17 +603,29 @@ def check(shots: Sequence[Shot], images: Sequence[Image], part: str) -> list[Che
                     f"{d:g} m: shots with a measured spin {n} of {len(sub)}, {req} required",
                 )
             )
-    for (set_name, d, cam), errs in sorted(_image_groups(images).items()):
-        if set_name != TARGET_SET:
+    groups = {
+        (_mm(d), cam): errs
+        for (set_name, d, cam), errs in _image_groups(images).items()
+        if set_name == TARGET_SET
+    }
+    keys = sorted({(_mm(d), cam) for d in DISTANCES_M for cam in CAMERAS} | set(groups))
+    for d, cam in keys:
+        errs = groups.get((d, cam), [])
+        if not errs:
+            lines.append(
+                CheckLine(4, False, f"{d:g} m camera {cam.upper()}: no image with an orientation")
+            )
             continue
+        bad = sum(1 for e in errs if not math.isfinite(e))
         p95, mx = _pct(errs, 95), max(errs)
         lines.append(
             CheckLine(
                 4,
-                p95 is not None and p95 <= ORIENT_P95_MAX_DEG and mx <= ORIENT_MAX_DEG,
+                bad == 0 and p95 is not None and p95 <= ORIENT_P95_MAX_DEG and mx <= ORIENT_MAX_DEG,
                 f"{d:g} m camera {cam.upper()}: orientation error 95 % {p95:.2f} deg "
                 f"(at most {ORIENT_P95_MAX_DEG:g}), largest {mx:.2f} deg "
-                f"(at most {ORIENT_MAX_DEG:g}), {len(errs)} images",
+                f"(at most {ORIENT_MAX_DEG:g}), {len(errs)} images"
+                + (f", {bad} not a finite number" if bad else ""),
             )
         )
     return lines
@@ -561,6 +638,10 @@ def _table(head: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
     out = ["| " + " | ".join(head) + " |", "| " + " | ".join("---" for _ in head) + " |"]
     out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
     return out
+
+
+def _processes(jobs: Any) -> str:
+    return "1 process" if jobs == 1 else f"{jobs} processes"
 
 
 def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -587,7 +668,7 @@ def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
         ("Sets and seeds", sets or "-"),
         (
             "Time",
-            f"{t.get('wall', '-')} s on {meta.get('jobs')} processes (render "
+            f"{t.get('wall', '-')} s on {_processes(meta.get('jobs'))} (render "
             f"{t.get('render', '-')} s, of which {t.get('render_in_run', '-')} s in this run; "
             f"analysis {t.get('analysis', '-')} s; sums of the processes)",
         ),
@@ -655,19 +736,35 @@ def markdown(
         "- A spin axis error is the difference of the angles (degrees). A measured spin without "
         "a spin axis (a spin rate of less than 100 RPM) is outside.",
         "",
-        "The rules (the set `spin-placed`, each distance):",
+        "The rules:",
         "",
-        "1. No measured spin value (each status) has an error of more than its limit.",
+        "0. The shots are the part: each set of the part at each distance (0.5 m and 0.7 m) "
+        "with all its shots, no other shot, and the run is complete. A run of only a part of the "
+        "sets, shots or distances does not pass.",
+        "",
+        "The other rules apply to the set `spin-placed`, each distance:",
+        "",
+        "1. No measured spin value (each status) has an error of the limit or more. A value that "
+        "is not a finite number counts as outside.",
         "2. Reading (a) for 95 of 100 of the shots with a measured spin.",
         f"3. Part `full`: {round(COVERAGE_MIN * 100)} of 100 of the shots or more have a measured "
         f"spin. Part `ci`: {CI_MEASURED_MIN} shots or more of the part inside by reading (a).",
         f"4. The orientation error of one image, for each camera: 95 % of the images within "
-        f"{ORIENT_P95_MAX_DEG:g} degrees and none above {ORIENT_MAX_DEG:g} degrees.",
+        f"{ORIENT_P95_MAX_DEG:g} degrees and none above {ORIENT_MAX_DEG:g} degrees. A camera "
+        "without an image with an orientation fails.",
+        "",
+        "Rule 4 checks only a part of the limit of the orientation error of one image of "
+        "vision-design.md section 8.7.1: the 95 % value and the largest value of the set "
+        "`spin-placed`. The median of 2 degrees and the limit of 0.5 degrees of the nominal dots "
+        f"(set `{NOMINAL_SET}`) are not checked. The set `{NOMINAL_SET}` breaks the limit of the "
+        "nominal dots: one shot at 0.5 m has an orientation error of approximately 23 degrees in "
+        "each image (a near-symmetry of the visible dots; the spin of that shot is correct; "
+        "section 5 and section 8).",
         "",
         "Result:",
         "",
     ]
-    res = check(shots, images, part)
+    res = check(shots, images, part, complete=meta.get("complete") is True)
     lines += [f"- {'PASS' if c.ok else 'FAIL'} rule {c.rule}: {c.text}" for c in res]
     ok = all(c.ok for c in res)
     lines += ["", f"**The check of the targets ({part}): {'pass' if ok else 'fail'}.**", ""]
@@ -677,7 +774,7 @@ def markdown(
         "## 3. Errors by set, distance and club group",
         "",
         "Measured: shots with a measured spin. Outside: measured spin values with an error of "
-        "more than the limit (rule 1). Required: 95 of 100 of the shots with a measured spin. "
+        "the limit or more (rule 1). Required: 95 of 100 of the shots with a measured spin. "
         "Errors: absolute values. z: the error divided by the uncertainty (an honest "
         "uncertainty gives an RMS of approximately 1 and few values above 3); the uncertainty of "
         "the spin axis contains the uncertainty of the level. `driver-low`: driver shots of "
@@ -725,9 +822,11 @@ def markdown(
         "## 4. Shots without a measured spin, and the status",
         "",
         "Reason: the reason of the spin step (`no_images`: too few moving ball images give an "
-        "orientation; `few_orientations`, `fit_failed`), or `no_fit` (the fit of the trajectory "
-        "is not `ok`: the spin step does not run). Image reasons: the reasons of the images of "
-        "the shot (vision-design.md section 8.7.1 step 4). Status: of the measured spin rate.",
+        "orientation; `no_anchor`, `few_orientations`, `fit_failed`, `rate_too_high`, "
+        "`turns_unknown`, `error`: vision-design.md section 8.7.1 step 6), or `no_fit` (the fit "
+        "of the trajectory is not `ok`: the spin step does not run). Image reasons: the "
+        "reasons of the images of the shot (vision-design.md section 8.7.1 step 4). Status: of "
+        "the measured spin rate.",
         "",
     ]
     rows = []
@@ -811,9 +910,9 @@ def markdown(
         f"The time of `analyse_record` for each shot, against the live budget of "
         f"{TIME_BUDGET_S:g} s (reported, not a rule). The mark fields of the pattern are made "
         "before the first shot of each process. The run had "
-        f'{meta.get("jobs")} processes at the same time (row "Load" of section 1): a time '
-        "with more than one process is longer than the time of a computer that does only this "
-        "analysis.",
+        f'{_processes(meta.get("jobs"))} at the same time (row "Load" of section 1): a time '
+        "with more than one process, or with other work on the computer, is longer than the "
+        "time of a computer that does only this analysis.",
         "",
     ]
     rows = []

@@ -266,7 +266,7 @@ def do_run(args: argparse.Namespace) -> int:
         return 1
     print(f"{len(shots)} shots in {meta['time_s']['wall']:.0f} s. Data: {args.data}.")
     if args.check:
-        return _print_check(shots, images, part.name)
+        return _print_check(shots, images, part.name, complete=meta["complete"] is True)
     return 0
 
 
@@ -288,8 +288,14 @@ def _write_doc(
     )
 
 
-def _print_check(shots: Sequence[vision8.Shot], images: Sequence[vision8.Image], part: str) -> int:
-    lines = vision8.check(shots, images, part)
+def _print_check(
+    shots: Sequence[vision8.Shot],
+    images: Sequence[vision8.Image],
+    part: str,
+    *,
+    complete: bool,
+) -> int:
+    lines = vision8.check(shots, images, part, complete=complete)
     for line in lines:
         print(f"{'PASS' if line.ok else 'FAIL'} rule {line.rule}: {line.text}")
     ok = all(line.ok for line in lines)
@@ -315,7 +321,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"Report: {args.doc}")
         return 0
-    return _print_check(shots, images, args.part or meta.get("part", "full"))
+    part = args.part or meta.get("part", "full")
+    if part not in vision8.PARTS:
+        print(f"flopshot-benchmark-v8: unknown part {part!r} in run.json", file=sys.stderr)
+        return 1
+    return _print_check(shots, images, part, complete=meta.get("complete") is True)
 
 
 if __name__ == "__main__":
