@@ -29,7 +29,10 @@ from flopshot.core.analysis import (
     task_number,
 )
 from flopshot.core.config import CoreConfig
+from flopshot.core.core import Core
+from flopshot.core.jobs import JobDone
 from flopshot.runner import cli
+from flopshot.storage.disk import DiskLevel, DiskStatus
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session
 from flopshot.storage.results import check_analysis_object
@@ -586,6 +589,73 @@ def test_the_session_end_names_the_records_that_its_wait_did_not_cover(
     assert any("1 shot records have no live analysis result (records 1)" in t for t in texts)
 
 
+def test_a_write_result_during_the_wait_of_the_session_end_can_check_the_disk(
+    tmp_path: Path,
+) -> None:
+    """Issue #293: the write result of a shot record comes during the wait of the live
+    analysis at the session end (a slow computer). Its check of the free disk space needs the
+    disk job runner: the runner closes after the wait. The record gets its live analysis and
+    its output, and the session end has no error."""
+    rig = _real_writer_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    bridge = rig.core.opengolfsim
+    assert isinstance(bridge, FakeBridge)
+    writer = rig.real_writer  # type: ignore[attr-defined]
+    gate = threading.Event()
+    real_write = writer._write_record
+
+    def held_write(record: Any, t0: float) -> Any:
+        gate.wait(10.0)  # the record is written only when the wait of the session end starts
+        return real_write(record, t0)
+
+    writer._write_record = held_write
+    real_finish = rig.core._finish_live_analysis
+    disk_closed_at_wait: list[bool] = []
+
+    # A disk result that comes during the wait is dropped: low free space, which gives a
+    # warning and a disk status event if the core handles it.
+    late_disk = JobDone("disk", DiskStatus(tmp_path, 5 * 10**9, 500 * 10**9, DiskLevel.LOW))
+
+    def finish(limit_s: float) -> None:
+        disk_closed_at_wait.append(rig.disk_jobs.closed)
+        assert writer.pending >= 1  # the record is not written yet
+        rig.core.put(late_disk)
+        gate.set()  # its WRITTEN result comes during the wait
+        real_finish(limit_s)
+
+    rig.core._finish_live_analysis = finish  # type: ignore[method-assign]
+    try:
+        _one_shot(rig)
+        level_before = rig.core.disk_level
+        disk_events_before = len([e for e in rig.events if isinstance(e, out.DiskStatusEvent)])
+        rig.core._link = None  # no grace time at the end
+        rig.core.end_session()
+    finally:
+        gate.set()
+        writer.close(10.0)
+    assert disk_closed_at_wait == [False]
+    assert rig.disk_jobs.closed  # the runner closes at the end
+    assert "disk" in [d.tag for d in rig.disk_jobs.after_close]  # the check of the late record
+    (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+    assert event.ok and event.number == 1
+    assert bridge.written == [(1, True)]
+    texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+    assert not any("have no live analysis result" in t for t in texts)
+    # The late disk result: read from the inbox and dropped (no event, no warning).
+    assert late_disk not in _inbox_items(rig.core)
+    assert rig.core.disk_level == level_before
+    disk_events = [e for e in rig.events if isinstance(e, out.DiskStatusEvent)]
+    assert len(disk_events) == disk_events_before
+    disk_texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "disk"]
+    assert not any("less than 10 GB" in t for t in disk_texts)
+
+
+def _inbox_items(core: Core) -> list[object]:
+    items: list[object] = []
+    while not core.inbox.empty():
+        items.append(core.inbox.get_nowait())
+    return items
+
+
 # ---------------------------------------------------------------- the app (played shots)
 
 
@@ -652,6 +722,45 @@ def test_a_played_shot_gets_the_live_result_of_the_replay_tool(
         assert replay["result"] == obj["result"]
         assert replay["shot"] == obj["shot"]
         assert replay["cameras_used"] == obj["cameras_used"]
+
+
+def test_played_shots_written_during_the_wait_of_the_session_end_get_their_result(
+    source: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #293, in the app: a slow writer gives the write results of the shot records only
+    when the wait of the live analysis at the session end starts. Each record gets its live
+    result and the session end has no error. The hold is an event, not a time: the test does
+    not depend on the speed of the computer."""
+    started = threading.Event()
+    real_write = StorageWriter._write_record
+    real_finish = Core._finish_live_analysis
+
+    def held_write(self: StorageWriter, record: Any, t0: float) -> Any:
+        if record.kind == "shot":
+            started.wait(10.0)
+        return real_write(self, record, t0)
+
+    def finish(self: Core, limit_s: float) -> None:
+        started.set()
+        real_finish(self, limit_s)
+
+    monkeypatch.setattr(StorageWriter, "_write_record", held_write)
+    monkeypatch.setattr(Core, "_finish_live_analysis", finish)
+    data_root = tmp_path / "data"
+    args = ["--sim", "--play", str(source), "--every", "1", "--data-root", str(data_root)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    capsys.readouterr()
+    assert started.is_set()
+    assert "job runner is closed" not in caplog.text
+    data = read_session(_played(data_root))
+    shots = [ref for ref in data.records if ref.kind == "shot"]
+    assert len(shots) == 2
+    for ref in shots:
+        assert sorted(p.name for p in ref.path.glob("analysis*.json")) == ["analysis.json"]
 
 
 def test_no_live_analysis_writes_no_result(
