@@ -511,7 +511,9 @@ def test_a_new_session_stops_an_arm_that_a_crashed_app_left(e2e: EndToEnd) -> No
     e2e.proxy.events.arm_state.connect(lambda arm: seen.append((e2e.arm_text(), e2e.ctl.armed)))
     e2e.start_from_the_dialog()  # waits until the state is "idle" and the app can arm
     assert not e2e.ctl.armed
-    assert e2e.arm_lines() == [] and "stop" in e2e.sent()
+    # The link.log writer has its own thread: wait for the stop line in the file.
+    e2e.wait(lambda: "stop" in e2e.sent(), what="stop in link.log")
+    assert e2e.arm_lines() == []
     assert e2e.arm_text() == "NOT ARMED"
     assert seen and seen[0][0].startswith("MAYBE ARMED")
     assert not [text for text, armed in seen if armed and text.startswith("NOT ARMED")], seen
