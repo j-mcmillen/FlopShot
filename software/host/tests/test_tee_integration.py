@@ -209,12 +209,17 @@ def test_health_check_fault_when_the_flash_does_not_light(
         scene.flash_lights = False  # the watch flashes do not light the scene
     app, events, _ = _start(tmp_path, s)
     try:
+        # Each session sends one stop at its start, before Ready. Count the stops when that
+        # stop is in link.log (the writer thread writes the file a short time after the send).
+        _wait(lambda: "stop" in _sent(app), what="the stop of the session start in link.log")
+        stops = _sent(app).count("stop")
         app.command(cmd.Ready())
         fault = events.wait(out.FaultRaised, timeout=10)[0]
         assert "Watch flash not seen" in fault.text and not fault.power_off
         events.wait(out.TeeEvent, pred=lambda e: e.flash_ok is False)
+        # The fault sends one more stop.
+        _wait(lambda: _sent(app).count("stop") > stops, what="the stop of the fault in link.log")
         _wait(lambda: not s.server.controller.armed, what="disarmed")
-        _wait(lambda: "stop" in _sent(app), what="stop in link.log")  # the writer thread
         events.wait(out.ArmState, pred=lambda e: e.state == "fault")
         assert "ball present" not in _sent(app)
     finally:
