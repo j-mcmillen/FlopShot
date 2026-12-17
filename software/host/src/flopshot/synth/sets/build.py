@@ -37,6 +37,7 @@ from flopshot.synth.objects import (
     club_shot,
     record_spec,
 )
+from flopshot.synth.objects.marked import placed_pattern
 from flopshot.synth.parallel import RenderPool, check_workers
 from flopshot.synth.projection import BallProjection
 from flopshot.synth.session import (
@@ -89,7 +90,7 @@ def session_name(set_name: str, plan: plans.SessionPlan, profile: str, distance_
 
 def session_seed(set_name: str, profile: str, distance_m: float, index: int) -> int:
     """The seed of a session: different for each set, profile, distance and session."""
-    d = plans.SETS[set_name]
+    d = plans.set_def(set_name)
     p = list(PROFILES).index(profile)
     k = min(range(len(plans.DISTANCES_M)), key=lambda i: abs(plans.DISTANCES_M[i] - distance_m))
     if not math.isclose(plans.DISTANCES_M[k], distance_m, abs_tol=1e-9):
@@ -266,11 +267,16 @@ def session_spec(
             # The contact phase of the club model: the flashes are placed from the impact.
             shot = club_shot(shot, options.club, sp.club)
         pat = shot_pattern(sp, shot, session, prof, rig, geometry)
+        shot_options = options
+        if session.marked is not None:
+            # A marked ball (the spin sets): its own orientation at rest and placement error.
+            ball = placed_pattern(session.marked, session.ball_seed + k, session.placement_deg)
+            shot_options = replace(options, marked_ball=ball)
         items.append(
             record_spec(
                 shot,
                 pat,
-                options,
+                shot_options,
                 rig=rig,
                 geometry=geometry,
                 noise=True,
@@ -360,9 +366,10 @@ def jobs(
     if size not in plans.SIZES:
         raise ValueError(f"the size must be one of {', '.join(plans.SIZES)}")
     names = list(plans.SETS) if not sets else list(sets)
-    unknown = [n for n in names if n not in plans.SETS]
+    known = {**plans.SETS, **plans.SPIN_SETS}
+    unknown = [n for n in names if n not in known]
     if unknown:
-        raise ValueError(f"unknown sets: {', '.join(unknown)}; the sets: {', '.join(plans.SETS)}")
+        raise ValueError(f"unknown sets: {', '.join(unknown)}; the sets: {', '.join(known)}")
     bad = [p for p in profiles if p not in PROFILES]
     if bad:
         raise ValueError(f"unknown profiles: {', '.join(bad)}")
@@ -372,7 +379,7 @@ def jobs(
     for profile in profiles:
         for name in names:
             sessions = plans.plan_set(name, size, count)
-            n = plans.SETS[name].counts[size] if count is None else int(count)
+            n = plans.set_def(name).counts[size] if count is None else int(count)
             for d in distances:
                 for i, s in enumerate(sessions):
                     sname = session_name(name, s, profile, float(d))

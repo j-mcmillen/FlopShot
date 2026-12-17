@@ -37,6 +37,19 @@ use it):
     image in camera B.
 ``two-images``
     The club head, and only 2 flashes after the impact (the other flashes before it).
+
+The spin sets of Vision 8 (``SPIN_SETS``, task V8-T4, issue #105) are not in ``SETS``: the
+benchmark of Vision 8 (``flopshot.benchmark.vision8``) makes them, and the manifest of the
+package does not have them (thus the manifest and the hashes of the sets of ``SETS`` do not
+change). ``set_def`` gives the definition of a set of either kind.
+
+``spin-nominal``, ``spin-placed``
+    Full swings of a marked ball (the dot pattern ``a1``, ``SPIN_PATTERN``), the clubs of
+    ``SPIN_CLUBS`` in turn; the first driver of each turn has a low spin (``LOW_DRIVER_SPIN_RPM``).
+    The two sets have the same shots and the same orientation of each ball at rest. In
+    ``spin-placed`` each dot of the rendered ball is moved by a random placement error of
+    ``SPIN_PLACEMENT_DEG`` (owner decision 4 of 17 December 2026); the analysis uses the nominal
+    pattern.
 """
 
 from __future__ import annotations
@@ -160,9 +173,16 @@ class SessionPlan:
     #: True: the X of each ball moves into the part of ``TEE_X_RANGE_M`` where the full ball at
     #: rest is in the two images (``build.tee_x_in_view``).
     tee_in_view: bool = False
+    #: A marked ball: the name of the dot pattern (``flopshot.synth.objects.marked``,
+    #: ``placed_pattern``), or None (the plain ball). ``placement_deg``: the placement error of
+    #: the dots of the rendered ball. ``ball_seed``: shot ``k`` has the ball seed
+    #: ``ball_seed + k`` (the orientation at rest and the placement error).
+    marked: str | None = None
+    placement_deg: float = 0.0
+    ball_seed: int = 0
 
     def json(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "label": self.label,
             "tee_in_view": self.tee_in_view,
             "objects": self.objects,
@@ -172,6 +192,15 @@ class SessionPlan:
             "move": list(self.move),
             "shots": [s.json() for s in self.shots],
         }
+        # Only for a marked ball: the specification (and its hash) of a plain session does not
+        # change.
+        if self.marked is not None:
+            out["marked"] = {
+                "pattern": self.marked,
+                "placement_deg": self.placement_deg,
+                "ball_seed": self.ball_seed,
+            }
+        return out
 
 
 Maker = Callable[[np.random.Generator, int, str], list[SessionPlan]]
@@ -433,9 +462,101 @@ SIZES = _FULL_CI
 SCALES: dict[str, float] = {"full": 1.0, "ci": 0.25}
 
 
+# ---------------------------------------------------------------- the spin sets (Vision 8)
+
+#: The dot pattern of the marked balls (ball-marking-pattern.md; provisional, issue #134).
+SPIN_PATTERN = "a1"
+#: The placement error of the dots of ``spin-placed`` (degrees, for each of the two tangent
+#: axes; owner decision 4 of 17 December 2026: an assumption, nobody printed the jig).
+SPIN_PLACEMENT_DEG = 1.5
+#: The clubs of the spin sets in turn: each club group (driver, woods, hybrids, irons, wedges),
+#: the driver two times. The first 6 are the shots of the small part of the benchmark: a low
+#: spin driver, a wood, a hybrid, two irons and a wedge.
+SPIN_CLUBS: tuple[str, ...] = (
+    "DR",
+    "3W",
+    "4H",
+    "5i",
+    "7i",
+    "PW",
+    "SW",
+    "DR",
+    "5W",
+    "3H",
+    "9i",
+    "GW",
+    "LW",
+)
+#: The spin range of the first driver of each turn of ``SPIN_CLUBS``: the low end of the driver
+#: spin, where the axis error of a measurement is largest (ball-marking-pattern.md section 5.5).
+LOW_DRIVER_SPIN_RPM: tuple[float, float] = (1800.0, 2600.0)
+#: The seed of the shot data of the two spin sets (the same shots in both sets).
+SPIN_SHOTS_SEED = 72_110
+#: The base of the ball seeds of the two spin sets (the same balls in both sets).
+SPIN_BALL_SEED = 721_100_000
+
+
+def _spin(placement_deg: float) -> Maker:
+    def make(_rng: np.random.Generator, count: int, size: str) -> list[SessionPlan]:
+        # The same generator for the two sets: the same shots.
+        rng = np.random.default_rng([SPIN_SHOTS_SEED, 200])
+        shots = []
+        for k in range(count):
+            club = _cycle(SPIN_CLUBS, k)
+            if k % len(SPIN_CLUBS) == 0:
+                club = replace(club, spin_rate_rpm=LOW_DRIVER_SPIN_RPM)
+            shots.append(full_swing(rng, club))
+        return [
+            SessionPlan(
+                "",
+                tuple(shots),
+                marked=SPIN_PATTERN,
+                placement_deg=placement_deg,
+                ball_seed=SPIN_BALL_SEED,
+            )
+        ]
+
+    return make
+
+
+SPIN_SETS: dict[str, SetDef] = {
+    d.name: d
+    for d in (
+        SetDef(
+            "spin-nominal",
+            72_110,
+            f"Full swings of a marked ball (pattern {SPIN_PATTERN}, the nominal dots), the clubs "
+            "of each group in turn, a low spin driver in each turn.",
+            "V8-T4 (Vision 8 benchmark, reported)",
+            "none",
+            _counts(52, 6),
+            _spin(0.0),
+        ),
+        SetDef(
+            "spin-placed",
+            72_111,
+            f"The shots of spin-nominal; each dot of the rendered ball moved by a random "
+            f"placement error of {SPIN_PLACEMENT_DEG:g} degrees (the analysis uses the nominal "
+            "pattern).",
+            "V8-T4 (Vision 8 targets)",
+            "none",
+            _counts(52, 6),
+            _spin(SPIN_PLACEMENT_DEG),
+        ),
+    )
+}
+
+
+def set_def(name: str) -> SetDef:
+    """The definition of a set of ``SETS`` or of ``SPIN_SETS``. ``KeyError`` if unknown."""
+    if name in SETS:
+        return SETS[name]
+    return SPIN_SETS[name]
+
+
 def plan_set(name: str, size: str, count: int | None = None) -> list[SessionPlan]:
     """The sessions of the set ``name`` for the size ``size`` (``count``: another count)."""
-    d = SETS[name]
+    d = set_def(name)
     n = d.counts[size] if count is None else int(count)
     if n < 1:
         raise ValueError("the count must be 1 or more")

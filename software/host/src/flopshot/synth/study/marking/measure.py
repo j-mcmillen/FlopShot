@@ -105,6 +105,7 @@ from flopshot.synth.objects.marked import (
     DotSet,
     candidate_names,
     candidate_pattern,
+    tangent_turn,
 )
 from flopshot.synth.sets.clubs import CLUB_DATA
 from flopshot.synth.study.marking import orient as om
@@ -260,22 +261,8 @@ def make_shot(
 # ----------------------------------------------------------------- the rendered pattern
 
 
-def _tangent_turn(d: np.ndarray, sigma_rad: float, rng: np.random.Generator) -> np.ndarray:
-    """Turn each unit vector of ``d`` (N, 3) by a 2D Gaussian in its tangent plane."""
-    out = np.empty_like(d)
-    for i, v in enumerate(d):
-        helper = np.array([1.0, 0.0, 0.0]) if abs(v[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-        e1 = np.cross(v, helper)
-        e1 /= np.linalg.norm(e1)
-        e2 = np.cross(v, e1)
-        a, b = rng.normal(0.0, sigma_rad, size=2)
-        ang = math.hypot(a, b)
-        if ang < 1e-15:
-            out[i] = v
-            continue
-        t = (a * e1 + b * e2) / ang
-        out[i] = math.cos(ang) * v + math.sin(ang) * t
-    return out
+#: The placement error of the dots (``flopshot.synth.objects.marked.tangent_turn``).
+_tangent_turn = tangent_turn
 
 
 @dataclass(frozen=True, slots=True)
