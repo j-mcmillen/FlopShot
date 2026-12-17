@@ -30,7 +30,10 @@ analysis (``flopshot.analysis.detect.regions``), with the values of the tee watc
    thin tee under it passes (the tee covers a small arc of the ring); a square or a long bar
    fails (its corners or its sides cover a large part of the ring). The gap between the disc
    and the ring is relative to the radius (a fixed gap in pixels lets small squares pass),
-   and a small disc needs a larger dark part of the ring.
+   and a small disc needs a larger dark part of the ring. A ball that is lit from one side
+   gives a lit part that is narrower than high: its two ends cross the inner ring, not the
+   outer ring. A disc also passes when the outer ring is dark, the inner ring is half dark or
+   more, and the inner ring has 3 lit arcs or fewer (a square has 4: ``TEE_RING_LONG_*``).
 4. The disc is removed from the region (peeled), and the remainder is searched again. Thus two
    balls that touch give two spots, and the thin tee is left over and ignored.
 5. The radius of each spot is measured again on the image without smoothing, at half the
@@ -98,6 +101,24 @@ TEE_RING_MIN_DARK = 0.8
 # a few pixels from the disc, thus the corners of a small square reach less of the ring.
 TEE_RING_SMALL_R_PX = 12.0
 TEE_RING_MIN_DARK_SMALL = 0.88
+# A ball that is lit from one side (issue #300): the side away from the strobe is dark, thus
+# the lit part is narrower than high. Its largest disc is half of its width, and its two ends
+# (on the outline of the ball) cross the inner ring but not the outer ring. In the synthetic
+# scenes, camera B at 0.5 m (the strobe 38 degrees from the camera, seen from the ball): the
+# dark part of the inner ring is 0.61 to 0.63, of the outer ring 0.98 to 1.0; both together
+# only 0.805 to 0.812. A disc with a radius of ``TEE_RING_SMALL_R_PX`` or more thus also
+# passes when the outer ring is ``TEE_RING_LONG_OUTER`` dark or more, the inner ring
+# ``TEE_RING_LONG_INNER`` dark or more, and the lit samples of the inner ring are in
+# ``TEE_RING_LONG_ARCS`` arcs or fewer (dark gaps of ``TEE_RING_ARC_GAP`` samples or fewer
+# do not separate two arcs). The outer ring of a square (also with dark holes), of a bar
+# and of fingers below the ball is 0.81 dark or less: the corners and the sides reach it.
+# A square with round or cut corners (the outer ring can be dark) has 4 arcs on the inner
+# ring, a pentagon 5; a lit part that is narrower than high has 2 (its two ends), and a
+# third for a tee that is not at an end.
+TEE_RING_LONG_OUTER = 0.92
+TEE_RING_LONG_INNER = 0.5
+TEE_RING_LONG_ARCS = 3
+TEE_RING_ARC_GAP = 2
 # The thin vertical part of a region (the tee under the ball) is removed with a horizontal
 # opening of this width: a fraction of the ball radius plus the growth of the region by the
 # blur (a tee is approximately 0.25 R to 0.4 R wide; a finger 0.6 R or more, and more when it
@@ -296,14 +317,41 @@ def fill_holes(comp: np.ndarray, r_max: float) -> np.ndarray:
     return out
 
 
-def _ring_dark_fraction(comp: np.ndarray, cx: float, cy: float, r: float) -> float:
-    """Fraction of the ring samples around (cx, cy) that are not in the region ``comp``.
+@dataclass(frozen=True, slots=True, eq=False)
+class Ring:
+    """The ring of a disc (step 3): the dark parts of the inner and of the outer ring, and the
+    samples of the inner ring (True: lit)."""
 
-    Samples outside ``comp`` (the bounding box of the region) are dark by definition.
-    """
+    inner: float
+    outer: float
+    inner_lit: np.ndarray
+
+    def arcs(self) -> int:
+        """The number of lit arcs of the inner ring (``lit_arcs``)."""
+        return lit_arcs(self.inner_lit)
+
+
+def lit_arcs(lit: np.ndarray) -> int:
+    """The number of lit arcs of a ring (``lit``: its samples, in sequence around the circle).
+    A dark gap of ``TEE_RING_ARC_GAP`` samples or fewer does not separate two arcs."""
+    if lit.all():
+        return 1
+    if not lit.any():
+        return 0
+    dark = (~lit).astype(np.int8)
+    start = int(np.flatnonzero(lit)[0])
+    seq = np.concatenate((dark[start:], dark[:start], [0]))  # starts with a lit sample
+    edges = np.flatnonzero(np.diff(seq))
+    gaps = edges[1::2] - edges[::2]  # the lengths of the dark runs
+    return max(1, int(np.count_nonzero(gaps > TEE_RING_ARC_GAP)))
+
+
+def ring_dark_parts(comp: np.ndarray, cx: float, cy: float, r: float) -> Ring:
+    """The ring around (cx, cy) (``TEE_RING_INNER``, ``TEE_RING_OUTER``; ``r``: the radius of
+    the disc) in the region ``comp``: a sample in the region is lit. Samples outside ``comp``
+    (the bounding box of the region) are dark by definition."""
     h, w = comp.shape
-    dark = 0
-    total = 0
+    lits = []
     for add, scale in (TEE_RING_INNER, TEE_RING_OUTER):
         rr = r + max(add, scale * r)
         xs = np.rint(cx + rr * _COS).astype(np.int64)
@@ -311,9 +359,23 @@ def _ring_dark_fraction(comp: np.ndarray, cx: float, cy: float, r: float) -> flo
         inside = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
         lit = np.zeros(xs.shape, dtype=bool)
         lit[inside] = comp[ys[inside], xs[inside]] != 0
-        dark += int(np.count_nonzero(~lit))
-        total += xs.size
-    return dark / total
+        lits.append(lit)
+    inner, outer = (1.0 - np.count_nonzero(lit) / lit.size for lit in lits)
+    return Ring(inner, outer, lits[0])
+
+
+def ring_passes(ring: Ring, r: float) -> bool:
+    """The ring test of step 3 for a disc of radius ``r``: both rings together are
+    ``ring_min_dark`` dark or more; or, for a lit part that is narrower than high (a ball lit
+    from one side), see ``TEE_RING_LONG_OUTER``."""
+    if (ring.inner + ring.outer) / 2.0 >= ring_min_dark(r):
+        return True
+    return (
+        r >= TEE_RING_SMALL_R_PX
+        and ring.outer >= TEE_RING_LONG_OUTER
+        and ring.inner >= TEE_RING_LONG_INNER
+        and ring.arcs() <= TEE_RING_LONG_ARCS
+    )
 
 
 def _disc_fit(source: np.ndarray, dmax: float, px: float, py: float) -> tuple[float, float, float]:
@@ -323,13 +385,13 @@ def _disc_fit(source: np.ndarray, dmax: float, px: float, py: float) -> tuple[fl
     reach = dmax + 1.0
     x0, x1 = max(0, int(px - reach - 1)), min(w, int(px + reach + 2))
     y0, y1 = max(0, int(py - reach - 1)), min(h, int(py + reach + 2))
-    yy, xx = np.mgrid[y0:y1, x0:x1]
+    yy, xx = np.ogrid[y0:y1, x0:x1]
     inside = (xx - px) ** 2 + (yy - py) ** 2 <= reach * reach
-    lit = inside & (source[y0:y1, x0:x1] != 0)
-    n = int(np.count_nonzero(lit))
+    ys, xs = np.nonzero(inside & (source[y0:y1, x0:x1] != 0))
+    n = len(xs)
     if n == 0:
         return 0.0, 0.0, 0.0
-    return float(xx[lit].mean()), float(yy[lit].mean()), math.sqrt(n / math.pi)
+    return float((xs + x0).mean()), float((ys + y0).mean()), math.sqrt(n / math.pi)
 
 
 def _plateau(dist: np.ndarray, dmax: float, px: float, py: float) -> tuple[float, float]:
@@ -501,7 +563,7 @@ def _peel(
         # more than the edge. After a peel, the rest of a second ball is cut where it touched
         # the first ball; its largest disc is too small, thus ``r`` is used.
         base = min(r, dmax - 0.5) if not spots else r
-        if _ring_dark_fraction(ring, cx, cy, base) < ring_min_dark(base):
+        if not ring_passes(ring_dark_parts(ring, cx, cy, base), base):
             if not spots:
                 return None  # the largest disc is not round: not a ball-like region
             break

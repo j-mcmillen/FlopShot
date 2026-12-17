@@ -163,8 +163,13 @@ def test_a_mark_where_the_tee_meets_the_ball(r: int) -> None:
 #: its centre at 0.95 R, on the lower half of a ball on a tee, at which the finder finds the
 #: ball today (seed 1 of ``region``). The dent fill does not reach the outline between the
 #: tangent lines of the tee (capture-app-design.md, 18.5): the ball is lost at the other
-#: angles. A change of the dent fill changes these sets.
-LOWER_DOT_FOUND = {18: {40, 90}, 30: {90}, 40: {30, 90}}
+#: angles. A change of the dent fill or of the ring test changes these sets. Before the ring
+#: test for a lit part that is narrower than high (issue #300): {40, 90}, {90} and {30, 90}.
+LOWER_DOT_FOUND = {
+    18: {40, 50, 70, 90, 110, 130},
+    30: {40, 50, 60, 70, 80, 90, 100, 110, 120, 140, 150},
+    40: {30, 40, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150},
+}
 
 
 @pytest.mark.parametrize("r", sorted(LOWER_DOT_FOUND))
