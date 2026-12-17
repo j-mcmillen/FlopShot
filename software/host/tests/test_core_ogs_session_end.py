@@ -29,9 +29,11 @@ from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.analysis import LiveAnalysis
 from flopshot.core.config import CoreConfig
+from flopshot.core.core import OGS_END_FLUSH_S
 from flopshot.output import OpenGolfSimConfig
 from flopshot.output import integration as ogs_integration
 from flopshot.output import opengolfsim as ogs
+from flopshot.output.integration import CLOSE_WAIT_S
 from flopshot.output.opengolfsim import DEFAULT_PORT
 from flopshot.storage.writer import StorageWriter
 
@@ -247,22 +249,49 @@ def test_a_last_shot_without_a_live_result_gives_its_not_sent_line_and_its_statu
 #: not end by its time-out before the output closes.
 SEND_S = 60.0
 
+#: The margin above the two waits of the output part of the session end (``OGS_END_FLUSH_S``
+#: for the flush and ``CLOSE_WAIT_S`` for the close). The part also reads the inbox three
+#: times and handles the lines and the statuses of the output, and on a loaded computer a
+#: thread can start late. The margin is much less than ``SEND_S``: a wait for the send fails.
+OGS_END_MARGIN_S = 2.5
+
 
 @pytest.mark.parametrize("persistent", [True, False])
 def test_the_session_end_is_bounded_when_the_output_cannot_end_its_send(
     tmp_path: Path, persistent: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The receiver takes the shot and never answers: the worker waits for the answer
-    (``SEND_S``). The session end waits at most 1 s (the flush) and 0.5 s (the close) for the
-    output, and each record still gets exactly one line.
+    (``SEND_S``). The session end waits at most ``OGS_END_FLUSH_S`` (the flush) and
+    ``CLOSE_WAIT_S`` (the close) for the output, and each record still gets exactly one line.
 
-    The proof does not depend on the speed of the computer: the send cannot end before
-    ``SEND_S``. In per-shot mode the connection of the send is still open when the end
-    returns, and record 1 has the line of a send without an outcome."""
+    What each assertion proves:
+
+    - The time of the output part (``_finish_opengolfsim``) is less than ``OGS_END_FLUSH_S +
+      CLOSE_WAIT_S + OGS_END_MARGIN_S``: the end does not wait more than its two limits for
+      the output. This part is measured by itself because the full end also has the wait for
+      the live analysis (at most ``live_analysis_close_s``, 10 s), whose time depends on the
+      speed of the computer.
+    - The time of the full end is less than ``SEND_S / 2``: a wide limit that finds only a
+      wait for the send.
+    - In per-shot mode, ``still_open == 1`` and the line "no outcome" of record 1: the send
+      had not ended when the end returned, thus the end did not wait for the worker. This
+      does not depend on the speed of the computer: the send cannot end before ``SEND_S``.
+    """
     monkeypatch.setattr(ogs_integration, "MAX_TIMEOUT_S", SEND_S)
     server = _SilentServer()
     try:
         rig = _rig(tmp_path, _config(server.port, persistent=persistent, timeout_s=SEND_S))
+        finish = rig.core._finish_opengolfsim
+        ogs_seconds: list[float] = []
+
+        def timed_finish() -> None:
+            start = time.perf_counter()
+            try:
+                finish()
+            finally:
+                ogs_seconds.append(time.perf_counter() - start)
+
+        monkeypatch.setattr(rig.core, "_finish_opengolfsim", timed_finish)
         _shots(rig, 2)
         seconds = _end(rig)
         still_open = server.open_connections()
@@ -270,9 +299,11 @@ def test_the_session_end_is_bounded_when_the_output_cannot_end_its_send(
     finally:
         server.close()
     assert got >= 1  # the receiver got the shot of record 1
-    # The end did not wait for the send. About 1.5 s on an idle computer, with the live
-    # analysis; a wait for the send is SEND_S or more.
-    assert seconds < SEND_S
+    assert len(ogs_seconds) == 1, "the session end did not call _finish_opengolfsim"
+    # The output part waited at most its two limits (about 1.5 s on an idle computer).
+    assert ogs_seconds[0] < OGS_END_FLUSH_S + CLOSE_WAIT_S + OGS_END_MARGIN_S
+    # The full end also waits for the live analysis. A wait for the send is SEND_S or more.
+    assert seconds < SEND_S / 2
     if not persistent:
         assert still_open == 1  # the send of record 1 had not ended when the end returned
     (first,) = _lines_of(rig, 1)
