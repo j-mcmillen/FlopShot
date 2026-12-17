@@ -24,17 +24,28 @@ How ``select`` finds the test files of a change:
 2. A changed module selects each test file that can load it. A changed test file selects itself
    and each test file that imports it. A changed helper module of ``tests`` selects each test
    file that imports it. A module of ``tests`` that ``conftest.py`` imports counts for each test
-   file. A changed module
-   that no test file can load (also a helper that runs only as a subprocess) selects ALL test
-   files.
-3. A changed file of ``src/flopshot`` that is not a Python file (data of a package), or a
-   module that is gone, counts as a change of each module of its folder.
+   file.
+2a. A changed module of ``src/flopshot`` that no test file can load (for example a new module
+   that only a command runs) selects the test files of its nearest package: the module itself if
+   it is a package, then each package above it, down to the package below ``flopshot``. A test
+   file of a package can load the package or a module in it (``package_users``). Example: no test
+   file loads ``flopshot.synth.study.flashpattern.heldout``; the test files of
+   ``flopshot.synth.study.flashpattern`` are selected. If no such package has a test file, ALL test
+   files are selected (the package ``flopshot`` itself does not count: each test file loads a
+   module in it). The reason of the selection names the module and the package.
+2b. A changed helper of ``tests`` that no test file imports (for example a helper that runs only
+   as a subprocess) selects ALL test files.
+3. A changed file of ``src/flopshot`` that is not a Python file (data of a package) counts as a
+   change of each module of its folder (thus rule 2a applies to these modules). A Python module
+   of ``src/flopshot`` that is gone selects ALL test files: a test file that still imports it
+   must run, and the import graph of the new state does not show that test file.
 4. A change that this method cannot follow selects ALL test files: ``flopshot/__init__.py``,
    ``conftest.py``, this module
    and its lists, ``pyproject.toml``, ``uv.lock``, the workflows, the example records of
    ``software/docs/examples``, and each file of ``software/host`` that is not known.
 5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
-   sources as text (the scans of the safety rules).
+   sources as text (the scans of the safety rules in ``test_core_safety.py``, and the check of
+   ``test_core_set.py`` that no source file names the core set of frames).
 6. A file out of ``software/host`` that a test reads (``READ_BY_TESTS``) selects its test files.
 7. A data file of ``tests/data`` (the core set of frames) counts as a change of the module
    that reads it (``core_set.py``).
@@ -90,9 +101,13 @@ READ_BY_TESTS = {
 #: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
 #: A changed data file selects each test file that imports this module.
 DATA_READER = "core_set"
-#: Test files that read all the sources of the app as text (the scans of the safety rules). Each
-#: change of ``src/flopshot`` selects them.
-SCANS_OF_SRC = ("test_core_safety.py",)
+#: Test files that read all the sources of the app as text: the scans of the safety rules
+#: (``test_core_safety.py``), and the check that no source file names the core set of frames
+#: (``test_core_set.py``). Each change of ``src/flopshot`` selects them.
+SCANS_OF_SRC = ("test_core_safety.py", "test_core_set.py")
+#: The package of the app. A changed module that no test file imports selects the test files of
+#: its nearest package below this one (``package_users``).
+TOP_PACKAGE = "flopshot"
 #: A test that uses one of these clocks has a time limit or measures a time. It is not a light
 #: test: a time limit fails on a busy computer.
 CLOCKS = ("perf_counter", "perf_counter_ns", "process_time", "thread_time")
@@ -254,8 +269,12 @@ def select(changed: list[str]) -> tuple[list[str], str]:
             name = _module_name(REPO / s) if p.suffix == ".py" else None
             if name in known:
                 changed_modules.add(name)
+            elif p.suffix == ".py":
+                # A module that is gone: a test file that still imports it must run, and the
+                # imports of the new state do not show that test file.
+                return tests, f"all: the module {s} is gone"
             else:
-                # Data of a package, or a module that is gone: each module of its folder.
+                # Data of a package: each module of its folder.
                 folder = (REPO / s).parent.resolve()
                 mods = {n for n, path in known.items() if path.parent.resolve() == folder}
                 if not mods:
@@ -279,13 +298,59 @@ def select(changed: list[str]) -> tuple[list[str], str]:
             deps_of = dependencies()
         except (SyntaxError, UnicodeDecodeError) as exc:
             return tests, f"all: a file does not parse ({exc})"
+        notes: list[str] = []
         for module in sorted(changed_modules):
             users = {test + ".py" for test, deps in deps_of.items() if module in deps}
-            if not users and not module.startswith("test_"):
-                # Also a helper of tests/ that runs only as a subprocess.
-                return tests, f"all: no test file imports {module}"
+            if users or module.startswith("test_"):
+                # A changed test file that no other file imports has already selected itself.
+                chosen |= users
+                continue
+            package, users = package_users(module, known, deps_of)
+            if package is None:
+                # A helper of tests/ (also one that runs only as a subprocess), or a module of
+                # the top package that no test file imports.
+                top = TOP_PACKAGE if module.startswith(TOP_PACKAGE + ".") else None
+                where = f" or a package above it below {top}" if top else ""
+                return tests, f"all: no test file imports {module}{where}"
             chosen |= users
-    return sorted(chosen), f"{len(changed_modules)} changed modules"
+            notes.append(f"no test file imports {module}: the test files of {package}")
+        reason = f"{len(changed_modules)} changed modules"
+        return sorted(chosen), "; ".join([reason, *notes])
+    return sorted(chosen), "0 changed modules"
+
+
+def _in_package(dep: str, package: str) -> bool:
+    return dep == package or dep.startswith(package + ".")
+
+
+def package_users(
+    module: str, known: dict[str, Path], deps_of: dict[str, frozenset[str]]
+) -> tuple[str | None, set[str]]:
+    """The nearest package of a module that no test file imports, and the test files of it.
+
+    The candidates are the module itself if it is a package (``__init__.py``), then each package
+    above it, the nearest first, down to the package below ``TOP_PACKAGE``. A test file is a test
+    file of a package if its dependencies (``dependencies``) contain the package or a module in it
+    (also a module of a sub-package). For example a test file that imports
+    ``flopshot.synth.objects`` is a test file of ``flopshot.synth``. The first candidate with a
+    test file gives the result. The top package itself is not a candidate: each test file
+    imports a module in it. Thus ``(None, set())`` means: no package of the module below the top
+    has a test file (also a module of ``tests``, which has no package)."""
+    parts = module.split(".")
+    if len(parts) < 2 or parts[0] != TOP_PACKAGE:
+        return None, set()
+    path = known.get(module)
+    first = len(parts) if path is not None and path.name == "__init__.py" else len(parts) - 1
+    for size in range(first, 1, -1):
+        package = ".".join(parts[:size])
+        users = {
+            test + ".py"
+            for test, deps in deps_of.items()
+            if any(_in_package(dep, package) for dep in deps)
+        }
+        if users:
+            return package, users
+    return None, set()
 
 
 # --------------------------------------------------------------------------- times and groups

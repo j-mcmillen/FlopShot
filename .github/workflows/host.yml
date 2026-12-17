@@ -32,6 +32,15 @@ on:
 permissions:
   contents: read
 
+# A later push to the same pull request cancels the run of the earlier push (owner decision of
+# 16 December 2026). The runs of one pull request share the group "pr-<number>". Each other run
+# (a push to main) has its own group "run-<run id>": it never waits and it is never cancelled.
+# The workflow has no other trigger. The job "checks" of a cancelled run fails (see there): a
+# cancelled run never gives a green required check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   plan:
     name: Select the test files
@@ -168,6 +177,9 @@ jobs:
           path: software/host/.render-cache
           key: ${{ steps.render-key.outputs.key }}-changed-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # "always()" and not "!cancelled()": GitHub shows a skipped job as a passed required check. With
+  # "always()" this job also runs in a cancelled run and fails there, because a job that it
+  # needs is "cancelled" (not "success"). Thus a cancelled run never shows a green "checks".
   checks:
     name: checks
     needs: [plan, light, changed]
@@ -180,8 +192,10 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           LIGHT: ${{ needs.light.result }}
           CHANGED: ${{ needs.changed.result }}
+          COUNT: ${{ needs.plan.outputs.count }}
         run: |
-          echo "plan: $PLAN, light: $LIGHT, changed: $CHANGED"
-          # "changed" is skipped when the change selects no test file.
+          echo "plan: $PLAN, light: $LIGHT, changed: $CHANGED, selected test files: $COUNT"
           [ "$PLAN" = "success" ] && [ "$LIGHT" = "success" ] || exit 1
-          [ "$CHANGED" = "success" ] || [ "$CHANGED" = "skipped" ] || exit 1
+          # "changed" is skipped only when the change selects no test file. Another skip (for
+          # example in a cancelled run) is a failure.
+          [ "$CHANGED" = "success" ] || { [ "$CHANGED" = "skipped" ] && [ "$COUNT" = "0" ]; } || exit 1
