@@ -85,7 +85,6 @@ def _random_results(
     return tuple(out)
 
 
-@pytest.mark.xfail(strict=True, reason="issue #295: detector 1.6.1 refuses the circle")
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
 def test_the_flight_images_of_a_black_a1_ball_are_found(distance_m: float) -> None:
     # Detector 1.6.1: 25 % / 29 % on the 8 orientations of the fragment run.
@@ -100,7 +99,6 @@ def test_the_flight_images_of_a_black_a1_ball_are_found(distance_m: float) -> No
     assert max(radius) <= 2.0 * DESIGN_PX
 
 
-@pytest.mark.xfail(strict=True, reason="issue #295: detector 1.6.1 refuses the circle")
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
 def test_the_flight_images_of_a_grey_a1_ball_are_found(distance_m: float) -> None:
     # Mark albedo 0.3 (a dark grey ink). Detector 1.6.1: 62 % / 56 %.
@@ -110,7 +108,6 @@ def test_the_flight_images_of_a_grey_a1_ball_are_found(distance_m: float) -> Non
     assert float(np.median([r[1] for r in found])) <= DESIGN_PX
 
 
-@pytest.mark.xfail(strict=True, reason="issue #295: detector 1.6.1 refuses the circle")
 def test_the_worst_orientations_of_a_black_a1_ball_are_found() -> None:
     # The 3 worst orientations of the fragment run (the most mark area in the centre, the
     # smallest bright piece, the most mark area on the outline), each in the flight image

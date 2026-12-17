@@ -180,6 +180,22 @@ EDGE_MIN_GRADIENT = 10.0
 #: against the noise (grey levels for each pixel; ``edge_threshold``).
 EDGE_GRADIENT_FRACTION = 0.1
 EDGE_GRADIENT_FLOOR = 4.0
+#: Step 4 (version 1.7.0, issue #295; ``mark_edge_index``): the maximum of the falling gradient
+#: of a line is the near edge of a dark mark if the grey level rises again after it by more than
+#: this part of its drop, inside this window (relative to the radius; a dot of the pattern ``a1``
+#: is 0.26 x ``r`` wide or less), and if the lowest grey level after it is a pixel of the region
+#: or of a hole in it.
+EDGE_RISE_FRACTION = 0.5
+EDGE_RISE_WINDOW = 0.5
+#: Step 5a (version 1.7.0, issue #295; ``_fit_without_inner_points``): while the RMS of the
+#: residuals is more than ``INNER_TRIM_RMS_FRACTION`` x ``r``, the fit again without the edge
+#: points more than ``INNER_TRIM_FRACTION`` x ``r`` (not below ``INNER_TRIM_MIN_PX``) inside the
+#: circle, at most ``INNER_TRIM_PASSES`` times. The RMS of a plain ball lit from the side is 0.02
+#: x ``r`` to 0.04 x ``r`` (1 px to 2 px), thus a plain ball does not get this step.
+INNER_TRIM_RMS_FRACTION = 0.06
+INNER_TRIM_FRACTION = 0.04
+INNER_TRIM_MIN_PX = 2.0
+INNER_TRIM_PASSES = 3
 #: Step 6: the limits of an accepted circle. The RMS limit of the circle of step 5 before the
 #: refinement is loose, relative to the radius (the edge of a ball lit from the side is not a
 #: circle: RMS 1 px to 2 px on synthetic frames with toed cameras; the marks of a marked ball
@@ -343,29 +359,121 @@ def edge_points(
     *,
     rays: int = EDGE_RAYS,
     min_gradient: float = EDGE_MIN_GRADIENT,
+    inside: np.ndarray | None = None,
 ) -> EdgePoints:
     """Step 4: the edge points of a bright disc near ``(x, y)`` with a radius of about ``r``.
 
     ``image``: 2-D, any number type (a mean of frames is permitted). Public, so that the
     fixture solver can take the points, remove the points of a sector (the seat of a fixture
     ball) and give the rest to ``fit_circle``.
+
+    The edge of a line is the maximum of its falling gradient. ``inside`` (version 1.7.0, issue
+    #295): ``None`` (the default, which the fixture solver uses) gives the points of version
+    1.6.1 and before, bit for bit. The detector gives a bool image of the shape of ``image``:
+    the pixels of the region and of the holes in it (``filled_region``). Then a maximum that is
+    the near edge of a dark mark is not used: the edge of its line is the outermost other local
+    maximum, and a line without one gives no point (``mark_edge_index``).
     """
     img = np.asarray(image, dtype=np.float32)
     angles = np.linspace(0.0, 2.0 * math.pi, rays, endpoint=False)
     s = np.arange(EDGE_INNER_FACTOR * r, EDGE_OUTER_FACTOR * r, EDGE_STEP_PX)
     ca, sa = np.cos(angles), np.sin(angles)
-    prof = _sample(img, x + np.outer(ca, s), y + np.outer(sa, s))  # (rays, samples)
+    px, py = x + np.outer(ca, s), y + np.outer(sa, s)
+    prof = _sample(img, px, py)  # (rays, samples)
     grad = -np.gradient(prof, EDGE_STEP_PX, axis=1)
     i = np.argmax(grad[:, 1:-1], axis=1) + 1
     rows = np.arange(rays)
+    line_has_edge = np.ones(rays, dtype=bool)
+    if inside is not None:
+        h, w = inside.shape
+        ix = np.clip(np.rint(px).astype(np.intp), 0, w - 1)
+        iy = np.clip(np.rint(py).astype(np.intp), 0, h - 1)
+        i, line_has_edge = mark_edge_index(prof, grad, i, r, min_gradient, inside[iy, ix])
     g0, g1, g2 = grad[rows, i - 1], grad[rows, i], grad[rows, i + 1]
     den = g0 - 2.0 * g1 + g2
     safe = np.where(den < 0.0, den, -1.0)
     off = np.where(den < 0.0, 0.5 * (g0 - g2) / safe, 0.0)
     rr = s[i] + off * EDGE_STEP_PX
-    keep = g1 > min_gradient
+    keep = (g1 > min_gradient) & line_has_edge
     pts = np.stack([x + rr * ca, y + rr * sa], axis=1)
     return EdgePoints(pts[keep], g1[keep], angles[keep])
+
+
+def mark_edge_index(
+    prof: np.ndarray,
+    grad: np.ndarray,
+    i: np.ndarray,
+    r: float,
+    min_gradient: float,
+    inside: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Step 4 of version 1.7.0 (issue #295). ``prof``: the grey levels of the lines (rays x
+    samples, from the inside out); ``grad``: their falling gradient; ``i``: the index of the
+    maximum of ``grad`` of each line; ``inside`` (bool, the shape of ``prof``): the sample is a
+    pixel of the region or of a hole in it. Returns the index of the edge of each line, and if
+    the line has an edge.
+
+    A candidate is a local maximum of ``grad`` of more than ``min_gradient``. Its drop: the
+    highest grey level in the ``EDGE_RISE_WINDOW`` / 2 x ``r`` before it, minus the lowest grey
+    level in the ``EDGE_RISE_WINDOW`` x ``r`` after it. Its rise: the highest grey level after
+    that lowest one (in the same window), minus the lowest one. A candidate is the near edge of
+    a dark mark if its rise is more than ``EDGE_RISE_FRACTION`` x its drop (the grey level comes
+    back on the far side of the mark) and its lowest sample is ``inside`` (a mark is in the ball
+    image; a gap to another bright object is not). The edge of a line is ``i`` if ``i`` is not
+    the near edge of a mark, else the outermost candidate that is not; a line without such a
+    candidate has no edge. Thus a line without a mark keeps the point of version 1.6.1."""
+    rays, n = prof.shape
+    win = max(4, round(EDGE_RISE_WINDOW * r / EDGE_STEP_PX))
+    g0, g1, g2 = grad[:, :-2], grad[:, 1:-1], grad[:, 2:]
+    pr, pc = np.nonzero((g1 > g0) & (g1 >= g2) & (g1 > min_gradient))
+    pc = pc + 1
+    found = np.ones(rays, dtype=bool)
+    if pr.size == 0:
+        return i, found
+    k = np.arange(pr.size)
+    after_idx = np.minimum(pc[:, None] + 1 + np.arange(win)[None, :], n - 1)
+    after = prof[pr[:, None], after_idx]
+    j = np.argmin(after, axis=1)
+    low = after[k, j]
+    # The highest grey level after the lowest one: the maximum of the rest of the window.
+    rest_max = np.maximum.accumulate(after[:, ::-1], axis=1)[:, ::-1]
+    rise = rest_max[k, j] - low
+    half = win // 2
+    before = prof[pr[:, None], np.maximum(pc[:, None] - half + np.arange(half + 1)[None, :], 0)]
+    drop = before.max(axis=1) - low
+    mark = (rise > EDGE_RISE_FRACTION * drop) & inside[pr, after_idx[k, j]]
+    max_is_mark = np.zeros(rays, dtype=bool)
+    max_is_mark[pr[mark & (pc == i[pr])]] = True
+    if not max_is_mark.any():
+        return i, found
+    outer = np.full(rays, -1, dtype=np.intp)
+    np.maximum.at(outer, pr[~mark], pc[~mark])
+    out = np.where(max_is_mark, outer, i)
+    found = out >= 0
+    return np.where(found, out, i), found
+
+
+def filled_region(
+    search: RegionSearch, region: Region, x: float, y: float, reach: float
+) -> np.ndarray:
+    """Step 4 (version 1.7.0): the pixels of ``region`` and of the holes in it (bool, the shape
+    of the image), in the square of ``reach`` around ``(x, y)``. A hole: the pixels of other
+    labels that are not connected to the edge of the square (8-connected), for example the
+    dark marks of a marked ball that the close of step 2 does not fill."""
+    labels = search.labels
+    assert labels is not None
+    h, w = labels.shape
+    x0, x1 = max(0, math.floor(x - reach)), min(w, math.ceil(x + reach) + 1)
+    y0, y1 = max(0, math.floor(y - reach)), min(h, math.ceil(y + reach) + 1)
+    out = np.zeros(labels.shape, dtype=bool)
+    if x0 >= x1 or y0 >= y1:
+        return out
+    own = labels[y0:y1, x0:x1] == region.label
+    _, parts = cv2.connectedComponents((~own).astype(np.uint8), connectivity=8)
+    border = np.unique(np.concatenate([parts[0, :], parts[-1, :], parts[:, 0], parts[:, -1]]))
+    hole = ~own & ~np.isin(parts, border)
+    out[y0:y1, x0:x1] = own | hole
+    return out
 
 
 def _disc_stats(image: np.ndarray, x: float, y: float, r: float) -> tuple[float, float]:
@@ -602,15 +710,42 @@ def _edge_circle(
     """Steps 4 to 6 for one region: the edge points and the accepted circle of step 5."""
     r0 = min(max(region.radius_px, context.ball_r_min_px), context.ball_r_max_px)
     contrast0 = region_contrast(image, region, search)
-    edges = edge_points(image, region.x, region.y, r0, min_gradient=edge_threshold(contrast0))
+    inside = filled_region(search, region, region.x, region.y, EDGE_OUTER_FACTOR * r0 + 2.0)
+    edges = edge_points(
+        image, region.x, region.y, r0, min_gradient=edge_threshold(contrast0), inside=inside
+    )
     if edges.points.shape[0] < ACCEPT_MIN_POINTS:
         return None
     try:
         fit = fit_circle(edges.points, edges.gradients)
+        trimmed = _fit_without_inner_points(edges, fit)
     except ValueError:
         return None
-    if not _accept(fit, context, ACCEPT_MAX_RMS_FRACTION_REFINE * fit.r):
-        return None
+    # Step 6: the circle of step 5a if it passes the gate, else the circle of step 5.
+    for cand_edges, cand_fit in (trimmed, (edges, fit)):
+        if _accept(cand_fit, context, ACCEPT_MAX_RMS_FRACTION_REFINE * cand_fit.r):
+            return cand_edges, cand_fit
+    return None
+
+
+def _fit_without_inner_points(edges: EdgePoints, fit: CircleFit) -> tuple[EdgePoints, CircleFit]:
+    """Step 5a (version 1.7.0, issue #295): while the RMS of the residuals of ``fit`` is more
+    than ``INNER_TRIM_RMS_FRACTION`` x ``r``, the fit again without the points that are more than
+    ``max(INNER_TRIM_MIN_PX, INNER_TRIM_FRACTION x r)`` inside the circle (at most
+    ``INNER_TRIM_PASSES`` times, and only if ``ACCEPT_MIN_POINTS`` points or more remain). Such a
+    point is the edge of a dark mark that step 4 kept (for example a mark on the dark side of the
+    ball, where the outline is below the threshold). A point outside the circle (a tee, a club)
+    stays for the outlier step of ``fit_circle``. Returns the points of the last fit and the
+    fit (``edges`` and ``fit`` if nothing is removed). Raises ``ValueError`` as ``fit_circle``."""
+    for _ in range(INNER_TRIM_PASSES):
+        if fit.rms_px <= INNER_TRIM_RMS_FRACTION * fit.r:
+            break
+        inner = fit.residuals < -max(INNER_TRIM_MIN_PX, INNER_TRIM_FRACTION * fit.r)
+        keep = ~inner
+        if not inner.any() or int(np.count_nonzero(keep)) < ACCEPT_MIN_POINTS:
+            break
+        edges = EdgePoints(edges.points[keep], edges.gradients[keep], edges.angles[keep])
+        fit = fit_circle(edges.points, edges.gradients)
     return edges, fit
 
 
