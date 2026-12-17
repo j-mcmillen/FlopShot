@@ -41,9 +41,10 @@ def tee_unit(distance_m: float) -> F.Unit:
     return F.make_unit(distance_m)
 
 
-def watch(unit: F.Unit, electrons: np.ndarray, cam: str, key: tuple[int, ...]):
-    """The view of the last lit frame of ``fragment.TEE_FRAMES`` watch frames (as
-    ``fragment.tee_results``). ``electrons``: the lit watch frame of the camera, full image."""
+def watch_views(unit: F.Unit, electrons: np.ndarray, cam: str, key: tuple[int, ...]):
+    """The views of the lit frames of ``fragment.TEE_FRAMES`` watch frames (as
+    ``fragment.tee_results``), and the true centre and radius in the cropped image.
+    ``electrons``: the lit watch frame of the camera, full image."""
     tee = unit.tee[cam]
     x0, y0, _, _ = tee.crop
     p = tee.projection
@@ -54,19 +55,25 @@ def watch(unit: F.Unit, electrons: np.ndarray, cam: str, key: tuple[int, ...]):
     dark_e = np.zeros_like(lit_e)
     sensor = unit.rig.sensor(cam)  # type: ignore[arg-type]
     period_s = (1_000_000 // F.WATCH_HZ) * 1e-6
-    view = None
+    views = []
     for i in range(F.TEE_FRAMES):
         lit = i % F.WATCH_FLASH_DIV == 0
         rng = np.random.default_rng([*key, 1, CAMERAS.index(cam), i])  # type: ignore[arg-type]
         v = watcher.feed(cam, i * period_s, expose(lit_e if lit else dark_e, sensor, rng), lit)  # type: ignore[arg-type]
         if lit:
-            view = v
-    assert view is not None
+            views.append(v)
+    assert views
+    return views, (p.outline_x_px - x0, p.outline_y_px - y0, r)
+
+
+def watch(unit: F.Unit, electrons: np.ndarray, cam: str, key: tuple[int, ...]):
+    """(found, the view of the last lit frame); see ``watch_views``."""
+    views, (tx, ty, r) = watch_views(unit, electrons, cam, key)
+    view = views[-1]
     found = (
         view.state == "still"
         and view.ball is not None
-        and math.dist((view.ball.x, view.ball.y), (p.outline_x_px - x0, p.outline_y_px - y0))
-        <= F.MATCH_FRACTION * r
+        and math.dist((view.ball.x, view.ball.y), (tx, ty)) <= F.MATCH_FRACTION * r
     )
     return found, view
 
@@ -77,18 +84,20 @@ def plain_view(distance_m: float, cam: str, key: tuple[int, ...]):
     return watch(unit, unit.tee_plain[cam], cam, key)  # type: ignore[index]
 
 
-def marked_rows(distance_m: float, albedo: float, worst: bool = False) -> list[tuple]:
+def marked_rows(
+    distance_m: float, albedo: float, worst: bool = False, seed: int = SEED
+) -> list[tuple]:
     """(orientation, camera, found, view, plain view) of each scene."""
     unit = tee_unit(distance_m)
     base = F.make_pattern("a1", albedo)
     di = F.DISTANCES_M.index(distance_m)
-    items = F.orientation_set(base, SEED, 0 if worst else 8, worst)
+    items = F.orientation_set(base, seed, 0 if worst else 8, worst)
     rows = []
     for oi, (name, rot) in enumerate(items, start=8 if worst else 0):
         r0 = F.rest_orientation(unit, rot) if worst else rot
         electrons = F.marked_tee(unit, F.with_orientation(base, r0))
         for cam in CAMERAS:
-            key = (SEED, di, oi)
+            key = (seed, di, oi)
             found, view = watch(unit, electrons[cam], cam, key)
             plain_found, plain = plain_view(distance_m, cam, key)
             assert plain_found, (name, cam)  # the reference
@@ -123,3 +132,44 @@ def test_the_worst_orientations_with_black_ink(distance_m: float) -> None:
     assert len(rows) == 6
     assert all(found for _, _, found, _, _ in rows)
     check_limits(rows)
+
+
+#: Finding 1 of review 2: seed 7 of the random orientations. Camera B at 0.5 m misses the
+#: marked ball in these orientations (capture-app-design.md, 18.5): the lit part of the ball is
+#: narrower than high, and the dark part of the ring of the plain ball is only 0.805 (the limit
+#: is 0.8); the marked ball, with some edge pixels below the threshold, gets 0.797 in most
+#: frames. A change of the finder that finds them changes this set.
+OTHER_SEED = 7
+OTHER_SEED_MISSES = {(0.5, "random-05", "b"), (0.5, "random-06", "b")}
+
+
+@pytest.mark.parametrize("distance_m", [0.5, 0.7])
+def test_another_seed_of_orientations(distance_m: float) -> None:
+    rows = marked_rows(distance_m, 0.08, seed=OTHER_SEED)
+    assert len(rows) == 16
+    missed = {(distance_m, name, cam) for name, cam, found, _, _ in rows if not found}
+    assert missed == {m for m in OTHER_SEED_MISSES if m[0] == distance_m}
+    check_limits([row for row in rows if row[2]])
+
+
+def test_the_centre_of_a_marked_ball_is_stable() -> None:
+    """Finding 4 of review 2: the centre of the marked ball over the 13 lit frames of one scene
+    (seed 7, random-00, camera A, 0.5 m, black ink). The distance transform of the filled
+    region had a long plateau, and its maximum moved by 1.5 px between frames with the noise;
+    the spot is now the disc around the centre of the plateau. The watcher needs a stable
+    centre for ``still_px``."""
+    unit = tee_unit(0.5)
+    base = F.make_pattern("a1", 0.08)
+    _, rot = F.orientation_set(base, OTHER_SEED, 8, False)[0]
+    electrons = F.marked_tee(unit, F.with_orientation(base, rot))
+    key = (OTHER_SEED, F.DISTANCES_M.index(0.5), 0)
+
+    def spread(views: list) -> float:
+        xy = np.array([(v.ball.x, v.ball.y) for v in views if v.ball is not None])
+        assert len(xy) == len(views)
+        return float(np.hypot(*(xy - xy.mean(axis=0)).T).max())
+
+    marked, _ = watch_views(unit, electrons["a"], "a", key)
+    plain, _ = watch_views(unit, unit.tee_plain["a"], "a", key)
+    assert spread(plain) <= 0.1  # measured 0.02 px
+    assert spread(marked) <= 0.6  # measured 0.43 px (1.46 px before the plateau)
