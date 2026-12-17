@@ -54,7 +54,7 @@ Related documents:
 **Expected accuracy of `a1`** (synthetic images). The conditions of these numbers:
 
 - The run `realistic` (seed 102, 24 balls of all clubs, 96 rows: 2 cameras × 2 distances for each ball; the 4 rows of a ball are not independent, section 4.2).
-- A circle of the ball image with a Gaussian error of 0.25 px for each flash (the value of the design of the detector). **The analysis detector of today finds only 25 % / 29 % of the flight images of a black `a1` ball (section 9): #103 needs a detector that finds the marked ball.** When it finds it, the circle is good (section 5.4).
+- A circle of the ball image with a Gaussian error of 0.25 px for each flash (the value of the design of the detector). **The analysis detector of the study (1.6.1) found only 25 % / 29 % of the flight images of a black `a1` ball (section 9). Detector 1.7.0 (pull request #297, issue #295) finds 100 % / 100 %, with a centre error of 0.066 px / 0.049 px (median, section 9.5).** When the detector of the study found the ball, the circle was good (section 5.4).
 - A placement error of the dots with σ = 1.5 degrees in each direction (95 % of the dots within 1.37 mm). **This is an assumption**: nobody printed the jig (section 8.1).
 - A black ink (albedo 0.08). The spin numbers are the same with an albedo of 0.5 (section 5.4).
 - The limits of the method (section 4.4): the light model of the measurement is the light model of the renderer, the ball has no dimples and no gloss, and each flash is rendered alone (three high-spin shots are slower than 24.4 m/s: their ball images would touch in a real frame).
@@ -73,7 +73,7 @@ All rows together: two flashes, 95 of 96 rows in the targets (1 of 24 balls with
 
 **Second-best pattern: two answers, the owner selects.**
 
-- **By the data of this study: `a1-small`** (the same 24 positions, dots of 2.5 mm and 4.0 mm). The same spin numbers as `a1` in the realistic run (96 of 96 rows with all flashes; RMS rate error of two flashes 89 rpm against 84 rpm) and with seed 7. It is better for the analysis detector of today (it finds 70 % / 61 % of the flight images, against 25 % / 29 % for `a1`) and has less dark area (2.9 % of the surface against 5.5 %). Its weak points: at a circle error of 1.0 px, 6 of 10 balls have a row outside the targets (all flashes; `a1`: 0 of 10); at a mark albedo of 0.7 (a contrast of 22 %) 33 of 40 rows stay in the targets (82 %; `a1`: 40 of 40); and the small hole of the jig is 2.5 mm for a nib of 2 mm (section 8.1).
+- **By the data of this study: `a1-small`** (the same 24 positions, dots of 2.5 mm and 4.0 mm). The same spin numbers as `a1` in the realistic run (96 of 96 rows with all flashes; RMS rate error of two flashes 89 rpm against 84 rpm) and with seed 7. It was better for the analysis detector of the study (1.6.1 found 70 % / 61 % of the flight images, against 25 % / 29 % for `a1`; detector 1.7.0 finds 100 % / 100 % of both, section 9.5) and has less dark area (2.9 % of the surface against 5.5 %). Its weak points: at a circle error of 1.0 px, 6 of 10 balls have a row outside the targets (all flashes; `a1`: 0 of 10); at a mark albedo of 0.7 (a contrast of 22 %) 33 of 40 rows stay in the targets (82 %; `a1`: 40 of 40); and the small hole of the jig is 2.5 mm for a nib of 2 mm (section 8.1).
 - **The best pattern of the other kind (lines): `lines-3-wide`** (3 great circles of 3.5 mm, 40, 61 and 80 degrees between the normals). Its accuracy is equal to `a1` inside the noise (the table below). Its weak points are the finders of the capture app (section 9), the false orientation at 180 degrees, and the tool (section 8.2).
 
 **Dots against lines (the question of the owner: "If lines are better then we can shift").** The plain answer: **the lines are not better, and not worse, for the accuracy.** In the first seed (102) the lines gave the smaller spin rate error and the dots the smaller spin axis error; the second seed (7) does not repeat the rate advantage. The differences that are larger than the noise are the finders, the margin against a false orientation and the tool, and they are better for the dots. The table (rows in the targets, and in brackets the balls with a row outside):
@@ -104,7 +104,7 @@ The narrow lines (`lines-3`, 2.0 mm) are worse: 4 % gross errors (turns of 180 d
 
 **The variants of A1.** `a1-big`, `a1-equal` and `a1-small` give the same orientation and spin as `a1` inside the accuracy of the study (median 1.55 to 1.62 degrees, 96 of 96 rows in the targets with all flashes). `a1` comes first because the jig design makes it without a change, and because it is the most tolerant in the sweeps of the circle error and of the contrast (above, `a1-small`). `a1-small` is better for the analysis detector of today (above). Fewer dots are worse: `a1-12` has 2 % gross errors (88 of 96 rows in the targets, 3 of 24 balls with a row outside) and fails with one missing dot (65 %); `a1-6large` fails (32 of 96 rows).
 
-**The ink strength and the finders (for #134, #135 and #103).** The ink strength is an open item, not a part of the pattern. A black A1 is bad for two finders of today (section 9): the tee watcher finds 0 % of the black dot patterns (a dark dot near the centre halves the largest bright disc), and the analysis detector finds only 25 % / 29 % of the flight images of `a1` (the edges of the dots stop the circle fit). The ball finder of the checks and `ball_seen` stay at 100 %. In the synthetic data the orientation does not need a black mark: `a1` keeps 40 of 40 rows in the targets with a mark albedo of 0.3, 0.5 and 0.7, with the same rate error (section 5.4), and with an albedo of 0.5 the tee watcher finds 75 % / 69 % and the detector 96 % / 92 % of `a1`. A statement that a real ball needs a black mark has no data: the synthetic ball has no dimples and no gloss, and the contrast that a real ball needs is not known. #134 measures the albedo of the marker at 850 nm; #135 and #103 must correct the finders for the ink that the owner selects (section 9.4).
+**The ink strength and the finders (for #134, #135 and #103).** The ink strength is an open item, not a part of the pattern. A black A1 was bad for two finders of the study (section 9): the tee watcher found 0 % of the black dot patterns (a dark dot near the centre halves the largest bright disc), and the analysis detector found only 25 % / 29 % of the flight images of `a1` (the edges of the dots stop the circle fit). Pull request #297 (issues #295 and #135) corrected both finders: on the same images they find 100 % / 100 % of a black `a1` (section 9.5). The ball finder of the checks and `ball_seen` stay at 100 %. In the synthetic data the orientation does not need a black mark: `a1` keeps 40 of 40 rows in the targets with a mark albedo of 0.3, 0.5 and 0.7, with the same rate error (section 5.4), and with an albedo of 0.5 the tee watcher of the study found 75 % / 69 % and the detector of the study 96 % / 92 % of `a1`. A statement that a real ball needs a black mark has no data: the synthetic ball has no dimples and no gloss, and the contrast that a real ball needs is not known. #134 measures the albedo of the marker at 850 nm. The corrected finders (section 9.5) were measured with a mark albedo of 0.08, 0.3 and 0.5.
 
 **The limits of the recommendation.** All numbers are synthetic. The method has the light model of the renderer (section 4.4). The circle error and the placement error are assumptions (0.25 px from the design of the detector; 1.5 degrees for a jig that nobody printed). The infrared examination (#134) is not done (section 10).
 
@@ -196,7 +196,7 @@ A gross error is an orientation error of more than 20 degrees. "Second close": t
 - The ball is alone in the crop: no mat, no club, no other ball image of the same frame (two images touch below 24.4 m/s at 1750 µs). Each flash is rendered alone. Three shots of the sample of seed 102 are slower than 24.4 m/s (SW 21.9 m/s, LW 22.4 m/s and 23.5 m/s): their ball images would touch in a real frame. They are in the high-spin results.
 - The ball has no dimples and no gloss. The marks have sharp edges and one albedo.
 - Two seeds: seed 102 for all runs, and seed 7 for one check run of 12 shots (section 5.5). The 95 % values of small groups (for example 6 low-spin balls × 2 distances × 2 cameras = 24 rows) are not accurate; the tables give the count of rows and of balls.
-- The fragment study (section 9) uses the real finders of the capture app and the analysis detector of today, without a change.
+- The fragment study (sections 9.1 to 9.4) uses the real finders of the capture app and the analysis detector of the time of the study (detector 1.6.1), without a change. Section 9.5 has the same run with the corrected finders.
 
 ### 4.5 The commands
 
@@ -215,6 +215,7 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The com
 | `seed7/` | `--seed 7 --shots 12 --patterns a1,a1-small,lines-3-wide,lines-3,a1-12 --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --out ../docs/vision-marking-pattern-study/seed7 --workers 4` | 1315 | 9 min |
 | `low-spin/` | `--clubs DR --spin-rpm 1800,2600 --shots 12 --patterns a1,a1-small,lines-3-wide --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --out ../docs/vision-marking-pattern-study/low-spin --workers 4` | 630 | 4 min |
 | `fragment/` | `uv run python -m flopshot.synth.study.marking.fragment --mark-albedo 0.08,0.3,0.5` | - | 1 hour |
+| `fragment-corrected/` | The command of `fragment/` with `--out ../docs/vision-marking-pattern-study/fragment-corrected`, on the corrected finders of pull request #297 (section 9.5) | - | 2606 s (the time that the script reported) |
 | `tables.md` | `uv run python -m flopshot.synth.study.marking.tables` (reads all folders) | - | seconds |
 
 `S` = `a1,a1-small,a1-12,lines-3,lines-3-wide,lines-3-mixed`. The wall times of the first rows are of the join build agent; no other run was on the computer (only short test runs of less than one minute during the run `full`); the sweeps ran one after the other. Approximately 0.33 s to 0.41 s of wall time for each image with 4 processes. The runs `seed7` and `low-spin` are of the fix agent; they ran one after the other, and during `seed7` the fix agent also ran one unit test file (35 s) and the tables command (seconds).
@@ -595,7 +596,7 @@ The placement error is a property of each ball: it does not change from shot to 
 
 ## 9. How much a dark mark cuts the image of the ball into pieces
 
-This section is for #135 (marked balls in the capture app) and for #103. It tells what the finders of today do with a marked ball. It corrects nothing.
+This section is for #135 (marked balls in the capture app) and for #103. Sections 9.1 to 9.4 tell what the finders of the time of the study (before pull request #297; analysis detector 1.6.1) do with a marked ball. The study corrected nothing. Pull request #297 (issues #295 and #135) corrected the analysis detector and the tee watcher: section 9.5 has the same run with the corrected finders.
 
 ### 9.1 The run
 
@@ -660,15 +661,83 @@ A dot pattern does not cut the bright image: it stays one piece (the dots are ho
 
 ### 9.4 What the later tasks must correct
 
-- **#135, the tee watcher:** the rule of the largest disc must accept a ball with dark marks inside it (for example: close the dark marks inside the bright region before the distance transform, or fit the outline). With the recommended pattern and a black ink, the tee watcher of today finds no marked ball.
+- **#135, the tee watcher:** the rule of the largest disc must accept a ball with dark marks inside it (for example: close the dark marks inside the bright region before the distance transform, or fit the outline). With the recommended pattern and a black ink, the tee watcher of the study finds no marked ball. Done in pull request #297 (section 9.5).
 - **#135, the ball finder of the checks and `ball_seen`:** no change is necessary for dots. For lines, the roundness test must accept a ball that a line cuts into pieces.
-- **#103 (and the detector of the analysis, task V4-T1):** the edge points of the dark dots must not stop the detector (for example: ignore the edge points inside the ball image, or fit the outline only). The orientation code of #103 needs the circle of the ball image with an error of 0.25 px or less (section 5.4); a detector that finds 25 % of the images of a marked ball is not usable for marked balls.
+- **#103 (and the detector of the analysis, task V4-T1):** the edge points of the dark dots must not stop the detector (for example: ignore the edge points inside the ball image, or fit the outline only). The orientation code of #103 needs the circle of the ball image with an error of 0.25 px or less (section 5.4); a detector that finds 25 % of the images of a marked ball is not usable for marked balls. Done in pull request #297 for dots (section 9.5).
+
+### 9.5 The same run with the corrected finders (pull request #297, issues #295 and #135)
+
+Pull request #297 corrected the analysis detector (detector 1.7.0: the edge of a dark mark is not an edge point, a second fit without the inner points, and the refinement does not use the dark pixels of marks; [vision design](vision-design.md), section 7.3) and the tee watcher (it fills the small holes and the narrow dents of a bright region before the largest disc; [capture app design](capture-app-design.md), section 18). The ball finder of the checks and the check `ball_seen` were not changed.
+
+The run is the command of section 9.1, with the same seed, scenes and noise, on the corrected code (a run of the main session of pull request #297; the script reported 2606 s, and one test run used the same computer during the run). Its files are in the folder `fragment-corrected/` (`fragment.csv`, `fragment_summary.csv`). The folder `fragment/` keeps the files of the study (the finders before the correction). `tables.md` has the tables of `fragment/` only.
+
+**What did not change.** All 312 summary rows of the ball finder of the checks and all 156 rows of the check `ball_seen` are the same in each column as in `fragment/`. The found share of the plain ball is the same in each row of each finder.
+
+**The found share**, 0.5 m / 0.7 m, the 8 random orientations, before (`fragment/`) and after (`fragment-corrected/`); the column `found_share` of the finders `teewatch` (scene `tee`) and `classic` (scenes `flight` and `rest`). The counts are those of section 9.2; the ball at rest has 16 images for each row.
+
+| Pattern | Mark albedo | Tee watcher, before | Tee watcher, after | Analysis detector in flight, before | Analysis detector in flight, after | Analysis detector, ball at rest, before | Analysis detector, ball at rest, after |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | 0.08 | 0 % / 0 % | 100 % / 100 % | 25 % / 29 % | 100 % / 100 % | 81 % / 69 % | 100 % / 100 % |
+| `a1-big` | 0.08 | 0 % / 0 % | 94 % / 100 % | 20 % / 11 % | 95 % / 98 % | 50 % / 62 % | 100 % / 100 % |
+| `a1-small` | 0.08 | 0 % / 0 % | 100 % / 100 % | 70 % / 61 % | 100 % / 100 % | 94 % / 94 % | 100 % / 100 % |
+| `a1-equal` | 0.08 | 0 % / 0 % | 94 % / 100 % | 25 % / 18 % | 95 % / 99 % | 62 % / 62 % | 100 % / 100 % |
+| `a1-12` | 0.08 | 0 % / 0 % | 100 % / 100 % | 77 % / 78 % | 100 % / 100 % | 94 % / 88 % | 100 % / 100 % |
+| `a1-6large` | 0.08 | 38 % / 31 % | 100 % / 100 % | 93 % / 91 % | 100 % / 100 % | 94 % / 94 % | 100 % / 100 % |
+| `lines-3` | 0.08 | 0 % / 0 % | 0 % / 0 % | 30 % / 21 % | 46 % / 32 % | 31 % / 38 % | 75 % / 94 % |
+| `lines-3-wide` | 0.08 | 0 % / 0 % | 0 % / 0 % | 23 % / 12 % | 27 % / 31 % | 12 % / 56 % | 38 % / 56 % |
+| `lines-3-mixed` | 0.08 | 0 % / 0 % | 0 % / 0 % | 21 % / 14 % | 52 % / 51 % | 6 % / 50 % | 69 % / 69 % |
+| `lines-2` | 0.08 | 6 % / 0 % | 6 % / 0 % | 32 % / 21 % | 39 % / 34 % | 19 % / 50 % | 75 % / 94 % |
+| `a1` | 0.3 | 38 % / 0 % | 100 % / 100 % | 62 % / 56 % | 100 % / 100 % | 94 % / 88 % | 100 % / 100 % |
+| `a1-big` | 0.3 | 31 % / 0 % | 88 % / 100 % | 30 % / 22 % | 100 % / 100 % | 88 % / 75 % | 100 % / 100 % |
+| `a1-small` | 0.3 | 38 % / 6 % | 100 % / 100 % | 91 % / 95 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `a1-equal` | 0.3 | 38 % / 0 % | 94 % / 100 % | 50 % / 31 % | 100 % / 100 % | 94 % / 88 % | 100 % / 100 % |
+| `a1-12` | 0.3 | 50 % / 6 % | 100 % / 100 % | 93 % / 94 % | 100 % / 100 % | 94 % / 100 % | 100 % / 100 % |
+| `a1-6large` | 0.3 | 69 % / 44 % | 100 % / 100 % | 100 % / 98 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `lines-3` | 0.3 | 6 % / 0 % | 44 % / 0 % | 50 % / 30 % | 84 % / 62 % | 38 % / 50 % | 100 % / 88 % |
+| `lines-3-wide` | 0.3 | 6 % / 0 % | 50 % / 0 % | 27 % / 21 % | 80 % / 56 % | 12 % / 25 % | 62 % / 88 % |
+| `lines-3-mixed` | 0.3 | 6 % / 0 % | 62 % / 0 % | 39 % / 22 % | 80 % / 56 % | 6 % / 44 % | 81 % / 88 % |
+| `lines-2` | 0.3 | 19 % / 0 % | 75 % / 12 % | 48 % / 32 % | 89 % / 74 % | 62 % / 69 % | 94 % / 94 % |
+| `a1` | 0.5 | 75 % / 69 % | 100 % / 100 % | 96 % / 92 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `a1-big` | 0.5 | 62 % / 56 % | 94 % / 100 % | 80 % / 76 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `a1-small` | 0.5 | 75 % / 88 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `a1-equal` | 0.5 | 75 % / 69 % | 100 % / 100 % | 89 % / 89 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `a1-12` | 0.5 | 75 % / 69 % | 100 % / 100 % | 100 % / 99 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `a1-6large` | 0.5 | 94 % / 81 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| `lines-3` | 0.5 | 62 % / 38 % | 88 % / 88 % | 52 % / 44 % | 93 % / 88 % | 44 % / 50 % | 100 % / 88 % |
+| `lines-3-wide` | 0.5 | 56 % / 19 % | 88 % / 81 % | 39 % / 38 % | 73 % / 75 % | 31 % / 38 % | 50 % / 88 % |
+| `lines-3-mixed` | 0.5 | 62 % / 6 % | 88 % / 88 % | 48 % / 42 % | 88 % / 81 % | 38 % / 75 % | 88 % / 94 % |
+| `lines-2` | 0.5 | 62 % / 44 % | 94 % / 88 % | 61 % / 54 % | 95 % / 92 % | 62 % / 75 % | 100 % / 100 % |
+
+**The worst orientations of `a1`** (6 scenes or images for each value, 0.5 m / 0.7 m): the tee watcher finds 100 % / 100 % at each albedo (before: 0 % / 0 % with black ink); the analysis detector finds 100 % / 100 % of the flight images at each albedo (before: 17 % / 17 % with black ink) and 100 % / 100 % of the balls at rest.
+
+**The circle of the analysis detector for `a1`**, the 8 random orientations (the columns `centre_err_median_px`, `centre_err_worst_px` and `radius_err_worst_px`):
+
+| Mark albedo | Scene | Centre error at 0.5 m: median / largest | Centre error at 0.7 m: median / largest | Largest radius error, 0.5 m / 0.7 m |
+| --- | --- | --- | --- | --- |
+| 0.08 | flight | 0.066 px / 0.237 px | 0.049 px / 0.179 px | 0.100 px / 0.155 px |
+| 0.3 | flight | 0.073 px / 0.340 px | 0.050 px / 0.187 px | 0.143 px / 0.129 px |
+| 0.5 | flight | 0.082 px / 0.272 px | 0.053 px / 0.161 px | 0.204 px / 0.169 px |
+| 0.08 | at rest | 0.114 px / 0.281 px | 0.052 px / 0.077 px | 0.284 px / 0.086 px |
+| 0.3 | at rest | 0.188 px / 0.308 px | 0.040 px / 0.096 px | 0.309 px / 0.084 px |
+| 0.5 | at rest | 0.211 px / 0.268 px | 0.051 px / 0.111 px | 0.270 px / 0.095 px |
+
+The median centre error of each row is less than 0.25 px, the value that the spin numbers of this study assume (section 5.4). For the other black dot patterns in flight the largest centre error is 0.25 px to 0.52 px (`a1-big` at 0.5 m: 0.519 px).
+
+**The tee watcher and the truth.** The columns of the centre error and of the radius error of the tee watcher compare with the true outline of the ball: the centre error is 5.9 px / 3.7 px (median) and the radius is 10.0 px / 6.6 px too small for `a1` with black ink, and the plain ball has the same values. The cause is the light model, not the marks: the side of the ball away from the strobe is dark. The tests of pull request #297 compare the marked ball with the plain ball in the same scene: the centre is within 1.5 px and the radius within 2.5 % ([capture app design](capture-app-design.md), section 18.5).
+
+**The limits of these numbers.**
+
+- **The line patterns are not corrected.** The corrections are for dots. With black lines the tee watcher still finds 0 % to 6 %. The analysis detector finds more line balls than before (27 % to 52 % in flight with black ink), but its circles are often wrong by some pixels: the largest centre error of a found circle is 5 px to 15 px. A wrong circle is worse than no circle. The ball finder of the checks and `ball_seen` are as in section 9.2.
+- **Other orientations.** The 8 random orientations are those of seed 102. With other seeds the tee watcher misses some black `a1` balls on camera B at 0.5 m (3 of 40 scenes over 5 seeds; 40 of 40 on camera A and at 0.7 m), and the plain ball in the same scenes is found. The plain ball is very near the limit of the ring test on that camera ([capture app design](capture-app-design.md), section 18.5). The analysis detector finds 99 % to 100 % with two other seeds (reviewer 1 of pull request #297).
+- **`a1-big` and `a1-equal`** are not at 100 % for the tee watcher at 0.5 m (88 % to 94 %; one or two of 16 scenes, camera B).
+- **The path for ball images that overlap** (steps 10 to 12 of the detector) was measured only, on one slow shot; see [vision design](vision-design.md), section 7.3.
+- All images are synthetic, the pattern is provisional, and the real contrast of the marker at 850 nm is not known until #134. The synthetic ball has no dimples and no gloss. Nobody operated the tee watcher with a marked ball and the real cameras (#53).
 
 ## 10. To confirm with #134
 
 The infrared examination (#134, task V3-T11) must show these items before the pattern is used. Until then the recommendation stays provisional.
 
-1. **The contrast of the mark at 850 nm.** In this study the measurement keeps the targets with a mark albedo up to 0.7 for `a1` (a contrast (0.90 − 0.7) / 0.90 = 22 %), with the same numbers as a black mark (sweep `albedo`, section 5.4): the sweep found no contrast limit for `a1` down to 22 %. At 22 % the smaller marks lose: `a1-small` (33 of 40 rows in the targets), `a1-12` (80 %) and `lines-3-mixed` (82 %); `a1` and `lines-3-wide` do not. This is a synthetic ball without dimples and without gloss: a real surface possibly needs more contrast, but this is not known. **Thus the study does not give a lower limit of the contrast for real images. The value of 44 % or more (albedo 0.5 or less) is a choice with a margin: it is one step of the sweep (albedo 0.5) above the albedo where the small marks lose (0.7, a contrast of 22 %).** The ink strength is an open item for #134, not a part of the recommended pattern. In the synthetic data a black mark (contrast 91 %) is not necessary for the orientation, and it is bad for the finders of today (section 9: the tee watcher finds 0 % of the black dot patterns, the analysis detector 25 % / 29 % of `a1`). A mark with an albedo of 0.5 gives 75 % / 69 % (tee watcher) and 96 % / 92 % (detector) for `a1`, with the same spin numbers. #134 must measure the albedo of the marker at 850 nm, and #135 must correct the finders for the albedo that the marker gives.
+1. **The contrast of the mark at 850 nm.** In this study the measurement keeps the targets with a mark albedo up to 0.7 for `a1` (a contrast (0.90 − 0.7) / 0.90 = 22 %), with the same numbers as a black mark (sweep `albedo`, section 5.4): the sweep found no contrast limit for `a1` down to 22 %. At 22 % the smaller marks lose: `a1-small` (33 of 40 rows in the targets), `a1-12` (80 %) and `lines-3-mixed` (82 %); `a1` and `lines-3-wide` do not. This is a synthetic ball without dimples and without gloss: a real surface possibly needs more contrast, but this is not known. **Thus the study does not give a lower limit of the contrast for real images. The value of 44 % or more (albedo 0.5 or less) is a choice with a margin: it is one step of the sweep (albedo 0.5) above the albedo where the small marks lose (0.7, a contrast of 22 %).** The ink strength is an open item for #134, not a part of the recommended pattern. In the synthetic data a black mark (contrast 91 %) is not necessary for the orientation, and it was bad for the finders of the study (section 9: the tee watcher found 0 % of the black dot patterns, the analysis detector 25 % / 29 % of `a1`). A mark with an albedo of 0.5 gave 75 % / 69 % (tee watcher) and 96 % / 92 % (detector) for `a1`, with the same spin numbers. The corrected finders of pull request #297 find 100 % / 100 % of `a1` with an albedo of 0.08, 0.3 and 0.5 (section 9.5), on synthetic images. #134 must measure the albedo of the marker at 850 nm.
 2. **The smallest mark in pixels.** The smallest ball image of the run `realistic` is 72.3 px (camera A at 0.7 m, the profile `measured`, at the far end of the view; `tables.md`, table "The ball image diameter"). There one pixel is 0.590 mm on the ball: the small dot of A1 (3.5 mm) is 5.9 px wide, and the small dot of `a1-small` (2.5 mm) 4.2 px. The run `low-spin` has one image of 68.9 px (0.619 mm for each px: 5.7 px and 4.0 px). In the nominal ball image of 81 px (camera geometry study) the same dots are 6.6 px and 4.7 px (section 3). #134 must show that a dot of 3.5 mm is a dark disc of approximately 6 px in a real image at 0.7 m (5.7 px at the far end of the view), with a sharp edge (the lens blur of the study is 0.31 px).
 3. **The marker.** The owner ordered a paint marker with carbon black acrylic (pigment PBk7). Carbon black is usually dark also in near infrared, but this is not measured: #134 must show that the dots are dark through the 850 nm filters.
 4. **The ball surface.** The dimples (small shadows) and the gloss (a specular spot of the strobe on the ball) are not in the study. #134 must show that they do not look like a mark of the size of a dot.
@@ -679,15 +748,15 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 ### 11.1 Decisions for the owner
 
 1. **The pattern.** The recommendation is `a1` (section 2). The second-best pattern is `a1-small`; the best pattern of the other kind (lines) is `lines-3-wide`. The accuracy of `a1`, `a1-small` and `lines-3-wide` is equal inside the noise of the study; the reasons are the finders, the margin against a false orientation and how the user makes the pattern (section 2). The selection changes the design. It stays provisional until #134.
-2. **The ink strength.** It is not a part of the recommended pattern. The black marker that the owner ordered, or a dark grey mark (albedo approximately 0.5) that helps the finders of today with the same spin numbers in the synthetic data (sections 5.4 and 9). A statement that a real ball needs a black mark has no data. This decision needs the result of #134.
+2. **The ink strength.** It is not a part of the recommended pattern. The black marker that the owner ordered, or a dark grey mark (albedo approximately 0.5) with the same spin numbers in the synthetic data (section 5.4). The finders are no longer a reason for a weaker ink in the synthetic data: the corrected finders find a black `a1` as they find a plain ball (section 9.5). A statement that a real ball needs a black mark has no data. This decision needs the result of #134.
 3. **The correction of the placement error** (section 8.5): measure the real dots of each ball once, or accept the placement error of the jig. This is for #103.
 4. **The turn count with a longer time between the flashes** (section 7.3): with the shots that get the long times in the flash pattern study, the smallest rotation is sufficient for the chips of option 1 (at most 155° at 8500 µs and 167° at 4400 µs, calculated from the chips set), and the back spin prior for the full wedges at 4400 µs. A second method (the short pair first) is necessary for fixed patterns with long intervals (`opt2-mix8`) and for the intervals across the frames of the option `multi`. This depends on #98 and #286, and is for #104.
 
 ### 11.2 Open items for the later tasks
 
-- #103: the orientation code; a detector that the edges of the dark dots do not stop (section 9.4); a circle error of 0.25 px or less (section 5.4).
+- #103: the orientation code; a circle error of 0.25 px or less (section 5.4). The detector that the edges of the dark dots do not stop is done (#295, section 9.5).
 - #104: the turn count (section 7.3); an outlier rejection of the orientations (the study has none: one gross error makes the spin of the shot wrong). **The low-spin driver: with two flashes the axis error is above 3 degrees (95 %) at the low end of the driver spin (section 5.5); use all flashes (or more than two) for a low spin.** **The formula of vision-design.md 8.7.1** (the paragraph "Uncertainty") is high by a factor of approximately 1.6 to 5 in the run `realistic` (section 5.3): use it as an upper value. **Step 4 of vision-design.md 8.7.1** ("less than 180 degrees") is the limit of the smallest rotation; the back spin prior doubles it (360 degrees between two flashes, section 7.2).
-- #135: the tee watcher and a marked ball; the ball type in the labels (section 9.4); the numbers of the pieces (section 9.2).
+- #135: done in pull request #297 (the tee watcher and a marked ball, section 9.5; the ball types `marked` and `radar-marked` in the labels). The line patterns stay not corrected (section 9.5).
 - #134: the items of section 10, with the ink strength. #136: the static check.
 - The jig: print it and do the checks of the jig README (the nib width is not measured); measure its angular accuracy against the assumption of 1.5 degrees (section 8.1).
 
@@ -702,6 +771,6 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 - The sweep `dt` uses full swings, not chips. The slow chips of the flash pattern study were not run; section 7.3 gives their rotation by calculation.
 - Two or more missing or false dots were not tested.
 - `a1-big` and `a1-equal` are not in the sweeps (they are equal to `a1` in the realistic run).
-- The fragment study uses the finders of today. The study corrected no finder.
+- The fragment study uses the finders of the time of the study. The study corrected no finder; pull request #297 corrected two of them later (section 9.5).
 - The patches and bought printed balls were not compared (decision of the owner).
 - Two reviewers examined the first version (pull request #291). The runs `seed7` and `low-spin` and the corrections of this version are of the fix agent.
