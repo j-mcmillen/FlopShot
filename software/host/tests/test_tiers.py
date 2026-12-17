@@ -106,6 +106,130 @@ def test_a_helper_that_no_test_file_imports_selects_all_tests(all_files: list[st
     assert files == all_files, reason
 
 
+#: A small app for the rule of the nearest package (tiers.py, rule 2a). Each module with its
+#: file name; each test file with its dependencies (the result of ``dependencies``).
+FAKE_MODULES = {
+    "flopshot.a": "__init__.py",
+    "flopshot.a.cmd": "cmd.py",
+    "flopshot.a.core": "core.py",
+    "flopshot.a.b": "__init__.py",
+    "flopshot.a.b.used": "used.py",
+    "flopshot.a.b.c": "__init__.py",
+    "flopshot.a.b.c.tool": "tool.py",
+    "flopshot.a.b.c.new": "new.py",
+    "flopshot.a.sib": "__init__.py",
+    "flopshot.a.sib.part": "part.py",
+    "flopshot.top_cmd": "top_cmd.py",
+    "flopshot.z": "__init__.py",
+    "flopshot.z.lone": "lone.py",
+    "flopshot.y": "__init__.py",
+    "flopshot.y.y1": "y1.py",
+}
+FAKE_DEPENDENCIES = {
+    "test_a_core": frozenset({"flopshot.a.core"}),
+    "test_ab_used": frozenset({"flopshot.a.b.used"}),
+    "test_sibling": frozenset({"flopshot.a.sib.part"}),
+    "test_y": frozenset({"flopshot.y.y1"}),
+    "test_core_safety": frozenset({"flopshot.y.y1"}),
+}
+
+
+@pytest.fixture
+def fake_app(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """``select`` with the modules and the test files of ``FAKE_MODULES``. Returns all test files."""
+    known = {name: tiers.REPO / _src(name) for name in FAKE_MODULES}
+    files = sorted(test + ".py" for test in FAKE_DEPENDENCIES)
+    monkeypatch.setattr(tiers, "_modules", lambda: dict(known))
+    monkeypatch.setattr(tiers, "dependencies", lambda: dict(FAKE_DEPENDENCIES))
+    monkeypatch.setattr(tiers, "all_test_files", lambda: list(files))
+    return files
+
+
+def _src(module: str) -> str:
+    """The path of a module file of the fake app, as git gives it."""
+    path = HOST + "src/" + module.replace(".", "/")
+    return path + ("/__init__.py" if FAKE_MODULES[module] == "__init__.py" else ".py")
+
+
+def test_a_module_that_no_test_imports_selects_the_test_files_of_its_package(
+    fake_app: list[str],
+) -> None:
+    """A new module that only a command runs: the test files of its package, not all files.
+    ``test_sibling`` imports ``flopshot.a.sib.part``, a module in a sub-package of
+    ``flopshot.a``: it is a test file of ``flopshot.a``."""
+    files, reason = tiers.select([_src("flopshot.a.cmd")])
+    assert files == ["test_a_core.py", "test_ab_used.py", "test_core_safety.py", "test_sibling.py"]
+    assert not reason.startswith("all"), reason
+    assert "test_y.py" not in files
+
+
+def test_the_nearest_package_with_a_test_file_gives_the_test_files(fake_app: list[str]) -> None:
+    """``flopshot.a.b.c`` has no test file; ``flopshot.a.b`` has one: only that one (and the scan
+    of the sources), not the test files of ``flopshot.a``."""
+    files, reason = tiers.select([_src("flopshot.a.b.c.new")])
+    assert files == ["test_ab_used.py", "test_core_safety.py"]
+    assert "the test files of flopshot.a.b" in reason and "flopshot.a.b.c:" not in reason
+
+
+def test_a_changed_package_that_no_test_imports_is_its_own_nearest_package(
+    fake_app: list[str],
+) -> None:
+    """``flopshot.a.b.c/__init__.py``: no test file of ``flopshot.a.b.c``, thus ``flopshot.a.b``.
+    The ``__init__.py`` of ``flopshot.a.sib``: its own module ``part`` has a test file."""
+    files, _ = tiers.select([_src("flopshot.a.b.c")])
+    assert files == ["test_ab_used.py", "test_core_safety.py"]
+    files, reason = tiers.select([_src("flopshot.a.sib")])
+    assert files == ["test_core_safety.py", "test_sibling.py"]
+    assert "the test files of flopshot.a.sib" in reason
+
+
+@pytest.mark.parametrize("module", ["flopshot.z.lone", "flopshot.top_cmd"])
+def test_a_module_with_no_tested_package_below_the_top_selects_all_tests(
+    module: str, fake_app: list[str]
+) -> None:
+    """The top package ``flopshot`` does not count: each test file imports a module in it."""
+    files, reason = tiers.select([_src(module)])
+    assert files == fake_app
+    assert reason == f"all: no test file imports {module} or a package above it below flopshot"
+
+
+def test_an_imported_module_and_a_module_that_no_test_imports_give_the_union(
+    fake_app: list[str],
+) -> None:
+    files, reason = tiers.select([_src("flopshot.y.y1"), _src("flopshot.a.b.c.tool")])
+    assert files == ["test_ab_used.py", "test_core_safety.py", "test_y.py"]
+    assert reason == (
+        "2 changed modules; no test file imports flopshot.a.b.c.tool: "
+        "the test files of flopshot.a.b"
+    )
+
+
+def test_the_reason_names_each_module_and_its_package(fake_app: list[str]) -> None:
+    files, reason = tiers.select([_src("flopshot.a.cmd"), _src("flopshot.a.b.c.new")])
+    assert set(files) == {"test_a_core.py", "test_ab_used.py", "test_core_safety.py"} | {
+        "test_sibling.py"
+    }
+    assert reason == (
+        "2 changed modules; "
+        "no test file imports flopshot.a.b.c.new: the test files of flopshot.a.b; "
+        "no test file imports flopshot.a.cmd: the test files of flopshot.a"
+    )
+
+
+def test_a_module_that_no_test_imports_in_the_real_app() -> None:
+    """The case of the issue #293 (pull request 290): a module of a study that only its command
+    runs. The test files of its package, not all test files. The name is not one text constant:
+    ``tiers`` reads such a constant as an import of this file."""
+    module = ".".join(("flopshot", "synth", "study", "flashpattern", "heldout"))
+    deps = tiers.dependencies()
+    if module not in tiers._modules() or any(module in d for d in deps.values()):
+        pytest.skip(f"{module} is gone or a test file imports it now")
+    files, reason = tiers.select([HOST + "src/" + module.replace(".", "/") + ".py"])
+    assert f"no test file imports {module}: the test files of" in reason
+    assert "test_flashpattern_study.py" in files
+    assert len(files) < len(tiers.all_test_files())
+
+
 def test_the_imports_of_a_file(tmp_path: Path) -> None:
     """Absolute and relative imports, an import in a function, and a module name as text."""
     known = {
