@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 from tee_scenes import BALL_R, IN_ZONE, PERIOD_S, config, scene
 
-from flopshot.teewatch import TeeWatcher
+from flopshot.teewatch import TeeWatcher, finder
 from flopshot.teewatch.finder import Spot, fill_dents, fill_holes, find_spots
 from flopshot.teewatch.hints import HINT_HAND
 
@@ -156,6 +156,97 @@ def test_a_mark_where_the_tee_meets_the_ball(r: int) -> None:
     marked = one_spot(frame(((-0.2, 0.96, 0.08), (0.2, -0.2, 0.13))))
     assert math.dist((marked.x, marked.y), (plain.x, plain.y)) <= 0.07 * r
     assert abs(marked.r - plain.r) <= RADIUS_LIMIT * r
+
+
+#: Finding 3 of review 2: the angles (degrees, 0 to the right, 90 down) of a dot of 0.13 R with
+#: its centre at 0.95 R, on the lower half of a ball on a tee, at which the finder finds the
+#: ball today (seed 1 of ``region``). The dent fill does not reach the outline between the
+#: tangent lines of the tee (capture-app-design.md, 18.5): the ball is lost at the other
+#: angles. A change of the dent fill changes these sets.
+LOWER_DOT_FOUND = {18: {40, 90}, 30: {90}, 40: {30, 90}}
+
+
+@pytest.mark.parametrize("r", sorted(LOWER_DOT_FOUND))
+def test_a_dot_on_the_lower_half_above_the_tee(r: int) -> None:
+    def found(angle: int, tee: bool) -> bool:
+        img = region()
+        if tee:
+            half = max(1, round(0.15 * r))
+            cv2.rectangle(img, (150 - half, 140), (150 + half, 140 + round(2.5 * r)), 100, -1)
+        a = math.radians(angle)
+        draw_ball(img, 150.3, 139.8, r, 170.0, ((0.95 * math.cos(a), 0.95 * math.sin(a), 0.13),))
+        spots = find_spots(u8(img), 0.75 * r, 1.3 * r).spots
+        return len(spots) == 1 and math.dist((spots[0].x, spots[0].y), (150.3, 139.8)) < 0.25 * r
+
+    angles = range(30, 160, 10)
+    assert {a for a in angles if found(a, tee=True)} == LOWER_DOT_FOUND[r]
+    assert all(found(a, tee=False) for a in angles)  # without the tee: found
+
+
+# ---------------------------------------------------------------- the work of the dent fill
+
+
+def _count_searches(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Counts the hull searches of the dent fill (the calls of ``finder._fill_dents_of`` that
+    search a hull: an outline of 4 points or more, with searches left)."""
+    calls = [0]
+    search = finder._fill_dents_of
+
+    def counted(
+        out: np.ndarray, pts: np.ndarray, dmax: float, level: int, budget: list[int]
+    ) -> None:
+        if len(pts) >= 4 and budget[0] > 0:
+            calls[0] += 1
+        search(out, pts, dmax, level, budget)
+
+    monkeypatch.setattr(finder, "_fill_dents_of", counted)
+    return calls
+
+
+def _rough_squares(seed: int = 5) -> np.ndarray:
+    """Ten bright squares of ball size with 30 small dark dots each (rough outlines; the
+    scene of finding 2 of review 2)."""
+    rng = np.random.default_rng(seed)
+    img = region(seed)
+    for k in range(10):
+        x, y = 40 + 55 * (k % 5), 70 + 120 * (k // 5)
+        cv2.rectangle(img, (x - 16, y - 16), (x + 16, y + 16), 150, -1)
+        for _ in range(30):
+            dot = (x + int(rng.integers(-16, 17)), y + int(rng.integers(-16, 17)))
+            cv2.circle(img, dot, int(rng.integers(1, 4)), 8, -1)
+    return u8(img)
+
+
+def test_the_work_of_the_dent_fill_is_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Finding 2 of review 2: without a limit, the dent fill of these rough outlines takes
+    many hull searches (and a frame took 10 to 15 times longer than before step 0)."""
+    img = _rough_squares()
+    limit = finder.TEE_DENT_MAX_CALLS
+    calls = _count_searches(monkeypatch)
+    assert find_spots(img, 13.5, 23.4).spots == ()
+    assert 0 < calls[0] <= limit
+    calls[0] = 0
+    monkeypatch.setattr(finder, "TEE_DENT_MAX_CALLS", 100_000)
+    assert find_spots(img, 13.5, 23.4).spots == ()
+    assert calls[0] > 3 * limit  # without the limit: 254 searches
+
+
+@pytest.mark.parametrize("dots", [CENTRE, EDGE], ids=["centre", "edge"])
+@pytest.mark.parametrize("r", [12, 18, 30, 40])
+def test_a_marked_ball_on_a_tee_is_inside_the_limit(
+    r: int, dots: tuple[tuple[float, float, float], ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A marked ball on a tee alone in the image gets the full dent fill: the same spot
+    without the limit."""
+    img = region()
+    half = max(1, round(0.15 * r))
+    cv2.rectangle(img, (150 - half, 140), (150 + half, 140 + round(2.5 * r)), 100, -1)
+    draw_ball(img, 150.3, 139.8, r, 170.0, dots)
+    calls = _count_searches(monkeypatch)
+    limited = one_spot(img)
+    assert calls[0] < finder.TEE_DENT_MAX_CALLS
+    monkeypatch.setattr(finder, "TEE_DENT_MAX_CALLS", 100_000)
+    assert one_spot(img) == limited
 
 
 # ---------------------------------------------------------------- two balls, a hand
