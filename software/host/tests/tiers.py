@@ -323,9 +323,10 @@ def package_users(
     The candidates are the module itself if it is a package (``__init__.py``), then each package
     above it, the nearest first, down to the package below ``TOP_PACKAGE``. A test file is a test
     file of a package if its dependencies (``dependencies``) contain the package or a module in it
-    (also a module of a sub-package). For example a test file that imports ``flopshot.synth.objects``
-    is a test file of ``flopshot.synth``. The first candidate with a test file gives the result.
-    The top package itself is not a candidate: each test file imports a module in it. Thus
+    (also a module of a sub-package). For example a test file that imports
+    ``flopshot.synth.objects`` is a test file of ``flopshot.synth``. The first candidate with a
+    test file gives the result. The top package itself is not a candidate: each test file
+    imports a module in it. Thus
     ``(None, set())`` means: no package of the module below the top has a test file (also a
     module of ``tests``, which has no package)."""
     parts = module.split(".")

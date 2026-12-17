@@ -136,7 +136,8 @@ FAKE_DEPENDENCIES = {
 
 @pytest.fixture
 def fake_app(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """``select`` with the modules and the test files of ``FAKE_MODULES``. Returns all test files."""
+    """``select`` with the modules and the test files of ``FAKE_MODULES``. Returns all test
+    files."""
     known = {name: tiers.REPO / _src(name) for name in FAKE_MODULES}
     files = sorted(test + ".py" for test in FAKE_DEPENDENCIES)
     monkeypatch.setattr(tiers, "_modules", lambda: dict(known))
