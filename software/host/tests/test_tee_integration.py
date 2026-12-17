@@ -24,6 +24,15 @@ from flopshot.storage.reader import read_session, read_shot
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 ZONES = {c: TeeZone(x, y, 60.0) for c, (x, y) in TEE_BALL.items()}
+#: The five tee watcher settings of the session (trigger mode, watch flashes) in the order of
+#: the contract (capture-app-design.md, section 7.3, rule 3).
+TEE_ON_SETS = [
+    "set watch_flash_div 2",
+    "set watch_hz 19",
+    "set watch_flash_width_us 12",
+    "set ball_gate 1",
+    "set ball_hold_s 120",
+]
 
 
 def _config() -> TeeWatchConfig:
@@ -74,26 +83,33 @@ def test_watch_gate_shot_gone_and_auto_false_trigger(
     app, events, watchers = _start(tmp_path, s)
     try:
         app.command(cmd.Ready())
-        # The settings in the order of the contract, before the arm command.
         _wait(lambda: sim.armed, what="armed")
         # The link.log writer has its own thread (flopshot.link.linklog): the simulator can
         # get a line before the line is in the file. Wait for the line in the file.
         _wait(lambda: any(c.startswith("ready") for c in _sent(app)), what="ready in link.log")
         sent = _sent(app)
         first_arm = next(i for i, c in enumerate(sent) if c.startswith("ready"))
-        sets = [c for c in sent[:first_arm] if c.startswith("set ")]
-        assert sets[-5:] == [
-            "set watch_flash_div 2",
-            "set watch_hz 19",
-            "set watch_flash_width_us 12",
-            "set ball_gate 1",
-            "set ball_hold_s 120",
-        ]
+        # The arm job sends the settings itself, directly before its arm command
+        # (capture-app-design.md, section 7.3, rule 3): its "get", "set watch_hz 0" if the
+        # value is not 0, then the five settings in the order of the contract, then "ready".
+        # The settings in IDLE can send the same lines earlier, but not directly before
+        # "ready" and not after it.
+        before = sent[:first_arm]
+        assert before[-5:] == TEE_ON_SETS, sent[: first_arm + 1]
+        start = len(before) - 5
+        if before[start - 1 : start] == ["set watch_hz 0"]:
+            start -= 1
+        assert before[start - 1 : start] == ["get"], sent[: first_arm + 1]
         # Watch frames, the ball still for 1 s: ball present, the gate opens.
         events.wait(out.TeeEvent, pred=lambda e: e.watch)
         events.wait(out.TeeEvent, pred=_gate("open"), timeout=10)
         assert sim.gate_open and not sim.watch_on
         _wait(lambda: "ball present" in _sent(app), what="ball present in link.log")
+        # No setting while the strobe is armed (the firmware changes them only in IDLE): no
+        # "set" between the arm command and "ball present".
+        sent = _sent(app)
+        armed = sent[first_arm : sent.index("ball present")]
+        assert not [c for c in armed if c.startswith("set ")], armed
         w = watchers[0]
         assert w.count("reset") >= 1
         lit = [c[3] for c in w.feeds("a")]
