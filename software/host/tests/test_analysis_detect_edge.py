@@ -800,8 +800,11 @@ def test_the_true_image_stays_when_the_frame_cuts_it_and_a_false_circle_is_insid
     near = [b for b in balls if math.hypot(b.x - c[0], b.y - c[1]) < 1.5 * c[2]]
     (b,) = near
     assert math.hypot(b.x - c[0], b.y - c[1]) < 0.5 and abs(b.r - c[2]) < 0.5
-    # The detector applies the rule of step 10: without it, the two circles.
+    # The detector applies the rule of step 10: without it, the two circles. Detector 1.8.0: the
+    # refined circle of step 5 also replaces the false circle (``_replace_same_image``), thus
+    # that rule is also removed here.
     monkeypatch.setattr(classic, "_without_same_image", lambda balls, *_: list(balls))
+    monkeypatch.setattr(classic, "_replace_same_image", lambda *_: False)
     balls = ClassicDetector().detect(image, ctx).balls
     near = [b for b in balls if math.hypot(b.x - c[0], b.y - c[1]) < 1.5 * c[2]]
     assert len(near) == 2

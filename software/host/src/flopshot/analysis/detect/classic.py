@@ -102,9 +102,9 @@ Steps (all thresholds are first values):
      and its uncertainty gets the merged part ``0.02 x r`` (as the bias of step 5): the error
      of a refined merged circle was 0.01 px to 0.2 px and once 1.4 px on synthetic frames. The
      circle of steps 4 to 8 is also kept (``merged`` true) if it is not near a kept circle.
-     Version 1.8.0 (issue #302): if it is near one kept circle (less than 0.2 x
-     ``ball_r_min_px``), refined, and more than 0.02 x ``r`` from it, it replaces that circle if
-     its refinement with the pixels of the two circles moves less (``_hold_shift``).
+     Version 1.8.0 (issue #302): if it is refined, it replaces a kept circle that is the same
+     ball image: a refinement that starts at the kept circle does not stay there
+     (``_replace_same_image``, ``SAME_IMAGE_MOVE_FRACTION``).
    - Else the circle of steps 4 to 8, with ``merged`` true and the merged part if more than
      0.08 of its area is outside it.
    - Version 1.6.0 (issue #241): two circles of the region are the same ball image if less
@@ -351,6 +351,15 @@ MERGED_SIGMA_FRACTION = 0.02
 #: cuts one of them, the circle whose refinement with the pixels of the two circles moves less,
 #: and only if it moves ``shading.MAX_SHIFT_FRACTION`` x ``r`` or less (``_without_same_image``).
 MERGED_OWN_PART_MIN = 0.10
+#: Step 10 (version 1.8.0, issue #302; ``_replace_same_image``): a circle of the search near the
+#: refined circle of step 5 is the same ball image if a refinement from it moves more than this
+#: part of the distance of the two circles. Measured on the stress set of
+#: ``flopshot.synth.study.marking.stress`` (synthetic frames): see vision-design.md section 7.3,
+#: step 10.
+SAME_IMAGE_MOVE_FRACTION = 0.5
+#: Step 10 (``_replace_same_image``): the most runs of that refinement, each from the result of
+#: the run before (one run can stop before the end: the limit of the iterations of step 6a).
+SAME_IMAGE_RUNS = 2
 #: Step 11 (version 1.4.0): the grey level of the saturated core of a lost region, and the
 #: area limits of a core part relative to pi x ``ball_r_max_px``^2.
 SATURATED_CORE_LEVEL = 250
@@ -1437,55 +1446,26 @@ def _finish_step_10(
             # The circle of steps 4 to 8 is also kept if it is not near a circle of step 10
             # (a ball image whose refinement failed here, beside a round object).
             fit5 = None if step5 is None else step5.fit
-            near5 = (
-                []
-                if fit5 is None
-                else [
-                    k
-                    for k, o in enumerate(out)
-                    if math.hypot(fit5.x - o.x, fit5.y - o.y) < separation
-                ]
+            single = None if fit5 is None else single_observation()
+            pair = cache[0][1] if cache else None
+            near5 = fit5 is not None and any(
+                math.hypot(fit5.x - o.x, fit5.y - o.y) < separation for o in out
             )
-            if len(near5) == 1:
-                # Version 1.8.0 (issue #302): the circle of steps 4 to 8 and a circle of step
-                # 10 are near (the same ball image). The refinement of step 10 does not use the
-                # pixels inside the other circles of the search, and a circle of the search can
-                # cover a large part of the ball image (the saturated ball at rest with its tee:
-                # 3.3 px and 5.5 px wrong; the refined circle of step 5: 0.05 px). The refined
-                # circle of step 5 replaces the circle of step 10 if its refinement with the
-                # pixels of the two circles moves less (``_hold_shift``, the rule of
-                # ``_without_same_image`` for a cut circle). Only if the two centres differ by
-                # more than the merged part of the uncertainty (``MERGED_SIGMA_FRACTION`` x
-                # ``r``): else the circle of step 10 stays (the result of 1.7.0).
-                k = near5[0]
-                single = single_observation()
-                pair = cache[0][1]
-                if (
-                    single is not None
-                    and single.refined
-                    and pair is not None
-                    and MERGED_SIGMA_FRACTION * single.r
-                    < math.hypot(single.x - out[k].x, single.y - out[k].y)
-                    < separation
-                ):
-                    rest = [sources[j][1] for j in range(len(out)) if j != k]
-                    exclude = _disc_mask(image.shape, rest, MERGED_MASK_MARGIN_PX) if rest else None
-                    own = _hold_shift(image, region, context, search, *pair, single, exclude)
-                    other = _hold_shift(
-                        image, region, context, search, *sources[k], out[k], exclude
-                    )
-                    if own < other:
-                        out[k] = _merged(single, MERGED_SIGMA_FRACTION * single.r)
-                        sources[k] = pair
-            elif fit5 is not None and not near5:
-                single = single_observation()
-                if single is not None and all(
-                    math.hypot(single.x - o.x, single.y - o.y) >= separation for o in out
-                ):
-                    out.append(_merged(single, MERGED_SIGMA_FRACTION * single.r))
-                    pair = cache[0][1]
-                    assert pair is not None
-                    sources.append(pair)
+            if (
+                single is not None
+                and single.refined
+                and pair is not None
+                and _replace_same_image(image, region, context, search, out, sources, single, pair)
+            ):
+                pass
+            elif (
+                single is not None
+                and not near5
+                and all(math.hypot(single.x - o.x, single.y - o.y) >= separation for o in out)
+            ):
+                out.append(_merged(single, MERGED_SIGMA_FRACTION * single.r))
+                assert pair is not None
+                sources.append(pair)
 
             def shift(i: int, j: int) -> float:
                 # Observation i with the pixels of i and j: the other observations of the
@@ -1531,6 +1511,78 @@ def _hold_shift(
     """Step 10, ``_without_same_image``: the shift (px) of the centre of the refinement of step
     6a from the circle of ``obs``, with the pixels of the mask of step 6a of ``edges`` and
     ``fit`` without ``exclude``; ``math.inf`` if the refinement gives no result."""
+    c = _hold_circle(image, region, context, search, edges, fit, obs, exclude)
+    if c is None:
+        return math.inf
+    d = math.hypot(c.x - obs.x, c.y - obs.y)
+    return d if math.isfinite(d) else math.inf
+
+
+def _replace_same_image(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    out: list[BallObservation],
+    sources: list[tuple[EdgePoints, CircleFit]],
+    single: BallObservation,
+    pair: tuple[EdgePoints, CircleFit],
+) -> bool:
+    """Step 10 (version 1.8.0, issue #302): replace a circle of the search by the refined circle
+    of steps 4 to 8 (``single``) if the two are the same ball image. True if a circle is replaced.
+
+    The refinement of step 10 does not use the pixels inside the other circles of the search,
+    and a circle of the search can cover a large part of the ball image: the refinement can then
+    pass its gates at a wrong place (the saturated ball at rest with its tee: 3.3 px to 10.5 px
+    wrong; the refined circle of step 5: 0.01 px to 0.1 px). The test: a refinement that starts
+    at the circle of step 10 (``_hold_circle``: the pixels of its mask of step 6a without the
+    other circles of the search; the refinement of step 10 started at the circle of step 5 of the
+    search) does not stay: it moves more than ``SAME_IMAGE_MOVE_FRACTION`` of the distance of the
+    two circles (at least ``MERGED_SIGMA_FRACTION`` x ``r``), or it gives no result. A circle of
+    another ball image stays where it is, thus it is not replaced. The test does not compare two
+    values that are near each other (see vision-design.md section 7.3, step 10). The circles of
+    step 10 are tried from the nearest one; only a circle that overlaps ``single`` (a distance
+    less than its radius) and that is more than ``MERGED_SIGMA_FRACTION`` x ``r`` from it."""
+    order = sorted(
+        range(len(out)), key=lambda j: math.hypot(single.x - out[j].x, single.y - out[j].y)
+    )
+    for k in order:
+        d = math.hypot(single.x - out[k].x, single.y - out[k].y)
+        if d >= single.r:
+            break
+        if d <= MERGED_SIGMA_FRACTION * single.r:
+            continue
+        tol = max(SAME_IMAGE_MOVE_FRACTION * d, MERGED_SIGMA_FRACTION * single.r)
+        rest = [sources[j][1] for j in range(len(out)) if j != k]
+        exclude = _disc_mask(image.shape, rest, MERGED_MASK_MARGIN_PX) if rest else None
+        start = out[k]
+        stays = True
+        for _ in range(SAME_IMAGE_RUNS):
+            end = _hold_circle(image, region, context, search, *sources[k], start, exclude)
+            if end is None or math.hypot(end.x - out[k].x, end.y - out[k].y) > tol:
+                stays = False
+                break
+            start = replace(start, x=float(end.x), y=float(end.y), r=float(end.r))
+        if stays:
+            continue  # the circle of step 10 stays: another ball image
+        out[k] = _merged(single, MERGED_SIGMA_FRACTION * single.r)
+        sources[k] = pair
+        return True
+    return False
+
+
+def _hold_circle(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    edges: EdgePoints,
+    fit: CircleFit,
+    obs: BallObservation,
+    exclude: np.ndarray | None,
+) -> shading.ShadedCircle | None:
+    """The refinement of ``_hold_shift``: from the circle of ``obs``, with the pixels of the mask
+    of step 6a of ``edges`` and ``fit`` without ``exclude``; ``None`` without a finite result."""
     use = _fit_mask(search, region, edges, fit, image)
     if exclude is not None:
         use &= ~exclude
@@ -1543,10 +1595,9 @@ def _hold_shift(
         background=search.background_level,
         camera_model=context.camera_model,
     )
-    if c is None:
-        return math.inf
-    d = math.hypot(c.x - obs.x, c.y - obs.y)
-    return d if math.isfinite(d) else math.inf
+    if c is None or not (math.isfinite(c.x) and math.isfinite(c.y)):
+        return None
+    return c
 
 
 def _without_same_image(

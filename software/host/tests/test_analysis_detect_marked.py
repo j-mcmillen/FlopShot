@@ -285,6 +285,45 @@ def test_the_saturated_marked_ball_at_rest_is_refined_and_within_the_limit(
     assert abs(ball.r - t.outline_r_px) <= LIMIT_PX
 
 
+@pytest.mark.parametrize(
+    ("seed", "albedo", "orientation", "key"),
+    [
+        # Detector 1.8.0 of commit 2ec4d8d: a circle of step 10, 10.5 px and 5.8 px wrong (the
+        # rule of step 10 compared distances near the separation of step 10). A GitHub runner
+        # gave the 5.5 px circle of (7, 0.5, 1) without a change of the frame.
+        (7, 0.5, 2, (53, 10, 99)),
+        (7, 0.3, 4, (33, 8, 99)),
+        # The first run of the test of ``_replace_same_image`` moves 0.47 x the distance; the
+        # second run 1.0 x (the limit 0.5).
+        (8, 0.3, 5, (47, 8, 99)),
+    ],
+)
+def test_the_saturated_marked_ball_at_rest_with_a_small_change_of_the_frame(
+    seed: int, albedo: float, orientation: int, key: tuple[int, int, int]
+) -> None:
+    # +1 or -1 grey level on 5 % of the pixels of a box of 2.5 r around the ball at rest, camera
+    # B: the decision of step 10 must not depend on the last bits of the frame.
+    unit, images = _stress_shot(seed, albedo, orientation)
+    t = unit.truth.at_rest_images["b"]
+    r = t.outline_r_px
+    image = images["b"].copy()
+    x0, x1 = int(t.outline_x_px - 2.5 * r), int(t.outline_x_px + 2.5 * r) + 1
+    y0, y1 = int(t.outline_y_px - 2.5 * r), int(t.outline_y_px + 2.5 * r) + 1
+    rng = np.random.default_rng(list(key))
+    sub = image[y0:y1, x0:x1].astype(np.int16)
+    pick = rng.random(sub.shape) < 0.05
+    sign = np.where(rng.random(sub.shape) < 0.5, -1, 1)
+    image[y0:y1, x0:x1] = np.clip(sub + pick * sign, 0, 255).astype(image.dtype)
+    det = ClassicDetector().detect(image, fragment.classic_context(unit, "b"))
+    near = [b for b in det.balls if math.hypot(b.x - t.outline_x_px, b.y - t.outline_y_px) < r]
+    assert near
+    ball = min(near, key=lambda b: math.hypot(b.x - t.outline_x_px, b.y - t.outline_y_px))
+    error = math.hypot(ball.x - t.outline_x_px, ball.y - t.outline_y_px)
+    assert ball.refined
+    assert error <= LIMIT_PX
+    assert error <= 2.0 * ball.centre_sigma_px
+
+
 def test_the_circle_of_step_5_of_a_saturated_ball_is_not_given_without_a_refinement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
