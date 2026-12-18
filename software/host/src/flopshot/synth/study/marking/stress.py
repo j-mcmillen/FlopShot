@@ -19,7 +19,8 @@ For each ball image (the ball at rest, and each moving image that is fully insid
 row: found (the nearest circle within ``fragment.MATCH_FRACTION`` x r of the truth), the errors of
 the centre and of the radius against the truth circle of the outline, the stated uncertainty,
 ``refined``, and the fit ratios of the refinements of step 6a that started near the ball (a
-probe of ``shading.refine_circle``). All the images are synthetic.
+probe of ``shading.refine_circle``). For each frame one more row (``scene`` ``"frame"``): all the
+circles of the detector, each with its nearest truth image. All the images are synthetic.
 
 ``--detector-file`` runs another ``classic.py`` (for example detector 1.6.1, the file of the commit
 before the merge of pull request #297)::
@@ -33,9 +34,13 @@ The commands::
     python -m flopshot.synth.study.marking.stress compare old.jsonl new.jsonl
 
 ``--images``: a folder for the exposed frames (written by the first run, read by the next runs:
-the render is the long part). ``compare`` prints the balls at rest that the first file found and
-the second did not (and the reverse), the images whose centre error grows by more than 0.3 px,
-the largest centre error of a given circle, and error / uncertainty for each scene.
+the render is the long part). The file name has the strobe factor if it is not 2.5. ``compare``
+prints the balls at rest that the first file found and the second did not (and the reverse), the
+images whose centre error grows by more than 0.3 px, the largest centre error of a given circle,
+and error / uncertainty for each scene. It compares only the nearest circle of each ball image,
+thus it also prints each circle of the second file that matches no truth image inside the limit
+(``circle_faults``: an extra circle of a ball image, a false circle, or a circle more than the
+limit from its ball image), with the counts, and tells if the first file has the same circle.
 """
 
 from __future__ import annotations
@@ -64,6 +69,14 @@ PLAIN = "plain"
 WORSE_PX = 0.3
 #: A refinement of the probe belongs to a ball image if it starts within this part of the radius.
 PROBE_NEAR_FRACTION = 0.25
+#: The ``scene`` of the row of all the circles of one frame (``frame_row``).
+FRAME = "frame"
+#: ``compare``: the limit of a given circle (vision-design.md section 7.3, step 7): a refined
+#: circle.
+LIMIT_PX = 1.0
+#: ``compare``: a circle of the second file is "also in the first" if the first file has a
+#: circle within this distance (px) in the same frame.
+SAME_CIRCLE_PX = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,8 +91,13 @@ class Frame:
     camera: str
 
 
-def _frame_name(f: Frame) -> str:
-    return f"{f.distance_m:g}_{f.albedo}_{f.seed}_{f.orientation}_{f.camera}"
+def _frame_name(f: Frame, strobe: float = STROBE_FACTOR) -> str:
+    """The file name of a frame in the ``--images`` folder (without the extension). The name has
+    the strobe factor if it is not ``STROBE_FACTOR``; thus the frames of the default set keep the
+    names of the first version of this module, and a run with another ``--strobe`` does not read
+    them."""
+    name = f"{f.distance_m:g}_{f.albedo}_{f.seed}_{f.orientation}_{f.camera}"
+    return name if strobe == STROBE_FACTOR else f"{name}_strobe{strobe:g}"
 
 
 def load_detector(path: str | Path | None) -> Any:
@@ -201,7 +219,7 @@ def frames(
                 done: dict[str, np.ndarray] = {}
                 if images is not None:
                     for _, cam, f in todo:
-                        p = images / f"{_frame_name(f)}.npy"
+                        p = images / f"{_frame_name(f, strobe)}.npy"
                         if p.exists():
                             done[cam] = np.load(p)
                 if len(done) < len(todo):
@@ -210,7 +228,7 @@ def frames(
                         done[cam] = made[cam]
                         if images is not None:
                             images.mkdir(parents=True, exist_ok=True)
-                            np.save(images / f"{_frame_name(f)}.npy", made[cam])
+                            np.save(images / f"{_frame_name(f, strobe)}.npy", made[cam])
                 for _, cam, f in todo:
                     yield f, unit, done[cam]
             if log is not None:
@@ -267,7 +285,48 @@ def detect_rows(classic: Any, frame: Frame, unit: Any, image: np.ndarray) -> lis
                     merged=bool(b.merged),
                 )
         rows.append(row)
+    rows.append(frame_row(classic, frame, unit, balls))
     return rows
+
+
+def frame_row(classic: Any, frame: Frame, unit: Any, balls: Sequence[Any]) -> dict[str, Any]:
+    """The row of all the circles of one frame (``scene`` ``FRAME``): for each circle the nearest
+    truth image (the ball at rest or a moving image, also an image that the frame cuts) and the
+    distance of the centres. ``compare`` finds the extra and the false circles with it."""
+    truths = [("rest", -1, unit.truth.at_rest_images[frame.camera])]
+    truths += [("flight", k, f.images[frame.camera]) for k, f in enumerate(unit.truth.moving())]
+    circles = []
+    for b in balls:
+        dists = [math.dist((b.x, b.y), (p.outline_x_px, p.outline_y_px)) for _, _, p in truths]
+        i = int(np.argmin(dists))
+        scene, k, p = truths[i]
+        circles.append(
+            {
+                "x": b.x,
+                "y": b.y,
+                "r": b.r,
+                "centre_sigma_px": b.centre_sigma_px,
+                "refined": bool(b.refined),
+                "merged": bool(b.merged),
+                "saturated_fraction": b.saturated_fraction,
+                "truth_scene": scene,
+                "truth_image": k,
+                "truth_r_px": p.outline_r_px,
+                "centre_err_px": float(dists[i]),
+                "radius_err_px": b.r - p.outline_r_px,
+            }
+        )
+    return {
+        "version": classic.DETECTOR_VERSION,
+        "distance_m": frame.distance_m,
+        "seed": frame.seed,
+        "albedo": frame.albedo,
+        "orientation": frame.orientation,
+        "camera": frame.camera,
+        "scene": FRAME,
+        "image": -1,
+        "circles": circles,
+    }
 
 
 def run(
@@ -332,10 +391,105 @@ def _describe(row: dict[str, Any] | None) -> str:
     )
 
 
+def limit_px(circle: dict[str, Any]) -> float:
+    """The limit of the centre error of a given circle (see ``LIMIT_PX``)."""
+    return LIMIT_PX
+
+
+def circle_faults(
+    frame: dict[str, Any],
+) -> list[tuple[str, dict[str, Any]]]:
+    """The circles of one ``frame_row`` that match no truth image inside the limit: ("extra",
+    circle) if another circle of the frame is nearer to its nearest truth image (a second circle
+    of one ball image), else ("false", circle) if it is more than ``fragment.MATCH_FRACTION`` x r
+    from each truth image, else ("limit", circle) if it is more than ``limit_px`` from its truth
+    image."""
+    from flopshot.synth.study.marking import fragment as fr
+
+    best: dict[tuple[str, int], float] = {}
+    for c in frame["circles"]:
+        k = (c["truth_scene"], c["truth_image"])
+        best[k] = min(best.get(k, math.inf), c["centre_err_px"])
+    out = []
+    for c in frame["circles"]:
+        k = (c["truth_scene"], c["truth_image"])
+        if c["centre_err_px"] > best[k]:
+            out.append(("extra", c))
+        elif c["centre_err_px"] > fr.MATCH_FRACTION * c["truth_r_px"]:
+            out.append(("false", c))
+        elif c["centre_err_px"] > limit_px(c):
+            out.append(("limit", c))
+    return out
+
+
+def _describe_circle(c: dict[str, Any]) -> str:
+    image = c["truth_scene"] if c["truth_image"] < 0 else f"{c['truth_scene']} {c['truth_image']}"
+    kind = "refined" if c["refined"] else "step 5"
+    return (
+        f"({c['x']:.1f}, {c['y']:.1f}) r {c['r']:.1f}: {c['centre_err_px']:.3f} px from {image} "
+        f"(radius {c['radius_err_px']:+.2f} px), sigma {c['centre_sigma_px']:.3f}, {kind}"
+        f"{', merged' if c['merged'] else ''}, saturated {c['saturated_fraction']:.2f}"
+    )
+
+
+def _frames(rows: list[dict[str, Any]]) -> dict[tuple[Any, ...], dict[str, Any]]:
+    return {row_key(r)[:5]: r for r in rows if r["scene"] == FRAME}
+
+
+def compare_circles(
+    old_rows: list[dict[str, Any]],
+    new_rows: list[dict[str, Any]],
+    print_: Callable[[str], None] = print,
+) -> dict[str, int]:
+    """Print the circles of the second run that match no truth image inside the limit
+    (``circle_faults``), and for each one if the first run has the same circle. Returns the
+    counts (the keys ``circles``, ``extra``, ``false``, ``limit`` and the same with ``_new`` for
+    the circles that the first run does not have)."""
+    old_frames, new_frames = _frames(old_rows), _frames(new_rows)
+    counts = dict.fromkeys(
+        ("circles", "extra", "false", "limit", "extra_new", "false_new", "limit_new"), 0
+    )
+    if not new_frames:
+        print_("circles that match no truth image: not recorded in the second file")
+        return counts
+    lines = []
+    for key in sorted(new_frames, key=lambda k: (k[0], str(k[1]), k[2:])):
+        frame = new_frames[key]
+        counts["circles"] += len(frame["circles"])
+        before = old_frames.get(key, {}).get("circles")
+        for what, c in circle_faults(frame):
+            counts[what] += 1
+            if before is None:
+                also = "not recorded in the first file"
+            elif any(
+                math.dist((c["x"], c["y"]), (o["x"], o["y"])) <= SAME_CIRCLE_PX for o in before
+            ):
+                also = "also in the first"
+            else:
+                also = "NOT in the first"
+                counts[f"{what}_new"] += 1
+            d, albedo, seed, oi, cam = key
+            lines.append(
+                f"  {what} {d:g} m {albedo} seed {seed} random-{oi:02d} camera {cam.upper()}: "
+                f"{_describe_circle(c)}; {also}"
+            )
+    print_(
+        f"circles of the second that match no truth image inside the limit: "
+        f"{counts['extra'] + counts['false'] + counts['limit']} of {counts['circles']} "
+        f"(extra {counts['extra']}, false {counts['false']}, more than the limit "
+        f"{counts['limit']}); not in the first: extra {counts['extra_new']}, false "
+        f"{counts['false_new']}, more than the limit {counts['limit_new']}"
+    )
+    for line in lines:
+        print_(line)
+    return counts
+
+
 def compare(old_path: Path, new_path: Path, print_: Callable[[str], None] = print) -> None:
     """Print the comparison of two runs (see the module text)."""
-    old = {row_key(r): r for r in read_rows(old_path)}
-    new = {row_key(r): r for r in read_rows(new_path)}
+    old_rows, new_rows = read_rows(old_path), read_rows(new_path)
+    old = {row_key(r): r for r in old_rows if r["scene"] != FRAME}
+    new = {row_key(r): r for r in new_rows if r["scene"] != FRAME}
     vo = next(iter(old.values()))["version"] if old else "?"
     vn = next(iter(new.values()))["version"] if new else "?"
     print_(f"first: {old_path} (detector {vo}); second: {new_path} (detector {vn})")
@@ -381,6 +535,7 @@ def compare(old_path: Path, new_path: Path, print_: Callable[[str], None] = prin
                         f"{max(ratio, default=math.nan):.2f}, error > 2 sigma {above2} "
                         f"({100.0 * above2 / max(1, len(found)):.1f} %)"
                     )
+    compare_circles(old_rows, new_rows, print_)
 
 
 def _floats(text: str) -> list[float]:
