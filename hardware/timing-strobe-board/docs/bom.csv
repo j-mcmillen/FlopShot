@@ -14,7 +14,7 @@ C33,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678
 C40 C42,2,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,
 C41 C71 C72 C73 C75 C78 C104,7,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,
 C70 C80,2,100pF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21C101JBANNNC,C1790,yes,
-C74,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,Rev O: 10 uF (rev N: 1 uF). With R77 a filter at about 72 Hz.
+C74,1,47uF 10V,C_1206_3216Metric_Pad1.33x1.80mm_HandSolder,CL31A476MPHNNNE,C96123,yes,Rev O: 47 uF X5R 1206 (rev N: 1 uF). With R77 a filter at about 3.4 Hz.
 C76,1,10nF C0G 1%,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,GRM2195C1H103FA01D,C441760,yes,C0G/NP0: no class 2 ceramic in the signal path (it turns vibration into signal). With R87 and R78 the high-pass is about 320 Hz.
 C103,1,22nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B223KBANNNC,C1729,yes,X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.
 C105,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,Optional section (sync output).
@@ -48,13 +48,13 @@ J14,1,RADAR 1,IDC-Header_2x07_P2.54mm_Vertical,B-3000S14P-0110,C132432,yes,"Opti
 J15,1,RADAR 2,IDC-Header_2x07_P2.54mm_Vertical,B-3000S14P-0110,C132432,yes,"Optional section (radar port 2). 2 x 7 shrouded box header, 2.54 mm, vertical, through-hole. Key slot toward the board edge."
 MK1,1,Electret 6mm,Electret_D6.0mm_P2.00mm_THT,GMI6050P-42db,C233942,yes,"Rev O: electret capsule, 6 mm, two PCB pins, about -42 dBV/Pa (rev N: ZTS6117 MEMS). Pin 1 (minus) is the case: square pad."
 Q1,1,AOD4184A,TO-252-2,AOD4184A,C99124,yes,"40 V, TO-252. Gate pin 1, source pin 3, drain = tab (pin 2)."
-R1 R36 R75 R86,4,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,
+R1 R75 R86,3,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,
 R2 R3,2,68R 2W,R_2512_6332Metric,FRP2512F68R0TS,C7468384,yes,Do not lower this value: it sets the eye-safety distance of the fault case.
 R4 R76,2,4.7k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4701T5E,C17673,yes,
 R7,1,56k 1%,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F5602T5E,C17756,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out."
 R10 R11 R12 R13 R14 R15,6,3R 2W,R_2512_6332Metric,MFCR2512F3R00Q9R,C42415570,yes,"Sets the flash current: about 2.4 A. Metal alloy, not wirewound."
 R20,1,4.7R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470KT5E,C17675,yes,
-R21,1,2.2R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F220KT5E,C17521,yes,
+R21,1,2.2R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8J022JT5E,C25301,yes,
 R22 R31 R34 R70 R73 R74,6,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,
 R23,1,10mR 1%,R_2512_6332Metric,HoJLR2512-3W-10mR-1%,C2903468,yes,"Current sense, low inductance"
 R24,1,10R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F100JT5E,C17415,yes,
@@ -62,6 +62,7 @@ R30,1,100R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1000T5E,C17408,yes
 R32,1,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,Holds ARM low through reset and boot.
 R33,1,4.53k 1%,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,AC0805FR-074K53L,C228867,yes,"Rev O: flash limit with C30 and the SN74LV123A: 40.0 / 45.3 / 50.8 us (min / nominal / max, calculated)."
 R35,1,34.0k 1%,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,RC0805FR-0734KL,C273957,yes,"Rev O: hold-off with C34: 299.9 / 340 / 381.5 us (min / nominal / max, calculated)."
+R36,1,2.2k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2201T5E,C17520,yes,"Rev O: 2.2k (rev N: 1k). ARM reaches about 2.9 V (calculated), more margin at the clear input of U2; lamp current about 0.5 mA."
 R37,1,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,"TP8 reads OS1_Q through this, so nothing that touches the test pad or its track can hold the one-shot output."
 R38,1,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,TP9 reads HOLD through this.
 R39,1,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,"With D8, a visible lamp across the emitter strings."
@@ -70,14 +71,17 @@ R41,1,470R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4700T5E,C17710,yes
 R43 R44 R100,3,47R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470JT5E,C17714,yes,Optional section (radar port 1). Series resistor at the clock pin.
 R45 R46 R47,3,47R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470JT5E,C17714,yes,Optional section (radar port 2). Series resistor at the clock pin.
 R48,1,100R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1000T5E,C17408,yes,Optional section (radar port 2). Protects the controller pin if both sides drive DATA.
-R51 R52,2,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,"Fixed link from the controller pin to the camera trigger. To lower the trigger current, fit a resistor here instead."
-R53 R55,2,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,"Optional section (cameras C and D). Fixed link from the controller pin to the camera trigger. To lower the trigger current, fit a resistor here instead."
+R51 R52,2,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,"0 ohm link from the controller pin to the camera trigger. To decrease the trigger current, put a resistor in the trigger wire of the camera cable, or (rev O, assembled by hand) fit a resistor in place of this link."
+R53 R55,2,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,"Optional section (cameras C and D). 0 ohm link from the controller pin to the camera trigger. To decrease the trigger current, put a resistor in the trigger wire of the camera cable, or (rev O, assembled by hand) fit a resistor in place of this link."
 R54 R56,2,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,Series resistor between the camera cable and the controller pin.
 R57 R58,2,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,Optional section (cameras C and D). Series resistor between the camera cable and the controller pin.
-R59 R60,2,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,Optional section (cameras C and D). Holds the trigger line low while the controller pin floats at reset.
+R59 R60,2,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,Always fitted (also without cameras C and D): holds the strapping pin low while the controller pin floats at reset.
 R61 R62,2,4.7k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4701T5E,C17673,yes,Optional section (radar ports). I2C pull-up for both ports. Leave out if GPIO1 and GPIO2 are used as analog inputs.
+R63,1,4.7R 1W,R_2512_6332Metric,25121WF470KT4E,C474195,yes,Optional section (radar port 1). Limits the current into the capacitors of a daughterboard and the current of a short circuit until the fuse trips (calculation in radar-expansion-header.md).
+R64,1,4.7R 1W,R_2512_6332Metric,25121WF470KT4E,C474195,yes,Optional section (radar port 2). Limits the current into the capacitors of a daughterboard and the current of a short circuit until the fuse trips (calculation in radar-expansion-header.md).
+R65 R66,2,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,Always fitted: holds the data input of the controller low when no radar board is connected (the firmware can start a shot from noise on a floating pin).
 R71 R72 R79 R82 R83 R103,6,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,
-R77,1,220R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2200T5E,C17557,yes,"Rev O: 220 ohm (rev N: 1k), so that the electret gets about 2 V or more."
+R77,1,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,"Rev O: 1k with C74 47 uF, a supply filter at about 3.4 Hz. The capsule gets about 1.7 V at its 0.5 mA maximum current, more at its usual current."
 R78,1,2.2k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2201T5E,C17520,yes,Rev O: bias resistor of the electret capsule (its data sheet load is 2.2k).
 R84,1,24k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2402T5E,C17575,yes,
 R85,1,5.6k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F5601T5E,C4382,yes,

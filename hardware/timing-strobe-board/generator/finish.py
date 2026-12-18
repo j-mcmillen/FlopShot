@@ -6,11 +6,11 @@ Usage: python3 finish.py <routed.kicad_pcb> <out.kicad_pcb>"""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcbnew
-from outline import OX, OY, W, H, XL, XR, REV
+from outline import OX, OY, W, H, XL, XR, REV, YS
 
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 LABEL = (1.0, 0.15)            # reference and value: 1.0 mm (JLCPCB recommends 1.0 mm, 0.15 mm stroke)
-SMALL = (0.8, 0.15)            # the smallest JLCPCB prints
+SMALL = (1.0, 0.15)            # rev O fix of the review: no text under 1.0 mm (JLCPCB's recommended height)
 NAME = (1.4, 0.2)              # connector and block names
 TITLE = (2.0, 0.3)
 PAD_GAP = 0.25                 # print to pad copper
@@ -23,14 +23,13 @@ PIN_NAMES = {'J10': {'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'J12': {'1': '3V3', '
              'J13': {'1': 'OUT', '2': 'G', '3': 'NC', '4': 'NC'}, 'J6': {'1': '3V3', '2': 'SIG', '3': 'INT', '4': 'GND'},
              'J9': {'1': '23', '2': 'G', '3': '105'},
              'J4': {'1': 'TRIG', '3': 'STRB'}, 'J5': {'1': 'TRIG', '3': 'STRB'}, 'J7': {'1': 'TRIG', '3': 'STRB'}, 'J8': {'1': 'TRIG', '3': 'STRB'}}
-OPTIONAL = {'OPTIONAL: CAM C': ('J7', 'R53', 'R57', 'R59', 'R113', 'TP28', 'TP30'),
-            'OPTIONAL: CAM D': ('J8', 'R55', 'R58', 'R60', 'R114', 'TP29', 'TP31'),
-            'OPTIONAL: RADAR 1': ('J14', 'F2', 'F3', 'F4', 'R61', 'R62'),
-            'OPTIONAL: RADAR 2': ('J15', 'F5', 'F6', 'F7', 'R45', 'R46', 'R47', 'R48'),
+OPTIONAL = {'OPTIONAL: CAM C': ('J7', 'R53', 'R57', 'R113', 'TP28', 'TP30'),
+            'OPTIONAL: CAM D': ('J8', 'R55', 'R58', 'R114', 'TP29', 'TP31'),
+            'OPTIONAL: RADAR 1': ('J14', 'F2', 'F3', 'F4', 'R61', 'R62', 'R63'),
+            'OPTIONAL: RADAR 2': ('J15', 'F5', 'F6', 'F7', 'R45', 'R46', 'R47', 'R48', 'R64'),
             'OPTIONAL: SYNC': ('U15', 'C105', 'R107', 'J13')}
-BLOCKS = [('MICROPHONE', 26.0, 13.2), ('MIC TRIGGER', 26.0, 34.6), ('FLASH LIMITER', 79.0, 49.4),
-          ('GATE DRIVER', 76.0, 52.6), ('IR STROBE', 65.0, 107.2),
-          ('15 V INPUT', 15.0, 76.6)]
+BLOCKS = [(n, x, y + YS) for n, x, y in (('MICROPHONE', 26.0, 13.2), ('MIC TRIGGER', 26.0, 34.6), ('FLASH LIMITER', 79.0, 49.4),
+          ('GATE DRIVER', 76.0, 52.6), ('IR STROBE', 65.0, 106.7), ('15 V INPUT', 15.0, 76.6))]
 PINS = {'J2': ['3V3', '3V3', 'RST', '4', '5', '6', '7', '15', '16', '17', '18', '8', '3', '46', '9', '10', '11', '12', '13', '14', '5V', 'G'],
         'J3': ['G', 'TX', 'RX', '1', '2', '42', '41', '40', '39', '38', '37', '36', '35', '0', '45', '48', '47', '21', '20', '19', 'G', 'G']}
 
@@ -163,7 +162,7 @@ def main(src, dst):
             cand = [(c[2] + g + w / 2, cy, 0), (c[0] - g - w / 2, cy, 0), (cx, c[1] - g - h / 2, 0), (cx, c[3] + g + h / 2, 0),
                     (c[0] + w / 2, c[1] - g - h / 2, 0), (c[2] - w / 2, c[3] + g + h / 2, 0)]
             if turn:
-                cand += [(c[2] + g + h / 2, cy, 90), (c[0] - g - h / 2, cy, 90)]
+                cand += [(c[2] + g + h / 2, y, 90) for y in (cy, cy + w / 4, cy - w / 4)] + [(c[0] - g - h / 2, y, 90) for y in (cy, cy + w / 4, cy - w / 4)]
             for x, y, rot in cand:
                 if put(s, font, x, y, rot):
                     return True
@@ -174,9 +173,9 @@ def main(src, dst):
         import math
         w, hh = size(s, SMALL)
         cx, cy = (c[0] + c[2]) / 2, (c[1] + c[3]) / 2
-        for d in (3.0, 4.0, 5.0, 6.5):
-            for k in range(16):
-                a = 2 * math.pi * k / 16
+        for d in (3.0, 4.0, 5.0, 6.5, 8.0, 10.0, 12.0, 14.0):
+            for k in range(24):
+                a = 2 * math.pi * k / 24
                 x, y = cx + d * math.cos(a), cy + d * math.sin(a)
                 r = (x - w / 2, y - hh / 2, x + w / 2, y + hh / 2)
                 if not free(r):
@@ -184,10 +183,15 @@ def main(src, dst):
                 # the line from the label's nearest edge point to the courtyard edge
                 px, py = min(max(cx, r[0]), r[2]), min(max(cy, r[1]), r[3])
                 qx, qy = min(max(px, c[0]), c[2]), min(max(py, c[1]), c[3])
-                pts = [(px + (qx - px) * i / 12.0, py + (qy - py) * i / 12.0) for i in range(13)]
+                L = ((qx - px) ** 2 + (qy - py) ** 2) ** 0.5
+                if L < 1.0:
+                    continue
+                px, py = px + (qx - px) * 0.35 / L, py + (qy - py) * 0.35 / L     # the line starts clear of its label
+                nn = max(12, int(((qx - px) ** 2 + (qy - py) ** 2) ** 0.5 / 0.15))
+                pts = [(px + (qx - px) * i / nn, py + (qy - py) * i / nn) for i in range(nn + 1)]
                 if any(hit((u - 0.15, v - 0.15, u + 0.15, v + 0.15), q) for u, v in pts for q in pads):
                     continue
-                if any(hit((u - 0.1, v - 0.1, u + 0.1, v + 0.1), q, 0.1) for u, v in pts[1:-1] for q in placed):
+                if any(hit((u - 0.1, v - 0.1, u + 0.1, v + 0.1), q, 0.2) for u, v in pts[2:] for q in placed):
                     continue
                 put(s, SMALL, x, y)
                 sh = pcbnew.PCB_SHAPE(b)
@@ -199,14 +203,14 @@ def main(src, dst):
         return False
 
     # ---- fixed text first: title, caution, block names
-    put('FLOPSHOT  TIMING + STROBE  REV ' + REV, (1.6, 0.25), 33.0, 4.2, force=True)
-    put('NOT BUILT - DESIGN ONLY', SMALL, 33.0, 6.8, force=True)
-    put('ASSEMBLY: hardware/docs/assembly-guide-rev-O.md', SMALL, 33.0, 8.6, force=True)
+    put('FLOPSHOT  TIMING + STROBE  REV ' + REV, (1.6, 0.25), 33.0, 3.0, force=True)
+    put('NOT BUILT - DESIGN ONLY', SMALL, 33.0, 5.6, force=True)
+    put('ASSEMBLY: hardware/docs/assembly-guide-rev-O.md', SMALL, 33.0, 7.4, force=True)
     for s, x, y in BLOCKS:
         if not put(s, NAME, x, y):
             notes.append('no room for block name ' + s)
-    for i, s in enumerate(('INVISIBLE IR', 'DO NOT STARE', 'USE A CAMERA')):
-        if not put(s, SMALL, 39.6, 92.4 + 1.3 * i):
+    for i, s in enumerate(('INVISIBLE IR: DO NOT STARE, USE A CAMERA',)):
+        if not put(s, SMALL, 65.0, H - 1.3):
             notes.append('no room for the IR caution line ' + s)
 
     # ---- optional sections: a box and a name
@@ -241,6 +245,11 @@ def main(src, dst):
                 ok = True
                 break
         if not ok:
+            for (x, y) in ((x2 + hh / 2 + 0.35, (y1 + y2) / 2), (x1 - hh / 2 - 0.35, (y1 + y2) / 2)):
+                if put(name, SMALL, x, y, rot=90):
+                    ok = True
+                    break
+        if not ok:
             notes.append('no room for the name of ' + name)
 
     placed.extend(dashes)
@@ -255,12 +264,40 @@ def main(src, dst):
             if not ok and not any(put(nm, SMALL, (x1 + x2) / 2, cy + d * (1 if ref == 'J2' else -1)) for d in (2.3, 2.7)):
                 notes.append('no room for controller pin name %s %s' % (ref, nm))
     xs = sorted(TO(p.GetPosition().x) - OX for p in fps['J2'].Pads())
-    put('ESP32-S3 DEVKITC-1 (N16R8)', LABEL, (xs[0] + xs[-1]) / 2, 30.6) or notes.append('no room for the controller title')
-    put('< ANTENNA END', SMALL, xs[0] + 6.0, 27.6) or notes.append('no room for ANTENNA END')
-    put('USB END >', SMALL, xs[-1] - 4.0, 27.6) or notes.append('no room for USB END')
+    put('ESP32-S3 BOARD, DEVKITC-1 PIN ORDER', LABEL, (xs[0] + xs[-1]) / 2, 30.4 + YS) or notes.append('no room for the controller title')
+    put('ROWS 25.4 MM APART (N16R8 MODULE)', LABEL, (xs[0] + xs[-1]) / 2, 32.2 + YS) or notes.append('no room for the row note')
+    any(put('J3', LABEL, x, 20.0 + YS + dy) for x in (xs[0] - 3.0, xs[-1] + 2.3) for dy in (0.0, -2.0, 2.0)) or notes.append('no room for J3')
+    put('J2', LABEL, xs[0] - 3.0, 45.4 + YS) or put('J2', LABEL, xs[-1] + 2.3, 45.4 + YS) or notes.append('no room for J2')
+    put('< ANTENNA END', SMALL, xs[0] + 6.0, 27.6 + YS) or notes.append('no room for ANTENNA END')
+    put('USB END >', SMALL, xs[-1] - 4.0, 27.6 + YS) or notes.append('no room for USB END')
+
+    for ref in ('J4', 'J5', 'J7', 'J8'):
+        if not around(court[ref], CONNECTORS[ref], NAME, gaps=(0.3, 0.8, 1.4)):
+            notes.append('no room for the name ' + CONNECTORS[ref])
+    # ---- rev O fix of the review: the parts that the guide names, and the timing parts, get their labels first
+    early = set()
+    for ref in ('Q1', 'R33', 'C30', 'R35', 'C34', 'C103', 'R112', 'R114', 'R58', 'R36', 'R46', 'R47', 'R48', 'F5', 'U15', 'R54', 'R21', 'R37', 'R38'):
+        val = short_value(ref, fps[ref].GetValue())
+        c = court[ref]
+        if ref == 'Q1':          # fix of the review: the label beside the body, joined to it, not in the row of other labels
+            ok = leader(c, '%s %s' % (ref, val)) or around(c, '%s %s' % (ref, val), LABEL)
+        else:                    # the value matters most on the timing parts: a leader line before the reference alone
+            short = val.replace(' C0G', '')
+            ok = (around(c, '%s %s' % (ref, val), LABEL, gaps=(0.25, 0.6, 1.0), turn=True) or leader(c, '%s %s' % (ref, val))
+                  or (short != val and (around(c, '%s %s' % (ref, short), LABEL, gaps=(0.25, 0.6, 1.0), turn=True)
+                                        or leader(c, '%s %s' % (ref, short))))
+                  or around(c, ref, LABEL, gaps=(0.25, 0.6, 1.0)) or leader(c, ref))
+        if ok:
+            early.add(ref)
+
+    for ref in ('TP12', 'TP22', 'TP28', 'TP29', 'TP13', 'TP14', 'TP30', 'TP31'):
+        c = box(fps[ref].Pads()[0].GetBoundingBox())
+        around(c, ref, LABEL, gaps=(0.25, 0.5, 0.9)) or leader(c, ref) or notes.append('no room for test point name ' + ref)
 
     # ---- connector names and header pin names
     for ref, s in CONNECTORS.items():
+        if ref in ('J4', 'J5', 'J7', 'J8'):
+            continue
         if ref in court and not around(court[ref], s, NAME, gaps=(0.3, 0.8, 1.4)) and not around(court[ref], s, LABEL):
             notes.append('no room for the name ' + s)
     for ref, names in PIN_NAMES.items():
@@ -275,7 +312,7 @@ def main(src, dst):
             w, hh = size(nm, SMALL)
             cx, cy = (c[0] + c[2]) / 2, (c[1] + c[3]) / 2
             if across:
-                cand = [(cx, c[3] + 0.3 + w / 2 + g, 90) for g in (0.0, 0.4, 0.9)] + [(cx, c[1] - 0.3 - w / 2 - g, 90) for g in (0.0, 0.4, 0.9)]
+                cand = [(cx, c[3] + 0.3 + w / 2 + g, 90) for g in (0.0, 0.4, 0.9, 2.5, 3.3)] + [(cx, c[1] - 0.3 - w / 2 - g, 90) for g in (0.0, 0.4, 0.9, 2.5, 3.3)]
             else:
                 cand = [(c[2] + 0.3 + w / 2 + g, cy, 0) for g in (0.0, 0.4, 0.9)] + [(c[0] - 0.3 - w / 2 - g, cy, 0) for g in (0.0, 0.4, 0.9)]
             if not any(put(nm, SMALL, x, y, rot) for x, y, rot in cand):
@@ -287,18 +324,32 @@ def main(src, dst):
     # (the emitter footprint carries its own cathode bar: no extra print)
 
     # ---- test points: their net names
+    ROW = ('TP7', 'TP10', 'TP8', 'TP9', 'TP11', 'TP27')       # the limiter test point row: numbers, above and below in turn
+    for i, ref in enumerate(ROW):
+        c = box(fps[ref].Pads()[0].GetBoundingBox())
+        w, hh = size(ref, LABEL)
+        cx = (c[0] + c[2]) / 2
+        ys = [c[3] + 0.5 + hh / 2, c[1] - 0.5 - hh / 2]
+        if i % 2:
+            ys.reverse()
+        if not any(put(ref, LABEL, cx, y) for y in ys + [y + d for y in ys for d in (0.5, -0.5)]):
+            notes.append('no room for test point number ' + ref)
     for ref, fp in sorted(fps.items()):
-        if ref.startswith('TP'):
+        if ref.startswith('TP') and ref not in ROW and ref not in ('TP12', 'TP22', 'TP28', 'TP29', 'TP13', 'TP14', 'TP30', 'TP31'):
             p = fp.Pads()[0]
             n = p.GetNetname().lstrip('/') or 'NC'
-            label = 'GND' if n == 'GND' else n
-            if not around(box(p.GetBoundingBox()), label, SMALL, gaps=(0.25, 0.5, 0.9)):
-                if not around(box(p.GetBoundingBox()), ref, SMALL, gaps=(0.25, 0.5)):
-                    notes.append('no room for test point name ' + ref)
+            label = '%s %s' % (ref, 'GND' if n == 'GND' else n)       # rev O fix: the number that the guide uses, and the net
+            c = box(p.GetBoundingBox())
+            if not (around(c, label, SMALL, gaps=(0.25, 0.5, 0.9)) or around(c, ref, SMALL, gaps=(0.25, 0.5, 0.9))
+                    or leader(c, ref)):
+                notes.append('no room for test point name ' + ref)
 
     # ---- every other part: reference and value, or the reference alone
     full = refonly = none = 0
-    todo = [r for r in sorted(fps, key=lambda r: (r[0], len(r), r)) if not (r.startswith(('TP', 'H')) or r in ('J2', 'J3'))]
+    FIRST = ('R33', 'C30', 'R35', 'C34', 'Q1', 'U1', 'U2', 'U3', 'U4', 'U15', 'R46', 'R47', 'F5', 'R114', 'R54', 'R21', 'R63', 'R64')
+    todo = [r for r in sorted(fps, key=lambda r: (r not in FIRST, FIRST.index(r) if r in FIRST else 0, r[0], len(r), r))
+            if not (r.startswith(('TP', 'H', 'FID')) or r in ('J2', 'J3') or r in early)]
+    full += len(early)
     vals = {r: short_value(r, fps[r].GetValue()) for r in todo}
     # pass 1: reference and value, upright, close to the part; pass 2: the same, turned or smaller; pass 3: reference alone
     rest = []

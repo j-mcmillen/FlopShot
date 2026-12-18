@@ -8,7 +8,7 @@ ds = d['board']['design_settings']
 ds.setdefault('rules', {}).update({
     'min_clearance': 0.2, 'min_track_width': 0.25, 'min_via_diameter': 0.5, 'min_via_annular_width': 0.1,
     'min_through_hole_diameter': 0.3, 'min_copper_edge_clearance': 0.3, 'min_hole_clearance': 0.25,
-    'min_hole_to_hole': 0.25, 'min_resolved_spokes': 1, 'min_text_height': 0.8, 'min_text_thickness': 0.08,
+    'min_hole_to_hole': 0.25, 'min_resolved_spokes': 1, 'min_text_height': 1.0, 'min_text_thickness': 0.15,
     'min_silk_clearance': 0.0})
 ds['track_widths'] = [0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 2.5]
 ds['via_dimensions'] = [{'diameter': 0.0, 'drill': 0.0}, {'diameter': 0.6, 'drill': 0.3}, {'diameter': 0.8, 'drill': 0.4}]

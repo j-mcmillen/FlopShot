@@ -9,7 +9,8 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcbnew
 from sexp import parse
-from outline import OX, OY, W, H, XL, XR, LAYERS
+from outline import OX, OY as _OY0, W, H, XL, XR, LAYERS, YS
+OY = _OY0 + YS                 # the tables below are 4 mm above the board coordinates (see outline.py)
 
 MM = pcbnew.FromMM
 STD = os.environ.get('KICAD_FOOTPRINT_DIR', '/usr/share/kicad/footprints')
@@ -152,19 +153,24 @@ pair('R43', pinx(5), 37.4, '/R1_BCLK', '/I2S_BCLK', True)
 pair('R44', pinx(6), 41.2, '/R1_WS', '/I2S_WS', True)
 pair('R100', pinx(7), 37.4, '/R1_MCLK', '/MCLK_MCU', True)
 # radar ports along the top edge (rot 90: odd pins in the lower row, pin 1 at the left)
-Y_PORT = 9.0
+Y_PORT = 6.0                      # fix of the review: 3 mm higher, room for the print of the fuses
 PLACE['J14'] = (66.0, Y_PORT, 90)
-PLACE['J15'] = (97.0, Y_PORT, 90)
+PLACE['J15'] = (100.0, Y_PORT, 90)
 Y_FUSE = 15.6
 # each port's three fuses stand upright directly under the supply pins they feed (pins 1, 3 and 5)
-pair('F2', 64.9, 15.7, '/R1_15V', '+15V', True)
+pair('F2', 64.9, 15.7, '/R1_15VF', '+15V', True)
 pair('F3', 67.5, 15.7, '/R1_5V', '+5V', True)
 pair('F4', 70.1, 15.7, '/R1_3V3', '+3V3', True)
+# series resistors of +15V_EXP (fix of the review), beside each header
+pair('R63', 58.0, 6.6, '/R1_15V', '/R1_15VF', True)
+pair('R64', 91.9, 6.6, '/R2_15V', '/R2_15VF', True)
+pair('R65', 78.3, 37.4, '/I2S_DIN', 'GND', True)          # pull-down of GPIO4, always fitted
+pair('R66', pinx(19), Y_FUSE, '/R2_DIN_MCU', 'GND', True)  # pull-down of GPIO21, always fitted
 pair('R61', pinx(4), Y_FUSE, '+3V3', '/I2C_SDA', True)      # I2C pull-ups at the controller pins
 pair('R62', pinx(5), Y_FUSE, '+3V3', '/I2C_SCL', True)
-pair('F5', 95.9, 15.7, '/R2_15V', '+15V', True)
-pair('F6', 98.5, 15.7, '/R2_5V', '+5V', True)
-pair('F7', 101.1, 15.7, '/R2_3V3', '+3V3', True)
+pair('F5', 98.9, 15.7, '/R2_15VF', '+15V', True)
+pair('F6', 101.5, 15.7, '/R2_5V', '+5V', True)
+pair('F7', 104.1, 15.7, '/R2_3V3', '+3V3', True)
 pair('R46', pinx(8), Y_FUSE, '/R2_BCLK', '/R2_BCLK_MCU', True)   # port 2 clock and data resistors at their pins
 pair('R47', pinx(9), Y_FUSE, '/R2_WS', '/R2_WS_MCU', True)
 pair('R45', pinx(17), Y_FUSE, '/R2_MCLK', '/R2_MCLK_MCU', True)
@@ -184,15 +190,15 @@ pair('C30', 98.2, 57.1, '/RC1', 'GND')
 PLACE['U3'] = (107.4, 55.4, 0)
 pair('C32', 107.4, 52.4, '+3V3', 'GND')
 PLACE['U4'] = (107.4, 60.8, 0)
-pair('C33', 107.4, 64.4, '+3V3', 'GND')
+pair('C33', 107.9, 64.4, '+3V3', 'GND')
 pair('R37', 95.0, 64.8, '/OS1_Q', '/OS1_TP', True)
-pair('R38', 98.0, 64.8, '/HOLD', '/HOLD_TP', True)
+pair('R38', 99.2, 64.8, '/HOLD', '/HOLD_TP', True)
 Y_TP = 69.0
-PLACE.update({'TP7': (88.0, Y_TP, 0), 'TP10': (91.0, Y_TP, 0), 'TP8': (94.0, Y_TP, 0), 'TP9': (97.0, Y_TP, 0),
-              'TP11': (100.0, Y_TP, 0), 'TP27': (103.0, Y_TP, 0), 'TP25': (85.0, 68.5, 0)})
+PLACE.update({'TP7': (87.0, Y_TP, 0), 'TP10': (90.5, Y_TP, 0), 'TP8': (94.0, Y_TP, 0), 'TP9': (97.5, Y_TP, 0),
+              'TP11': (101.0, Y_TP, 0), 'TP27': (104.5, Y_TP, 0), 'TP25': (83.5, 68.5, 0)})     # fix of the review: 3.5 mm apart, room for the numbers
 PLACE['J10'] = (89.0, 73.6, 90)            # SAFE: pins run right from pin 1 (ARM)
-pair('R36', 99.4, 72.4, '/ARM', '/ARM_LED')
-pair('D5', 99.4, 75.4, 'GND', '/ARM_LED')
+pair('R36', 99.4, 74.2, '/ARM', '/ARM_LED')
+pair('D5', 99.4, 77.4, 'GND', '/ARM_LED')
 # sync output and debug header: bottom right, beside the bank capacitor
 PLACE['U15'] = (112.0, 93.0, 0)
 pair('C105', 108.2, 93.0, '+5V', 'GND', True)
@@ -267,12 +273,16 @@ PLACE['RV1'] = (22.4, 48.0, 0)
 PLACE.update({'TP15': (18.0, 41.2, 0), 'TP16': (50.6, 39.4, 0), 'TP23': (52.0, 44.0, 0), 'TP26': (34.0, 46.6, 0)})
 
 # ---------------------------------------------------------------- mounting holes
-PLACE.update({'H1': (4.5, 4.5, 0), 'H2': (W - 4.5, 4.5, 0), 'H3': (4.5, H - 4.5, 0), 'H4': (W - 4.5, H - 4.5, 0)})
+PLACE.update({'FID1': (8.0, 12.0, 0), 'FID2': (124.5, 78.5, 0), 'FID3': (38.0, 107.5, 0)})
+PLACE.update({'H1': (4.5, 4.5 - YS, 0), 'H2': (W - 4.5, 4.5 - YS, 0), 'H3': (4.5, H - YS - 4.5, 0), 'H4': (W - 4.5, H - YS - 4.5, 0)})
 
 HAND_TRACKS = []
 HAND_VIAS = []
 # the PD controller's exposed pad is its only ground: two vias in it to the back plane
 HAND_VIAS += [('GND', 16.6, Y_PD + 0.1, 0.6, 0.3), ('GND', 16.6, Y_PD + 1.9, 0.6, 0.3)]
+# fix of the review: a second ground via at the gate driver's ground pins (pin 4, pin 5)
+HAND_TRACKS += [('GND', (77.14, 66.95), (78.7, 66.95), 0.4), ('GND', (77.14, 66.0), (77.14, 66.95), 0.4)]
+HAND_VIAS += [('GND', 78.7, 66.95, 0.6, 0.3)]
 # gate drive: the three gate resistors' GATE_Q pads on one track, then across to the gate pin, and the gate test point
 HAND_TRACKS += [('/GATE_Q', (70.2, 65.0), (70.2, 71.2), 0.5)]
 # IR ON lamp: SW down from the end of the switched bus (past TP3), VBANK across from the feed
@@ -474,7 +484,7 @@ class Builder:
             self.via(net, x, y, dia, drill)
 
     def outline(self):
-        pts = [(XL, 0), (XR, 0), (XR, H), (XL, H), (XL, 0)]
+        pts = [(XL, -YS), (XR, -YS), (XR, H - YS), (XL, H - YS), (XL, -YS)]
         for a, b in zip(pts, pts[1:]):
             s = pcbnew.PCB_SHAPE(self.board)
             s.SetShape(pcbnew.SHAPE_T_SEGMENT); s.SetStart(P(*a)); s.SetEnd(P(*b))
@@ -488,6 +498,10 @@ class Builder:
             self.place_pads(ref, anchors)
         for ref, (cx, cy, a, b, v) in PAIRS.items():
             self.place_pair(ref, cx, cy, a, b, v)
+        for ref in ('J14', 'J15'):                      # fix of the review: 1.1 mm holes for the box header pins
+            for pad in self.fps[ref].Pads():
+                pad.SetDrillSize(pcbnew.VECTOR2I(MM(1.1), MM(1.1)))
+                pad.SetSize(pcbnew.VECTOR2I(MM(1.8), MM(1.8)))
         missing = sorted(set(self.comps) - set(self.fps))
         if missing:
             raise SystemExit('not placed: ' + ' '.join(missing))

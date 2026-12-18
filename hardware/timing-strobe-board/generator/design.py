@@ -251,7 +251,7 @@ conn(u2b.pin(9), 'GATE_LOGIC'); conn(u2b.pin(10), '+3V3', 7.62); conn(u2b.pin(11
 conn(u2b.pin(7), 'RC2'); conn(u2b.pin(5), 'HOLD'); s.nc(u2b.pin(12))
 C('C32', '100nF', ox + 160.02, oy + 78.74, '+3V3', 'GND', fields={'Notes': 'At U3.'})
 C('C33', '100nF', ox + 175.26, oy + 78.74, '+3V3', 'GND', fields={'Notes': 'At U4.'})
-r36 = part2('R', 'R36', '1k', ox + 190.5, oy + 68.58, FP['r0805'])
+r36 = part2('R', 'R36', '2.2k', ox + 190.5, oy + 68.58, FP['r0805'], fields={'Notes': 'Rev O: 2.2k (rev N: 1k). ARM reaches about 2.9 V (calculated), more margin at the clear input of U2; lamp current about 0.5 mA.'})
 conn(r36.pin(1), 'ARM')
 d5 = s.place('Device:LED', 'D5', 'Red', ox + 190.5, oy + 83.82, rot=90, footprint=FP['led0805'], fields={'Notes': 'ARMED lamp.'}, **VTXT)
 link(r36.pin(2), d5.pin(2), 'ARM_LED'); conn(d5.pin(1), 'GND')
@@ -296,7 +296,7 @@ s.text('Logic runs from the 3V3 pin of the S3 board.', ox + 60.96, oy + 93.98, 1
 s.text('5 V comes from its USB ports.', ox + 60.96, oy + 97.79, 1.27)
 
 # ------------------------------------------------------------------ G: camera interface A and B
-CAM_NOTE_LINK = 'Fixed link from the controller pin to the camera trigger. To lower the trigger current, fit a resistor here instead.'
+CAM_NOTE_LINK = '0 ohm link from the controller pin to the camera trigger. To decrease the trigger current, put a resistor in the trigger wire of the camera cable, or (rev O, assembled by hand) fit a resistor in place of this link.'
 
 
 def camera(name, link_ref, jref, up_ref, ser_ref, pd_ref, ox, y, optional):
@@ -314,7 +314,7 @@ def camera(name, link_ref, jref, up_ref, ser_ref, pd_ref, ox, y, optional):
       fields={'Notes': opt + 'Series resistor between the camera cable and the controller pin.'})
     if pd_ref:
         R(pd_ref, '100k', ox + 54.61, y + 10.16, 'FSIN_%s_CMD' % name, 'GND',
-          fields={'Notes': opt + 'Holds the trigger line low while the controller pin floats at reset.'})
+          fields={'Notes': 'Always fitted (also without cameras C and D): holds the strapping pin low while the controller pin floats at reset.'})
 
 
 ox, oy = X3, Y2
@@ -375,6 +375,8 @@ ox, oy = X3, Y3
 title('I. Mounting', ox, oy, 106.68, 86.36, 'Mounting holes, M3.')
 for i in range(4):
     s.place('Mechanical:MountingHole', 'H%d' % (i + 1), 'M3', ox + 10.16 + i * 15.24, oy + 62.23, footprint=FP['hole'], in_bom=False)
+for i in range(3):         # rev O: marks for the alignment of the stencil (and of a camera, if a builder uses one)
+    s.place('Mechanical:Fiducial', 'FID%d' % (i + 1), 'Fiducial', ox + 10.16 + i * 15.24, oy + 76.2, footprint='Fiducial:Fiducial_1mm_Mask2mm', in_bom=False)
 
 # ------------------------------------------------------------------ J: onboard microphone
 ox, oy = X3 + 116.84, Y3
@@ -398,11 +400,11 @@ C('C80', '100pF', ox + 106.68, oy + 30.48, 'MIC_AMP', 'MIC_AN')
 j9 = s.place('Connector:Conn_01x03_Pin', 'J9', 'Mic gain', ox + 91.44, oy + 53.34, footprint=FP['h3'],
              fields={'Notes': 'Gain select, one 2.54 mm shunt: none = about 5, pins 1-2 = about 23, pins 2-3 = about 105.'})
 conn(j9.pin(1), 'MIC_GM'); conn(j9.pin(2), 'GND', 12.7); conn(j9.pin(3), 'MIC_GH')
-r77 = R('R77', '220R', ox + 10.16, oy + 71.12, '+3V3', 'MIC_VDD', fields={'Notes': 'Rev O: 220 ohm (rev N: 1k), so that the electret gets about 2 V or more.'})
+r77 = R('R77', '1k', ox + 10.16, oy + 71.12, '+3V3', 'MIC_VDD', fields={'Notes': 'Rev O: 1k with C74 47 uF, a supply filter at about 3.4 Hz. The capsule gets about 1.7 V at its 0.5 mA maximum current, more at its usual current.'})
 p = r77.pin(2)
 s.power_symbol('PWR_FLAG', p.x - 5.08, p.y + 2.54)
 s.wire((p.x, p.y + 2.54), (p.x - 5.08, p.y + 2.54))
-C('C74', '10uF 25V', ox + 22.86, oy + 71.12, 'MIC_VDD', 'GND', fields={'Notes': 'Rev O: 10 uF (rev N: 1 uF). With R77 a filter at about 72 Hz.'})
+C('C74', '47uF 10V', ox + 22.86, oy + 71.12, 'MIC_VDD', 'GND', FP['c1206'], fields={'Notes': 'Rev O: 47 uF X5R 1206 (rev N: 1 uF). With R77 a filter at about 3.4 Hz.'})
 C('C75', '100nF', ox + 35.56, oy + 71.12, 'MIC_VDD', 'GND')
 C('C78', '100nF', ox + 48.26, oy + 71.12, '+3V3', 'GND')
 C('C79', '1uF 50V', ox + 60.96, oy + 71.12, 'MIC_VB', 'GND')
@@ -416,7 +418,7 @@ ox, oy = X4, Y1
 title('K. Radar expansion ports (optional sections)', ox, oy, W3, H,
       'Radar circuits are on daughterboards. Each port: own fused supplies, own clocks with series resistors at the controller pins. See hardware/docs/radar-expansion-header.md.')
 s.text('RADAR 1 (J14) = I2S0 on GPIO4 to GPIO7 (the rev N radar pins). RADAR 2 (J15) = I2S1 on GPIO47, GPIO40, GPIO39, GPIO21. I2C on GPIO1 (SDA), GPIO2 (SCL) for both.', ox, oy + 8.89, 1.27)
-s.text('Pinout of both: 1 +15V_EXP, 2 GND, 3 +5V, 4 GND, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA (in), 12 GND, 13 SDA, 14 SCL.', ox, oy + 11.43, 1.27)
+s.text('Pinout of both: 1 +15V_EXP, 2 GND, 3 GND, 4 +5V, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA (in), 12 GND, 13 SDA, 14 SCL.', ox, oy + 11.43, 1.27)
 PORTS = (('1', 'J14', ('F2', 'F3', 'F4'), ('R100', 'R43', 'R44', 'R40'), ('MCLK_MCU', 'I2S_BCLK', 'I2S_WS', 'I2S_DIN'), 0.0),
          ('2', 'J15', ('F5', 'F6', 'F7'), ('R45', 'R46', 'R47', 'R48'), ('R2_MCLK_MCU', 'R2_BCLK_MCU', 'R2_WS_MCU', 'R2_DIN_MCU'), 116.84))
 for n, jref, fuses, rs_, mcu, dx in PORTS:
@@ -425,11 +427,14 @@ for n, jref, fuses, rs_, mcu, dx in PORTS:
     j = s.place('Connector_Generic:Conn_02x07_Odd_Even', jref, 'RADAR %s' % n, px + 76.2, oy + 63.5, footprint=FP['idc14'],
                 fields={'Notes': opt + '2 x 7 shrouded box header, 2.54 mm, vertical, through-hole. Key slot toward the board edge.'})
     pre = 'R%s_' % n
-    nets = {1: pre + '15V', 2: 'GND', 3: pre + '5V', 4: 'GND', 5: pre + '3V3', 6: 'GND', 7: pre + 'MCLK', 8: 'GND', 9: pre + 'BCLK',
+    # fix of the review: no supply pin is one pitch from a different supply pin
+    nets = {1: pre + '15V', 2: 'GND', 3: 'GND', 4: pre + '5V', 5: pre + '3V3', 6: 'GND', 7: pre + 'MCLK', 8: 'GND', 9: pre + 'BCLK',
             10: pre + 'WS', 11: pre + 'DATA', 12: 'GND', 13: 'I2C_SDA', 14: 'I2C_SCL'}
     for k, net in nets.items():
         conn(j.pin(k), net, 5.08)
-    PTC(fuses[0], '0.2A hold', px + 10.16, oy + 30.48, '+15V', pre + '15V', FP['f1206'],
+    R(('R63', 'R64')[int(n) - 1], '4.7R 1W', px + 10.16, oy + 50.8, pre + '15VF', pre + '15V', FP['r2512'],
+      fields={'Notes': opt + 'Limits the current into the capacitors of a daughterboard and the current of a short circuit until the fuse trips (calculation in radar-expansion-header.md).'})
+    PTC(fuses[0], '0.2A hold', px + 10.16, oy + 30.48, '+15V', pre + '15VF', FP['f1206'],
         fields={'MPN': 'BSMD1206-020-24V', 'Notes': opt + 'Resettable fuse, 0.2 A hold, 0.46 A trip, 24 V. Design current 150 mA.'})
     PTC(fuses[1], '0.1A hold', px + 25.4, oy + 30.48, '+5V', pre + '5V', FP['f0805'],
         fields={'MPN': 'SMD0805-010', 'Notes': opt + 'Resettable fuse, 0.1 A hold, 0.3 A trip. Design current 50 mA.'})
@@ -440,6 +445,9 @@ for n, jref, fuses, rs_, mcu, dx in PORTS:
                                                 (rs_[2], mcu[2], pre + 'WS', '47R', 'Series resistor at the clock pin.'),
                                                 (rs_[3], pre + 'DATA', mcu[3], '100R', 'Protects the controller pin if both sides drive DATA.'))):
         R(ref, val, px + 10.16 + i * 15.24, oy + 78.74, a, b, fields={'Notes': opt + note})
+for ref, net, x in (('R65', 'I2S_DIN', 30.48), ('R66', 'R2_DIN_MCU', 45.72)):
+    R(ref, '100k', ox + x, oy + 96.52, net, 'GND',
+      fields={'Notes': 'Always fitted: holds the data input of the controller low when no radar board is connected (the firmware can start a shot from noise on a floating pin).'})
 for ref, net in (('R61', 'I2C_SDA'), ('R62', 'I2C_SCL')):
     R(ref, '4.7k', ox + 200.66 + (ref == 'R62') * 15.24, oy + 96.52, '+3V3', net,
       fields={'Notes': OPT + '(radar ports). I2C pull-up for both ports. Leave out if GPIO1 and GPIO2 are used as analog inputs.'})

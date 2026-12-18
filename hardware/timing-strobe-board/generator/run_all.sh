@@ -14,6 +14,8 @@ $KPY finish.py pcb/routed.kicad_pcb pcb/final.kicad_pcb > out/finish.log 2>&1; g
 $KPY fields.py out/board.net pcb/final.kicad_pcb | tail -1
 cp ../timing-strobe-board.kicad_dru pcb/final.kicad_dru
 $KPY projset.py pcb/final.kicad_pro ../timing-strobe-board.kicad_pro >/dev/null 2>&1
-kicad-cli pcb drc --severity-all --refill-zones -o out/drc.rpt pcb/final.kicad_pcb | tail -1
+kicad-cli pcb drc --severity-all --refill-zones --save-board -o out/drc.rpt pcb/final.kicad_pcb | tail -1    # rev O: the board is saved with KiCad's own fill
+kicad-cli pcb drc --severity-all -o out/drc-norefill.rpt pcb/final.kicad_pcb | tail -1
+grep -E "Found" out/drc-norefill.rpt | head -1
 grep -E "Found|unconnected" out/drc.rpt | head -4
 $KPY compare.py out/board.net pcb/final.kicad_pcb | tail -1

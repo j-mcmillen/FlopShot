@@ -6,7 +6,7 @@ Revision N is the revision on order (fab/rev-N/). Do not mix the two sets.
 Bare board (no assembly service):
 - timing-strobe-board-revO-gerbers.zip: 8 Gerber layers and 2 drill files (the same files are in gerbers/).
   F_Cu (.gtl), B_Cu (.gbl), F_Paste (.gtp, for the stencil), F/B_Silkscreen, F/B_Mask, Edge_Cuts (.gm1).
-- Board options: 2 layers, 130 x 110 mm, 1.6 mm FR-4, 1 oz copper, any mask colour with white print.
+- Board options: 2 layers, 130 x 114 mm, 1.6 mm FR-4, 1 oz copper, any mask colour with white print.
   Surface finish: HASL or ENIG. ENIG is flatter and easier for paste and the fine pins of J1 and U10.
 - Order a stencil for the FRONT side only (paste layer F_Paste). There are no parts on the back.
 - Do not order assembly. The parts list for a hand-assembly kit is kit-parts-list.csv.
