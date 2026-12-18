@@ -11,11 +11,11 @@ from sexp import Sym as S
 PROJECT = 'radar-daughterboard-klc2'
 s = Schematic(PROJECT, 'FlopShot radar daughterboard: K-LC2', 'A', 'A3')
 s.date = '2026-12-18'
-s.comment = 'For the radar ports of the timing and strobe board rev O. Not built, not measured, not reviewed.'
+s.comment = 'For the radar ports of the timing and strobe board rev O. Not built, not measured. Reviewed once (18 Dec 2026).'
 POWER = ('GND', '+3V3', '+5VA')
 
 FP = dict(
-    r0805='Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder', c0805='Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder',
+    r0805='Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder', r2512='Resistor_SMD:R_2512_6332Metric', c0805='Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder',
     c1206='Capacitor_SMD:C_1206_3216Metric_Pad1.33x1.80mm_HandSolder', soic8='Package_SO:SOIC-8_3.9x4.9mm_P1.27mm',
     tssop14='Package_SO:TSSOP-14_4.4x5mm_P0.65mm', dpak='Package_TO_SOT_SMD:TO-252-2', klc2='GolfSim:RFbeam_K-LC2_THT',
     idc14='Connector_IDC:IDC-Header_2x07_P2.54mm_Vertical', led0805='LED_SMD:LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder',
@@ -91,20 +91,22 @@ for k, net in PORT.items():
 s.text('Pin 4 (+5V of the main board) is not used: the analog supply comes from +15V_EXP (port document, section 5.2).', ox, oy + 63.5, 1.27)
 u1 = s.place('Regulator_Linear:MC78M05_TO252', 'U1', 'L78M05', ox + 91.44, oy + 35.56, footprint=FP['dpak'],
              fields={'MPN': 'L78M05ABDT-TR', 'Notes': '5 V, 0.5 A, input up to 35 V. Tab = GND: solder it to the ground copper (heat path).'})
-conn(u1.pin(1), '+15V_EXP'); conn(u1.pin(3), '+5VA'); conn(u1.pin(2), 'GND')
+conn(u1.pin(1), 'U1_IN'); conn(u1.pin(3), '+5VA'); conn(u1.pin(2), 'GND')
 C('C1', '10uF 50V', ox + 60.96, oy + 55.88, '+15V_EXP', 'GND', FP['c1206'],
   fields={'Notes': 'X5R, 50 V. With C2 the only capacitance on +15V_EXP: 10.1 uF, the port allows 22 uF at most.'})
-C('C2', '100nF 50V', ox + 76.2, oy + 55.88, '+15V_EXP', 'GND', fields={'Notes': 'At U1 input.'})
+C('C2', '100nF 50V', ox + 76.2, oy + 55.88, 'U1_IN', 'GND', fields={'Notes': 'At U1 pin 1 (after R14). Counts towards the 22 uF of +15V_EXP.'})
+R('R14', '0R', ox + 68.58, oy + 22.86, '+15V_EXP', 'U1_IN', FP['r2512'],
+  fields={'Notes': '2512 position in series with the regulator input. Fitted: 0 ohm. 68 ohm 2 W can be fitted to take heat off U1; then the board needs a 15 V charger (README, section Supply).'})
 C('C3', '10uF 25V', ox + 99.06, oy + 55.88, '+5VA', 'GND', fields={'Notes': 'At U1 output.'})
 C('C4', '100nF', ox + 114.3, oy + 55.88, '+5VA', 'GND', fields={'Notes': 'At U1 output.'})
 R('R13', '2.2k', ox + 127.0, oy + 50.8, '+5VA', 'LED_A')
 d1 = s.place('Device:LED', 'D1', 'Yellow', ox + 127.0, oy + 66.04, rot=90, footprint=FP['led0805'],
              fields={'Notes': '5 V present. About 1.4 mA.'}, **VTXT)
 conn(d1.pin(2), 'LED_A'); conn(d1.pin(1), 'GND')
-s.text('No dropping resistor before U1 (rev N had 68 ohm): the board then works from +15V_EXP of 7 V and more (9, 12, 15 and 20 V', ox, oy + 83.82, 1.27)
-s.text('chargers). U1 dissipates (Vin - 5 V) x 51 mA typical: 0.47 W at 14.2 V; 0.79 W at 14 V and 87 mA maximum; 1.2 W at 19 V, 87 mA.', ox, oy + 86.36, 1.27)
+s.text('R14 fitted with 0 ohm: the board works from 9, 12, 15 and 20 V chargers. U1 dissipates (Vin - 5 V) x current: 0.49 W typical,', ox, oy + 83.82, 1.27)
+s.text('0.78 W maximum at 15 V. With 68 ohm 2 W in R14 (as rev N R98): U1 0.30 W, R14 up to 0.50 W, but a 15 V charger is necessary.', ox, oy + 86.36, 1.27)
 s.text('Its tab is ground: the heat goes into the ground copper of both layers. Calculation in the README.', ox, oy + 88.9, 1.27)
-for i, net in enumerate(('+15V_EXP', 'GND', '+3V3')):
+for i, net in enumerate(('+15V_EXP', 'GND', '+3V3', 'U1_IN')):
     flag(net, ox + 5.08 + i * 15.24, oy + 96.52)
 
 # ------------------------------------------------------------------ B: module and amplifier
@@ -199,7 +201,7 @@ LCSC_BY_VALUE = {
     ('10uF 50V', '1206'): ('C77092', 'GRM31CR61H106KA12L'),
 }
 LCSC_BY_REF = {'J1': ('C132432', 'B-3000S14P-0110'), 'U1': ('C58069', 'L78M05ABDT-TR'), 'U2': ('C57639', 'MCP6022T-I/SN'),
-               'U3': ('C55513', 'PCM1808PWR'), 'U4': ('C7562', 'M24C02-WMN6TP'), 'D1': ('C2296', 'KT-0805Y')}
+               'U3': ('C55513', 'PCM1808PWR'), 'U4': ('C7562', 'M24C02-WMN6TP'), 'D1': ('C2296', 'KT-0805Y'), 'R14': ('C25469', '25121WJ0000T4E')}
 
 
 def _lcsc_pass():

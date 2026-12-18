@@ -11,7 +11,7 @@ import sys, math, heapq, time, os
 import numpy as np
 import pcbnew
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from outline import OX, OY, W, H, XL, XR, LAYERS, YS
+from outline import OX, OY, W, H, XL, XR, LAYERS, YS, S as SC
 
 # Settings of this board. The back is a ground plane: under the module pins, the amplifier and the converter it carries
 # ground only. Clock and data nets stay out of the analog area (left of x = 44 mm, below y = 28 mm) on both layers.
@@ -30,14 +30,14 @@ WIDTH = {'sig': 0.25, 'pwr': 0.5}
 NARROW = 0.55                  # a pad narrower than this cannot take a 0.5 mm track
 VIA_D, VIA_DRILL = 0.6, 0.3
 EDGE = 0.4                     # copper to board edge
-PWR_NETS = {'/+15V_EXP', '+5VA', '+3V3'}
+PWR_NETS = {'/+15V_EXP', '/U1_IN', '+5VA', '+3V3'}
 LAST = ['+3V3', '+5VA', '/+15V_EXP']
 FIRST = ['/RAD_Q', '/RAD_I', '/RAD_QP', '/RAD_IP', '/RAD_QN', '/RAD_IN', '/RAD_VCO', '/RAD_QA', '/RAD_IA', '/ADC_L', '/ADC_R',
          '/MCLK', '/BCLK', '/WS', '/ADC_DOUT', '/DATA']
 NO_RIP = ('/RAD_Q', '/RAD_I')               # the module outputs are never taken up to let another net through
 STROBE_ONLY = []
-ANALOG = (0.0, 28.0, 44.0, H)
-BACK_GND_ONLY = [(7.5, 24.5, 33.5, 34.5), (14.0, 41.5, 28.0, 50.5), (48.5, 41.5, 59.5, 52.5)]   # module pins, U2, U3
+ANALOG = (0.0, 28.0 * SC, 44.0 * SC, H)
+BACK_GND_ONLY = [tuple(v * SC for v in b) for b in ((7.5, 24.5, 33.5, 34.5), (14.0, 41.5, 28.0, 50.5), (48.5, 41.5, 59.5, 52.5))]   # module pins, U2, U3
 ANTENNA = None
 HOLE_KEEPOUT = 3.3                       # radius around M3 holes (screw head)
 VIA_SPACING = 0.62

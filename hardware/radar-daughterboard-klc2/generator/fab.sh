@@ -5,7 +5,8 @@
 PY=${PYTHON:-python3}
 cd "$(dirname "$0")"
 N=radar-daughterboard-klc2; D=../fab
-rm -rf $D; mkdir -p $D/gerbers
+rm -rf ../fab/gerbers; rm -f ../fab/kit-parts-list.csv ../fab/placement-smd-front.csv ../fab/radar-daughterboard-klc2-gerbers.zip
+mkdir -p $D/gerbers                  # fab/README.txt is kept
 cp ../$N.kicad_pcb $D/$N.kicad_pcb
 kicad-cli pcb export gerbers -l F.Cu,B.Cu,F.Paste,F.Silkscreen,B.Silkscreen,F.Mask,B.Mask,Edge.Cuts -o $D/gerbers/ $D/$N.kicad_pcb 2>&1 | tail -1
 kicad-cli pcb export drill --format excellon --excellon-separate-th --excellon-units mm -o $D/gerbers/ $D/$N.kicad_pcb 2>&1 | tail -1

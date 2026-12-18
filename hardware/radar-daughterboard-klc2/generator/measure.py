@@ -89,3 +89,27 @@ for z in b.Zones():
             fp_ = z.GetFilledPolysList(l)
             area = sum(abs(fp_.Outline(i).Area()) for i in range(fp_.OutlineCount())) / 1e12
             print('zone %-20s %s filled: %d polygons, %.0f mm2' % (z.GetZoneName(), b.GetLayerName(l), fp_.OutlineCount(), area))
+# total copper track length of RAD_REF (sum of the lengths of all its track segments, both layers, vias not counted)
+L, v = length('/RAD_REF')
+print('RAD_REF: %.1f mm of track (sum of all segments), %d vias' % (L, v))
+# every back track that is not ground: net, length, and the box it covers (board coordinates, mm)
+for t in sorted(b.GetTracks(), key=lambda t: t.GetNetname()):
+    if t.Type() != pcbnew.PCB_VIA_T and t.GetLayer() == pcbnew.B_Cu and t.GetNetname() != 'GND':
+        bb = t.GetBoundingBox()
+        print('back track %-10s %5.1f mm  x %.1f..%.1f  y %.1f..%.1f' % (t.GetNetname(), TO(t.GetLength()), TO(bb.GetLeft()) - OX,
+              TO(bb.GetRight()) - OX, TO(bb.GetTop()) - OY, TO(bb.GetBottom()) - OY))
+# distances to the module outline (its silkscreen outline = the module body, 25 x 25 mm)
+a1 = b.FindFootprintByReference('A1')
+xs, ys = [], []
+for g in a1.GraphicalItems():
+    if g.GetLayer() == pcbnew.F_Fab and g.GetClass() == 'PCB_SHAPE':
+        bb = g.GetBoundingBox(); xs += [TO(bb.GetLeft()), TO(bb.GetRight())]; ys += [TO(bb.GetTop()), TO(bb.GetBottom())]
+body = (min(xs) - OX, min(ys) - OY, max(xs) - OX, max(ys) - OY)
+print('module body (Fab outline): x %.2f..%.2f, y %.2f..%.2f' % (body[0], body[2], body[1], body[3]))
+for ref, pad in (('U1', '2'), ('J1', None)):
+    fp = b.FindFootprintByReference(ref)
+    if pad:
+        bb = [p for p in fp.Pads() if p.GetNumber() == pad][0].GetBoundingBox()
+    else:
+        bb = fp.GetBoundingBox(False)
+    print('%s %s left edge x %.2f: %.1f mm from the module body' % (ref, 'tab pad' if pad else 'body', TO(bb.GetLeft()) - OX, TO(bb.GetLeft()) - OX - body[2]))

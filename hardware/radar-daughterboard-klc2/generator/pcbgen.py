@@ -20,7 +20,7 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcbnew
 from sexp import parse
-from outline import OX, OY, W, H, XL, XR, LAYERS
+from outline import OX, OY, W, H, XL, XR, LAYERS, S as SCALE
 
 MM = pcbnew.FromMM
 STD = os.environ.get('KICAD_FOOTPRINT_DIR', '/usr/share/kicad/footprints')
@@ -105,8 +105,9 @@ PLACE['TP3'] = (61.6, 56.0, 0)
 PLACE['J1'] = (66.6, 8.0, 0)                                 # pin 1 at (66.6, 8.0); odd pins (key slot side) at the left
 PLACE['U1'] = (49.0, 10.0, 180)                              # legs to the right: pin 3 (VO) above pin 1 (VI)
 TAB_VIAS = [(43.5, 7.6), (43.5, 10.0), (43.5, 12.4), (45.6, 6.2), (47.8, 6.2), (45.6, 13.8), (47.8, 13.8)]   # round the tab of U1
-pair('C1', 58.6, 14.4, '/+15V_EXP', 'GND', True)
-pair('C2', 58.6, 5.0, '/+15V_EXP', 'GND', True)
+pair('C1', 59.4, 4.6, '/+15V_EXP', 'GND', True)                # at J1 pin 1: the capacitance of +15V_EXP
+pair('R14', 59.4, 12.6, '/+15V_EXP', '/U1_IN', True)        # 2512 position: 0 ohm, or 68 ohm 2 W to take heat off U1
+pair('C2', 54.6, 15.6, '/U1_IN', 'GND')                      # at U1 pin 1 (VI)
 pair('C3', 44.0, 18.0, '+5VA', 'GND')
 pair('C4', 50.0, 18.0, '+5VA', 'GND')
 pair('R13', 38.4, 21.6, '+5VA', '/LED_A', True)
@@ -114,9 +115,14 @@ pair('D1', 38.4, 26.6, '/LED_A', 'GND', True)
 PLACE.update({'TP1': (58.6, 21.0, 0), 'TP2': (44.4, 23.0, 0), 'TP6': (51.4, 24.6, 0)})
 PLACE['U4'] = (69.6, 36.4, 0)
 pair('C26', 69.6, 42.6, '+3V3', 'GND')
+# spread the tables (written for 76 x 62 mm) over the board; the vias round the tab of U1 move with U1
+_u1 = PLACE['U1']
+TAB_VIAS = [(_u1[0] * SCALE + x - _u1[0], _u1[1] * SCALE + y - _u1[1]) for x, y in TAB_VIAS]
+PLACE = {r: (x * SCALE, y * SCALE, a) for r, (x, y, a) in PLACE.items()}
+PAIRS = {r: (x * SCALE, y * SCALE, f, s, v) for r, (x, y, f, s, v) in PAIRS.items()}
 # ---------------------------------------------------------------- mechanical
-PLACE.update({'H1': (3.6, H - 3.6, 0), 'H2': (W - 3.6, H - 3.6, 0), 'H3': (34.0, 4.0, 0),
-              'FID1': (36.0, 30.6, 0), 'FID2': (73.4, 48.0, 0), 'FID3': (2.0, 29.6, 0)})
+PLACE.update({'H1': (3.6, H - 3.6, 0), 'H2': (W - 3.6, H - 3.6, 0), 'H3': (34.0 * SCALE, 4.0, 0),
+              'FID1': (36.0 * SCALE, 30.6 * SCALE, 0), 'FID2': (W - 2.6, 48.0 * SCALE, 0), 'FID3': (2.0, 29.6 * SCALE, 0)})
 
 
 class Builder:

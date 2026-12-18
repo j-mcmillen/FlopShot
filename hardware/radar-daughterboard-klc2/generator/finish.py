@@ -6,7 +6,7 @@ Usage: python finish.py <routed.kicad_pcb> <out.kicad_pcb>"""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcbnew
-from outline import OX, OY, W, H, XL, XR, REV
+from outline import OX, OY, W, H, XL, XR, REV, S as SC
 
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 LABEL = (1.0, 0.15)            # reference and value: 1.0 mm (JLCPCB recommends 1.0 mm, 0.15 mm stroke)
@@ -18,7 +18,7 @@ PAD_GAP = 0.25                 # print to pad copper
 CONNECTORS = {'J1': 'RADAR PORT', 'D1': '5V OK', 'U1': '5 V REG'}
 PIN_NAMES = {}
 OPTIONAL = {'OPTIONAL: ID MEMORY': ('U4', 'C26')}
-BLOCKS = [('AMPLIFIER', 21.0, 59.6), ('CONVERTER', 54.0, 39.6)]
+BLOCKS = [('AMPLIFIER', 21.0 * SC, 59.6 * SC), ('CONVERTER', 54.0 * SC, 39.6 * SC)]
 PINS = {}
 
 
@@ -93,6 +93,24 @@ def main(src, dst):
     if drop:
         print('footprint print removed where it lay on another part\'s pad: %s' % sorted(drop))
     placed = []
+    TEXT_GAP = [0.6]             # smallest gap between two texts (larger for the value lines)
+    OWNER = [None]               # the part box of the label that is being placed (None: not a part label)
+
+    def gap(r, q):
+        dx = max(q[0] - r[2], r[0] - q[2], 0.0)
+        dy = max(q[1] - r[3], r[1] - q[3], 0.0)
+        return (dx * dx + dy * dy) ** 0.5
+
+    def nearest_is_owner(r):
+        """A part label must be nearer to its own part than to any other part (by at least 0.4 mm), so that a beginner
+        cannot read it as the label of a neighbour. The module outline, the holes and the fiducials do not count."""
+        own = gap(r, OWNER[0])
+        for k, q in court.items():
+            if hit(q, OWNER[0]) or k == 'A1' or k.startswith(('H', 'FID')):
+                continue
+            if gap(r, q) < own + 0.4:
+                return False
+        return True
     notes = []
 
     def free(r, why=False):
@@ -104,9 +122,11 @@ def main(src, dst):
             return ('silk', [q for q in silk if hit(r, q[1], 0.15)][:2]) if why else False
         if any(hit(r, q, -0.05) for k, q in court.items() if k != 'A1'):        # never under a part (between its pads)
             return ('part', [k for k, q in court.items() if k != 'A1' and hit(r, q, -0.05)][:2]) if why else False
+        if OWNER[0] is not None and not nearest_is_owner(r):
+            return 'nearer to another part' if why else False
         if why:
-            return ('text', [o for o in placed if hit(r, o, 0.6)][:2])
-        return not any(hit(r, o, 0.6) for o in placed)
+            return ('text', [o for o in placed if hit(r, o, TEXT_GAP[0])][:2])
+        return not any(hit(r, o, TEXT_GAP[0]) for o in placed)
 
     def make(s, font, x, y, rot=0, layer=pcbnew.F_SilkS):
         t = pcbnew.PCB_TEXT(b)
@@ -144,7 +164,10 @@ def main(src, dst):
             if turn:
                 cand += [(c[2] + g + h / 2, y, 90) for y in (cy, cy + w / 4, cy - w / 4)] + [(c[0] - g - h / 2, y, 90) for y in (cy, cy + w / 4, cy - w / 4)]
             for x, y, rot in cand:
-                if put(s, font, x, y, rot):
+                OWNER[0] = c
+                ok = put(s, font, x, y, rot)
+                OWNER[0] = None
+                if ok:
                     return True
         return False
 
@@ -173,6 +196,11 @@ def main(src, dst):
                     continue
                 if any(hit((u - 0.1, v - 0.1, u + 0.1, v + 0.1), q, 0.2) for u, v in pts[2:] for q in placed):
                     continue
+                if any(hit((u - 0.1, v - 0.1, u + 0.1, v + 0.1), q, 0.2) for u, v in pts for _, q in silk):
+                    continue                     # the line crosses no print of a part
+                if any(hit((u - 0.05, v - 0.05, u + 0.05, v + 0.05), q) for u, v in pts for k, q in court.items()
+                       if not hit(q, c) and k != 'A1'):
+                    continue                     # and no other part: it points at its own part only
                 put(s, SMALL, x, y)
                 sh = pcbnew.PCB_SHAPE(b)
                 sh.SetShape(pcbnew.SHAPE_T_SEGMENT); sh.SetStart(pcbnew.VECTOR2I(MM(OX + px), MM(OY + py)))
@@ -202,8 +230,8 @@ def main(src, dst):
                 return True
         notes.append('no room for ' + s)
         return False
-    first_free('FLOPSHOT K-LC2 RADAR', (1.2, 0.18), [(52.0, 30.0), (52.0, 29.4), (52.0, 31.0)])
-    first_free('REV ' + REV + ' - NOT BUILT', SMALL, [(52.0, 31.9), (52.0, 32.4), (52.0, 33.0)])
+    first_free('FLOPSHOT K-LC2 RADAR', (1.2, 0.18), [(52.0 * SC, 30.0 * SC), (52.0 * SC, 29.4 * SC), (52.0 * SC, 31.0 * SC)])
+    first_free('REV ' + REV + ' - NOT BUILT', SMALL, [(52.0 * SC, 31.9 * SC + 0.4), (52.0 * SC, 32.4 * SC + 0.4), (52.0 * SC, 33.0 * SC + 0.4)])
     for s, x, y in BLOCKS:
         first_free(s, NAME, [(x, y), (x, y - 0.6), (x + 2.0, y)])
 
@@ -257,6 +285,14 @@ def main(src, dst):
             notes.append('no room for the name of ' + name)
     placed.extend(dashes)
 
+    # ---- R14: what to fit (0 ohm; 68 ohm only with a 15 V charger)
+    r14 = court['R14']
+    rc = ((r14[0] + r14[2]) / 2, (r14[1] + r14[3]) / 2)
+    near = sorted(((x / 10.0, y / 10.0) for y in range(20, int(H * 10) - 10, 4) for x in range(100, int(W * 10) - 100, 5)),
+                  key=lambda p: (p[0] - rc[0]) ** 2 + (p[1] - rc[1]) ** 2)
+    TEXT_GAP[0] = 1.0
+    first_free('R14 OPTION: 68R 2W, 15 V CHARGER ONLY', SMALL, near[:4000])
+    TEXT_GAP[0] = 0.6
     # ---- the port: pin 1 and the ribbon
     p1 = box([p for p in fps['J1'].Pads() if p.GetNumber() == '1'][0].GetBoundingBox())
     j1 = court['J1']
@@ -303,7 +339,10 @@ def main(src, dst):
             rest2.append(ref)
     for ref in rest2:
         val, c = vals[ref], court[ref]
-        if around(c, ref, LABEL) or around(c, ref, SMALL) or around(c, '%s %s' % (ref, val) if val else ref, SMALL, gaps=(2.2, 3.0)) or around(c, ref, SMALL, gaps=(2.2, 3.0, 4.0)):
+        if val and leader(c, '%s %s' % (ref, val)):          # a leader line from the label to the part: no doubt which part
+            full += 1
+            notes.append('label with a leader line: %s %s' % (ref, val))
+        elif around(c, ref, LABEL) or around(c, ref, SMALL) or around(c, ref, SMALL, gaps=(2.2, 3.0, 4.0)):
             refonly += 1
             if val:
                 notes.append('value not printed: %s %s' % (ref, val))
@@ -318,7 +357,7 @@ def main(src, dst):
     BL = pcbnew.B_SilkS
     put('K-LC2 RADAR BOARD REV ' + REV + ' - NOT BUILT', NAME, W / 2, H - 6.6, layer=BL)
     put('FOR THE TIMING + STROBE BOARD REV O: RADAR 1 (PRESENT FIRMWARE)', LABEL, W / 2, H - 4.6, layer=BL)
-    put('RIBBON 150 MM MAX, PIN 1 TO PIN 1. SET radar_enable = 1', LABEL, W / 2, H - 2.8, layer=BL)
+    put('RIBBON 150 MM MAX. METER CHECK OF ALL 14 WIRES: PIN N TO PIN N', LABEL, W / 2, H - 2.8, layer=BL)
     a1 = court['A1']
     mxb = (a1[0] + a1[2]) / 2                      # back print uses the same board coordinates (it is mirrored, not moved)
     put('BEHIND: K-LC2 MODULE', NAME, mxb, a1[1] + 4.0, layer=BL)
@@ -337,17 +376,20 @@ def main(src, dst):
         put(NAMES[n], SMALL, c[0] - 0.5 - w / 2, (c[1] + c[3]) / 2, layer=BL)
     for i, s in enumerate(('RADAR PORT J1 (BOX HEADER, KEYED):', '1 +15V_EXP  2 GND  3 GND  4 NC (+5V)', '5 +3V3  6 GND  7 MCLK  8 GND',
                            '9 BCLK  10 WS  11 DATA  12 GND', '13 SDA  14 SCL (ONLY TO U4)')):
-        put(s, LABEL, 47.0, 34.0 + 2.0 * i, layer=BL)
+        put(s, LABEL, 47.0 * SC, 34.0 * SC + 2.0 * i, layer=BL)
 
     missing = {}
     for n in notes:
         if n.startswith('value not printed: '):
             ref, val = n[len('value not printed: '):].split(' ', 1)
             missing.setdefault(val, []).append(ref)
-    spots = [(x, y / 10.0) for y in range(330, 392, 4) for x in (51.0, 50.0, 49.0)] + [(x / 10.0, y / 10.0) for y in range(570, 612, 4) for x in range(60, 420, 10)]
+    spots = [(x / 10.0, y / 10.0) for y in range(20, int(H * 10) - 10, 4) for x in range(100, int(W * 10) - 100, 10)]
     for val, refs in sorted(missing.items(), key=lambda kv: -len(kv[1])):
         s = 'VALUES %s: %s' % (val, ' '.join(sorted(refs, key=lambda r: (r[0], int(r[1:])))))
-        if any(put(s, SMALL, x, y) for x, y in spots):
+        TEXT_GAP[0] = 1.2
+        ok = any(put(s, SMALL, x, y) for x, y in spots)
+        TEXT_GAP[0] = 0.6
+        if ok:
             notes.append('value legend: ' + s)
         else:
             notes.append('no room for the value legend line ' + s)

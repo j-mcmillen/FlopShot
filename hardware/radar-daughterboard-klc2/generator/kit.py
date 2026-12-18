@@ -11,9 +11,14 @@ from sexp import parse
 OPTIONAL = {'Identification memory': ('U4', 'C26')}
 SECTION = {r: s for s, refs in OPTIONAL.items() for r in refs}
 THT = ('IDC', 'K-LC2')
-# The cable sockets (2 x C5274610 for each port) are in the kit of the main board. The ribbon cable and the K-LC2 module
-# are not at LCSC (see the README).
-EXTRA = []
+# Parts that are not on the schematic, or not at LCSC: (description, qty, LCSC, MPN or specification, optional section).
+# The cable sockets (2 x C5274610 for each port) are in the kit of the main board.
+EXTRA = [('Ground post TP6: an off-cut of a component lead or a 0.6 to 0.9 mm tinned wire, bent into a loop (no part to buy)', 1, '', 'wire off-cut', ''),
+         ('M3 screws for H1 to H3, bought elsewhere: M3 x 8 mm, pan head, steel or nylon (nylon if the screw can touch copper)', 3, '', 'M3 x 8 mm screw', ''),
+         ('M3 standoffs for H1 to H3, bought elsewhere: 6 mm or more (the pins of J1 and A1 come out of the back), nylon', 3, '', 'M3 standoff >= 6 mm', ''),
+         ('Ribbon cable, bought elsewhere: 14 conductors, 1.27 mm pitch, 28 AWG, 150 mm or less; for example 3M 3302/14 300SF '
+          '(Digi-Key, sold by the foot, about 1.86 USD for 1 ft: search summary of 18 December 2026, not checked)', 1, '', '3M 3302/14 300SF', ''),
+         ('K-LC2 module: see line A1. Not at LCSC: about 25 to 30 USD (Digi-Key 25.21 USD for 1 piece, 18 December 2026)', 0, '', 'K-LC2-RFB-00D', '')]
 VALUE = {'C132432': '2 x 7 shrouded box header, 2.54 mm, vertical'}
 BOARDS = (1, 2, 5)
 LOW_STOCK = 500

@@ -1,7 +1,7 @@
 References,Qty,Value,Footprint,MPN,LCSC,Fit,Notes
 A1,1,K-LC2,RFbeam_K-LC2_THT,K-LC2-RFB-00D,,yes,"RFbeam 24 GHz radar module, not at LCSC (Digi-Key, Mouser). Solder by hand, last. Static sensitive (250 V HBM)."
 C1,1,10uF 50V,C_1206_3216Metric_Pad1.33x1.80mm_HandSolder,GRM31CR61H106KA12L,C77092,yes,"X5R, 50 V. With C2 the only capacitance on +15V_EXP: 10.1 uF, the port allows 22 uF at most."
-C2,1,100nF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U1 input.
+C2,1,100nF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U1 pin 1 (after R14). Counts towards the 22 uF of +15V_EXP.
 C3,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,At U1 output.
 C4,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U1 output.
 C5,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,At the module supply pin.
@@ -35,6 +35,7 @@ R9 R10,2,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,
 R11,1,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,The one point where RAD_REF (return of the two gain legs) meets ground. At the module ground pin (rev N R42).
 R12,1,47R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470JT5E,C17714,yes,"Series resistor at the converter data output, as the port document asks (22 to 100 ohm). Source termination of the cable."
 R13,1,2.2k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2201T5E,C17520,yes,
+R14,1,0R,R_2512_6332Metric,25121WJ0000T4E,C25469,yes,"2512 position in series with the regulator input. Fitted: 0 ohm. 68 ohm 2 W can be fitted to take heat off U1; then the board needs a 15 V charger (README, section Supply)."
 U1,1,L78M05,TO-252-2,L78M05ABDT-TR,C58069,yes,"5 V, 0.5 A, input up to 35 V. Tab = GND: solder it to the ground copper (heat path)."
 U2,1,MCP6022,SOIC-8_3.9x4.9mm_P1.27mm,MCP6022T-I/SN,C57639,yes,
 U3,1,PCM1808,TSSOP-14_4.4x5mm_P0.65mm,PCM1808PWR,C55513,yes,"TSSOP-14, 0.65 mm pitch: the one fine-pitch part (accepted exception, as rev N). Paste and hot plate."
