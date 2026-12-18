@@ -9,8 +9,9 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcbnew
 from sexp import parse
-from outline import OX, OY as _OY0, W, H, XL, XR, LAYERS, YS
-OY = _OY0 + YS                 # the tables below are 4 mm above the board coordinates (see outline.py)
+from outline import OX, OY as _OY0, W, H, XL, XR, LAYERS, FIRST_YS, tf, turn_of
+OY = _OY0 + FIRST_YS           # the tables below are in first-layout table coordinates (see outline.py); Builder.relocate()
+                               # moves each block onto the board of the second layout
 
 MM = pcbnew.FromMM
 STD = os.environ.get('KICAD_FOOTPRINT_DIR', '/usr/share/kicad/footprints')
@@ -58,6 +59,7 @@ def read_netlist(path):
 #   7. Rev O beginner rules: at least about 1 mm between courtyards where there is room, values printed beside parts
 #      (finish.py), every part on the front.
 
+W1 = 130.0                       # width of the first layout (the tables below)
 X0, YB = 65.0, 103.0            # strobe block: centre line and VBANK bus
 
 
@@ -105,8 +107,10 @@ for ref, a in J.items():
 
 # bank capacitors: radial, 16 mm tall, so 16 mm from the nearest emitter; positive lead toward the strings
 Y_CAP = 95.0
-PADS['C3'] = [('1', (X0 - 33.5, Y_CAP)), ('2', (X0 - 38.5, Y_CAP))]
-PADS['C4'] = [('1', (X0 + 33.5, Y_CAP)), ('2', (X0 + 38.5, Y_CAP))]
+# second layout: 2.5 mm further out than the first layout, so that a 16 mm can does not shade the 45 degree beam edge
+X_CAP = 36.0
+PADS['C3'] = [('1', (X0 - X_CAP, Y_CAP)), ('2', (X0 - X_CAP - 5.0, Y_CAP))]
+PADS['C4'] = [('1', (X0 + X_CAP, Y_CAP)), ('2', (X0 + X_CAP + 5.0, Y_CAP))]
 # charging resistors right of the strings, their VBANK ends on one collector at X_COLL
 X_COLL = 84.5
 pair('R2', 91.0, 94.5, '/VBANK', '+15V')
@@ -199,19 +203,20 @@ PLACE.update({'TP7': (87.0, Y_TP, 0), 'TP10': (90.5, Y_TP, 0), 'TP8': (94.0, Y_T
 PLACE['J10'] = (89.0, 73.6, 90)            # SAFE: pins run right from pin 1 (ARM)
 pair('R36', 99.4, 74.2, '/ARM', '/ARM_LED')
 pair('D5', 99.4, 77.4, 'GND', '/ARM_LED')
-# sync output and debug header: bottom right, beside the bank capacitor
-PLACE['U15'] = (112.0, 93.0, 0)
-pair('C105', 108.2, 93.0, '+5V', 'GND', True)
-pair('R107', 116.4, 93.0, '/SYNC_DRV', '/SYNC_OUT')
-PLACE['J13'] = (110.0, 100.0, 0)
-PLACE['J12'] = (112.0, 84.0, 90)
+# sync output and debug header. Second layout: a new arrangement in one row above the radar ports, between the microphone
+# block and the radar fuses. These numbers are board coordinates of the second layout less FIRST_YS (block SYNC: no move).
+PLACE['J13'] = (109.5, 75.0 - FIRST_YS, 0)
+PLACE['U15'] = (122.5, 75.5 - FIRST_YS, 0)
+pair('C105', 127.0, 75.5 - FIRST_YS, '+5V', 'GND', True)
+pair('R107', 131.0, 75.5 - FIRST_YS, '/SYNC_DRV', '/SYNC_OUT')
+PLACE['J12'] = (85.0, 75.0 - FIRST_YS, 90)       # debug header: left of the sync output, outside the radar boxes
 
 # ---------------------------------------------------------------- cameras: A and C left edge, B and D right edge, mirrored
 X_CAM = 7.2
 PLACE['J4'] = (X_CAM, 53.0, 270)           # pins run down from pin 1; the opening faces the left edge
 PLACE['J7'] = (X_CAM, 66.0, 270)
-PLACE['J5'] = (W - X_CAM, 59.0, 90)        # pins run up from pin 1; the opening faces the right edge
-PLACE['J8'] = (W - X_CAM, 72.0, 90)
+PLACE['J5'] = (W1 - X_CAM, 59.0, 90)        # pins run up from pin 1; the opening faces the right edge
+PLACE['J8'] = (W1 - X_CAM, 72.0, 90)
 for (jy, fs, st, lk, ser, up, tpf, tps, pd, side) in (
         (53.0, 'A', 'A', 'R51', 'R54', 'R111', 'TP12', 'TP13', None, -1), (66.0, 'C', 'C', 'R53', 'R57', 'R113', 'TP28', 'TP30', 'R59', -1),
         (59.0, 'B', 'B', 'R52', 'R56', 'R112', 'TP22', 'TP14', None, 1), (72.0, 'D', 'D', 'R55', 'R58', 'R114', 'TP29', 'TP31', 'R60', 1)):
@@ -226,7 +231,7 @@ for (jy, fs, st, lk, ser, up, tpf, tps, pd, side) in (
         if pd:
             pair(pd, x3 + 1.6, jy + 1.9, '/FSIN_%s_CMD' % fs, 'GND', True)
     else:
-        x1, x2, x3 = W - 12.6, W - 16.6, W - 20.8
+        x1, x2, x3 = W1 - 12.6, W1 - 16.6, W1 - 20.8
         PLACE[tpf] = (x1, jy, 0)
         pair(lk, x2 - 0.4, jy, '/FSIN_%s_CMD' % fs, '/FSIN_%s' % fs)
         pair(ser, x1 - 0.4, ys, '/STB_%s' % st, '/STROBE_%s' % st)
@@ -246,7 +251,7 @@ pair('F1', 13.0, 101.5, '/VBUS', '/VIN_F')
 pair('D1', 20.2, 102.0, '/VIN_F', '+15V')
 pair('D2', 20.2, 106.4, 'GND', '+15V')
 pair('C1', 26.0, 105.0, '+15V', 'GND', True)
-pair('C2', 29.6, 108.0, '+15V', 'GND')
+pair('C2', 29.2, 104.0, '+15V', 'GND', True)          # second layout: upright, clear of U3
 pair('R1', 12.0, 81.0, '+15V', '/LED_Z')
 pair('D6', 17.6, 81.0, '/LED_Z', '/LED_A')
 pair('D3', 22.8, 81.0, '/LED_A', 'GND')
@@ -272,9 +277,36 @@ PLACE['U9'] = (38.4, 39.6, 0)
 PLACE['RV1'] = (22.4, 48.0, 0)
 PLACE.update({'TP15': (18.0, 41.2, 0), 'TP16': (50.6, 39.4, 0), 'TP23': (52.0, 44.0, 0), 'TP26': (34.0, 46.6, 0)})
 
-# ---------------------------------------------------------------- mounting holes
-PLACE.update({'FID1': (8.0, 12.0, 0), 'FID2': (124.5, 78.5, 0), 'FID3': (38.0, 107.5, 0)})
-PLACE.update({'H1': (4.5, 4.5 - YS, 0), 'H2': (W - 4.5, 4.5 - YS, 0), 'H3': (4.5, H - YS - 4.5, 0), 'H4': (W - 4.5, H - YS - 4.5, 0)})
+# ---------------------------------------------------------------- mounting holes and fiducials: board coordinates of the second layout
+NEW = {'H1': (27.3, 5.0, 0), 'H2': (W - 27.3, 5.0, 0), 'H3': (4.5, H - 4.5, 0), 'H4': (W - 4.5, H - 4.5, 0),
+       'FID1': (3.0, 30.5, 0), 'FID2': (147.5, 31.0, 0), 'FID3': (72.0, 97.0, 0)}
+
+# ---------------------------------------------------------------- blocks of the second layout (outline.BLOCKS)
+_B = {
+    'MAIN': ['C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'Q1', 'R23', 'D4', 'C23', 'D8', 'R39', 'R24', 'C22', 'U1', 'R20', 'R21',
+             'R22', 'C20', 'C21', 'C103', 'R34', 'D7', 'R101', 'R2', 'R3', 'R4', 'R103', 'TP1', 'TP2', 'TP3', 'TP4', 'TP5', 'TP6', 'TP24',
+             'U2', 'U3', 'U4', 'R31', 'R32', 'R35', 'C34', 'C31', 'R33', 'C30', 'C32', 'C33', 'R37', 'R38', 'TP7', 'TP8', 'TP9',
+             'TP10', 'TP11', 'TP27', 'TP25', 'J10', 'R36', 'D5'] + ['D%d' % i for i in range(10, 22)] + ['R%d' % i for i in range(10, 16)],
+    'CTRL': ['J2', 'J3', 'C40', 'C41', 'C42', 'R104', 'C104', 'R40', 'R43', 'R44', 'R100', 'R65', 'R61', 'R62', 'R45', 'R46', 'R47',
+             'R48', 'R66', 'R30', 'R102'],
+    'RADAR': ['J14', 'J15', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'R63', 'R64'],
+    'MIC': ['MK1', 'J6', 'J9', 'U11', 'U9', 'RV1', 'R70', 'R71', 'R72', 'R73', 'R74', 'R75', 'R76', 'R77', 'R78', 'R79', 'R82', 'R83',
+            'R84', 'R85', 'R86', 'R87', 'C70', 'C71', 'C72', 'C73', 'C74', 'C75', 'C76', 'C77', 'C78', 'C79', 'C80', 'TP15', 'TP16',
+            'TP23', 'TP26', 'R41'],
+    'CAMA': ['J4', 'TP12', 'R51', 'R54', 'R111', 'TP13'], 'CAMC': ['J7', 'TP28', 'R53', 'R57', 'R113', 'TP30', 'R59'],
+    'CAMB': ['J5', 'TP22', 'R52', 'R56', 'R112', 'TP14'], 'CAMD': ['J8', 'TP29', 'R55', 'R58', 'R114', 'TP31', 'R60'],
+    'PD': ['J1', 'U10', 'C9', 'R7', 'C10', 'F1', 'D1', 'D2', 'C1', 'C2', 'R1', 'D6', 'D3'],
+    'SYNC': ['U15', 'C105', 'R107', 'J13', 'J12'],
+    'NEW': list(NEW),
+}
+BLOCK_OF = {r: b for b, refs in _B.items() for r in refs}
+SYNC_AT = {}     # ref -> (x, y, turn) in board coordinates, for parts placed one by one after the move
+# second layout: short hand-drawn tracks at the flash limiter U2, in board coordinates. The supply pin 16 to C31, pins 10
+# and 11 (tied high) together, and the timing net RC1 from pin 15 to R33 and C30. Without them the router cannot reach
+# pin 16 and pin 15 together (the controller pins moved 10 mm to the left of the limiter in this layout).
+NEW_TRACKS = [('+3V3', (45.53, 57.44), (44.2, 57.44), 0.3), ('+3V3', (44.2, 57.44), (44.2, 58.8), 0.3),
+              ('+3V3', (44.2, 58.8), (42.84, 58.8), 0.3), ('+3V3', (45.53, 49.82), (45.53, 51.09), 0.3),
+              ('/RC1', (45.53, 56.18), (42.82, 56.18), 0.3), ('/RC1', (42.82, 52.9), (42.82, 56.18), 0.3)]
 
 HAND_TRACKS = []
 HAND_VIAS = []
@@ -484,14 +516,18 @@ class Builder:
             self.via(net, x, y, dia, drill)
 
     def outline(self):
-        pts = [(XL, -YS), (XR, -YS), (XR, H - YS), (XL, H - YS), (XL, -YS)]
+        pts = [(XL, 0.0), (XR, 0.0), (XR, H), (XL, H), (XL, 0.0)]
         for a, b in zip(pts, pts[1:]):
             s = pcbnew.PCB_SHAPE(self.board)
-            s.SetShape(pcbnew.SHAPE_T_SEGMENT); s.SetStart(P(*a)); s.SetEnd(P(*b))
+            s.SetShape(pcbnew.SHAPE_T_SEGMENT)
+            s.SetStart(pcbnew.VECTOR2I(MM(OX + a[0]), MM(_OY0 + a[1]))); s.SetEnd(pcbnew.VECTOR2I(MM(OX + b[0]), MM(_OY0 + b[1])))
             s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(MM(0.1))
             self.board.Add(s)
 
     def build(self):
+        missing = sorted(set(self.comps) - set(BLOCK_OF))
+        if missing:
+            raise SystemExit('no block for: ' + ' '.join(missing))
         for ref, (x, y, rot) in PLACE.items():
             self.place_xy(ref, x, y, rot)
         for ref, anchors in PADS.items():
@@ -502,16 +538,54 @@ class Builder:
             for pad in self.fps[ref].Pads():
                 pad.SetDrillSize(pcbnew.VECTOR2I(MM(1.1), MM(1.1)))
                 pad.SetSize(pcbnew.VECTOR2I(MM(1.8), MM(1.8)))
-        missing = sorted(set(self.comps) - set(self.fps))
+        missing = sorted(set(self.comps) - set(self.fps) - set(NEW))
         if missing:
             raise SystemExit('not placed: ' + ' '.join(missing))
         for ref, fp in self.fps.items():
             r = fp.Reference()
             r.SetTextSize(pcbnew.VECTOR2I(MM(1.0), MM(1.0))); r.SetTextThickness(MM(0.15))
             fp.Value().SetVisible(False)
-        self.outline()
         self.power_loop()
+        self.relocate()
+        self.outline()
+        for net, (x1, y1), (x2, y2), w in NEW_TRACKS:
+            t = pcbnew.PCB_TRACK(self.board)
+            t.SetStart(pcbnew.VECTOR2I(MM(OX + x1), MM(_OY0 + y1))); t.SetEnd(pcbnew.VECTOR2I(MM(OX + x2), MM(_OY0 + y2)))
+            t.SetWidth(MM(w)); t.SetLayer(pcbnew.F_Cu); t.SetNet(self.net(net)); t.SetLocked(True)
+            self.board.Add(t)
+        for ref, (x, y, rot) in NEW.items():
+            fp = self.load(ref)
+            fp.SetPosition(pcbnew.VECTOR2I(MM(OX + x), MM(_OY0 + y)))
+            fp.SetOrientationDegrees(rot)
         return self.board
+
+    def relocate(self):
+        """Second layout: move each block of the first layout onto this board as one rigid piece (outline.BLOCKS)."""
+        def mv(block, p):
+            x, y = tf(block, pcbnew.ToMM(p.x) - OX, pcbnew.ToMM(p.y) - _OY0)
+            return pcbnew.VECTOR2I(MM(OX + x), MM(_OY0 + y))
+        for ref, fp in self.fps.items():
+            blk = BLOCK_OF[ref]
+            if ref in SYNC_AT:
+                x, y, rot = SYNC_AT[ref]
+                fp.SetPosition(pcbnew.VECTOR2I(MM(OX + x), MM(_OY0 + y)))
+                fp.SetOrientationDegrees(rot)
+                continue
+            fp.SetPosition(mv(blk, fp.GetPosition()))
+            fp.SetOrientationDegrees(fp.GetOrientationDegrees() + turn_of(blk))
+
+        pd_vias = [(16.6, Y_PD + 0.1 + FIRST_YS), (16.6, Y_PD + 1.9 + FIRST_YS)]
+
+        def block_at(p):        # hand-drawn copper: the two vias in the USB-C input's PD controller pad, else the strobe block
+            x, y = pcbnew.ToMM(p.x) - OX, pcbnew.ToMM(p.y) - _OY0
+            return 'PD' if any(abs(x - u) < 0.05 and abs(y - v) < 0.05 for u, v in pd_vias) else 'MAIN'
+        for t in self.board.GetTracks():
+            if t.Type() == pcbnew.PCB_VIA_T:
+                t.SetPosition(mv(block_at(t.GetPosition()), t.GetPosition()))
+            else:
+                blk = block_at(t.GetStart())
+                s, e = mv(blk, t.GetStart()), mv(blk, t.GetEnd())
+                t.SetStart(s); t.SetEnd(e)
 
 
 if __name__ == '__main__':
