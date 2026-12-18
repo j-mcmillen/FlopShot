@@ -12,7 +12,7 @@ The picture shows revision O, a design. The picture of revision N is `timing-str
 ## Status
 
 Revision N is the revision that the owner ordered. The firmware is for revision N.
-Revision O is a new design (issue #313, 17 December 2026). No board of revision O exists. No person measured revision O and no reviewer examined it at this time.
+Revision O is a new design (issue #313, 17 December 2026). No board of revision O exists. No person measured revision O. Three independent reviewers examined the first layout of revision O, and two independent reviewers examined the second layout (pull request #315, 18 December 2026). The corrections of the two reviews are in the board.
 
 - Revision O is for assembly by hand: a stencil, solder paste, a hot plate and a soldering iron. It has no assembly service. [The assembly guide](docs/assembly-guide-rev-O.md) gives the procedure.
 - Revision O is 150 mm x 100 mm (width x height), with two copper layers. It fits on a hot plate of 200 mm x 200 mm.

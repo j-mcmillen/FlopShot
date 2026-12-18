@@ -177,7 +177,8 @@ Solder the through-hole parts after the reflow. Solder the low parts first.
    solder them. Then the pins align. Solder one pin at each end, make sure that the strips are flat
    on the board, then solder the other pins. Remove the controller board before power.
 7. The bank capacitors C3 and C4 last: the long lead (+) into the square pad, on the side of the
-   emitters. They are 16 mm tall.
+   emitters. They are 16 mm tall. Push each capacitor flat on the board before you solder it: a capacitor
+   that stands higher can shade the beam of the emitters.
 8. Put a shunt on J10 pins 1-2 (SAFE). Put a shunt on J6 pins 2-3 (INT): this connects the microphone
    on the board.
 9. Clean the flux from the board with isopropyl alcohol and a brush. Let it dry.

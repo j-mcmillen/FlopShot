@@ -49,8 +49,8 @@ each daughterboard has its amplifier and its converter, and sends digital data t
 ## 5. Pinout
 
 The two ports have the same pinout. Pin 1 is the square pad. The key slot of the shroud is on the
-side of pins 1, 3, 5, 7, 9, 11 and 13 (the odd row). On the board the odd row is the row nearer to
-the controller board.
+side of pins 1, 3, 5, 7, 9, 11 and 13 (the odd row). On the board (second layout) the odd row is the upper
+row, away from the bottom edge.
 
 | Pin | Signal | Direction (from the main board) | Pin | Signal | Direction |
 | --- | --- | --- | --- | --- | --- |

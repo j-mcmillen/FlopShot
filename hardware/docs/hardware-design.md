@@ -19,7 +19,7 @@ It contains more data than this document, but it does not obey the STE rules.
 
 ### 2.1 Revision O
 
-Revision O is a design (issue #313). No board of revision O exists. No person measured it. No reviewer examined it at this time. The KiCad project folder now contains revision O. Revision N is in the folder `archive/rev-N/` and its files for manufacture stay in `fab/rev-N/`.
+Revision O is a design (issue #313). No board of revision O exists. No person measured it. Three independent reviewers examined the first layout of revision O, and two independent reviewers examined the second layout (pull request #315, 18 December 2026). The corrections of the two reviews are in the board. The KiCad project folder now contains revision O. Revision N is in the folder `archive/rev-N/` and its files for manufacture stay in `fab/rev-N/`.
 
 | Block | Revision O, differences from revision N |
 | --- | --- |
@@ -36,7 +36,7 @@ Revision O is a design (issue #313). No board of revision O exists. No person me
 
 - Passive parts are 0805 or larger, with land patterns for hand soldering. ICs are in leaded packages. Connectors and headers are through-hole. All parts are on the front.
 - The board is 150 mm x 100 mm with two copper layers. The back is a ground plane. Below the strobe circuit, the back has only ground.
-- Layout of revision O (second layout, 18 December 2026). The board hangs between the cameras the right way up. The emitters are at the top centre: the centre of the two rows is on the vertical centre line, 16.0 mm below the top edge. The bank capacitors are left and right of the emitters. The gate driver and the flash limiter are below the emitters. The controller board is at the bottom left: its USB end is at the left edge and its antenna end points to the right. The 15 V input J1 is at the left edge, 40 mm from the top edge. Camera ports A and C are at the right edge, B and D at the left edge, near the top. The microphone and its trigger are on the right side. The radar ports are at the bottom edge, right of the controller board. The board README gives all positions.
+- Layout of revision O (second layout, 18 December 2026). The board hangs between the cameras the right way up. The emitters are at the top centre: the centre of the two rows is on the vertical centre line, 16.0 mm below the top edge. The bank capacitors are left and right of the emitters. The gate driver and the flash limiter are below the emitters. The controller board is at the bottom left: its USB end is at the left edge and its antenna end points to the right. The 15 V input J1 is at the left edge, 39.0 mm from the top edge. Camera ports A and C are at the right edge, B and D at the left edge, near the top. The microphone and its trigger are on the right side. The radar ports are at the bottom edge, right of the controller board. The board README gives all positions.
 - Revision O mounts with the emitters at the top. The front has the text "THIS EDGE UP" at the top edge, and the back has "TOP EDGE".
 - The front shows the value beside most parts, the names of the blocks, and dashed boxes with the word OPTIONAL around the optional sections.
 - The build agent ran the checks on 17 and 18 December 2026 in KiCad 10.0.8: electrical rule check 0 errors, 0 warnings; design rule check with the schematic parity check 0 violations, 0 unconnected pads.
