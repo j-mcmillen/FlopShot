@@ -228,6 +228,88 @@ def test_the_saturated_plain_ball_at_rest_keeps_its_refined_circle() -> None:
     assert math.hypot(ball.x - rest["x"], ball.y - rest["y"]) <= 0.25
 
 
+# --- The saturated marked ball at rest (issue #302) ---------------------------------------------
+
+#: The limit of the error of a circle that the detector gives (vision-design.md section 7.3,
+#: step 7; issue #302).
+LIMIT_PX = 1.0
+
+
+@lru_cache(maxsize=4)
+def _stress_shot(seed: int, albedo: float, orientation: int):
+    """A shot of the stress set (``flopshot.synth.study.marking.stress``: the strobe 2.5 times,
+    0.5 m): the unit and the frames of the two cameras."""
+    from flopshot.synth.study.marking import stress
+
+    return stress.shot(0.5, seed, albedo, orientation)
+
+
+def _rest_balls(seed: int, albedo: float, orientation: int, cam: str):
+    unit, images = _stress_shot(seed, albedo, orientation)
+    det = ClassicDetector().detect(images[cam], fragment.classic_context(unit, cam))
+    t = unit.truth.at_rest_images[cam]
+    near = [
+        b
+        for b in det.balls
+        if math.hypot(b.x - t.outline_x_px, b.y - t.outline_y_px) < 0.25 * t.outline_r_px
+    ]
+    return near, t
+
+
+@pytest.mark.parametrize(
+    ("seed", "albedo", "orientation", "cam"),
+    [
+        # Detector 1.7.0 (and 1.6.1): the circle of step 5 without a refinement, 2.05 px wrong
+        # with an uncertainty of 1.17 px (the refinement had a fit ratio of 4.1).
+        (8, 0.08, 5, "a"),
+        # 1.7.0: a circle of step 10, 5.5 px wrong (the refinement of the circle of step 5 had a
+        # fit ratio of 3.08).
+        (7, 0.5, 1, "b"),
+        # 1.7.0: a circle of step 10, 3.3 px wrong (the refined circle of step 5: 0.02 px).
+        (8, 0.08, 3, "b"),
+    ],
+)
+def test_the_saturated_marked_ball_at_rest_is_refined_and_within_the_limit(
+    seed: int, albedo: float, orientation: int, cam: str
+) -> None:
+    from flopshot.analysis.detect.classic import SATURATED_FIT_FRACTION
+
+    near, t = _rest_balls(seed, albedo, orientation, cam)
+    assert len(near) == 1
+    ball = near[0]
+    assert ball.saturated_fraction >= SATURATED_FIT_FRACTION  # the case of the issue
+    assert ball.refined
+    error = math.hypot(ball.x - t.outline_x_px, ball.y - t.outline_y_px)
+    assert error <= LIMIT_PX
+    assert error <= 2.0 * ball.centre_sigma_px  # the uncertainty covers the error
+    assert abs(ball.r - t.outline_r_px) <= LIMIT_PX
+
+
+def test_the_circle_of_step_5_of_a_saturated_ball_is_not_given_without_a_refinement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Without the refinement, the circle of step 5 of this ball at rest is 2.05 px wrong (its RMS
+    # passes the strict gate of 1.0 px). Detector 1.8.0 gives no circle without a refinement for a
+    # saturated ball.
+    from flopshot.analysis.detect import classic
+
+    monkeypatch.setattr(classic, "_refine", lambda *args, **kwargs: None)
+    near, _ = _rest_balls(8, 0.08, 5, "a")
+    assert all(b.refined for b in near)
+
+
+def test_the_limit_of_the_fit_ratio_of_a_saturated_disc() -> None:
+    from flopshot.analysis.detect import classic
+
+    assert classic._fit_ratio_max(0.69) == classic.FIT_RATIO_MAX == 3.0
+    assert classic._fit_ratio_max(0.7) == classic.FIT_RATIO_MAX_SATURATED == 6.0
+    # Steps 7 and 8 use the fit ratio limited to 3 for a saturated disc only.
+    assert classic._sigma_ratio(4.5, 0.8) == 3.0
+    assert classic._sigma_ratio(2.5, 0.8) == 2.5
+    assert classic._sigma_ratio(4.5, 0.5) == 4.5
+    assert math.isnan(classic._sigma_ratio(math.nan, 0.8))
+
+
 def test_a_value_error_of_step_5a_keeps_the_circle_of_step_5(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

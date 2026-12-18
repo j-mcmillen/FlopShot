@@ -123,6 +123,52 @@ def refine_probe() -> Iterator[list[tuple[float, float, float, float, float, flo
         shading.refine_circle = real
 
 
+def render(
+    unit: Any,
+    distance_index: int,
+    seed: int,
+    albedo: str,
+    orientation: int,
+    rot: Any,
+    strobe: float = STROBE_FACTOR,
+) -> dict[str, np.ndarray]:
+    """The 8-bit frames of the two cameras of one shot of the set: the light of ``unit`` times
+    ``strobe``, the noise keys of ``fragment`` (``[seed, distance_index, orientation]``, the
+    plain ball ``fragment._PLAIN``). ``albedo``: the mark albedo as text, or ``PLAIN``; ``rot``:
+    the orientation of the pattern (``None`` for the plain ball)."""
+    from flopshot.synth.camera import CAMERAS
+    from flopshot.synth.render import expose
+    from flopshot.synth.study.marking import fragment as fr
+
+    if rot is None or albedo == PLAIN:
+        electrons = unit.shot_plain
+        key = [seed, distance_index, fr._PLAIN]
+    else:
+        pat = fr.with_orientation(fr.make_pattern(PATTERN, float(albedo)), rot)
+        electrons = fr.marked_shot(unit, pat)
+        key = [seed, distance_index, orientation]
+    out = {}
+    for ci, cam in enumerate(CAMERAS):
+        rng = np.random.default_rng([*key, 0, ci])
+        out[cam] = expose(strobe * electrons[cam], unit.rig.sensor(cam), rng)
+    return out
+
+
+def shot(
+    distance_m: float, seed: int, albedo: float | None, orientation: int
+) -> tuple[Any, dict[str, np.ndarray]]:
+    """One shot of the set (``DISTANCES_M``, ``ORIENTATIONS``, ``STROBE_FACTOR``): the unit
+    (with the truth) and the frames of the two cameras. ``albedo`` ``None``: the plain ball."""
+    from flopshot.synth.study.marking import fragment as fr
+
+    unit = fr.make_unit(distance_m)
+    di = DISTANCES_M.index(distance_m)
+    if albedo is None:
+        return unit, render(unit, di, seed, PLAIN, -1, None)
+    rots = fr.random_rotations(np.random.default_rng([int(seed), 1]), ORIENTATIONS)
+    return unit, render(unit, di, seed, f"{albedo:g}", orientation, rots[orientation])
+
+
 def frames(
     seeds: Sequence[int],
     orientations: int,
@@ -136,7 +182,6 @@ def frames(
     """The frames of the set: (frame, unit, image). The unit has the truth. With ``images``, a
     frame that is in the folder is read, and a new frame is written there."""
     from flopshot.synth.camera import CAMERAS
-    from flopshot.synth.render import expose
     from flopshot.synth.study.marking import fragment as fr
 
     for di, d in enumerate(distances):
@@ -160,19 +205,12 @@ def frames(
                         if p.exists():
                             done[cam] = np.load(p)
                 if len(done) < len(todo):
-                    if rot is None:
-                        electrons = unit.shot_plain
-                    else:
-                        pat = fr.with_orientation(fr.make_pattern(PATTERN, float(albedo_text)), rot)
-                        electrons = fr.marked_shot(unit, pat)
-                    key = [int(seed), di, fr._PLAIN if rot is None else oi]
-                    for ci, cam, f in todo:
-                        rng = np.random.default_rng([*key, 0, ci])
-                        img = expose(strobe * electrons[cam], unit.rig.sensor(cam), rng)
-                        done[cam] = img
+                    made = render(unit, di, int(seed), albedo_text, oi, rot, strobe)
+                    for _, cam, f in todo:
+                        done[cam] = made[cam]
                         if images is not None:
                             images.mkdir(parents=True, exist_ok=True)
-                            np.save(images / f"{_frame_name(f)}.npy", img)
+                            np.save(images / f"{_frame_name(f)}.npy", made[cam])
                 for _, cam, f in todo:
                     yield f, unit, done[cam]
             if log is not None:
