@@ -1,7 +1,7 @@
 # FlopShot radar expansion ports
 
 Applies to: timing and strobe board, revision O (design of 17 December 2026, corrected on 18 December 2026 after the
-review of pull request #315).
+review of pull request #315), and its daughterboards (additions of 18 December 2026 after the review of pull request #317).
 
 ## 1. About this document
 
@@ -179,6 +179,15 @@ A short circuit on one port does not remove the supply of the other port or of t
     power input is disconnected.
   - The 12 uF on the input of the main board is more than the 10 uF of cSnkBulk at attach. Revision N has the same
     capacitance (C1 is 10 uF on the 15 V rail behind D1). This was not changed in revision O.
+- **Capacitance after the regulator of a daughterboard: not defined.** It does not count in the 22 uF, because the
+  regulator limits its charge current. The regulator charges it from +15V_EXP at the regulator's current limit, after
+  the supply comes on and during the rise from 5 V to 15 V. A sound limit needs the current limit of the regulator, the
+  trip time of the fuse of the port and the behaviour of the charger; these were not examined. Example, the K-LC2 board:
+  30.4 uF on its 5 V rail, charged by its L78M05 at 0.3 A to 0.7 A (datasheet short-circuit values) for about 0.2 ms to
+  0.5 ms (estimate). Keep the capacitance after the regulator as small as the circuit allows.
+- **Capacitance on +3V3 and +5V of the port: not defined.** These are the supplies of the controller board (its 3.3 V
+  regulator and its USB 5 V), through 0.1 A fuses (1 ohm). They can be present when a daughterboard is connected (with
+  the controller's USB). Their limits were not examined. Example, the K-LC2 board: 10.2 uF on +3V3, nothing on +5V.
 
 #### 5.2.3 Supply of the radar modules
 
@@ -189,6 +198,39 @@ A short circuit on one port does not remove the supply of the other port or of t
 
 The K-LC7 values come from its datasheet, revision C, 12/2018 (a distributor's copy). Its output offset is
 +/-200 mV. Its outline (approximately 38 mm x 25 mm) was not confirmed from the drawing.
+
+#### 5.2.4 Charger voltages and supply order for a daughterboard
+
+The main board asks the charger for 15 V. A charger that does not give 15 V can settle on 9 V or 12 V; a fault of R7
+can give 20 V or up to 28 V (section 5.2.1).
+
+- A daughterboard must **operate from 9 V to 15 V chargers** where its circuit allows it (a linear 5 V regulator with
+  a dropout of 2 V or less, and no dropping resistor, allows it). If it cannot, its README says from which charger
+  voltage it operates.
+- A daughterboard must have **no damage at 20 V and in the 28 V fault** (parts rated 30 V or more, section 5.2.1;
+  a regulator with thermal protection). It need not operate there.
+- With the USB default 5 V (before the contract) a daughterboard does not operate. Its parts must stay inside their
+  ratings.
+- **Supply order:** +3V3 and +5V come with the USB of the controller board; +15V_EXP comes later, when the charger
+  gives its voltage. A daughterboard must tolerate this. A converter that does its power-on reset from its digital
+  supply only (for example the PCM1808, datasheet 7.3.4) needs a new reset when its analog supply comes. For the
+  K-LC2 board: give the firmware command `radar restart` after the 15 V supply is present (the restart stops MCLK, and a
+  clock halt resets the PCM1808).
+
+What the K-LC2 board does (its README, section "Supply", with R14 = 0 ohm as fitted; typical / maximum current
+53 mA / 86 mA):
+
+| Charger | K-LC2 board |
+| --- | --- |
+| 5 V | Does not operate (5 V rail about 2 to 2.5 V). No part above its rating. |
+| 9 V | Operates (regulator input about 8.1 V, 1 V of margin). |
+| 12 V | Operates. |
+| 15 V | Operates. Regulator 0.49 W typical, 0.78 W maximum. |
+| 20 V | Operates; regulator up to 1.21 W, near its thermal limit at the maximum current. No damage. |
+| 28 V (fault) | Inside the 35 V rating of the regulator; its thermal protection can decrease the output. No damage. |
+
+With the option R14 = 68 ohm 2 W the K-LC2 board needs a 15 V charger (it drops out below about 13.8 V at the
+maximum current).
 
 ## 6. Controller pins and boot safety
 
@@ -215,6 +257,11 @@ From `software/firmware/main/radar.c` (firmware 0.6.1): I2S0 is the master, rece
 BCLK = MCLK / 4 = 3.072 MHz. WS = 48 kHz. The left slot is Q, the right slot is I. The firmware takes
 the upper 24 bits of each slot. The firmware starts BCLK and WS immediately after MCLK.
 
+**Bit position in the slot.** The data starts one BCLK period after each WS edge (I2S delay of one bit), MSB first,
+two's complement. A 24-bit converter (PCM1808 in I2S mode, FMT = low: 24 bits, MSB first) fills bits 31 to 8 of the
+32-bit slot; bits 7 to 0 are not used. The firmware takes the slot shifted right by 8 bits
+(`radar_s24_from_slot` in `software/firmware/main/radar_dsp.h`). WS low is the left slot (Q), WS high the right slot (I).
+
 The present firmware does not use RADAR 2 or I2C.
 
 ### 7.2 Logic levels
@@ -223,11 +270,19 @@ All port signals are 3.3 V logic. The ESP32-S3 inputs (DATA) need 0.75 x 3.3 V =
 and 0.25 x 3.3 V = 0.8 V or less for a low (ESP32-S3 datasheet, DC characteristics). Do not connect a 5 V
 output to a port pin. The outputs (MCLK, BCLK, WS) are 3.3 V push-pull through 47 ohm.
 
+**Clock inputs on a daughterboard.** The 47 ohm resistors at the controller pins are the source termination of MCLK,
+BCLK and WS. A daughterboard needs no series resistor and no termination at its clock inputs. Keep the load small: the
+inputs of one converter on short tracks. Example, the K-LC2 board: each clock goes to one PCM1808 input only (SCKI, BCK,
+LRCK; 5 V tolerant SCKI, Schmitt-trigger BCK and LRCK with 50 kohm pull-downs), no resistor, tracks of 42 mm to 54 mm.
+The DATA output has the series resistor of section 5.1 (K-LC2 board: 47 ohm). The PCM1808 datasheet gives its output
+timing for 20 pF of load; DATA with 150 mm of cable is probably more (not measured).
+
 ### 7.3 Connectors, cable and keying
 
 | Item | Part | Note |
 | --- | --- | --- |
 | Header on the main board | 2 x 7 box header, vertical, 2.54 mm (LCSC C132432, Ckmtw B-3000S14P-0110) | Its drawing shows straight pins, 1.1 mm holes, 8.8 mm body height and a 4.4 mm key slot. The word "vertical" is not in the drawing. Check the part before an order. |
+| Header on a daughterboard (cable version) | The same part (LCSC C132432) and the same KiCad footprint (`Connector_IDC:IDC-Header_2x07_P2.54mm_Vertical`, holes 1.1 mm) | Pin 1 is the square pad. Odd pins (1, 3, ... 13) in one row; the key slot of the shroud is on the side of the odd row, as on the main board. A straight cable then connects pin n to pin n. The K-LC2 board does this. |
 | Plug on the cable | 2 x 7 IDC female connector with a key, 2.54 mm (LCSC C5274610, ZHOURI FC-2.54-14P) | |
 | Cable | 14-way flat ribbon cable, 1.27 mm pitch | Not found on LCSC on 18 December 2026. Use any 14-way 1.27 mm ribbon cable. |
 | Length | 150 mm maximum | |
@@ -237,8 +292,15 @@ output to a port pin. The outputs (MCLK, BCLK, WS) are 3.3 V push-pull through 4
   to pin 11 (DATA): this destroys the controller board.
 - A daughterboard that plugs directly onto the port needs a 2 x 7 female header that faces down and the
   key in the same orientation.
+- A socket that is crimped on the wrong face of the cable changes odd and even pins at that end; the keys still fit.
+  This connects +15V_EXP, +5V, +3V3, MCLK and DATA of the main board together through the ground of the daughterboard,
+  and can destroy the controller board. Measure each conductor of a new cable from end to end (pin n to pin n) before
+  its first use.
 
 ### 7.4 Mechanical limits
+
+**Mechanical rules for a daughterboard (size, holes, how it is fixed, cable exit, orientation of a radar beam) are not
+defined.** Each daughterboard README gives its own (the K-LC2 board: 84 x 70 mm, three M3 holes, beam axis printed).
 
 Only the header position is defined. The headers are at the top edge of the board, J14 with its pin 1 at
 66 mm from the left edge, J15 with its pin 1 at 100 mm, both 10 mm from the top edge (pin row of pin 1).
@@ -261,11 +323,22 @@ H2 are in the top corners. A daughterboard on a ribbon cable has no limit from t
 | PCM1808 (K-LC2 board) | None (no I2C) |
 | ES7210 | 0x40 to 0x43 (pins AD0, AD1) |
 | TLV320ADC5140 | 0x4C to 0x4F (pins ADDR0, ADDR1) |
-| Recommended identification memory on each daughterboard | 24C02 type EEPROM, 0x50 to 0x57; one address for each board type |
+| Recommended identification memory on each daughterboard | 24C02 type EEPROM, 0x50 to 0x57; one address for each board type (table below) |
 
-The firmware can identify a daughterboard by its I2C address or by an identification memory. A board
-with no I2C (the K-LC2 board with a PCM1808) cannot be identified in this way. This is a recommendation
-for the daughterboards; nothing on the main board needs it.
+Addresses of the identification memories (decided in the review of pull request #317, 18 December 2026):
+
+| Address (7-bit) | Board type |
+| --- | --- |
+| 0x50 | K-LC2 board (memory U4, optional) |
+| 0x51 | Reserved for the K-LC7 board |
+| 0x52 to 0x57 | Reserved for future daughterboards |
+
+- The firmware can identify a daughterboard by its I2C address or by an identification memory. A board with no I2C
+  device and no memory (the K-LC2 board without U4) cannot be identified in this way. This is a recommendation for the
+  daughterboards; nothing on the main board needs it. The present firmware does not read the memories.
+- The two ports share one bus. Two boards of the same type (the same address) must not both carry the memory.
+- The memory of a board that is not identified by its port (shared bus) tells only that the board type is present, not
+  on which port.
 
 ### 7.7 Bandwidth of the Doppler signal
 
@@ -353,8 +426,9 @@ Until this test passes, "K-LC2 and K-LC7 at the same time" is a plan, not a prop
 
 ## 9. What revision O means for the K-LC2 daughterboard (issue #314)
 
-The K-LC2 daughterboard is designed (not built): [its KiCad project and README](../radar-daughterboard-klc2/README.md). Its README lists
-the points where this document was not sufficient for the design.
+The K-LC2 daughterboard is designed (not built, reviewed once): [its KiCad project and README](../radar-daughterboard-klc2/README.md).
+The points where the first issue of this document was not sufficient for its design are now in sections 5.2.2, 5.2.4,
+7.1 to 7.4, 7.6 and in this section.
 
 - Put the K-LC2 board on RADAR 1. Use the revision N circuit: K-LC2 module, MCP6022 amplifier,
   PCM1808 converter, and a 5 V linear regulator from +15V_EXP (section 5.2.3).
@@ -362,7 +436,10 @@ the points where this document was not sufficient for the design.
   output goes to GPIO4. This is the revision N connection, thus the present firmware reads it.
 - The firmware of revision N reads Q on the left channel and I on the right channel. Keep this
   sequence on the daughterboard.
-- The PCM1808 has no I2C. The K-LC2 board does not use pins 13 and 14.
+- The PCM1808 has no I2C. The K-LC2 board uses pins 13 and 14 only if its optional identification memory U4 is
+  fitted (address 0x50, section 7.6). Fit it only if it is needed: a plug forced the wrong way round puts +15V_EXP on
+  SCL, and the memory then conducts it into the board's +3V3. Two K-LC2 boards must not both carry it.
+- Give the firmware command `radar restart` after the 15 V supply is present (section 5.2.4).
 - Keep the capacitance on +15V_EXP at 22 uF or less. Use input parts rated 30 V or more.
 - Use the pinout of section 5 (the corrected one: +5V on pin 4).
 - On RADAR 2, the K-LC2 board operates only with a firmware that starts I2S1 on GPIO47, GPIO40,
