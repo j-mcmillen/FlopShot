@@ -1,0 +1,42 @@
+References,Qty,Value,Footprint,MPN,LCSC,Fit,Notes
+A1,1,K-LC2,RFbeam_K-LC2_THT,K-LC2-RFB-00D,,yes,"RFbeam 24 GHz radar module, not at LCSC (Digi-Key, Mouser). Solder by hand, last. Static sensitive (250 V HBM)."
+C1,1,10uF 50V,C_1206_3216Metric_Pad1.33x1.80mm_HandSolder,GRM31CR61H106KA12L,C77092,yes,"X5R, 50 V. With C2 the only capacitance on +15V_EXP: 10.1 uF, the port allows 22 uF at most."
+C2,1,100nF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U1 pin 1 (after R14). Counts towards the 22 uF of +15V_EXP.
+C3,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,At U1 output.
+C4,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U1 output.
+C5,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,At the module supply pin.
+C6,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At the module supply pin.
+C7,1,100pF C0G,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21C101JBANNNC,C1790,yes,"C0G, at the module pin (rev N C107)."
+C8,1,100pF C0G,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21C101JBANNNC,C1790,yes,"C0G, at the module pin (rev N C106)."
+C9,1,100pF C0G,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21C101JBANNNC,C1790,yes,"C0G, at the module pin. The VCO pin has no other connection (rev N C108)."
+C10,1,1uF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B105KBFNNNE,C28323,yes,
+C11,1,1uF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B105KBFNNNE,C28323,yes,AC coupling: the module output has up to 200 mV offset. With R1: 16 Hz high-pass.
+C12,1,100pF C0G,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21C101JBANNNC,C1790,yes,With R2: 16 kHz low-pass.
+C13,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,"Gain leg, 16 Hz with R3. Returns to RAD_REF, which meets ground only at R11."
+C14 C18,2,1uF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B105KBFNNNE,C28323,yes,"Coupling into the converter input (60 kohm, centred on VCC / 2): 2.7 Hz."
+C15,1,1uF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B105KBFNNNE,C28323,yes,AC coupling: the module output has up to 200 mV offset. With R5: 16 Hz high-pass.
+C16,1,100pF C0G,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21C101JBANNNC,C1790,yes,With R6: 16 kHz low-pass.
+C17,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,"Gain leg, 16 Hz with R7. Returns to RAD_REF, which meets ground only at R11."
+C19,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U2 pin 8.
+C20,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U3 pin 1.
+C21,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,At U3 pin 1 (datasheet: 10 uF).
+C22,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U3 pin 3.
+C23,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,At U3 pin 3.
+C24,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U3 pin 4.
+C25,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,At U3 pin 4.
+C26,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,Optional section (identification memory). At U4 pin 8.
+D1,1,Yellow,LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder,KT-0805Y,C2296,yes,5 V present. About 1.4 mA.
+J1,1,RADAR PORT,IDC-Header_2x07_P2.54mm_Vertical,B-3000S14P-0110,C132432,yes,"2 x 7 shrouded box header, 2.54 mm, vertical, through-hole, key slot. The same part as J14/J15 of the main board (LCSC C132432). Holes 1.1 mm."
+R1 R5,2,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,
+R2 R6,2,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,Gain 1 + 100k / 1k = 101.
+R3 R7,2,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,
+R4 R8,2,100R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1000T5E,C17408,yes,
+R9 R10,2,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,
+R11,1,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,The one point where RAD_REF (return of the two gain legs) meets ground. At the module ground pin (rev N R42).
+R12,1,47R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470JT5E,C17714,yes,"Series resistor at the converter data output, as the port document asks (22 to 100 ohm). Source termination of the cable."
+R13,1,2.2k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2201T5E,C17520,yes,
+R14,1,0R,R_2512_6332Metric,25121WJ0000T4E,C25469,yes,"2512 position in series with the regulator input. Fitted: 0 ohm. 68 ohm 2 W can be fitted to take heat off U1; then the board needs a 15 V charger (README, section Supply)."
+U1,1,L78M05,TO-252-2,L78M05ABDT-TR,C58069,yes,"5 V, 0.5 A, input up to 35 V. Tab = GND: solder it to the ground copper (heat path)."
+U2,1,MCP6022,SOIC-8_3.9x4.9mm_P1.27mm,MCP6022T-I/SN,C57639,yes,
+U3,1,PCM1808,TSSOP-14_4.4x5mm_P0.65mm,PCM1808PWR,C55513,yes,"TSSOP-14, 0.65 mm pitch: the one fine-pitch part (accepted exception, as rev N). Paste and hot plate."
+U4,1,M24C02,SOIC-8_3.9x4.9mm_P1.27mm,M24C02-WMN6TP,C7562,yes,"Optional section (identification memory). I2C 0x50. Without it, the board does not use pins 13 and 14."

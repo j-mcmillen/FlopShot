@@ -1,0 +1,5 @@
+(version 1)
+(rule "copper clearance"
+  (constraint clearance (min 0.2mm)))
+(rule "thermal spokes"
+  (constraint min_resolved_spokes 1))

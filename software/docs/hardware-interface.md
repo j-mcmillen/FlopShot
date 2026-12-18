@@ -53,6 +53,7 @@ In revision O the pins above have the same function. In revision O the radar con
 - Revision O with no radar daughterboard: set the firmware setting `radar_enable` to 0. Its default is 1. R65 holds GPIO4 low, so the converter data is zero, but the setting tells the firmware that no radar is present.
 - Pinout of the two radar ports in revision O (J14, J15): 1 +15V_EXP, 2 GND, 3 GND, 4 +5V, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA, 12 GND, 13 SDA, 14 SCL.
 - A firmware for a radar on RADAR 2 must ignore the radar data until the bank voltage shows the 15 V supply: +15V_EXP is approximately 4.5 V before the charger gives 15 V.
+- K-LC2 daughterboard on RADAR 1: its converter (PCM1808) gets its digital supply from +3V3 of the port before its analog supply (+15V_EXP). After the 15 V supply is present, give the console command `radar restart` once: the clock halt resets the converter. See section 5.2.4 of [the radar expansion ports](../../hardware/docs/radar-expansion-header.md).
 
 ### 3.1 Pins that revision O adds
 
@@ -73,6 +74,7 @@ These pins have no connection in revision N. The present firmware does not use t
 
 - GPIO3 is in the first output register, with GPIO17 and GPIO11. GPIO46 is in the second output register (GPIO32 and higher). One register write can thus set cameras A, B and C at the same time, but not camera D. This is a rule for a later firmware.
 - A daughterboard on RADAR 2 needs I2S1. For four channels (K-LC7) the converter must use TDM mode on one data line with a frame of 128 BCLK periods or less (ESP-IDF limit for the ESP32-S3: 4 slots of 32 bits, 8 of 16 bits). The PCM186x (256-BCLK frame) does not fit. Two K-LC2/K-LC7 boards at the same time are not proven: [the radar expansion ports](../../hardware/docs/radar-expansion-header.md), section 8, gives the candidates and the bench test that the firmware issue must do first.
+- I2C addresses of the optional identification memories of the daughterboards: 0x50 = K-LC2 board, 0x51 reserved for the K-LC7 board, 0x52 to 0x57 reserved (section 7.6 of [the radar expansion ports](../../hardware/docs/radar-expansion-header.md)). The present firmware does not read them.
 
 Revisions L, M and N do not use these pins. Do not configure them as outputs on these revisions. Revision O uses some of them (section 3.1 and the right column).
 
