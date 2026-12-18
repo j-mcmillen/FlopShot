@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision N (6 December 2026).
+Applies to: timing and strobe board, revision O (design of 17 December 2026) and revision N (ordered on 6 December 2026). Where the two revisions are different, the text tells the revision.
 
 ## 1. About this document
 
@@ -12,6 +12,13 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
+- Revision O is a design (issue #313). No board of revision O exists. No person measured revision O. Revision O is for assembly by hand: a stencil, solder paste, a hot plate and a soldering iron. It has no assembly service. [The assembly guide](assembly-guide-rev-O.md) gives the procedure.
+- Revision O has two copper layers (revision N: four). It is 130 mm x 110 mm (revision N: 99 mm x 99 mm). The owner set a maximum of 190 mm x 190 mm on 17 December 2026, so that the board fits on a hot plate of 200 mm x 200 mm.
+- Revision O has four camera ports (revision N: two) and two radar expansion ports. The radar circuit is not on the board: it is on a daughterboard ([the radar expansion ports](radar-expansion-header.md)).
+- Revision O keeps all the controller pins of revision N. It adds pins on the outer row of the controller board (section 3.7).
+- Revision O has a different flash limiter part (one SN74LV123A in place of two 74LVC1G123) with recalculated timing parts. The limits are in section 3.3.
+- The build agent ran the checks of revision O in KiCad 10.0.8 on 17 and 18 December 2026: electrical rule check 0 errors and 0 warnings; design rule check with the schematic parity check 0 violations and 0 unconnected pads. The owner did not run them.
+- The items below are the status of revision N and of the earlier revisions.
 - Revision N is a design. No board of this revision exists at this time.
 - The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service.
 - Revision N has the same board dimensions, mounting holes, connector positions and emitter positions as revision M. The other parts were placed again and the tracks are new.
@@ -41,33 +48,33 @@ An STE checker tool did not examine the text.
 
 | Parameter | Value |
 | --- | --- |
-| Dimensions | 99 mm x 99 mm (width x height). Revision L was 100 mm x 103 mm. Revision K was 100 mm x 110 mm. |
+| Dimensions | Revision O: 130 mm x 110 mm (width x height). Maximum (owner): 190 mm x 190 mm. Revision N: 99 mm x 99 mm. Revision L was 100 mm x 103 mm. Revision K was 100 mm x 110 mm. |
 | Thickness | 1.6 mm |
-| Copper layers | 4 (front, ground plane, ground plane, back) |
-| Mounting holes | 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.3 mm from the left edge and 5 mm from the top edge. One is 3.85 mm from the right edge and 39.9 mm from the top edge. The two holes at the bottom are 91 mm apart. |
+| Copper layers | Revision O: 2 (front; back with a ground plane). Revision N: 4 (front, ground plane, ground plane, back). |
+| Mounting holes | Revision O: 4, for M3 screws, 4.5 mm from the two edges at each corner. The centres are 121 mm and 101 mm apart. Revision N: 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.3 mm from the left edge and 5 mm from the top edge. One is 3.85 mm from the right edge and 39.9 mm from the top edge. The two holes at the bottom are 91 mm apart. |
 | Side for parts | Front only |
 | Maximum height of parts | Approximately 16 mm (the top of the controller board, on socket strips that are 8.5 mm high). A USB plug in the controller board is approximately 17.5 mm above the board. |
 | Bottom of the controller board | Approximately 11 mm above the board |
-| Radar module | Its antenna face is 6.0 mm above the board. Its pins extend approximately 4.6 mm from the back of the board. |
-| Height of the bank capacitors | 10.5 mm |
-| Camera connectors | Left edge (camera A) and right edge (camera B). The two connectors are opposite each other, 75.5 mm from the top edge. |
-| USB sockets | Right edge. The two USB sockets of the controller board are near the top. The 15 V power input is 57 mm from the top edge. Its socket extends 0.45 mm from the board edge. |
-| Space at the right edge | Necessary for three USB-C plugs and their cables |
+| Radar module | Revision O: not on the board (daughterboards on the radar ports). Revision N: its antenna face is 6.0 mm above the board. Its pins extend approximately 4.6 mm from the back of the board. |
+| Height of the bank capacitors | Revision O: 16 mm (radial, through-hole), 16 mm or more from the nearest emitter. Revision N: 10.5 mm. |
+| Camera connectors | Revision O: left edge camera A (pin 1 53 mm from the top edge) and camera C (66 mm); right edge camera B (pin 1 59 mm) and camera D (72 mm). JST PH, side entry, through-hole. Revision N: left edge (camera A) and right edge (camera B), 75.5 mm from the top edge. |
+| USB sockets | Revision O: the two USB sockets of the controller board at the right edge, near the top. The 15 V power input at the left edge, 91 mm from the top edge. Revision N: all three at the right edge; the 15 V input 57 mm from the top edge. |
+| Space at the edges | Revision O: two USB-C plugs at the right edge, one at the left edge, camera cables at the two side edges, radar ribbon cables at the top edge. |
 | Emitters | Bottom centre |
-| Microphone | Its centre is 5.8 mm from the left edge and 58.9 mm from the top edge. The sound port is in the top of the part. |
-| Radar module | Top left corner |
-| Controller board | Along the top edge. Its antenna end points to the left. |
+| Microphone | Revision O: electret capsule, 6 mm, centre 7 mm from the left edge and 27 mm from the top edge, sound port in the top face. Revision N: MEMS part, 5.8 mm from the left edge and 58.9 mm from the top edge. |
+| Radar ports | Revision O: RADAR 1 and RADAR 2 at the top edge, above the controller board. Revision N: radar module in the top left corner. |
+| Controller board | Revision O: top right, below the radar ports. Revision N: along the top edge. Its antenna end points to the left in the two revisions. |
 
 ### 3.2 Power
 
 | Parameter | Value |
 | --- | --- |
-| Power input | USB-C receptacle (J1), USB Power Delivery |
+| Power input | USB-C receptacle (J1), USB Power Delivery. Revision O: power-only receptacle with 6 contacts (GCT USB4135). |
 | Voltage that the board requests | 15 V (set by R7, 56 kilohm) |
 | Voltage of the +15V supply | Approximately 14.5 V (calculated). Possible range: 13.8 V to 15.4 V. Measure at the lower pad of D2. Revision N has no test point for this supply. |
 | Protection diode D2 | SMAJ20A. It does not conduct at 20 V. |
-| Current from the 15 V supply | Less than 1 A (calculated) |
-| Parts on the 15 V supply | Strobe, gate driver, radar section |
+| Current from the 15 V supply | Less than 1 A (calculated). Revision O: fuse F1 0.75 A hold (revision N: 0.5 A). |
+| Parts on the 15 V supply | Strobe, gate driver. Revision O: the two radar ports (+15V_EXP, a 0.2 A fuse for each port). Revision N: the radar section. |
 | Supply for the logic | 5 V and 3.3 V from the controller board. The controller board gets power from its own USB sockets. |
 | Indicator | D3 ("15V OK") comes on when the supply is more than approximately 13 V. |
 
@@ -86,11 +93,11 @@ In that condition D3 stays off.
 | Maximum current of the emitter | 3 A for pulses of 100 microseconds at a duty cycle of 10 % (datasheet). 1 A continuous. |
 | Radiant intensity of all emitters during a flash | Approximately 21 W/sr on the axis (calculated) |
 | Total current during a flash | Approximately 15 A (calculated, range 13 A to 17 A) |
-| Maximum time of one flash | Approximately 47 microseconds (hardware limit, calculated) |
-| Minimum time between two flashes | Approximately 300 microseconds (hardware limit, calculated) |
+| Maximum time of one flash | Revision O: 40.0 to 50.8 microseconds over all tolerances (hardware limit, calculated). Revision N: approximately 47 microseconds. |
+| Minimum time between two flashes | Revision O: 300 to 382 microseconds over all tolerances (hardware limit, calculated). Revision N: approximately 300 microseconds. |
 | Current of flash 10 in a sequence at the minimum time between flashes | Approximately 91 % of flash 1 for flashes of 12 microseconds. Approximately 70 % for flashes of 47 microseconds (calculated). |
 | Current of flash 7 in a sequence of 7 flashes that are 2000 microseconds apart | Approximately 95 % of flash 1 for flashes of 12 microseconds. Approximately 90 % for 24 microseconds and 84 % for 40 microseconds (calculated, [safety document](../../docs/safety.md), section 2.4). |
-| Capacitor bank | 2 x 1000 microfarad |
+| Capacitor bank | 2 x 1000 microfarad. Revision O: radial, through-hole, low ESR. |
 | Resistance between the supply and the bank | 34 ohm (2 x 68 ohm in parallel) |
 | Current if the switch stays on because of a failure | Approximately 0.3 A in total (calculated) |
 | Switch | N-channel MOSFET AOD4184A, between the strings and ground |
@@ -104,7 +111,7 @@ Use the flash time to set the brightness.
 
 | Parameter | Value |
 | --- | --- |
-| Connectors | J4 (CAM A) and J5 (CAM B), JST PH, 4 pins, side entry |
+| Connectors | J4 (CAM A) and J5 (CAM B), JST PH, 4 pins, side entry. Revision O: also J7 (CAM C) and J8 (CAM D), an optional section; through-hole connectors (revision N: surface-mount). |
 | Pin 1 | FSIN: trigger output to the camera |
 | Pin 2 | Ground |
 | Pin 3 | STROBE: input from the camera |
@@ -118,7 +125,7 @@ Use the flash time to set the brightness.
 | Strobe signal at the controller | Low while the shutter is open. High when the shutter is closed or when no camera is connected. |
 | Current in the camera switch | 0.7 mA (calculated) |
 
-GPIO17 gives the trigger for camera A. GPIO11 gives the trigger for camera B.
+GPIO17 gives the trigger for camera A. GPIO11 gives the trigger for camera B. Revision O: GPIO3 gives the trigger for camera C and GPIO46 for camera D. R59 and R60 (100 kilohm) hold these two lines low. The strobe inputs of cameras C and D are GPIO42 and GPIO41.
 The camera has two headers with two pins each: one for the trigger and one for the strobe. A plus sign shows the positive pin of each header.
 Pin 1 of J4 and J5 connects to the positive trigger pin. Pin 3 connects to the positive strobe pin.
 
@@ -126,10 +133,10 @@ Pin 1 of J4 and J5 connects to the positive trigger pin. Pin 3 connects to the p
 
 | Parameter | Value |
 | --- | --- |
-| Microphone | ZillTek ZTS6117, MEMS, top port, on the front of the board |
+| Microphone | Revision O: electret capsule, 6 mm, approximately -42 dBV/Pa, through-hole, bias R78 (2.2 kilohm). Revision N: ZillTek ZTS6117, MEMS, top port. On the front of the board. |
 | Amplifier gain | 5 (no shunt on J9), 23 (shunt on pins 1-2), 105 (shunt on pins 2-3) |
-| Frequency range of the amplifier | Approximately 340 Hz to 16 kHz (calculated) |
-| Threshold adjustment | RV1 |
+| Frequency range of the amplifier | Approximately 340 Hz (revision N) or 320 Hz (revision O) to 16 kHz (calculated) |
+| Threshold adjustment | RV1. Revision O: multi-turn trimmer, through-hole. |
 | Trigger range, no shunt | Approximately 98 to 119 dB SPL (calculated, for a constant tone) |
 | Trigger range, gain 23 | Approximately 85 to 106 dB SPL (calculated, for a constant tone) |
 | Trigger range, gain 105 | Approximately 72 to 93 dB SPL (calculated, for a constant tone) |
@@ -137,6 +144,8 @@ Pin 1 of J4 and J5 connects to the positive trigger pin. Pin 3 connects to the p
 | Microphone source | Header J6: pin 1 3.3 V, pin 2 signal, pin 3 microphone on the board, pin 4 ground. A shunt on pins 2-3 selects the microphone on the board. For an external module, remove the shunt and use pins 1, 2 and 4. |
 
 ### 3.6 Side radar
+
+Revision O has no radar circuit on the board. It has two radar expansion ports. [The radar expansion ports](radar-expansion-header.md) give the pinout, the supplies, the current limits and the controller pins. The table below is for revision N.
 
 | Parameter | Value |
 | --- | --- |
@@ -158,7 +167,7 @@ The radar section operates only when the USB-C power supply is connected.
 
 The controller is an ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1.
 It has two rows of 22 pins. The rows are 25.4 mm apart. The module is an ESP32-S3-WROOM-1 (N16R8).
-All signals are on the row that points into the board (J2). The other row (J3) connects only to ground.
+Revision N: all signals are on the row that points into the board (J2). The other row (J3) connects only to ground. Revision O: J2 has the same signals as in revision N and also GPIO3 and GPIO46. J3 carries the new signals of revision O.
 
 | Controller pin | Signal on the board | Function |
 | --- | --- | --- |
@@ -178,7 +187,24 @@ All signals are on the row that points into the board (J2). The other row (J3) c
 | GPIO17 | FSIN_A_CMD | Trigger output to camera A |
 | GPIO18 | MIC_TRIG_N | Impact trigger input |
 
-The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the USB pins (GPIO19, GPIO20), the PSRAM pins (GPIO35 to GPIO37), the LED pins (GPIO38, GPIO47, GPIO48) and the UART pins.
+Revision O: GPIO4 to GPIO7 go to the radar port RADAR 1 (same functions, through 100 ohm and 47 ohm). New pins of revision O:
+
+| Controller pin | Signal on the board | Function |
+| --- | --- | --- |
+| GPIO3 | FSIN_C_CMD | Trigger output to camera C |
+| GPIO46 | FSIN_D_CMD | Trigger output to camera D |
+| GPIO42 | STB_C | Strobe signal from camera C. Low while the shutter is open. |
+| GPIO41 | STB_D | Strobe signal from camera D. Low while the shutter is open. |
+| GPIO47 | R2_MCLK_MCU | Master clock of RADAR 2 (I2S1) |
+| GPIO40 | R2_BCLK_MCU | Bit clock of RADAR 2 (I2S1) |
+| GPIO39 | R2_WS_MCU | Word clock of RADAR 2 (I2S1) |
+| GPIO21 | R2_DIN_MCU | Data from RADAR 2 (I2S1) |
+| GPIO1 | I2C_SDA | I2C data, both radar ports |
+| GPIO2 | I2C_SCL | I2C clock, both radar ports |
+
+[The radar expansion ports](radar-expansion-header.md), section 6, and the board README give the reason why each new pin is safe at boot.
+
+Revision N does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the USB pins (GPIO19, GPIO20), the PSRAM pins (GPIO35 to GPIO37), the LED pins (GPIO38, GPIO47, GPIO48) and the UART pins. Revision O uses GPIO3, GPIO46 and GPIO47 (table above) and does not use GPIO0, GPIO45, GPIO19, GPIO20, GPIO35 to GPIO38, GPIO48 and the UART pins.
 
 ### 3.8 Other connectors
 
@@ -186,7 +212,8 @@ The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the US
 | --- | --- |
 | J10 (SAFE) | 1 ARM, 2 ground, 3 not connected |
 | J12 (DEBUG) | 1 3.3 V, 2 GPIO12, 3 GPIO13, 4 GPIO14, 5 ground, 6 ground |
-| J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 not connected, 4 not connected |
+| J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 not connected, 4 not connected. Revision O: an optional section. |
+| J14 (RADAR 1), J15 (RADAR 2), revision O | 2 x 7 box header: 1 +15V_EXP, 2 GND, 3 +5V, 4 GND, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA, 12 GND, 13 SDA, 14 SCL. Optional sections. |
 
 The voltage at GPIO10 is 0.130 times the voltage of the bank.
 
@@ -195,8 +222,8 @@ The voltage at GPIO10 is 0.130 times the voltage of the bank.
 - A flash is possible only when the ARM signal is high. A resistor holds ARM low during reset.
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The controller cannot make a flash in this condition. The shunt does not prevent light from the emitters if the switch has a failure.
 - R102 (470 ohm) is between the controller pin and ARM. ARM gets to approximately 2.7 V (calculated).
-- The hardware stops each flash after approximately 47 microseconds.
-- The hardware prevents a new flash for approximately 300 microseconds after each flash.
+- The hardware stops each flash after approximately 47 microseconds (revision O: 40.0 to 50.8 microseconds, calculated over all tolerances).
+- The hardware prevents a new flash for approximately 300 microseconds after each flash (revision O: 300 to 382 microseconds).
 - A capacitor connects the logic to the gate driver. If the logic output stays high, the strobe goes off after approximately 0.2 milliseconds (calculated).
 - The resistors R2 and R3 (68 ohm each) keep the continuous current to approximately 0.3 A if the switch stays on. This current is not safe for the eyes at a distance of less than 77 mm.
 - The supply of the gate driver stays at 12 V if the power supply gives 20 V.
@@ -217,6 +244,8 @@ Keep a distance of 100 mm or more between the emitters and the eyes of persons a
 If a failure keeps the emitters on, the radiation can be dangerous to the eyes at a distance of less than 77 mm. This failure is not probable, but you must include it when you select the position of the system.
 
 ## 6. Items that are not specifications at this time
+
+- Revision O: all its values. No board of revision O exists.
 
 - The delay between the camera trigger and the start of the exposure.
 - The delay of the strobe signal when the shutter closes. The optocoupler of the camera opens slowly.

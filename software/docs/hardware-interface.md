@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision L, revision M and revision N. The three revisions have the same circuit and the same pins. They have two camera trigger pins, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
+Applies to: timing and strobe board, revision L, revision M, revision N and revision O. Revisions L, M and N have the same circuit and the same pins. Revision O keeps every pin of revision N and adds pins (section 3.1). All four have two camera trigger pins for cameras A and B, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
 
 ## 1. About this document
 
@@ -15,7 +15,8 @@ If this document and the hardware specifications are different, the hardware spe
 ## 2. Status
 
 The controller firmware exists at version 0.6.1 (12 December 2026). The file [the firmware README](../firmware/README.md) gives its status. No person operated the strobe, the camera or the radar functions on hardware at this time.
-No board exists at this time. The first boards of revision N are ordered (6 December 2026).
+No board exists at this time. The first boards of revision N are ordered (6 December 2026). The firmware is for revision N.
+Revision O is a design only (17 December 2026). No board of revision O exists. The firmware has no function for the new pins of revision O.
 No person made a test of the rules in this document.
 
 Ten independent reviewers examined revision M on 6 December 2026. Some rules in section 4 and section 5 come from that design review. They show "(design review of revision M)".
@@ -31,10 +32,10 @@ The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 
 
 | Pin | Signal | Direction | Function |
 | --- | --- | --- | --- |
-| GPIO4 | I2S_DIN | Input | Data from the radar converter |
-| GPIO5 | I2S_BCLK | Output | Bit clock to the radar converter |
-| GPIO6 | I2S_WS | Output | Word clock to the radar converter |
-| GPIO7 | MCLK_MCU | Output | Master clock to the radar converter, 12.288 MHz |
+| GPIO4 | I2S_DIN | Input | Data from the radar converter. Revision O: DATA of the radar port RADAR 1 (J14), through 100 ohm (R40). |
+| GPIO5 | I2S_BCLK | Output | Bit clock to the radar converter. Revision O: BCLK of RADAR 1, through 47 ohm (R43). |
+| GPIO6 | I2S_WS | Output | Word clock to the radar converter. Revision O: WS of RADAR 1, through 47 ohm (R44). |
+| GPIO7 | MCLK_MCU | Output | Master clock to the radar converter, 12.288 MHz. Revision O: MCLK of RADAR 1, through 47 ohm (R100; 100 ohm in revision N). |
 | GPIO8 | FLASH_MCU | Output | Flash command. High commands a flash. |
 | GPIO9 | ARM_MCU | Output | ARM. High lets the strobe flash. |
 | GPIO10 | VBANK_SNS | Analog input | Bank voltage. ADC1 channel 9. |
@@ -47,16 +48,39 @@ The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 
 | GPIO17 | FSIN_A_CMD | Output | Trigger to camera A. High starts an image. |
 | GPIO18 | MIC_TRIG_N | Input | Impact trigger from the microphone. Low when the sound is above the threshold. |
 
+In revision O the pins above have the same function. In revision O the radar converter is not on the main board. It is on a daughterboard on the radar port RADAR 1 ([the radar expansion ports](../../hardware/docs/radar-expansion-header.md)). A K-LC2 daughterboard with a PCM1808 converter on RADAR 1 uses the same pins and the same I2S0 setup as the converter of revision N.
+
+### 3.1 Pins that revision O adds
+
+These pins have no connection in revision N. The present firmware does not use them. A firmware for revision O must obey the rules in the right column.
+
+| Pin | Signal | Direction | Function in revision O | Rule |
+| --- | --- | --- | --- | --- |
+| GPIO3 | FSIN_C_CMD | Output | Trigger to camera C (optional section). High starts an image. | Strapping pin (JTAG source, used only with a burnt eFuse). R59 (100 kilohm) holds it low at reset. Keep it low when the camera is idle. |
+| GPIO46 | FSIN_D_CMD | Output | Trigger to camera D (optional section). High starts an image. | Strapping pin (boot mode, with GPIO0). It must be low at reset for the download mode. R60 (100 kilohm) holds it low. Never drive it high before the firmware runs. |
+| GPIO42 | STB_C | Input | Strobe signal from camera C. Low while the shutter is open. | Same rules as STB_A (section 5.2). The board has the pull-up. |
+| GPIO41 | STB_D | Input | Strobe signal from camera D. Low while the shutter is open. | Same rules as STB_A. |
+| GPIO47 | R2_MCLK_MCU | Output | Master clock of the radar port RADAR 2 (I2S1), through 47 ohm | |
+| GPIO40 | R2_BCLK_MCU | Output | Bit clock of RADAR 2 (I2S1), through 47 ohm | |
+| GPIO39 | R2_WS_MCU | Output | Word clock of RADAR 2 (I2S1), through 47 ohm | |
+| GPIO21 | R2_DIN_MCU | Input | Data from RADAR 2 (I2S1), through 100 ohm | Always an input. |
+| GPIO1 | I2C_SDA | Input and output, open drain | I2C data for the two radar ports. Pull-up 4.7 kilohm on the board (R61). | Clear the bus before the first use: nine clock pulses, then a stop condition. GPIO1 and GPIO2 have a low pulse at power-on. |
+| GPIO2 | I2C_SCL | Output, open drain | I2C clock for the two radar ports. Pull-up 4.7 kilohm (R62). | As GPIO1. |
+
+- GPIO3 is in the first output register, with GPIO17 and GPIO11. GPIO46 is in the second output register (GPIO32 and higher). One register write can thus set cameras A, B and C at the same time, but not camera D. This is a rule for a later firmware.
+- A daughterboard on RADAR 2 needs I2S1. For four channels (K-LC7) the converter must use TDM mode on one data line. Whether the ESP32-S3 reads the TDM frame of the selected converter is not known ([the radar expansion ports](../../hardware/docs/radar-expansion-header.md), section 8.1).
+
 The board does not use these pins. Do not configure them as outputs.
 
 | Pins | Why the board does not use them |
 | --- | --- |
-| GPIO0, GPIO3, GPIO45, GPIO46 | Strapping pins. They select the boot mode at reset. |
+| GPIO0, GPIO45 | Strapping pins. They select the boot mode and the flash voltage at reset. |
+| GPIO3, GPIO46 | Strapping pins. Not used in revisions L, M and N. Revision O uses them for the triggers of cameras C and D (section 3.1). |
 | GPIO19, GPIO20 | USB data lines of the controller |
 | GPIO35, GPIO36, GPIO37 | Connected to the PSRAM in the module |
-| GPIO38, GPIO47, GPIO48 | One of them operates the RGB LED on the controller board. The pin is different between board versions. The pin sheet of the seller shows the LED adjacent to GPIO47 and GPIO48. |
+| GPIO38, GPIO48 | One of them operates the RGB LED on the controller board. The pin is different between board versions (Espressif: GPIO48 on version 1.0, GPIO38 on version 1.1). The pin sheet of the seller shows the LED adjacent to GPIO47 and GPIO48. Revision O uses GPIO47 (section 3.1): if a controller board has its LED on GPIO47, the LED shows random colours while RADAR 2 operates. |
 | GPIO43 (TX), GPIO44 (RX) | UART console through the second USB socket |
-| GPIO1, GPIO2, GPIO21, GPIO39 to GPIO42 | Free. They are on the outer row of the socket. The board has no connection to them. |
+| GPIO1, GPIO2, GPIO21, GPIO39 to GPIO42, GPIO47 | Revisions L, M and N: free, no connection on the board. Revision O: section 3.1. |
 
 ## 4. Rules for the strobe
 
@@ -157,6 +181,8 @@ No person measured these values on a board.
 
 ## 6. Rules for the radar converter
 
+Revisions L, M and N have the radar converter (PCM1808) on the board. In revision O the radar circuit is on a daughterboard. A K-LC2 daughterboard with a PCM1808 on RADAR 1 uses the same pins and the same rules. The rules about the antenna distance and the radar supply then apply to the daughterboard.
+
 These values come from the design review of revision F.
 
 - The controller is the I2S master. It receives data only.
@@ -171,7 +197,7 @@ These values come from the design review of revision F.
 
 These rules come from the design review of revision M:
 
-- GPIO4 must always be an input. The data output of the converter connects to this pin through 100 ohm (R40, revision N).
+- GPIO4 must always be an input. The data output of the converter connects to this pin through 100 ohm (R40, revision N and revision O).
 - The 100 ohm resistor is not a full protection. If the firmware makes GPIO4 an output, the current is 13 mA to 23 mA. The limit of the converter is 10 mA (design review of revision N).
 - Ignore the radar data from the start of each flash to approximately 1.5 milliseconds after the flash. The flash current can cause a false signal. Measure this on the first board. The club detection in the firmware ignores this data. The record for the computer contains all the data and the time of each flash. The computer software must ignore the data near each flash.
 - Ignore the radar data for some seconds after power-on.

@@ -1,20 +1,29 @@
 # FlopShot timing and strobe board
 
-KiCad project for the FlopShot golf launch monitor's timing and strobe board. The schematic is complete and checked. The board (rev N, four layers, 99 x 99 mm) is placed and routed and passes KiCad's design rule check. Nothing has been built. The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V, and carries twelve JNJ 3838 emitters, a top-port microphone with a gain header and a side-looking 24 GHz radar section.
+KiCad project for the FlopShot golf launch monitor's timing and strobe board.
+
+**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 130 x 110 mm, with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision on order** (JLCPCB, 6 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
+
+The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V and carries twelve JNJ 3838 emitters and a microphone trigger.
 
 ## What is here
 
 | File | What it is |
 | --- | --- |
 | `timing-strobe-board.kicad_pro` | Project file. Open this in KiCad. |
-| `timing-strobe-board.kicad_sch` | Schematic, rev N (the rev M circuit with the changes of the design review: two values changed, ten parts added, one test point removed), one sheet, thirteen labelled blocks. |
-| `timing-strobe-board.kicad_pcb` | The board, rev N: 99 x 99 mm, four layers, all parts on the front. Placed and routed again after the design review of rev M. |
-| `timing-strobe-board.kicad_dru` | Board rules (0.2 mm copper clearance, and an allowance for the USB-C receptacle's own peg holes). KiCad loads this file with the board. |
-| `docs/preview-front.png`, `docs/preview-back.png` | Each side as it should look when made: green mask, white print. The back is shown as you see it from the back. |
-| `docs/board-front.png`, `docs/board-back.png` | Copper and print of each side. |
+| `timing-strobe-board.kicad_sch` | Schematic, rev O, one sheet, labelled blocks A to M (block K: radar ports, block L: cameras C and D). |
+| `timing-strobe-board.kicad_pcb` | The board, rev O: 130 x 110 mm, two layers, all parts on the front. |
+| `timing-strobe-board.kicad_dru` | Board rules (0.2 mm copper clearance). KiCad loads this file with the board. |
+| `docs/preview-front.png`, `docs/preview-back.png` | Rev O with its parts (KiCad's 3D renderer). The back is shown as you see it from the back. |
+| `docs/board-front.png`, `docs/board-back.png` | The bare rev O board: copper under the mask, pads, print. |
 | `docs/board-rev-A-front.png` | The first layout, kept for comparison. |
-| `docs/timing-strobe-board-schematic.pdf` | The schematic as a PDF. |
-| `fab/rev-N/` | What JLCPCB needs for rev N: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. See "Ordering" below. |
+| `docs/timing-strobe-board-schematic.pdf` | The rev O schematic as a PDF. |
+| `docs/bom.csv` | Rev O parts list grouped by value and footprint, with the LCSC number. |
+| `fab/rev-O/` | Rev O: Gerber and drill files (bare board and front stencil), the kit parts list with LCSC numbers and prices, a placement aid. No assembly files. |
+| `fab/rev-N/` | **The revision on order.** What JLCPCB needed for rev N: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. |
+| `archive/rev-N/` | The rev N project as ordered, with its README, parts list, schematic PDF, pictures and generator scripts. |
+| `../docs/radar-expansion-header.md` | Rev O: definition of the two radar ports. |
+| `../docs/assembly-guide-rev-O.md` | Rev O: assembly guide for a beginner. |
 | `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/`, `fab/rev-G/` | The same sets for rev K (5 V camera trigger buffers and an optical gate input), rev J (ESP32-C3 SuperMini controller, 100 x 100 mm), rev H (ten JNJ emitters) and rev G (eight OSRAM emitters), kept for reference. Do not order from them. |
 | `fab/rev-M/`, `fab/rev-L/` | The sets for rev M and rev L, kept for reference. **Do not order from `fab/rev-M/`** (see `fab/rev-M/DO-NOT-ORDER.txt`). |
 | `docs/design-review-rev-N.md` | The follow-up review of rev N (6 December 2026): three independent reviewers, no blocker, and the owner's decision to order rev N as it stands. The raw reports are in `docs/design-review-rev-N-reports/`. |
@@ -27,41 +36,42 @@ KiCad project for the FlopShot golf launch monitor's timing and strobe board. Th
 | `docs/design-review-rev-M.md` | The design review of rev M (6 December 2026): ten independent reviewers, one ranked report. The raw reports are in `docs/design-review-rev-M-reports/`. |
 | `archive/rev-L/` | The rev L project (the same circuit on a 100 x 103 mm board, flash limiter beside the debug header) as it stood before rev M, with its README and parts list. |
 | `archive/rev-K/` | The rev K project (camera triggers through two 5 V buffers from one controller pin, optical gate input on GPIO11) as it stood before rev L, with its README and parts list. |
-| `docs/bom.csv` | Bill of materials grouped by value and footprint, with the JLCPCB part number (LCSC column) where one has been chosen. |
-| `GolfSim.pretty/` | Project footprint library: the emitter (`LED_JNJ_3838_3P`; the OSRAM footprint that rev G used is kept for the archived board), the PD controller's package, the microphone, the radar module and the tooling hole. |
-| `GolfSim.kicad_sym` | Project symbol library: the CH224A PD controller (the symbol keeps its old name, CH224K; the two parts share a pinout), the ZTS6117 microphone, the K-LC2 radar module and the PCM1808 converter. |
+| `GolfSim.pretty/` | Project footprint library: the emitter (`LED_JNJ_3838_3P`), the PD controller's package, the rev O electret microphone (`Electret_D6.0mm_P2.00mm_THT`); the OSRAM emitter, the ZTS6117 microphone, the radar module and the tooling hole are kept for the archived boards. |
+| `GolfSim.kicad_sym` | Project symbol library: the CH224A PD controller (the symbol keeps its old name, CH224K; the two parts share a pinout), the MOSFET symbol `Q_NMOS_GDS` (rev O: no longer in KiCad 10's library), and for the archived boards the ZTS6117 microphone, the K-LC2 radar module and the PCM1808 converter. |
 | `fp-lib-table`, `sym-lib-table` | Tell KiCad where the two project libraries are. |
 | `generator/` | The Python scripts that produced the schematic and the board. |
 
-The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all open them. A newer KiCad will offer to convert them on first save; accept that.
+The schematic is written in KiCad 7 format with symbols from KiCad 10's libraries; the board was made with KiCad 10's Python module, so open rev O in KiCad 10. The archived revisions open in KiCad 7 or later.
 
-## Schematic blocks
+## Schematic blocks (rev O)
 
 | Block | Function |
 | --- | --- |
 | A | USB-C PD input: receptacle, CH224A controller asking for 15 V, resettable fuse, back-feed diode, TVS, 15 V indicator |
-| B | Capacitor bank: 2 x 1000 uF plus ceramics, charged through 2 x 68 ohm |
+| B | Capacitor bank: 2 x 1000 uF (radial, through-hole) plus ceramics, charged through 2 x 68 ohm |
 | C | Emitter strings: 6 strings of 2 x JNJ 3838 (850 nm, two junctions), each with a 3.0 ohm resistor |
-| D | Strobe switch: UCC27511A gate driver, AOD4184A MOSFET, 10 milliohm current sense |
-| E | Flash limiter: hardware cap on flash length and repeat rate, plus an ARM gate |
+| D | Strobe switch: UCC27511A gate driver, AOD4184A MOSFET, 10 milliohm current sense, clamp diode D4 and ceramic C23 at the drain |
+| E | Flash limiter: hardware cap on flash length and repeat rate (one SN74LV123A), plus an ARM gate |
 | F | Controller: ESP32-S3 development board (DevKitC-1 pin order, WROOM-1 N16R8 module) on two 1x22 sockets |
-| G | Camera interface: one trigger line per camera, direct from the controller, and a pull-up on each STROBE input |
+| G | Camera interface A and B: one trigger line per camera, direct from the controller, and a pull-up on each STROBE input |
 | H | Microphone trigger: window comparator with one trimmer |
 | I | Mounting holes |
-| J | Onboard microphone: top-port MEMS microphone, amplifier with a three-step gain header, and the link that feeds it to block H |
-| K | Side radar: K-LC2 24 GHz Doppler module and a two-channel amplifier |
-| L | Side radar: stereo converter on the I2S pins, and a 5 V supply taken from the 15 V rail |
+| J | Onboard microphone: electret capsule (rev N: MEMS), amplifier with a three-step gain header, and the header that feeds it to block H |
+| K | Radar expansion ports RADAR 1 and RADAR 2 (optional): fused supplies, clock and data resistors, I2C pull-ups. Rev N: K-LC2 module and amplifier |
+| L | Cameras C and D (optional), the same circuit as A and B. Rev N: radar converter and 5 V supply |
 | M | Safety, access and sync: SAFE header, debug header, sync output, bank voltage sense, test points |
 
 ## Safety behaviour built into the hardware
 
+Rev O keeps every function below. Rev O changes only the parts of the flash limiter (one SN74LV123A in place of two 74LVC1G123, R33 4.53k, R35 34.0k, C30 and C34 1 %); its limits are calculated in "Design decisions for rev O".
+
 - A flash can only happen while `ARM` is high. `ARM` is pulled low, so the strobe is off through reset and boot.
-- U2 limits any flash to about 47 us, whatever the firmware does (R33 4.7 k x C30 10 nF).
-- U5 blocks a new flash for about 300 us after each one ends (30 k x 10 nF).
+- U2 limits any flash to about 47 us, whatever the firmware does (R33 4.7 k x C30 10 nF). Rev O: U2A, 40.0 to 50.8 us (calculated over the tolerances).
+- U5 blocks a new flash for about 300 us after each one ends (30 k x 10 nF). Rev O: U2B, 300 to 382 us (calculated).
 - R2 and R3 limit how fast the bank recharges. If the switch stuck on, total emitter current would settle near 0.3 A, with about 1.2 W in each of the two resistors. Firmware that flashes without end at the fastest rate the limiter allows reaches about 90 % of the same average. In that state the emitters could be dangerous to the eye within 77 mm: see "Eye safety". If the bank itself is shorted, R2 and R3 take about 3.1 W each, which is over their 2 W rating, and nothing protects them.
 - The strobe needs the bank charged. From a charger that only gives 5 V the bank sits below the emitters' forward voltage and nothing flashes. From a charger that settles on 9 V or 12 V the strobe still flashes, at about 0.8 A or 1.6 A per string (calculated), with D3 off: D3 off does not mean the strobe cannot fire.
 - New in rev G: the gate driver is AC coupled (C103, 22 nF, with R34, 10 k, to ground at the driver). A limiter output stuck high, or a probe slipping from TP10 to 3.3 V, now gives one pulse of roughly 0.2 ms (calculated) and then dark, where rev F would have lit the emitters continuously.
-- New in rev G: a shunt on J10 pins 1-2 (SAFE) holds ARM at ground. With it fitted no flash can be commanded; U2 cannot be triggered. Park the shunt on pins 2-3 to run. R102 (470 ohm in rev N) between GPIO9 and ARM lets the shunt win against the controller. The shunt stops commanded flashes only: a shorted MOSFET, a stuck gate driver, a bridge between the driver's 12 V pad and its input pad (C20 and C103, 0.60 mm apart) or a ground clip on the SW test pad still lights the emitters (the IR ON lamp shows it). On the front, a bar and the word SAFE under pins 1 and 2 mark the safe position, and PARK marks pin 3 (rev N).
+- New in rev G: a shunt on J10 pins 1-2 (SAFE) holds ARM at ground. With it fitted no flash can be commanded; U2 cannot be triggered. Park the shunt on pins 2-3 to run. R102 (470 ohm in rev N) between GPIO9 and ARM lets the shunt win against the controller. The shunt stops commanded flashes only: a shorted MOSFET, a stuck gate driver, a bridge between the driver's 12 V pad and its input pad (C20 and C103, 0.60 mm apart) or a ground clip on the SW test pad still lights the emitters (the IR ON lamp shows it). Rev O: C20 and C103 are about 8 mm apart. On the front, a bar and the word SAFE under pins 1 and 2 mark the safe position, and PARK marks pin 3 (rev N).
 - New in rev G: the gate driver's supply is clamped to 12 V (R101, 1 k, and D7). If R7 is wrong or badly soldered the PD controller may ask for more than 15 V (the datasheet gives 20 V for 120 k and 28 V for 210 k, and nothing for an open pin); the driver, which is rated to 20 V absolute, no longer sees it. Measure the 15 V rail at D2 or C1 before fitting the controller board. (TP17 is gone in rev N: it sat 1.4 mm from the ARM test pad.)
 - ARM rising while the flash command is high fires U2. Firmware must raise ARM only while the flash line is low.
 - D5 (marked ARMED) lights while ARM is high. It shows ARM only.
@@ -70,6 +80,8 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
 
 ## What was checked
 
+- **Rev O (17 and 18 December 2026, KiCad 10.0.8, by the build agent; the owner has not run them):** `verify.py`: 190 parts, 481 pins, 108 nets, no single-pin nets, 0 errors against the design intent. KiCad's electrical rules check (`kicad-cli sch erc --severity-all`): 0 errors, 0 warnings. KiCad's design rules check with the schematic parity check (`kicad-cli pcb drc --severity-all --schematic-parity --refill-zones`): 0 violations, 0 unconnected pads, 0 footprint errors. `compare.py`: 481 pins on 190 parts, 0 differences. Details in "The rev O layout".
+- The lines below are the record of the earlier revisions.
 - Every pin of every part (518 pins on 209 parts in rev N; 498 pins on 199 parts in rev M and rev L) was compared with the intended design using KiCad's own netlist export. All match.
 - Pin-type checks found no outputs tied together, no power pins on signal nets and no undriven inputs.
 - All footprint names exist in the KiCad standard libraries, apart from four in the project library `GolfSim.pretty`: the emitter (`LED_JNJ_3838_3P`), the PD controller's package (`ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm`), the microphone (`ZillTek_ZTS6117_2.75x1.85mm`) and the radar module (`RFbeam_K-LC2_THT`).
@@ -254,6 +266,20 @@ Pictures: `docs/preview-front.png` and `docs/preview-back.png` (with parts, KiCa
 | **Total, first board (estimate)** | $150.39 plus shipping and the hand-fitted parts | about **$66 to $80** plus shipping (boards, stencil, one kit), plus the tools (hot plate) | The rev O total contains the two estimates above. |
 
 The rev O figure is for a builder who already has the tools. A hot plate, a stencil holder and paste add to the first build. The comparison is not exact: the rev N total covers several assembled boards and the radar circuit.
+
+### What rev O does not know yet
+
+- Nobody has reviewed rev O. Nobody has built or measured it. Every value is calculated.
+- The checks were run by the build agent in KiCad 10.0.8, not by the owner.
+- Footprints not compared with a real part or its drawing: the electret capsule (pin spacing taken from LCSC's data, 1.9 mm; the footprint has 2.0 mm with 1.0 mm holes), the GCT USB4135 (KiCad's own footprint, not compared with GCT's drawing), the 2 x 7 box header (KiCad's footprint; LCSC does not state that C132432 is a vertical shrouded header: its 8.8 mm height suggests it), the 3296W trimmer clone (BOCHEN, KiCad's Bourns footprint).
+- The bank capacitor C48935382: LCSC's data gives 16 mm in two fields and 20 mm in its description. A 20 mm can shades the beam beyond about 39 degrees off axis (16 mm: 45 degrees). CapXon KF102M025G160A (C89783, 10 x 16 mm) is an alternative.
+- The radar ports: no daughterboard exists. Whether the ESP32-S3 reads a 4-channel TDM converter on RADAR 2 is not known (`../docs/radar-expansion-header.md`, section 8.1).
+- GPIO47 (RADAR 2 MCLK): Espressif's boards use GPIO48 or GPIO38 for the RGB LED. If a clone has its LED on GPIO47, the LED shows random colours while RADAR 2 runs. Not checked on the owner's board.
+- The hot plate profile in the assembly guide is a general profile. The emitters allow one reflow at 245 C for 10 s at most.
+- Four parts have no print for lack of room: F5 (between F6 and the RADAR 2 box), R47 (beside R46), R114 (beside R58) and U15 (in the SYNC box). The assembly guide and the placement file give their places.
+- The microphone trigger thresholds with the electret capsule are calculated from its nominal sensitivity (-42 dB). Capsules vary by +/- 3 dB.
+- The tracks were placed by a script. Nobody has looked at each track.
+
 
 
 ### What changed from rev M (rev N)
@@ -883,6 +909,26 @@ The controller board came with its pin headers fitted.
 16. **Controller board supply pins (new in rev K).** The board's 5 V and 3.3 V logic runs from the controller board's 5V and 3V3 pins. How much current its regulator can give, and whether its 5V pin is fed from both USB sockets, were not looked up for this clone.
 
 ## Regenerating the schematic and the board
+
+Rev O. These need KiCad 7 or later with its Python module (`pcbnew`) and `kicad-cli` (rev O was made with KiCad 10.0.8). On Linux, `python3` has `pcbnew`. On Windows, KiCad's own Python has it: set `KPYTHON` to it. Set `KICAD_SYMBOL_DIR` and `KICAD_FOOTPRINT_DIR` when KiCad's libraries are not in `/usr/share/kicad/`. Run from `generator/`.
+
+```
+sh sch.sh            # design.py -> schematic, KiCad netlist, verify.py, ERC, schematic PDF
+sh run_all.sh        # pcbgen.py (placement), pcbcheck.py, route.py (about 3 minutes), dangle.py, finish.py, fields.py, DRC, compare.py
+cp pcb/final.kicad_pcb ../timing-strobe-board.kicad_pcb
+kicad-cli pcb drc --severity-all --schematic-parity --refill-zones ../timing-strobe-board.kicad_pcb
+python3 twolayer_check.py ../timing-strobe-board.kicad_pcb     # the two-layer criteria
+python3 loop_estimate.py                                         # loop inductance, rev N against rev O (calculated)
+python3 render.py ../timing-strobe-board.kicad_pcb pcb/doc       # pictures (KiCad's 3D renderer)
+sh fab.sh O                                                      # out/fabO/: Gerbers, drill, kit parts list
+```
+
+- `outline.py` holds the board size and the layer count; `parts.py` the LCSC numbers; `lcsc_prices.csv` the prices and stock read on 17 December 2026 (`kit.py` uses them).
+- The router gives the same tracks for the same netlist and placement (`PYTHONHASHSEED=0`), but a small change of placement can change the result; when two nets keep taking each other's place, the rip-up widens (rev O).
+- `finish.py` has no FlopShot artwork in rev O (see "The rev O layout"). `brand.py` is kept for it.
+- The rev N scripts are in `archive/rev-N/generator/`. The paragraphs below describe them.
+
+### Regenerating rev N (archived scripts)
 
 These need KiCad 7 or later with its Python module (`pcbnew`) and `kicad-cli`. The silkscreen step also needs the Python packages `shapely` and `fonttools` and the Montserrat variable font; set its path at the top of `brand.py`. `design.py` reads the CH224K symbol from `GolfSim.kicad_sym` in the project folder. Run them from `generator/`.
 
