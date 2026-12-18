@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""kit.py <board.net> <lcsc_prices.csv> <out.csv> : the kit parts list of rev O (no assembly service).
+"""kit.py <board.net> <lcsc_prices.csv> <out.csv> : the kit parts list of the K-LC2 radar daughterboard (copy of the main
+board's kit.py, rev O; no assembly service).
 One line for each part to buy: references, quantity for one board, LCSC number, stock and price as read on the date in
 the prices file, the minimum order quantity at LCSC (the first step of the price ladder) and the cost of the line.
 The optional sections are named, so a builder can leave them out. Prints the totals."""
@@ -7,23 +8,13 @@ import sys, os, csv, re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sexp import parse
 
-OPTIONAL = {'Cameras C and D': ('J7', 'J8', 'R53', 'R55', 'R57', 'R58', 'R113', 'R114'),
-            'Radar port 1': ('J14', 'F2', 'F3', 'F4', 'R40', 'R43', 'R44', 'R100', 'R63'),
-            'Radar port 2': ('J15', 'F5', 'F6', 'F7', 'R45', 'R46', 'R47', 'R48', 'R64'),
-            'Radar ports (either)': ('R61', 'R62'),
-            'Sync output': ('U15', 'C105', 'R107', 'J13')}
+OPTIONAL = {'Identification memory': ('U4', 'C26')}
 SECTION = {r: s for s, refs in OPTIONAL.items() for r in refs}
-THT = ('PinSocket', 'PinHeader', 'JST_PH', 'IDC', 'CP_Radial', 'Potentiometer', 'Electret')
-# parts that are not on the board but are in the kit (shunts, cable housings): (description, qty, LCSC, MPN)
-EXTRA = [('Jumper shunt 2.54 mm (J6 INT, J9 gain, J10 SAFE)', 3, 'C100114', 'shunt 2.54 mm', ''),
-         ('JST PH 4-pin housing for a camera cable (one for each camera port: 4)', 4, 'C111514', 'PHR-4', ''),
-         ('JST PH crimp contact (4 for each housing)', 16, 'C111515', 'SPH-002T-P0.5S', ''),
-         ('2 x 7 IDC socket with key for a radar ribbon cable (one for each radar port; the cable needs two)', 4, 'C5274610', 'FC-2.54-14P',
-          'Radar ports: 2 for each port')]
-# a clearer value for lines whose schematic value is a name, not a part
-VALUE = {'C2337': '1 x 40 male header strip, 2.54 mm: cut J6 (4 pins), J9 (3), J10 (3), J12 (6)',
-         'C157926': 'JST PH 4-pin, side entry, through-hole', 'C7499337': '1 x 22 female socket strip, 2.54 mm',
-         'C132432': '2 x 7 shrouded box header, 2.54 mm, vertical', 'C131334': 'JST PH 4-pin, top entry, through-hole'}
+THT = ('IDC', 'K-LC2')
+# The cable sockets (2 x C5274610 for each port) are in the kit of the main board. The ribbon cable and the K-LC2 module
+# are not at LCSC (see the README).
+EXTRA = []
+VALUE = {'C132432': '2 x 7 shrouded box header, 2.54 mm, vertical'}
 BOARDS = (1, 2, 5)
 LOW_STOCK = 500
 
