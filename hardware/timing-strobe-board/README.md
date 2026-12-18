@@ -89,7 +89,95 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
 - **Rev M was checked in KiCad 10.** The owner ran both checkers on rev M in KiCad 10.0.8 on 6 December 2026. Design Rules Checker: passed (reported by the owner; no report file). Electrical Rules Checker: 0 errors, 21 warnings. Twenty warnings say that a symbol in the schematic differs from the copy in KiCad 10's own library (J1, the twelve emitters, the lamps D3 and D5, RV1, U4 and the three units of U9), and one says that the MOSFET symbol `Q_NMOS_GDS` is not in the KiCad 10 library (Q1). They do not change the netlist. The undriven power pin that rev K reported on U1 is gone: the power flag works. Do not use "Update Symbols from Library": it can change pin numbers. Rev L was never checked in KiCad 10. The KiCad 7 checks by script also pass on rev M: design rules 0 violations, 0 unconnected pads, 0 footprint errors; board against netlist 0 differences.
 - The Electrical Rules Checker was not run on rev F, rev G, rev H or rev J. The script check (`verify.py`) passes on rev N: 209 parts, no single-pin nets, no errors.
 
-## The board (rev N)
+## The board (rev O)
+
+Rev O is a new design (issue #313). **Rev N is the revision on order; the firmware targets rev N. No rev O board exists, and no person has measured anything on the rev O design.** The rev N project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`.
+
+### Design decisions for rev O
+
+The owner's goals (17 December 2026): (A) a beginner can assemble the board by hand, with a stencil, solder paste and a hot plate or hot air, and a soldering iron for the through-hole parts; no assembly service. (B) Cheaper: bare board plus a kit of parts. (C) Extensible: four camera ports, two radar ports, radar circuits only on daughterboards. (D) The hardware safety functions of the strobe stay as strong as in rev N.
+
+**Owner decisions recorded here**
+
+- The board outline must not be larger than 190 x 190 mm, so that it fits on a 200 x 200 mm hot plate. Smaller is better for the cost (JLCPCB's lowest price tier is 100 x 100 mm). Planned outline: 130 x 110 mm (final size in "The rev O layout" below).
+- Two radar daughterboards can operate at the same time: a K-LC2 board (2 channels) and a K-LC7 board (4 channels). See `../docs/radar-expansion-header.md`.
+- Radar circuits are only on daughterboards. The K-LC2 daughterboard is issue #314.
+- Two more full camera ports (CAM C, CAM D), as an optional section.
+
+**Parts removed**
+
+| Rev N part | Why |
+|---|---|
+| A1 (K-LC2), U12 (MCP6022), U13 (PCM1808), U14 (78M05), R98, C81 to C102, C106 to C108, R42, R88 to R97, TP18 to TP20 | The radar circuit moves to a daughterboard. |
+| U5 (second 74LVC1G123) and C35 | The two one-shots are now one dual part (U2). |
+| R5, R6 (0 ohm links at the PD controller) | Direct copper. Two parts fewer. WCH's datasheet connects VDD and VBUS of the CH224A directly. |
+| TH1 to TH3 (tooling holes) | They were for the assembly service. |
+| MK1 (ZTS6117 MEMS microphone, LGA, 0.6 mm pads under the body) | Replaced by a through-hole electret capsule. |
+
+**Parts changed** (all values and the circuit stay as in rev N unless the table says otherwise)
+
+| Part | Rev N | Rev O | Why |
+|---|---|---|---|
+| U2 + U5 | 2 x SN74LVC1G123 (VSSOP-8, 0.5 mm pitch) | 1 x SN74LV123A (SOIC-16, 1.27 mm), unit 1 = flash limit, unit 2 = hold-off | Hand-solderable. Same function: retriggerable one-shot, A/B/CLR inputs, CLR low clears Q. Timing calculated below. |
+| R33 | 4.7k | 4.53k 1% | The new part's K factor has a wider tolerance. This value keeps the flash limit between 40.0 and 50.8 us (calculated below). |
+| R35 | 30k | 34.0k 1% | Keeps the hold-off at 300 us or more at every tolerance corner (calculated below). |
+| C30, C34 | 10 nF C0G 5 % | 10 nF C0G 1 % | Narrower timing window. |
+| J1 | GCT USB4110 (16 contacts, 0.5 mm pitch) | GCT USB4135-GF-A (power only, 6 contacts, 1.0 mm pitch at the CC pins) | Easier to solder. Only VBUS, GND, CC1 and CC2 were used in rev N. |
+| F1 | 0.5 A hold | 0.75 A hold, 1812, 24 V | The radar ports can take up to 0.3 A from the 15 V rail. |
+| C3, C4 | 1000 uF 25 V surface-mount can (10 x 10.5 mm) | 1000 uF 25 V radial through-hole (10 x 16 mm), low ESR | Approximately $0.14 against $0.93; soldered with an iron. The cans are 16 mm tall, so they sit 16 mm or more from the nearest emitter (rev N: 10 mm for a 10.5 mm can): they do not shade the beam inside 45 degrees off axis. |
+| MK1 | ZTS6117 MEMS | Electret capsule, 6 mm, 2 through-hole pins, about -42 dBV/Pa | Same nominal sensitivity, so the trigger thresholds stay near the rev N values. New R78 (2.2k) biases it; R77 becomes 220 ohm and C74 10 uF so that the capsule gets about 2 V or more. |
+| J4, J5 | JST PH side entry, surface-mount (S4B-PH-SM4-TB) | JST PH side entry, through-hole (S4B-PH-K-S) | Same pinout and cable. Easier to solder and approximately $0.07 against $0.96. |
+| RV1 | Bourns TC33X (SMD, 3 mm) | 20 k multi-turn cermet trimmer, through-hole, 3 pins in line (3296W type) | Easier to solder and easier to set. |
+| Resistors, capacitors, LEDs | 0603 | 0805 (hand-solder land patterns); 1206 and 2512 where rev N had them | Beginner rule: 0805 or larger. |
+| R100 | 100 ohm | 47 ohm | MCLK now drives a ribbon cable; 47 ohm at each clock pin of each port. |
+
+**Parts added**
+
+| Part | What it does |
+|---|---|
+| J7, J8 (CAM C, CAM D) with R53, R55 (0 ohm links), R57, R58 (1k), R113, R114 (4.7k pull-ups), R59, R60 (100k pull-downs), TP28 to TP31 | Two more camera ports, the same circuit and pinout as CAM A and CAM B. Optional section. R59 and R60 hold the two trigger lines low while the controller pins float (GPIO3 has no internal pull). |
+| J14, J15 (RADAR 1, RADAR 2), F2 to F7, R43 to R48, R61, R62 | Two radar ports (2 x 7 box headers). See `../docs/radar-expansion-header.md`. Each port is an optional section. |
+| R78 | Bias resistor of the electret capsule. |
+
+**Controller pins.** Every rev N pin keeps its job (GPIO4 to GPIO18 as in `../docs/specifications.md` section 3.7), so the present firmware drives cameras A and B, the flash, ARM, the bank sense and the microphone trigger without a change. New pins:
+
+| Pin | Socket pin | Use | Why it is safe at boot (ESP32-S3 datasheet v2.2) |
+|---|---|---|---|
+| GPIO3 | J2 pin 13 | CAM C trigger out | Strapping pin for the JTAG source, read only if the eFuse STRAP_JTAG_SEL is burnt (not burnt by default). Floating at reset, only a low glitch at power-up. R59 (100k) holds it low. A camera trigger input is an LED to ground: it cannot pull the pin high. A low level does not trigger a camera. |
+| GPIO46 | J2 pin 14 | CAM D trigger out | Strapping pin for the boot mode (with GPIO0) and the ROM messages. Weak pull-down at reset, no glitch. Download boot needs it low; R60 (100k) and the camera input keep it low. SPI boot (GPIO0 high) ignores it. |
+| GPIO42 | J3 pin 6 | CAM C STROBE in | Input (MTMS, JTAG pins not used by default). 4.7k pull-up and 1k series resistor on the board. |
+| GPIO41 | J3 pin 7 | CAM D STROBE in | Input (MTDI). As GPIO42. |
+| GPIO47 | J3 pin 17 | RADAR 2 MCLK out | Not a strapping pin, no glitch, 3.3 V on the N16R8 module. |
+| GPIO40 | J3 pin 8 | RADAR 2 BCLK out | MTDO is not driven when JTAG uses the USB controller (default). No glitch. |
+| GPIO39 | J3 pin 9 | RADAR 2 WS out | Weak pull-up at reset (MTCK). No glitch. |
+| GPIO21 | J3 pin 18 | RADAR 2 DATA in | Input. No glitch. |
+| GPIO1 | J3 pin 4 | I2C SDA (both radar ports) | Low glitch of 60 us at power-up. The firmware must clear the I2C bus before use. |
+| GPIO2 | J3 pin 5 | I2C SCL (both radar ports) | As GPIO1. |
+
+Nothing new can fire the strobe: the flash path (GPIO8, the limiter, ARM on GPIO9 with its pull-down and the SAFE shunt) is unchanged, and no new pin connects to it. Not used: GPIO0 and GPIO45 (strapping), GPIO19 and GPIO20 (USB), GPIO35 to GPIO37 (octal PSRAM), GPIO38 and GPIO48 (RGB LED, depends on the board version), GPIO43 and GPIO44 (UART0 to the USB bridge).
+
+**Flash limiter timing with the SN74LV123A** (calculated from TI datasheet SCLS393Q: tw = K x Rext x Cext; with Rext = 10 k, Cext = 10 nF and VCC = 3.3 V +/- 0.3 V, tw is 90 / 100 / 110 us (min / typ / max) over -40 to 85 C, so K = 0.90 / 1.00 / 1.10; K does not depend on Rext for Cext of 1000 pF or more)
+
+| | Min | Nominal | Max |
+|---|---|---|---|
+| Flash limit, R33 4.53k 1 % x C30 10 nF 1 % | 0.90 x 4.485k x 9.9 nF = 40.0 us | 45.3 us | 1.10 x 4.575k x 10.1 nF = 50.8 us |
+| Hold-off, R35 34.0k 1 % x C34 10 nF 1 % | 0.90 x 33.66k x 9.9 nF = 299.9 us | 340 us | 1.10 x 34.34k x 10.1 nF = 381.5 us |
+
+- The firmware's longest flash is 40 us (`strobe_logic.h`, R2), so the limiter never cuts a flash that the firmware asks for, at any corner. The eye-safety calculation uses 52 us as the longest flash the hardware lets through; 50.8 us is inside it, so its result does not change.
+- The firmware's shortest gap between flashes is 400 us (R3). The longest hold-off (381.5 us) is shorter, so the hold-off never blocks a flash that the firmware asks for. The shortest hold-off (299.9 us) is the 300 us that the eye-safety burst calculation uses.
+- Rev N's figures (47 us, 300 us) were nominal values for the 74LVC1G123.
+- One package now holds both one-shots. A missing supply or a dead package leaves Q low on both, and GATE_LOGIC needs Q high on the flash one-shot: the strobe stays off.
+- Unchanged: ARM rising while the flash command is high fires the flash one-shot (the same as the 74LVC1G123). The firmware must raise ARM only while the flash line is low.
+
+**Safety functions** (goal D): unchanged in circuit and values except for the timing parts above: ARM pull-down R32 (10k) and SAFE shunt J10 with R102 (470 ohm); AC-coupled gate drive (C103 22 nF, R34 10k); 12 V clamp of the driver supply (R101, D7); R2 and R3 68 ohm 2 W; the ARMED (D5) and IR ON (D8) lamps; TP8 and TP9 behind 10k (R37, R38). `docs/safety.md` changes only where a part changed (see part 5 of the work).
+
+**Two copper layers (plan).** Rev O is planned as a two-layer board. It stays two-layer only if all of these pass; if one fails, it goes back to four layers:
+
+1. All nets routed, KiCad's design rule check gives 0 errors and 0 unconnected items.
+2. The back is a ground plane under the whole strobe block (bank capacitors, emitter strings, switch, sense resistor, gate driver): no track crosses it on the back there, and the fill there is one piece.
+3. The switching loop (the ceramic capacitor at the switch, the clamp diode, the MOSFET, the sense resistor and back to the capacitor's ground pad) is short and local: every ground pad of the strobe block has its own via(s) to the back plane, and the commutation loop is not larger than in rev N (compared by its area).
+4. The calculated inductance of the strobe current loop is stated for both boards, and the higher value of rev O has no effect on the flash (the current rise time stays far below 1 us; the switch's 40 V rating is not reached).
+
 
 ### What changed from rev M (rev N)
 
