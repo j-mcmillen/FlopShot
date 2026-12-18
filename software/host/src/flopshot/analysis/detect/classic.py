@@ -44,9 +44,12 @@ Steps (all thresholds are first values):
    3, they are tried again with the limit ``FIT_RATIO_MAX_SATURATED`` (6) for a saturated disc
    (``_observe_step5``; ``_observe`` of step 10 uses this limit at once). In ``balls_in_region``
    a circle that passed only with this limit comes after step 12 (step 12 runs as for a region
-   without an observation; its result is used if it gives one). The circle of step 5 of a
-   saturated ball is never given without a refinement (its error was 1.4 px to 2.1 px, more than
-   the limit of 1 px of section 7.3, with an uncertainty of 1.17 px).
+   without an observation; its result is used if it gives one). With this limit, a saturated
+   refined disc that the gate of the shift refuses, and whose radius is larger than that of step
+   5, also gets the second run of step 6b (the circle of step 5 of a saturated ball is too
+   small). The circle of step 5 of a saturated ball is never given without a refinement (its
+   error was 1.4 px to 2.1 px, more than the limit of 1 px of section 7.3, with an uncertainty
+   of 1.17 px).
 6b. A ball image that the edge of the frame cuts (version 1.6.0, issue #241; ``_refine``,
    ``cut_part``). The circle of step 5 of a cut image is too small and inside the frame, thus
    the gate of the shift of step 6a refused a refinement that was correct. Only if the frame
@@ -753,8 +756,10 @@ def _refine(
 ) -> _Refined | str | None:
     """Step 6a and its gates: the refined circle; ``None`` if it is not used (then the circle
     of step 5 with its strict gate); ``_NO_OBSERVATION`` if the circle gives no observation.
-    ``saturated_limit``: the limit of the fit ratio of a saturated disc is
-    ``FIT_RATIO_MAX_SATURATED`` (else ``FIT_RATIO_MAX`` for each disc). ``cache``: the results of
+    ``saturated_limit`` (version 1.8.0; false only in the first try of ``_observe_step5``): the
+    limit of the fit ratio of a saturated disc is ``FIT_RATIO_MAX_SATURATED``, and a saturated
+    disc whose refined radius is larger gets the second run of step 6b (else ``FIT_RATIO_MAX``
+    for each disc and the rules of 1.7.0). ``cache``: the results of
     the refinements of earlier calls with the same ``edges``, ``fit`` and ``exclude``.
 
     A circle that the frame cuts (version 1.6.0, issue #241). The circle of step 5 of a cut
@@ -813,7 +818,18 @@ def _refine(
     )
     part = cut_part(shaded.x, shaded.y, shaded.r, image.shape)
     shift = max(math.hypot(shaded.x - fit.x, shaded.y - fit.y), abs(shaded.r - fit.r))
-    if not near and part > 0.0 and shift <= CUT_SHIFT_FRACTION_MAX * fit.r and passes(shaded):
+    # Version 1.8.0 (issue #302): with ``saturated_limit``, also a saturated disc whose refined
+    # radius is larger gets the second run: the circle of step 5 of a saturated ball is too small
+    # (the edge is inside the saturated disc), as the circle of step 5 of a cut image is wrong.
+    # A refinement that makes the circle smaller is not this case (a circle of step 5 on two
+    # ball images; measured: 70.8 px to 61.1 px, V4 CI, full-irons, study-7, 0.5 m, record 2).
+    second = part > 0.0 or (
+        saturated_limit
+        and not near
+        and shaded.r > fit.r
+        and _disc_stats(image, shaded.x, shaded.y, shaded.r)[1] >= SATURATED_FIT_FRACTION
+    )
+    if not near and second and shift <= CUT_SHIFT_FRACTION_MAX * fit.r and passes(shaded):
         # The second run, from the result of the first.
         again = run(shaded.x, shaded.y, shaded.r)
         if (
