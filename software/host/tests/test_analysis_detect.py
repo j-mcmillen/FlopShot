@@ -71,11 +71,11 @@ def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> Dete
 def test_the_classic_detector_obeys_the_detector_interface() -> None:
     det = ClassicDetector()
     assert isinstance(det, Detector)
-    assert (det.name, det.version) == ("classic", "1.7.0")
+    assert (det.name, det.version) == ("classic", "1.8.0")
     out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
     assert isinstance(out, FrameDetections)
     assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
-    assert (out.detector, out.detector_version) == ("classic", "1.7.0")
+    assert (out.detector, out.detector_version) == ("classic", "1.8.0")
     assert all(isinstance(b, BallObservation) for b in out.balls)
 
 

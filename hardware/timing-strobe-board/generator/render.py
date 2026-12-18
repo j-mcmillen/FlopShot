@@ -7,7 +7,7 @@ import sys, os, subprocess, tempfile
 import pcbnew
 
 src, prefix = sys.argv[1:3]
-W, Hh = 2600, 2200
+W, Hh = 3000, 2000          # second layout: 150 x 100 mm
 
 
 def render(board, side, out):

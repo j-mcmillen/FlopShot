@@ -2,7 +2,7 @@
 
 KiCad project for the FlopShot golf launch monitor's timing and strobe board.
 
-**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 130 x 114 mm, with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision on order** (JLCPCB, 6 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
+**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 150 x 100 mm (second layout: emitters at the top edge), with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision on order** (JLCPCB, 6 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
 
 The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V and carries twelve JNJ 3838 emitters and a microphone trigger.
 
@@ -12,11 +12,11 @@ The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two soc
 | --- | --- |
 | `timing-strobe-board.kicad_pro` | Project file. Open this in KiCad. |
 | `timing-strobe-board.kicad_sch` | Schematic, rev O, one sheet, labelled blocks A to M (block K: radar ports, block L: cameras C and D). |
-| `timing-strobe-board.kicad_pcb` | The board, rev O: 130 x 114 mm, two layers, all parts on the front. |
+| `timing-strobe-board.kicad_pcb` | The board, rev O (second layout): 150 x 100 mm, two layers, all parts on the front, emitters at the top edge. |
 | `timing-strobe-board.kicad_dru` | Board rules (0.2 mm copper clearance). KiCad loads this file with the board. |
 | `docs/preview-front.png`, `docs/preview-back.png` | Rev O with its parts (KiCad's 3D renderer). The back is shown as you see it from the back. |
 | `docs/board-front.png`, `docs/board-back.png` | The bare rev O board: copper under the mask, pads, print. |
-| `docs/board-rev-A-front.png` | The first layout, kept for comparison. |
+| `docs/board-rev-A-front.png` | The board of revision A (the first board of this project), kept for comparison. It is not the first layout of rev O. |
 | `docs/timing-strobe-board-schematic.pdf` | The rev O schematic as a PDF. |
 | `docs/bom.csv` | Rev O parts list grouped by value and footprint, with the LCSC number. |
 | `fab/rev-O/` | Rev O: Gerber and drill files (bare board and front stencil), the kit parts list with LCSC numbers and prices, a placement aid. No assembly files. |
@@ -71,7 +71,7 @@ Rev O keeps every function below. Rev O changes only the parts of the flash limi
 - R2 and R3 limit how fast the bank recharges. If the switch stuck on, total emitter current would settle near 0.3 A, with about 1.2 W in each of the two resistors. Firmware that flashes without end at the fastest rate the limiter allows reaches about 90 % of the same average. In that state the emitters could be dangerous to the eye within 77 mm: see "Eye safety". If the bank itself is shorted, R2 and R3 take about 3.1 W each, which is over their 2 W rating, and nothing protects them.
 - The strobe needs the bank charged. From a charger that only gives 5 V the bank sits below the emitters' forward voltage and nothing flashes. From a charger that settles on 9 V or 12 V the strobe still flashes, at about 0.8 A or 1.6 A per string (calculated), with D3 off: D3 off does not mean the strobe cannot fire.
 - New in rev G: the gate driver is AC coupled (C103, 22 nF, with R34, 10 k, to ground at the driver). A limiter output stuck high, or a probe slipping from TP10 to 3.3 V, now gives one pulse of roughly 0.2 ms (calculated) and then dark, where rev F would have lit the emitters continuously.
-- New in rev G: a shunt on J10 pins 1-2 (SAFE) holds ARM at ground. With it fitted no flash can be commanded; U2 cannot be triggered. Park the shunt on pins 2-3 to run. R102 (470 ohm in rev N) between GPIO9 and ARM lets the shunt win against the controller. The shunt stops commanded flashes only: a shorted MOSFET, a stuck gate driver, a bridge between the driver's 12 V pad and its input pad (C20 and C103, 0.60 mm apart) or a ground clip on the SW test pad still lights the emitters (the IR ON lamp shows it). Rev O: C20 and C103 are about 8 mm apart. On the front, a bar and the word SAFE under pins 1 and 2 mark the safe position, and PARK marks pin 3 (rev N).
+- New in rev G: a shunt on J10 pins 1-2 (SAFE) holds ARM at ground. With it fitted no flash can be commanded; U2 cannot be triggered. Park the shunt on pins 2-3 to run. R102 (470 ohm in rev N) between GPIO9 and ARM lets the shunt win against the controller. The shunt stops commanded flashes only: a shorted MOSFET, a stuck gate driver, a bridge between the driver's 12 V pad and its input pad (C20 and C103, 0.60 mm apart) or a ground clip on the SW test pad still lights the emitters (the IR ON lamp shows it). Rev O: C20 and C103 are about 8 mm apart; the nearest 12 V copper to the driver input is U1 pin 1, 0.96 mm from pin 6, and no other copper is within 1.55 mm of the input net outside U1, C103 and R34 (`netcheck.py`). On the front, a bar under pins 1 and 2 with the word SAFE at its end marks the safe position, and PARK marks pin 3 (rev N: SAFE under the bar). Rev O prints SAFE and PARK on the back too.
 - New in rev G: the gate driver's supply is clamped to 12 V (R101, 1 k, and D7). If R7 is wrong or badly soldered the PD controller may ask for more than 15 V (the datasheet gives 20 V for 120 k and 28 V for 210 k, and nothing for an open pin); the driver, which is rated to 20 V absolute, no longer sees it. Measure the 15 V rail at D2 or C1 before fitting the controller board. (TP17 is gone in rev N: it sat 1.4 mm from the ARM test pad.)
 - ARM rising while the flash command is high fires U2. Firmware must raise ARM only while the flash line is low.
 - D5 (marked ARMED) lights while ARM is high. It shows ARM only.
@@ -80,7 +80,8 @@ Rev O keeps every function below. Rev O changes only the parts of the flash limi
 
 ## What was checked
 
-- **Rev O (17 and 18 December 2026, KiCad 10.0.8, by the build agent; the owner has not run them):** `verify.py`: 190 parts, 481 pins, 108 nets, no single-pin nets, 0 errors against the design intent. KiCad's electrical rules check (`kicad-cli sch erc --severity-all`): 0 errors, 0 warnings. KiCad's design rules check with the schematic parity check (`kicad-cli pcb drc --severity-all --schematic-parity --refill-zones`): 0 violations, 0 unconnected pads, 0 footprint errors. `compare.py`: 481 pins on 190 parts, 0 differences. Details in "The rev O layout".
+- **Rev O, second layout, after the corrections of its review (18 December 2026, KiCad 10.0.8, by the fix agent):** ERC 0 errors and 0 warnings; DRC with the schematic parity check 0 violations, 0 unconnected pads, 0 footprint errors, with and without filling the zones again; `compare.py` 489 pins on 197 parts, 0 differences; the netlist is identical to that of commit 3b9abde. Details in "The rev O layout".
+- **Rev O, first layout (17 and 18 December 2026, KiCad 10.0.8, by the build agent; the owner has not run them):** `verify.py`: 190 parts, 481 pins, 108 nets, no single-pin nets, 0 errors against the design intent. KiCad's electrical rules check (`kicad-cli sch erc --severity-all`): 0 errors, 0 warnings. KiCad's design rules check with the schematic parity check (`kicad-cli pcb drc --severity-all --schematic-parity --refill-zones`): 0 violations, 0 unconnected pads, 0 footprint errors. `compare.py`: 481 pins on 190 parts, 0 differences. Details in "The rev O layout".
 - The lines below are the record of the earlier revisions.
 - Every pin of every part (518 pins on 209 parts in rev N; 498 pins on 199 parts in rev M and rev L) was compared with the intended design using KiCad's own netlist export. All match.
 - Pin-type checks found no outputs tied together, no power pins on signal nets and no undriven inputs.
@@ -111,7 +112,7 @@ The owner's goals (17 December 2026): (A) a beginner can assemble the board by h
 
 **Owner decisions recorded here**
 
-- The board outline must not be larger than 190 x 190 mm, so that it fits on a 200 x 200 mm hot plate. Smaller is better for the cost (JLCPCB's lowest price tier is 100 x 100 mm). Planned outline: 130 x 114 mm (final size in "The rev O layout" below).
+- The board outline must not be larger than 190 x 190 mm, so that it fits on a 200 x 200 mm hot plate. Smaller is better for the cost (JLCPCB's lowest price tier is 100 x 100 mm). Planned outline: 130 x 114 mm; second layout 150 x 100 mm ("Second layout" below).
 - Two radar daughterboards can operate at the same time: a K-LC2 board (2 channels) and a K-LC7 board (4 channels). See `../docs/radar-expansion-header.md`.
 - Radar circuits are only on daughterboards. The K-LC2 daughterboard is issue #314.
 - Two more full camera ports (CAM C, CAM D), as an optional section.
@@ -205,71 +206,144 @@ Three independent reviewers examined the first issue of rev O. These corrections
 | R59, R60 | Always installed (not part of the optional cameras C and D): they hold the strapping pins GPIO3 and GPIO46 low. |
 | U1 | A second ground via at its ground pins 4 and 5. |
 | FID1 to FID3 (new) | Fiducial marks for the stencil. |
-| Board | 130 x 114 mm: 4 mm added at the top for the print. The mounting holes stay 4.5 mm from the corners. |
+| Board | 130 x 114 mm: 4 mm added at the top for the print (first layout; the second layout is 150 x 100 mm). |
 | Print | All text 1.0 mm or more; references for every part and test point (see "Print" below). |
 | Notes of R51 to R55 | Agree with `../docs/specifications.md`: put a resistor in the camera cable, or (rev O, assembled by hand) fit a resistor in place of the link. |
 | Rules file | The "USB-C locating pegs" rule was for the USB4110 of rev N. GCT's drawing of the USB4135 (revision A2) shows no pegs and no holes: the rule is removed. |
 
+### Second layout (18 December 2026)
+
+**Why.** The first rev O layout kept rev N's arrangement: emitters at the bottom edge. On the real unit the rev N board had to be turned upside down on the camera bar, because the strobe was too low (issue #282, `../enclosure/README.md`). Rev O must be right for that unit when it is mounted the right way up.
+
+**Owner decisions (18 December 2026).** (1) The IR emitters are at the top of the board. (2) The camera connectors change sides: CAM A on the right edge and CAM B on the left edge, seen from the front (parts side), so that each connector is on the side of its camera and the cables do not cross. (3) The three USB-C cables (J1 and the two sockets of the controller board) leave at the left edge (camera B side), as on camera bar revision 3. (4) The FlopShot artwork is on the board and its source is in the repository. (5) A new camera bar for rev O is issue #321, not this work.
+
+**Decisions of the main session.** The circuit does not change (same netlist, parts, values and references; the radar port pinout of 3b9abde). The centre of the two emitter rows is on the vertical centre line, 16.0 mm below the top edge (on camera bar revision 3 the analysis uses this point, level with the lenses). No tall part inside the 45 degree half-angle of the emitters. Cameras C and D beside or below their neighbours. Wide rather than tall: about 100 mm high or less, width as needed up to the free width between the cameras. Four M3 holes for a future bar. Every print aid of the first layout stays.
+
+**How it was made.** `outline.py` has a table `BLOCKS`: each block of the first layout (strobe with gate driver and flash limiter, controller, each camera port, USB-C input, microphone, radar ports, sync output) is moved onto the new board as one rigid piece, turned 180 degrees or not, and shifted. The tables of `pcbgen.py` keep the first-layout numbers. Thus the hand-drawn copper of the strobe loop keeps its exact shape: 172 of the 187 hand-drawn tracks and vias of the first layout are in the second layout unchanged after the move (checked by a script that moves each first-layout item and looks for it). The 15 changed items are the VBANK bus (2.5 mm longer at each end) and the ground stitching at the two bank capacitors, which moved 2.5 mm further out. Six short hand-drawn tracks were added at U2 (+3V3 at pins 16, 10 and 11, RC1 at pin 15): in this layout the controller pins are 10 mm left of the limiter, and without them the router could not reach pin 15 and pin 16 together. The router and the print scripts were then run again. `route.py` and `finish.py` move their areas with the same blocks.
+
+**Corrections after the review of the second layout** (two independent reviewers, pull request #315, 18 December 2026):
+
+- The gate driver input /GATE_DRV, the driver supply /DRV_VDD and the local part of /GATE_LOGIC (C103 to TP10, U2 and U4) are hand-drawn, the same copper as in the routed first layout, moved with the block. /GATE_DRV is 5.1 mm long (second layout before the correction: 99 mm round the flash limiter); /DRV_VDD is 16.1 mm on the front only (before: 56.5 mm, 26.2 mm of it on the back). A guard in `route.py` keeps every other net 1 mm from /GATE_DRV outside U1, C103 and R34; the nearest other copper is now 1.55 mm away (+15V). /MIC_TRIG_N keeps out of the driver block.
+- Antenna area of the controller board (x 58.4 to 68.0, y 67 to 87): the rule area forbids vias. Only the radar 1 nets that must leave the space between the socket rows cross it, by the short way; every other net pays a very high cost there. Copper in it: front 19.0 mm, back 7.6 mm, 0 vias (first layout 67 mm, 11 mm, 3 vias; second layout before the correction 124.6 mm, 30.3 mm, 5 vias). Nets: /R1_BCLK, /R1_DATA, /R1_WS, +3V3, +5V.
+- /R1_MCLK and /FSIN_A_CMD keep 1 mm apart (the router adds a high cost within 1 mm of the other net); the smallest gap is now 4.6 mm (before 0.45 mm over 75 mm).
+- Every signal net pays for each 0.1 mm of track on the back (short crossings only). Back track 662 mm on 44 nets (before 729 mm on 37). Longest back chain of a signal net: /VBANK_SNS 11.8 mm (from R103 at the strobe block to the controller's ADC pin, past the flash limiter); all other signal nets 9.2 mm or less (before: 9 signal nets over 10 mm, the longest 44.6 mm). Supplies: +3V3 34.6 mm, +5V 30.8 mm, +15V 17.5 mm.
+- `netcheck.py` (in `run_all.sh`) checks these limits and fails the run if one is not met: /GATE_DRV under 10 mm with 1 mm clearance, /DRV_VDD with no back track, no via and not more copper than the first layout in the antenna area, /R1_MCLK 1 mm or more from /FSIN_A_CMD. It also reports the longest back chain of each net.
+- Not met: /FSIN_A_CMD is 217 mm long (first layout 84 mm; second layout before the correction 211 mm). Camera A is at the top right and the controller at the bottom left; the shortest way that keeps out of the strobe block, the gate driver, the antenna area and 1 mm from MCLK runs along the bottom and up the right edge. The back /I2C_SCL is within 0.5 mm of front radar 2 tracks for 10.4 mm, in short pieces at the pin field of J15, where SCL reaches J15 pin 14 between the radar 2 pins (longest back piece of SCL 7.5 mm). The debug lines /IO12 to /IO14 are 113 mm to 180 mm long (not in the antenna area).
+- Microphone analog copper: 12.5 mm from the strobe power copper (first layout 32 mm; the microphone block is nearer to the strobe in the second layout) and 5.7 mm from /GATE_LOGIC (the branch to U15).
+
+**Netlist.** The schematic file is not changed (`git diff 3b9abde -- timing-strobe-board.kicad_sch` is empty). The netlists exported by `kicad-cli sch export netlist` from 3b9abde and from this commit are identical: 197 components (value, footprint, fields), 132 nets, 489 pins.
+
+**Size: 150 x 100 mm (width x height).**
+
+- Height. On camera bar revision 3 the lens centres are 130 mm above the ground and the board must have the emitter centre at that height, 16.0 mm below the top edge: the top edge is at 146 mm. A board of 100 mm then ends 46 mm above the ground, 16 mm above a 30 mm mat (rev N: 99 mm high). The vertical stack is: the strobe block (0 to 55 mm), the controller board with its two socket rows 25.4 mm apart and the resistor row of radar port 2 (63 to 96 mm). The radar ports could not stay below the controller board inside 100 mm, so they are at the bottom edge to the right of it.
+- Width. From `../enclosure/make_enclosure.py`: baseline 250 mm, camera board 32 mm square, each camera turned 11.77 degrees toward the centre. The inner edge of each camera board is at x = +/-111.0 mm (the transforms of `make_enclosure.py`: optical centre at +/-125 mm, 10 mm in front of the camera board, board turned 11.77 degrees). The camera mounts of the bar (x beyond +/-104 mm) are the same as on bar revision 2 and stay. A camera cable plug with its wires needs 26 mm beside the board edge (`JST_BOX_L`). With the strobe on the centre line, the board edge must be at +/-(104 - 26) = +/-78 mm or less: **free width 156 mm**. The board is 150 mm: 3 mm to spare on each side. The USB-C plugs are lower than the cameras (see "Camera bar" below).
+
+**Floorplan** (front view, millimetres from the top-left corner, y down; from `generator/positions.py`):
+
+| Item | Position |
+|---|---|
+| Emitters D10 to D21 | x 60 to 90 (centres), rows at y 12.5 and 19.5; centre of the rows (75.00, 16.00) |
+| Bank capacitors C3, C4 | (111.0, 15.0) and (39.0, 15.0), right and left of the emitters |
+| Gate driver, MOSFET, sense resistor | below the emitter strings, x 56 to 94, y 33 to 56 |
+| Flash limiter (U2 to U4), test point row, SAFE header J10, ARMED lamp D5 | left of the gate driver, x 30 to 58, y 31 to 59; J10 at (51.0, 36.4), D5 at (40.6, 32.6), TP row at y 41 |
+| IR ON lamp D8, TP3 (SW) | (95.0, 24.0) and (95.0, 28.4), at the right end of the emitter strings |
+| CAM A (J4), CAM C (J7) | right edge, pin 1 at (142.8, 9.5) and (142.8, 25.5); bodies x 140.9 to 149.6 |
+| CAM B (J5), CAM D (J8) | left edge, pin 1 at (7.2, 3.5) and (7.2, 19.5); bodies x 0.4 to 9.1 |
+| 15 V USB-C input J1 | left edge, centre (3.45, 39.0); courtyard y 32.4 to 45.6; opening to the left |
+| Controller board (J2, J3) | bottom left: rows at y 64.6 (J2) and 90.0 (J3), pin 1 (antenna end) at x 56.84, pin 22 (USB end) at x 3.50; USB sockets at the left edge; no copper fill under the antenna overhang (x 58.4 to 68, y 67 to 87), nothing tall right of it for 8 mm |
+| Radar ports | bottom edge: J15 (RADAR 2) pin 1 at (97.0, 92.2), J14 (RADAR 1) pin 1 at (131.0, 92.2); ribbon cables go down |
+| Microphone and trigger | right side below camera C, x 101 to 148, y 33 to 72; MK1 at (143.3, 56.7), its port to the front; courtyard to courtyard 39.0 mm from the bank capacitor C3 and 25.2 mm from camera port C (J7); trimmer RV1 at (127.9, 35.7) |
+| Debug header J12, sync output J13 | one row above the radar ports: J12 pin 1 at (85.0, 75.0), J13 pin 1 at (109.5, 74.0) |
+| Mounting holes (M3) | H1 (27.3, 5.0), H2 (122.7, 5.0): between the camera ports and the bank capacitors, 95.4 mm apart; H3 (4.5, 95.5), H4 (145.5, 95.5): bottom corners, 141.0 mm apart. Each pair is symmetrical about x = 75. No hole is behind the emitter block. |
+| Fiducials | FID1 (3.0, 30.5), FID2 (147.5, 31.0), FID3 (72.0, 97.0) |
+
+**Shading of the emitters** (`generator/shading.py`; typical part heights, not measured; distance in the board plane from the body of the nearest emitter to the courtyard of the part; angle from the emitter axis at which the top edge of the part is seen from the top of the emitter, 2.29 mm). Inside 45 degrees nothing may be in the way.
+
+| Part | Height used | Distance | Free to |
+|---|---|---|---|
+| C3, C4 (1000 uF, 10 x 16 mm) | 16.0 mm | 16.3 mm | 50.0 degrees (a 20 mm can: 42.7 degrees) |
+| J10 SAFE header with shunt | 9.0 mm | 14.2 mm | 64.8 degrees |
+| J2, J3 with the controller board and a USB plug | 17.5 mm | 41.4 mm | 69.8 degrees |
+| J12 debug header with jumper wires | 16.5 mm | 51.8 mm | 74.7 degrees |
+| J6 microphone header with jumper wires | 16.5 mm | 54.7 mm | 75.4 degrees |
+| RV1 trimmer | 10.0 mm | 35.4 mm | 77.7 degrees |
+| J14, J15 box headers with IDC plugs | 15.0 mm | 67.1 mm | 79.3 degrees |
+| J9 gain header with shunt | 9.0 mm | 36.5 mm | 79.6 degrees |
+| J13 sync connector with plug | 8.0 mm | 53.6 mm | 83.9 degrees |
+| MK1 microphone | 7.0 mm | 57.5 mm | 85.3 degrees |
+| J4, J5, J7, J8 camera connectors with plugs | 6.0 mm | 49.0 mm | 85.7 degrees |
+| J1 with its plug | 4.9 mm | 51.6 mm | 87.1 degrees |
+| H1 to H4 screw heads | 3.0 mm | 27.4 mm or more | 88.5 degrees |
+
+First layout for comparison (same script on 3b9abde): C3, C4 45.2 degrees (13.8 mm). The bank capacitors moved 2.5 mm further out for this reason. The cables of the camera ports and the USB-C plugs leave at the side edges, below the emitters only at the far edges; the radar ribbon cables leave at the bottom edge.
+
+**Strobe loop against the first layout.** The strobe block is the same copper, moved as one piece (see "How it was made"). `loop_estimate.py` (a table of the drawing, not read from the board) gives the same values: flash loop about 8.7 nH (rev N 2.1 nH), turn-off loop about 10.2 nH (rev N 5.1 nH), drain peak about 22 V against the 40 V rating. The only change in the strobe copper: each bank capacitor is 2.5 mm further from the bus; with the microstrip formula of `loop_estimate.py` (2.5 mm wide, 1.6 mm over the plane: 0.34 nH/mm) that adds about 0.85 nH to each capacitor branch, 0.43 nH for the two in parallel, in the path that the bus ceramics C5 to C8 bypass during the fast edges.
+
+**Camera bar (issue #321): what it needs to know.**
+
+- Mount the board vertical, parts side to the front, emitters at the top. Top edge 146 mm above the ground when the emitter centre is level with the lenses at 130 mm. Board 150 x 100 x 1.6 mm, centred between the cameras (x = 0 at the board's x = 75).
+- Holes: M3 at (27.3, 5.0), (122.7, 5.0), (4.5, 95.5), (145.5, 95.5) from the top-left corner. Distance from the hole centre to the nearest part courtyard: H1 and H2 6.1 mm (bank capacitors), H3 3.7 mm (J3), H4 4.6 mm (R63). A 7 mm post circle is clear of all parts (0.2 mm or more at H3); a 5.5 mm screw head has 0.96 mm or more.
+- Through-hole leads behind the board (about 3 mm): camera connectors J4, J5, J7, J8, J2/J3 (two rows of 22), J6, J9, J10, J12, J13, J14/J15 (2 x 7), MK1, RV1, C3, C4, TP23 to TP26. J1 is surface-mount.
+- Plugs: CAM A/C at the right edge (z = 146 - y: about 137 and 121 mm), CAM B/D at the left edge (about 143 and 127 mm), each needs 26 mm beside the edge (inside x = +/-104). J1 at the left edge, plug centre at z 107 mm: its plug (12.5 x 6.5 x 25 mm) ends at x = -100 mm, and its box reaches z 113.25 mm, about 4.3 mm into the height of the camera mounts (z 109 mm and up) beyond x = -104: the cable must turn to the rear before x = -104, or the bar needs a recess there. The two controller sockets are at z about 61 to 76 mm, 14.2 mm in front of the board, below the camera mounts: their plugs and cables need about 55 mm free to the left of the board.
+- Radar: ribbon cables leave the bottom edge from x = +1 to +62 mm (board x 76 to 137). The IDC plugs stand about 18 mm in front of the board and the board bottom is 46 mm above the ground: a ribbon that folds straight down meets the base of the tower. It must turn sideways or forward. The K-LC2 daughterboard (issue #314) fits on the side of camera A or below the board.
+- Post at H3: J3 pins 21 and 22 are 5.6 mm and 5.7 mm from the centre of H3. A cone post wider than about 8.5 mm, 3 mm behind the board, comes within about 0.5 mm of their solder joints.
+- Front clearance: as on bar revision 3, 18 mm for the controller board with a USB plug.
+- The camera calibration must be done again on the new bar (issue #283). The strobe position for the analysis is the centre of the rows, x = 0, level with the lenses, as on bar revision 3.
+
 ### The rev O layout
 
-**Outline: 130 x 114 mm, two copper layers, 1.6 mm.** Inside the owner's limit of 190 x 190 mm: it fits a 200 x 200 mm hot plate with 35 mm to spare on each side. Why not 100 x 100 mm (JLCPCB's lowest price tier): the strobe needs the radial bank capacitors 16 mm from the emitters (the strobe block alone is about 85 mm wide), the four camera connectors and the USB-C input take the two side edges, the two radar ports and the controller take the top 46 mm, and the beginner rules ask for 0805 land patterns with about 1 mm between parts and room for the values. On two layers the routing also needs more room than on four. The cost difference of the bare boards is in the cost table (part 4).
-
-**Floorplan** (front view, coordinates from the top-left corner):
-
-- Controller board (DevKitC-1) at the top right: outer row J3 at y 20, inner row J2 at y 45.4, pin 1 (antenna end) at x 73.2, its USB sockets at the right edge. No copper fill under the antenna overhang (x 62 to 71.6, y 23 to 43).
-- Radar ports J14 (RADAR 1) and J15 (RADAR 2) along the top edge above the controller, with their fuses directly under the supply pins. The port 2 clock resistors (R45 to R48) are at their controller pins on the outer row; the port 1 resistors (R40, R43, R44, R100) are between the socket rows at their pins.
-- Microphone and its trigger at the top left; the electret capsule 7 mm from the left edge.
-- Cameras A and C on the left edge, B and D on the right edge, mirrored; each port's parts in line with its pins.
-- 15 V USB-C input at the bottom left (J1 on the left edge, 91 mm from the top).
-- Flash limiter, test point row, SAFE header and ARMED lamp below the controller's inner row, in the open (rev N: between the socket rows).
-- Strobe at the bottom centre: the rev N strobe drawing (emitters, string resistors, buses, MOSFET, sense resistor), the bank capacitors 33.5 mm left and right of the centre line, the gate driver right of the MOSFET.
-- **New: D4 and C23 beside the drain tab.** On two layers the return current runs in the back plane 1.6 mm under the front copper (rev N: 0.21 mm). To keep the turn-off loop short, the clamp diode D4 moved from the far end of the switched bus to the drain tab, and a 10 uF ceramic (C23, new) sits at D4 with its ground vias beside the sense resistor's. A VBANK feed runs from the bus up the left of the strings to them.
-- Sync output and debug header at the bottom right.
-- Mounting holes: four M3 holes, 4.5 mm in from each corner (centres 121 mm and 105 mm apart). A bracket for rev N does not fit.
+**Outline: 150 x 100 mm, two copper layers, 1.6 mm** (second layout; the first layout was 130 x 114 mm). Inside the owner's limit of 190 x 190 mm: it fits a 200 x 200 mm hot plate with 25 mm to spare at each side and 50 mm at the top and bottom. The floorplan is in "Second layout" above.
 
 **Routing rules (route.py)**
 
-- The back is a ground plane. Under the strobe block (x 23 to 107.5, y 76 to 110, and the driver area x 44 to 84, y 54 to 76) the back carries ground only.
-- No track passes between two pins of the socket rows, on either layer. Hand-soldered through-hole pins (connectors, headers, the microphone, the trimmer) keep other nets 0.7 mm further away on both layers.
-- Camera timing nets keep away from the gate driver. The microphone area takes only its own nets on the front.
+- The back is a ground plane. Under the strobe block (the emitters, strings, buses, bank capacitors, MOSFET and gate driver) the back carries ground only.
+- No track passes between two pins of the socket rows, on either layer, nor between the USB end of the rows and the left edge. Hand-soldered through-hole pins (connectors, headers, the microphone, the trimmer) keep other nets 0.7 mm further away on both layers. Fiducials keep 0.6 mm (their mask opening is 2 mm).
+- Camera timing nets and /MIC_TRIG_N keep away from the gate driver. The microphone area takes only its own nets on the front.
+- Second layout, after its review: /GATE_DRV has a 1 mm guard; no via and a very high cost under the controller's antenna; /R1_MCLK and /FSIN_A_CMD keep 1 mm apart; a signal net pays for track on the back; the I2C lines stay on the front where they can.
 
-**Checks run on the finished board (18 December 2026, after the corrections of the review, KiCad 10.0.8, by the fix agent)**
+**Checks run on the finished board (18 December 2026, KiCad 10.0.8, by the fix agent of the second layout, after the corrections)**
 
 | Check | Command | Result |
 |---|---|---|
 | Electrical rules | `kicad-cli sch erc --severity-all timing-strobe-board.kicad_sch` | 0 errors, 0 warnings |
-| Design rules, project rules file, schematic parity, zones as saved | `kicad-cli pcb drc --severity-all --schematic-parity timing-strobe-board.kicad_pcb` | 0 violations (errors and warnings), 0 unconnected pads, 0 footprint errors |
-| The same, zones filled again | `kicad-cli pcb drc --severity-all --schematic-parity --refill-zones timing-strobe-board.kicad_pcb` | 0 violations, 0 unconnected pads, 0 footprint errors |
-| Board against the netlist, every pin | `python3 compare.py out/board.net ../timing-strobe-board.kicad_pcb` | 489 pins, 197 parts, 0 differences |
-| Courtyard overlaps and edge distances | `python3 pcbcheck.py` | 0 issues |
-| Two-layer criteria | `python3 twolayer_check.py` | back: 543 mm of track on 35 nets (longest: +3V3 115 mm, +5V 79 mm, +15V 78 mm); 0 non-ground back tracks in the strobe block; the back fill is one piece; 97 % of a 1 mm grid over the strobe block has back fill (the rest is clearance round holes and vias), all of it in the main piece; 102 ground vias in the strobe block |
-| Loop inductance (calculated) | `python3 loop_estimate.py` | see below (unchanged by the corrections) |
+| Netlist against 3b9abde | `kicad-cli sch export netlist` on both, compared part by part and net by net | identical: 197 parts, 132 nets, 489 pins |
+| Design rules, schematic parity, zones as saved | `kicad-cli pcb drc --severity-all --schematic-parity timing-strobe-board.kicad_pcb` | 0 violations, 0 unconnected pads, 0 footprint errors |
+| The same, zones filled again | the same with `--refill-zones` | 0 violations, 0 unconnected pads, 0 footprint errors |
+| Board against the netlist, every pin | `compare.py out/board.net ../timing-strobe-board.kicad_pcb` | 489 pins, 197 parts, 0 differences |
+| Courtyard overlaps and edge distances | `pcbcheck.py` | 0 issues |
+| Two-layer criteria | `twolayer_check.py` | back: 662 mm of track on 44 nets (longest totals: +3V3 151 mm, +5V 84 mm, +15V 76 mm); 0 non-ground back tracks in the strobe block; back fill: the main piece and two slivers of 0.56 mm2 at the thermal relief of the ground post TP23 (each touches the TP23 pad); 97 % of a 1 mm grid over the strobe block has back fill, all in the main piece; 91 ground vias in the strobe block (first layout: 543 mm on 35 nets, 97 %, 102 vias) |
+| Routing limits | `netcheck.py` | pass: /GATE_DRV 5.1 mm, nearest other copper 1.55 mm; /DRV_VDD 16.1 mm, front only; antenna area 19.0 mm front, 7.6 mm back, 0 vias; /R1_MCLK to /FSIN_A_CMD 4.63 mm; one signal net with a back chain over 10 mm (/VBANK_SNS 11.8 mm) |
+| Shading | `shading.py` | 0 parts inside 45 degrees; smallest 50.0 degrees (C3, C4) |
+| Printed pin lists | `finish.py` (check_pins) | 46 printed pin names agree with the netlist |
+| Loop inductance (calculated) | `loop_estimate.py` | unchanged (see above) |
 
-Track count: 1,743 segments, 480 vias. The committed board was saved after KiCad filled the zones (`kicad-cli pcb drc --refill-zones --save-board`): the review found that the fill of the first issue was not KiCad's own fill.
+Track count: 2,252 segments, 670 vias. The committed board was saved after KiCad filled the zones (`run_all.sh`: `kicad-cli pcb drc --refill-zones --save-board`).
 
-**Two layers: the result against the four criteria**
+**Two layers: the result against the four criteria** (unchanged by the second layout)
 
 1. Routed, DRC clean: **pass**.
-2. Continuous ground under the strobe block: **pass** (no other net on the back there; one piece of fill).
+2. Continuous ground under the strobe block: **pass** (no other net on the back there; the fill there is one piece).
 3. Commutation loop not larger than rev N: **not met as written.** The loop is shorter than in rev N (D4 and C23 at the tab), but its height over the plane is 1.6 mm against 0.21 mm, so its calculated inductance is about 10 nH against about 5 nH.
 4. Effect on the flash (calculated with `loop_estimate.py`, microstrip formulas, front ground fill left out on both boards so both values are high): flash current loop about 8.7 nH (rev N about 2.1 nH): current rise time constant about 14 ns (rev N 4 ns), against flashes of 1 to 40 us: **no effect**. Turn-off overshoot at the drain about 6 V (rev N about 3 V), drain peak about 22 V against the MOSFET's 40 V rating: **pass with 18 V margin**. These are estimates; nobody measured them.
 
-Conclusion: the strobe loop is worse in inductance (about 2x for the turn-off loop, 4x for the flash loop) and has no calculated effect on the function or on the switch rating. Rev O stays at two layers. This is listed as a decision for the owner: setting `LAYERS = 4` in `outline.py` and adding the inner planes in `route.py` gives the rev N stack-up again.
+Conclusion: rev O stays at two layers. This is listed as a decision for the owner: setting `LAYERS = 4` in `outline.py` and adding the inner planes in `route.py` gives the rev N stack-up again.
 
 **Print (silkscreen)**
 
-- All text is 1.0 mm high or more (project rule `min_text_height` 1.0 mm, after the review). Every part has its reference, and 107 parts also their value (55 the reference only). Where the reference could not be beside its part, a thin line joins it to the part (U1, Q1). Every test point shows its number; most also show the signal name. R33, C30, R35 and C34 (the timing parts) show their values.
-- The controller board text: ESP32-S3 BOARD, DEVKITC-1 PIN ORDER, ROWS 25.4 MM APART (N16R8 MODULE). Espressif's own DevKitC-1 has rows 22.86 mm apart and does not fit.
-- Block names (MICROPHONE, MIC TRIGGER, FLASH LIMITER, GATE DRIVER, IR STROBE, 15 V INPUT), connector names with pin names (cameras TRIG, the SAFE header ARM/GND/PARK, DEBUG, GAIN, MIC SRC), the controller pin numbers along both socket rows, ANTENNA END and USB END, test point net names, polarity marks of the footprints (cathode bars, pin 1 dots, "+" at the bank capacitors).
-- Dashed boxes with OPTIONAL round the optional sections: cameras C and D, each radar port, the sync output.
-- The pin 1 arrows of the two box headers were removed where they lay on a fuse pad.
-- Rev O has no FlopShot artwork: `brand.py` needs a font and Python packages that were not on the build computer. The title is plain text.
+- All text is 1.0 mm high or more (project rule `min_text_height` 1.0 mm). Every part has its reference; 119 parts also their value, 43 the reference only (first layout: 107 and 55). Texts keep 0.4 mm apart. Where the reference and the value do not fit side by side, the value is on another side of the part, 0.7 mm or more from other texts. Where a reference could not be beside its part, a thin line joins it to the part (J12, Q1, U1). The values of C30 and C34 are printed as one note "C30, C34: 10n C0G" beside the block name FLASH LIMITER; "R101 1k", "R58 1k" and "R114 4.7k" are printed with their reference near the part. Each fuse label is in line with its fuse.
+- Orientation mark: "THIS EDGE UP" with arrows at the top edge on each side of the emitters, and "TOP EDGE: THIS EDGE UP (EMITTERS AT THE TOP)" on the back.
+- The IR caution "INVISIBLE 850 nm IR: DO NOT STARE, USE A CAMERA" along the top edge above the emitters.
+- SAFE header J10: a bar under pins 1 (ARM) and 2 (GND) with the word SAFE at its end, and PARK at pin 3; the stock outline of the footprint (a box round pins 2 and 3) is removed. The back has the bar, SAFE and PARK too, and the names of the through-hole connectors.
+- FlopShot artwork: 30 mm wide on the front, right of the controller's antenna end, with "TIMING + STROBE REV O 2026-12" below it (at 30 mm the thinnest lines of the artwork are 0.17 mm; only the slices of the ball, which touch and print as one disc, are narrower); 54 mm wide on the back, clear of the through-hole pads. Source: `generator/logo.py` and `generator/art/flopshot-logo.json` (the 47 polygons of the back artwork of the rev N board, made by `brand.py` with Montserrat, SIL Open Font License; turned to the front view; total area 279.76 mm2 against 279.76 mm2 in the rev N file; a preview is `generator/art/flopshot-logo-preview.png`, compared by eye with `archive/rev-N/preview-back-rev-N.png`). A footprint `GolfSim.pretty/FlopShot_Logo.kicad_mod` (30 mm; do not use it smaller than 30 mm) is for use by hand; the board does not use it. The back says "TIMING + STROBE REV O 2026-12 - TWO LAYERS" (no "NOT BUILT" text on either side).
+- Pin lists are made from the netlist, not typed: the camera and radar port pin lists on the back ("RADAR PORTS: 1 +15V_EXP 2 GND 3 GND 4 +5V 5 +3V3 6 GND 7 MCLK 8 GND 9 BCLK 10 WS 11 DATA 12 GND 13 SDA 14 SCL"), and the names beside the header pins on the front. `finish.py` stops with an error if a printed pin list differs from the netlist (the first layout printed the old radar pinout on the back).
+- The controller board text: ESP32-S3 BOARD, DEVKITC-1 PIN ORDER, ROWS 25.4 MM APART (N16R8 MODULE), "< USB END" and "ANTENNA END >"; the controller pin numbers along both socket rows; block names; connector and pin names; test point names.
+- Dashed boxes with OPTIONAL round cameras C and D, each radar port and the sync output. The box of camera D has the word OPTIONAL only (no room for its full name). The radar resistors at the controller pins (R40, R43, R44, R100, R45 to R48, R61, R62) are outside the boxes and have no note on the board (no room): the assembly guide and the kit list name them. The test point TP31 shows no number (no room; it is the STROBE test point of camera D, beside R114).
 
-Pictures: `docs/preview-front.png` and `docs/preview-back.png` (with parts, KiCad's 3D renderer), `docs/board-front.png` and `docs/board-back.png` (bare board). The build agent looked at them: no print on pads (the DRC agrees), values beside their parts, the optional boxes round their parts.
+Pictures: `docs/preview-front.png` and `docs/preview-back.png` (with parts, KiCad's 3D renderer), `docs/board-front.png` and `docs/board-back.png` (bare board). The build agent looked at the front and the back: no print on pads (the DRC agrees), the values beside their parts, the optional boxes round their parts, the artwork the right way round on both sides.
 
 ### Ordering rev O (files in `fab/rev-O/`)
 
-- Bare boards only: Gerbers and drill files for a two-layer board, 130 x 114 mm, and a front stencil (`F_Paste`). No assembly service. See `fab/rev-O/README.txt`.
+- Bare boards only: Gerbers and drill files for a two-layer board, 150 x 100 mm, and a front stencil (`F_Paste`). No assembly service. See `fab/rev-O/README.txt`.
 - `fab/rev-O/kit-parts-list.csv`: 66 lines, one for each LCSC number, with the quantity for one board, stock, and the order quantity, unit price and line cost for 1, 2 and 5 boards at the price step of that quantity (LCSC product data, read on 17 and 18 December 2026). The column "Optional sections" names the parts that can stay out. The kit adds 3 shunts, 4 JST PH housings with 16 contacts (one cable plug for each camera port) and 4 keyed IDC sockets for the radar ribbon cables. Every line has an LCSC number. Low stock on the read date: MK1 (125), U2 (388), U4 (180). R21 is now C25301 (2.2 ohm 5 %, in stock; C17521 had none).
 - `docs/bom.csv`: the parts list grouped by value and footprint, with the LCSC number.
 - `fab/rev-O/placement-smd-front.csv`: positions of the surface-mount parts in millimetres from the upper-left corner of the board (x to the right, y down), as an aid for hand placement.
@@ -294,16 +368,17 @@ The rev O figures are for a builder who already has the tools. A hot plate, a st
 
 ### What rev O does not know yet
 
-- Nobody has reviewed rev O. Nobody has built or measured it. Every value is calculated.
+- Three independent reviewers examined the first layout of rev O and two independent reviewers examined the second layout (pull request #315, 18 December 2026); their corrections are in the board. Nobody has built or measured rev O. Every value is calculated.
 - The checks were run by the build agent in KiCad 10.0.8, not by the owner.
 - Footprints not compared with a real part or its drawing: the electret capsule (pin spacing taken from LCSC's data, 1.9 mm; the footprint has 2.0 mm with 1.0 mm holes), the GCT USB4135 (KiCad's own footprint; GCT's drawing USB4135 revision A2 was read: all pads surface-mount, no pegs and no holes, CC pads 1.0 mm apart, in agreement with the footprint; the pad widths were not compared one by one), the 2 x 7 box header (KiCad's footprint; LCSC does not state that C132432 is a vertical shrouded header: its 8.8 mm height suggests it), the 3296W trimmer clone (BOCHEN, KiCad's Bourns footprint).
-- The bank capacitor C48935382: LCSC's data gives 16 mm in two fields and 20 mm in its description. A 20 mm can shades the beam beyond about 39 degrees off axis (16 mm: 45 degrees). CapXon KF102M025G160A (C89783, 10 x 16 mm) is an alternative.
+- The bank capacitor C48935382: LCSC's data gives 16 mm in two fields and 20 mm in its description. In the second layout a 20 mm can shades the beam beyond 42.7 degrees off axis (16 mm: free to 50.0 degrees). CapXon KF102M025G160A (C89783, 10 x 16 mm) is an alternative.
 - The radar ports: no daughterboard exists. A K-LC7 board needs a 4-channel converter with a TDM frame of 128 BCLK periods or less (the ESP-IDF limit for the ESP32-S3); the candidates found are leadless. K-LC2 and K-LC7 at the same time are not proven (`../docs/radar-expansion-header.md`, section 8).
 - GPIO47 (RADAR 2 MCLK): Espressif's boards use GPIO48 or GPIO38 for the RGB LED. If a clone has its LED on GPIO47, the LED shows random colours while RADAR 2 runs. Not checked on the owner's board.
 - The hot plate profile in the assembly guide is a general profile. The emitters allow one reflow at 245 C for 10 s at most.
 - The microphone trigger thresholds with the electret capsule are calculated from its nominal sensitivity (-42 dB). Capsules vary by +/- 3 dB.
 - The tracks were placed by a script. Nobody has looked at each track. Some tracks run under the antenna overhang of the controller board (the copper fill does not).
-- Known items, no design change (review of pull request #315): the bank capacitors shade only the edge of the beam of the outer strings (calculated: approximately 44 degrees from the axis, against the 45 degree half-intensity angle); the net names CC1 and CC2 at U10 are the opposite of the CH224A pin names (no effect: the two pins do the same job); the pin order of the outer row of the controller board (J3) comes from the seller's sheet and must be checked on the real board before an order; U2 must see a clean supply ramp at power-up (from the controller board's 3.3 V regulator); a pulse of a one-shot at power-up cannot fire the strobe, because ARM is low (R32) and clears U2A.
+- Second layout: no camera bar exists for it (issue #321). The plug and cable spaces at the left edge are calculated from the enclosure script's plug sizes, not tried with real plugs.
+- Known items, no design change (review of pull request #315): the shading of the bank capacitors is removed in the second layout (they moved 2.5 mm out; 50 degrees free); the net names CC1 and CC2 at U10 are the opposite of the CH224A pin names (no effect: the two pins do the same job); the pin order of the outer row of the controller board (J3) comes from the seller's sheet and must be checked on the real board before an order; U2 must see a clean supply ramp at power-up (from the controller board's 3.3 V regulator); a pulse of a one-shot at power-up cannot fire the strobe, because ARM is low (R32) and clears U2A.
 - U2 has no second source in SOIC-16 at LCSC (18 December 2026). Nexperia's 74LV123 uses a different timing constant (K about 0.45 at 3.3 V for Cext above 10 nF, against 0.90 to 1.10 for TI's SN74LV123A): with it, R33, R35, C30 and C34 must be calculated again. Do not substitute it without that calculation.
 
 
@@ -940,18 +1015,19 @@ Rev O. These need KiCad 7 or later with its Python module (`pcbnew`) and `kicad-
 
 ```
 sh sch.sh            # design.py -> schematic, KiCad netlist, verify.py, ERC, schematic PDF
-sh run_all.sh        # pcbgen.py (placement), pcbcheck.py, route.py (about 3 minutes), dangle.py, finish.py, fields.py, DRC, compare.py
+sh run_all.sh        # pcbgen.py (placement), pcbcheck.py, route.py (about 5 minutes), dangle.py, finish.py (with the pin list check), fields.py, DRC, compare.py, shading.py
 cp pcb/final.kicad_pcb ../timing-strobe-board.kicad_pcb
 kicad-cli pcb drc --severity-all --schematic-parity --refill-zones ../timing-strobe-board.kicad_pcb
 python3 twolayer_check.py ../timing-strobe-board.kicad_pcb     # the two-layer criteria
 python3 loop_estimate.py                                         # loop inductance, rev N against rev O (calculated)
+python3 positions.py ../timing-strobe-board.kicad_pcb           # positions of the emitters, connectors, holes (second layout)
 python3 render.py ../timing-strobe-board.kicad_pcb pcb/doc       # pictures (KiCad's 3D renderer)
 sh fab.sh O                                                      # out/fabO/: Gerbers, drill, kit parts list
 ```
 
-- `outline.py` holds the board size and the layer count; `parts.py` the LCSC numbers; `lcsc_prices.csv` the prices and stock read on 17 December 2026 (`kit.py` uses them).
+- `outline.py` holds the board size, the layer count and the block moves of the second layout (`BLOCKS`); `parts.py` the LCSC numbers; `lcsc_prices.csv` the prices and stock read on 17 December 2026 (`kit.py` uses them).
 - The router gives the same tracks for the same netlist and placement (`PYTHONHASHSEED=0`), but a small change of placement can change the result; when two nets keep taking each other's place, the rip-up widens (rev O).
-- `finish.py` has no FlopShot artwork in rev O (see "The rev O layout"). `brand.py` is kept for it.
+- `finish.py` places the FlopShot artwork with `logo.py` (from `art/flopshot-logo.json`, no font needed). `brand.py` is the original source of the artwork; after a change there, run `logo.py --extract` on a board that `brand.py` printed.
 - The rev N scripts are in `archive/rev-N/generator/`. The paragraphs below describe them.
 
 ### Regenerating rev N (archived scripts)

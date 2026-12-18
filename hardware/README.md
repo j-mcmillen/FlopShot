@@ -12,13 +12,14 @@ The picture shows revision O, a design. The picture of revision N is `timing-str
 ## Status
 
 Revision N is the revision that the owner ordered. The firmware is for revision N.
-Revision O is a new design (issue #313, 17 December 2026). No board of revision O exists. No person measured revision O and no reviewer examined it at this time.
+Revision O is a new design (issue #313, 17 December 2026). No board of revision O exists. No person measured revision O. Three independent reviewers examined the first layout of revision O, and two independent reviewers examined the second layout (pull request #315, 18 December 2026). The corrections of the two reviews are in the board.
 
 - Revision O is for assembly by hand: a stencil, solder paste, a hot plate and a soldering iron. It has no assembly service. [The assembly guide](docs/assembly-guide-rev-O.md) gives the procedure.
-- Revision O is 130 mm x 114 mm, with two copper layers. It fits on a hot plate of 200 mm x 200 mm.
+- Revision O is 150 mm x 100 mm (width x height), with two copper layers. It fits on a hot plate of 200 mm x 200 mm.
+- Revision O has a second layout (18 December 2026, decision of the owner). The board hangs between the cameras with the emitters at the top edge. Camera ports A and C are on the right edge (the side of camera A), B and D on the left edge (the side of camera B). The three USB-C plugs leave at the left edge. The circuit did not change.
 - Revision O has four camera ports (C and D are an optional section) and two radar expansion ports. The radar circuit is on daughterboards ([the radar expansion ports](docs/radar-expansion-header.md)). The K-LC2 daughterboard is issue #314: [its KiCad project](radar-daughterboard-klc2/) (a design, not built).
 - Revision O keeps all the controller pins of revision N. The present firmware does not use the new pins.
-- The enclosure of version 1 is for revision N. Revision O does not fit it.
+- The enclosure of version 1 is for revision N. Revision O does not fit it. Revision O needs a new camera bar (issue #321); on that bar it mounts the right way up.
 - [The board README](timing-strobe-board/README.md), section "The board (rev O)", gives the design decisions, the checks and the cost.
 
 Revision N:
@@ -76,5 +77,5 @@ This failure is not probable. But you must include it when you select the positi
 ## Material from other sources
 
 The schematic and the board contain symbols and footprints from the KiCad libraries.
-The letters of the FlopShot name on the board of revision N come from the Montserrat font (SIL Open Font License). Revision O has no artwork.
+The letters of the FlopShot name on the board come from the Montserrat font (SIL Open Font License). Revision O uses a copy of the finished shapes from the board of revision N (`timing-strobe-board/generator/art/flopshot-logo.json`); `timing-strobe-board/generator/brand.py` is the original source.
 
