@@ -266,7 +266,7 @@ def _obs(x: float = 400.0, y: float = 300.0, r: float = 50.0, **kw: object) -> B
 
 
 def _frame(balls=(), clubs=()) -> FrameDetections:
-    return FrameDetections("a", 0, "ok", tuple(balls), tuple(clubs), 10.0, "classic", "1.7.0")
+    return FrameDetections("a", 0, "ok", tuple(balls), tuple(clubs), 10.0, "classic", "1.8.0")
 
 
 def _club(x0: float, y0: float, x1: float, y1: float, conf: float = 0.9) -> ClubObservation:

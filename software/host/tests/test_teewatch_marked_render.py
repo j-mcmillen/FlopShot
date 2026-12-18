@@ -134,22 +134,51 @@ def test_the_worst_orientations_with_black_ink(distance_m: float) -> None:
     check_limits(rows)
 
 
-#: Finding 1 of review 2: seed 7 of the random orientations. Camera B at 0.5 m misses the
-#: marked ball in these orientations (capture-app-design.md, 18.5): the lit part of the ball is
-#: narrower than high, and the dark part of the ring of the plain ball is only 0.805 (the limit
-#: is 0.8); the marked ball, with some edge pixels below the threshold, gets 0.797 in most
-#: frames. A change of the finder that finds them changes this set.
+#: Finding 1 of review 2 and issue #300: other seeds of the random orientations. Camera B at
+#: 0.5 m missed the marked ball in 3 of these orientations (seed 7: random-05 and random-06,
+#: seed 13: random-03): the lit part of the ball is narrower than high, and both rings together
+#: were 0.805 dark for the plain ball (the limit is 0.8) and 0.797 for the marked ball in most
+#: frames. The ring test for a lit part that is narrower than high (``finder.TEE_RING_LONG_*``)
+#: finds them (capture-app-design.md, 18.5). This test has only these 3 cases of the 5 seeds of
+#: issue #300 (7, 11, 13, 102, 2026), which all have no miss. Other seeds still have misses on
+#: camera B at 0.5 m (seeds 1 to 6 and 8 to 12: 2 of 80 not still at the last lit frame, and
+#: 2 of 80 out of the limits; review of pull request #311): see
+#: ``test_one_lit_frame_without_the_ball_today``.
 OTHER_SEED = 7
-OTHER_SEED_MISSES = {(0.5, "random-05", "b"), (0.5, "random-06", "b")}
 
 
-@pytest.mark.parametrize("distance_m", [0.5, 0.7])
-def test_another_seed_of_orientations(distance_m: float) -> None:
-    rows = marked_rows(distance_m, 0.08, seed=OTHER_SEED)
+@pytest.mark.parametrize(("distance_m", "seed"), [(0.5, OTHER_SEED), (0.7, OTHER_SEED), (0.5, 13)])
+def test_another_seed_of_orientations(distance_m: float, seed: int) -> None:
+    rows = marked_rows(distance_m, 0.08, seed=seed)
     assert len(rows) == 16
-    missed = {(distance_m, name, cam) for name, cam, found, _, _ in rows if not found}
-    assert missed == {m for m in OTHER_SEED_MISSES if m[0] == distance_m}
-    check_limits([row for row in rows if row[2]])
+    missed = [(name, cam, view.state) for name, cam, found, view, _ in rows if not found]
+    assert missed == []
+    check_limits(rows)
+
+
+def test_one_lit_frame_without_the_ball_today() -> None:
+    """Issue #300, review of pull request #311, finding 1: this test states the behaviour of
+    today; it is not a goal. Seed 3, random-00, camera B at 0.5 m, black ink: in one lit frame
+    of 13 the ring test fails and the view is ``no_ball``. The lit part of the ball is 85 px
+    wide and 99 px high, thus the distance transform of its region has two maxima of nearly the
+    same value 3 px apart on the vertical axis; in that frame the noise makes the upper one the
+    maximum, the disc of the ring test is 2.9 px higher, and the outer ring crosses the lower
+    end of the lit part (capture-app-design.md, 18.5). The still time then starts again, and
+    the ball is not ``still`` at the last lit frame (it is late by one still period). The
+    plain ball is still. If a correction makes the ball still, change this test."""
+    unit = tee_unit(0.5)
+    base = F.make_pattern("a1", 0.08)
+    name, rot = F.orientation_set(base, 3, 8, False)[0]
+    assert name == "random-00"
+    electrons = F.marked_tee(unit, F.with_orientation(base, rot))
+    key = (3, F.DISTANCES_M.index(0.5), 0)
+    views, _ = watch_views(unit, electrons["b"], "b", key)
+    states = [v.state for v in views]
+    assert states.count("no_ball") == 1
+    assert states.index("no_ball") == 5
+    assert states[-1] == "moving"
+    plain_found, _ = plain_view(0.5, "b", key)
+    assert plain_found
 
 
 def test_the_centre_of_a_marked_ball_is_stable() -> None:

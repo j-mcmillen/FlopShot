@@ -6,7 +6,8 @@ import cv2
 import numpy as np
 import pytest
 
-from flopshot.teewatch.finder import find_spots
+from flopshot.analysis.detect.regions import background_level
+from flopshot.teewatch.finder import TEE_BACKGROUND_STEP, find_spots, percentile
 from flopshot.teewatch.hints import (
     HINT_DARK,
     HINT_INTO_ZONE,
@@ -93,6 +94,39 @@ def test_noise_and_flat_images_give_nothing() -> None:
     assert spots(rng.integers(0, 256, (300, 300)).astype(np.uint8)) == []
     assert spots(np.full((300, 300), 255, np.uint8)) == []
     assert spots(np.zeros((300, 300), np.uint8)) == []
+
+
+def test_the_percentile_of_step_7_is_that_of_numpy() -> None:
+    """``finder.percentile`` (a partial sort, issue #300) gives the value of ``np.percentile``."""
+    rng = np.random.default_rng(300)
+    for k in range(3000):
+        values = rng.integers(0, 256, int(rng.integers(1, 2000))).astype(np.uint8)
+        p = 95.0 if k % 2 else float(rng.uniform(0.0, 100.0))
+        assert percentile(values, p) == float(np.percentile(values, p))
+
+
+def test_the_background_is_that_of_background_level() -> None:
+    """``find_spots`` calculates the value of ``regions.background_level`` with its own
+    function (``finder.median_int``, issue #300). The two must give the same value: images
+    of each size parity (an even and an odd number of samples), with a dark and a bright
+    background, with many bright pixels, all one level, and the image sizes of the watcher."""
+    rng = np.random.default_rng(54)
+    images = [
+        region(1),
+        region(2)[:299, :297],
+        np.full((40, 41), 255, np.uint8),
+        np.zeros((7, 5), np.uint8),
+        np.zeros((1, 1), np.uint8),
+    ]
+    for k in range(200):
+        h, w = (int(v) for v in rng.integers(1, 500, 2))
+        img = rng.normal(rng.uniform(0, 255), rng.uniform(0, 60), (h, w))
+        if k % 3 == 0:
+            cv2.circle(img, (w // 2, h // 2), max(1, min(h, w) // 3), 250.0, -1)
+        images.append(np.clip(np.rint(img), 0, 255).astype(np.uint8))
+    for img in images:
+        expected = background_level(img, TEE_BACKGROUND_STEP)
+        assert find_spots(img, 6.0, 60.0).background == expected, img.shape
 
 
 def test_bad_image_raises() -> None:
