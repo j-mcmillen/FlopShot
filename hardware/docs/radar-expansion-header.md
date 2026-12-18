@@ -353,6 +353,9 @@ Until this test passes, "K-LC2 and K-LC7 at the same time" is a plan, not a prop
 
 ## 9. What revision O means for the K-LC2 daughterboard (issue #314)
 
+The K-LC2 daughterboard is designed (not built): [its KiCad project and README](../radar-daughterboard-klc2/README.md). Its README lists
+the points where this document was not sufficient for the design.
+
 - Put the K-LC2 board on RADAR 1. Use the revision N circuit: K-LC2 module, MCP6022 amplifier,
   PCM1808 converter, and a 5 V linear regulator from +15V_EXP (section 5.2.3).
 - The PCM1808 is an I2S slave. It gets MCLK, BCLK and WS from GPIO7, GPIO5 and GPIO6. Its data

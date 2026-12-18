@@ -25,7 +25,9 @@ a 5 V regulator. The port is defined in [`../docs/radar-expansion-header.md`](..
 | `radar-daughterboard-klc2.kicad_dru` | Design rules (a copy of the main board's rules). |
 | `docs/board-front.png`, `docs/board-back.png` | 3D pictures with the parts (KiCad has no 3D model of the K-LC2: only its outline shows). |
 | `docs/board-bare-front.png`, `docs/board-bare-back.png` | The bare board: copper under the mask, pads, print. |
-| `generator/` | The scripts that make the schematic and the board, see "How to make the files again". |
+| `docs/bom.csv` | All parts grouped by value and footprint, with the LCSC number and notes. |
+| `fab/` | Gerbers, drill files, front paste layer (stencil), kit parts list with LCSC numbers and prices, placement aid. See `fab/README.txt`. |
+| `generator/` | The scripts that make the schematic, the board and the manufacture files, see "How to make the files again". |
 
 ## Design decisions
 
@@ -187,6 +189,67 @@ port. With a meter, measure each of the 14 conductors from end to end (pin n to 
   module, J1 pin 1, the polarity of D1 and the pin 1 marks of the ICs from the footprints. Port pin names and the pin list
   on the back. Test point names with their nets.
 
+## Parts and cost
+
+The kit list (`fab/kit-parts-list.csv`) has 19 lines; every part except the module has an LCSC number.
+
+| Item | 1 board | 2 boards | 5 boards | Source |
+| --- | --- | --- | --- | --- |
+| Kit of parts from LCSC, all sections | $9.48 | $11.15 | $17.12 | `fab/kit-parts-list.csv`: LCSC price at the price step of the ordered quantity, at least the minimum order (LCSC product data, read on 17 and 18 December 2026) |
+| Kit without the optional U4 and C26 | $8.83 | $10.50 | $16.40 | Same file |
+| K-LC2 module (RFbeam K-LC2-RFB-00D) | $25.21 | $50.42 | $126.05 | Digi-Key search result page, read 18 December 2026, price for 1 piece (the detail page with stock and quantity prices refused the request). A search engine summary gave about $22.45 at Mouser (62-K-LC2); not opened, not checked. |
+| Bare boards (JLCPCB, 2 layers, 76 x 62 mm, 5 pieces is the smallest order) | **estimate $2** | **estimate $2** | **estimate $2** | Not quoted. JLCPCB's $2 price for 2 layers up to 100 x 100 mm (as given in the main board README, JLCPCB help page read 17 December 2026). |
+| Stencil (front) | **estimate $7 to $10** | | | Not quoted (the same estimate as the main board). |
+| Ribbon cable | not known | | | 14-way, 1.27 mm, 150 mm or less; not at LCSC. The two IDC sockets are in the kit of the main board. |
+| Shipping | not known | | | Not looked up. |
+| **Total, without the cable and shipping** | **about $44 to $47** | **about $71 to $74** ($35 to $37 each) | **about $152 to $155** ($30 to $31 each) | Contains the estimates above. The module is about 70 % of the cost. |
+
+Parts that need care:
+
+- **U3, PCM1808 (TSSOP-14, 0.65 mm pitch):** the finest pitch on the board. Use the stencil and the hot plate; check for
+  bridges with a magnifier, remove a bridge with flux and solder wick.
+- **A1, K-LC2:** static sensitive (250 V, human body model, class 0). Use a grounded iron and a wrist strap. Solder it last.
+- **D1:** the cathode mark of the LED goes to the mark of the footprint (toward ground).
+- **U1:** the tab is the ground and the heat path: the paste under the tab must reflow completely.
+
+## Assembly
+
+Follow [the rev O assembly guide](../docs/assembly-guide-rev-O.md): sections 4 to 6 (tools, paste, parts on the paste,
+reflow on the hot plate), 7 (through-hole parts) and 8.1 (bridges at fine pins). This board has fewer parts and no
+emitters; the steps of the emitters do not apply.
+
+1. Paste through the stencil on the front. Place all surface-mount parts (the print gives the reference and the value of
+   each part; `fab/placement-smd-front.csv` gives the positions). U4 and C26 are optional.
+2. Reflow on the hot plate. Examine U3 for bridges.
+3. Solder J1 with the iron from the back. The key slot of J1 is on the side of the odd pins, toward the inside of the
+   board (the footprint print shows it).
+4. Do the checks of "First power-up", steps 1 to 4, **before** you solder the module.
+5. Solder A1 last: back cover on the board, pins through the five holes (pin 1, Q, is the square pad, at the right end
+   of the row in the front view). The antenna face looks away from the board.
+
+## First power-up
+
+Do the steps with the main board **not** connected, unless a step says so.
+
+1. **Resistance of the supply pins** (meter on resistance, black lead on J1 pin 2, GND), before any power:
+   - J1 pin 1 (+15V_EXP) to GND, J1 pin 5 (+3V3) to GND and TP2 (+5VA) to GND: each more than 100 ohm. The value
+     rises while the capacitors charge from the meter; the final value depends on the meter (the ICs are on these
+     nets). Under 10 ohm is a short circuit: look for a bridge before you continue.
+   - J1 pin 1 to pin 5: not a short circuit.
+2. **Cable check:** measure each of the 14 conductors of the ribbon cable from end to end (pin n to pin n). See
+   "Connector".
+3. **5 V from a laboratory supply (no module, no main board):** 12 V to 15 V on J1 pin 1, ground on J1 pin 2, current
+   limit 100 mA. TP2 (+5VA) must read 4.75 V to 5.25 V (L78M05AB: 4.9 V to 5.1 V at 25 C). D1 lights. Current about
+   18 mA without the module (calculated: 53 mA less 35 mA).
+4. **Amplifier outputs:** TP4 (Q) and TP5 (I) read about 2.5 V DC (RAD_VB). Then switch off.
+5. Solder the module (Assembly, step 5). Repeat step 3: current about 53 mA (65 mA to 90 mA is still inside the data);
+   TP4 and TP5 about 2.5 V. Wait 6 s after the supply comes on (the turn-on time of the module).
+6. **Connect to the main board:** disconnect the USB-C power input of the main board first (port document 5.2.2).
+   Connect the cable to RADAR 1 (J14) and to J1; the keys of the sockets fit the slots of the headers in one direction.
+   Then connect the USB-C power. With the 15 V supply present, TP1 reads about 14 V and TP2 about 5 V.
+7. **Firmware:** set `radar_enable` to 1 (its default). Move a hand in front of the module and look at the radar data of
+   the firmware (see `software/docs/hardware-interface.md`).
+
 ## On RADAR 2
 
 The pinout of RADAR 2 is the same. On RADAR 2 the board gets power and nothing is damaged, but the present firmware does
@@ -210,8 +273,29 @@ consistent. The decision taken here is in the second column.
 | 5 | Section 5.2.1 lists "A charger that gives 20 V" as a condition but does not say if a daughterboard must operate there or only survive. | Survives and works; U1 is hot at the maximum current (see "Supply"). |
 | 6 | No order of the supplies: +3V3 (with the controller's USB) can be present long before +15V_EXP. | PCM1808: VDD and the clocks before VCC. The datasheet gives no supply sequence. The same as rev N. Not tested. |
 | 7 | No mechanical rule for a daughterboard (size, holes, how it is fixed, cable exit) and no rule for the orientation of the radar beam. | Three M3 holes; the beam axis is printed on both sides. |
-| 8 | Section 5.1 asks for a series resistor on DATA at the daughterboard but gives nothing for the clock inputs (termination, or the length of a clock track on the daughterboard). | No resistor at the clock inputs (the 47 ohm resistors at the controller are the source termination). Clock tracks on this board: 36 to 48 mm (part 2). |
+| 8 | Section 5.1 asks for a series resistor on DATA at the daughterboard but gives nothing for the clock inputs (termination, or the length of a clock track on the daughterboard). | No resistor at the clock inputs (the 47 ohm resistors at the controller are the source termination). Clock tracks on this board: 36 to 48 mm (section "Board"). |
 | 9 | Section 3 says "one data line for each port" and section 7.1 gives the format; the bit depth of the converter in the 32-bit slot (24 bits, MSB first, I2S delay of one bit) is given only as "the upper 24 bits". | PCM1808: 24-bit I2S. The same as rev N. |
+
+## Faults found outside this folder (not corrected here)
+
+- **Main board rev O, back print of the radar port pinout is the old pinout.** `timing-strobe-board/generator/finish.py`
+  (line with `'RADAR PORTS: 1 +15V_EXP 2 GND 3 +5V 4 GND ...'`) and the committed `timing-strobe-board.kicad_pcb` (and so the
+  back silkscreen Gerber of `fab/rev-O`, not opened) print "3 +5V 4 GND". The copper of J14 and J15 and the port document
+  have the corrected pinout (3 GND, 4 +5V). A person who wires a cable or a daughterboard from the print gets +5V and GND
+  wrong.
+
+## Not done and not known
+
+- Nothing is built, measured or reviewed: the gain, the noise, the pickup of the I2S clocks and of the strobe current,
+  the heat of U1, the beam orientation on the bar.
+- The temperature of U1: calculated with the datasheet figure and with an estimate (section "Supply"), not with a
+  thermal model of this board.
+- The 80 degree axis of the beam: from rev N, not checked against the drawing of the K-LC2 datasheet.
+- The supply current of the MCP6022: from Microchip data that was not read again in this work.
+- The module price: one search result page; no stock figure.
+- The ribbon cable: no part chosen.
+- The router is not fully repeatable (section "How to make the files again").
+- The firmware does not read U4. Nothing writes an identification into U4.
 
 ## Firmware
 

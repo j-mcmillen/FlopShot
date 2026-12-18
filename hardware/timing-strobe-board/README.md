@@ -285,7 +285,7 @@ The rev N order cost $150.39 (JLCPCB quote of 6 December 2026, Economic assembly
 | Kit, all sections | $71.90 | $124.75 | `fab/rev-O/kit-parts-list.csv`: LCSC price at the price step of the ordered quantity, at least LCSC's minimum order (LCSC product data, read on 17 and 18 December 2026). The emitters are $1.10 each at 24 pieces, $0.97 at 60. |
 | Kit, without the optional sections | $66.66 | $116.53 | Same file. |
 | Kit for 1 board (for reference) | $53.74 all sections, $48.82 without the optional sections | | Same file. |
-| K-LC2 daughterboard (issue #314) | **estimate $40 to $60 for each** | | Estimate: the K-LC2 module price was not looked up; the converter PCM1808 is $0.64 at LCSC. Not designed. |
+| K-LC2 daughterboard (issue #314) | **about $44 to $47 for one; $35 to $37 each for two** | | `../radar-daughterboard-klc2/README.md`, "Parts and cost": LCSC kit $9.48 (1 board) or $11.15 (2 boards), K-LC2 module $25.21 (Digi-Key, 18 December 2026), estimates for its bare boards ($2) and stencil ($7 to $10). Designed, not built. |
 | Shipping (LCSC and the board maker) | not known | not known | Not looked up. |
 | **Total, estimate (without the radar and shipping)** | **about $84 to $97** (about $42 to $49 for each board) | **about $137 to $150** (about $27 to $30 for each board) | Contains the two estimates above. |
 | Rev N, for comparison | $150.39 for the order, quantity of assembled boards not recorded; plus the hand-fitted parts and shipping | | JLCPCB quote of 6 December 2026. |

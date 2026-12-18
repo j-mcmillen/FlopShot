@@ -16,7 +16,7 @@ Revision O is a new design (issue #313, 17 December 2026). No board of revision 
 
 - Revision O is for assembly by hand: a stencil, solder paste, a hot plate and a soldering iron. It has no assembly service. [The assembly guide](docs/assembly-guide-rev-O.md) gives the procedure.
 - Revision O is 130 mm x 114 mm, with two copper layers. It fits on a hot plate of 200 mm x 200 mm.
-- Revision O has four camera ports (C and D are an optional section) and two radar expansion ports. The radar circuit is on daughterboards ([the radar expansion ports](docs/radar-expansion-header.md)). The K-LC2 daughterboard is issue #314.
+- Revision O has four camera ports (C and D are an optional section) and two radar expansion ports. The radar circuit is on daughterboards ([the radar expansion ports](docs/radar-expansion-header.md)). The K-LC2 daughterboard is issue #314: [its KiCad project](radar-daughterboard-klc2/) (a design, not built).
 - Revision O keeps all the controller pins of revision N. The present firmware does not use the new pins.
 - The enclosure of version 1 is for revision N. Revision O does not fit it.
 - [The board README](timing-strobe-board/README.md), section "The board (rev O)", gives the design decisions, the checks and the cost.
@@ -48,6 +48,7 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [docs/radar-expansion-header.md](docs/radar-expansion-header.md) | Revision O: the two radar expansion ports |
 | [docs/assembly-guide-rev-O.md](docs/assembly-guide-rev-O.md) | Revision O: assembly by hand |
 | [timing-strobe-board/](timing-strobe-board/) | KiCad project, revision O: schematic, board with 2 layers, symbol library, footprint library |
+| [radar-daughterboard-klc2/](radar-daughterboard-klc2/) | KiCad project of the K-LC2 radar daughterboard for the radar ports of revision O (issue #314): schematic, board with 2 layers, manufacture files, kit list |
 | [timing-strobe-board/fab/rev-O/](timing-strobe-board/fab/rev-O/) | Revision O: Gerber and drill files for the bare board and the stencil, kit parts list with LCSC numbers |
 | [timing-strobe-board/fab/rev-N/](timing-strobe-board/fab/rev-N/) | Revision N (ordered): files for manufacture: Gerber files, drill files, assembly parts list, placement file. Do not use the folder `fab/rev-M/`: its placement file is incorrect. |
 | [timing-strobe-board/docs/](timing-strobe-board/docs/) | Schematic as a PDF file, images of the board, parts list, design reviews of revision N and revision M with the reports of the reviewers, design review of revision F |
