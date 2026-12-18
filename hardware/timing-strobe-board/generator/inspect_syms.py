@@ -1,6 +1,8 @@
 import sys, copy
 from sexp import *
-LIB='/usr/share/kicad/symbols/'
+import os as _os
+# KiCad's own symbol libraries. Set KICAD_SYMBOL_DIR when they are not in the Linux default place.
+LIB=_os.environ.get('KICAD_SYMBOL_DIR', '/usr/share/kicad/symbols').rstrip('/')+'/'
 _cache={}
 def load_lib(lib):
     if lib not in _cache:

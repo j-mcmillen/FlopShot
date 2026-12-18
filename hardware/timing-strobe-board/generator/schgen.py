@@ -38,6 +38,8 @@ class Schematic:
         self.root_uuid = str(uuid.uuid5(_ns, 'root:' + project))
         self.items, self.libsyms, self.expected = [], {}, {}
         self.n = 0
+        self.date = '2026-12-17'
+        self.comment = 'Twelve JNJ 3838 emitters in six strings at about 2.4 A. Not yet built.'
         self.pwr_n = 0
         self.unit_refs = {}
 
@@ -199,8 +201,8 @@ class Schematic:
         import datetime
         root = [S('kicad_sch'), [S('version'), 20230121], [S('generator'), S('eeschema')], [S('uuid'), S(self.root_uuid)],
                 [S('paper'), self.paper],
-                [S('title_block'), [S('title'), self.title], [S('date'), '2026-12-04'], [S('rev'), self.rev],
-                 [S('comment'), 1, 'Twelve JNJ 3838 emitters in six strings at about 2.4 A. Not yet built.']],
+                [S('title_block'), [S('title'), self.title], [S('date'), self.date], [S('rev'), self.rev],
+                 [S('comment'), 1, self.comment]],
                 [S('lib_symbols')] + [self.libsyms[k] for k in sorted(self.libsyms)]]
         order = {'junction': 0, 'no_connect': 1, 'wire': 2, 'rectangle': 3, 'text': 4, 'label': 5, 'symbol': 6}
         root += sorted(self.items, key=lambda it: order[str(it[0])])
