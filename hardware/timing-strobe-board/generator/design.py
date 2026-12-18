@@ -212,9 +212,10 @@ link(u1.pin(2), r20.pin(1), 'GATE_ON', lab=False); link(u1.pin(3), r21.pin(1), '
 conn(r20.pin(2), 'GATE_Q', 5.08); conn(r21.pin(2), 'GATE_Q', 5.08)
 q1 = s.place('GolfSim:Q_NMOS_GDS', 'Q1', 'AOD4184A', ox + 124.46, oy + 40.64, footprint=FP['dpak'], fields={'MPN': 'AOD4184A', 'Notes': '40 V, TO-252. Gate pin 1, source pin 3, drain = tab (pin 2).'})
 conn(q1.pin(1), 'GATE_Q'); conn(q1.pin(2), 'SW'); conn(q1.pin(3), 'ISENSE')
-d4 = s.place('Diode:SS34', 'D4', 'SS34', ox + 142.24, oy + 20.32, rot=180, footprint=FP['sma'], fields={'MPN': 'SS34', 'Notes': 'Clamp diode from the switched bus to the bank. Place it at Q1.'})
+d4 = s.place('Diode:SS34', 'D4', 'SS34', ox + 142.24, oy + 20.32, rot=180, footprint=FP['sma'], fields={'MPN': 'SS34', 'Notes': 'Clamp diode from the switched bus to the bank. Rev O: beside the drain tab of Q1, with C23.'})
 conn(d4.pin(2), 'SW'); conn(d4.pin(1), 'VBANK')
 R('R22', '10k', ox + 99.06, oy + 73.66, 'GATE_Q', 'GND')
+C('C23', '10uF 50V', ox + 134.62, oy + 86.36, 'VBANK', 'GND', FP['c1206'], fields={'Notes': 'Rev O: at the clamp diode D4 and Q1. With D4 beside the drain tab it keeps the turn-off loop small on a two-layer board.'})
 R('R23', '10mR 1%', ox + 116.84, oy + 73.66, 'ISENSE', 'GND', FP['r2512'], fields={'Notes': 'Current sense, low inductance'})
 vchain(ox + 142.24, oy + 60.96, [('R', 'R24', '10R', FP['r0805'], {}), ('C', 'C22', '1nF 50V', FP['c0805'], {})],
        ['SW', 'SNUB', 'GND'])

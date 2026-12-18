@@ -138,6 +138,7 @@ The owner's goals (17 December 2026): (A) a beginner can assemble the board by h
 | J7, J8 (CAM C, CAM D) with R53, R55 (0 ohm links), R57, R58 (1k), R113, R114 (4.7k pull-ups), R59, R60 (100k pull-downs), TP28 to TP31 | Two more camera ports, the same circuit and pinout as CAM A and CAM B. Optional section. R59 and R60 hold the two trigger lines low while the controller pins float (GPIO3 has no internal pull). |
 | J14, J15 (RADAR 1, RADAR 2), F2 to F7, R43 to R48, R61, R62 | Two radar ports (2 x 7 box headers). See `../docs/radar-expansion-header.md`. Each port is an optional section. |
 | R78 | Bias resistor of the electret capsule. |
+| C23 (10 uF 50 V, 1206) | Added in part 3 (layout): a ceramic at the clamp diode D4, which moved beside the drain tab of Q1. It keeps the turn-off loop short on a two-layer board. |
 
 **Controller pins.** Every rev N pin keeps its job (GPIO4 to GPIO18 as in `../docs/specifications.md` section 3.7), so the present firmware drives cameras A and B, the flash, ARM, the bank sense and the microphone trigger without a change. New pins:
 
@@ -177,6 +178,60 @@ Nothing new can fire the strobe: the flash path (GPIO8, the limiter, ARM on GPIO
 2. The back is a ground plane under the whole strobe block (bank capacitors, emitter strings, switch, sense resistor, gate driver): no track crosses it on the back there, and the fill there is one piece.
 3. The switching loop (the ceramic capacitor at the switch, the clamp diode, the MOSFET, the sense resistor and back to the capacitor's ground pad) is short and local: every ground pad of the strobe block has its own via(s) to the back plane, and the commutation loop is not larger than in rev N (compared by its area).
 4. The calculated inductance of the strobe current loop is stated for both boards, and the higher value of rev O has no effect on the flash (the current rise time stays far below 1 us; the switch's 40 V rating is not reached).
+
+### The rev O layout
+
+**Outline: 130 x 110 mm, two copper layers, 1.6 mm.** Inside the owner's limit of 190 x 190 mm: it fits a 200 x 200 mm hot plate with 35 mm to spare on each side. Why not 100 x 100 mm (JLCPCB's lowest price tier): the strobe needs the radial bank capacitors 16 mm from the emitters (the strobe block alone is about 85 mm wide), the four camera connectors and the USB-C input take the two side edges, the two radar ports and the controller take the top 46 mm, and the beginner rules ask for 0805 land patterns with about 1 mm between parts and room for the values. On two layers the routing also needs more room than on four. The cost difference of the bare boards is in the cost table (part 4).
+
+**Floorplan** (front view, coordinates from the top-left corner):
+
+- Controller board (DevKitC-1) at the top right: outer row J3 at y 20, inner row J2 at y 45.4, pin 1 (antenna end) at x 73.2, its USB sockets at the right edge. No copper fill under the antenna overhang (x 62 to 71.6, y 23 to 43).
+- Radar ports J14 (RADAR 1) and J15 (RADAR 2) along the top edge above the controller, with their fuses directly under the supply pins. The port 2 clock resistors (R45 to R48) are at their controller pins on the outer row; the port 1 resistors (R40, R43, R44, R100) are between the socket rows at their pins.
+- Microphone and its trigger at the top left; the electret capsule 7 mm from the left edge.
+- Cameras A and C on the left edge, B and D on the right edge, mirrored; each port's parts in line with its pins.
+- 15 V USB-C input at the bottom left (J1 on the left edge, 91 mm from the top).
+- Flash limiter, test point row, SAFE header and ARMED lamp below the controller's inner row, in the open (rev N: between the socket rows).
+- Strobe at the bottom centre: the rev N strobe drawing (emitters, string resistors, buses, MOSFET, sense resistor), the bank capacitors 33.5 mm left and right of the centre line, the gate driver right of the MOSFET.
+- **New: D4 and C23 beside the drain tab.** On two layers the return current runs in the back plane 1.6 mm under the front copper (rev N: 0.21 mm). To keep the turn-off loop short, the clamp diode D4 moved from the far end of the switched bus to the drain tab, and a 10 uF ceramic (C23, new) sits at D4 with its ground vias beside the sense resistor's. A VBANK feed runs from the bus up the left of the strings to them.
+- Sync output and debug header at the bottom right.
+- Mounting holes: four M3 holes, 4.5 mm in from each corner (centres 121 mm and 101 mm apart). A bracket for rev N does not fit.
+
+**Routing rules (route.py)**
+
+- The back is a ground plane. Under the strobe block (x 23 to 107.5, y 76 to 110, and the driver area x 44 to 84, y 54 to 76) the back carries ground only.
+- No track passes between two pins of the socket rows, on either layer. Hand-soldered through-hole pins (connectors, headers, the microphone, the trimmer) keep other nets 0.7 mm further away on both layers.
+- Camera timing nets keep away from the gate driver. The microphone area takes only its own nets on the front.
+
+**Checks run on the finished board (17 and 18 December 2026, KiCad 10.0.8, by the build agent)**
+
+| Check | Command | Result |
+|---|---|---|
+| Design rules, with the project rules file and the schematic parity check | `kicad-cli pcb drc --severity-all --schematic-parity --refill-zones timing-strobe-board.kicad_pcb` | 0 violations (errors and warnings), 0 unconnected pads, 0 footprint errors |
+| Board against the netlist, every pin | `python3 compare.py out/board.net ../timing-strobe-board.kicad_pcb` | 481 pins, 190 parts, 0 differences |
+| Courtyard overlaps and edge distances | `python3 pcbcheck.py` | 0 issues |
+| Two-layer criteria | `python3 twolayer_check.py` | back: 526 mm of track on 35 nets (longest: +3V3 116 mm, +15V 87 mm, +5V 71 mm); 0 non-ground back tracks in the strobe block; the back fill is one piece; 96 % of a 1 mm grid over the strobe block has back fill (the rest is clearance round holes and vias), all of it in the main piece; 97 ground vias in the strobe block |
+| Loop inductance (calculated) | `python3 loop_estimate.py` | see below |
+
+Track count: 1,665 segments, 452 vias. The router needed 1 rip-up pass.
+
+**Two layers: the result against the four criteria**
+
+1. Routed, DRC clean: **pass**.
+2. Continuous ground under the strobe block: **pass** (no other net on the back there; one piece of fill).
+3. Commutation loop not larger than rev N: **not met as written.** The loop is shorter than in rev N (D4 and C23 at the tab), but its height over the plane is 1.6 mm against 0.21 mm, so its calculated inductance is about 10 nH against about 5 nH.
+4. Effect on the flash (calculated with `loop_estimate.py`, microstrip formulas, front ground fill left out on both boards so both values are high): flash current loop about 8.7 nH (rev N about 2.1 nH): current rise time constant about 14 ns (rev N 4 ns), against flashes of 1 to 40 us: **no effect**. Turn-off overshoot at the drain about 6 V (rev N about 3 V), drain peak about 22 V against the MOSFET's 40 V rating: **pass with 18 V margin**. These are estimates; nobody measured them.
+
+Conclusion: the strobe loop is worse in inductance (about 2x for the turn-off loop, 4x for the flash loop) and has no calculated effect on the function or on the switch rating. Rev O stays at two layers. This is listed as a decision for the owner: setting `LAYERS = 4` in `outline.py` and adding the inner planes in `route.py` gives the rev N stack-up again.
+
+**Print (silkscreen)**
+
+- Every part has its reference and, where there was room, its value beside it (108 parts with value, 46 with the reference only). Four parts have no print for lack of room: F5, R47, R114 and U15; the assembly guide names their places.
+- Block names (MICROPHONE, MIC TRIGGER, FLASH LIMITER, GATE DRIVER, IR STROBE, 15 V INPUT), connector names with pin names (cameras TRIG, the SAFE header ARM/GND/PARK, DEBUG, GAIN, MIC SRC), the controller pin numbers along both socket rows, ANTENNA END and USB END, test point net names, polarity marks of the footprints (cathode bars, pin 1 dots, "+" at the bank capacitors).
+- Dashed boxes with OPTIONAL round the optional sections: cameras C and D, each radar port, the sync output.
+- The pin 1 arrows of the two box headers were removed where they lay on a fuse pad.
+- Rev O has no FlopShot artwork: `brand.py` needs a font and Python packages that were not on the build computer. The title is plain text.
+
+Pictures: `docs/preview-front.png` and `docs/preview-back.png` (with parts, KiCad's 3D renderer), `docs/board-front.png` and `docs/board-back.png` (bare board). The build agent looked at them: no print on pads (the DRC agrees), values beside their parts, the optional boxes round their parts.
 
 
 ### What changed from rev M (rev N)

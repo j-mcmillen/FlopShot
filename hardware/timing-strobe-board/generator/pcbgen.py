@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Build the timing-strobe-board PCB (rev N; the rev M floorplan with the changes of the rev M design review): footprints from the netlist, placement,
-outline, and the hand-drawn copper for the strobe current loop.
+"""Build the timing-strobe-board PCB, rev O: footprints from the netlist, placement, outline, and the hand-drawn copper
+for the strobe current loop. The rev N script is in archive/rev-N/generator/pcbgen.py.
 Usage: python3 pcbgen.py <netlist> <project_dir> <out.kicad_pcb>
 The project directory is where GolfSim.pretty lives. empty.kicad_pcb beside this script is the blank board it starts from.
-All coordinates below are millimetres from the board's top-left corner, front view."""
+Set KICAD_FOOTPRINT_DIR when KiCad's footprints are not in /usr/share/kicad/footprints.
+All coordinates below are millimetres from the board's top-left corner, front view, y down."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcbnew
 from sexp import parse
+from outline import OX, OY, W, H, XL, XR, LAYERS
 
-OX, OY = 100.0, 100.0          # board origin on the KiCad page
-W, H = 100.0, 99.0             # width of the drawing, and the board height (rev M: 4 mm shorter than rev L)
-XL, XR = 0.55, 99.55             # rev M: the board is 99 mm wide: 0.55 mm is cut from the left and 0.45 mm from the right of the 100 mm drawing
-DH = 4.0                       # rev M: every block below the controller, except the radar chain and the microphone, sits this much higher than in rev L
 MM = pcbnew.FromMM
-STD = '/usr/share/kicad/footprints'
+STD = os.environ.get('KICAD_FOOTPRINT_DIR', '/usr/share/kicad/footprints')
 
 
 def P(x, y):
@@ -26,7 +24,7 @@ def find(n, k):
 
 
 def read_netlist(path):
-    t = parse(open(path).read())
+    t = parse(open(path, encoding='utf-8').read())
     comps = {}
     for c in find(find(t, 'components')[0], 'comp'):
         ref = str(find(c, 'ref')[0][1])
@@ -40,339 +38,255 @@ def read_netlist(path):
     return comps, pins
 
 
-# ================================================================= floorplan (rev K)
+# ================================================================= floorplan (rev O)
 # Rules the floorplan follows:
-#   1. Controller: an ESP32-S3 development board (DevKitC-1 pin order, 2 x 22 pins, rows 25.4 mm apart) lies along the
-#      top edge with its two USB sockets at the right edge. The row of pins that faces into the board carries every
-#      signal; each signal leaves that row beside the block that uses it. The outer row is ground only.
-#   2. Radar chain in the top-left corner, all in one place: module, amplifier and regulator under its pins, converter
-#      beside the amplifier and under the controller's I2S pins. It is the corner furthest from the strobe switch.
-#   3. Cables: both USB sockets of the controller and the 15 V input are on the right edge. Both camera connectors are on
-#      the side edges at one height.
-#   4. Strobe: the rev J strobe block, turned 180 degrees as one piece. The pulse current stays in the bottom 51 mm:
-#      bank capacitors in the bottom corners, bus across the bottom, six strings rising from it, switched bus above
-#      the links, MOSFET in the centre directly above that bus.
-#   5. Flash limiter under the controller's flash and arm pins; its output runs down the centre to the gate driver.
-#   6. Microphone on the left under the radar chain; headers a person uses in the centre.
-#   7. The controller and the bank capacitors stay 10 mm or more from the radar module.
-#   8. On the front, the area of each analog block and of the MOSFET carries only that block's own nets (route.py).
-#
-# Groups keep the arrangement they had in rev J. Each table below is in rev J coordinates; a transform puts the group
-# in its place on this board. Every transform moves by a multiple of 0.1 mm, so a group keeps its place on the router's grid.
-def S(x, y):                                   # strobe block: the rev J drawing turned 180 degrees
-    return (W - x, H - y)
+#   1. Controller: the ESP32-S3 development board (DevKitC-1 pin order, rows 25.4 mm apart) lies along the top, its USB
+#      sockets at the right edge, its antenna end to the left with nothing tall and no copper fill under the antenna.
+#      Rev O: the inner row (J2) carries the rev N signals, which leave downward; the outer row (J3) carries the new
+#      signals, which leave upward to the radar ports. No track passes between two socket pins on either layer.
+#   2. The two radar ports along the top edge, their fuses and the port 2 clock resistors between them and the outer
+#      row; the port 1 clock resistors between the socket rows at their pins.
+#   3. Microphone and its trigger at the top left, left of the controller's antenna.
+#   4. Cameras A and C on the left edge, B and D on the right edge, mirrored. The 15 V USB-C input at the right edge
+#      below the cameras.
+#   5. Strobe at the bottom centre: the rev N strobe drawing (emitters, string resistors, buses, switch, sense
+#      resistor), bank capacitors further out because the through-hole cans are 16 mm tall, gate driver beside the
+#      switch with 0805 parts spaced for hand assembly.
+#   6. Flash limiter under the controller's flash and arm pins, in the open (rev N: between the socket rows), with its
+#      test points, the SAFE header and the ARMED lamp.
+#   7. Rev O beginner rules: at least about 1 mm between courtyards where there is room, values printed beside parts
+#      (finish.py), every part on the front.
 
-Y_CAM, X_CAM = 79.5 - DH, 8.85                      # camera connectors: centre line (both), contact row distance from each side edge
-def T_cam(x, y):  return (x, y + (Y_CAM - 36.0))
-def T_rad(x, y):  return (100.0 - x, 93.1 - y)           # radar module, amplifier, regulator: turned 180 degrees into the top-left corner
-def T_adc(x, y):  return (108.5 - x, 111.3 - y)        # converter: turned 180 degrees, its I2S end up under the controller pins
-def T_lim(x, y):  return (x + 30.1, y - 44.1)           # flash limiter (rev M): under the controller board, between its socket rows, beside the flash and arm pins
-def T_mic(x, y):  return (x - 2.2, y - 1.9)             # rev M: 2.2 mm to the left, clear of the sense resistor, which came up 4 mm
-Y_PD = 61.0 - DH                                   # centre line of the USB-C power receptacle on the right edge
-def T_pd(x, y):   return (y, Y_PD - (x - 15.0))          # quarter turn: the rev J bottom edge becomes the right edge
-def T_cmp(x, y):  return (x - 2.0, y - 34.0)
+X0, YB = 65.0, 103.0            # strobe block: centre line and VBANK bus
 
-X_P1, Y_IN, Y_OUT = 44.12, 27.9, 2.5           # controller: pin 1 (antenna end), inner row, outer row
-def pinx(n):                                   # x of socket pin n (1 = antenna end, 22 = USB end, 2.54 mm from the right edge)
+
+def S(x, y):
+    """The strobe drawing of rev N is kept in its rev J frame. This puts it on the rev O board."""
+    return (X0 + 50.0 - x, YB + 7.0 - y)
+
+
+X_P1, Y_OUT, Y_IN = 73.16, 20.0, 45.4          # controller sockets: pin 1 (antenna end), outer row, inner row
+
+
+def pinx(n):
     return X_P1 + (n - 1) * 2.54
-G = {4: 4, 5: 5, 6: 6, 7: 7, 15: 8, 16: 9, 17: 10, 18: 11, 8: 12, 9: 15, 10: 16, 11: 17, 12: 18, 13: 19, 14: 20}   # GPIO -> inner row pin
 
-COLS = [35.0, 41.0, 47.0, 53.0, 59.0, 65.0]   # (rev J frame) one emitter string per column, 6 mm apart, centred on the board
-LED_K = 1.3                               # cathode pad centre to the emitter centre (JNJ 3838 land pattern)
-DY = 7.0                                  # rev L: the row of string links (7 mm) is cut out of the rev J drawing; every part above it is written 'value - DY'
+
+COLS = [35.0, 41.0, 47.0, 53.0, 59.0, 65.0]   # (rev J frame) one emitter string per column, 6 mm apart
+LED_K = 1.3
+DY = 7.0
 Y_BUS, Y_DA, Y_DB, Y_R, Y_SW = 7.0, 12.5, 19.5, 27.0, 38.5 - DY      # (rev J frame)
-X_BUS0, X_BUS1 = 24.4, 75.6               # VBANK bus runs between the two bank capacitors
-X_CLAMP = 69.6                            # VBANK branch to the clamp diode, beside the last string
-X_COLL = 30.5                             # VBANK collector from the two charging resistors to the bus
+X_CLAMP = 70.0                            # (rev J frame) left end of the switched bus (rev O: 45.0 on the board)
 X_Q, Y_QPIN = 50.0, 49.64 - DY            # MOSFET: centre line, and the line of its gate and source pins
-X_RAD, Y_RAD = 73.2, 66.2                 # (rev J frame) corner of the radar module; its pin row is 1.27 mm inside this edge
 
-PITCH = {'r': 1.65, 'c': 1.55, 'c0805': 1.9, 'c1206': 2.95, 'r2512': 5.925, 'r1206': 2.925, 'sod123': 3.3, 'r0805': 1.825}
 PADS = {}        # ref: [(pad selector, (x, y)), ...] on this board. A selector is a pad number, or '@NET'.
-PLACE = {}       # ref: (x, y, rotation)
+PLACE = {}       # ref: (x, y, rotation) of the footprint origin
+PAIRS = {}       # ref: (cx, cy, first net, second net, vertical): a two-pad part, first net on the left (or top)
 
 
-def two(ref, cx, cy, first, second, kind='r', vertical=False, into=None):
-    """A two-pad part centred at (cx, cy): 'first' net on the left pad (or the top pad when vertical)."""
-    d = PITCH[kind] / 2
-    a, b = ((cx, cy - d), (cx, cy + d)) if vertical else ((cx - d, cy), (cx + d, cy))
-    (PADS if into is None else into)[ref] = [('@' + first, a), ('@' + second, b)]
+def pair(ref, cx, cy, first, second, vertical=False):
+    PAIRS[ref] = (cx, cy, first, second, vertical)
 
 
-def take(table, T):
-    """Put a group drawn in rev J coordinates on this board."""
-    for ref, a in table.items():
-        PADS[ref] = ('at', T(*a[1])) if a[0] == 'at' else [(s, T(*p)) for s, p in a]
-
-
-T_MIC = {
-    'MK1':  [('1', (9.485, 60.28)), ('3', (7.555, 61.33))],
-    'U11':  [('1', (14.01, 61.498)), ('4', (15.91, 59.222))],
-    'J9':   [('1', (15.8, 54.9)), ('3', (20.88, 54.9))],
-    'J6':   [('1', (5, 52.46)), ('3', (5, 57.54))],                # rev L: four pins, moved up one pitch so that the shunt on pins 2-3 is clear of the microphone
-    'U9':   [('1', (28.025, 54.095)), ('5', (32.975, 57.905))],
-    'RV1':  [('1', (28.7, 48)), ('2', (31.95, 49))],
-    'C73':  [('1', (29.725, 52.3)), ('2', (31.275, 52.3))],
-    'TP15': ('at', (26.5, 61.6)),
-    'TP16': ('at', (32.9, 63.1)),
-    'C74':  [('1', (10.925, 61.81)), ('2', (12.475, 61.81))],
-    'C75':  [('1', (9.375, 63.2)), ('2', (7.825, 63.2))],
-    'C76':  [('1', (10.925, 60.28)), ('2', (12.475, 60.28))],
-    'C77':  [('1', (20.52, 61.135)), ('2', (20.52, 59.585))],
-    'C78':  [('1', (12.475, 58.75)), ('2', (10.925, 58.75))],
-    'C79':  [('1', (17.215, 63.22)), ('2', (18.765, 63.22))],
-    'C80':  [('1', (18.99, 59.585)), ('2', (18.99, 61.135))],
-    'R77':  [('1', (12.625, 63.34)), ('2', (10.975, 63.34))],
-    'R79':  [('1', (23.58, 60.175)), ('2', (23.58, 61.825))],
-    'R82':  [('1', (21.845, 63.22)), ('2', (20.195, 63.22))],
-    'R83':  [('1', (17.46, 59.535)), ('2', (17.46, 61.185))],
-    'R84':  [('1', (22.05, 59.535)), ('2', (22.05, 61.185))],
-    'R85':  [('1', (18.955, 57.5)), ('2', (17.305, 57.5))],
-    'R86':  [('1', (21.985, 57.5)), ('2', (20.335, 57.5))],
-    'R87':  [('1', (15.785, 63.22)), ('2', (14.135, 63.22))],
-    'R70':  [('1', (23.375, 52.6)), ('2', (25.025, 52.6))],
-    'R71':  [('1', (23.375, 50.2)), ('2', (25.025, 50.2))],
-    'R72':  [('1', (23.375, 55)), ('2', (25.025, 55))],
-    'R73':  [('1', (35.775, 50.2)), ('2', (37.425, 50.2))],
-    'R74':  [('1', (35.775, 55)), ('2', (37.425, 55))],
-    'R75':  [('1', (35.775, 52.6)), ('2', (37.425, 52.6))],
-    'R76':  [('1', (29.675, 60.4)), ('2', (31.325, 60.4))],
-    'R41':  [('1', (32.7, 60.4)), ('2', (34.35, 60.4))],            # rev N: series resistor to the controller pin, beside the pull-up
-    'C70':  [('1', (23.425, 57.4)), ('2', (24.975, 57.4))],
-    'C71':  [('1', (35.825, 57.4)), ('2', (37.375, 57.4))],
-    'C72':  [('1', (35.825, 59.8)), ('2', (37.375, 59.8))],
-}
-T_LIM = {
-    'U2':   [('1', (43.5, 54.8)), ('5', (46.6, 56.3))],
-    'C31':  [('1', (46.6, 53.0)), ('2', (45.05, 53.0))],            # rev N: supply pad directly above U2 pin 8
-    'U3':   [('1', (52.062, 58.05)), ('4', (54.338, 59.95))],
-    'C32':  [('1', (52.425, 61.8)), ('2', (53.975, 61.8))],
-    'U4':   [('1', (56.463, 59.95)), ('4', (58.738, 61.85))],
-    'C33':  [('1', (56.825, 57.8)), ('2', (58.375, 57.8))],
-    'U5':   [('1', (44.5, 61.8)), ('5', (47.6, 63.3))],
-    'C35':  [('1', (47.6, 60.4)), ('2', (46.05, 60.4))],            # rev N: supply pad directly above U5 pin 8
-    'R37':  [('1', (48.31, 66.4)), ('2', (48.31, 68.05))],          # rev N: 10 k between OS1_Q and its test point, directly above its crossing of the socket row
-    'R38':  [('1', (53.39, 67.5)), ('2', (53.39, 69.15))],          # rev N: 10 k between HOLD and its test point, directly above its crossing
-    'R32':  [('1', (40.075, 57.7)), ('2', (41.725, 57.7))],
-    'R30':  [('1', (40.075, 55.4)), ('2', (41.725, 55.4))],
-    'R31':  [('1', (41.3, 53.1)), ('2', (39.65, 53.1))],
-    'R33':  [('1', (49.2, 53.65)), ('2', (49.2, 55.3))],
-    'C30':  [('1', (51.2, 55.3)), ('2', (52.75, 55.3))],
-    'R35':  [('1', (50.2, 60.65)), ('2', (50.2, 62.3))],
-    'C34':  [('1', (50.2, 64.2)), ('2', (50.2, 65.75))],
-}
-T_AMP = {
-    'U12':  [('1', (69.425, 53.495)), ('5', (74.375, 57.305))],
-    'C90':  [('1', (74.075, 51.8)), ('2', (72.525, 51.8))],
-    'R89':  [('1', (67.3, 53.325)), ('2', (67.3, 54.975))],
-    'C82':  [('1', (65.7, 53.375)), ('2', (65.7, 54.925))],
-    'R90':  [('1', (64.1, 54.975)), ('2', (64.1, 56.625))],
-    'C83':  [('1', (64.1, 58.6)), ('2', (62.2, 58.6))],
-    'C81':  [('1', (67.3, 58.575)), ('2', (67.3, 57.025))],
-    'R88':  [('1', (65.7, 58.625)), ('2', (65.7, 56.975))],
-    'R91':  [('1', (67.325, 51.6)), ('2', (65.675, 51.6))],
-    'C84':  [('1', (64.075, 51.6)), ('2', (62.525, 51.6))],
-    'R93':  [('1', (76.5, 54.575)), ('2', (76.5, 56.225))],
-    'C86':  [('1', (78.1, 54.625)), ('2', (78.1, 56.175))],
-    'R94':  [('1', (79.7, 56.225)), ('2', (79.7, 57.875))],
-    'C87':  [('1', (79.7, 59.8)), ('2', (81.6, 59.8))],
-    'C85':  [('1', (76.5, 59.775)), ('2', (76.5, 58.225))],
-    'R92':  [('1', (78.1, 59.825)), ('2', (78.1, 58.175))],
-    'R95':  [('1', (76.475, 52.8)), ('2', (78.125, 52.8))],
-    'C88':  [('1', (78.075, 51.2)), ('2', (76.525, 51.2))],
-    'R96':  [('1', (71.225, 60)), ('2', (69.575, 60))],
-    'R97':  [('1', (68.125, 61.7)), ('2', (66.475, 61.7))],
-    'C89':  [('1', (69.575, 61.7)), ('2', (71.125, 61.7))],
-}
-T_ADC = {
-    'U13':  [('1', (48.537, 71.15)), ('8', (54.262, 75.05))],
-    'C93':  [('1', (46.175, 69.6)), ('2', (44.625, 69.6))],
-    'C94':  [('1', (42.65, 69.35)), ('2', (40.75, 69.35))],
-    'C95':  [('1', (46.175, 71.6)), ('2', (44.625, 71.6))],
-    'C96':  [('1', (42.65, 71.6)), ('2', (40.75, 71.6))],
-    'C97':  [('1', (46.175, 73.2)), ('2', (44.625, 73.2))],
-    'C98':  [('1', (42.65, 73.65)), ('2', (40.75, 73.65))],
-    'R40':  [('1', (56.0, 74.4)), ('2', (57.65, 74.4))],            # rev N: series resistor in the data output, beside pin 9
-}
-T_REG = {
-    'U14':  [('1', (88.56, 54.12)), ('3', (88.56, 58.68))],
-    'R98':  [('1', (95.062, 50.6)), ('2', (89.137, 50.6))],
-    'C99':  [('1', (84.7, 52.925)), ('2', (84.7, 55.875))],
-    'C100': [('1', (85.875, 50.2)), ('2', (84.325, 50.2))],
-    'C101': [('1', (88.65, 61.6)), ('2', (90.55, 61.6))],
-    'C102': [('1', (92.725, 61.5)), ('2', (94.275, 61.5))],
-}
-T_PD = {
-    'J1':   [('A1', (11.8, 92.645)), ('A12', (18.2, 92.645))],
-    'U10':  [('1', (17.75, 82.338)), ('6', (13.75, 87.662))],
-    'C10':  [('1', (11.2, 88.625)), ('2', (11.2, 90.175))],
-    'R6':   [('1', (21.025, 90.4)), ('2', (19.375, 90.4))],
-    'R7':   [('1', (19.675, 88.5)), ('2', (21.325, 88.5))],
-    'C9':   [('1', (19.725, 84.8)), ('2', (21.275, 84.8))],
-    'R5':   [('1', (22.925, 82.3)), ('2', (20, 82.3))],
-    'F1':   [('1', (12.862, 78.9)), ('2', (17.137, 78.9))],
-    'C1':   [('1', (5.5, 81.487)), ('2', (5.5, 84.438))],
-    'C2':   [('1', (8.3, 82.225)), ('2', (8.3, 83.775))],
-    'R1':   [('1', (20.7, 79.225)), ('2', (20.7, 77.575))],
-    'D6':   [('1', (20.7, 75.55)), ('2', (20.7, 72.25))],
-    'D3':   [('1', (20.7, 68.713)), ('2', (20.7, 70.288))],
-    'D1':   [('1', (10, 74.7)), ('2', (14, 74.7))],
-    'D2':   [('1', (10, 70.3)), ('2', (14, 70.3))],
-}
-T_CAMA = {
-    'R51':  [('2', (15.0, 33.0)), ('1', (16.65, 33.0))],            # rev L: link in line with the trigger pin of J4; controller side inboard
-    'R54':  [('1', (13.0, 37.0)), ('2', (14.65, 37.0))],            # rev L: series resistor in line with the strobe pin of J4
-    'R111': [('2', (13.0, 38.9)), ('1', (14.65, 38.9))],            # rev L: pull-up, its strobe pad directly below the series resistor's
-    'TP13': ('at', (17.2, 37.0)),                                   # rev L: strobe signal of camera A, after the series resistor
-    'TP12': ('at', (12.9, 33.0)),                                   # rev L: on the trigger line, between the socket and the link
-}
-T_CAMB = {
-    'R52':  [('1', (82.75, 39.0)), ('2', (84.4, 39.0))],            # rev L: link in line with the trigger pin of J5 (pin 1 is the lower pin here)
-    'R56':  [('1', (87.0, 35.0)), ('2', (85.35, 35.0))],            # rev L: series resistor in line with the strobe pin of J5
-    'R112': [('2', (87.0, 33.1)), ('1', (85.35, 33.1))],            # rev L: pull-up, its strobe pad directly above the series resistor's
-    'TP22': ('at', (87.0, 39.0)),
-    'TP14': ('at', (82.8, 35.0)),                                   # rev L: strobe signal of camera B, after the series resistor
-}
-
-# ---------------------------------------------------------------- strobe block (rev J frame): bank, strings, clamp, switch, driver
+# ---------------------------------------------------------------- strobe block, rev N drawing (rev J frame)
 J = {}
-J['C3'] = [('@/VBANK', (X_BUS0, Y_BUS)), ('@GND', (X_BUS0 - 8.4, Y_BUS))]
-J['C4'] = [('@/VBANK', (X_BUS1, Y_BUS)), ('@GND', (X_BUS1 + 8.4, Y_BUS))]
-J['R2'] = [('@/VBANK', (26.9625, 15.5)), ('@+15V', (21.0375, 15.5))]
-J['R3'] = [('@/VBANK', (26.9625, 20.5)), ('@+15V', (21.0375, 20.5))]
-two('R4', 26.1375, 24.3, 'GND', '/VBANK', into=J)                     # bleed resistor, beside R3's VBANK pad
-two('R103', X_COLL, 23.6, '/VBANK', '/VBANK_SNS', 'r', vertical=True, into=J)   # top of the bank voltage divider
-J['D4'] = [('@/VBANK', (X_CLAMP, 23.0)), ('@/SW', (X_CLAMP, 27.0))]        # rev L: beside the string resistors, under the switched bus
 for i, x in enumerate((COLS[0], COLS[1], COLS[4], COLS[5])):          # bus capacitors, at the outer strings
-    J['C%d' % (5 + i)] = [('@/VBANK', (x, Y_BUS)), ('@GND', (x, Y_BUS - 2.96))]
+    J['C%d' % (5 + i)] = [('@/VBANK', (x, Y_BUS)), ('@GND', (x, Y_BUS - 3.12))]
 for k, x in enumerate(COLS):
     n = k + 1
     J['D%d' % (10 + 2 * k)] = [('1', (x, Y_DA + LED_K)), ('@/VBANK', (x, Y_DA))]
     J['D%d' % (11 + 2 * k)] = [('1', (x, Y_DB + LED_K)), ('@/STR%d_M' % n, (x, Y_DB))]
-    J['R%d' % (10 + k)] = [('@/STR%d_K' % n, (x, Y_R - 2.9625)), ('@/SW', (x, Y_R + 2.9625))]      # rev L: no link, the resistor ends on the switched bus
-# MOSFET with its tab against the switched bus: gate and source pins on the far side
+    J['R%d' % (10 + k)] = [('@/STR%d_K' % n, (x, Y_R - 2.9625)), ('@/SW', (x, Y_R + 2.9625))]
 J['Q1'] = [('@/GATE_Q', (X_Q - 2.28, Y_QPIN)), ('@/ISENSE', (X_Q + 2.28, Y_QPIN))]
-J['R23'] = [('@/ISENSE', (55.54, 48.0 - DY)), ('@GND', (61.465, 48.0 - DY))]            # sense resistor, beside the source pin
-two('R24', 56.6, 41.9 - DY, '/SW', '/SNUB', 'r0805', into=J)               # snubber, beside the tab
-two('C22', 60.0, 41.9 - DY, '/SNUB', 'GND', 'c', into=J)
-# driver beside the MOSFET, outputs facing it; decoupling at its supply pin; input parts on its far side
-J['U1'] = [('1', (42.24, 44.95 - DY)), ('4', (39.96, 43.05 - DY))]
-two('R21', 44.95, 42.9 - DY, 'Net-(U1-OUTL)', '/GATE_Q', into=J)
-two('R20', 44.95, 44.6 - DY, 'Net-(U1-OUTH)', '/GATE_Q', into=J)
-two('R22', 44.0, 48.4 - DY, 'GND', '/GATE_Q', into=J)
-two('C21', 41.1, 46.7 - DY, 'GND', '/DRV_VDD', 'c', into=J)
-two('C20', 37.2, 46.7 - DY, 'GND', '/DRV_VDD', 'c0805', into=J)
-two('C103', 37.4, 44.9 - DY, '/GATE_LOGIC', '/GATE_DRV', 'c', into=J)
-two('R34', 37.4, 43.2 - DY, 'GND', '/GATE_DRV', into=J)
-two('D7', 30.5, 38.2 - DY, 'GND', '/DRV_VDD', 'sod123', into=J)             # supply clamp and its dropper, clear of the 15 V input
-two('R101', 30.5, 40.7 - DY, '+15V', '/DRV_VDD', 'r1206', into=J)
-take(J, S)
-for ref, (x, y) in {'TP1': (X_COLL, 10.8), 'TP2': (45.0, 43.7), 'TP3': (69.6, 29.9), 'TP4': (59.6, 44.3 - DY), 'TP24': (63.6, 43.4 - DY),
-                    'TH1': (10.5, 3.0), 'TH2': (90.5, 3.0), 'H3': (95.45, 4.0), 'H4': (4.45, 4.0), 'TP23': (90.2, 45.2 - DY - DH)}.items():
-    PLACE[ref] = S(x, y) + (0,)        # VBANK, GATE_Q, SW, ISENSE, ground posts, tooling holes, bottom mounting holes
+J['R23'] = [('@/ISENSE', (55.54, 48.0 - DY)), ('@GND', (61.465, 48.0 - DY))]
+for ref, a in J.items():
+    PADS[ref] = [(s, S(*p)) for s, p in a]
 
-# ---------------------------------------------------------------- cameras: mirrored about the centre line, same height
-CAM = {'J4': [('1', (X_CAM, 33.0)), ('4', (X_CAM, 39.0))], 'J5': [('1', (W - X_CAM, 39.0)), ('4', (W - X_CAM, 33.0))]}
-CAM.update(T_CAMA); CAM.update(T_CAMB)
-take(CAM, T_cam)
-
-# ---------------------------------------------------------------- side radar: module, amplifier, regulator (top-left corner)
-RAD = {'A1': [('1', (X_RAD + 7.42, Y_RAD + 1.27)), ('5', (X_RAD + 17.58, Y_RAD + 1.27))]}
-two('C92', 84.6, 63.65, '/RAD_5V', 'GND', 'c', into=RAD)             # at the supply pin, between the regulator and the module
-two('C91', 84.6, 61.7, '/RAD_5V', 'GND', 'c0805', into=RAD)             # rev N: below C92; its old place is taken by R42
-# rev N: 100 pF at each module pin, in a row just outside the module's outline
-two('C106', 80.625, 64.4, 'GND', '/RAD_I', 'c', into=RAD)
-two('C107', 77.625, 64.4, 'GND', '/RAD_Q', 'c', into=RAD)
-two('C108', 91.575, 64.4, '/RAD_VCO', 'GND', 'c', into=RAD)
-RAD.update(T_AMP); RAD.update(T_REG)
-take(RAD, T_rad)
-# test points: each beside the pad it probes, so its track does not cross the two input tracks from the module
-PLACE.update({'TP18': (4.2, 29.3, 0), 'TP19': (19.2, 38.9, 0), 'TP20': (40.3, 37.0, 0)})   # RAD_5V, amplifier outputs I and Q
-PADS['R42'] = [('@GND', (10.935, 28.7)), ('@/RAD_REF', (12.585, 28.7))]   # rev N: 0 ohm: the one point where the gain legs' return meets ground, under the module's ground pin
-take(T_ADC, T_adc)
-take(T_MIC, T_mic)
-take(T_LIM, T_lim)
-take(T_PD, T_pd)
+# bank capacitors: radial, 16 mm tall, so 16 mm from the nearest emitter; positive lead toward the strings
+Y_CAP = 95.0
+PADS['C3'] = [('1', (X0 - 33.5, Y_CAP)), ('2', (X0 - 38.5, Y_CAP))]
+PADS['C4'] = [('1', (X0 + 33.5, Y_CAP)), ('2', (X0 + 38.5, Y_CAP))]
+# charging resistors right of the strings, their VBANK ends on one collector at X_COLL
+X_COLL = 84.5
+pair('R2', 91.0, 94.5, '/VBANK', '+15V')
+pair('R3', 91.0, 89.5, '/VBANK', '+15V')
+pair('R4', 88.04, 85.6, 'GND', '/VBANK', True)           # bleed resistor, below R3's VBANK pad
+pair('R103', X_COLL, 86.0, '/VBANK_SNS', '/VBANK', True)  # top of the bank voltage divider, on the collector
+# rev O: the clamp diode D4 and a ceramic C23 sit beside the drain tab, so that the turn-off loop (C23, D4, tab, source,
+# sense resistor, plane) stays small on two layers. A VBANK feed runs from the bus up the left side and along the top of
+# the switched bus to them.
+X_FEED, Y_FEED = 42.4, 76.2
+pair('D4', 57.9, 75.8, '/VBANK', '/SW')
+pair('C23', 52.8, 73.6, 'GND', '/VBANK', True)
+# IR ON lamp between the VBANK feed and the strings (VBANK and SW are both there)
+pair('D8', 45.0, 86.0, '/SW', '/IR_LED', True)
+pair('R39', 45.0, 90.0, '/IR_LED', '/VBANK', True)
+# snubber right of the drain tab
+pair('R24', 70.6, 75.0, '/SW', '/SNUB')
+pair('C22', 74.8, 75.0, '/SNUB', 'GND')
+# gate driver right of the MOSFET (gate pin on the right), spaced for hand assembly
+PLACE['U1'] = (76.0, 66.0, 0)
+pair('R20', 71.2, 65.0, '/GATE_Q', 'Net-(U1-OUTH)')
+pair('R21', 71.2, 68.0, '/GATE_Q', 'Net-(U1-OUTL)')
+pair('R22', 71.2, 71.2, '/GATE_Q', 'GND')
+pair('C21', 74.9, 62.0, 'GND', '/DRV_VDD', True)
+pair('C20', 72.3, 60.4, 'GND', '/DRV_VDD', True)
+pair('C103', 80.4, 65.05, '/GATE_DRV', '/GATE_LOGIC')
+pair('R34', 79.4, 61.6, 'GND', '/GATE_DRV', True)
+pair('D7', 70.5, 56.5, 'GND', '/DRV_VDD')
+pair('R101', 77.5, 56.5, '/DRV_VDD', '+15V')
+PLACE.update({'TP1': (X_COLL, 99.5, 0), 'TP2': (67.28, 62.4, 0), 'TP3': (45.0, 81.6, 0), 'TP4': (59.6, 72.3, 0),
+              'TP24': (48.6, 73.0, 0), 'TP5': (62.0, 62.0, 0), 'TP6': (36.5, 80.0, 0)})
 
 # ---------------------------------------------------------------- controller sockets and the parts at its pins
-PADS['J2'] = [('1', (pinx(1), Y_IN)), ('22', (pinx(22), Y_IN))]      # inner row: every signal
-PADS['J3'] = [('1', (pinx(1), Y_OUT)), ('22', (pinx(22), Y_OUT))]    # outer row: ground only
-two('C41', pinx(1) + 1.27, 21.9, '+3V3', 'GND', 'c')                 # supply decoupling, between the rows at the supply pins (the pin names are printed between these parts and the socket)
-two('C40', pinx(1) + 1.27, 19.8, '+3V3', 'GND', 'c0805')
-two('C42', pinx(21) + 1.27, 21.9, '+5V', 'GND', 'c0805')
-two('R104', pinx(G[10]), 21.0, 'GND', '/VBANK_SNS', 'r', vertical=True)        # bottom of the bank voltage divider, at the ADC pin
-two('C104', pinx(G[10]) + 1.7, 21.0, 'GND', '/VBANK_SNS', 'c', vertical=True)
-two('R100', pinx(G[7]) + 0.1, 32.0, '/MCLK_MCU', '/I2S_MCLK', 'r', vertical=True)    # converter clock series resistor, under the clock pin
-two('R102', pinx(G[9]) + 0.825, 31.2, '/ARM_MCU', '/ARM')            # ARM series resistor, at the controller pin
-PADS['J12'] = [('1', (pinx(17), 32.5)), ('6', (pinx(22), 32.5))]     # DEBUG: pins 2 to 4 under GPIO12 to 14
-PADS['J10'] = [('1', (91.9, 50.3 - DH)), ('3', (96.98, 50.3 - DH))]  # SAFE, at the end of the test point row
-PADS['D5'] = [('2', (89.3, 39.9)), ('1', (89.3, 41.476))]           # rev N: the ARMED lamp and its resistor are above the ARM test points and the SAFE header (where the ARM net is), right of the logo
-PADS['R36'] = [('1', (89.3, 36.7)), ('2', (89.3, 38.35))]
-# flash limiter test points in a row under the limiter, then ARM and +15V
-# rev N: close to the order in which their tracks cross the socket row (see CROSSINGS); TP17 (+15V) is gone, TP27 is ARM at the controller pin
-# The pad at x 82.7 is 1.4 mm above a bare VBUS pad (R5): it is TP9, which sits behind 10 k, not ARM.
-PLACE.update({'TP7': (74.0, 50.4 - DH, 0), 'TP10': (76.9, 50.4 - DH, 0), 'TP8': (79.8, 50.4 - DH, 0), 'TP9': (82.7, 50.4 - DH, 0),
-              'TP11': (85.6, 50.4 - DH, 0), 'TP27': (88.5, 50.4 - DH, 0)})
-# rev N: lamp across the emitter strings, beside the clamp diode (VBANK and SW are both there)
-PADS['R39'] = [('@/VBANK', (27.0, 76.25)), ('@/IR_LED', (27.0, 74.6))]
-PADS['D8'] = [('@/IR_LED', (27.0, 73.0)), ('@/SW', (27.0, 71.425))]
+PLACE['J3'] = (pinx(1), Y_OUT, 90)          # rot 90: pins run to the right from pin 1
+PLACE['J2'] = (pinx(1), Y_IN, 90)
+pair('C41', pinx(1) + 1.27, 41.4, '+3V3', 'GND')            # supply decoupling between the rows at the supply pins
+pair('C40', pinx(1) + 1.27, 37.6, '+3V3', 'GND')
+pair('C42', pinx(21) + 1.27, 41.4, '+5V', 'GND')
+pair('R104', pinx(16), 41.2, 'GND', '/VBANK_SNS', True)     # bottom of the bank voltage divider, at the ADC pin
+pair('C104', pinx(16) + 2.4, 36.6, 'GND', '/VBANK_SNS', True)
+# radar port 1 clock and data resistors, between the rows at their controller pins (inner row pins 4 to 7)
+pair('R40', pinx(4), 41.2, '/R1_DATA', '/I2S_DIN', True)
+pair('R43', pinx(5), 37.4, '/R1_BCLK', '/I2S_BCLK', True)
+pair('R44', pinx(6), 41.2, '/R1_WS', '/I2S_WS', True)
+pair('R100', pinx(7), 37.4, '/R1_MCLK', '/MCLK_MCU', True)
+# radar ports along the top edge (rot 90: odd pins in the lower row, pin 1 at the left)
+Y_PORT = 9.0
+PLACE['J14'] = (66.0, Y_PORT, 90)
+PLACE['J15'] = (97.0, Y_PORT, 90)
+Y_FUSE = 15.6
+# each port's three fuses stand upright directly under the supply pins they feed (pins 1, 3 and 5)
+pair('F2', 64.9, 15.7, '/R1_15V', '+15V', True)
+pair('F3', 67.5, 15.7, '/R1_5V', '+5V', True)
+pair('F4', 70.1, 15.7, '/R1_3V3', '+3V3', True)
+pair('R61', pinx(4), Y_FUSE, '+3V3', '/I2C_SDA', True)      # I2C pull-ups at the controller pins
+pair('R62', pinx(5), Y_FUSE, '+3V3', '/I2C_SCL', True)
+pair('F5', 95.9, 15.7, '/R2_15V', '+15V', True)
+pair('F6', 98.5, 15.7, '/R2_5V', '+5V', True)
+pair('F7', 101.1, 15.7, '/R2_3V3', '+3V3', True)
+pair('R46', pinx(8), Y_FUSE, '/R2_BCLK', '/R2_BCLK_MCU', True)   # port 2 clock and data resistors at their pins
+pair('R47', pinx(9), Y_FUSE, '/R2_WS', '/R2_WS_MCU', True)
+pair('R45', pinx(17), Y_FUSE, '/R2_MCLK', '/R2_MCLK_MCU', True)
+pair('R48', pinx(18), Y_FUSE, '/R2_DATA', '/R2_DIN_MCU', True)
 
-# ---------------------------------------------------------------- centre: strobe test points and the sync connector (rev L: no comparator, no gate)
-# sync output: the buffer and its series resistor sit on the path of the gate signal from the limiter to the driver
-PADS['J13'] = [('1', (48.0, 54.5 - DH)), ('4', (42.0, 54.5 - DH))]
-PADS['U15'] = [('1', (57.14, 53.95 - DH)), ('4', (54.86, 52.05 - DH))]
-two('R107', 52.1, 52.05 - DH, '/SYNC_OUT', '/SYNC_DRV')
-two('C105', 54.3, 55.9 - DH, '+5V', 'GND', 'c')
+# ---------------------------------------------------------------- flash limiter, SAFE, ARMED, test points (below the controller)
+PLACE['U2'] = (92.0, 57.0, 0)
+pair('R30', pinx(12), 49.3, '/FLASH_MCU', '/FLASH_CMD', True)    # under the flash pin
+pair('R102', pinx(15), 49.3, '/ARM_MCU', '/ARM', True)           # under the arm pin
+pair('R31', 85.0, 52.5, 'GND', '/FLASH_CMD')
+pair('R32', 85.0, 55.4, 'GND', '/ARM')
+pair('R35', 85.0, 59.6, '+3V3', '/RC2')
+pair('C34', 85.0, 62.5, 'GND', '/RC2')
+pair('C31', 98.2, 51.2, '+3V3', 'GND')
+pair('R33', 98.2, 54.2, '/RC1', '+3V3')
+pair('C30', 98.2, 57.1, '/RC1', 'GND')
+PLACE['U3'] = (107.4, 55.4, 0)
+pair('C32', 107.4, 52.4, '+3V3', 'GND')
+PLACE['U4'] = (107.4, 60.8, 0)
+pair('C33', 107.4, 64.4, '+3V3', 'GND')
+pair('R37', 95.0, 64.8, '/OS1_Q', '/OS1_TP', True)
+pair('R38', 98.0, 64.8, '/HOLD', '/HOLD_TP', True)
+Y_TP = 69.0
+PLACE.update({'TP7': (88.0, Y_TP, 0), 'TP10': (91.0, Y_TP, 0), 'TP8': (94.0, Y_TP, 0), 'TP9': (97.0, Y_TP, 0),
+              'TP11': (100.0, Y_TP, 0), 'TP27': (103.0, Y_TP, 0), 'TP25': (85.0, 68.5, 0)})
+PLACE['J10'] = (89.0, 73.6, 90)            # SAFE: pins run right from pin 1 (ARM)
+pair('R36', 99.4, 72.4, '/ARM', '/ARM_LED')
+pair('D5', 99.4, 75.4, 'GND', '/ARM_LED')
+# sync output and debug header: bottom right, beside the bank capacitor
+PLACE['U15'] = (112.0, 93.0, 0)
+pair('C105', 108.2, 93.0, '+5V', 'GND', True)
+pair('R107', 116.4, 93.0, '/SYNC_DRV', '/SYNC_OUT')
+PLACE['J13'] = (110.0, 100.0, 0)
+PLACE['J12'] = (112.0, 84.0, 90)
 
-# ---------------------------------------------------------------- ground posts, tooling hole, top mounting holes
-PLACE.update({'TP5': (39.9, 32.6, 0), 'TP6': (76.0, 70.5 - DH, 0), 'TP25': (47.0, 44.8, 0), 'TP26': (58.0, 57.4 - DH, 0),
-              'TH3': (31.85, 12.5, 0), 'H1': (31.85, 5.0, 0), 'H2': (95.7, 39.9, 0)})
+# ---------------------------------------------------------------- cameras: A and C left edge, B and D right edge, mirrored
+X_CAM = 7.2
+PLACE['J4'] = (X_CAM, 53.0, 270)           # pins run down from pin 1; the opening faces the left edge
+PLACE['J7'] = (X_CAM, 66.0, 270)
+PLACE['J5'] = (W - X_CAM, 59.0, 90)        # pins run up from pin 1; the opening faces the right edge
+PLACE['J8'] = (W - X_CAM, 72.0, 90)
+for (jy, fs, st, lk, ser, up, tpf, tps, pd, side) in (
+        (53.0, 'A', 'A', 'R51', 'R54', 'R111', 'TP12', 'TP13', None, -1), (66.0, 'C', 'C', 'R53', 'R57', 'R113', 'TP28', 'TP30', 'R59', -1),
+        (59.0, 'B', 'B', 'R52', 'R56', 'R112', 'TP22', 'TP14', None, 1), (72.0, 'D', 'D', 'R55', 'R58', 'R114', 'TP29', 'TP31', 'R60', 1)):
+    ys = jy + 4.0 * (-side)                 # strobe pin (pin 3): left side runs down from pin 1, right side runs up
+    if side < 0:
+        x1, x2, x3 = 12.6, 16.6, 20.8
+        PLACE[tpf] = (x1, jy, 0)
+        pair(lk, x2 + 0.4, jy, '/FSIN_%s' % fs, '/FSIN_%s_CMD' % fs)
+        pair(ser, x1 + 0.4, ys, '/STROBE_%s' % st, '/STB_%s' % st)
+        pair(up, x1 + 0.4, ys + 2.9, '/STROBE_%s' % st, '+3V3')
+        PLACE[tps] = (x2 + 1.2, ys, 0)
+        if pd:
+            pair(pd, x3 + 1.6, jy + 1.9, '/FSIN_%s_CMD' % fs, 'GND', True)
+    else:
+        x1, x2, x3 = W - 12.6, W - 16.6, W - 20.8
+        PLACE[tpf] = (x1, jy, 0)
+        pair(lk, x2 - 0.4, jy, '/FSIN_%s_CMD' % fs, '/FSIN_%s' % fs)
+        pair(ser, x1 - 0.4, ys, '/STB_%s' % st, '/STROBE_%s' % st)
+        pair(up, x1 - 0.4, ys - 2.9, '+3V3', '/STROBE_%s' % st)
+        PLACE[tps] = (x2 - 1.2, ys, 0)
+        if pd:
+            pair(pd, x3 - 1.6, jy - 1.9, '/FSIN_%s_CMD' % fs, 'GND', True)
+
+# ---------------------------------------------------------------- 15 V USB-C input, left edge below the cameras
+Y_PD = 91.0
+PLACE['J1'] = (3.45, Y_PD, 270)            # the footprint's PCB edge line on the board edge, opening to the left
+PLACE['U10'] = (16.6, Y_PD + 1.0, 180)     # CC and VBUS pins face the receptacle
+pair('C9', 21.9, 95.4, '/VBUS', 'GND', True)
+pair('R7', 11.2, 96.4, '/PD_CFG', 'GND', True)
+pair('C10', 11.2, 86.4, '/VBUS', 'GND', True)
+pair('F1', 13.0, 101.5, '/VBUS', '/VIN_F')
+pair('D1', 20.2, 102.0, '/VIN_F', '+15V')
+pair('D2', 20.2, 106.4, 'GND', '+15V')
+pair('C1', 26.0, 105.0, '+15V', 'GND', True)
+pair('C2', 29.6, 108.0, '+15V', 'GND')
+pair('R1', 12.0, 81.0, '+15V', '/LED_Z')
+pair('D6', 17.6, 81.0, '/LED_Z', '/LED_A')
+pair('D3', 22.8, 81.0, '/LED_A', 'GND')
+
+# ---------------------------------------------------------------- microphone and trigger, top left
+PLACE['MK1'] = (7.0, 27.0, 0)
+for ref, x, y, a, b in (('R77', 13.0, 17.6, '+3V3', '/MIC_VDD'), ('C74', 13.0, 21.0, '/MIC_VDD', 'GND'), ('C75', 13.0, 24.4, '/MIC_VDD', 'GND'),
+                        ('R78', 13.0, 27.8, '/MIC_VDD', '/MIC_OUT'), ('C76', 13.0, 31.2, '/MIC_OUT', '/MIC_AP'),
+                        ('R87', 19.4, 31.2, '/MIC_VB', '/MIC_AP'), ('R79', 19.4, 17.6, '+3V3', '/MIC_VB'), ('R82', 19.4, 21.0, '/MIC_VB', 'GND'),
+                        ('C79', 19.4, 24.4, '/MIC_VB', 'GND'), ('C78', 25.8, 17.6, '+3V3', 'GND'),
+                        ('R83', 32.2, 21.0, '/MIC_AN', '/MIC_AMP'), ('C80', 32.2, 24.4, '/MIC_AN', '/MIC_AMP'), ('C77', 32.2, 27.8, '/MIC_AN', '/MIC_AG'),
+                        ('R84', 38.6, 21.0, '/MIC_AG', 'GND'), ('R85', 38.6, 24.4, '/MIC_AG', '/MIC_GM'), ('R86', 38.6, 27.8, '/MIC_AG', '/MIC_GH')):
+    pair(ref, x, y, a, b)
+PLACE['U11'] = (25.8, 26.0, 0)
+PLACE['J9'] = (44.6, 21.0, 0)                 # gain header: pins run down from pin 1
+PLACE['J6'] = (4.6, 36.0, 0)                  # microphone source: pins run down from pin 1
+for ref, x, y, a, b in (('R70', 11.6, 37.4, '/MIC_SIG', '/MIC_IN'), ('R71', 11.6, 40.8, '+3V3', '/MIC_IN'), ('R72', 11.6, 44.2, '/MIC_IN', 'GND'),
+                        ('C70', 18.0, 37.4, '/MIC_IN', 'GND'), ('R73', 24.4, 37.4, '+3V3', '/MIC_VH'), ('R75', 24.4, 40.8, '/MIC_VH', '/MIC_VT'),
+                        ('R74', 24.4, 44.2, '/MIC_VL', 'GND'), ('C71', 30.8, 37.4, '/MIC_VH', 'GND'), ('C72', 30.8, 40.8, '/MIC_VL', 'GND'),
+                        ('R76', 45.6, 36.0, '+3V3', '/MIC_CMP_N'), ('R41', 45.6, 39.4, '/MIC_CMP_N', '/MIC_TRIG_N'), ('C73', 45.6, 42.8, '+5V', 'GND')):
+    pair(ref, x, y, a, b)
+PLACE['U9'] = (38.4, 39.6, 0)
+PLACE['RV1'] = (22.4, 48.0, 0)
+PLACE.update({'TP15': (18.0, 41.2, 0), 'TP16': (50.6, 39.4, 0), 'TP23': (52.0, 44.0, 0), 'TP26': (34.0, 46.6, 0)})
+
+# ---------------------------------------------------------------- mounting holes
+PLACE.update({'H1': (4.5, 4.5, 0), 'H2': (W - 4.5, 4.5, 0), 'H3': (4.5, H - 4.5, 0), 'H4': (W - 4.5, H - 4.5, 0)})
 
 HAND_TRACKS = []
 HAND_VIAS = []
-for T, tracks, vias in (
-        (T_mic, [('GND', (12.475, 61.81), (13.38, 61.81), 0.25), ('GND', (14.58, 64.98), (14.58, 66.6), 0.25),
-                 ('GND', (14.96, 64.6), (14.58, 64.98), 0.25), ('GND', (13.38, 64.6), (14.96, 64.6), 0.25),
-                 ('GND', (14.96, 61.498), (14.96, 64.6), 0.25), ('GND', (13.38, 61.81), (13.38, 64.6), 0.25)],
-         [('GND', 14.58, 66.3, 0.6, 0.3)]),
-        (T_adc, [('/RAD_5V', (46.175, 70.6), (46.175, 71.6), 0.4), ('/RAD_5V', (42.65, 71.6), (42.65, 70.6), 0.4),
-                 ('/RAD_5V', (42.65, 70.6), (46.175, 70.6), 0.4)], []),
-        (T_pd, [('/CC1', (13.75, 92.645), (13.75, 87.662), 0.25), ('/CC2', (16.75, 91.3), (14.75, 89.3), 0.25),
-                ('/CC2', (16.75, 92.645), (16.75, 91.3), 0.25), ('/CC2', (14.75, 89.3), (14.75, 87.662), 0.25)],
-         [('GND', 14.85, 85, 0.6, 0.3), ('GND', 16.65, 85, 0.6, 0.3)])):
-    HAND_TRACKS += [(net, T(*a), T(*b), w) for net, a, b, w in tracks]
-    HAND_VIAS += [(net,) + T(x, y) + (dia, drill) for net, x, y, dia, drill in vias]
-
-# ---------------------------------------------------------------- rev N: copper asked for by the design review of rev M
-# The limiter is between the socket rows, so five of its nets must cross the inner row. Each crosses on the front (the
-# sockets are soldered from the back), exactly half way between two pins, in a gap chosen for what a solder bridge there
-# could do: GATE_LOGIC between the two unconnected pins; FLASH_CMD beside its own source; ARM beside its own source and
-# the bank sense line; the two test point branches, which sit behind 10 k, in the gaps that are left.
-CROSSINGS = (('/FLASH_CMD', 12), ('/GATE_LOGIC', 13), ('/OS1_TP', 14), ('/ARM', 15), ('/HOLD_TP', 16))
-SOCKET_PAD = (1.5, 2.0)        # inner row pads: 1.5 mm along the row (was 1.7), so a crossing track has 0.395 mm to each pad
-for _net, _n in CROSSINGS:
-    _x = pinx(_n) + 1.27
-    _top = {'/OS1_TP': 23.95, '/HOLD_TP': 25.05}.get(_net, Y_IN - 1.7)      # the two test point branches start at their 10 k resistors
-    HAND_TRACKS.append((_net, (_x, _top), (_x, Y_IN + (3.3 if _net == '/ARM' else 1.7)), 0.25))   # ARM runs on into its series resistor
-_i = lambda x, y: (x, y)
-for T, tracks in (
-        (T_lim, [('+3V3', (46.6, 53.0), (46.6, 54.8), 0.25), ('+3V3', (47.6, 60.4), (47.6, 61.8), 0.25),       # C31 to U2 pin 8, C35 to U5 pin 8
-                 ('/RC2', (47.6, 62.3), (50.2, 62.3), 0.25), ('/RC2', (50.2, 62.3), (50.2, 64.2), 0.25)]),      # the hold-off timing node: U5 pin 7, R35, C34
-        (T_adc, [('+3V3', (46.175, 73.1), (48.54, 73.1), 0.25)]),                                            # C97 to U13 pin 4
-        (_i, [('+3V3', (84.44, 14.9), (85.6, 14.9), 0.25), ('+3V3', (85.6, 14.9), (86.4, 14.1), 0.25), ('+3V3', (86.4, 14.1), (86.925, 13.7), 0.25),   # limiter: U3 supply pin to C33
-              ('+3V3', (86.925, 13.7), (86.925, 14.7), 0.25), ('+3V3', (86.925, 14.7), (88.84, 14.7), 0.25), ('+3V3', (88.84, 14.7), (88.84, 15.85), 0.25),   # C33 to U4 supply pin
-              ('/NX', (84.44, 15.85), (86.56, 15.85), 0.25),                                                  # U3 output to U4 input
-              ('GND', (11.76, 25.63), (11.76, 27.6), 0.4), ('GND', (11.76, 27.6), (10.935, 28.425), 0.4),          # module ground pin to R42
-              # heat spreading copper at R2, R3 and R98. Each piece starts and ends on a pad, so no track end is left open.
-              ('+15V', (78.96, 78.5), (78.96, 83.5), 1.2),
-              ('+15V', (78.96, 82.7), (83.3, 82.7), 1.65), ('+15V', (83.3, 82.7), (83.3, 84.3), 1.65), ('+15V', (83.3, 84.3), (78.96, 84.3), 1.65),
-              ('/VBANK', (69.5, 78.5), (73.04, 78.5), 3.3), ('/VBANK', (69.5, 83.5), (73.04, 83.5), 3.3),
-              ('+15V', (4.94, 41.7), (2.2, 41.7), 1.65), ('+15V', (2.2, 41.7), (2.2, 43.3), 1.65), ('+15V', (2.2, 43.3), (4.94, 43.3), 1.65),
-              ('/RAD_VIN', (10.86, 41.7), (13.9, 41.7), 1.65), ('/RAD_VIN', (13.9, 41.7), (13.9, 43.3), 1.65), ('/RAD_VIN', (13.9, 43.3), (10.86, 43.3), 1.65),
-              ('/RAD_VIN', (11.0, 42.5), (11.0, 39.0), 1.2),
-              ('/VBANK', (27.0, 76.25), (29.5, 76.25), 0.4), ('/SW', (27.0, 71.425), (29.5, 71.425), 0.4),     # lamp D8 and R39 to the clamp diode's pads
-              ('/IR_LED', (27.0, 73.0), (27.0, 74.6), 0.25)])):
-    HAND_TRACKS += [(net, T(*a), T(*b), w) for net, a, b, w in tracks]
+# the PD controller's exposed pad is its only ground: two vias in it to the back plane
+HAND_VIAS += [('GND', 16.6, Y_PD + 0.1, 0.6, 0.3), ('GND', 16.6, Y_PD + 1.9, 0.6, 0.3)]
+# gate drive: the three gate resistors' GATE_Q pads on one track, then across to the gate pin, and the gate test point
+HAND_TRACKS += [('/GATE_Q', (70.2, 65.0), (70.2, 71.2), 0.5)]
+# IR ON lamp: SW down from the end of the switched bus (past TP3), VBANK across from the feed
+HAND_TRACKS += [('/SW', (45.0, 85.0), (45.0, 78.5), 0.4), ('/VBANK', (45.0, 91.0), (X_FEED, 91.0), 0.4), ('/IR_LED', (45.0, 87.0), (45.0, 89.0), 0.25)]
+# VBANK feed to C23 and the clamp diode, and the diode's SW pad onto the drain tab
+HAND_TRACKS += [('/VBANK', (X_FEED, YB), (X_FEED, Y_FEED), 1.5), ('/VBANK', (X_FEED, Y_FEED), (55.9, Y_FEED), 1.5),
+                ('/VBANK', (55.9, Y_FEED), (55.9, 75.8), 1.5), ('/VBANK', (52.8, 75.16), (52.8, Y_FEED), 1.0),
+                ('/SW', (59.9, 75.8), (62.6, 75.8), 1.5)]
+HAND_VIAS += [('GND', 51.0, 72.04, 0.8, 0.4), ('GND', 54.6, 72.04, 0.8, 0.4), ('GND', 77.3, 75.0, 0.8, 0.4)]
+HAND_TRACKS += [('GND', (52.8, 72.04), (51.0, 72.04), 0.8), ('GND', (52.8, 72.04), (54.6, 72.04), 0.8), ('GND', (75.8, 75.0), (77.3, 75.0), 0.8)]
+# VBANK collector of the charging resistors, bleed resistor and divider
+HAND_TRACKS += [('/VBANK', (X_COLL, YB), (X_COLL, 87.0), 1.0), ('/VBANK', (88.04, 89.5), (88.04, 86.6), 0.5)]
+for y in (94.5, 89.5):
+    HAND_TRACKS.append(('/VBANK', (91.0 - 2.96, y), (X_COLL, y), 1.0))
 
 
 class Builder:
@@ -380,7 +294,7 @@ class Builder:
         self.comps, self.pins = read_netlist(netlist)
         self.projdir = projdir
         self.board = pcbnew.LoadBoard(template)
-        self.board.SetCopperLayerCount(4)          # rev G: front, ground plane, ground plane, back
+        self.board.SetCopperLayerCount(LAYERS)          # rev O: two layers
         self.board.GetDesignSettings().SetBoardThickness(pcbnew.FromMM(1.6))
         self.nets = {}
         self.fps = {}
@@ -397,6 +311,8 @@ class Builder:
         lib, name = c['fp'].split(':')
         path = os.path.join(self.projdir, lib + '.pretty') if lib == 'GolfSim' else os.path.join(STD, lib + '.pretty')
         fp = pcbnew.FootprintLoad(path, name)
+        if fp is None:
+            raise SystemExit('footprint not found: %s' % c['fp'])
         fp.SetFPID(pcbnew.LIB_ID(lib, name))
         fp.SetReference(ref)
         fp.SetValue(c['value'])
@@ -409,30 +325,40 @@ class Builder:
         self.fps[ref] = fp
         return fp
 
-    def sel(self, fp, s, near=None):
+    def sel(self, fp, s):
         pads = [p for p in fp.Pads() if (p.GetNetname() == s[1:] if s.startswith('@') else p.GetNumber() == s)]
         if not pads:
             raise KeyError('%s has no pad %s' % (fp.GetReference(), s))
         return pads
 
-    def place_xy(self, ref, x, y, rot, side):
+    def place_xy(self, ref, x, y, rot):
         fp = self.load(ref)
         fp.SetPosition(P(x, y))
-        if side == 'B':
-            fp.Flip(P(x, y), False)
         fp.SetOrientationDegrees(rot)
 
-    def place_pads(self, ref, side, anchors):
+    def place_pair(self, ref, cx, cy, first, second, vertical):
+        """A two-pad part centred at (cx, cy), the pad on net 'first' on the left (or on top when vertical)."""
+        fp = self.load(ref)
+        want = (0, -1) if vertical else (-1, 0)
+        for rot in (0, 90, 180, 270):
+            fp.SetOrientationDegrees(rot)
+            fp.SetPosition(P(0, 0))
+            a = self.sel(fp, '@' + first)[0].GetPosition()
+            b = self.sel(fp, '@' + second)[0].GetPosition()
+            dx, dy = a.x - b.x, a.y - b.y
+            if (dx < 0 and abs(dy) < 1000) if want == (-1, 0) else (dy < 0 and abs(dx) < 1000):
+                mx, my = (a.x + b.x) // 2, (a.y + b.y) // 2
+                fp.SetPosition(pcbnew.VECTOR2I(MM(OX) + MM(OX + cx) - mx, MM(OY) + MM(OY + cy) - my))
+                return
+        raise ValueError('%s: no rotation puts %s %s of %s' % (ref, first, 'above' if vertical else 'left', second))
+
+    def place_pads(self, ref, anchors):
         """Find the rotation and position that put the named pads on their targets."""
         fp = self.load(ref)
-        fp.SetPosition(P(0, 0))
-        if side == 'B':
-            fp.Flip(P(0, 0), False)
         best = None
         for rot in (0, 90, 180, 270):
             fp.SetOrientationDegrees(rot)
             fp.SetPosition(P(0, 0))
-            # try every candidate pad for the first anchor (several pads can share a number or a net)
             for p0 in self.sel(fp, anchors[0][0]):
                 dx = MM(OX + anchors[0][1][0]) - p0.GetPosition().x
                 dy = MM(OY + anchors[0][1][1]) - p0.GetPosition().y
@@ -448,7 +374,6 @@ class Builder:
         fp.SetOrientationDegrees(rot)
         fp.SetPosition(pcbnew.VECTOR2I(MM(OX) + dx, MM(OY) + dy))
         if err > MM(0.02) and len(anchors) == 2:
-            # the anchors were a little further apart or closer than the pads: split the difference
             s2, (tx, ty) = anchors[1]
             p = min(self.sel(fp, s2), key=lambda q: abs(q.GetPosition().x - MM(OX + tx)) + abs(q.GetPosition().y - MM(OY + ty)))
             ex, ey = MM(OX + tx) - p.GetPosition().x, MM(OY + ty) - p.GetPosition().y
@@ -470,15 +395,12 @@ class Builder:
         self.board.Add(v)
 
     def padpos(self, ref, s):
-        out = []
-        for p in self.sel(self.fps[ref], s):
-            out.append((pcbnew.ToMM(p.GetPosition().x) - OX, pcbnew.ToMM(p.GetPosition().y) - OY))
-        return out
+        return [(pcbnew.ToMM(p.GetPosition().x) - OX, pcbnew.ToMM(p.GetPosition().y) - OY) for p in self.sel(self.fps[ref], s)]
 
     def led_copper(self, ref, anode_net):
         """Join the outer anode pad to the centre (thermal) pad, both pad 2. Pads are horizontal strips."""
         ks = self.jpad(ref, '1')[0]
-        an = sorted(self.jpad(ref, '2'), key=lambda q: abs(q[1] - ks[1]))   # centre first, outer second
+        an = sorted(self.jpad(ref, '2'), key=lambda q: abs(q[1] - ks[1]))
         centre, outer = an[0], an[1]
         for o in (-0.9, 0.0, 0.9):
             self.jtrack(anode_net, [(outer[0] + o, outer[1]), (centre[0] + o, centre[1])], 0.6)
@@ -492,31 +414,26 @@ class Builder:
             self.jtrack(net, [(k[0] + o, k[1]), (k[0] + o, k[1] + 0.7), m], 0.5)
         self.jtrack(net, [m, to], 1.5)
 
-    def gnd_vias(self, start, spots, w=0.8):
+    def gnd_vias(self, spots, w=0.8):
         for (sx, sy), (x, y) in spots:
-            self.jtrack('GND', [(sx, sy), (x, y)], w)
-            self.jvia('GND', x, y)
+            self.track('GND', [(sx, sy), (x, y)], w)
+            self.via('GND', x, y)
 
-    # The strobe copper below is written in the rev J frame; these three put it on this board.
+    # The emitter copper is written in the rev J frame, as in rev N; these put it on this board.
     def jpad(self, ref, s):
-        return [S(*q) for q in self.padpos(ref, s)]
+        return [self._inv(q) for q in self.padpos(ref, s)]
+
+    @staticmethod
+    def _inv(q):
+        return (X0 + 50.0 - q[0], YB + 7.0 - q[1])
 
     def jtrack(self, net, pts, w, **kw):
         self.track(net, [S(*q) for q in pts], w, **kw)
 
-    def jvia(self, net, x, y):
-        self.via(net, *S(x, y))
-
     def power_loop(self):
-        # VBANK: one bus across the top between the bank capacitors, a drop to each string
-        self.jtrack('/VBANK', [(X_BUS0, Y_BUS), (X_BUS1, Y_BUS)], 2.5)
-        self.jtrack('/VBANK', [(X_CLAMP, Y_BUS), self.jpad('D4', '@/VBANK')[0]], 1.5)
-        # charging resistors: one collector up to the bus; the divider hangs on its end, the bleed resistor under R3
-        for ref in ('R2', 'R3'):
-            x, y = self.jpad(ref, '@/VBANK')[0]
-            self.jtrack('/VBANK', [(x, y), (X_COLL, y)], 1.0)
-        self.jtrack('/VBANK', [(X_COLL, Y_BUS), self.jpad('R103', '@/VBANK')[0]], 1.0)
-        self.jtrack('/VBANK', [self.jpad('R3', '@/VBANK')[0], self.jpad('R4', '@/VBANK')[0]], 0.5)
+        # VBANK: one bus across the bottom from bank capacitor to bank capacitor, a drop to each string
+        c3, c4 = self.padpos('C3', '1')[0], self.padpos('C4', '1')[0]
+        self.track('/VBANK', [c3, (c3[0], YB), (c4[0], YB), c4], 2.5)
         for k, x in enumerate(COLS):
             n = k + 1
             da, db, r = 'D%d' % (10 + 2 * k), 'D%d' % (11 + 2 * k), 'R%d' % (10 + k)
@@ -526,9 +443,8 @@ class Builder:
             self.fan('/STR%d_M' % n, ka, ob)
             self.fan('/STR%d_K' % n, kb, self.jpad(r, '@/STR%d_K' % n)[0])
             self.jtrack('/SW', [self.jpad(r, '@/SW')[0], (x, Y_SW)], 1.5)
-        # SW: one bus at the ends of the string resistors; the clamp diode drops onto its right end; the MOSFET tab hangs under its middle
+        # SW: one bus at the ends of the string resistors; the clamp diode drops onto its end; the MOSFET tab hangs off its middle
         self.jtrack('/SW', [(COLS[0], Y_SW), (X_CLAMP, Y_SW)], 2.5)
-        self.jtrack('/SW', [self.jpad('D4', '@/SW')[0], (X_CLAMP, Y_SW)], 1.5)
         tab = self.jpad('Q1', '@/SW')
         ty = sum(q[1] for q in tab) / len(tab)
         for dx in (-1.6, 1.6):
@@ -536,45 +452,22 @@ class Builder:
         # ISENSE: MOSFET source straight across to the sense resistor
         sx, sy = self.jpad('Q1', '@/ISENSE')[0]
         rx, ry = self.jpad('R23', '@/ISENSE')[0]
-        self.jtrack('/ISENSE', [(sx, 49.1 - DY), (rx, 49.1 - DY)], 2.2)      # rev N: as wide as the source pad (was 1.0)
-        # ground returns straight into the planes: sense resistor, bank capacitors, bus capacitors
-        gx, gy = self.jpad('R23', '@GND')[0]
-        self.gnd_vias(None, [((gx, gy + dy), (gx + 1.85, gy + dy)) for dy in (-1.1, 0.0, 1.1)])
-        gx, gy = self.jpad('C3', '@GND')[0]
-        self.gnd_vias(None, [((gx, gy - 1.0), (gx - 3.3, gy - 1.0)), ((gx, gy + 1.0), (gx - 3.3, gy + 1.0)),
-                             ((gx - 1.2, gy), (gx - 1.2, gy + 3.0)), ((gx + 1.0, gy), (gx + 1.0, gy + 3.0))])
-        gx, gy = self.jpad('C4', '@GND')[0]
-        self.gnd_vias(None, [((gx, gy - 1.0), (gx + 3.3, gy - 1.0)), ((gx, gy + 1.0), (gx + 3.3, gy + 1.0)),
-                             ((gx + 1.2, gy), (gx + 1.2, gy + 3.0)), ((gx - 1.0, gy), (gx - 1.0, gy + 3.0))])
+        self.jtrack('/ISENSE', [(sx, 49.1 - DY), (rx, 49.1 - DY)], 2.2)
+        # ground returns straight into the back plane: sense resistor, bus capacitors (the bank capacitors are through-hole)
+        gx, gy = self.padpos('R23', '@GND')[0]
+        self.gnd_vias([((gx, gy + dy), (gx - 1.85, gy + dy)) for dy in (-1.1, 0.0, 1.1)])
         for ref in ('C5', 'C6', 'C7', 'C8'):
-            gx, gy = self.jpad(ref, '@GND')[0]
-            self.gnd_vias(None, [((gx, gy), (gx + 1.75, gy))])
-        # gate drive: from the two gate resistors straight down the left side of the MOSFET to its gate pin, no vias
-        g = self.jpad('Q1', '@/GATE_Q')[0]
-        r21, r20, r22 = (self.jpad(r, '@/GATE_Q')[0] for r in ('R21', 'R20', 'R22'))
-        self.jtrack('/GATE_Q', [r21, r20, (r20[0], g[1]), g], 0.5)
-        self.jtrack('/GATE_Q', [r22, (r20[0], r22[1])], 0.5)
-        tp = self.jpad('TP2', '1')[0]         # rev N: beside the gate pin, 3.8 mm from the drain tab (was 1.75 mm)
-        self.jtrack('/GATE_Q', [tp, (tp[0] + (tp[1] - g[1]), g[1]), g], 0.4)
-        # radar module supply: from the capacitor beside the regulator to the module's supply pin on the back,
-        # under the two input tracks that run across the front here
-        c = self.padpos('C92', '@/RAD_5V')[0]
-        pin = self.padpos('A1', '@/RAD_5V')[0]
-        vx = c[0] + (1.25 if pin[0] > c[0] else -1.25)
-        self.track('/RAD_5V', [c, (vx, c[1])], 0.4)
-        self.via('/RAD_5V', vx, c[1], 0.6, 0.3)
-        sy = 1 if pin[1] > c[1] else -1
-        self.track('/RAD_5V', [(vx, c[1]), (pin[0], c[1] + sy * abs(pin[0] - vx)), pin], 0.5, layer=pcbnew.B_Cu)
-        # the amplifier's bias divider sits between the two input tracks: its supply also crosses under them on the back
-        # and comes up beside the divider, so no routed track has to cross an input track on the front
-        r96 = self.padpos('R96', '@/RAD_5V')[0]
-        bx = r96[0] - 1.4
-        self.track('/RAD_5V', [(vx, c[1]), (bx, c[1])], 0.5, layer=pcbnew.B_Cu)
-        self.via('/RAD_5V', bx, c[1], 0.6, 0.3)
-        self.track('/RAD_5V', [(bx, c[1]), (bx, r96[1]), r96], 0.4)
-        # Copper that travels with a group (see HAND_TRACKS): the USB-C configuration channel tracks (contacts too
-        # fine for the router's grid), the converter's 5 V link, the microphone amplifier's fenced-in ground pin,
-        # and the two ground vias under the PD controller's exposed pad.
+            gx, gy = self.padpos(ref, '@GND')[0]
+            self.gnd_vias([((gx, gy), (gx + 1.75, gy)), ((gx, gy), (gx - 1.75, gy))])
+        for ref in ('C3', 'C4'):                          # stitching beside each bank capacitor's ground lead
+            gx, gy = self.padpos(ref, '2')[0]
+            out = -1 if ref == 'C3' else 1
+            self.gnd_vias([((gx, gy), (gx + out * 2.4, gy)), ((gx, gy), (gx, gy - 2.4)), ((gx, gy), (gx, gy + 2.4))])
+        # gate: the resistors' common track across to the gate pin, and the gate test point straight above the pin
+        g = self.padpos('Q1', '@/GATE_Q')[0]
+        self.track('/GATE_Q', [(70.2, g[1]), g], 0.5)
+        tp = self.padpos('TP2', '1')[0]
+        self.track('/GATE_Q', [tp, (g[0], g[1])], 0.4)
         for net, a, b, w in HAND_TRACKS:
             self.track(net, [a, b], w)
         for net, x, y, dia, drill in HAND_VIAS:
@@ -588,38 +481,19 @@ class Builder:
             s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(MM(0.1))
             self.board.Add(s)
 
-    def text(self, s, x, y, size=1.0, layer=pcbnew.F_SilkS):
-        t = pcbnew.PCB_TEXT(self.board)
-        t.SetText(s); t.SetPosition(P(x, y)); t.SetLayer(layer)
-        t.SetTextSize(pcbnew.VECTOR2I(MM(size), MM(size))); t.SetTextThickness(MM(size * 0.15))
-        if layer == pcbnew.B_SilkS:
-            t.SetMirrored(True)
-        self.board.Add(t)
-
     def build(self):
         for ref, (x, y, rot) in PLACE.items():
-            self.place_xy(ref, x, y, rot, 'F')
+            self.place_xy(ref, x, y, rot)
         for ref, anchors in PADS.items():
-            if anchors[0] == 'at':
-                self.place_xy(ref, anchors[1][0], anchors[1][1], 0, 'F')
-            else:
-                self.place_pads(ref, 'F', anchors)
-        # the camera connectors must open toward the board edge: their mounting pads sit at the opening
-        for ref, outward in (('J4', -1), ('J5', 1)):
-            mp = self.padpos(ref, 'MP')[0][0]
-            sig = self.padpos(ref, '1')[0][0]
-            if (mp - sig) * outward < 0:
-                raise SystemExit('%s faces inward: swap its pad 1 and pad 4 anchors' % ref)
-        for pad in self.fps['J2'].Pads():                       # rev N: narrower along the row, longer across it
-            pad.SetShape(pcbnew.PAD_SHAPE_OVAL)
-            pad.SetSize(pcbnew.VECTOR2I(MM(SOCKET_PAD[1]), MM(SOCKET_PAD[0])))      # in the footprint's own frame the row runs along y
+            self.place_pads(ref, anchors)
+        for ref, (cx, cy, a, b, v) in PAIRS.items():
+            self.place_pair(ref, cx, cy, a, b, v)
         missing = sorted(set(self.comps) - set(self.fps))
         if missing:
             raise SystemExit('not placed: ' + ' '.join(missing))
-        # small reference text, and net names beside the test points
         for ref, fp in self.fps.items():
             r = fp.Reference()
-            r.SetTextSize(pcbnew.VECTOR2I(MM(0.8), MM(0.8))); r.SetTextThickness(MM(0.12))
+            r.SetTextSize(pcbnew.VECTOR2I(MM(1.0), MM(1.0))); r.SetTextThickness(MM(0.15))
             fp.Value().SetVisible(False)
         self.outline()
         self.power_loop()
@@ -632,4 +506,3 @@ if __name__ == '__main__':
     board = b.build()
     pcbnew.SaveBoard(out, board)
     print('footprints', len(b.fps), 'nets', len(b.nets), 'tracks', len(board.GetTracks()))
-
