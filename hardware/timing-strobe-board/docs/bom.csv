@@ -1,84 +1,99 @@
 References,Qty,Value,Footprint,MPN,LCSC,Fit,Notes
-A1,1,K-LC2,RFbeam_K-LC2_THT,K-LC2-RFB-00D,,no,"RFbeam 24 GHz radar module. Not fitted by the assembler: solder by hand, cover against the board. Mouser 62-K-LC2."
-C1,1,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,"X5R, 50 V part. Kept small on purpose: USB PD limits the capacitance a sink may put on VBUS."
-C2 C21 C100,3,100nF 50V,C_0603_1608Metric,CC0603KRX7R9BB104,C14663,yes,
-C3 C4,2,1000uF 25V,CP_Elec_10x10.5,EEEFT1E102UP,C401766,yes,"Surface-mount can, 10 mm diameter, 10.5 mm tall, low ESR"
-C5 C6 C7 C8,4,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,"X5R, 50 V part. Place at the emitter strings and Q1."
-C9 C10 C74 C77 C79 C81 C84 C85 C88 C89,10,1uF 50V,C_0603_1608Metric,CL10A105KB8NNNC,C15849,yes,
-C20,1,1uF 50V,C_0805_2012Metric,CL21B105KBFNNNE,C28323,yes,
-C22,1,1nF 50V,C_0603_1608Metric,CL10B102KB8NNNC,C1588,yes,
-C30 C34,2,10nF C0G,C_0603_1608Metric,0603N103J500CT,C2894187,yes,
-C31 C32 C33 C35 C41 C71 C72 C73 C75 C78 C90 C92 C93 C95 C97 C102 C104 C105,18,100nF,C_0603_1608Metric,CC0603KRX7R9BB104,C14663,yes,
-C40 C42 C91 C94 C96 C98 C101,7,10uF 25V,C_0805_2012Metric,CL21A106KAYNNNE,C15850,yes,
-C70 C80 C82 C86,4,100pF,C_0603_1608Metric,CL10C101JB8NNNC,C14858,yes,
-C76,1,10nF C0G,C_0603_1608Metric,0603N103J500CT,C2894187,yes,C0G/NP0 only: the microphone maker asks for no class 2 ceramic in the signal path.
-C83 C87,2,10uF 25V,C_0805_2012Metric,CL21A106KAYNNNE,C15850,yes,"Gain leg. Rev N: returns to RAD_REF, which meets ground only at the module ground pin (R42)."
-C99,1,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,
-C103,1,22nF,C_0603_1608Metric,CL10B223KB8NNNC,C21122,yes,X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.
-C106 C107,2,100pF,C_0603_1608Metric,CL10C101JB8NNNC,C14858,yes,"Rev N: C0G, at the module pin."
-C108,1,100pF,C_0603_1608Metric,CL10C101JB8NNNC,C14858,yes,"Rev N: C0G, at the module pin. The pin has no other connection."
+C1,1,10uF 50V,C_1206_3216Metric_Pad1.33x1.80mm_HandSolder,GRM31CR61H106KA12L,C77092,yes,"X5R, 50 V part. Kept small on purpose: USB PD limits the capacitance a sink may put on VBUS."
+C2 C21,2,100nF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,
+C3 C4,2,1000uF 25V,CP_Radial_D10.0mm_P5.00mm,ERG25V1000M10X16,C48935382,yes,"Rev O: radial through-hole, 10 mm diameter, 16 mm tall, 5 mm lead pitch, low ESR, 105 C. Long lead (+) into the square pad."
+C5 C6 C7 C8,4,10uF 50V,C_1206_3216Metric_Pad1.33x1.80mm_HandSolder,GRM31CR61H106KA12L,C77092,yes,"X5R, 50 V part. Place at the emitter strings and at Q1."
+C9,1,1uF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B105KBFNNNE,C28323,yes,At U10 pin 1.
+C10 C20 C77 C79,4,1uF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B105KBFNNNE,C28323,yes,
+C22,1,1nF 50V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B102KBCNNNC,C46653,yes,
+C23,1,10uF 50V,C_1206_3216Metric_Pad1.33x1.80mm_HandSolder,GRM31CR61H106KA12L,C77092,yes,Rev O: at the clamp diode D4 and Q1. With D4 beside the drain tab it keeps the turn-off loop small on a two-layer board.
+C30 C34,2,10nF C0G 1%,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,GRM2195C1H103FA01D,C441760,yes,"C0G/NP0, 1 %. Timing part."
+C31,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U2 pin 16.
+C32,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U3.
+C33,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,At U4.
+C40 C42,2,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,
+C41 C71 C72 C73 C75 C78 C104,7,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,
+C70 C80,2,100pF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21C101JBANNNC,C1790,yes,
+C74,1,10uF 25V,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21A106KAYNNNE,C15850,yes,Rev O: 10 uF (rev N: 1 uF). With R77 a filter at about 72 Hz.
+C76,1,10nF C0G 1%,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,GRM2195C1H103FA01D,C441760,yes,C0G/NP0: no class 2 ceramic in the signal path (it turns vibration into signal). With R87 and R78 the high-pass is about 320 Hz.
+C103,1,22nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B223KBANNNC,C1729,yes,X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.
+C105,1,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CC0805KRX7R9BB104,C49678,yes,Optional section (sync output).
 D1,1,SS34,D_SMA,SS34,C8678,yes,Stops the capacitor bank feeding back into the USB port
-D2,1,SMAJ20A,D_SMA,SMAJ20A,C115250,yes,"Rev N: 20 V stand-off, so a 20 V source does not make it conduct. Rev M had the SMAJ16A."
-D3,1,Yellow,LED_0603_1608Metric,NCD0603Y2,C89811,yes,"15 V present. Yellow, about 2 V forward drop: a 3 V green or white part would raise the turn-on point."
-D4,1,SS34,D_SMA,SS34,C8678,yes,
-D5,1,Red,LED_0603_1608Metric,KT-0603R,C2286,yes,
+D2,1,SMAJ20A,D_SMA,SMAJ20A,C115250,yes,"20 V stand-off, so a 20 V source does not make it conduct."
+D3,1,Yellow,LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder,KT-0805Y,C2296,yes,"15 V present. Yellow, about 2 V forward drop: a 3 V green or white part would raise the turn-on point."
+D4,1,SS34,D_SMA,SS34,C8678,yes,"Clamp diode from the switched bus to the bank. Rev O: beside the drain tab of Q1, with C23."
+D5,1,Red,LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder,NCD0805R1,C84256,yes,ARMED lamp.
 D6,1,BZT52C11,D_SOD-123,BZT52C11,C19077409,yes,11 V zener: D3 lights only when the rail is near 15 V
 D7,1,BZT52C12,D_SOD-123,BZT52C12,C19077410,yes,12 V clamp on the gate driver supply.
-D8,1,Red,LED_0603_1608Metric,KT-0603R,C2286,yes,"IR ON: lit while the switched bus is held low, which is when the emitters are lit. A 47 us flash is too short to see; steady light means a fault."
-D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21,12,JNJ3838 850nm,LED_JNJ_3838_3P,JNJ-3838JID0113B90/42mil/845-860nm,C19185848,yes,"Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Use within 24 h of opening the bag; one reflow only. Confirm polarity on a real part before assembly."
-F1,1,0.5A hold,Fuse_1812_4532Metric,BSMD1812-050-30V,C883141,yes,"Resettable fuse, 0.5 A hold, rated 24 V or more, 1812"
-J1,1,USB-C PD in,USB_C_Receptacle_GCT_USB4110,USB4110-GF-A,C5143397,yes,"GCT, 16 pin, all surface mount, two locating pegs. Power only: D+, D- and SBU are not used."
-J2,1,"S3 board, inner row",PinSocket_1x22_P2.54mm_Vertical,,,yes,
-J3,1,"S3 board, outer row",PinSocket_1x22_P2.54mm_Vertical,,,yes,
-J4,1,Camera A,JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal,S4B-PH-SM4-TB(LF)(SN),C265102,yes,
-J5,1,Camera B,JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal,S4B-PH-SM4-TB(LF)(SN),C265102,yes,
-J6,1,Mic source,PinHeader_1x04_P2.54mm_Vertical,,,yes,"One 2.54 mm shunt on pins 2-3 connects the onboard microphone. For a microphone module: take the shunt off and connect the module to pin 1 (3.3 V), pin 2 (signal) and pin 4 (ground)."
-J9,1,Mic gain,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,"Gain select, one 2.54 mm shunt: none = about 5, pins 1-2 = about 23, pins 2-3 = about 105."
-J10,1,SAFE,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
-J12,1,Debug,PinHeader_1x06_P2.54mm_Vertical,,C492405,yes,
-J13,1,Sync,JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical,B4B-PH-K-S(LF)(SN),C131334,yes,"JST PH, top entry, through-hole. Same cable family as the camera connectors."
-MK1,1,ZTS6117,ZillTek_ZTS6117_2.75x1.85mm,ZTS6117,C481300,yes,"ZillTek analog MEMS microphone, top port, -42 dBV/Pa, overload point 130 dB SPL. Supply 1.5 to 3.6 V. JLCPCB C481300."
-Q1,1,AOD4184A,TO-252-2,AOD4184A,C99124,yes,
-R1 R36 R75 R77 R86 R90 R94,7,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,
-R2 R3 R98,3,68R 2W,R_2512_6332Metric,FRP2512F68R0TS,C7468384,yes,
-R4 R33 R76,3,4.7k,R_0603_1608Metric,0603WAF4701T5E,C23162,yes,
-R5,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,Fixed link: the supply pin of the CH224A takes VBUS directly.
-R6,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Fixed link for the CH224A.
-R7,1,56k 1%,R_0603_1608Metric,0603WAF5602T5E,C23206,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out."
+D8,1,Red,LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder,NCD0805R1,C84256,yes,"IR ON: lit while the switched bus is held low, which is when the emitters are lit. A 47 us flash is too short to see; steady light means a fault."
+D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21,12,JNJ3838 850nm,LED_JNJ_3838_3P,JNJ-3838JID0113B90/42mil/845-860nm,C19185848,yes,"Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Reflow on the hot plate (245 C for 10 s at most, one reflow only)."
+F1,1,0.75A hold,Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder,BSMD1812-075-24V,C883145,yes,"Rev O: resettable fuse, 0.75 A hold, 24 V, 1812 (rev N: 0.5 A). The two radar ports can take up to 0.3 A from +15V."
+F2,1,0.2A hold,Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder,BSMD1206-020-24V,C883117,yes,"Optional section (radar port 1). Resettable fuse, 0.2 A hold, 0.46 A trip, 24 V. Design current 150 mA."
+F3 F4,2,0.1A hold,Fuse_0805_2012Metric_Pad1.15x1.40mm_HandSolder,SMD0805-010,C70054,yes,"Optional section (radar port 1). Resettable fuse, 0.1 A hold, 0.3 A trip. Design current 50 mA."
+F5,1,0.2A hold,Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder,BSMD1206-020-24V,C883117,yes,"Optional section (radar port 2). Resettable fuse, 0.2 A hold, 0.46 A trip, 24 V. Design current 150 mA."
+F6 F7,2,0.1A hold,Fuse_0805_2012Metric_Pad1.15x1.40mm_HandSolder,SMD0805-010,C70054,yes,"Optional section (radar port 2). Resettable fuse, 0.1 A hold, 0.3 A trip. Design current 50 mA."
+J1,1,USB-C PD in,USB_C_Receptacle_GCT_USB4135-GF-A_6P_TopMnt_Horizontal,USB4135-GF-A,C5438410,yes,"Rev O: GCT power-only USB-C receptacle, 6 contacts, all surface mount. Rev N had the 16-contact USB4110."
+J2,1,"S3 board, inner row",PinSocket_1x22_P2.54mm_Vertical,ZX-PM2.54-1-22PY,C7499337,yes,
+J3,1,"S3 board, outer row",PinSocket_1x22_P2.54mm_Vertical,ZX-PM2.54-1-22PY,C7499337,yes,
+J4,1,Camera A,JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal,S4B-PH-K-S(LF)(SN),C157926,yes,"JST PH, side entry, through-hole. 1 = FSIN+, 2 = GND, 3 = STROBE+, 4 = GND (same as rev N)."
+J5,1,Camera B,JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal,S4B-PH-K-S(LF)(SN),C157926,yes,"JST PH, side entry, through-hole. 1 = FSIN+, 2 = GND, 3 = STROBE+, 4 = GND (same as rev N)."
+J6,1,Mic source,PinHeader_1x04_P2.54mm_Vertical,2.54-1*40P (cut 1x4),C2337,yes,"One 2.54 mm shunt on pins 2-3 connects the onboard microphone. For a microphone module: take the shunt off and connect the module to pin 1 (3.3 V), pin 2 (signal) and pin 4 (ground)."
+J7,1,Camera C,JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal,S4B-PH-K-S(LF)(SN),C157926,yes,"Optional section (cameras C and D). JST PH, side entry, through-hole. 1 = FSIN+, 2 = GND, 3 = STROBE+, 4 = GND (same as rev N)."
+J8,1,Camera D,JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal,S4B-PH-K-S(LF)(SN),C157926,yes,"Optional section (cameras C and D). JST PH, side entry, through-hole. 1 = FSIN+, 2 = GND, 3 = STROBE+, 4 = GND (same as rev N)."
+J9,1,Mic gain,PinHeader_1x03_P2.54mm_Vertical,2.54-1*40P (cut 1x3),C2337,yes,"Gain select, one 2.54 mm shunt: none = about 5, pins 1-2 = about 23, pins 2-3 = about 105."
+J10,1,SAFE,PinHeader_1x03_P2.54mm_Vertical,2.54-1*40P (cut 1x3),C2337,yes,"Shunt on pins 1-2 = SAFE: ARM held at ground, no flash can be commanded. Park the shunt on pins 2-3 to run."
+J12,1,Debug,PinHeader_1x06_P2.54mm_Vertical,2.54-1*40P (cut 1x6),C2337,yes,
+J13,1,Sync,JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical,B4B-PH-K-S(LF)(SN),C131334,yes,"Optional section (sync output). JST PH, top entry, through-hole."
+J14,1,RADAR 1,IDC-Header_2x07_P2.54mm_Vertical,B-3000S14P-0110,C132432,yes,"Optional section (radar port 1). 2 x 7 shrouded box header, 2.54 mm, vertical, through-hole. Key slot toward the board edge."
+J15,1,RADAR 2,IDC-Header_2x07_P2.54mm_Vertical,B-3000S14P-0110,C132432,yes,"Optional section (radar port 2). 2 x 7 shrouded box header, 2.54 mm, vertical, through-hole. Key slot toward the board edge."
+MK1,1,Electret 6mm,Electret_D6.0mm_P2.00mm_THT,GMI6050P-42db,C233942,yes,"Rev O: electret capsule, 6 mm, two PCB pins, about -42 dBV/Pa (rev N: ZTS6117 MEMS). Pin 1 (minus) is the case: square pad."
+Q1,1,AOD4184A,TO-252-2,AOD4184A,C99124,yes,"40 V, TO-252. Gate pin 1, source pin 3, drain = tab (pin 2)."
+R1 R36 R75 R86,4,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,
+R2 R3,2,68R 2W,R_2512_6332Metric,FRP2512F68R0TS,C7468384,yes,Do not lower this value: it sets the eye-safety distance of the fault case.
+R4 R76,2,4.7k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4701T5E,C17673,yes,
+R7,1,56k 1%,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F5602T5E,C17756,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out."
 R10 R11 R12 R13 R14 R15,6,3R 2W,R_2512_6332Metric,MFCR2512F3R00Q9R,C42415570,yes,"Sets the flash current: about 2.4 A. Metal alloy, not wirewound."
-R20,1,4.7R,R_0603_1608Metric,0603WAF470KT5E,C23164,yes,
-R21,1,2.2R,R_0603_1608Metric,0603WAF220KT5E,C22939,yes,
-R22 R31 R32 R34 R70 R73 R74 R88 R92,9,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,
+R20,1,4.7R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470KT5E,C17675,yes,
+R21,1,2.2R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F220KT5E,C17521,yes,
+R22 R31 R34 R70 R73 R74,6,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,
 R23,1,10mR 1%,R_2512_6332Metric,HoJLR2512-3W-10mR-1%,C2903468,yes,"Current sense, low inductance"
-R24,1,10R,R_0805_2012Metric,0805W8F100JT5E,C17415,yes,
-R30 R91 R95 R100,4,100R,R_0603_1608Metric,0603WAF1000T5E,C22775,yes,
-R35,1,30k,R_0603_1608Metric,0603WAF3002T5E,C22984,yes,
-R37,1,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,"Rev N: TP8 reads OS1_Q through this, so nothing that touches the test pad or its track can hold the one-shot output."
-R38,1,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,Rev N: TP9 reads HOLD through this.
-R39,1,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,"Rev N: with D8, a visible lamp across the emitter strings."
-R40,1,100R,R_0603_1608Metric,0603WAF1000T5E,C22775,yes,"Rev N: between the converter data output and GPIO4, in case firmware ever drives the pin."
-R41,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,"Rev N: between the comparator outputs and GPIO18, in case firmware ever drives the pin."
-R42,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Rev N: the one point where RAD_REF (the return of the two gain legs) meets ground. It is at the ground pin of the radar module.
-R51 R52,2,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,"Fixed link from the controller pin to the camera trigger. To lower the trigger current, put a resistor in the camera cable."
-R54 R56,2,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,Series resistor between the camera cable and the controller pin.
-R71 R72 R79 R82 R83 R89 R93 R96 R97 R103,10,100k,R_0603_1608Metric,0603WAF1003T5E,C25803,yes,
-R84,1,24k,R_0603_1608Metric,0603WAF2402T5E,C23352,yes,
-R85,1,5.6k,R_0603_1608Metric,0603WAF5601T5E,C23189,yes,
-R87,1,47k,R_0603_1608Metric,0603WAF4702T5E,C25819,yes,
-R101,1,1k,R_1206_3216Metric,1206W4F1001T5E,C4410,yes,Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.
-R102,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,"Lets the SAFE shunt hold ARM low against the controller pin. Rev N: 470 ohm (was 1 k), so ARM reaches about 2.7 V with the ARMED lamp on the same node."
-R104,1,15k,R_0603_1608Metric,0603WAF1502T5E,C22809,yes,
-R107,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,
-R111 R112,2,4.7k,R_0603_1608Metric,0603WAF4701T5E,C23162,yes,"Pull-up for the camera strobe output, which is an optocoupler switch to ground (about 0.7 mA)."
-RV1,1,20k,Potentiometer_Bourns_TC33X_Vertical,TC33X-2-203E,C720648,yes,
+R24,1,10R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F100JT5E,C17415,yes,
+R30,1,100R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1000T5E,C17408,yes,
+R32,1,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,Holds ARM low through reset and boot.
+R33,1,4.53k 1%,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,AC0805FR-074K53L,C228867,yes,"Rev O: flash limit with C30 and the SN74LV123A: 40.0 / 45.3 / 50.8 us (min / nominal / max, calculated)."
+R35,1,34.0k 1%,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,RC0805FR-0734KL,C273957,yes,"Rev O: hold-off with C34: 299.9 / 340 / 381.5 us (min / nominal / max, calculated)."
+R37,1,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,"TP8 reads OS1_Q through this, so nothing that touches the test pad or its track can hold the one-shot output."
+R38,1,10k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1002T5E,C17414,yes,TP9 reads HOLD through this.
+R39,1,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,"With D8, a visible lamp across the emitter strings."
+R40,1,100R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1000T5E,C17408,yes,Optional section (radar port 1). Protects the controller pin if both sides drive DATA.
+R41,1,470R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4700T5E,C17710,yes,"Between the comparator outputs and GPIO18, in case firmware ever drives the pin."
+R43 R44 R100,3,47R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470JT5E,C17714,yes,Optional section (radar port 1). Series resistor at the clock pin.
+R45 R46 R47,3,47R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F470JT5E,C17714,yes,Optional section (radar port 2). Series resistor at the clock pin.
+R48,1,100R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1000T5E,C17408,yes,Optional section (radar port 2). Protects the controller pin if both sides drive DATA.
+R51 R52,2,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,"Fixed link from the controller pin to the camera trigger. To lower the trigger current, fit a resistor here instead."
+R53 R55,2,0R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F0000T5E,C17477,yes,"Optional section (cameras C and D). Fixed link from the controller pin to the camera trigger. To lower the trigger current, fit a resistor here instead."
+R54 R56,2,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,Series resistor between the camera cable and the controller pin.
+R57 R58,2,1k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1001T5E,C17513,yes,Optional section (cameras C and D). Series resistor between the camera cable and the controller pin.
+R59 R60,2,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,Optional section (cameras C and D). Holds the trigger line low while the controller pin floats at reset.
+R61 R62,2,4.7k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4701T5E,C17673,yes,Optional section (radar ports). I2C pull-up for both ports. Leave out if GPIO1 and GPIO2 are used as analog inputs.
+R71 R72 R79 R82 R83 R103,6,100k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1003T5E,C17407,yes,
+R77,1,220R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2200T5E,C17557,yes,"Rev O: 220 ohm (rev N: 1k), so that the electret gets about 2 V or more."
+R78,1,2.2k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2201T5E,C17520,yes,Rev O: bias resistor of the electret capsule (its data sheet load is 2.2k).
+R84,1,24k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F2402T5E,C17575,yes,
+R85,1,5.6k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F5601T5E,C4382,yes,
+R87,1,47k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4702T5E,C17713,yes,
+R101,1,1k,R_1206_3216Metric_Pad1.30x1.75mm_HandSolder,1206W4F1001T5E,C4410,yes,Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.
+R102,1,470R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4700T5E,C17710,yes,Lets the SAFE shunt hold ARM low against the controller pin.
+R104,1,15k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F1502T5E,C17475,yes,
+R107,1,470R,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4700T5E,C17710,yes,Optional section (sync output).
+R111 R112,2,4.7k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4701T5E,C17673,yes,"Pull-up for the camera strobe output, which is an optocoupler switch to ground (about 0.7 mA)."
+R113 R114,2,4.7k,R_0805_2012Metric_Pad1.20x1.40mm_HandSolder,0805W8F4701T5E,C17673,yes,"Optional section (cameras C and D). Pull-up for the camera strobe output, which is an optocoupler switch to ground (about 0.7 mA)."
+RV1,1,20k,Potentiometer_Bourns_3296W_Vertical,3296W-1-203,C118936,yes,"Rev O: multi-turn cermet trimmer, through-hole, pins in line (rev N: TC33X surface mount)."
 U1,1,UCC27511A,SOT-23-6,UCC27511ADBVR,C2676982,yes,
-U2 U5,2,74LVC1G123,VSSOP-8_2.3x2mm_P0.5mm,SN74LVC1G123DCUR,C352969,yes,
+U2,1,SN74LV123A,SOIC-16_3.9x9.9mm_P1.27mm,SN74LV123ADR,C134010,yes,"Rev O: dual retriggerable one-shot in SOIC-16, replaces two 74LVC1G123. tw = K x R x C, K = 0.90 to 1.10 at 3.3 V for C >= 1 nF (TI SCLS393Q). The symbol is the 74HC123 symbol: same pinout."
 U3,1,74LVC1G10,SOT-23-6,SN74LVC1G10DBVR,C403721,yes,
 U4,1,74LVC1G02,SOT-23-5,SN74LVC1G02DBVR,C16360,yes,
 U9,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,LM393DR2G,C7955,yes,
-U10,1,CH224A,ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm,CH224A,C42459160,yes,USB PD sink controller. Pad 11 is the exposed pad and the only ground. R5 and R6 are fixed links for the CH224A.
+U10,1,CH224A,ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm,CH224A,C42459160,yes,USB PD sink controller. Pad 11 is the exposed pad and the only ground: solder it with paste on the hot plate. Rev O: VDD and VBUS pins go straight to VBUS (rev N had two 0 ohm links).
 U11,1,LMV321,SOT-23-5,LMV321IDBVR,C7972,yes,
-U12,1,MCP6022,SOIC-8_3.9x4.9mm_P1.27mm,MCP6022T-I/SN,C57639,yes,
-U13,1,PCM1808,TSSOP-14_4.4x5mm_P0.65mm,PCM1808PWR,C55513,yes,
-U14,1,78M05,TO-252-2,L78M05ABDT-TR,C58069,yes,
-U15,1,74AHCT1G125,SOT-23-5,SN74AHCT1G125DBVR,C7484,yes,
+U15,1,74AHCT1G125,SOT-23-5,SN74AHCT1G125DBVR,C7484,yes,Optional section (sync output).

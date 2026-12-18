@@ -5,7 +5,7 @@
 R=$1; D=out/fab$R; N=timing-strobe-board-rev$R
 PY=${PYTHON:-python3}
 rm -rf $D; mkdir -p $D/gerbers
-cp pcb/final.kicad_pcb $D/$N.kicad_pcb
+cp ../timing-strobe-board.kicad_pcb $D/$N.kicad_pcb
 kicad-cli pcb export gerbers -l F.Cu,B.Cu,F.Paste,F.Silkscreen,B.Silkscreen,F.Mask,B.Mask,Edge.Cuts -o $D/gerbers/ $D/$N.kicad_pcb 2>&1 | tail -1
 kicad-cli pcb export drill --format excellon --excellon-separate-th --excellon-units mm -o $D/gerbers/ $D/$N.kicad_pcb 2>&1 | tail -1
 kicad-cli pcb export pos --format csv --units mm --side front --smd-only -o $D/placement-smd-front.csv $D/$N.kicad_pcb 2>&1 | tail -1

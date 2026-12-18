@@ -233,6 +233,28 @@ Conclusion: the strobe loop is worse in inductance (about 2x for the turn-off lo
 
 Pictures: `docs/preview-front.png` and `docs/preview-back.png` (with parts, KiCad's 3D renderer), `docs/board-front.png` and `docs/board-back.png` (bare board). The build agent looked at them: no print on pads (the DRC agrees), values beside their parts, the optional boxes round their parts.
 
+### Ordering rev O (files in `fab/rev-O/`)
+
+- Bare boards only: Gerbers and drill files for a two-layer board, 130 x 110 mm, and a front stencil (`F_Paste`). No assembly service. See `fab/rev-O/README.txt`.
+- `fab/rev-O/kit-parts-list.csv`: 63 lines, one for each LCSC number, with the quantity for one board, stock and price (LCSC product data, read on 17 December 2026), LCSC's minimum order quantity and the line cost. The column "Optional sections" names the parts that can stay out. Every line has an LCSC number. One line had no stock on that day: R21 (2.2 ohm 0805, C17521); any 0805 2.2 ohm resistor fits.
+- `docs/bom.csv`: the parts list grouped by value and footprint, with the LCSC number.
+- `fab/rev-O/placement-smd-front.csv`: positions of the surface-mount parts, as an aid for hand placement.
+
+**Cost: rev N as ordered against rev O as a kit**
+
+| Item | Rev N (as ordered, 6 December 2026) | Rev O (bare board and kit) | Source |
+|---|---|---|---|
+| Bare boards | 5 boards, 4 layers, 99 x 99 mm, in the order total ($8 special offer) | 5 boards, 2 layers, 130 x 110 mm: **estimate $5 to $15** | Rev N: JLCPCB quote of 6 December 2026 (this file, "Ordering"). Rev O: not quoted; JLCPCB's $2 price is for 2 layers up to 100 x 100 mm only (JLCPCB help page, read 17 December 2026), larger boards are priced by area. Get a quote before you order. |
+| Stencil (front) | not needed (assembled) | **estimate $7 to $10** | Estimate, not quoted. |
+| Surface-mount parts and assembly | $150.39 for the whole order (boards, parts, Economic assembly, without shipping) | no assembly | Rev N: JLCPCB quote of 6 December 2026. The number of assembled boards in that order is not recorded in this repository. |
+| Parts for one board | in the $150.39 (except the hand-fitted sockets, headers and the radar module) | **$54.46** for one kit at LCSC's minimum order quantities, all sections; **$50.75** without the optional sections | Rev O: `kit-parts-list.csv`, LCSC product data read on 17 December 2026. Most of it is the twelve emitters ($16.08). |
+| Parts value for each further board | | about **$25.82** (quantity for one board x the first price step) | Same data. |
+| Radar | K-LC2 circuit on the board (module bought apart) | none on the main board: on a daughterboard (issue #314) | |
+| Shipping | not included above | not included above (LCSC and JLCPCB shipping not looked up) | |
+| **Total, first board (estimate)** | $150.39 plus shipping and the hand-fitted parts | about **$66 to $80** plus shipping (boards, stencil, one kit), plus the tools (hot plate) | The rev O total contains the two estimates above. |
+
+The rev O figure is for a builder who already has the tools. A hot plate, a stencil holder and paste add to the first build. The comparison is not exact: the rev N total covers several assembled boards and the radar circuit.
+
 
 ### What changed from rev M (rev N)
 

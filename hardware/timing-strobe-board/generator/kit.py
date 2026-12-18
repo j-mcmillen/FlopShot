@@ -47,7 +47,7 @@ for c in f(f(t, 'components')[0], 'comp'):
     props = {str(f(p, 'name')[0][1]): (str(f(p, 'value')[0][1]) if f(p, 'value') else '') for p in f(c, 'property')}
     fp = str(f(c, 'footprint')[0][1]).split(':')[-1]
     lcsc = props.get('LCSC', '')
-    k = (lcsc or (str(f(c, 'value')[0][1]) + '|' + fp), SECTION.get(ref, ''))
+    k = (lcsc or (str(f(c, 'value')[0][1]) + '|' + fp), '')
     ln = lines.setdefault(k, dict(refs=[], value=str(f(c, 'value')[0][1]), fp=fp, lcsc=lcsc, mpn=props.get('MPN', '')))
     ln['refs'].append(ref)
 rows = []
@@ -63,10 +63,17 @@ for (k, sec), ln in sorted(lines.items(), key=lambda kv: (kv[0][1] != '', key(so
     buy = max(qty, moq)
     cost = buy * unit
     tot_all += cost
-    if not sec:
-        tot_core += cost
+    ncore = sum(1 for r in refs if r not in SECTION) if ln['lcsc'] != 'C2337' else 1
+    if ncore:
+        tot_core += max(ncore, moq) * unit
+    opt = {}
+    for r in refs:
+        if r in SECTION:
+            opt.setdefault(SECTION[r], []).append(r)
+    core_refs = [r for r in refs if r not in SECTION]
+    sec = '; '.join('%s: %s' % (n, ' '.join(v)) for n, v in sorted(opt.items())) if opt else 'no'
     rows.append([' '.join(refs), len(refs), ln['value'], ln['fp'], 'through-hole' if any(x in ln['fp'] for x in THT) else 'surface-mount',
-                 sec or 'no', ln['lcsc'], ln['mpn'] or (p['MPN'] if p else ''), p['Stock'] if p else '', '%.4f' % unit if p else '',
+                 sec, ln['lcsc'], ln['mpn'] or (p['MPN'] if p else ''), p['Stock'] if p else '', '%.4f' % unit if p else '',
                  moq if p else '', buy if p else '', '%.2f' % cost if p else '', p['Read on'] if p else ''])
 for desc, qty, lcsc, mpn in EXTRA:
     p = prices.get(lcsc)
@@ -77,7 +84,7 @@ for desc, qty, lcsc, mpn in EXTRA:
     rows.append(['(kit) ' + desc, qty, '', '', '', 'no', lcsc, mpn, p['Stock'] if p else '', '%.4f' % unit, moq, buy, '%.2f' % (buy * unit), p['Read on'] if p else ''])
 with open(outf, 'w', newline='', encoding='utf-8') as fh:
     w = csv.writer(fh)
-    w.writerow(['References', 'Qty per board', 'Value', 'Footprint', 'Mounting', 'Optional section', 'LCSC', 'MPN',
+    w.writerow(['References', 'Qty per board', 'Value', 'Footprint', 'Mounting', 'Optional sections (parts of this line that you can leave out)', 'LCSC', 'MPN',
                 'LCSC stock', 'Unit price USD (first price step)', 'LCSC minimum order', 'Order qty', 'Line cost USD', 'Price read on'])
     w.writerows(rows)
 missing = [r[0] for r in rows if not r[6]]
