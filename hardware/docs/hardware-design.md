@@ -35,7 +35,9 @@ Revision O is a design (issue #313). No board of revision O exists. No person me
 | M: safety | No change in the circuit. |
 
 - Passive parts are 0805 or larger, with land patterns for hand soldering. ICs are in leaded packages. Connectors and headers are through-hole. All parts are on the front.
-- The board is 130 mm x 114 mm with two copper layers. The back is a ground plane. Below the strobe circuit, the back has only ground.
+- The board is 150 mm x 100 mm with two copper layers. The back is a ground plane. Below the strobe circuit, the back has only ground.
+- Layout of revision O (second layout, 18 December 2026). The board hangs between the cameras the right way up. The emitters are at the top centre: the centre of the two rows is on the vertical centre line, 16.0 mm below the top edge. The bank capacitors are left and right of the emitters. The gate driver and the flash limiter are below the emitters. The controller board is at the bottom left: its USB end is at the left edge and its antenna end points to the right. The 15 V input J1 is at the left edge, 40 mm from the top edge. Camera ports A and C are at the right edge, B and D at the left edge, near the top. The microphone and its trigger are on the right side. The radar ports are at the bottom edge, right of the controller board. The board README gives all positions.
+- Revision O mounts with the emitters at the top. The front has the text "THIS EDGE UP" at the top edge, and the back has "TOP EDGE".
 - The front shows the value beside most parts, the names of the blocks, and dashed boxes with the word OPTIONAL around the optional sections.
 - The build agent ran the checks on 17 and 18 December 2026 in KiCad 10.0.8: electrical rule check 0 errors, 0 warnings; design rule check with the schematic parity check 0 violations, 0 unconnected pads.
 - The test points have the same names as in revision N, with four new test points for cameras C and D (TP28 to TP31). TP18 to TP20 (radar) are removed.
@@ -93,7 +95,7 @@ No person made a simulation of the circuits.
 
 Revision O was made with KiCad 10. Open it in KiCad 10. The archived revisions are in the KiCad 7 format.
 
-The blocks, headers, test points and layout in sections 4 to 7 are for revision N. Section 2.1 gives the differences of revision O.
+The blocks, headers, test points and layout in sections 4 to 7 are for revision N. Section 2.1 gives the differences of revision O. In revision O the board is turned: left, right, top and bottom in sections 4 to 7 are not correct for revision O.
 
 ## 4. Schematic blocks
 

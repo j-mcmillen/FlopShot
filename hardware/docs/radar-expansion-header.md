@@ -29,7 +29,7 @@ not examine the text.
 
 | Item | Value |
 | --- | --- |
-| Ports | 2: RADAR 1 (J14) and RADAR 2 (J15), at the top edge of the board |
+| Ports | 2: RADAR 1 (J14) and RADAR 2 (J15), at the bottom edge of the board (second layout). RADAR 1 is on the right, on the side of camera A. |
 | Connector | 2 x 7 shrouded box header, 2.54 mm pitch, vertical, through-hole, with a key slot. Holes 1.1 mm. |
 | Pinout | The same on the two ports (section 5) |
 | Data | Digital audio (I2S or TDM) from the daughterboard to the controller, one data line for each port |
@@ -240,11 +240,17 @@ output to a port pin. The outputs (MCLK, BCLK, WS) are 3.3 V push-pull through 4
 
 ### 7.4 Mechanical limits
 
-Only the header position is defined. The headers are at the top edge of the board, J14 with its pin 1 at
-66 mm from the left edge, J15 with its pin 1 at 100 mm, both 10 mm from the top edge (pin row of pin 1).
-The space above the main board near the headers was not checked for a daughterboard that plugs on
-directly: the controller board stands approximately 16 mm high beside them, and the mounting holes H1 and
-H2 are in the top corners. A daughterboard on a ribbon cable has no limit from the main board.
+Only the header position is defined. Second layout of revision O (150 mm x 100 mm): the headers are at the
+bottom edge of the board, J14 (RADAR 1) with its pin 1 at 131.0 mm from the left edge, J15 (RADAR 2) with its pin 1
+at 97.0 mm, both 92.2 mm from the top edge (pin row of pin 1, the row of the odd pins, the upper row). The bodies are
+from 88.5 mm to 98.4 mm from the top edge; the bottom edge is at 100 mm. A ribbon cable leaves the plug toward the
+front and folds down past the bottom edge: it does not cross the emitters (top edge), the view of the cameras or the
+USB-C plugs (left edge). On the unit the K-LC2 daughterboard is probably on the side of camera A or below the board
+(enclosure README, issue #284); RADAR 1 is the port on that side.
+The space in front of the main board near the headers was not checked for a daughterboard that plugs on
+directly: the debug header J12 and the sync connector J13 are 11 mm to 16 mm above the headers, the antenna end of
+the controller board is 8 mm to the left of J15, and the mounting hole H4 is in the bottom right corner. A
+daughterboard on a ribbon cable has no limit from the main board.
 
 ### 7.5 Grounding
 

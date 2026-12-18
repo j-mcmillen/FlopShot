@@ -40,7 +40,7 @@ WASH YOUR HANDS AFTER YOU USE SOLDER PASTE. LEADED PASTE CONTAINS LEAD: DO NOT E
 
 | Item | Use | Note |
 | --- | --- | --- |
-| Hot plate, 200 x 200 mm or larger, with temperature control | Reflow of all surface-mount parts in one pass | The board is 130 x 114 mm. The owner's limit for the board is 190 x 190 mm, so a 200 x 200 mm plate is sufficient for every board of this design. |
+| Hot plate, 200 x 200 mm or larger, with temperature control | Reflow of all surface-mount parts in one pass | The board is 150 x 100 mm. The owner's limit for the board is 190 x 190 mm, so a 200 x 200 mm plate is sufficient for every board of this design. |
 | Hot-air tool (optional) | Correction of one part, removal of an emitter | |
 | Stencil for the front side (stainless steel, from the board maker) | Solder paste on the pads | Order it with the bare board. It uses the front paste layer (`F_Paste`). Three round copper marks (FID1 to FID3) help to align it. |
 | Solder paste, type 4: **leaded (Sn63Pb37) or low-temperature (Sn42Bi58)** | | See section 6.3. Lead-free SAC305 paste is not recommended: its usual peak temperature is at the limit of the emitters. |
@@ -64,14 +64,18 @@ WASH YOUR HANDS AFTER YOU USE SOLDER PASTE. LEADED PASTE CONTAINS LEAD: DO NOT E
 2. Find the optional sections that you do not need. The board shows each optional section with a
    dashed line and the word OPTIONAL. Section 7 tells you which parts are in each section. You can
    leave all the parts of an optional section out. **R59, R60, R65 and R66 are not optional: always install them.**
+   The clock, data and I2C resistors of the radar ports at the controller pins (R40, R43, R44, R100, R45 to R48,
+   R61, R62) are outside the dashed boxes. They are optional with their radar port (section 7).
 3. Read the reference and the value beside each part on the board (for example "R33 4.53k"). Where only
    the reference is shown, use the parts list. Where a reference is far from its part, a thin line joins
    it to the part. The test points show their number and, where there was space, the signal name (for
    example "TP3 SW"). The file `fab/rev-O/placement-smd-front.csv` gives the position of each surface-mount
    part, in millimetres from the upper-left corner of the board (y down).
+   In this guide, "top", "bottom", "left" and "right" are for the board with the text "THIS EDGE UP" at the
+   top (the emitters at the top). This is also the position of the board on the camera bar.
 4. Find these polarity marks:
-   - Emitters D10 to D21: a short white line on the cathode side of each footprint (the upper pad when
-     the text "IR STROBE" is at the bottom).
+   - Emitters D10 to D21: a short white line on the cathode side of each footprint (the lower pad, with
+     the text "THIS EDGE UP" at the top).
    - LEDs D3, D5, D8 and the diodes D1, D2, D4, D6, D7: the bar of the print is on the cathode side.
      The cathode of each LED has a green mark or a line on the part.
    - ICs U1 to U4, U9 to U11, U15: pin 1 has a dot or a notch on the part and a dot or an arrow on the board.
@@ -168,7 +172,7 @@ Solder the through-hole parts after the reflow. Solder the low parts first.
    | Sync output | J13, and the surface-mount parts U15, C105, R107 |
 
    The box header of each radar port has a key slot. The slot is on the side of the odd pins (1, 3, 5 ...),
-   the side nearer to the controller board. Install the header with the slot on that side.
+   the upper side (away from the bottom edge of the board). Install the header with the slot on that side.
 6. The two socket strips J2 and J3 (1 x 22). Put the controller board in the two strips before you
    solder them. Then the pins align. Solder one pin at each end, make sure that the strips are flat
    on the board, then solder the other pins. Remove the controller board before power.
@@ -198,10 +202,10 @@ No person did these checks on a real board.
 3. Measure the resistance between TP1 (VBANK) and TP3 (SW). Then change the positions of the two
    probes and measure again. A value of approximately 3 ohm in the two directions shows that the two
    emitters of one string are in the incorrect direction. Some kilohms are normal (lamp D8 with R39).
-4. Measure the resistance between the lower pad of R34 and ground. It must be approximately 10 kilohm.
-   R34 is above C103, right of the gate driver U1. A value of less than 1 kilohm is a fault that can
+4. Measure the resistance between the upper pad of R34 and ground. It must be approximately 10 kilohm.
+   R34 is below C103, left of the gate driver U1. A value of less than 1 kilohm is a fault that can
    keep the emitters on: do not apply power.
-5. Measure the resistance between the +15V rail (the right pad of R2) and ground. It must be more
+5. Measure the resistance between the +15V rail (the left pad of R2) and ground. It must be more
    than 1 kilohm after the bank is charged by the meter.
 6. Measure the resistance between each pin of the socket strips J2 and J3 and its two adjacent pins.
    No two adjacent pins may show a connection, except the ground pins (G) and the two 3V3 pins.
@@ -216,7 +220,7 @@ No person did these checks on a real board.
 
 1. Set a laboratory power supply to 5.0 V. Set its current limit to 50 mA.
 2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW). TP3 is at
-   the left end of the emitter block, adjacent to the lamp D8 (IR ON). Do not use TP4 (ISENSE) or the
+   the right end of the emitter block, below the lamp D8 (IR ON). Do not use TP4 (ISENSE) or the
    ground post TP24: they are near the MOSFET Q1.
 3. Look at the emitters through the camera of a telephone, in a room with little light. Compare also the
    brightness of the twelve emitters. All twelve must be approximately equal. An emitter that is darker
@@ -255,7 +259,7 @@ switch (a shorted MOSFET, a stuck gate driver or a solder bridge at the gate dri
 1. Do not install the controller board. Put a cover on the emitters.
 2. Put tape on TP3 (SW), so that no probe can touch it by accident.
 3. Set the laboratory power supply to 0 V. Set its current limit to 100 mA.
-4. Connect the positive output to the right pad of R2 (+15V), with a short soldered wire. Connect
+4. Connect the positive output to the left pad of R2 (+15V), with a short soldered wire. Connect
    the negative output to a ground post (TP23 to TP26).
 5. Increase the voltage slowly to 15 V. The current must decrease after the bank is charged. If the
    power supply stays at the current limit, stop and find the fault.
@@ -263,7 +267,7 @@ switch (a shorted MOSFET, a stuck gate driver or a solder bridge at the gate dri
 7. D3 (15V OK) must come on above approximately 13 V. D8 (IR ON) must stay dark. A very dim light
    that you see only in a dark room is the leakage current of Q1. A light that you see in room light
    is a fault: remove the power.
-8. Measure the gate driver supply at the left pad of R101 (DRV_VDD). It must be between 11 V and 12.6 V.
+8. Measure the gate driver supply at the right pad of R101 (DRV_VDD). It must be between 11 V and 12.6 V.
 9. If the radar ports are installed: measure pin 1 of J14 and J15 against ground (pin 2). It must be
    almost equal to the supply voltage.
 10. Set the supply to 0 V and disconnect it. Wait 30 seconds. TP1 must be less than 1 V.
@@ -287,8 +291,8 @@ charge current is up to 0.44 A for a short time after the power comes on.
 2. Before the first time, compare the pin labels of the controller board with the pin names printed beside
    the two socket rows (both rows, also the outer row J3). The order of the outer row was not checked on a real
    board.
-3. Install the controller board in J2 and J3. Its USB sockets are at the right edge. The antenna end
-   is at the text "< ANTENNA END" (the left end of the socket rows).
+3. Install the controller board in J2 and J3. Its USB sockets are at the left edge. The antenna end
+   is at the text "ANTENNA END >" (the right end of the socket rows).
 4. Connect the controller board to the computer. Do not connect the USB-C power supply.
 5. The firmware for revision N operates cameras A and B, the flash, ARM, the bank sense and the
    microphone trigger on revision O without a change (the same pins). If no radar daughterboard is
@@ -323,7 +327,8 @@ revision O also: the emitters, the string resistors, the bank and the switch are
   this type of paste, not a measured profile for this board.
 - The electret capsule (MK1) gives approximately the same sensitivity as the microphone of revision N
   (datasheet values). The trigger levels of the gain header were not measured.
-- The bank capacitors are 16 mm tall. Calculated: they shade only the edge of the beam of the outer
-  strings (approximately 44 degrees from the axis, against the 45 degree half-intensity angle). Not measured.
+- The bank capacitors are 16 mm tall. Calculated (second layout, `generator/shading.py`): nothing shades the
+  beam inside 50 degrees from the axis, against the 45 degree half-intensity angle. A can of 20 mm would shade
+  from 42.7 degrees. Not measured.
 - The order of the outer pin row (J3) of the controller board was taken from the seller's sheet. Check it on
   the real board before you install it.
