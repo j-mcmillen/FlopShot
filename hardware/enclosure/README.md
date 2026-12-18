@@ -13,6 +13,7 @@ The owner printed the camera bar of revision 2 and installed the two cameras in 
 Camera bar revision 3 and tower revision 2 (issue #282) are designed and checked by the script. No person printed them.
 In revision 3 the board is on the camera bar, upside down, with the emitters level with the cameras. The camera mounts are the same as in revision 2.
 The dimensions of the board come from the KiCad file of revision N. The script reads the positions from this file.
+Revision O of the board (150 mm x 100 mm, second layout of 18 December 2026) does not fit camera bar revision 3. It needs a new camera bar (issue #321). On that bar, revision O mounts the right way up: its emitters are at the top edge, J4 (CAM A) on the right and J5 (CAM B) on the left, seen from the front. The board README (section "Second layout") gives the positions and the requirements for the new bar. This script is not changed.
 The dimensions of the camera come from the drawing in the manual of the Innomaker U20CAM-9281M.
 The positions of the cameras come from [the camera geometry study](../../software/docs/camera-geometry-study.md), section 13 (requirements E1 to E4 and E10). Revision 1 of the camera bar had a baseline of 200 mm and is not in this folder.
 A screw M2 goes through the holes of the camera of the owner and a screw M3 does not (11 December 2026).
@@ -188,7 +189,7 @@ If the image of a camera is not upright, remove the camera, turn it and install 
 
 1. Open `make_enclosure.py`.
 2. Change the values in the section `PARAMETERS`.
-3. Run `python3 make_enclosure.py` (add `--render` for the pictures). The script needs `cadquery`, `trimesh` and `shapely`. It reads `../timing-strobe-board/timing-strobe-board.kicad_pcb`.
+3. Run `python3 make_enclosure.py` (add `--render` for the pictures). The script needs `cadquery`, `trimesh` and `shapely`. It reads the board of revision N, `../timing-strobe-board/archive/rev-N/timing-strobe-board.kicad_pcb`. The project folder holds revision O, which does not fit this enclosure.
 4. The script makes the files again and does the checks. A check that fails stops the script with an error.
 
 The checks of the script (77 checks in this commit; all pass):
