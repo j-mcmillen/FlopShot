@@ -130,7 +130,8 @@ log = logging.getLogger(__name__)
 #: 0.8.0: detector 1.7.0, a ball with dark marks (issue #295).
 #: 0.9.0: the measured spin of a marked ball (Vision 8, issues #103 and #104; spin step
 #: ``spin.SPIN_VERSION`` 1.0.0). A ball that is not marked gives the results of 0.8.0.
-ANALYSIS_VERSION = "0.9.0"
+#: 0.9.1: detector 1.8.0, the saturated ball (issue #302).
+ANALYSIS_VERSION = "0.9.1"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
