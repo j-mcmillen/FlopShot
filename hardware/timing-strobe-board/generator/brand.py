@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """FlopShot artwork for the silkscreen: wordmark, golf club and ball, as plain polygons.
 Everything is built in millimetres with y pointing up; put() writes it onto a board layer.
-Run on its own to preview:  python3 brand.py preview.png"""
+Run on its own to preview:  python3 brand.py preview.png
+
+This is the original source of the artwork. It needs the Montserrat font (SIL Open Font License), shapely and
+fonttools. Rev O does not run it: logo.py places a copy of the finished shapes (art/flopshot-logo.json, taken from the
+rev N board file), which needs no font. If you change the artwork here, make the board of rev N or a new board with it,
+then run 'logo.py --extract' on that board file to update the copy."""
 import math
 from shapely.geometry import Polygon, LineString, Point, MultiPolygon
 from shapely.ops import unary_union
