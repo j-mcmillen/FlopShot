@@ -5,8 +5,12 @@ a whole shot frame and gives centres only. The tee watcher needs the radius too 
 pixels into millimetres), works on a small region around the tee zone, and must find a ball
 that touches the tee. Thus it uses the same first steps as ``ballfind`` (median background,
 small box filter, threshold above the background, connected components) and then a different
-shape test. The background and the threshold use the functions of the first detector of the
-analysis (``flopshot.analysis.detect.regions``), with the values of the tee watcher below:
+shape test. The threshold uses ``bright_threshold`` of the first detector of the analysis
+(``flopshot.analysis.detect.regions``). The background is the value of its ``background_level``
+(the median of each ``TEE_BACKGROUND_STEP``-th pixel of each ``TEE_BACKGROUND_STEP``-th row),
+but ``find_spots`` calculates it with ``median_int`` (issue #300, the time of a frame): a change
+of ``background_level`` does not change the tee watcher. The two must give the same value
+(``tests/test_teewatch_finder.py``). The values of the tee watcher are below:
 
 0. Dark marks on the ball (issue #135): the small holes of each bright region and the narrow
    dents of its outline are filled (``fill_holes``, ``fill_dents``; the constants
@@ -30,7 +34,10 @@ analysis (``flopshot.analysis.detect.regions``), with the values of the tee watc
    thin tee under it passes (the tee covers a small arc of the ring); a square or a long bar
    fails (its corners or its sides cover a large part of the ring). The gap between the disc
    and the ring is relative to the radius (a fixed gap in pixels lets small squares pass),
-   and a small disc needs a larger dark part of the ring.
+   and a small disc needs a larger dark part of the ring. A ball that is lit from one side
+   gives a lit part that is narrower than high: its two ends cross the inner ring, not the
+   outer ring. A disc also passes when the outer ring is dark, the inner ring is half dark or
+   more, and the inner ring has 3 lit arcs or fewer (a square has 4: ``TEE_RING_LONG_*``).
 4. The disc is removed from the region (peeled), and the remainder is searched again. Thus two
    balls that touch give two spots, and the thin tee is left over and ignored.
 5. The radius of each spot is measured again on the image without smoothing, at half the
@@ -68,11 +75,12 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from flopshot.analysis.detect.regions import background_level, bright_threshold
+from flopshot.analysis.detect.regions import bright_threshold
 
 # --- Tuning constants (FIRST VALUES) -----------------------------------------------------------
 
-# Step of the sub-sampling for the background estimate (median of every Nth pixel and row).
+# Step of the sub-sampling for the background estimate (median of every Nth pixel and row:
+# the value of ``regions.background_level`` with this step, see ``find_spots``).
 TEE_BACKGROUND_STEP = 4
 # Smoothing box size (pixels) before the threshold. Smaller than in ballfind (5) so that the
 # radius of the ball image is less biased by the blur.
@@ -98,6 +106,24 @@ TEE_RING_MIN_DARK = 0.8
 # a few pixels from the disc, thus the corners of a small square reach less of the ring.
 TEE_RING_SMALL_R_PX = 12.0
 TEE_RING_MIN_DARK_SMALL = 0.88
+# A ball that is lit from one side (issue #300): the side away from the strobe is dark, thus
+# the lit part is narrower than high. Its largest disc is half of its width, and its two ends
+# (on the outline of the ball) cross the inner ring but not the outer ring. In the synthetic
+# scenes, camera B at 0.5 m (the strobe 38 degrees from the camera, seen from the ball): the
+# dark part of the inner ring is 0.61 to 0.63, of the outer ring 0.98 to 1.0; both together
+# only 0.805 to 0.812. A disc with a radius of ``TEE_RING_SMALL_R_PX`` or more thus also
+# passes when the outer ring is ``TEE_RING_LONG_OUTER`` dark or more, the inner ring
+# ``TEE_RING_LONG_INNER`` dark or more, and the lit samples of the inner ring are in
+# ``TEE_RING_LONG_ARCS`` arcs or fewer (dark gaps of ``TEE_RING_ARC_GAP`` samples or fewer
+# do not separate two arcs). The outer ring of a square (also with dark holes), of a bar
+# and of fingers below the ball is 0.81 dark or less: the corners and the sides reach it.
+# A square with round or cut corners (the outer ring can be dark) has 4 arcs on the inner
+# ring, a pentagon 5; a lit part that is narrower than high has 2 (its two ends), and a
+# third for a tee that is not at an end.
+TEE_RING_LONG_OUTER = 0.92
+TEE_RING_LONG_INNER = 0.5
+TEE_RING_LONG_ARCS = 3
+TEE_RING_ARC_GAP = 2
 # The thin vertical part of a region (the tee under the ball) is removed with a horizontal
 # opening of this width: a fraction of the ball radius plus the growth of the region by the
 # blur (a tee is approximately 0.25 R to 0.4 R wide; a finger 0.6 R or more, and more when it
@@ -197,11 +223,42 @@ def ring_min_dark(r: float) -> float:
     return TEE_RING_MIN_DARK_SMALL if r < TEE_RING_SMALL_R_PX else TEE_RING_MIN_DARK
 
 
-def _runs(row: np.ndarray) -> list[tuple[int, int]]:
-    """The runs of non-zero pixels of a row: (first, last) column."""
-    padded = np.concatenate(([0], (row != 0).astype(np.int8), [0]))
-    edges = np.flatnonzero(np.diff(padded))
-    return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+def median_int(values: np.ndarray, offset: int = 0) -> float:
+    """The same value as ``np.median(values)`` for a non-empty array of integers that are
+    ``-offset`` or more, from a count of each value (issue #300, the time of a frame:
+    ``np.median`` sorts a part of the array, which takes longer for large arrays).
+
+    Limits of the input (the function does not check them): ``values`` has an integer dtype
+    (a float array raises TypeError in ``np.bincount``); it is not empty (an empty array gives
+    a wrong value, not NaN as ``np.median``); each value plus ``offset`` is 0 or more (a
+    negative value raises ValueError); the largest value plus ``offset`` is small (the count
+    array has that many elements: use it for uint8 values or for the difference of two uint8
+    images with ``offset`` 255, as the callers do)."""
+    flat = values.ravel()
+    counts = np.cumsum(np.bincount(flat + offset if offset else flat))
+    n = flat.size
+    lo = int(np.searchsorted(counts, (n - 1) // 2, side="right"))
+    hi = int(np.searchsorted(counts, n // 2, side="right"))
+    return (lo + hi) / 2.0 - offset
+
+
+def _row_runs(body: np.ndarray, y0: int) -> list[list[tuple[int, int]]]:
+    """The runs of non-zero pixels, (first, last) column, of each row of ``body`` from row
+    ``y0``, all rows at once (issue #300, the time of a frame: one row at a time took
+    approximately 1 ms for a tee)."""
+    sub = body[y0:] != 0
+    rows = sub.shape[0]
+    out: list[list[tuple[int, int]]] = [[] for _ in range(rows)]
+    if rows == 0:
+        return out
+    padded = np.zeros((rows, sub.shape[1] + 2), np.int8)
+    padded[:, 1:-1] = sub
+    step = np.diff(padded, axis=1)
+    sy, sx = np.nonzero(step == 1)
+    _, ex = np.nonzero(step == -1)  # the same rows, in the same sequence
+    for y, a, b in zip(sy.tolist(), sx.tolist(), ex.tolist(), strict=True):
+        out[y].append((a, b - 1))
+    return out
 
 
 def _trace_stem(body: np.ndarray, spot: Spot) -> tuple[np.ndarray, int]:
@@ -216,8 +273,10 @@ def _trace_stem(body: np.ndarray, spot: Spot) -> tuple[np.ndarray, int]:
     lo, hi = spot.x - half, spot.x + half  # the columns that the stem must touch
     below = spot.y + spot.r + max(TEE_BALL_EDGE[0], TEE_BALL_EDGE[1] * spot.r)
     last = -1
-    for y in range(max(0, math.floor(spot.y)), h):
-        runs = [(a, b) for a, b in _runs(body[y]) if a <= hi + 1 and b >= lo - 1]
+    y0 = max(0, math.floor(spot.y))
+    all_runs = _row_runs(body, y0)
+    for y in range(y0, h):
+        runs = [(a, b) for a, b in all_runs[y - y0] if a <= hi + 1 and b >= lo - 1]
         if not runs:
             if last >= 0 or y > below:
                 break
@@ -287,33 +346,88 @@ def fill_holes(comp: np.ndarray, r_max: float) -> np.ndarray:
     if n <= 2:
         return out  # no hole
     outside = int(labels[0, 0])
-    holes = [i for i in range(1, n) if i != outside]
-    filled = int(np.count_nonzero(comp)) + int(stats[holes, cv2.CC_STAT_AREA].sum())
+    areas = stats[:, cv2.CC_STAT_AREA]
+    hole = np.ones(n, dtype=bool)
+    hole[[0, outside]] = False  # label 0: the region itself
+    filled = int(np.count_nonzero(comp)) + int(areas[hole].sum())
     limit = TEE_HOLE_MAX_FRACTION * min(filled, math.pi * r_max * r_max)
-    small = [i for i in holes if stats[i, cv2.CC_STAT_AREA] <= limit]
-    if small:
-        out[np.isin(labels, small)] = 1
+    small = hole & (areas <= limit)
+    if small.any():
+        out[small[labels]] = 1  # a table of the labels (issue #300, the time of a frame)
     return out
 
 
-def _ring_dark_fraction(comp: np.ndarray, cx: float, cy: float, r: float) -> float:
-    """Fraction of the ring samples around (cx, cy) that are not in the region ``comp``.
+@dataclass(frozen=True, slots=True, eq=False)
+class Ring:
+    """The ring of a disc (step 3): the dark parts of the inner and of the outer ring, and the
+    samples of the inner ring (True: lit)."""
 
-    Samples outside ``comp`` (the bounding box of the region) are dark by definition.
-    """
+    inner: float
+    outer: float
+    inner_lit: np.ndarray
+
+    def arcs(self) -> int:
+        """The number of lit arcs of the inner ring (``lit_arcs``)."""
+        return lit_arcs(self.inner_lit)
+
+
+def lit_arcs(lit: np.ndarray) -> int:
+    """The number of lit arcs of a ring (``lit``: its samples, in sequence around the circle).
+    A dark gap of ``TEE_RING_ARC_GAP`` samples or fewer does not separate two arcs."""
+    if lit.all():
+        return 1
+    if not lit.any():
+        return 0
+    dark = (~lit).astype(np.int8)
+    start = int(np.flatnonzero(lit)[0])
+    seq = np.concatenate((dark[start:], dark[:start], [0]))  # starts with a lit sample
+    edges = np.flatnonzero(np.diff(seq))
+    gaps = edges[1::2] - edges[::2]  # the lengths of the dark runs
+    return max(1, int(np.count_nonzero(gaps > TEE_RING_ARC_GAP)))
+
+
+def ring_dark_parts(comp: np.ndarray, cx: float, cy: float, r: float) -> Ring:
+    """The ring around (cx, cy) (``TEE_RING_INNER``, ``TEE_RING_OUTER``; ``r``: the radius of
+    the disc) in the region ``comp``: a sample in the region is lit. Samples outside ``comp``
+    (the bounding box of the region) are dark by definition."""
     h, w = comp.shape
-    dark = 0
-    total = 0
-    for add, scale in (TEE_RING_INNER, TEE_RING_OUTER):
-        rr = r + max(add, scale * r)
-        xs = np.rint(cx + rr * _COS).astype(np.int64)
-        ys = np.rint(cy + rr * _SIN).astype(np.int64)
-        inside = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
-        lit = np.zeros(xs.shape, dtype=bool)
-        lit[inside] = comp[ys[inside], xs[inside]] != 0
-        dark += int(np.count_nonzero(~lit))
-        total += xs.size
-    return dark / total
+    # Both rings at once (issue #300, the time of a frame): row 0 inner, row 1 outer.
+    rr = np.array([[r + max(add, scale * r)] for add, scale in (TEE_RING_INNER, TEE_RING_OUTER)])
+    xs = np.rint(cx + rr * _COS).astype(np.int64)
+    ys = np.rint(cy + rr * _SIN).astype(np.int64)
+    inside = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
+    lit = np.zeros(xs.shape, dtype=bool)
+    lit[inside] = comp[ys[inside], xs[inside]] != 0
+    size = lit.shape[1]
+    inner, outer = (1.0 - n / size for n in np.count_nonzero(lit, axis=1).tolist())
+    return Ring(inner, outer, lit[0])
+
+
+def ring_passes(ring: Ring, r: float) -> bool:
+    """The ring test of step 3 for a disc of radius ``r``: both rings together are
+    ``ring_min_dark`` dark or more; or, for a lit part that is narrower than high (a ball lit
+    from one side), see ``TEE_RING_LONG_OUTER``."""
+    if (ring.inner + ring.outer) / 2.0 >= ring_min_dark(r):
+        return True
+    return (
+        r >= TEE_RING_SMALL_R_PX
+        and ring.outer >= TEE_RING_LONG_OUTER
+        and ring.inner >= TEE_RING_LONG_INNER
+        and ring.arcs() <= TEE_RING_LONG_ARCS
+    )
+
+
+def _grid(y0: int, y1: int, x0: int, x1: int) -> tuple[np.ndarray, np.ndarray]:
+    """The row and the column numbers of a box, as ``np.ogrid[y0:y1, x0:x1]`` gives them (with
+    less time: issue #300, the time of a frame)."""
+    return np.arange(y0, y1)[:, None], np.arange(x0, x1)[None, :]
+
+
+def _mean_at(index: np.ndarray, base: int) -> float:
+    """The mean of ``index + base`` (integers; not empty): the same value as ``np.mean``, which
+    adds integers without error and divides once (issue #300, the time of a frame)."""
+    n = len(index)
+    return (int(index.sum()) + base * n) / n
 
 
 def _disc_fit(source: np.ndarray, dmax: float, px: float, py: float) -> tuple[float, float, float]:
@@ -323,13 +437,13 @@ def _disc_fit(source: np.ndarray, dmax: float, px: float, py: float) -> tuple[fl
     reach = dmax + 1.0
     x0, x1 = max(0, int(px - reach - 1)), min(w, int(px + reach + 2))
     y0, y1 = max(0, int(py - reach - 1)), min(h, int(py + reach + 2))
-    yy, xx = np.mgrid[y0:y1, x0:x1]
+    yy, xx = _grid(y0, y1, x0, x1)
     inside = (xx - px) ** 2 + (yy - py) ** 2 <= reach * reach
-    lit = inside & (source[y0:y1, x0:x1] != 0)
-    n = int(np.count_nonzero(lit))
+    ys, xs = np.nonzero(inside & (source[y0:y1, x0:x1] != 0))
+    n = len(xs)
     if n == 0:
         return 0.0, 0.0, 0.0
-    return float(xx[lit].mean()), float(yy[lit].mean()), math.sqrt(n / math.pi)
+    return _mean_at(xs, x0), _mean_at(ys, y0), math.sqrt(n / math.pi)
 
 
 def _plateau(dist: np.ndarray, dmax: float, px: float, py: float) -> tuple[float, float]:
@@ -342,11 +456,12 @@ def _plateau(dist: np.ndarray, dmax: float, px: float, py: float) -> tuple[float
     h, w = dist.shape
     x0, x1 = max(0, math.floor(px - reach)), min(w, math.ceil(px + reach) + 1)
     y0, y1 = max(0, math.floor(py - reach)), min(h, math.ceil(py + reach) + 1)
-    yy, xx = np.mgrid[y0:y1, x0:x1]
+    yy, xx = _grid(y0, y1, x0, x1)
     near = ((xx - px) ** 2 + (yy - py) ** 2 <= reach * reach) & (
         dist[y0:y1, x0:x1] >= dmax - TEE_PLATEAU_DEPTH_PX
     )
-    return float(xx[near].mean()), float(yy[near].mean())
+    ys, xs = np.nonzero(near)
+    return _mean_at(xs, x0), _mean_at(ys, y0)
 
 
 def fill_dents(
@@ -406,25 +521,47 @@ def _hull_dents(pts: np.ndarray, closed: bool) -> list[tuple[int, int, float]]:
                 b += n
             out.append((a, b, depth / 256.0))
         return out
-    # The same with numpy: all edges at once (most edges of a pixel outline have no point
-    # between their hull points).
-    order = np.sort(hull.ravel())
-    starts, ends = order[:-1], order[1:]
-    if closed:
-        starts, ends = order, np.append(order[1:], order[0] + n)
-    if len(starts) == 0:
+    # The same for each edge of the hull. Only an edge with outline points between its two
+    # hull points can be a dent (the hull points have the distance 0). The pixel positions are
+    # integers, thus the cross products are exact integers; only the length of the edge is a
+    # float (``np.hypot``). Python integers here, not many small numpy arrays: this path took
+    # approximately 110 us for each search (issue #300, the time of a frame).
+    order = np.sort(hull.ravel()).tolist()
+    edges = list(zip(order[:-1], order[1:], strict=True))
+    if closed and order:
+        edges.append((order[-1], order[0] + n))
+    edges = [(s, e) for s, e in edges if e - s >= 2]
+    if not edges:
         return []
-    count = ends - starts + 1
-    first = np.concatenate(([0], np.cumsum(count)[:-1]))
-    seg = np.repeat(np.arange(len(starts)), count)
-    idx = (np.repeat(starts, count) + np.arange(int(count.sum())) - np.repeat(first, count)) % n
-    p0 = pts[starts % n].astype(np.float64)
-    chord = pts[ends % n].astype(np.float64) - p0
-    rel = pts[idx].astype(np.float64) - p0[seg]
-    cross = np.abs(chord[seg, 0] * rel[:, 1] - chord[seg, 1] * rel[:, 0])
-    depth = np.maximum.reduceat(cross, first) / np.maximum(np.hypot(chord[:, 0], chord[:, 1]), 1e-9)
-    keep = np.flatnonzero(depth >= TEE_DENT_MIN_DEPTH_PX)
-    return [(int(starts[k]), int(ends[k]), float(depth[k])) for k in keep]
+    xy = pts.tolist()
+    chords = []
+    largest = []
+    for s, e in edges:
+        x0, y0 = xy[s % n]
+        x1, y1 = xy[e % n]
+        cx, cy = x1 - x0, y1 - y0
+        chords.append((cx, cy))
+        largest.append(
+            max(abs(cx * (xy[j % n][1] - y0) - cy * (xy[j % n][0] - x0)) for j in range(s + 1, e))
+        )
+    c = np.array(chords, dtype=np.float64)
+    length = np.maximum(np.hypot(c[:, 0], c[:, 1]), 1e-9)
+    out = []
+    for (s, e), m, d in zip(edges, largest, length.tolist(), strict=True):
+        depth = m / d
+        if depth >= TEE_DENT_MIN_DEPTH_PX:
+            out.append((s, e, depth))
+    return out
+
+
+def _part(pts: np.ndarray, a: int, b: int) -> np.ndarray:
+    """The points ``a`` to ``b`` (both included) of the closed outline ``pts``: the indices are
+    taken modulo its length. A slice when the part does not go over the end (issue #300, the
+    time of a frame)."""
+    n = len(pts)
+    if 0 <= a <= b < n:
+        return pts[a : b + 1]
+    return pts[np.arange(a, b + 1) % n]
 
 
 def _fill_dents_of(
@@ -444,7 +581,7 @@ def _fill_dents_of(
         if mouth <= 0.0:
             continue
         if mouth <= TEE_DENT_MOUTH * dmax and depth <= TEE_DENT_MAX_DEPTH * dmax:
-            cv2.fillPoly(out, [pts[np.arange(a, b + 1) % n].reshape(-1, 1, 2)], 1)
+            cv2.fillPoly(out, [_part(pts, a, b).reshape(-1, 1, 2)], 1)
         else:
             large.append((mouth, a, b))
     if level >= TEE_DENT_LEVELS:
@@ -454,9 +591,9 @@ def _fill_dents_of(
     # the part is at an end of the first, not of the second).
     add = math.ceil(TEE_DENT_MOUTH * dmax)
     for _, a, b in sorted(large, key=lambda e: -e[0]):
-        _fill_dents_of(out, pts[np.arange(a, b + 1) % n], dmax, level + 1, budget)
+        _fill_dents_of(out, _part(pts, a, b), dmax, level + 1, budget)
         if b - a + 2 * add < n:
-            wider = pts[np.arange(a - add, b + add + 1) % n]
+            wider = _part(pts, a - add, b + add)
             _fill_dents_of(out, wider, dmax, level + 1, budget)
 
 
@@ -483,8 +620,7 @@ def _peel(
         if dist is None:
             dist = cv2.distanceTransform(comp, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         _, dmax, _, (px, py) = cv2.minMaxLoc(dist)
-        centre = _plateau(dist, dmax, px, py) if plateau else None
-        dist = None  # the next disc: after the peel
+        this_dist, dist = dist, None  # the next disc: after the peel
         if dmax < r_min - 0.5:
             break
         if dmax > r_max + 1.0:
@@ -492,19 +628,23 @@ def _peel(
         cx, cy, r = _disc_fit(comp, dmax, px, py)
         if r == 0.0:
             break
-        sx, sy, sr = (cx, cy, r) if centre is None else _disc_fit(comp, dmax, *centre)
-        if sr == 0.0:
-            sx, sy, sr = cx, cy, r
         # The ring of the first disc is measured from the radius of the largest disc in the
         # region (not from ``r``, which the corners of a square make larger). The distance
         # transform gives the distance to the centre of the nearest dark pixel: half a pixel
         # more than the edge. After a peel, the rest of a second ball is cut where it touched
         # the first ball; its largest disc is too small, thus ``r`` is used.
         base = min(r, dmax - 0.5) if not spots else r
-        if _ring_dark_fraction(ring, cx, cy, base) < ring_min_dark(base):
+        if not ring_passes(ring_dark_parts(ring, cx, cy, base), base):
             if not spots:
                 return None  # the largest disc is not round: not a ball-like region
             break
+        # The spot: the disc around the centre of the plateau (after the ring test: a region
+        # that fails it needs no plateau; issue #300, the time of a frame).
+        sx, sy, sr = cx, cy, r
+        if plateau:
+            sx, sy, sr = _disc_fit(comp, dmax, *_plateau(this_dist, dmax, px, py))
+            if sr == 0.0:
+                sx, sy, sr = cx, cy, r
         if r_min <= sr <= r_max:
             spots.append(Spot(sx, sy, sr))
         peel_r = r + TEE_PEEL_ADD_PX
@@ -520,18 +660,18 @@ def _half_level_radius(image: np.ndarray, background: float, spot: Spot) -> floa
     reach = spot.r + TEE_EDGE_MARGIN_PX
     x0, x1 = max(0, int(spot.x - reach)), min(w, int(spot.x + reach) + 2)
     y0, y1 = max(0, int(spot.y - reach)), min(h, int(spot.y + reach) + 2)
-    yy, xx = np.ogrid[y0:y1, x0:x1]
+    yy, xx = _grid(y0, y1, x0, x1)
     d2 = (xx - spot.x) ** 2 + (yy - spot.y) ** 2
     window = image[y0:y1, x0:x1]
     core = window[d2 <= (TEE_CORE_FRACTION * spot.r) ** 2]
     if core.size == 0:
         return spot.r
-    level = (background + float(np.median(core))) / 2.0
+    level = (background + median_int(core)) / 2.0
     # Dark marks in the core: the ball level is the median of the core pixels at or above the
     # first half level (the same value for a ball without marks).
     core = core[core >= level]
     if core.size:
-        level = (background + float(np.median(core))) / 2.0
+        level = (background + median_int(core)) / 2.0
     if level - background < TEE_ABOVE_BACKGROUND / 2.0:
         return spot.r
     mask = ((d2 <= reach * reach) & (window >= level)).astype(np.uint8)
@@ -549,7 +689,10 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
     """
     if image.dtype != np.uint8 or image.ndim != 2 or image.size == 0:
         raise ValueError("find_spots needs a non-empty 2-D uint8 image")
-    background = background_level(image, TEE_BACKGROUND_STEP)
+    # The value of ``regions.background_level(image, TEE_BACKGROUND_STEP)`` (the median of each
+    # step-th pixel), counted (issue #300). The two must give the same value: a change of one
+    # needs the same change of the other (``tests/test_teewatch_finder.py``).
+    background = median_int(image[::TEE_BACKGROUND_STEP, ::TEE_BACKGROUND_STEP])
     threshold = bright_threshold(background, TEE_ABOVE_BACKGROUND, TEE_MIN_LEVEL)
     if threshold >= 255:
         return FindResult((), background, 255)
@@ -584,7 +727,7 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
             region = smooth[y : y + h, x : x + w][comp[1:-1, 1:-1] != 0]
             if region.size == 0:
                 continue  # never for a component (it has pixels); no percentile of nothing
-            high = float(np.percentile(region, TEE_HIGH_PERCENTILE))
+            high = percentile(region, TEE_HIGH_PERCENTILE)
             level = (background + high) / 2.0
             if level > threshold:
                 bright = np.zeros_like(comp)
@@ -599,6 +742,28 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
             r = _half_level_radius(image, background, spot)
             spots.append(Spot(spot.x, spot.y, r if r_min <= r <= r_max else spot.r, s.extra))
     return FindResult(tuple(spots), background, threshold)
+
+
+def percentile(values: np.ndarray, p: float) -> float:
+    """The same value as ``np.percentile(values, p)`` (linear interpolation) for a non-empty
+    1-D array, with a partial sort: ``np.percentile`` takes more time for the small arrays of
+    step 7 (issue #300, the time of a frame).
+
+    Limits of the input (the function does not check them): ``values`` is a 1-D array of
+    integers (the caller gives uint8 pixels) and is not empty (an empty array raises
+    IndexError, not the NaN of ``np.percentile``); ``p`` is 0 to 100. A 2-D array is not
+    flattened as by ``np.percentile`` (the partial sort is along the last axis), and a float32
+    array can give a value that differs from ``np.percentile`` in the last bits."""
+    n = values.size
+    q = np.true_divide(p, 100)
+    virtual = q * (n - 1)
+    lo = int(np.floor(virtual))
+    hi = min(lo + 1, n - 1)
+    part = np.partition(values, [lo, hi]) if hi != lo else np.partition(values, lo)
+    a, b = float(part[lo]), float(part[hi])
+    t = float(virtual - lo)
+    # The interpolation of numpy (``_lerp``): from the nearer of the two values.
+    return b - (b - a) * (1.0 - t) if t >= 0.5 else a + (b - a) * t
 
 
 def _edges(x: int, y: int, w: int, h: int, shape: tuple[int, ...]) -> tuple[bool, bool, bool, bool]:

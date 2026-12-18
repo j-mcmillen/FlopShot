@@ -83,6 +83,7 @@ from flopshot.teewatch.finder import (
     TEE_RING_SAMPLES,
     TEE_STEM_MAX_LENGTH,
     find_spots,
+    median_int,
 )
 from flopshot.teewatch.gone import GONE_MAX_FRAMES, Seen, decide_gone
 from flopshot.teewatch.hints import hint_for
@@ -611,10 +612,13 @@ class TeeWatcher:
             return False
         change = search.astype(np.int16) - prev.astype(np.int16)
         sample = change[::2, ::2]
-        median = np.median(sample)
+        # The values of np.median, counted (``median_int``, issue #300: the time of a frame).
+        median = median_int(sample, 255)
         change -= np.int16(median)
-        # The camera noise (review finding N3): a robust sigma of the change image.
-        sigma = 1.4826 * float(np.median(np.abs(sample - median)))
+        # The camera noise (review finding N3): a robust sigma of the change image. The
+        # deviations from a median of half a grey level are counted in half grey levels.
+        doubled = np.abs(2 * sample.astype(np.int32) - round(2 * median))
+        sigma = 1.4826 * (median_int(doubled) / 2.0)
         level = max(float(SCENE_CHANGE_LEVEL), SCENE_NOISE_FACTOR * sigma)
         moved = (np.abs(change) >= level).astype(np.uint8)
         x, y, r = ball

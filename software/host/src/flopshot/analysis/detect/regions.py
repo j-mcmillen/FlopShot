@@ -22,11 +22,14 @@ sphere outline (calibration-fixture-spec.md section 14.2).
    is a region. Regions in the area limits do not change.
 
 Steps 1 and 2 are the first steps of the ball finder of the checks
-(``flopshot.core.ballfind``) with the same values, and the tee watcher
-(``flopshot.teewatch.finder``) uses the same functions with its own values. Thus the three
-finders share ``background_level``, ``bright_threshold`` and ``moment_ratio``. The ball finder
-of the checks smooths the image with a box filter of 5 px before the threshold; this stage does
-not (section 7.3 step 2), because a box filter moves the edge of a shaded ball image.
+(``flopshot.core.ballfind``) with the same values. Thus the two finders share
+``background_level``, ``bright_threshold`` and ``moment_ratio``. The tee watcher
+(``flopshot.teewatch.finder``) uses ``bright_threshold`` with its own values; it calculates the
+value of ``background_level`` with its own function (``finder.median_int``, issue #300: the
+time of a frame), thus a change of ``background_level`` does not change the tee watcher. The
+ball finder of the checks smooths the image with a box filter of 5 px before the threshold;
+this stage does not (section 7.3 step 2), because a box filter moves the edge of a shaded ball
+image.
 
 All thresholds are first values (section 7.3). No I/O, no state. NumPy and OpenCV only.
 """
@@ -120,7 +123,12 @@ class RegionSearch:
 
 
 def background_level(image: np.ndarray, step: int = BACKGROUND_STEP) -> float:
-    """The background level: the median of each ``step``-th pixel of each ``step``-th row."""
+    """The background level: the median of each ``step``-th pixel of each ``step``-th row.
+
+    The tee watcher calculates the same value with ``finder.median_int`` (issue #300), with
+    its step ``finder.TEE_BACKGROUND_STEP``. The two must give the same value: a change here
+    needs the same change in ``flopshot.teewatch.finder.find_spots``
+    (``tests/test_teewatch_finder.py`` compares them)."""
     return float(np.median(image[::step, ::step]))
 
 
