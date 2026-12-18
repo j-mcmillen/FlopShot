@@ -71,8 +71,8 @@ WORSE_PX = 0.3
 PROBE_NEAR_FRACTION = 0.25
 #: The ``scene`` of the row of all the circles of one frame (``frame_row``).
 FRAME = "frame"
-#: ``compare``: the limit of a given circle (vision-design.md section 7.3, step 7): a refined
-#: circle.
+#: ``compare``: the limit of a given refined circle (vision-design.md section 7.3, step 7;
+#: ``limit_px``).
 LIMIT_PX = 1.0
 #: ``compare``: a circle of the second file is "also in the first" if the first file has a
 #: circle within this distance (px) in the same frame.
@@ -173,18 +173,23 @@ def render(
 
 
 def shot(
-    distance_m: float, seed: int, albedo: float | None, orientation: int
+    distance_m: float,
+    seed: int,
+    albedo: float | None,
+    orientation: int,
+    strobe: float = STROBE_FACTOR,
 ) -> tuple[Any, dict[str, np.ndarray]]:
-    """One shot of the set (``DISTANCES_M``, ``ORIENTATIONS``, ``STROBE_FACTOR``): the unit
-    (with the truth) and the frames of the two cameras. ``albedo`` ``None``: the plain ball."""
+    """One shot of the set (``DISTANCES_M``, ``ORIENTATIONS``): the unit (with the truth) and
+    the frames of the two cameras with the strobe factor ``strobe``. ``albedo`` ``None``: the
+    plain ball."""
     from flopshot.synth.study.marking import fragment as fr
 
     unit = fr.make_unit(distance_m)
     di = DISTANCES_M.index(distance_m)
     if albedo is None:
-        return unit, render(unit, di, seed, PLAIN, -1, None)
+        return unit, render(unit, di, seed, PLAIN, -1, None, strobe)
     rots = fr.random_rotations(np.random.default_rng([int(seed), 1]), ORIENTATIONS)
-    return unit, render(unit, di, seed, f"{albedo:g}", orientation, rots[orientation])
+    return unit, render(unit, di, seed, f"{albedo:g}", orientation, rots[orientation], strobe)
 
 
 def frames(
@@ -392,7 +397,17 @@ def _describe(row: dict[str, Any] | None) -> str:
 
 
 def limit_px(circle: dict[str, Any]) -> float:
-    """The limit of the centre error of a given circle (see ``LIMIT_PX``)."""
+    """The limit of the centre error of a given circle (vision-design.md section 7.3, step 7):
+    ``LIMIT_PX``, and ``classic.SATURATED_STEP5_LIMIT_FRACTION`` x r for the circle of step 5 of
+    a saturated ball (``classic.SATURATED_FIT_FRACTION``). The circle of step 5 of a ball that is
+    not saturated has no stated limit; it gets ``LIMIT_PX`` here."""
+    from flopshot.analysis.detect.classic import (
+        SATURATED_FIT_FRACTION,
+        SATURATED_STEP5_LIMIT_FRACTION,
+    )
+
+    if not circle["refined"] and circle["saturated_fraction"] >= SATURATED_FIT_FRACTION:
+        return SATURATED_STEP5_LIMIT_FRACTION * circle["r"]
     return LIMIT_PX
 
 

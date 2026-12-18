@@ -42,14 +42,17 @@ Steps (all thresholds are first values):
    Version 1.8.0 (issue #302): a saturated ball (``SATURATED_FIT_FRACTION``, 0.7 or more of the
    pixels of the refined disc at 255). If the two circles of step 6 are not used with the limit
    3, they are tried again with the limit ``FIT_RATIO_MAX_SATURATED`` (6) for a saturated disc
-   (``_observe_step5``; ``_observe`` of step 10 uses this limit at once). In ``balls_in_region``
-   a circle that passed only with this limit comes after step 12 (step 12 runs as for a region
-   without an observation; its result is used if it gives one). With this limit, a saturated
-   refined disc that the gate of the shift refuses, and whose radius is larger than that of step
-   5, also gets the second run of step 6b (the circle of step 5 of a saturated ball is too
-   small). The circle of step 5 of a saturated ball is never given without a refinement (its
-   error was 1.4 px to 2.1 px, more than the limit of 1 px of section 7.3, with an uncertainty
-   of 1.17 px).
+   (``_observe_step5``; ``_observe`` of step 10 uses this limit at once). With this limit, a
+   saturated refined disc that the gate of the shift refuses, and whose radius is larger than
+   that of step 5, also gets the second run of step 6b (the circle of step 5 of a saturated ball
+   is too small). If no refinement is used, the circle of step 5 of a saturated ball is given
+   with the strict gate as before, with the larger bias ``EDGE_BIAS_FRACTION_SATURATED`` in its
+   uncertainty (step 7) and the larger limit of its error of section 7.3
+   (``SATURATED_STEP5_LIMIT_FRACTION``; review of pull request #312, finding F2: the fit ratio
+   does not separate a correct refinement from a wrong one, thus a larger limit of the fit
+   ratio is not a correction). In ``balls_in_region`` a circle that passed only with the limit
+   of a saturated disc, and the circle of step 5 of a saturated ball, come after step 12 (step
+   12 runs as for a region without an observation; its result is used if it gives one).
 6b. A ball image that the edge of the frame cuts (version 1.6.0, issue #241; ``_refine``,
    ``cut_part``). The circle of step 5 of a cut image is too small and inside the frame, thus
    the gate of the shift of step 6a refused a refinement that was correct. Only if the frame
@@ -71,7 +74,8 @@ Steps (all thresholds are first values):
      0.020 x ``r`` to 0.023 x ``r`` at 0.5 m and 0.014 x ``r`` to 0.017 x ``r`` at 0.7 m on
      synthetic frames, the profile ``default`` and the study profile, a normal and a saturated
      ball; the largest error is 0.05 x ``r`` for the profile ``default`` and 0.09 x ``r`` for
-     the study profile).
+     the study profile). Version 1.8.0: the bias of a saturated ball (``SATURATED_FIT_FRACTION``)
+     is ``EDGE_BIAS_FRACTION_SATURATED`` (0.03) x ``r``.
 8. ``confidence = (arc_deg / 360) x exp(-e / 0.5 px) x min(1, contrast / 80)``. ``e``: the
    RMS of the circle fit (step 5 circle), or ``0.5 px x max(0, q - 1)`` (refined circle: the
    edge points of a ball lit from the side are not on a circle, the fit of the refinement
@@ -198,9 +202,10 @@ DETECTOR_NAME = "classic"
 #: (steps 4, 5a, 6 and 6a; steps 10 and 11 use the same steps 4 to 6a). A line without a mark
 #: keeps its point; some plain regions change (vision-design.md section 7.3). 1.8.0 (issue #302):
 #: the saturated ball (``SATURATED_FIT_FRACTION``): the limit of the fit ratio of step 6a is
-#: ``FIT_RATIO_MAX_SATURATED``, and the circle of step 5 is not given without the refinement;
-#: in step 10 a refined circle of step 5 with the larger arc replaces the circle of the search of
-#: the same ball image.
+#: ``FIT_RATIO_MAX_SATURATED``, and the circle of step 5 without the refinement has the larger
+#: bias ``EDGE_BIAS_FRACTION_SATURATED`` in its uncertainty; in step 10 the refined circle of
+#: steps 4 to 8 replaces a circle of the search if a refinement from that circle does not stay
+#: there (the same ball image, ``_replace_same_image``).
 DETECTOR_VERSION = "1.8.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -283,6 +288,14 @@ FIT_RATIO_MAX = 3.0
 #: limited to ``FIT_RATIO_MAX`` (the error does not grow with the fit ratio above 3 in this set).
 SATURATED_FIT_FRACTION = 0.7
 FIT_RATIO_MAX_SATURATED = 6.0
+#: Step 6a (version 1.8.0, review of pull request #312, finding F1): a refinement with a fit
+#: ratio above ``FIT_RATIO_MAX`` (thus used only with ``FIT_RATIO_MAX_SATURATED``) is used only if
+#: a run from its result moves the centre and the radius by this part of its radius or less
+#: (``_saturated_move``; 2 px at 0.5 m). A refinement over two ball images that overlap moves
+#: on: measured 0.066 x r to 0.36 x r (3.3 px to 19.9 px, synthetic frames) for a refinement
+#: more than 1.5 px wrong, against 0.019 x r (1.03 px) or less for a refinement within 1 px of
+#: the truth. See vision-design.md section 7.3, step 6a.
+SATURATED_AGREE_FRACTION = 0.04
 #: Step 7, a refined circle: the part of the model error relative to the radius (it covers
 #: the motion blur and the other errors of the model that remain on synthetic frames), its
 #: growth with the excess of the fit ratio over 1, and the part of a saturated ball (times the
@@ -292,6 +305,17 @@ MODEL_SIGMA_FRACTION = 1.0e-3
 FIT_RATIO_GAIN = 12.0
 SATURATION_SIGMA_FRACTION = 3.0e-3
 EDGE_BIAS_FRACTION = 0.02
+#: Step 7, the circle of step 5 of a saturated ball (``SATURATED_FIT_FRACTION`` or more of its
+#: disc at 255; version 1.8.0, issue #302, review of pull request #312, finding F2): the bias
+#: relative to the radius. The edge is inside the saturated disc, thus the circle is too small
+#: and its centre moves: on the stress sets of ``flopshot.synth.study.marking.stress`` (synthetic
+#: frames, the strobe 2 to 4 times, detectors 1.6.1 and 1.7.0) its error is 0.019 x ``r`` to
+#: 0.035 x ``r`` (1.1 px to 2.05 px), up to 1.76 x the uncertainty with ``EDGE_BIAS_FRACTION``.
+EDGE_BIAS_FRACTION_SATURATED = 0.03
+#: The limit of the error of the centre of the circle of step 5 of a saturated ball, relative to
+#: the radius (vision-design.md section 7.3, step 7; 2.3 px at 0.5 m). The limit of a refined
+#: circle is 1 px. The detector does not use this value; the stress set and the tests check it.
+SATURATED_STEP5_LIMIT_FRACTION = 0.04
 #: A ball image that the edge of the frame cuts (version 1.6.0, issue #241). The cut part is the
 #: part of the area of the circle outside the frame (``cut_part``). The values come from own
 #: renders (1680 shots, other seeds than the benchmark: vision-design.md section 7.3, step 6a).
@@ -703,6 +727,16 @@ def _sigma_ratio(ratio: float, saturated: float) -> float:
     return ratio
 
 
+def _saturated_move(again: shading.ShadedCircle | None, shaded: shading.ShadedCircle) -> float:
+    """Step 6a (version 1.8.0): the move (px) of the run ``again`` from the result ``shaded``:
+    the larger of the move of the centre and of the change of the radius; ``math.inf`` without a
+    result (``SATURATED_AGREE_FRACTION``)."""
+    if again is None:
+        return math.inf
+    move = max(math.hypot(again.x - shaded.x, again.y - shaded.y), abs(again.r - shaded.r))
+    return move if math.isfinite(move) else math.inf
+
+
 def _model_sigma(shaded: shading.ShadedCircle, saturated: float) -> tuple[float, float]:
     """Step 7 for a refined circle: the uncertainty of the centre and of the radius (px).
     ``saturated``: the saturated fraction of the disc."""
@@ -855,6 +889,14 @@ def _refine(
         return _NO_OBSERVATION if cut5 > 0.0 or (part > 0.0 and passes(shaded)) else None
     if part > CUT_PART_MAX:
         return _NO_OBSERVATION
+    if (
+        shaded.fit_ratio > FIT_RATIO_MAX
+        and _saturated_move(run(shaded.x, shaded.y, shaded.r), shaded)
+        > SATURATED_AGREE_FRACTION * shaded.r
+    ):
+        # Version 1.8.0 (review of pull request #312, finding F1): a refinement that passes only
+        # with the limit of a saturated disc must stay where it is: a run from its result.
+        return _NO_OBSERVATION if cut5 > 0.0 or part > 0.0 else None
     _, saturated = _disc_stats(image, shaded.x, shaded.y, shaded.r)
     c_sig, r_sig = _model_sigma(shaded, saturated)
     if part > 0.0:
@@ -957,10 +999,11 @@ def _observe_step5(
     exclude: np.ndarray | None = None,
 ) -> tuple[BallObservation | None, tuple[EdgePoints, CircleFit], bool]:
     """Steps 6a to 8 for the circles of ``step5``: the observation, the edge points and the
-    circle that gave it, and true if the refinement passed only with the limit of a saturated
-    disc. The refinement of the first circle; if it is not used, the refinement of the other
-    circle; if it is also not used, the first circle with the strict gate on the RMS of the
-    circle of step 5.
+    circle that gave it, and true if the observation comes after step 12 (``balls_in_region``):
+    a refinement that passed only with the limit of a saturated disc, or the circle of step 5 of
+    a saturated disc. The refinement of the first circle; if it is not used, the refinement of
+    the other circle; if it is also not used, the first circle with the strict gate on the RMS
+    of the circle of step 5.
 
     Version 1.8.0 (issue #302): the two circles first with the limit ``FIT_RATIO_MAX`` for each
     disc, then (if none of the two is used) with the limit of a saturated disc
@@ -991,7 +1034,10 @@ def _observe_step5(
         if refined is not None:
             break
     obs = _finish(image, region, context, search, pair[1], refined, step5.rms5_px)
-    return obs, pair, relaxed and obs is not None and obs.refined
+    if obs is None:
+        return obs, pair, False
+    late = relaxed if obs.refined else obs.saturated_fraction >= SATURATED_FIT_FRACTION
+    return obs, pair, late
 
 
 def _observe(
@@ -1036,11 +1082,13 @@ def _finish(
             return None
         cx, cy, cr = fit.x, fit.y, fit.r
         brightness, saturated = _disc_stats(image, cx, cy, cr)
-        if saturated >= SATURATED_FIT_FRACTION:
-            # Version 1.8.0 (issue #302): the circle of step 5 of a saturated ball is not given
-            # (see the module text, step 7).
-            return None
-        bias = EDGE_BIAS_FRACTION * fit.r
+        # Version 1.8.0 (issue #302): the bias of the circle of step 5 of a saturated ball is
+        # larger (see the module text, step 7).
+        bias = (
+            EDGE_BIAS_FRACTION_SATURATED
+            if saturated >= SATURATED_FIT_FRACTION
+            else EDGE_BIAS_FRACTION
+        ) * fit.r
         centre_sigma = math.hypot(fit.centre_sigma_px, bias)
         r_sigma = math.hypot(fit.r_sigma_px, bias)
         rms_term = fit.rms_px
@@ -1334,12 +1382,13 @@ def balls_in_region(
     step5, found_raw = _step_10_candidates(image, region, context, search)
     if found_raw is None:
         assert step5 is not None
-        single, _, relaxed = _observe_step5(image, region, context, search, step5)
+        single, _, late = _observe_step5(image, region, context, search, step5)
         found = () if single is None else (single,)
         # Version 1.8.0 (issue #302): a circle that passed only with the limit of the fit ratio
-        # of a saturated disc comes after step 12. Step 12 runs as for a region without an
-        # observation, and its result is used if it gives one (the result of 1.7.0).
-        if not _needs_overlap_fit(region, context, search, () if relaxed else found):
+        # of a saturated disc, and the circle of step 5 of a saturated disc, come after step 12.
+        # Step 12 runs as for a region without an observation, and its result is used if it
+        # gives one.
+        if not _needs_overlap_fit(region, context, search, () if late else found):
             return found
         chain = balls_in_chain(image, region, context, search, budget)
         return found if chain is None else chain
@@ -1443,8 +1492,11 @@ def _finish_step_10(
             out.append(_merged(obs, MERGED_SIGMA_FRACTION * obs.r))
             sources.append((edges, fit))
         if out:
-            # The circle of steps 4 to 8 is also kept if it is not near a circle of step 10
-            # (a ball image whose refinement failed here, beside a round object).
+            # Version 1.8.0 (issue #302): a refined circle of steps 4 to 8 replaces a circle of
+            # step 10 that is the same ball image (``_replace_same_image``). Else the circle of
+            # steps 4 to 8 (refined, or the circle of step 5) is also kept if it is not near a
+            # circle of step 10 (a ball image whose refinement failed here, beside a round object;
+            # the rule of 1.7.0).
             fit5 = None if step5 is None else step5.fit
             single = None if fit5 is None else single_observation()
             pair = cache[0][1] if cache else None
