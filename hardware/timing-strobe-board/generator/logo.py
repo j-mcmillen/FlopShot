@@ -12,7 +12,10 @@ as seen from the front (not mirrored).
 Usage:
   python3 logo.py --extract <rev-N.kicad_pcb>      make art/flopshot-logo.json again from the rev N board (needs pcbnew)
   python3 logo.py --preview <out.png> [width_mm]    picture of the artwork (needs Pillow)
-  python3 logo.py --kicad-mod <out.kicad_mod> [width_mm]   KiCad footprint with the artwork on F.SilkS
+  python3 logo.py --kicad-mod <out.kicad_mod> [width_mm]   KiCad footprint with the artwork on F.SilkS (30 mm or more)
+Minimum width 30 mm for print: at 30 mm the thinnest lines are 0.17 mm (the club face) and the dashes 0.24 mm. The only
+narrower polygons are the slices of the ball, which touch each other and print as one disc. Below 30 mm the club face
+lines become thinner than 0.15 mm, which a board maker may not print.
 From another script:  logo.place(board, x, y, width, layer, mirror=False)   (needs pcbnew)."""
 import json, os, sys
 
@@ -103,12 +106,15 @@ def preview(path, width=54.0, px_per_mm=40):
     print('%.2f x %.2f mm -> %s' % (w, h, path))
 
 
-def kicad_mod(path, width=28.0):
+MIN_WIDTH = 30.0
+
+
+def kicad_mod(path, width=30.0):
     polys, w, h = scaled(width)
     name = os.path.splitext(os.path.basename(path))[0]
     lines = ['(footprint "%s"' % name, '  (version 20241229)', '  (generator "logo.py")', '  (layer "F.Cu")',
              '  (descr "FlopShot artwork, %.1f mm wide. Made by generator/logo.py from art/flopshot-logo.json. '
-             'Lettering: Montserrat (SIL Open Font License).")' % width,
+             'Do not print it smaller than 30 mm (thin lines). Lettering: Montserrat (SIL Open Font License).")' % width,
              '  (attr board_only exclude_from_pos_files exclude_from_bom)',
              '  (property "Reference" "G***" (at 0 -1 0) (layer "F.SilkS") (hide yes) (effects (font (size 1 1) (thickness 0.15))))',
              '  (property "Value" "FlopShot_Logo" (at 0 %.2f 0) (layer "F.Fab") (hide yes) (effects (font (size 1 1) (thickness 0.15))))' % (h + 1)]
@@ -128,6 +134,9 @@ if __name__ == '__main__':
     elif a[:1] == ['--preview']:
         preview(a[1], float(a[2]) if len(a) > 2 else 54.0)
     elif a[:1] == ['--kicad-mod']:
-        kicad_mod(a[1], float(a[2]) if len(a) > 2 else 28.0)
+        w = float(a[2]) if len(a) > 2 else MIN_WIDTH
+        if w < MIN_WIDTH:
+            raise SystemExit('width %.1f mm is under the minimum of %.0f mm' % (w, MIN_WIDTH))
+        kicad_mod(a[1], w)
     else:
         print(__doc__)

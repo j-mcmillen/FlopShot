@@ -205,10 +205,10 @@ pair('R36', 99.4, 74.2, '/ARM', '/ARM_LED')
 pair('D5', 99.4, 77.4, 'GND', '/ARM_LED')
 # sync output and debug header. Second layout: a new arrangement in one row above the radar ports, between the microphone
 # block and the radar fuses. These numbers are board coordinates of the second layout less FIRST_YS (block SYNC: no move).
-PLACE['J13'] = (109.5, 75.0 - FIRST_YS, 0)
-PLACE['U15'] = (122.5, 75.5 - FIRST_YS, 0)
-pair('C105', 127.0, 75.5 - FIRST_YS, '+5V', 'GND', True)
-pair('R107', 131.0, 75.5 - FIRST_YS, '/SYNC_DRV', '/SYNC_OUT')
+PLACE['J13'] = (109.5, 74.0 - FIRST_YS, 0)
+PLACE['U15'] = (122.5, 74.5 - FIRST_YS, 0)
+pair('C105', 127.0, 74.5 - FIRST_YS, '+5V', 'GND', True)
+pair('R107', 131.0, 74.5 - FIRST_YS, '/SYNC_DRV', '/SYNC_OUT')
 PLACE['J12'] = (85.0, 75.0 - FIRST_YS, 90)       # debug header: left of the sync output, outside the radar boxes
 
 # ---------------------------------------------------------------- cameras: A and C left edge, B and D right edge, mirrored
@@ -307,6 +307,21 @@ SYNC_AT = {}     # ref -> (x, y, turn) in board coordinates, for parts placed on
 NEW_TRACKS = [('+3V3', (45.53, 57.44), (44.2, 57.44), 0.3), ('+3V3', (44.2, 57.44), (44.2, 58.8), 0.3),
               ('+3V3', (44.2, 58.8), (42.84, 58.8), 0.3), ('+3V3', (45.53, 49.82), (45.53, 51.09), 0.3),
               ('/RC1', (45.53, 56.18), (42.82, 56.18), 0.3), ('/RC1', (42.82, 52.9), (42.82, 56.18), 0.3)]
+# fix of the review of the second layout: the gate driver's input /GATE_DRV (after the flash limiter and C103), its
+# supply /DRV_VDD and the local part of /GATE_LOGIC are drawn by hand, the same copper as the routed first layout
+# (3b9abde) moved with the block. /GATE_DRV is then about 5 mm long and nothing else passes between C103 and R34.
+# The branch of /GATE_LOGIC to the sync driver U15 is left to the router.
+def _chain(net, w, pts):
+    return [(net, a, b, w) for a, b in zip(pts, pts[1:])]
+NEW_TRACKS += _chain('/GATE_DRV', 0.25, [(60.6, 47.4), (61.1, 47.0), (61.1, 45.5), (60.64, 44.95), (61.1, 45.1), (62.4, 45.1), (62.86, 44.95)])
+NEW_TRACKS += _chain('/DRV_VDD', 0.5, [(65.14, 44.95), (65.5, 45.0), (65.5, 46.7), (65.1, 46.96), (65.5, 47.3), (66.4, 47.3),
+                                       (66.4, 53.8), (67.7, 53.8), (67.85, 53.5)])
+NEW_TRACKS += _chain('/DRV_VDD', 0.5, [(66.4, 47.8), (66.9, 48.3), (67.3, 48.3), (67.7, 48.56)])
+NEW_TRACKS += _chain('/DRV_VDD', 0.5, [(66.4, 53.8), (64.4, 53.8), (64.05, 53.5)])
+NEW_TRACKS += _chain('/GATE_LOGIC', 0.25, [(58.56, 44.95), (58.1, 45.5), (48.9, 45.5)])
+NEW_TRACKS += _chain('/GATE_LOGIC', 0.25, [(49.5, 41.0), (48.9, 41.6), (48.9, 47.8), (48.3, 48.4), (46.3, 48.4), (45.53, 48.56)])
+NEW_TRACKS += _chain('/GATE_LOGIC', 0.25, [(45.53, 48.56), (44.7, 48.4), (44.7, 48.0), (44.1, 47.4), (32.8, 47.4), (32.5, 47.7),
+                                           (32.5, 47.8), (32.2, 48.1), (32.0, 48.1), (31.46, 48.25)])
 
 HAND_TRACKS = []
 HAND_VIAS = []

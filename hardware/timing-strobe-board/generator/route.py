@@ -77,7 +77,24 @@ FRONT_ZONES = [(_ys(z, blk), a) for (z, a), blk in zip(FRONT_ZONES, ('MIC', 'MAI
 STRINGS = _ys((46.0, 77.0, 84.0, 110.0))       # the emitter strings and string resistors (stitching of the front fill)
 STRINGS_IN = _ys((46.5, 77.0, 84.0, 108.0))
 EDGE_BAND, EDGE_COST = 2.0, 3.0                 # a track within 2 mm of the board edge costs four times as much
-FRONT_ONLY = ('/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP', '/GATE_DRV', '/GATE_LOGIC')
+FRONT_ONLY = ('/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP', '/GATE_DRV', '/GATE_LOGIC',
+              '/I2C_SCL', '/I2C_SDA')        # fix of the review: the I2C lines do not run on the back under the radar 2 lines
+# fix of the review of the second layout: the nets that must leave the space between the socket rows cross the antenna
+# area by the shortest way; every other net keeps out of it, and no via is in it (the rule area forbids vias)
+SIGNAL_BACK_COST = 40.0           # fix of the review: every signal net pays this for each 0.1 mm on the back (short crossings only)
+# fix of the review: the radar clock and the camera A trigger keep 1 mm (edge to edge) apart
+PAIR_GAP = {'/R1_MCLK': ('/FSIN_A_CMD',), '/FSIN_A_CMD': ('/R1_MCLK',), '/R2_MCLK': ('/FSIN_A_CMD', '/FSIN_B_CMD'),
+            '/FSIN_B_CMD': ('/R2_MCLK',)}
+PAIR_MM = 1.0
+# fix of the review: the I2C clock does not run on the back under the radar 2 lines (bottom band, controller to the ports)
+BACK_AVOID = {}
+ANTENNA_OK = ('/R1_MCLK', '/R1_BCLK', '/R1_WS', '/R1_DATA', '/VBANK_SNS')
+ANTENNA_COST = 40.0
+ANTENNA_BLOCK = 5000.0                # every other net: only if there is no other way
+# fix of the review: copper of other nets keeps this far (mm, edge to edge) from these nets, outside the named parts
+GUARD = {'/GATE_DRV': (1.0, ('U1', 'C103', 'R34'))}
+NET_AVOID['/MIC_TRIG_N'] = [_DRIVER]
+NET_AVOID['/GATE_LOGIC'] = [_ys((2.0, 14.0, 52.0, 52.0), 'MIC')]     # the gate logic to U15 keeps clear of the microphone stage
 TURN, TIGHT = 3.0, 0.8                   # cost of a bend, and of each step taken close to other copper
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 F, B = 0, 1
@@ -260,10 +277,51 @@ class Router:
                 r[r == 0] = gnd
         for (x, y) in BAD_VIA_SPOTS:
             self.mark_novia(x, y, x, y, 0.9)
+        x1, y1, x2, y2 = ANTENNA                     # fix of the review: no via under the antenna
+        self.mark_novia(x1, y1, x2, y2, 0.35)
+        self.guard()
         self.hard = {c: self.own[c].copy() for c in HALF}
         self.hardf = {c: memoryview(self.hard[c].reshape(-1)) for c in HALF}
         self.novia_hard = self.novia.copy()
         self.novia_hardf = memoryview(self.novia_hard.reshape(-1))
+
+    def guard(self):
+        """Cells near the GUARD nets' copper (outside the named parts' courtyards) belong to that net: no other track or via."""
+        b = self.board
+        for gnet, (dist, refs) in GUARD.items():
+            nid = self.nid(gnet)
+            courts = []
+            for ref in refs:
+                fp = b.FindFootprintByReference(ref)
+                xs, ys = [], []
+                for g in fp.GraphicalItems():
+                    if g.GetLayer() == pcbnew.F_CrtYd:
+                        bb = g.GetBoundingBox(); xs += [bb.GetLeft(), bb.GetRight()]; ys += [bb.GetTop(), bb.GetBottom()]
+                courts.append((TO(min(xs)) - OX, TO(min(ys)) - OY, TO(max(xs)) - OX, TO(max(ys)) - OY))
+            for t in b.GetTracks():
+                if t.GetNetname() != gnet or t.Type() == pcbnew.PCB_VIA_T:
+                    continue
+                ax, ay = TO(t.GetStart().x) - OX, TO(t.GetStart().y) - OY
+                bx, by = TO(t.GetEnd().x) - OX, TO(t.GetEnd().y) - OY
+                wg = TO(t.GetWidth()) / 2
+                l = F if t.GetLayer() == pcbnew.F_Cu else B
+                for c, h in HALF.items():
+                    r = dist + wg + h + EPS
+                    i0, i1 = max(0, int((min(ax, bx) - r) / RES)), min(NX - 1, int((max(ax, bx) + r) / RES) + 1)
+                    j0, j1 = max(0, int((min(ay, by) - r) / RES)), min(NY - 1, int((max(ay, by) + r) / RES) + 1)
+                    X, Y = np.meshgrid(np.arange(i0, i1 + 1) * RES, np.arange(j0, j1 + 1) * RES)
+                    dx, dy = bx - ax, by - ay
+                    L2 = dx * dx + dy * dy or 1e-9
+                    u = np.clip(((X - ax) * dx + (Y - ay) * dy) / L2, 0, 1)
+                    d = np.hypot(X - ax - u * dx, Y - ay - u * dy)
+                    m = d <= r
+                    for (cx1, cy1, cx2, cy2) in courts:
+                        m &= ~((X >= cx1) & (X <= cx2) & (Y >= cy1) & (Y <= cy2))
+                    o = self.own[c][l, j0:j1 + 1, i0:i1 + 1]
+                    o[m & (o == 0)] = nid
+                    if c == 'via':
+                        nv = self.novia[j0:j1 + 1, i0:i1 + 1]
+                        nv[m] = 1
 
     def terminal_cells(self, pad, half):
         x1, y1, x2, y2 = pad['box']
@@ -587,6 +645,38 @@ class Router:
             sl = (slice(B, B + 1), slice(None), slice(None))
             saved.append((sl, self.cost[sl].copy()))
             self.cost[sl] += AVOID_COST
+        elif name not in PWR_NETS and name not in LAST and name != 'GND':
+            # fix of the review of the second layout: a signal net uses the back only for short crossings (the back
+            # is the ground plane; a long back track cuts a slot in it)
+            sl = (slice(B, B + 1), slice(None), slice(None))
+            saved.append((sl, self.cost[sl].copy()))
+            self.cost[sl] += SIGNAL_BACK_COST
+        x1, y1, x2, y2 = ANTENNA
+        sl = (slice(None), slice(int(y1 / RES), int(y2 / RES) + 1), slice(int(x1 / RES), int(x2 / RES) + 1))
+        saved.append((sl, self.cost[sl].copy()))
+        self.cost[sl] += ANTENNA_COST if name in ANTENNA_OK else ANTENNA_BLOCK
+        for (x1, y1, x2, y2) in BACK_AVOID.get(name, ()):
+            sl = (slice(B, B + 1), slice(int(y1 / RES), int(y2 / RES) + 1), slice(int(x1 / RES), int(x2 / RES) + 1))
+            saved.append((sl, self.cost[sl].copy()))
+            self.cost[sl] += AVOID_COST
+        for other in PAIR_GAP.get(name, ()):
+            if other not in self.netid:
+                continue
+            oid = self.netid[other]
+            m = np.zeros((2, NY, NX), bool)
+            for cells in self.manual.get(other, []) + [[c for c, n in self.rcell.items() if n == oid]]:
+                for (l, iy, ix) in cells:
+                    if 0 <= iy < NY and 0 <= ix < NX:
+                        m[l, iy, ix] = True
+            k = int(math.ceil((PAIR_MM + HALF['pwr']) / RES))
+            d = m.copy()
+            for _ in range(k):               # grow the other net's copper by k cells (square)
+                g = d.copy()
+                g[:, 1:, :] |= d[:, :-1, :]; g[:, :-1, :] |= d[:, 1:, :]
+                g[:, :, 1:] |= d[:, :, :-1]; g[:, :, :-1] |= d[:, :, 1:]
+                d = g
+            saved.append(((slice(None), slice(None), slice(None)), self.cost.copy()))
+            self.cost[d] += AVOID_COST
         try:
             return self._route_net(name)
         finally:
@@ -734,7 +824,7 @@ class Router:
         x1, y1, x2, y2 = ANTENNA
         z = pcbnew.ZONE(b)
         z.SetIsRuleArea(True); z.SetDoNotAllowZoneFills(True); z.SetDoNotAllowTracks(False)
-        z.SetDoNotAllowVias(False); z.SetDoNotAllowPads(False); z.SetDoNotAllowFootprints(False)
+        z.SetDoNotAllowVias(True); z.SetDoNotAllowPads(False); z.SetDoNotAllowFootprints(False)     # review fix: no vias
         ls = pcbnew.LSET(); ls.AddLayer(pcbnew.F_Cu); ls.AddLayer(pcbnew.B_Cu)
         z.SetLayerSet(ls); z.SetZoneName('Antenna of the controller board')
         o = z.Outline(); o.NewOutline()

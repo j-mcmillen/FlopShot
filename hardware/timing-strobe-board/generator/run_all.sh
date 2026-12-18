@@ -21,3 +21,4 @@ grep -E "Found" out/drc-norefill.rpt | head -1
 grep -E "Found|unconnected" out/drc.rpt | head -4
 $KPY compare.py out/board.net pcb/final.kicad_pcb | tail -1
 $KPY shading.py pcb/final.kicad_pcb | tail -1      # second layout: no part shades the emitters inside 45 degrees
+$KPY netcheck.py pcb/final.kicad_pcb | tail -1     # review of the second layout: gate drive, antenna area, back chains
