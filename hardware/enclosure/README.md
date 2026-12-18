@@ -188,7 +188,7 @@ If the image of a camera is not upright, remove the camera, turn it and install 
 
 1. Open `make_enclosure.py`.
 2. Change the values in the section `PARAMETERS`.
-3. Run `python3 make_enclosure.py` (add `--render` for the pictures). The script needs `cadquery`, `trimesh` and `shapely`. It reads `../timing-strobe-board/timing-strobe-board.kicad_pcb`.
+3. Run `python3 make_enclosure.py` (add `--render` for the pictures). The script needs `cadquery`, `trimesh` and `shapely`. It reads the board of revision N, `../timing-strobe-board/archive/rev-N/timing-strobe-board.kicad_pcb`. The project folder holds revision O, which does not fit this enclosure.
 4. The script makes the files again and does the checks. A check that fails stops the script with an error.
 
 The checks of the script (77 checks in this commit; all pass):
