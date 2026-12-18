@@ -8,7 +8,10 @@ ball) gave both rings together 0.805 to 0.812 dark for the plain ball, against t
 The finder now also accepts a disc whose outer ring is dark, whose inner ring is half dark or
 more, and whose inner ring has 3 lit arcs or fewer (``finder.TEE_RING_LONG_*``). These tests
 draw such a ball (Lambert shading), and the objects that must stay refused: squares (also
-with round or cut corners), a bar, an ellipse of 1.3, fingers on a ball.
+with round or cut corners), a bar, an ellipse of 1.3, crescents, trapezoids, fingers on a ball.
+Two tests state the behaviour of today, not a goal (review of pull request #311): the
+ellipses of 1.2 and 1.25 that the second rule accepts, and a small side-lit ball (R = 18 px),
+where the second rule has almost no margin.
 """
 
 from __future__ import annotations
