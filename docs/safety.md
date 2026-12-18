@@ -47,7 +47,12 @@ This failure is not probable. But you must include it when you select the positi
 
 Revision K, revision L, revision M and revision N have the same emitters, the same currents and the same hardware limits as revision J. Thus the result is the same.
 
-Revision O (a design, 17 December 2026) has the same emitters, the same string resistors (3.0 ohm), the same bank and the same R2 and R3 (68 ohm). Its flash limiter is a different part (SN74LV123A). Its limits, calculated over all tolerances of the part, the resistors and the capacitors: a flash stops after 40.0 to 50.8 microseconds, and a new flash is not possible for 299.9 to 381.5 microseconds after each flash. The calculation below uses 52 microseconds as the longest flash and 300 microseconds as the shortest hold-off. Revision O is inside these two values. Thus the result applies to revision O. No calculation in this section was changed for revision O.
+Revision O (a design, 17 December 2026) has the same emitters, the same string resistors (3.0 ohm), the same bank and the same R2 and R3 (68 ohm). Its flash limiter is a different part (SN74LV123A). Its limits, calculated over all tolerances of the part, the resistors and the capacitors: a flash stops after 40.0 to 50.8 microseconds, and a new flash is not possible for 299.9 to 381.5 microseconds after each flash. The calculation below uses 52 microseconds as the longest flash and 300 microseconds as the shortest hold-off. For revision O:
+
+- The longest flash is 50.8 microseconds. This is less than 52 microseconds.
+- The shortest hold-off is 299.9 microseconds. This is 0.1 microseconds less than the 300 microseconds of the calculation. The value that sets the result of the fastest burst is the duty cycle (flash time divided by flash time plus hold-off). For revision O the largest duty cycle is 50.8 / (50.8 + 299.9) = 14.5 %. The calculation uses 52 / (52 + 300) = 14.8 %. Thus revision O stays inside the calculation.
+
+Thus the result applies to revision O. No calculation in this section was changed for revision O.
 The calculation uses the procedure of the ams-OSRAM application note AN090 and the limits of IEC 62471:2006.
 The inputs are the datasheet of the emitter and the hardware limits of the board.
 The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation.

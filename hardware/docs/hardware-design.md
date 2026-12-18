@@ -35,7 +35,7 @@ Revision O is a design (issue #313). No board of revision O exists. No person me
 | M: safety | No change in the circuit. |
 
 - Passive parts are 0805 or larger, with land patterns for hand soldering. ICs are in leaded packages. Connectors and headers are through-hole. All parts are on the front.
-- The board is 130 mm x 110 mm with two copper layers. The back is a ground plane. Below the strobe circuit, the back has only ground.
+- The board is 130 mm x 114 mm with two copper layers. The back is a ground plane. Below the strobe circuit, the back has only ground.
 - The front shows the value beside most parts, the names of the blocks, and dashed boxes with the word OPTIONAL around the optional sections.
 - The build agent ran the checks on 17 and 18 December 2026 in KiCad 10.0.8: electrical rule check 0 errors, 0 warnings; design rule check with the schematic parity check 0 violations, 0 unconnected pads.
 - The test points have the same names as in revision N, with four new test points for cameras C and D (TP28 to TP31). TP18 to TP20 (radar) are removed.

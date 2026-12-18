@@ -2,7 +2,7 @@
 
 KiCad project for the FlopShot golf launch monitor's timing and strobe board.
 
-**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 130 x 110 mm, with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision on order** (JLCPCB, 6 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
+**This folder now holds revision O, a design (issue #313).** Rev O is made for hand assembly by a beginner (stencil, solder paste, hot plate, soldering iron; no assembly service), on two copper layers, 130 x 114 mm, with four camera ports and two radar expansion ports; the radar circuit moved to daughterboards. **No rev O board exists and nobody has measured anything on it.** **Revision N is the revision on order** (JLCPCB, 6 December 2026) and the firmware targets it: its project is in `archive/rev-N/` and its order files stay in `fab/rev-N/`. The section "The board (rev O)" below is the rev O record; the sections after it are the record of the earlier revisions.
 
 The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V and carries twelve JNJ 3838 emitters and a microphone trigger.
 
@@ -12,7 +12,7 @@ The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two soc
 | --- | --- |
 | `timing-strobe-board.kicad_pro` | Project file. Open this in KiCad. |
 | `timing-strobe-board.kicad_sch` | Schematic, rev O, one sheet, labelled blocks A to M (block K: radar ports, block L: cameras C and D). |
-| `timing-strobe-board.kicad_pcb` | The board, rev O: 130 x 110 mm, two layers, all parts on the front. |
+| `timing-strobe-board.kicad_pcb` | The board, rev O: 130 x 114 mm, two layers, all parts on the front. |
 | `timing-strobe-board.kicad_dru` | Board rules (0.2 mm copper clearance). KiCad loads this file with the board. |
 | `docs/preview-front.png`, `docs/preview-back.png` | Rev O with its parts (KiCad's 3D renderer). The back is shown as you see it from the back. |
 | `docs/board-front.png`, `docs/board-back.png` | The bare rev O board: copper under the mask, pads, print. |
@@ -111,7 +111,7 @@ The owner's goals (17 December 2026): (A) a beginner can assemble the board by h
 
 **Owner decisions recorded here**
 
-- The board outline must not be larger than 190 x 190 mm, so that it fits on a 200 x 200 mm hot plate. Smaller is better for the cost (JLCPCB's lowest price tier is 100 x 100 mm). Planned outline: 130 x 110 mm (final size in "The rev O layout" below).
+- The board outline must not be larger than 190 x 190 mm, so that it fits on a 200 x 200 mm hot plate. Smaller is better for the cost (JLCPCB's lowest price tier is 100 x 100 mm). Planned outline: 130 x 114 mm (final size in "The rev O layout" below).
 - Two radar daughterboards can operate at the same time: a K-LC2 board (2 channels) and a K-LC7 board (4 channels). See `../docs/radar-expansion-header.md`.
 - Radar circuits are only on daughterboards. The K-LC2 daughterboard is issue #314.
 - Two more full camera ports (CAM C, CAM D), as an optional section.
@@ -137,7 +137,7 @@ The owner's goals (17 December 2026): (A) a beginner can assemble the board by h
 | J1 | GCT USB4110 (16 contacts, 0.5 mm pitch) | GCT USB4135-GF-A (power only, 6 contacts, 1.0 mm pitch at the CC pins) | Easier to solder. Only VBUS, GND, CC1 and CC2 were used in rev N. |
 | F1 | 0.5 A hold | 0.75 A hold, 1812, 24 V | The radar ports can take up to 0.3 A from the 15 V rail. |
 | C3, C4 | 1000 uF 25 V surface-mount can (10 x 10.5 mm) | 1000 uF 25 V radial through-hole (10 x 16 mm), low ESR | Approximately $0.14 against $0.93; soldered with an iron. The cans are 16 mm tall, so they sit 16 mm or more from the nearest emitter (rev N: 10 mm for a 10.5 mm can): they do not shade the beam inside 45 degrees off axis. |
-| MK1 | ZTS6117 MEMS | Electret capsule, 6 mm, 2 through-hole pins, about -42 dBV/Pa | Same nominal sensitivity, so the trigger thresholds stay near the rev N values. New R78 (2.2k) biases it; R77 becomes 220 ohm and C74 10 uF so that the capsule gets about 2 V or more. |
+| MK1 | ZTS6117 MEMS | Electret capsule, 6 mm, 2 through-hole pins, about -42 dBV/Pa | Same nominal sensitivity, so the trigger thresholds stay near the rev N values. New R78 (2.2k) biases it; R77 is 1 k and C74 47 uF (after the review), so that the capsule gets about 1.7 V or more. |
 | J4, J5 | JST PH side entry, surface-mount (S4B-PH-SM4-TB) | JST PH side entry, through-hole (S4B-PH-K-S) | Same pinout and cable. Easier to solder and approximately $0.07 against $0.96. |
 | RV1 | Bourns TC33X (SMD, 3 mm) | 20 k multi-turn cermet trimmer, through-hole, 3 pins in line (3296W type) | Easier to solder and easier to set. |
 | Resistors, capacitors, LEDs | 0603 | 0805 (hand-solder land patterns); 1206 and 2512 where rev N had them | Beginner rule: 0805 or larger. |
@@ -191,9 +191,28 @@ Nothing new can fire the strobe: the flash path (GPIO8, the limiter, ARM on GPIO
 3. The switching loop (the ceramic capacitor at the switch, the clamp diode, the MOSFET, the sense resistor and back to the capacitor's ground pad) is short and local: every ground pad of the strobe block has its own via(s) to the back plane, and the commutation loop is not larger than in rev N (compared by its area).
 4. The calculated inductance of the strobe current loop is stated for both boards, and the higher value of rev O has no effect on the flash (the current rise time stays far below 1 us; the switch's 40 V rating is not reached).
 
+### Corrections after the review (pull request #315, 18 December 2026)
+
+Three independent reviewers examined the first issue of rev O. These corrections are in the board, by the decision of the main session:
+
+| Item | Change |
+|---|---|
+| Radar ports J14, J15 | New pin sequence: 1 +15V_EXP, 2 GND, 3 GND, 4 +5V, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA, 12 GND, 13 SDA, 14 SCL. No supply pin is one pitch from a different supply pin. Holes 1.1 mm. |
+| R63, R64 (new) | 4.7 ohm 1 W 2512 in +15V_EXP of each port, after the fuse. The review proposed 22 ohm; with 22 ohm a short circuit gives 0.65 A, only 1.4 times the fuse's trip current, and 9.3 W in the resistor for seconds. With 4.7 ohm the short-circuit current (about 2.9 A) trips the fuse in about 0.1 s. Daughterboards: 22 uF or less on +15V_EXP. Calculation: `../docs/radar-expansion-header.md`, section 5.2. |
+| R65, R66 (new) | 100 k pull-downs on GPIO4 and GPIO21 (radar data inputs), always installed. With no radar board, GPIO4 floated and the present firmware (`radar_enable` = 1 by default) could start shots from noise. |
+| R36 | 2.2 k (was 1 k). ARM = 2.9 V (calculated: (3.3 V / 470 + 1.8 V / 2.2 k) / (1/470 + 1/10 k + 1/2.2 k), LED at 1.8 V), against the 2.3 V input threshold of U2's clear input (0.7 x VCC); was 2.7 V. Lamp current about 0.5 mA (dim, visible). With the SAFE shunt the controller pin drives 3.3 V / 470 ohm = 7 mA into the shunt; ARM stays at 0 V. |
+| R77, C74 | 1 k and 47 uF 10 V X5R 1206 (C96123). Filter corner 3.4 Hz. The capsule gets 3.3 V - 0.5 mA x 3.2 k = 1.7 V at its maximum current (0.5 mA), more at its usual 0.2 to 0.3 mA. |
+| R59, R60 | Always installed (not part of the optional cameras C and D): they hold the strapping pins GPIO3 and GPIO46 low. |
+| U1 | A second ground via at its ground pins 4 and 5. |
+| FID1 to FID3 (new) | Fiducial marks for the stencil. |
+| Board | 130 x 114 mm: 4 mm added at the top for the print. The mounting holes stay 4.5 mm from the corners. |
+| Print | All text 1.0 mm or more; references for every part and test point (see "Print" below). |
+| Notes of R51 to R55 | Agree with `../docs/specifications.md`: put a resistor in the camera cable, or (rev O, assembled by hand) fit a resistor in place of the link. |
+| Rules file | The "USB-C locating pegs" rule was for the USB4110 of rev N. GCT's drawing of the USB4135 (revision A2) shows no pegs and no holes: the rule is removed. |
+
 ### The rev O layout
 
-**Outline: 130 x 110 mm, two copper layers, 1.6 mm.** Inside the owner's limit of 190 x 190 mm: it fits a 200 x 200 mm hot plate with 35 mm to spare on each side. Why not 100 x 100 mm (JLCPCB's lowest price tier): the strobe needs the radial bank capacitors 16 mm from the emitters (the strobe block alone is about 85 mm wide), the four camera connectors and the USB-C input take the two side edges, the two radar ports and the controller take the top 46 mm, and the beginner rules ask for 0805 land patterns with about 1 mm between parts and room for the values. On two layers the routing also needs more room than on four. The cost difference of the bare boards is in the cost table (part 4).
+**Outline: 130 x 114 mm, two copper layers, 1.6 mm.** Inside the owner's limit of 190 x 190 mm: it fits a 200 x 200 mm hot plate with 35 mm to spare on each side. Why not 100 x 100 mm (JLCPCB's lowest price tier): the strobe needs the radial bank capacitors 16 mm from the emitters (the strobe block alone is about 85 mm wide), the four camera connectors and the USB-C input take the two side edges, the two radar ports and the controller take the top 46 mm, and the beginner rules ask for 0805 land patterns with about 1 mm between parts and room for the values. On two layers the routing also needs more room than on four. The cost difference of the bare boards is in the cost table (part 4).
 
 **Floorplan** (front view, coordinates from the top-left corner):
 
@@ -206,7 +225,7 @@ Nothing new can fire the strobe: the flash path (GPIO8, the limiter, ARM on GPIO
 - Strobe at the bottom centre: the rev N strobe drawing (emitters, string resistors, buses, MOSFET, sense resistor), the bank capacitors 33.5 mm left and right of the centre line, the gate driver right of the MOSFET.
 - **New: D4 and C23 beside the drain tab.** On two layers the return current runs in the back plane 1.6 mm under the front copper (rev N: 0.21 mm). To keep the turn-off loop short, the clamp diode D4 moved from the far end of the switched bus to the drain tab, and a 10 uF ceramic (C23, new) sits at D4 with its ground vias beside the sense resistor's. A VBANK feed runs from the bus up the left of the strings to them.
 - Sync output and debug header at the bottom right.
-- Mounting holes: four M3 holes, 4.5 mm in from each corner (centres 121 mm and 101 mm apart). A bracket for rev N does not fit.
+- Mounting holes: four M3 holes, 4.5 mm in from each corner (centres 121 mm and 105 mm apart). A bracket for rev N does not fit.
 
 **Routing rules (route.py)**
 
@@ -214,17 +233,19 @@ Nothing new can fire the strobe: the flash path (GPIO8, the limiter, ARM on GPIO
 - No track passes between two pins of the socket rows, on either layer. Hand-soldered through-hole pins (connectors, headers, the microphone, the trimmer) keep other nets 0.7 mm further away on both layers.
 - Camera timing nets keep away from the gate driver. The microphone area takes only its own nets on the front.
 
-**Checks run on the finished board (17 and 18 December 2026, KiCad 10.0.8, by the build agent)**
+**Checks run on the finished board (18 December 2026, after the corrections of the review, KiCad 10.0.8, by the fix agent)**
 
 | Check | Command | Result |
 |---|---|---|
-| Design rules, with the project rules file and the schematic parity check | `kicad-cli pcb drc --severity-all --schematic-parity --refill-zones timing-strobe-board.kicad_pcb` | 0 violations (errors and warnings), 0 unconnected pads, 0 footprint errors |
-| Board against the netlist, every pin | `python3 compare.py out/board.net ../timing-strobe-board.kicad_pcb` | 481 pins, 190 parts, 0 differences |
+| Electrical rules | `kicad-cli sch erc --severity-all timing-strobe-board.kicad_sch` | 0 errors, 0 warnings |
+| Design rules, project rules file, schematic parity, zones as saved | `kicad-cli pcb drc --severity-all --schematic-parity timing-strobe-board.kicad_pcb` | 0 violations (errors and warnings), 0 unconnected pads, 0 footprint errors |
+| The same, zones filled again | `kicad-cli pcb drc --severity-all --schematic-parity --refill-zones timing-strobe-board.kicad_pcb` | 0 violations, 0 unconnected pads, 0 footprint errors |
+| Board against the netlist, every pin | `python3 compare.py out/board.net ../timing-strobe-board.kicad_pcb` | 489 pins, 197 parts, 0 differences |
 | Courtyard overlaps and edge distances | `python3 pcbcheck.py` | 0 issues |
-| Two-layer criteria | `python3 twolayer_check.py` | back: 526 mm of track on 35 nets (longest: +3V3 116 mm, +15V 87 mm, +5V 71 mm); 0 non-ground back tracks in the strobe block; the back fill is one piece; 96 % of a 1 mm grid over the strobe block has back fill (the rest is clearance round holes and vias), all of it in the main piece; 97 ground vias in the strobe block |
-| Loop inductance (calculated) | `python3 loop_estimate.py` | see below |
+| Two-layer criteria | `python3 twolayer_check.py` | back: 543 mm of track on 35 nets (longest: +3V3 115 mm, +5V 79 mm, +15V 78 mm); 0 non-ground back tracks in the strobe block; the back fill is one piece; 97 % of a 1 mm grid over the strobe block has back fill (the rest is clearance round holes and vias), all of it in the main piece; 102 ground vias in the strobe block |
+| Loop inductance (calculated) | `python3 loop_estimate.py` | see below (unchanged by the corrections) |
 
-Track count: 1,665 segments, 452 vias. The router needed 1 rip-up pass.
+Track count: 1,743 segments, 480 vias. The committed board was saved after KiCad filled the zones (`kicad-cli pcb drc --refill-zones --save-board`): the review found that the fill of the first issue was not KiCad's own fill.
 
 **Two layers: the result against the four criteria**
 
@@ -237,7 +258,8 @@ Conclusion: the strobe loop is worse in inductance (about 2x for the turn-off lo
 
 **Print (silkscreen)**
 
-- Every part has its reference and, where there was room, its value beside it (108 parts with value, 46 with the reference only). Four parts have no print for lack of room: F5, R47, R114 and U15; the assembly guide names their places.
+- All text is 1.0 mm high or more (project rule `min_text_height` 1.0 mm, after the review). Every part has its reference, and 107 parts also their value (55 the reference only). Where the reference could not be beside its part, a thin line joins it to the part (U1, Q1). Every test point shows its number; most also show the signal name. R33, C30, R35 and C34 (the timing parts) show their values.
+- The controller board text: ESP32-S3 BOARD, DEVKITC-1 PIN ORDER, ROWS 25.4 MM APART (N16R8 MODULE). Espressif's own DevKitC-1 has rows 22.86 mm apart and does not fit.
 - Block names (MICROPHONE, MIC TRIGGER, FLASH LIMITER, GATE DRIVER, IR STROBE, 15 V INPUT), connector names with pin names (cameras TRIG, the SAFE header ARM/GND/PARK, DEBUG, GAIN, MIC SRC), the controller pin numbers along both socket rows, ANTENNA END and USB END, test point net names, polarity marks of the footprints (cathode bars, pin 1 dots, "+" at the bank capacitors).
 - Dashed boxes with OPTIONAL round the optional sections: cameras C and D, each radar port, the sync output.
 - The pin 1 arrows of the two box headers were removed where they lay on a fuse pad.
@@ -247,38 +269,42 @@ Pictures: `docs/preview-front.png` and `docs/preview-back.png` (with parts, KiCa
 
 ### Ordering rev O (files in `fab/rev-O/`)
 
-- Bare boards only: Gerbers and drill files for a two-layer board, 130 x 110 mm, and a front stencil (`F_Paste`). No assembly service. See `fab/rev-O/README.txt`.
-- `fab/rev-O/kit-parts-list.csv`: 63 lines, one for each LCSC number, with the quantity for one board, stock and price (LCSC product data, read on 17 December 2026), LCSC's minimum order quantity and the line cost. The column "Optional sections" names the parts that can stay out. Every line has an LCSC number. One line had no stock on that day: R21 (2.2 ohm 0805, C17521); any 0805 2.2 ohm resistor fits.
+- Bare boards only: Gerbers and drill files for a two-layer board, 130 x 114 mm, and a front stencil (`F_Paste`). No assembly service. See `fab/rev-O/README.txt`.
+- `fab/rev-O/kit-parts-list.csv`: 66 lines, one for each LCSC number, with the quantity for one board, stock, and the order quantity, unit price and line cost for 1, 2 and 5 boards at the price step of that quantity (LCSC product data, read on 17 and 18 December 2026). The column "Optional sections" names the parts that can stay out. The kit adds 3 shunts, 4 JST PH housings with 16 contacts (one cable plug for each camera port) and 4 keyed IDC sockets for the radar ribbon cables. Every line has an LCSC number. Low stock on the read date: MK1 (125), U2 (388), U4 (180). R21 is now C25301 (2.2 ohm 5 %, in stock; C17521 had none).
 - `docs/bom.csv`: the parts list grouped by value and footprint, with the LCSC number.
-- `fab/rev-O/placement-smd-front.csv`: positions of the surface-mount parts, as an aid for hand placement.
+- `fab/rev-O/placement-smd-front.csv`: positions of the surface-mount parts in millimetres from the upper-left corner of the board (x to the right, y down), as an aid for hand placement.
 
-**Cost: rev N as ordered against rev O as a kit**
+**Cost: rev N as ordered against rev O as a kit** (corrected after the review)
 
-| Item | Rev N (as ordered, 6 December 2026) | Rev O (bare board and kit) | Source |
+The rev N order cost $150.39 (JLCPCB quote of 6 December 2026, Economic assembly, without shipping). It contains five bare boards and the assembly of some of them with their surface-mount parts. **The number of assembled boards in that order is not recorded in this repository.** Thus a cost per rev N board cannot be given, and this file does not say that rev O is cheaper per board. The table gives the rev O cost for 2 and 5 boards, to compare with the rev N order if its quantity is known.
+
+| Item | Rev O, 2 boards | Rev O, 5 boards | Source |
 |---|---|---|---|
-| Bare boards | 5 boards, 4 layers, 99 x 99 mm, in the order total ($8 special offer) | 5 boards, 2 layers, 130 x 110 mm: **estimate $5 to $15** | Rev N: JLCPCB quote of 6 December 2026 (this file, "Ordering"). Rev O: not quoted; JLCPCB's $2 price is for 2 layers up to 100 x 100 mm only (JLCPCB help page, read 17 December 2026), larger boards are priced by area. Get a quote before you order. |
-| Stencil (front) | not needed (assembled) | **estimate $7 to $10** | Estimate, not quoted. |
-| Surface-mount parts and assembly | $150.39 for the whole order (boards, parts, Economic assembly, without shipping) | no assembly | Rev N: JLCPCB quote of 6 December 2026. The number of assembled boards in that order is not recorded in this repository. |
-| Parts for one board | in the $150.39 (except the hand-fitted sockets, headers and the radar module) | **$54.46** for one kit at LCSC's minimum order quantities, all sections; **$50.75** without the optional sections | Rev O: `kit-parts-list.csv`, LCSC product data read on 17 December 2026. Most of it is the twelve emitters ($16.08). |
-| Parts value for each further board | | about **$25.82** (quantity for one board x the first price step) | Same data. |
-| Radar | K-LC2 circuit on the board (module bought apart) | none on the main board: on a daughterboard (issue #314) | |
-| Shipping | not included above | not included above (LCSC and JLCPCB shipping not looked up) | |
-| **Total, first board (estimate)** | $150.39 plus shipping and the hand-fitted parts | about **$66 to $80** plus shipping (boards, stencil, one kit), plus the tools (hot plate) | The rev O total contains the two estimates above. |
+| Bare boards (5 pieces is the smallest order) | **estimate $5 to $15** | **estimate $5 to $15** | Not quoted. JLCPCB's $2 price is for 2 layers up to 100 x 100 mm only (JLCPCB help page, read 17 December 2026); larger boards are priced by area. |
+| Stencil (front) | **estimate $7 to $10** | **estimate $7 to $10** | Not quoted. |
+| Kit, all sections | $71.90 | $124.75 | `fab/rev-O/kit-parts-list.csv`: LCSC price at the price step of the ordered quantity, at least LCSC's minimum order (LCSC product data, read on 17 and 18 December 2026). The emitters are $1.10 each at 24 pieces, $0.97 at 60. |
+| Kit, without the optional sections | $66.66 | $116.53 | Same file. |
+| Kit for 1 board (for reference) | $53.74 all sections, $48.82 without the optional sections | | Same file. |
+| K-LC2 daughterboard (issue #314) | **estimate $40 to $60 for each** | | Estimate: the K-LC2 module price was not looked up; the converter PCM1808 is $0.64 at LCSC. Not designed. |
+| Shipping (LCSC and the board maker) | not known | not known | Not looked up. |
+| **Total, estimate (without the radar and shipping)** | **about $84 to $97** (about $42 to $49 for each board) | **about $137 to $150** (about $27 to $30 for each board) | Contains the two estimates above. |
+| Rev N, for comparison | $150.39 for the order, quantity of assembled boards not recorded; plus the hand-fitted parts and shipping | | JLCPCB quote of 6 December 2026. |
 
-The rev O figure is for a builder who already has the tools. A hot plate, a stencil holder and paste add to the first build. The comparison is not exact: the rev N total covers several assembled boards and the radar circuit.
+The rev O figures are for a builder who already has the tools. A hot plate, a stencil holder and paste add to the first build. The rev N order also contained the radar circuit (not the module).
 
 ### What rev O does not know yet
 
 - Nobody has reviewed rev O. Nobody has built or measured it. Every value is calculated.
 - The checks were run by the build agent in KiCad 10.0.8, not by the owner.
-- Footprints not compared with a real part or its drawing: the electret capsule (pin spacing taken from LCSC's data, 1.9 mm; the footprint has 2.0 mm with 1.0 mm holes), the GCT USB4135 (KiCad's own footprint, not compared with GCT's drawing), the 2 x 7 box header (KiCad's footprint; LCSC does not state that C132432 is a vertical shrouded header: its 8.8 mm height suggests it), the 3296W trimmer clone (BOCHEN, KiCad's Bourns footprint).
+- Footprints not compared with a real part or its drawing: the electret capsule (pin spacing taken from LCSC's data, 1.9 mm; the footprint has 2.0 mm with 1.0 mm holes), the GCT USB4135 (KiCad's own footprint; GCT's drawing USB4135 revision A2 was read: all pads surface-mount, no pegs and no holes, CC pads 1.0 mm apart, in agreement with the footprint; the pad widths were not compared one by one), the 2 x 7 box header (KiCad's footprint; LCSC does not state that C132432 is a vertical shrouded header: its 8.8 mm height suggests it), the 3296W trimmer clone (BOCHEN, KiCad's Bourns footprint).
 - The bank capacitor C48935382: LCSC's data gives 16 mm in two fields and 20 mm in its description. A 20 mm can shades the beam beyond about 39 degrees off axis (16 mm: 45 degrees). CapXon KF102M025G160A (C89783, 10 x 16 mm) is an alternative.
-- The radar ports: no daughterboard exists. Whether the ESP32-S3 reads a 4-channel TDM converter on RADAR 2 is not known (`../docs/radar-expansion-header.md`, section 8.1).
+- The radar ports: no daughterboard exists. A K-LC7 board needs a 4-channel converter with a TDM frame of 128 BCLK periods or less (the ESP-IDF limit for the ESP32-S3); the candidates found are leadless. K-LC2 and K-LC7 at the same time are not proven (`../docs/radar-expansion-header.md`, section 8).
 - GPIO47 (RADAR 2 MCLK): Espressif's boards use GPIO48 or GPIO38 for the RGB LED. If a clone has its LED on GPIO47, the LED shows random colours while RADAR 2 runs. Not checked on the owner's board.
 - The hot plate profile in the assembly guide is a general profile. The emitters allow one reflow at 245 C for 10 s at most.
-- Four parts have no print for lack of room: F5 (between F6 and the RADAR 2 box), R47 (beside R46), R114 (beside R58) and U15 (in the SYNC box). The assembly guide and the placement file give their places.
 - The microphone trigger thresholds with the electret capsule are calculated from its nominal sensitivity (-42 dB). Capsules vary by +/- 3 dB.
-- The tracks were placed by a script. Nobody has looked at each track.
+- The tracks were placed by a script. Nobody has looked at each track. Some tracks run under the antenna overhang of the controller board (the copper fill does not).
+- Known items, no design change (review of pull request #315): the bank capacitors shade only the edge of the beam of the outer strings (calculated: approximately 44 degrees from the axis, against the 45 degree half-intensity angle); the net names CC1 and CC2 at U10 are the opposite of the CH224A pin names (no effect: the two pins do the same job); the pin order of the outer row of the controller board (J3) comes from the seller's sheet and must be checked on the real board before an order; U2 must see a clean supply ramp at power-up (from the controller board's 3.3 V regulator); a pulse of a one-shot at power-up cannot fire the strobe, because ARM is low (R32) and clears U2A.
+- U2 has no second source in SOIC-16 at LCSC (18 December 2026). Nexperia's 74LV123 uses a different timing constant (K about 0.45 at 3.3 V for Cext above 10 nF, against 0.90 to 1.10 for TI's SN74LV123A): with it, R33, R35, C30 and C34 must be calculated again. Do not substitute it without that calculation.
 
 
 

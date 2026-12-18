@@ -32,7 +32,7 @@ The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 
 
 | Pin | Signal | Direction | Function |
 | --- | --- | --- | --- |
-| GPIO4 | I2S_DIN | Input | Data from the radar converter. Revision O: DATA of the radar port RADAR 1 (J14), through 100 ohm (R40). |
+| GPIO4 | I2S_DIN | Input | Data from the radar converter. Revision O: DATA of the radar port RADAR 1 (J14), through 100 ohm (R40), with 100 kilohm to ground (R65) at the pin. |
 | GPIO5 | I2S_BCLK | Output | Bit clock to the radar converter. Revision O: BCLK of RADAR 1, through 47 ohm (R43). |
 | GPIO6 | I2S_WS | Output | Word clock to the radar converter. Revision O: WS of RADAR 1, through 47 ohm (R44). |
 | GPIO7 | MCLK_MCU | Output | Master clock to the radar converter, 12.288 MHz. Revision O: MCLK of RADAR 1, through 47 ohm (R100; 100 ohm in revision N). |
@@ -50,6 +50,10 @@ The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 
 
 In revision O the pins above have the same function. In revision O the radar converter is not on the main board. It is on a daughterboard on the radar port RADAR 1 ([the radar expansion ports](../../hardware/docs/radar-expansion-header.md)). A K-LC2 daughterboard with a PCM1808 converter on RADAR 1 uses the same pins and the same I2S0 setup as the converter of revision N.
 
+- Revision O with no radar daughterboard: set the firmware setting `radar_enable` to 0. Its default is 1. R65 holds GPIO4 low, so the converter data is zero, but the setting tells the firmware that no radar is present.
+- Pinout of the two radar ports in revision O (J14, J15): 1 +15V_EXP, 2 GND, 3 GND, 4 +5V, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA, 12 GND, 13 SDA, 14 SCL.
+- A firmware for a radar on RADAR 2 must ignore the radar data until the bank voltage shows the 15 V supply: +15V_EXP is approximately 4.5 V before the charger gives 15 V.
+
 ### 3.1 Pins that revision O adds
 
 These pins have no connection in revision N. The present firmware does not use them. A firmware for revision O must obey the rules in the right column.
@@ -63,14 +67,14 @@ These pins have no connection in revision N. The present firmware does not use t
 | GPIO47 | R2_MCLK_MCU | Output | Master clock of the radar port RADAR 2 (I2S1), through 47 ohm | |
 | GPIO40 | R2_BCLK_MCU | Output | Bit clock of RADAR 2 (I2S1), through 47 ohm | |
 | GPIO39 | R2_WS_MCU | Output | Word clock of RADAR 2 (I2S1), through 47 ohm | |
-| GPIO21 | R2_DIN_MCU | Input | Data from RADAR 2 (I2S1), through 100 ohm | Always an input. |
+| GPIO21 | R2_DIN_MCU | Input | Data from RADAR 2 (I2S1), through 100 ohm, with 100 kilohm to ground (R66) | Always an input. |
 | GPIO1 | I2C_SDA | Input and output, open drain | I2C data for the two radar ports. Pull-up 4.7 kilohm on the board (R61). | Clear the bus before the first use: nine clock pulses, then a stop condition. GPIO1 and GPIO2 have a low pulse at power-on. |
 | GPIO2 | I2C_SCL | Output, open drain | I2C clock for the two radar ports. Pull-up 4.7 kilohm (R62). | As GPIO1. |
 
 - GPIO3 is in the first output register, with GPIO17 and GPIO11. GPIO46 is in the second output register (GPIO32 and higher). One register write can thus set cameras A, B and C at the same time, but not camera D. This is a rule for a later firmware.
-- A daughterboard on RADAR 2 needs I2S1. For four channels (K-LC7) the converter must use TDM mode on one data line. Whether the ESP32-S3 reads the TDM frame of the selected converter is not known ([the radar expansion ports](../../hardware/docs/radar-expansion-header.md), section 8.1).
+- A daughterboard on RADAR 2 needs I2S1. For four channels (K-LC7) the converter must use TDM mode on one data line with a frame of 128 BCLK periods or less (ESP-IDF limit for the ESP32-S3: 4 slots of 32 bits, 8 of 16 bits). The PCM186x (256-BCLK frame) does not fit. Two K-LC2/K-LC7 boards at the same time are not proven: [the radar expansion ports](../../hardware/docs/radar-expansion-header.md), section 8, gives the candidates and the bench test that the firmware issue must do first.
 
-The board does not use these pins. Do not configure them as outputs.
+Revisions L, M and N do not use these pins. Do not configure them as outputs on these revisions. Revision O uses some of them (section 3.1 and the right column).
 
 | Pins | Why the board does not use them |
 | --- | --- |
@@ -89,8 +93,8 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 
 - Set ARM to high only when the flash command is low. If ARM goes high while the flash command is high, the strobe flashes one time.
 - Set the flash command to high to start a flash. Set it to low to stop the flash.
-- The hardware stops the flash after approximately 47 microseconds if the flash command stays high.
-- The hardware ignores a flash command for approximately 300 microseconds after each flash.
+- The hardware stops the flash after approximately 47 microseconds if the flash command stays high (revision O: 40.0 to 50.8 microseconds, calculated over all tolerances).
+- The hardware ignores a flash command for approximately 300 microseconds after each flash (revision O: 299.9 to 381.5 microseconds, calculated).
 - Keep a minimum of 400 microseconds between the end of one flash and the start of the subsequent flash.
 - The firmware permits a flash time of 1 microsecond to 40 microseconds, a maximum of 16 flashes in one sequence, and a maximum sequence time of 500 milliseconds.
 - Firmware 0.5.0 also gives watch flashes while it waits for a ball ([controller link](controller-link.md) section 8, rule R11). A watch flash is one flash of 1 microsecond to 40 microseconds for one watch frame. The firmware gives watch flashes only in a normal arm. The start of one watch flash to the start of the next is a minimum of 100 milliseconds (10 watch flashes per second at most). The rule of 400 microseconds also applies.

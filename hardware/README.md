@@ -15,7 +15,7 @@ Revision N is the revision that the owner ordered. The firmware is for revision 
 Revision O is a new design (issue #313, 17 December 2026). No board of revision O exists. No person measured revision O and no reviewer examined it at this time.
 
 - Revision O is for assembly by hand: a stencil, solder paste, a hot plate and a soldering iron. It has no assembly service. [The assembly guide](docs/assembly-guide-rev-O.md) gives the procedure.
-- Revision O is 130 mm x 110 mm, with two copper layers. It fits on a hot plate of 200 mm x 200 mm.
+- Revision O is 130 mm x 114 mm, with two copper layers. It fits on a hot plate of 200 mm x 200 mm.
 - Revision O has four camera ports (C and D are an optional section) and two radar expansion ports. The radar circuit is on daughterboards ([the radar expansion ports](docs/radar-expansion-header.md)). The K-LC2 daughterboard is issue #314.
 - Revision O keeps all the controller pins of revision N. The present firmware does not use the new pins.
 - The enclosure of version 1 is for revision N. Revision O does not fit it.

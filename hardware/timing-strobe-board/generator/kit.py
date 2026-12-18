@@ -24,7 +24,7 @@ EXTRA = [('Jumper shunt 2.54 mm (J6 INT, J9 gain, J10 SAFE)', 3, 'C100114', 'shu
 VALUE = {'C2337': '1 x 40 male header strip, 2.54 mm: cut J6 (4 pins), J9 (3), J10 (3), J12 (6)',
          'C157926': 'JST PH 4-pin, side entry, through-hole', 'C7499337': '1 x 22 female socket strip, 2.54 mm',
          'C132432': '2 x 7 shrouded box header, 2.54 mm, vertical', 'C131334': 'JST PH 4-pin, top entry, through-hole'}
-BOARDS = (1, 5)
+BOARDS = (1, 2, 5)
 LOW_STOCK = 500
 
 

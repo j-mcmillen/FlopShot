@@ -13,11 +13,13 @@ An STE checker tool did not examine the text.
 ## 2. Status
 
 - Revision O is a design (issue #313). No board of revision O exists. No person measured revision O. Revision O is for assembly by hand: a stencil, solder paste, a hot plate and a soldering iron. It has no assembly service. [The assembly guide](assembly-guide-rev-O.md) gives the procedure.
-- Revision O has two copper layers (revision N: four). It is 130 mm x 110 mm (revision N: 99 mm x 99 mm). The owner set a maximum of 190 mm x 190 mm on 17 December 2026, so that the board fits on a hot plate of 200 mm x 200 mm.
+- Revision O has two copper layers (revision N: four). It is 130 mm x 114 mm (revision N: 99 mm x 99 mm). The owner set a maximum of 190 mm x 190 mm on 17 December 2026, so that the board fits on a hot plate of 200 mm x 200 mm.
 - Revision O has four camera ports (revision N: two) and two radar expansion ports. The radar circuit is not on the board: it is on a daughterboard ([the radar expansion ports](radar-expansion-header.md)).
 - Revision O keeps all the controller pins of revision N. It adds pins on the outer row of the controller board (section 3.7).
 - Revision O has a different flash limiter part (one SN74LV123A in place of two 74LVC1G123) with recalculated timing parts. The limits are in section 3.3.
 - The build agent ran the checks of revision O in KiCad 10.0.8 on 17 and 18 December 2026: electrical rule check 0 errors and 0 warnings; design rule check with the schematic parity check 0 violations and 0 unconnected pads. The owner did not run them.
+- Three reviewers examined revision O on 18 December 2026 (pull request #315). The corrections of that review are in revision O: a new pin sequence of the radar ports, a 4.7 ohm resistor in +15V_EXP of each port, 100 kilohm pull-downs on the two radar data inputs, R36 2.2 kilohm, R77 1 kilohm with C74 47 uF, 1.1 mm holes in the radar headers, fiducial marks, print of 1.0 mm or more, and 4 mm more board height for the print.
+- Known items without a design change: the bank capacitors shade only the edge of the beam of the outer strings (calculated: approximately 44 degrees from the axis, against the 45 degree half-intensity angle); the net names CC1 and CC2 at U10 are the opposite of the CH224A pin names (no effect: the two pins do the same job); some tracks run under the antenna overhang of the controller board (the copper fill does not); the pin order of the outer row of the controller board (J3) must be checked on the real board before an order; U2 must get a clean supply ramp at power-up (the controller board's 3.3 V regulator gives it; a one-shot that sees a slow ramp can give one output pulse, which ARM low (R32) blocks).
 - The items below are the status of revision N and of the earlier revisions.
 - Revision N is a design. No board of this revision exists at this time.
 - The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service.
@@ -48,10 +50,10 @@ An STE checker tool did not examine the text.
 
 | Parameter | Value |
 | --- | --- |
-| Dimensions | Revision O: 130 mm x 110 mm (width x height). Maximum (owner): 190 mm x 190 mm. Revision N: 99 mm x 99 mm. Revision L was 100 mm x 103 mm. Revision K was 100 mm x 110 mm. |
+| Dimensions | Revision O: 130 mm x 114 mm (width x height). Maximum (owner): 190 mm x 190 mm. Revision N: 99 mm x 99 mm. Revision L was 100 mm x 103 mm. Revision K was 100 mm x 110 mm. |
 | Thickness | 1.6 mm |
 | Copper layers | Revision O: 2 (front; back with a ground plane). Revision N: 4 (front, ground plane, ground plane, back). |
-| Mounting holes | Revision O: 4, for M3 screws, 4.5 mm from the two edges at each corner. The centres are 121 mm and 101 mm apart. Revision N: 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.3 mm from the left edge and 5 mm from the top edge. One is 3.85 mm from the right edge and 39.9 mm from the top edge. The two holes at the bottom are 91 mm apart. |
+| Mounting holes | Revision O: 4, for M3 screws, 4.5 mm from the two edges at each corner. Three fiducial marks (FID1 to FID3) for the alignment of the stencil. The centres are 121 mm and 105 mm apart. Revision N: 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.3 mm from the left edge and 5 mm from the top edge. One is 3.85 mm from the right edge and 39.9 mm from the top edge. The two holes at the bottom are 91 mm apart. |
 | Side for parts | Front only |
 | Maximum height of parts | Approximately 16 mm (the top of the controller board, on socket strips that are 8.5 mm high). A USB plug in the controller board is approximately 17.5 mm above the board. |
 | Bottom of the controller board | Approximately 11 mm above the board |
@@ -74,7 +76,7 @@ An STE checker tool did not examine the text.
 | Voltage of the +15V supply | Approximately 14.5 V (calculated). Possible range: 13.8 V to 15.4 V. Measure at the lower pad of D2. Revision N has no test point for this supply. |
 | Protection diode D2 | SMAJ20A. It does not conduct at 20 V. |
 | Current from the 15 V supply | Less than 1 A (calculated). Revision O: fuse F1 0.75 A hold (revision N: 0.5 A). |
-| Parts on the 15 V supply | Strobe, gate driver. Revision O: the two radar ports (+15V_EXP, a 0.2 A fuse for each port). Revision N: the radar section. |
+| Parts on the 15 V supply | Strobe, gate driver. Revision O: the two radar ports (+15V_EXP: a 0.2 A fuse and a 4.7 ohm resistor for each port; 150 mA for each port, 300 mA total). Revision N: the radar section. |
 | Supply for the logic | 5 V and 3.3 V from the controller board. The controller board gets power from its own USB sockets. |
 | Indicator | D3 ("15V OK") comes on when the supply is more than approximately 13 V. |
 
@@ -119,13 +121,13 @@ Use the flash time to set the brightness.
 | Trigger input of the camera | The LED of an optocoupler, with 200 ohm in series on the camera (camera datasheet) |
 | Trigger output | Directly from a controller pin at 3.3 V. The camera makes an image at the change from low to high. |
 | Trigger current | Approximately 9 mA for each camera (calculated) |
-| Links in the trigger outputs | R51 (camera A) and R52 (camera B), 0 ohm. These are permanent parts. To decrease the trigger current, put a resistor in the trigger wire of the camera cable. |
+| Links in the trigger outputs | R51 (camera A) and R52 (camera B), 0 ohm. In revision N these are permanent parts (assembled by the board maker). To decrease the trigger current, put a resistor in the trigger wire of the camera cable. |
 | Strobe output of the camera | The transistor of an optocoupler: a switch between the two strobe pins. The switch is closed while the shutter is open (camera datasheet). |
 | Strobe input | A 4.7 kilohm resistor to 3.3 V (R111, R112) and a 1 kilohm resistor in series to the controller pin (R54, R56) |
 | Strobe signal at the controller | Low while the shutter is open. High when the shutter is closed or when no camera is connected. |
 | Current in the camera switch | 0.7 mA (calculated) |
 
-GPIO17 gives the trigger for camera A. GPIO11 gives the trigger for camera B. Revision O: GPIO3 gives the trigger for camera C and GPIO46 for camera D. R59 and R60 (100 kilohm) hold these two lines low. The strobe inputs of cameras C and D are GPIO42 and GPIO41.
+GPIO17 gives the trigger for camera A. GPIO11 gives the trigger for camera B. Revision O: GPIO3 gives the trigger for camera C and GPIO46 for camera D. R59 and R60 (100 kilohm) hold these two lines low; they are always installed. Links R51, R52, R53, R55 are 0 ohm. To decrease the trigger current, put a resistor in the trigger wire of the camera cable or (revision O, assembled by hand) fit a resistor in place of the link. The strobe inputs of cameras C and D are GPIO42 and GPIO41.
 The camera has two headers with two pins each: one for the trigger and one for the strobe. A plus sign shows the positive pin of each header.
 Pin 1 of J4 and J5 connects to the positive trigger pin. Pin 3 connects to the positive strobe pin.
 
@@ -133,7 +135,7 @@ Pin 1 of J4 and J5 connects to the positive trigger pin. Pin 3 connects to the p
 
 | Parameter | Value |
 | --- | --- |
-| Microphone | Revision O: electret capsule, 6 mm, approximately -42 dBV/Pa, through-hole, bias R78 (2.2 kilohm). Revision N: ZillTek ZTS6117, MEMS, top port. On the front of the board. |
+| Microphone | Revision O: electret capsule, 6 mm, approximately -42 dBV/Pa, through-hole, bias R78 (2.2 kilohm), supply filter R77 1 kilohm and C74 47 uF (corner approximately 3.4 Hz). Revision N: ZillTek ZTS6117, MEMS, top port. On the front of the board. |
 | Amplifier gain | 5 (no shunt on J9), 23 (shunt on pins 1-2), 105 (shunt on pins 2-3) |
 | Frequency range of the amplifier | Approximately 340 Hz (revision N) or 320 Hz (revision O) to 16 kHz (calculated) |
 | Threshold adjustment | RV1. Revision O: multi-turn trimmer, through-hole. |
@@ -213,7 +215,7 @@ Revision N does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the U
 | J10 (SAFE) | 1 ARM, 2 ground, 3 not connected |
 | J12 (DEBUG) | 1 3.3 V, 2 GPIO12, 3 GPIO13, 4 GPIO14, 5 ground, 6 ground |
 | J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 not connected, 4 not connected. Revision O: an optional section. |
-| J14 (RADAR 1), J15 (RADAR 2), revision O | 2 x 7 box header: 1 +15V_EXP, 2 GND, 3 +5V, 4 GND, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA, 12 GND, 13 SDA, 14 SCL. Optional sections. |
+| J14 (RADAR 1), J15 (RADAR 2), revision O | 2 x 7 box header: 1 +15V_EXP, 2 GND, 3 GND, 4 +5V, 5 +3V3, 6 GND, 7 MCLK, 8 GND, 9 BCLK, 10 WS, 11 DATA, 12 GND, 13 SDA, 14 SCL. Optional sections. |
 
 The voltage at GPIO10 is 0.130 times the voltage of the bank.
 
@@ -221,7 +223,7 @@ The voltage at GPIO10 is 0.130 times the voltage of the bank.
 
 - A flash is possible only when the ARM signal is high. A resistor holds ARM low during reset.
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The controller cannot make a flash in this condition. The shunt does not prevent light from the emitters if the switch has a failure.
-- R102 (470 ohm) is between the controller pin and ARM. ARM gets to approximately 2.7 V (calculated).
+- R102 (470 ohm) is between the controller pin and ARM. ARM gets to approximately 2.7 V (calculated). Revision O: R36 (ARMED lamp) is 2.2 kilohm, so ARM gets to approximately 2.9 V (calculated); the input threshold of U2 is 2.3 V (0.7 x 3.3 V).
 - The hardware stops each flash after approximately 47 microseconds (revision O: 40.0 to 50.8 microseconds, calculated over all tolerances).
 - The hardware prevents a new flash for approximately 300 microseconds after each flash (revision O: 300 to 382 microseconds).
 - A capacitor connects the logic to the gate driver. If the logic output stays high, the strobe goes off after approximately 0.2 milliseconds (calculated).

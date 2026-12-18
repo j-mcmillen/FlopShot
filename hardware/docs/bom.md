@@ -8,84 +8,90 @@ Revision O is a design. No board of revision O exists. Revision O has no assembl
 
 | File | Contents |
 | --- | --- |
-| `timing-strobe-board/fab/rev-O/kit-parts-list.csv` | The kit: one line for each LCSC part number, with the quantity for one board, the stock and the price read on 17 December 2026, the minimum order quantity of LCSC and the cost of the line |
-| `timing-strobe-board/docs/bom.csv` | All parts, grouped by value and footprint, with notes for each part |
+| `timing-strobe-board/fab/rev-O/kit-parts-list.csv` | The kit: one line for each LCSC part number, with the quantity for one board, the stock, and the order quantity, unit price and line cost for 1, 2 and 5 boards at the price step of that quantity (prices read on 17 and 18 December 2026) |
+| `timing-strobe-board/docs/bom.csv` | All parts of revision O, grouped by value and footprint, with notes for each part |
 
-- Parts to buy for one board: 160 (143 surface-mount, 17 through-hole). The test points and the mounting holes are not parts. The kit also has 3 shunts and the parts for 2 camera cable housings.
-- Kit cost for one board at the minimum order quantities of LCSC: $54.46 with all optional sections, $50.75 without them (prices read on 17 December 2026, without shipping). The board README gives the cost table.
-- Every part has an LCSC part number. On 17 December 2026 one part had no stock: R21 (2.2 ohm, 0805, C17521). Any 0805 resistor of 2.2 ohm, 1 %, is correct.
+- Parts to buy for one board: 147 surface-mount and 13 through-hole, and one strip of 40 header pins (cut for J6, J9, J10, J12). The test points, the mounting holes and the fiducial marks are not parts.
+- The kit also has 3 shunts, 4 JST PH housings with 16 contacts (one cable plug for each camera port) and 4 keyed IDC sockets (two for each radar ribbon cable). The 14-way ribbon cable (1.27 mm) is not on LCSC: buy it from another distributor.
+- Kit cost (LCSC price at the price step of the ordered quantity, without shipping): 1 board $53.74 (without the optional sections $48.82); 2 boards $71.90 ($66.66); 5 boards $124.75 ($116.53). The board README gives the full cost table.
+- Every part has an LCSC part number. Low stock on the read date: MK1 (125 pieces), U2 (388), U4 (180). Read the stock again before you order.
+- R21 is C25301 (2.2 ohm, 5 %, in stock). The 1 % part C17521 had no stock on 17 December 2026. Any 0805 resistor of 2.2 ohm is correct.
+- U2 (SN74LV123A, TI) has no second source in SOIC-16 at LCSC (18 December 2026). Nexperia's 74LV123 has a different timing constant (K about 0.45 against 0.90 to 1.10): with it, the flash limit and the hold-off are wrong. Do not use another part without a new calculation of R33, R35, C30 and C34.
 - Parts that you must buy with care in revision O, in addition to the list in section 4:
   - **Flash limiter U2 (SN74LV123A, SOIC-16), R33 (4.53 kilohm 1 %), R35 (34.0 kilohm 1 %), C30 and C34 (10 nF C0G 1 %).** These parts set the hardware limits of the strobe. Do not use other values or tolerances.
   - **Bank capacitors C3 and C4.** 1000 uF, 25 V or more, radial, 10 mm diameter, 5 mm pitch, low ESR, 16 mm tall. A taller capacitor shades the beam of the emitters.
   - **Microphone MK1.** Electret capsule, 6 mm, two PCB pins approximately 2 mm apart, sensitivity approximately -42 dB.
   - **USB-C receptacle J1.** GCT USB4135-GF-A (power only, 6 contacts). The footprint is for this part.
   - **Radar port headers J14, J15.** 2 x 7 shrouded box header, vertical, 2.54 mm. Make sure that the part is vertical and shrouded before you order.
+  - **R63, R64.** 4.7 ohm, 1 W, 2512. They limit the current of a short circuit on a radar port.
 
-| References | Quantity | Value | Footprint | Mounting | Optional sections | LCSC |
-| --- | --- | --- | --- | --- | --- | --- |
-| C1 C5 C6 C7 C8 C23 | 6 | 10uF 50V | C_1206_3216Metric_Pad1.33x1.80mm_HandSolder | surface-mount | no | C77092 |
-| C2 C21 C31 C32 C33 C41 C71 C72 C73 C75 C78 C104 C105 | 13 | 100nF 50V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | Sync output: C105 | C49678 |
-| C3 C4 | 2 | 1000uF 25V | CP_Radial_D10.0mm_P5.00mm | through-hole | no | C48935382 |
-| C9 C10 C20 C77 C79 | 5 | 1uF 50V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C28323 |
-| C22 | 1 | 1nF 50V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C46653 |
-| C30 C34 C76 | 3 | 10nF C0G 1% | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C441760 |
-| C40 C42 C74 | 3 | 10uF 25V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C15850 |
-| C70 C80 | 2 | 100pF | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C1790 |
-| C103 | 1 | 22nF | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C1729 |
-| D1 D4 | 2 | SS34 | D_SMA | surface-mount | no | C8678 |
-| D2 | 1 | SMAJ20A | D_SMA | surface-mount | no | C115250 |
-| D3 | 1 | Yellow | LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder | surface-mount | no | C2296 |
-| D5 D8 | 2 | Red | LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder | surface-mount | no | C84256 |
-| D6 | 1 | BZT52C11 | D_SOD-123 | surface-mount | no | C19077409 |
-| D7 | 1 | BZT52C12 | D_SOD-123 | surface-mount | no | C19077410 |
-| D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21 | 12 | JNJ3838 850nm | LED_JNJ_3838_3P | surface-mount | no | C19185848 |
-| F1 | 1 | 0.75A hold | Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder | surface-mount | no | C883145 |
-| F2 F5 | 2 | 0.2A hold | Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder | surface-mount | Radar port 1: F2; Radar port 2: F5 | C883117 |
-| F3 F4 F6 F7 | 4 | 0.1A hold | Fuse_0805_2012Metric_Pad1.15x1.40mm_HandSolder | surface-mount | Radar port 1: F3 F4; Radar port 2: F6 F7 | C70054 |
-| J1 | 1 | USB-C PD in | USB_C_Receptacle_GCT_USB4135-GF-A_6P_TopMnt_Horizontal | surface-mount | no | C5438410 |
-| J2 J3 | 2 | S3 board, inner row | PinSocket_1x22_P2.54mm_Vertical | through-hole | no | C7499337 |
-| J4 J5 J7 J8 | 4 | Camera A | JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal | through-hole | Cameras C and D: J7 J8 | C157926 |
-| J6 J9 J10 J12 | 4 | Mic source | PinHeader_1x04_P2.54mm_Vertical | through-hole | no | C2337 |
-| J13 | 1 | Sync | JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical | through-hole | Sync output: J13 | C131334 |
-| J14 J15 | 2 | RADAR 1 | IDC-Header_2x07_P2.54mm_Vertical | through-hole | Radar port 1: J14; Radar port 2: J15 | C132432 |
-| MK1 | 1 | Electret 6mm | Electret_D6.0mm_P2.00mm_THT | through-hole | no | C233942 |
-| Q1 | 1 | AOD4184A | TO-252-2 | surface-mount | no | C99124 |
-| R1 R36 R39 R54 R56 R57 R58 R75 R86 | 9 | 1k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Cameras C and D: R57 R58 | C17513 |
-| R2 R3 | 2 | 68R 2W | R_2512_6332Metric | surface-mount | no | C7468384 |
-| R4 R61 R62 R76 R111 R112 R113 R114 | 8 | 4.7k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Cameras C and D: R113 R114; Radar ports (either): R61 R62 | C17673 |
-| R7 | 1 | 56k 1% | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17756 |
-| R10 R11 R12 R13 R14 R15 | 6 | 3R 2W | R_2512_6332Metric | surface-mount | no | C42415570 |
-| R20 | 1 | 4.7R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17675 |
-| R21 | 1 | 2.2R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17521 |
-| R22 R31 R32 R34 R37 R38 R70 R73 R74 | 9 | 10k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17414 |
-| R23 | 1 | 10mR 1% | R_2512_6332Metric | surface-mount | no | C2903468 |
-| R24 | 1 | 10R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17415 |
-| R30 R40 R48 | 3 | 100R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Radar port 1: R40; Radar port 2: R48 | C17408 |
-| R33 | 1 | 4.53k 1% | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C228867 |
-| R35 | 1 | 34.0k 1% | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C273957 |
-| R41 R102 R107 | 3 | 470R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Sync output: R107 | C17710 |
-| R43 R44 R45 R46 R47 R100 | 6 | 47R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Radar port 1: R43 R44 R100; Radar port 2: R45 R46 R47 | C17714 |
-| R51 R52 R53 R55 | 4 | 0R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Cameras C and D: R53 R55 | C17477 |
-| R59 R60 R71 R72 R79 R82 R83 R103 | 8 | 100k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Cameras C and D: R59 R60 | C17407 |
-| R77 | 1 | 220R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17557 |
-| R78 | 1 | 2.2k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17520 |
-| R84 | 1 | 24k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17575 |
-| R85 | 1 | 5.6k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C4382 |
-| R87 | 1 | 47k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17713 |
-| R101 | 1 | 1k | R_1206_3216Metric_Pad1.30x1.75mm_HandSolder | surface-mount | no | C4410 |
-| R104 | 1 | 15k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17475 |
-| RV1 | 1 | 20k | Potentiometer_Bourns_3296W_Vertical | through-hole | no | C118936 |
-| U1 | 1 | UCC27511A | SOT-23-6 | surface-mount | no | C2676982 |
-| U2 | 1 | SN74LV123A | SOIC-16_3.9x9.9mm_P1.27mm | surface-mount | no | C134010 |
-| U3 | 1 | 74LVC1G10 | SOT-23-6 | surface-mount | no | C403721 |
-| U4 | 1 | 74LVC1G02 | SOT-23-5 | surface-mount | no | C16360 |
-| U9 | 1 | LM393 | SOIC-8_3.9x4.9mm_P1.27mm | surface-mount | no | C7955 |
-| U10 | 1 | CH224A | ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm | surface-mount | no | C42459160 |
-| U11 | 1 | LMV321 | SOT-23-5 | surface-mount | no | C7972 |
-| U15 | 1 | 74AHCT1G125 | SOT-23-5 | surface-mount | Sync output: U15 | C7484 |
-| Jumper shunt 2.54 mm (J6 INT, J9 gain, J10 SAFE) | 3 | | | | | C100114 |
-| JST PH 4-pin housing for a camera cable (one for each camera port you use) | 2 | | | | | C594806 |
-| JST PH crimp contact (4 for each housing) | 8 | | | | | C111515 |
+| References | Quantity | Value | Footprint | Mounting | Optional sections | LCSC | Note |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C1 C5 C6 C7 C8 C23 | 6 | 10uF 50V | C_1206_3216Metric_Pad1.33x1.80mm_HandSolder | surface-mount | no | C77092 |  |
+| C2 C21 C31 C32 C33 C41 C71 C72 C73 C75 C78 C104 C105 | 13 | 100nF 50V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | Sync output: C105 | C49678 |  |
+| C3 C4 | 2 | 1000uF 25V | CP_Radial_D10.0mm_P5.00mm | through-hole | no | C48935382 |  |
+| C9 C10 C20 C77 C79 | 5 | 1uF 50V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C28323 |  |
+| C22 | 1 | 1nF 50V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C46653 |  |
+| C30 C34 C76 | 3 | 10nF C0G 1% | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C441760 |  |
+| C40 C42 | 2 | 10uF 25V | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C15850 |  |
+| C70 C80 | 2 | 100pF | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C1790 |  |
+| C74 | 1 | 47uF 10V | C_1206_3216Metric_Pad1.33x1.80mm_HandSolder | surface-mount | no | C96123 |  |
+| C103 | 1 | 22nF | C_0805_2012Metric_Pad1.18x1.45mm_HandSolder | surface-mount | no | C1729 |  |
+| D1 D4 | 2 | SS34 | D_SMA | surface-mount | no | C8678 |  |
+| D2 | 1 | SMAJ20A | D_SMA | surface-mount | no | C115250 |  |
+| D3 | 1 | Yellow | LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder | surface-mount | no | C2296 |  |
+| D5 D8 | 2 | Red | LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder | surface-mount | no | C84256 |  |
+| D6 | 1 | BZT52C11 | D_SOD-123 | surface-mount | no | C19077409 |  |
+| D7 | 1 | BZT52C12 | D_SOD-123 | surface-mount | no | C19077410 |  |
+| D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21 | 12 | JNJ3838 850nm | LED_JNJ_3838_3P | surface-mount | no | C19185848 |  |
+| F1 | 1 | 0.75A hold | Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder | surface-mount | no | C883145 |  |
+| F2 F5 | 2 | 0.2A hold | Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder | surface-mount | Radar port 1: F2; Radar port 2: F5 | C883117 |  |
+| F3 F4 F6 F7 | 4 | 0.1A hold | Fuse_0805_2012Metric_Pad1.15x1.40mm_HandSolder | surface-mount | Radar port 1: F3 F4; Radar port 2: F6 F7 | C70054 |  |
+| J1 | 1 | USB-C PD in | USB_C_Receptacle_GCT_USB4135-GF-A_6P_TopMnt_Horizontal | surface-mount | no | C5438410 |  |
+| J2 J3 | 2 | 1 x 22 female socket strip, 2.54 mm | PinSocket_1x22_P2.54mm_Vertical | through-hole | no | C7499337 |  |
+| J4 J5 J7 J8 | 4 | JST PH 4-pin, side entry, through-hole | JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal | through-hole | Cameras C and D: J7 J8 | C157926 |  |
+| J6 J9 J10 J12 | 1 | 1 x 40 male header strip, 2.54 mm: cut J6 (4 pins), J9 (3), J10 (3), J12 (6) |  | through-hole | no | C2337 |  |
+| J13 | 1 | JST PH 4-pin, top entry, through-hole | JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical | through-hole | Sync output: J13 | C131334 |  |
+| J14 J15 | 2 | 2 x 7 shrouded box header, 2.54 mm, vertical | IDC-Header_2x07_P2.54mm_Vertical | through-hole | Radar port 1: J14; Radar port 2: J15 | C132432 |  |
+| MK1 | 1 | Electret 6mm | Electret_D6.0mm_P2.00mm_THT | through-hole | no | C233942 | low stock: 125 on 2026-12-17 |
+| Q1 | 1 | AOD4184A | TO-252-2 | surface-mount | no | C99124 |  |
+| R1 R39 R54 R56 R57 R58 R75 R77 R86 | 9 | 1k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Cameras C and D: R57 R58 | C17513 |  |
+| R2 R3 | 2 | 68R 2W | R_2512_6332Metric | surface-mount | no | C7468384 |  |
+| R4 R61 R62 R76 R111 R112 R113 R114 | 8 | 4.7k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Cameras C and D: R113 R114; Radar ports (either): R61 R62 | C17673 |  |
+| R7 | 1 | 56k 1% | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17756 |  |
+| R10 R11 R12 R13 R14 R15 | 6 | 3R 2W | R_2512_6332Metric | surface-mount | no | C42415570 |  |
+| R20 | 1 | 4.7R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17675 |  |
+| R21 | 1 | 2.2R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C25301 |  |
+| R22 R31 R32 R34 R37 R38 R70 R73 R74 | 9 | 10k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17414 |  |
+| R23 | 1 | 10mR 1% | R_2512_6332Metric | surface-mount | no | C2903468 |  |
+| R24 | 1 | 10R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17415 |  |
+| R30 R40 R48 | 3 | 100R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Radar port 1: R40; Radar port 2: R48 | C17408 |  |
+| R33 | 1 | 4.53k 1% | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C228867 |  |
+| R35 | 1 | 34.0k 1% | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C273957 |  |
+| R36 R78 | 2 | 2.2k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17520 |  |
+| R41 R102 R107 | 3 | 470R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Sync output: R107 | C17710 |  |
+| R43 R44 R45 R46 R47 R100 | 6 | 47R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Radar port 1: R43 R44 R100; Radar port 2: R45 R46 R47 | C17714 |  |
+| R51 R52 R53 R55 | 4 | 0R | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | Cameras C and D: R53 R55 | C17477 |  |
+| R59 R60 R65 R66 R71 R72 R79 R82 R83 R103 | 10 | 100k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17407 |  |
+| R63 R64 | 2 | 4.7R 1W | R_2512_6332Metric | surface-mount | Radar port 1: R63; Radar port 2: R64 | C474195 |  |
+| R84 | 1 | 24k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17575 |  |
+| R85 | 1 | 5.6k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C4382 |  |
+| R87 | 1 | 47k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17713 |  |
+| R101 | 1 | 1k | R_1206_3216Metric_Pad1.30x1.75mm_HandSolder | surface-mount | no | C4410 |  |
+| R104 | 1 | 15k | R_0805_2012Metric_Pad1.20x1.40mm_HandSolder | surface-mount | no | C17475 |  |
+| RV1 | 1 | 20k | Potentiometer_Bourns_3296W_Vertical | through-hole | no | C118936 |  |
+| U1 | 1 | UCC27511A | SOT-23-6 | surface-mount | no | C2676982 |  |
+| U2 | 1 | SN74LV123A | SOIC-16_3.9x9.9mm_P1.27mm | surface-mount | no | C134010 | low stock: 388 on 2026-12-17 |
+| U3 | 1 | 74LVC1G10 | SOT-23-6 | surface-mount | no | C403721 |  |
+| U4 | 1 | 74LVC1G02 | SOT-23-5 | surface-mount | no | C16360 | low stock: 180 on 2026-12-17 |
+| U9 | 1 | LM393 | SOIC-8_3.9x4.9mm_P1.27mm | surface-mount | no | C7955 |  |
+| U10 | 1 | CH224A | ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm | surface-mount | no | C42459160 |  |
+| U11 | 1 | LMV321 | SOT-23-5 | surface-mount | no | C7972 |  |
+| U15 | 1 | 74AHCT1G125 | SOT-23-5 | surface-mount | Sync output: U15 | C7484 |  |
+| Jumper shunt 2.54 mm (J6 INT, J9 gain, J10 SAFE) | 3 | | | | no | C100114 |  |
+| JST PH 4-pin housing for a camera cable (one for each camera port: 4) | 4 | | | | no | C111514 |  |
+| JST PH crimp contact (4 for each housing) | 16 | | | | no | C111515 |  |
+| 2 x 7 IDC socket with key for a radar ribbon cable (one for each radar port; the cable needs two) | 4 | | | | Radar ports: 2 for each port | C5274610 |  |
 
 The sections below are for revision N.
 
@@ -104,7 +110,7 @@ The paths start at the folder `hardware/`.
 
 | File | Contents |
 | --- | --- |
-| `timing-strobe-board/docs/bom.csv` | All parts, with notes for each part |
+| `timing-strobe-board/archive/rev-N/bom-rev-N.csv` | All parts of revision N, with notes for each part (`docs/bom.csv` is now the list of revision O) |
 | `timing-strobe-board/fab/rev-N/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
 | `timing-strobe-board/fab/rev-N/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
 | `timing-strobe-board/fab/rev-N/fit-by-hand.csv` | Parts that you install by hand |
