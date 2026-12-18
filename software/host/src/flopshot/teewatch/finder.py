@@ -5,8 +5,12 @@ a whole shot frame and gives centres only. The tee watcher needs the radius too 
 pixels into millimetres), works on a small region around the tee zone, and must find a ball
 that touches the tee. Thus it uses the same first steps as ``ballfind`` (median background,
 small box filter, threshold above the background, connected components) and then a different
-shape test. The background and the threshold use the functions of the first detector of the
-analysis (``flopshot.analysis.detect.regions``), with the values of the tee watcher below:
+shape test. The threshold uses ``bright_threshold`` of the first detector of the analysis
+(``flopshot.analysis.detect.regions``). The background is the value of its ``background_level``
+(the median of each ``TEE_BACKGROUND_STEP``-th pixel of each ``TEE_BACKGROUND_STEP``-th row),
+but ``find_spots`` calculates it with ``median_int`` (issue #300, the time of a frame): a change
+of ``background_level`` does not change the tee watcher. The two must give the same value
+(``tests/test_teewatch_finder.py``). The values of the tee watcher are below:
 
 0. Dark marks on the ball (issue #135): the small holes of each bright region and the narrow
    dents of its outline are filled (``fill_holes``, ``fill_dents``; the constants
@@ -75,7 +79,8 @@ from flopshot.analysis.detect.regions import bright_threshold
 
 # --- Tuning constants (FIRST VALUES) -----------------------------------------------------------
 
-# Step of the sub-sampling for the background estimate (median of every Nth pixel and row).
+# Step of the sub-sampling for the background estimate (median of every Nth pixel and row:
+# the value of ``regions.background_level`` with this step, see ``find_spots``).
 TEE_BACKGROUND_STEP = 4
 # Smoothing box size (pixels) before the threshold. Smaller than in ballfind (5) so that the
 # radius of the ball image is less biased by the blur.
@@ -221,7 +226,14 @@ def ring_min_dark(r: float) -> float:
 def median_int(values: np.ndarray, offset: int = 0) -> float:
     """The same value as ``np.median(values)`` for a non-empty array of integers that are
     ``-offset`` or more, from a count of each value (issue #300, the time of a frame:
-    ``np.median`` sorts a part of the array, which takes longer for large arrays)."""
+    ``np.median`` sorts a part of the array, which takes longer for large arrays).
+
+    Limits of the input (the function does not check them): ``values`` has an integer dtype
+    (a float array raises TypeError in ``np.bincount``); it is not empty (an empty array gives
+    a wrong value, not NaN as ``np.median``); each value plus ``offset`` is 0 or more (a
+    negative value raises ValueError); the largest value plus ``offset`` is small (the count
+    array has that many elements: use it for uint8 values or for the difference of two uint8
+    images with ``offset`` 255, as the callers do)."""
     flat = values.ravel()
     counts = np.cumsum(np.bincount(flat + offset if offset else flat))
     n = flat.size
@@ -677,7 +689,9 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
     """
     if image.dtype != np.uint8 or image.ndim != 2 or image.size == 0:
         raise ValueError("find_spots needs a non-empty 2-D uint8 image")
-    # The value of ``background_level`` (the median of each step-th pixel), counted.
+    # The value of ``regions.background_level(image, TEE_BACKGROUND_STEP)`` (the median of each
+    # step-th pixel), counted (issue #300). The two must give the same value: a change of one
+    # needs the same change of the other (``tests/test_teewatch_finder.py``).
     background = median_int(image[::TEE_BACKGROUND_STEP, ::TEE_BACKGROUND_STEP])
     threshold = bright_threshold(background, TEE_ABOVE_BACKGROUND, TEE_MIN_LEVEL)
     if threshold >= 255:
@@ -733,7 +747,13 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
 def percentile(values: np.ndarray, p: float) -> float:
     """The same value as ``np.percentile(values, p)`` (linear interpolation) for a non-empty
     1-D array, with a partial sort: ``np.percentile`` takes more time for the small arrays of
-    step 7 (issue #300, the time of a frame)."""
+    step 7 (issue #300, the time of a frame).
+
+    Limits of the input (the function does not check them): ``values`` is a 1-D array of
+    integers (the caller gives uint8 pixels) and is not empty (an empty array raises
+    IndexError, not the NaN of ``np.percentile``); ``p`` is 0 to 100. A 2-D array is not
+    flattened as by ``np.percentile`` (the partial sort is along the last axis), and a float32
+    array can give a value that differs from ``np.percentile`` in the last bits."""
     n = values.size
     q = np.true_divide(p, 100)
     virtual = q * (n - 1)

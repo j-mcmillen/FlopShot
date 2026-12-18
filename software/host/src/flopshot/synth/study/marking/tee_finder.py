@@ -5,12 +5,17 @@ only. Each command prints a table; nothing is written to the disk.
 
 - ``rings``: the scenes ``tee`` of the marking study (``fragment``: the ball at rest on the tee,
   cameras A and B, 0.5 m and 0.7 m), pattern ``a1`` with the mark albedo ``--albedo``, 8 random
-  orientations for each seed of ``--seeds``. For each distance and camera: the found count of
-  the marked ball and of the plain ball (the view of the last lit frame is ``still`` at the
-  true centre, as ``tests/test_teewatch_marked_render.py``), and the two parts of the ring
-  test of the finder (step 3 of ``flopshot.teewatch.finder``: the dark part of the inner and
-  of the outer ring of the first disc of the ball region) in the lit frames of the plain ball
-  and of each marked scene that is not found. Issue #300.
+  orientations for each seed of ``--seeds`` (for example ``--seeds 1,2,3`` for other seeds).
+  For each distance and camera: the found count of the marked ball and of the plain ball (the
+  view of the last lit frame is ``still`` at the true centre, as
+  ``tests/test_teewatch_marked_render.py``; "not found" thus also means "not still yet at the
+  last lit frame"); the largest centre and radius difference of the marked ball from the
+  plain ball when both are found, and each scene out of the limits of the tests
+  (``CENTRE_LIMIT_PX``, ``RADIUS_LIMIT``); the two parts of the ring test of the finder (step
+  3 of ``flopshot.teewatch.finder``: the dark part of the inner and of the outer ring of the
+  first disc of the ball region) over all lit frames of the plain ball and over all lit
+  frames of the marked ball. Then one line for each marked scene that is not found, with its
+  state at the last lit frame and the ring parts of its lit frames. Issue #300.
 - ``time``: the time of ``TeeWatcher.feed`` for the worst frame of review 2 of pull request
   #297 (10 bright squares of ball size with 30 dark dots each, ``_rough_squares``) in stream
   mode, with and without a reference radius, and for the drawn tee scene. Issue #300.
@@ -38,6 +43,10 @@ from flopshot.teewatch import finder as Fi
 from flopshot.teewatch import watcher as W
 
 DEFAULT_SEEDS = (7, 11, 13, 102, 2026)
+#: The limits of ``tests/test_teewatch_marked_render.py``: the centre of the marked ball from the
+#: centre of the plain ball (px), and the radius difference (a fraction of the plain radius).
+CENTRE_LIMIT_PX = 1.5
+RADIUS_LIMIT = 0.025
 
 # --------------------------------------------------------------------------- the ring test
 
@@ -124,6 +133,17 @@ def is_found(view, truth: tuple[float, float, float]) -> bool:
     )
 
 
+def difference(marked_view, plain_view) -> tuple[float, float]:
+    """The centre distance (px) and the radius difference (a fraction of the plain radius) of
+    the ball of ``marked_view`` from the ball of ``plain_view`` (both views have a ball)."""
+    m, p = marked_view.ball, plain_view.ball
+    return math.dist((m.x, m.y), (p.x, p.y)), (m.r - p.r) / p.r
+
+
+def out_of_limits(dc: float, dr: float) -> bool:
+    return dc > CENTRE_LIMIT_PX or abs(dr) > RADIUS_LIMIT
+
+
 def scene_rings(searches: list[np.ndarray], r_range: tuple[float, float]) -> list[tuple]:
     out = []
     for s in searches:
@@ -157,6 +177,8 @@ def run_rings(seeds: Sequence[int], albedo: float, count: int) -> None:
         found_plain = {c: 0 for c in CAMERAS}
         total = 0
         misses = []
+        largest = {c: [0.0, 0.0] for c in CAMERAS}  # centre (px), radius (fraction, signed)
+        outside: list[tuple] = []
         plain_rings: dict[str, list] = {c: [] for c in CAMERAS}
         marked_rings: dict[str, list] = {c: [] for c in CAMERAS}
         for seed in seeds:
@@ -166,13 +188,21 @@ def run_rings(seeds: Sequence[int], albedo: float, count: int) -> None:
                 for cam in CAMERAS:
                     key = (seed, di, oi)
                     pv, ps, truth, rr = lit_frames(unit, unit.tee_plain[cam], cam, key)  # type: ignore[index]
-                    found_plain[cam] += is_found(pv[-1], truth)
+                    plain_found = is_found(pv[-1], truth)
+                    found_plain[cam] += plain_found
                     plain_rings[cam].extend(scene_rings(ps, rr))
                     mv, ms, truth, rr = lit_frames(unit, electrons[cam], cam, key)
                     rings = scene_rings(ms, rr)
                     marked_rings[cam].extend(rings)
                     if is_found(mv[-1], truth):
                         found[cam] += 1
+                        if plain_found:
+                            dc, dr = difference(mv[-1], pv[-1])
+                            big = largest[cam]
+                            big[0] = max(big[0], dc)
+                            big[1] = max(big[1], dr, key=abs)
+                            if out_of_limits(dc, dr):
+                                outside.append((seed, name, cam, dc, dr))
                     else:
                         misses.append((seed, name, cam, mv[-1].state, rings))
         for cam in CAMERAS:
@@ -180,11 +210,21 @@ def run_rings(seeds: Sequence[int], albedo: float, count: int) -> None:
                 f"{distance} m camera {cam.upper()}: marked found {found[cam]}/{total}, "
                 f"plain found {found_plain[cam]}/{total}"
             )
+            print(
+                f"  marked against plain (both found): largest centre difference "
+                f"{largest[cam][0]:.2f} px (limit {CENTRE_LIMIT_PX:g} px), largest radius "
+                f"difference {100.0 * largest[cam][1]:+.2f} % (limit {100.0 * RADIUS_LIMIT:g} %)"
+            )
             print(f"  plain ball, all lit frames: {_ring_text(plain_rings[cam])}")
             print(f"  marked ball, all lit frames: {_ring_text(marked_rings[cam])}")
         for seed, name, cam, state, rings in misses:
             print(
                 f"  missed: seed {seed} {name} camera {cam.upper()} ({state}): {_ring_text(rings)}"
+            )
+        for seed, name, cam, dc, dr in outside:
+            print(
+                f"  out of the limits: seed {seed} {name} camera {cam.upper()}: centre "
+                f"{dc:.2f} px, radius {100.0 * dr:+.2f} %"
             )
         print(flush=True)
 
