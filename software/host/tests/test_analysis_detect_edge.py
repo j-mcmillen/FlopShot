@@ -383,6 +383,17 @@ def _bad_fit(out):
     return None if out is None else replace(out, robust_dn=40.0, noise_dn=4.0)
 
 
+def _agreement_run(calls, start: tuple[float, float, float], f) -> bool:
+    """True if ``start`` is a refinement with a fit ratio above ``FIT_RATIO_MAX`` of a saturated
+    disc: the run of step 6a from it checks that it stays (version 1.8.0)."""
+    outs = [o for _, _, o in calls if o is not None and (o.x, o.y, o.r) == start]
+    return bool(outs) and all(
+        o.fit_ratio > classic.FIT_RATIO_MAX
+        and classic._disc_stats(f.image, o.x, o.y, o.r)[1] >= classic.SATURATED_FIT_FRACTION
+        for o in outs
+    )
+
+
 def _at_start(c: tuple[float, float, float], start: tuple[float, float, float]) -> bool:
     return math.hypot(start[0] - c[0], start[1] - c[1]) < 0.5 * c[2]
 
@@ -407,7 +418,10 @@ def test_a_cut_circle_without_a_usable_refinement_gives_no_observation(
         assert not [b for b in balls if math.hypot(b.x - c[0], b.y - c[1]) < 1.5 * c[2]]
         starts = [s for _, s, _ in calls if _at_start(c, s)]
         assert starts and all(classic.cut_part(*s, f.image.shape) > 0.0 for s in starts)
-        assert not any(second for second, _, _ in calls)
+        # No second run of a cut circle (step 6b). The run from a refinement that passed only
+        # with the limit 6 of a saturated disc (step 6a, ``SATURATED_AGREE_FRACTION``) is the
+        # only other run from a result; it is not a run of step 6b.
+        assert not [s for second, s, _ in calls if second and not _agreement_run(calls, s, f)]
         monkeypatch.undo()
 
 

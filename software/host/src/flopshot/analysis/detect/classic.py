@@ -108,7 +108,8 @@ Steps (all thresholds are first values):
      circle of steps 4 to 8 is also kept (``merged`` true) if it is not near a kept circle.
      Version 1.8.0 (issue #302): if it is refined, it replaces a kept circle that is the same
      ball image: a refinement that starts at the kept circle does not stay there
-     (``_replace_same_image``, ``SAME_IMAGE_MOVE_FRACTION``).
+     (``_replace_same_image``, ``SAME_IMAGE_MOVE_FRACTION``); each other kept circle of the same
+     ball image (the same test) is removed.
    - Else the circle of steps 4 to 8, with ``merged`` true and the merged part if more than
      0.08 of its area is outside it.
    - Version 1.6.0 (issue #241): two circles of the region are the same ball image if less
@@ -1591,13 +1592,18 @@ def _replace_same_image(
     other circles of the search; the refinement of step 10 started at the circle of step 5 of the
     search) does not stay: it moves more than ``SAME_IMAGE_MOVE_FRACTION`` of the distance of the
     two circles (at least ``MERGED_SIGMA_FRACTION`` x ``r``), or it gives no result. A circle of
-    another ball image stays where it is, thus it is not replaced. The test does not compare two
-    values that are near each other (see vision-design.md section 7.3, step 10). The circles of
-    step 10 are tried from the nearest one; only a circle that overlaps ``single`` (a distance
-    less than its radius) and that is more than ``MERGED_SIGMA_FRACTION`` x ``r`` from it."""
+    another ball image stays where it is, thus it is not replaced. The first circle that does not
+    stay is replaced; each other one that does not stay is removed from ``out`` and ``sources``
+    (review of pull request #312: a second circle of the search on the same ball image). The
+    test does not compare two values that are near each other (see vision-design.md section 7.3,
+    step 10). The circles of step 10 are tried from the nearest one; only a circle that overlaps
+    ``single`` (a distance less than its radius) and that is more than ``MERGED_SIGMA_FRACTION``
+    x ``r`` from it."""
     order = sorted(
         range(len(out)), key=lambda j: math.hypot(single.x - out[j].x, single.y - out[j].y)
     )
+    replaced: int | None = None
+    drop: list[int] = []
     for k in order:
         d = math.hypot(single.x - out[k].x, single.y - out[k].y)
         if d >= single.r:
@@ -1605,7 +1611,7 @@ def _replace_same_image(
         if d <= MERGED_SIGMA_FRACTION * single.r:
             continue
         tol = max(SAME_IMAGE_MOVE_FRACTION * d, MERGED_SIGMA_FRACTION * single.r)
-        rest = [sources[j][1] for j in range(len(out)) if j != k]
+        rest = [sources[j][1] for j in range(len(out)) if j != k and j not in drop]
         exclude = _disc_mask(image.shape, rest, MERGED_MASK_MARGIN_PX) if rest else None
         start = out[k]
         stays = True
@@ -1617,10 +1623,17 @@ def _replace_same_image(
             start = replace(start, x=float(end.x), y=float(end.y), r=float(end.r))
         if stays:
             continue  # the circle of step 10 stays: another ball image
-        out[k] = _merged(single, MERGED_SIGMA_FRACTION * single.r)
-        sources[k] = pair
-        return True
-    return False
+        if replaced is None:
+            out[k] = _merged(single, MERGED_SIGMA_FRACTION * single.r)
+            sources[k] = pair
+            replaced = k
+        else:
+            # Review of pull request #312 (the perturbation test): a second circle of the search
+            # on the same ball image that does not stay is removed, not kept beside it.
+            drop.append(k)
+    for k in sorted(drop, reverse=True):
+        del out[k], sources[k]
+    return replaced is not None
 
 
 def _hold_circle(

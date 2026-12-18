@@ -425,6 +425,37 @@ def test_all_the_circles_near_the_saturated_ball_at_rest_are_within_the_limit(
 
 
 @pytest.mark.parametrize(
+    "seed, albedo, orientation, key",
+    [
+        # Review of pull request #312, the perturbation test (+1 or -1 grey level on 5 % of the
+        # pixels of a box of 2.5 r around the ball at rest): a second circle of the search
+        # 18.3 px and 14.3 px from the ball at rest, beside the correct circle.
+        (7, 0.3, 4, [33, 8, 99]),
+        (8, 0.3, 4, [45, 3, 99]),
+    ],
+)
+def test_one_circle_for_the_perturbed_saturated_ball_at_rest(
+    seed: int, albedo: float, orientation: int, key: list[int]
+) -> None:
+    unit, images = _stress_shot(seed, albedo, orientation)
+    t = unit.truth.at_rest_images["b"]
+    r = t.outline_r_px
+    image = images["b"].copy()
+    h, w = image.shape
+    x0, x1 = max(0, int(t.outline_x_px - 2.5 * r)), min(w, int(t.outline_x_px + 2.5 * r) + 1)
+    y0, y1 = max(0, int(t.outline_y_px - 2.5 * r)), min(h, int(t.outline_y_px + 2.5 * r) + 1)
+    rng = np.random.default_rng(key)
+    box = image[y0:y1, x0:x1].astype(np.int16)
+    pick = rng.random(box.shape) < 0.05
+    sign = np.where(rng.random(box.shape) < 0.5, -1, 1)
+    image[y0:y1, x0:x1] = np.clip(box + pick * sign, 0, 255).astype(image.dtype)
+    det = ClassicDetector().detect(image, fragment.classic_context(unit, "b"))
+    near = [b for b in det.balls if math.hypot(b.x - t.outline_x_px, b.y - t.outline_y_px) < r]
+    assert len(near) == 1
+    assert math.hypot(near[0].x - t.outline_x_px, near[0].y - t.outline_y_px) <= LIMIT_PX
+
+
+@pytest.mark.parametrize(
     "seed, distance_m, marked",
     [
         # Review of pull request #312, finding F1 (renders of the reviewer): a refinement of step
