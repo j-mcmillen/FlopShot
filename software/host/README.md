@@ -685,20 +685,20 @@ The workflow `.github/workflows/vision-benchmark.yml` does the same on GitHub (s
 ### Benchmark of Vision 8 (flopshot-benchmark-v8)
 
     uv run flopshot-benchmark-v8 run --work <folder> --data <folder> [--doc <file>]
-                                     [--part ci|full] [--profile measured]
+                                     [--part ci|full|profiles] [--profile <names>]
                                      [--distance 0.5,0.7] [--set <names>] [--count N]
                                      [--jobs N] [--check] [--load <text>] [--note <text>]
     uv run flopshot-benchmark-v8 report --data <folder> --doc <file>
-    uv run flopshot-benchmark-v8 check --data <folder> [--part ci|full]
+    uv run flopshot-benchmark-v8 check --data <folder> [--part ci|full|profiles]
 
 The benchmark of the measured spin of a marked ball (task V8-T4, issue #105). The sets are the spin sets `spin-placed` (the targets) and `spin-nominal` (reported) of `flopshot.synth.sets.plan` (`SPIN_SETS`; `../docs/vision-plan.md`, section 4.8.1). The rule of the shots that count and the rules of the check are in the module text of `flopshot.benchmark.vision8` and in section 2 of the committed report `../docs/vision-benchmark-vision-8.md`.
 
-`run` makes the sessions in the work folder (full size; the index of the work folder as for `flopshot-benchmark-v4`: a session with the same size, count and spec hash is not made again), analyses each record (the time of each shot; the mark fields of the pattern are made before the first shot), analyses each record again with the ball label `normal` (the time of a plain ball on the same images, directly after the marked shot: issue #306), analyses the first shot of the process again at the end of its session (the cost of the first shot), compares the spin and the orientation of each image with `truth.json`, and writes `shots.csv`, `images.csv`, `cells.csv` and `run.json` after each session. `report` makes `cells.csv` and the report again. `check` is the check of the targets. A file `notes.md` in the data folder is a text of a person: the report gives it as its last section ("8. Notes"), and `run` does not change it.
+`run` makes the sessions in the work folder (full size; the index of the work folder as for `flopshot-benchmark-v4`: a session with the same size, count and spec hash is not made again), analyses each record (the time of each shot; the mark fields of the pattern are made before the first shot), analyses each record again with the ball label `normal` (the time of a plain ball on the same images, directly after the marked shot: issue #306), analyses the first shot of the process again at the end of its session (the cost of the first shot), compares the spin and the orientation of each image with `truth.json`, and writes `shots.csv`, `images.csv`, `cells.csv` and `run.json` after each session. `report` makes `cells.csv` and the report again. `check` is the check of the targets. A file `notes.md` in the data folder is a text of a person: the report gives it as its last section ("9. Notes"), and `run` does not change it.
 
 | Option | Meaning |
 | --- | --- |
-| `--part` | `ci` (the default): the first 6 shots of `spin-placed` at each distance (12 shots). The CI job "Light" runs it for each pull request (on the development PC 61 s on 2 processes without other work, the render included). `full`: the 52 shots of each spin set at each distance (208 shots; the render approximately 13 minutes on 4 processes, the analysis approximately 10 minutes on 1 process: each record is analysed as a marked ball and as a plain ball). |
-| `--profile`, `--distance` | Default: `measured` and `0.5,0.7`. |
+| `--part` | `ci` (the default): the first 6 shots of `spin-placed` at each distance (12 shots). The CI job "Light" runs it for each pull request (on the development PC 61 s on 2 processes without other work, the render included). `full`: the 52 shots of each spin set at each distance (208 shots; the render approximately 13 minutes on 4 processes, the analysis approximately 10 minutes on 1 process: each record is analysed as a marked ball and as a plain ball). `profiles`: the shots of `full` with each profile of `ALL_PROFILES` (`measured`, `measured-7`, `study`, `study-7`, `default`; 1040 shots; issue #310). The rules 1 to 4 apply to the profile `measured` only; section 8 of the report gives the result of each other profile (reported, not a rule). |
+| `--profile`, `--distance` | Default: the profiles of the part (`measured` for `ci` and `full`) and `0.5,0.7`. |
 | `--set`, `--count` | Other spin sets and another number of shots (for a partial run by hand). |
 | `--jobs` | The number of processes (1). A time of a shot with more than one process is longer than on a computer that does only this analysis. |
 | `--load` | A text for the row "Load" of the report: the other work of the computer during the run. |
@@ -708,8 +708,10 @@ Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 fo
 
 To make the committed report again (the second command uses the sessions of the first one and measures the time of each shot on 1 process; do not run other work at the same time). The texts of `--load` and `--note` are the texts of the committed `run.json`; change them when the conditions of your run are different:
 
-    uv run flopshot-benchmark-v8 run --part full --work <empty folder> --data <other folder> --jobs 4
-    uv run flopshot-benchmark-v8 run --part full --work <the same folder> --data ../docs/vision-benchmark-vision-8 --doc ../docs/vision-benchmark-vision-8.md --jobs 1 --check --load "no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4" --note "Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes)."
+    uv run flopshot-benchmark-v8 run --part profiles --work <empty folder> --data <other folder> --jobs 4
+    uv run flopshot-benchmark-v8 run --part profiles --work <the same folder> --data ../docs/vision-benchmark-vision-8 --doc ../docs/vision-benchmark-vision-8.md --jobs 1 --check --load "no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4" --note "Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes)."
+
+Section 4 of the report gives the share of the status `measured` (of the shots with a measured spin, the shots whose spin rate and spin axis both have the status `measured`) for each profile, set and distance, with the flags of the other measured spins (issue #307). Section 7 gives the candidates of the number of turns for each profile and the shots where the spin model selected another candidate than the best fit.
 
 Section 6 of the report gives the time of a marked shot (median, 90 %, largest, number above 2 s) and of the same records as a plain ball, the ratio of the two medians and the difference of the two times of one shot, for each set and distance. The time is reported only: it is not a rule of `check` (owner decision of 18 December 2026, issue #306). It depends on the computer and on its load: run the command with `--jobs 1` and without other work.
 
