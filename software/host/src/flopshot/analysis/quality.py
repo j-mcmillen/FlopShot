@@ -514,8 +514,9 @@ def with_club(
 BS, VLA, HLA, CS, SR, SA = SHOT_KEYS
 
 #: The names of the flags that this version examines (``Quality.examined``), in the sequence
-#: of the table of section 10.1. The last five are additions of task V4-T5 (from the causes of
-#: tasks V4-T4 and V6-T2).
+#: of the table of section 10.1. The five names from ``radius_contradiction`` to
+#: ``club_not_found`` are additions of task V4-T5 (from the causes of tasks V4-T4 and V6-T2);
+#: ``spin_few_flashes`` is an addition of issue #307.
 FLAG_NAMES: tuple[str, ...] = (
     "ball_not_found",
     "one_camera",
@@ -535,6 +536,7 @@ FLAG_NAMES: tuple[str, ...] = (
     "mic_disagrees",
     "calibration_scale_not_known",
     "club_not_found",
+    "spin_few_flashes",
 )
 
 #: A confidence of this value or more is a "good confidence" (section 10.4, first value). The
@@ -665,6 +667,7 @@ def flags_of(
     club_overlap: int = 0,
     club_scale_known: bool = True,
     rival_check: RivalCheck | None = None,
+    spin: SpinResult | None = None,
 ) -> tuple[FlagResult, ...]:
     """The flags of section 10.1 that apply, in the sequence of ``FLAG_NAMES``.
 
@@ -674,6 +677,9 @@ def flags_of(
     argument ``scale_known`` of ``with_club``).
     ``rival_check``: the check of the rival assignments (issue #231): if
     ``count_independent``, ``few_ball_images`` does not limit the status.
+    ``spin``: the spin of step 7 (``SpinResult``), or ``None`` (no spin step). For a measured
+    spin (method ``pattern``) the flag ``saturated`` does not limit the spin rate and the spin
+    axis, and the flag ``spin_few_flashes`` examines ``SpinResult.flashes_used`` (issue #307).
     """
     out: list[FlagResult] = []
     fit_ok = fit is not None and fit.ok
@@ -776,13 +782,17 @@ def flags_of(
         sat = _finite(getattr(getattr(im, "obs", None), "saturated_fraction", None))
         if sat is not None:
             fractions.append(sat)
+    pattern = spin is not None and spin.method == "pattern"
     if fractions and max(fractions) > settings.saturated_fraction_max:
+        # Issue #307 (owner decision of 18 December 2026): the spin step does not use a
+        # saturated image (``SpinSettings.saturated_max``), thus the flag does not limit a
+        # measured spin (method ``pattern``). It limits the spin of the spin model as before.
         out.append(
             FlagResult(
                 "saturated",
                 max(fractions),
                 "A moving ball image is saturated.",
-                _limits((SR, SA), "estimated"),
+                {} if pattern else _limits((SR, SA), "estimated"),
                 _factors((BS, VLA, HLA), 0.9),
             )
         )
@@ -953,6 +963,23 @@ def flags_of(
                 {CS: "none"},
             )
         )
+
+    # spin_few_flashes (issue #307): the images of a measured spin come from few flashes. With
+    # fewer flashes the number of turns and the outlier rejection have less data.
+    if pattern and spin is not None:
+        n_flashes = spin.flashes_used
+        if n_flashes is None or n_flashes < settings.spin_flashes_min:
+            out.append(
+                FlagResult(
+                    "spin_few_flashes",
+                    n_flashes,
+                    "The measured spin comes from the images of "
+                    + ("an unknown number of" if n_flashes is None else str(n_flashes))
+                    + " flashes.",
+                    _limits((SR, SA), "estimated"),
+                )
+            )
+
     order = {n: i for i, n in enumerate(FLAG_NAMES)}
     return tuple(sorted(out, key=lambda f: order[f.name]))
 

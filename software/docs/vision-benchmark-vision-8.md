@@ -8,20 +8,20 @@ Limit: synthetic shot data proves the calculations only. The images and the trut
 
 | Item | Value |
 | --- | --- |
-| Part | `full`: The full run: all the shots of spin-placed and spin-nominal, full size. |
-| Versions | analysis 0.9.1 |
-| Commit | `c2321ebac4efb4c92ad33b32ff2d737beb37262d` |
-| Date (UTC) | 2026-12-19T06:05:07Z |
-| Profiles | `measured` |
+| Part | `profiles`: The full run with each profile: all the shots of spin-placed and spin-nominal, full size, the profiles measured, measured-7, study, study-7, default. The rules 1 to 4 apply to the profile measured; the other profiles are reported (issue #310). |
+| Versions | analysis 0.10.0 |
+| Commit | `37da00106e7280b786810e5f18f07563d8d79e16` |
+| Date (UTC) | 2026-12-19T12:47:02Z |
+| Profiles | `measured`, `measured-7`, `study`, `study-7`, `default` |
 | Distances | 0.5 m, 0.7 m |
 | Image size | 1280 x 800 |
-| Shots | 208 |
-| Sets and seeds | `spin-nominal` 72110 (sessions 721103000, 721103200); `spin-placed` 72111 (sessions 721113000, 721113200) |
-| Time | 579.2 s on 1 process (render 2163.0 s, of which 0.0 s in this run; analysis 578.4 s; sums of the processes). The render time of the sessions that this run did not make is the time of the run that made them (row "Load") |
+| Shots | 1040 |
+| Sets and seeds | `spin-nominal` 72110 (sessions 721100000, 721100200, 721101000, 721101200, 721102000, 721102200, 721103000, 721103200, 721104000, 721104200); `spin-placed` 72111 (sessions 721110000, 721110200, 721111000, 721111200, 721112000, 721112200, 721113000, 721113200, 721114000, 721114200) |
+| Time | 2259.3 s on 1 process (render 7737.7 s, of which 0.0 s in this run; analysis 2254.4 s; sums of the processes). The render time of the sessions that this run did not make is the time of the run that made them (row "Load") |
 | Platform | Windows AMD64, Python 3.13.18 |
-| Load | no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4 |
-| Command | `flopshot-benchmark-v8 run --part full --profile measured --distance 0.5,0.7 --jobs 1` |
-| Note | Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes). |
+| Load | no other work during the analysis (1 process); the sessions and the render time are of earlier runs of the same command with --jobs 4, with other work at the same time |
+| Command | `flopshot-benchmark-v8 run --part profiles --profile measured,measured-7,study,study-7,default --distance 0.5,0.7 --jobs 1` |
+| Note | Development PC (Windows, 8 threads). The sessions were rendered by earlier runs of the same command with --jobs 4 and reused (the same spec hashes). |
 
 ## 2. The rule and the result
 
@@ -32,12 +32,14 @@ Which shots count:
 - A shot has a **measured spin** when the spin rate has the method `pattern`. A shot without a measured spin has the spin of the spin model (or none). It is not in the rule of the errors (rule 2), and it counts against the share of the shots with a measured spin (rule 3). The table of section 4 gives the reason of each such shot.
 - Reading (a): a measured spin with the two errors less than the limits, whatever the status. Reading (b): reading (a), and the two values have the status `measured`. The rules use reading (a); the tables give both.
 - A spin axis error is the difference of the angles (degrees). A measured spin without a spin axis (a spin rate of less than 100 RPM) is outside.
+- The share of the status `measured` (issue #307): of the shots with a measured spin, the shots whose two spin values have the status `measured`. Section 4 gives it for each profile, set and distance, with the flags that limit the status. It is reported, not a rule.
+- The rules 1 to 4 apply to the profile `measured` only (the measured unit of the owner). The other profiles of the part `profiles` are reported: section 8 gives for each of them the result that the rules 1 to 4 would give (issue #310; a decision of the owner).
 
 The rules:
 
-0. The shots are the part: each set of the part at each distance (0.5 m and 0.7 m) with all its shots, no other shot, and the run is complete. A run of only a part of the sets, shots or distances does not pass.
+0. The shots are the part: each set of the part at each profile of the part and at each distance (0.5 m and 0.7 m) with all its shots, no other shot, and the run is complete. A run of only a part of the sets, shots, profiles or distances does not pass.
 
-The other rules apply to the set `spin-placed`, each distance:
+The other rules apply to the set `spin-placed` of the profile `measured`, each distance:
 
 1. No measured spin value (each status) has an error of the limit or more. A value that is not a finite number counts as outside.
 2. Reading (a) for 95 of 100 of the shots with a measured spin.
@@ -48,7 +50,7 @@ Rule 4 checks only a part of the limit of the orientation error of one image of 
 
 Result:
 
-- PASS rule 0: the shots of the part: 208 of 208
+- PASS rule 0: the shots of the part: 1040 of 1040
 - PASS rule 1: measured spin values outside the limits: 0
 - PASS rule 2: 0.5 m: reading (a) 48 of 48 shots with a measured spin, 46 required
 - PASS rule 2: 0.7 m: reading (a) 48 of 48 shots with a measured spin, 46 required
@@ -59,70 +61,136 @@ Result:
 - PASS rule 4: 0.7 m camera A: orientation error 95 % 2.92 deg (at most 4), largest 4.06 deg (at most 5), 254 images
 - PASS rule 4: 0.7 m camera B: orientation error 95 % 2.90 deg (at most 4), largest 3.78 deg (at most 5), 232 images
 
-**The check of the targets (full): fail.**
+**The check of the targets (profiles): fail.**
 
-## 3. Errors by set, distance and club group
+## 3. Errors by profile, set, distance and club group
 
-Measured: shots with a measured spin. Outside: measured spin values with an error of the limit or more (rule 1). Required: 95 of 100 of the shots with a measured spin. Errors: absolute values. z: the error divided by the uncertainty (an honest uncertainty gives an RMS of approximately 1 and few values above 3); the uncertainty of the spin axis contains the uncertainty of the level. `driver-low`: driver shots of 2600 RPM or less.
+Measured: shots with a measured spin. Status `measured`: measured spins whose two values have the status `measured` (issue #307). Outside: measured spin values with an error of the limit or more (rule 1). Required: 95 of 100 of the shots with a measured spin. Errors: absolute values. z: the error divided by the uncertainty (an honest uncertainty gives an RMS of approximately 1 and few values above 3); the uncertainty of the spin axis contains the uncertainty of the level. `driver-low`: driver shots of 2600 RPM or less. The club groups are given for the profile `measured`; for the other profiles only all the shots (`cells.csv` has each group).
 
-| Set | D | Group | Shots | Measured | (a) | (b) | Outside | Required | Rate error median / max (%) | Axis error median / max (deg) | Rate z RMS / > 3 | Axis z RMS / > 3 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `spin-placed` | 0.5 m | driver-low | 5 | 5 | 5 | 5 | 0 | 5 | 1.26 / 2.24 | 0.06 / 0.30 | 1.12 / 0 | 0.24 / 0 |
-| `spin-placed` | 0.5 m | driver | 3 | 3 | 3 | 3 | 0 | 3 | 1.04 / 1.57 | 0.22 / 0.48 | 1.41 / 0 | 0.40 / 0 |
-| `spin-placed` | 0.5 m | woods | 8 | 8 | 8 | 8 | 0 | 8 | 0.66 / 1.14 | 0.10 / 0.42 | 0.91 / 0 | 0.44 / 0 |
-| `spin-placed` | 0.5 m | hybrids | 8 | 8 | 8 | 8 | 0 | 8 | 0.33 / 0.80 | 0.21 / 0.68 | 0.78 / 0 | 0.43 / 0 |
-| `spin-placed` | 0.5 m | irons | 12 | 11 | 11 | 9 | 0 | 11 | 0.26 / 1.22 | 0.07 / 0.20 | 1.07 / 0 | 0.27 / 0 |
-| `spin-placed` | 0.5 m | wedges | 16 | 13 | 13 | 9 | 0 | 13 | 0.18 / 0.57 | 0.09 / 0.24 | 1.15 / 0 | 0.32 / 0 |
-| `spin-placed` | 0.5 m | **all** | 52 | 48 | 48 | 42 | 0 | 46 | 0.30 / 2.24 | 0.09 / 0.68 | 1.06 / 0 | 0.35 / 0 |
-| `spin-placed` | 0.7 m | driver-low | 5 | 5 | 5 | 5 | 0 | 5 | 0.80 / 1.03 | 0.09 / 0.22 | 0.92 / 0 | 0.21 / 0 |
-| `spin-placed` | 0.7 m | driver | 3 | 3 | 3 | 1 | 0 | 3 | 0.70 / 1.03 | 0.11 / 0.31 | 1.43 / 0 | 0.44 / 0 |
-| `spin-placed` | 0.7 m | woods | 8 | 8 | 8 | 6 | 0 | 8 | 0.42 / 0.79 | 0.17 / 0.37 | 0.98 / 0 | 0.60 / 0 |
-| `spin-placed` | 0.7 m | hybrids | 8 | 8 | 8 | 6 | 0 | 8 | 0.36 / 0.92 | 0.07 / 0.73 | 1.15 / 0 | 0.69 / 0 |
-| `spin-placed` | 0.7 m | irons | 12 | 11 | 11 | 8 | 0 | 11 | 0.13 / 0.51 | 0.12 / 0.27 | 0.69 / 0 | 0.46 / 0 |
-| `spin-placed` | 0.7 m | wedges | 16 | 13 | 13 | 9 | 0 | 13 | 0.13 / 0.29 | 0.16 / 0.36 | 0.64 / 0 | 0.54 / 0 |
-| `spin-placed` | 0.7 m | **all** | 52 | 48 | 48 | 35 | 0 | 46 | 0.22 / 1.03 | 0.13 / 0.73 | 0.91 / 0 | 0.53 / 0 |
-| `spin-nominal` | 0.5 m | driver-low | 5 | 5 | 5 | 5 | 0 | 5 | 0.05 / 0.17 | 0.06 / 0.15 | 0.05 / 0 | 0.08 / 0 |
-| `spin-nominal` | 0.5 m | driver | 3 | 3 | 3 | 3 | 0 | 3 | 0.06 / 0.11 | 0.01 / 0.02 | 0.07 / 0 | 0.02 / 0 |
-| `spin-nominal` | 0.5 m | woods | 8 | 8 | 8 | 7 | 0 | 8 | 0.04 / 0.08 | 0.01 / 0.02 | 0.06 / 0 | 0.02 / 0 |
-| `spin-nominal` | 0.5 m | hybrids | 8 | 8 | 8 | 7 | 0 | 8 | 0.03 / 0.08 | 0.03 / 0.11 | 0.05 / 0 | 0.08 / 0 |
-| `spin-nominal` | 0.5 m | irons | 12 | 11 | 11 | 9 | 0 | 11 | 0.03 / 0.06 | 0.01 / 0.03 | 0.07 / 0 | 0.05 / 0 |
-| `spin-nominal` | 0.5 m | wedges | 16 | 13 | 13 | 8 | 0 | 13 | 0.01 / 0.04 | 0.01 / 0.03 | 0.06 / 0 | 0.04 / 0 |
-| `spin-nominal` | 0.5 m | **all** | 52 | 48 | 48 | 39 | 0 | 46 | 0.02 / 0.17 | 0.01 / 0.15 | 0.06 / 0 | 0.05 / 0 |
-| `spin-nominal` | 0.7 m | driver-low | 5 | 5 | 5 | 4 | 0 | 5 | 0.05 / 0.08 | 0.04 / 0.07 | 0.06 / 0 | 0.09 / 0 |
-| `spin-nominal` | 0.7 m | driver | 3 | 3 | 3 | 1 | 0 | 3 | 0.02 / 0.06 | 0.03 / 0.04 | 0.05 / 0 | 0.08 / 0 |
-| `spin-nominal` | 0.7 m | woods | 8 | 8 | 8 | 6 | 0 | 8 | 0.04 / 0.11 | 0.03 / 0.05 | 0.11 / 0 | 0.09 / 0 |
-| `spin-nominal` | 0.7 m | hybrids | 8 | 8 | 8 | 6 | 0 | 8 | 0.03 / 0.04 | 0.01 / 0.03 | 0.06 / 0 | 0.05 / 0 |
-| `spin-nominal` | 0.7 m | irons | 12 | 11 | 11 | 8 | 0 | 11 | 0.02 / 0.03 | 0.02 / 0.07 | 0.05 / 0 | 0.11 / 0 |
-| `spin-nominal` | 0.7 m | wedges | 16 | 13 | 13 | 9 | 0 | 13 | 0.01 / 0.03 | 0.03 / 0.08 | 0.06 / 0 | 0.11 / 0 |
-| `spin-nominal` | 0.7 m | **all** | 52 | 48 | 48 | 34 | 0 | 46 | 0.02 / 0.11 | 0.02 / 0.08 | 0.07 / 0 | 0.09 / 0 |
+| Profile | Set | D | Group | Shots | Measured | Status `measured` | (a) | (b) | Outside | Required | Rate error median / max (%) | Axis error median / max (deg) | Rate z RMS / > 3 | Axis z RMS / > 3 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `measured` | `spin-placed` | 0.5 m | driver-low | 5 | 5 | 5 | 5 | 5 | 0 | 5 | 1.26 / 2.24 | 0.06 / 0.30 | 1.12 / 0 | 0.24 / 0 |
+| `measured` | `spin-placed` | 0.5 m | driver | 3 | 3 | 3 | 3 | 3 | 0 | 3 | 1.04 / 1.57 | 0.22 / 0.48 | 1.41 / 0 | 0.40 / 0 |
+| `measured` | `spin-placed` | 0.5 m | woods | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.66 / 1.14 | 0.10 / 0.42 | 0.91 / 0 | 0.44 / 0 |
+| `measured` | `spin-placed` | 0.5 m | hybrids | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.33 / 0.80 | 0.21 / 0.68 | 0.78 / 0 | 0.43 / 0 |
+| `measured` | `spin-placed` | 0.5 m | irons | 12 | 11 | 11 | 11 | 11 | 0 | 11 | 0.26 / 1.22 | 0.07 / 0.20 | 1.07 / 0 | 0.27 / 0 |
+| `measured` | `spin-placed` | 0.5 m | wedges | 16 | 13 | 13 | 13 | 13 | 0 | 13 | 0.18 / 0.57 | 0.09 / 0.24 | 1.15 / 0 | 0.32 / 0 |
+| `measured` | `spin-placed` | 0.5 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.30 / 2.24 | 0.09 / 0.68 | 1.06 / 0 | 0.35 / 0 |
+| `measured` | `spin-placed` | 0.7 m | driver-low | 5 | 5 | 5 | 5 | 5 | 0 | 5 | 0.80 / 1.03 | 0.09 / 0.22 | 0.92 / 0 | 0.21 / 0 |
+| `measured` | `spin-placed` | 0.7 m | driver | 3 | 3 | 3 | 3 | 3 | 0 | 3 | 0.70 / 1.03 | 0.11 / 0.31 | 1.43 / 0 | 0.44 / 0 |
+| `measured` | `spin-placed` | 0.7 m | woods | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.42 / 0.79 | 0.17 / 0.37 | 0.98 / 0 | 0.60 / 0 |
+| `measured` | `spin-placed` | 0.7 m | hybrids | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.36 / 0.92 | 0.07 / 0.73 | 1.15 / 0 | 0.69 / 0 |
+| `measured` | `spin-placed` | 0.7 m | irons | 12 | 11 | 11 | 11 | 11 | 0 | 11 | 0.13 / 0.51 | 0.12 / 0.27 | 0.69 / 0 | 0.46 / 0 |
+| `measured` | `spin-placed` | 0.7 m | wedges | 16 | 13 | 13 | 13 | 13 | 0 | 13 | 0.13 / 0.29 | 0.16 / 0.36 | 0.64 / 0 | 0.54 / 0 |
+| `measured` | `spin-placed` | 0.7 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.22 / 1.03 | 0.13 / 0.73 | 0.91 / 0 | 0.53 / 0 |
+| `measured` | `spin-nominal` | 0.5 m | driver-low | 5 | 5 | 5 | 5 | 5 | 0 | 5 | 0.05 / 0.17 | 0.06 / 0.15 | 0.05 / 0 | 0.08 / 0 |
+| `measured` | `spin-nominal` | 0.5 m | driver | 3 | 3 | 3 | 3 | 3 | 0 | 3 | 0.06 / 0.11 | 0.01 / 0.02 | 0.07 / 0 | 0.02 / 0 |
+| `measured` | `spin-nominal` | 0.5 m | woods | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.04 / 0.08 | 0.01 / 0.02 | 0.06 / 0 | 0.02 / 0 |
+| `measured` | `spin-nominal` | 0.5 m | hybrids | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.03 / 0.08 | 0.03 / 0.11 | 0.05 / 0 | 0.08 / 0 |
+| `measured` | `spin-nominal` | 0.5 m | irons | 12 | 11 | 11 | 11 | 11 | 0 | 11 | 0.03 / 0.06 | 0.01 / 0.03 | 0.07 / 0 | 0.05 / 0 |
+| `measured` | `spin-nominal` | 0.5 m | wedges | 16 | 13 | 13 | 13 | 13 | 0 | 13 | 0.01 / 0.04 | 0.01 / 0.03 | 0.06 / 0 | 0.04 / 0 |
+| `measured` | `spin-nominal` | 0.5 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.02 / 0.17 | 0.01 / 0.15 | 0.06 / 0 | 0.05 / 0 |
+| `measured` | `spin-nominal` | 0.7 m | driver-low | 5 | 5 | 5 | 5 | 5 | 0 | 5 | 0.05 / 0.08 | 0.04 / 0.07 | 0.06 / 0 | 0.09 / 0 |
+| `measured` | `spin-nominal` | 0.7 m | driver | 3 | 3 | 3 | 3 | 3 | 0 | 3 | 0.02 / 0.06 | 0.03 / 0.04 | 0.05 / 0 | 0.08 / 0 |
+| `measured` | `spin-nominal` | 0.7 m | woods | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.04 / 0.11 | 0.03 / 0.05 | 0.11 / 0 | 0.09 / 0 |
+| `measured` | `spin-nominal` | 0.7 m | hybrids | 8 | 8 | 8 | 8 | 8 | 0 | 8 | 0.03 / 0.04 | 0.01 / 0.03 | 0.06 / 0 | 0.05 / 0 |
+| `measured` | `spin-nominal` | 0.7 m | irons | 12 | 11 | 11 | 11 | 11 | 0 | 11 | 0.02 / 0.03 | 0.02 / 0.07 | 0.05 / 0 | 0.11 / 0 |
+| `measured` | `spin-nominal` | 0.7 m | wedges | 16 | 13 | 13 | 13 | 13 | 0 | 13 | 0.01 / 0.03 | 0.03 / 0.08 | 0.06 / 0 | 0.11 / 0 |
+| `measured` | `spin-nominal` | 0.7 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.02 / 0.11 | 0.02 / 0.08 | 0.07 / 0 | 0.09 / 0 |
+| `measured-7` | `spin-placed` | 0.5 m | **all** | 52 | 52 | 52 | 52 | 52 | 0 | 50 | 0.40 / 2.69 | 0.15 / 0.62 | 1.13 / 1 | 0.42 / 0 |
+| `measured-7` | `spin-placed` | 0.7 m | **all** | 52 | 52 | 52 | 52 | 52 | 0 | 50 | 0.26 / 2.09 | 0.12 / 0.92 | 0.97 / 0 | 0.54 / 0 |
+| `measured-7` | `spin-nominal` | 0.5 m | **all** | 52 | 52 | 52 | 52 | 52 | 0 | 50 | 0.02 / 0.10 | 0.02 / 0.08 | 0.05 / 0 | 0.06 / 0 |
+| `measured-7` | `spin-nominal` | 0.7 m | **all** | 52 | 52 | 52 | 52 | 52 | 0 | 50 | 0.01 / 0.11 | 0.02 / 0.09 | 0.05 / 0 | 0.09 / 0 |
+| `study` | `spin-placed` | 0.5 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.38 / 1.84 | 0.11 / 0.45 | 1.07 / 0 | 0.37 / 0 |
+| `study` | `spin-placed` | 0.7 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.27 / 1.61 | 0.09 / 0.69 | 1.03 / 0 | 0.49 / 0 |
+| `study` | `spin-nominal` | 0.5 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.02 / 0.14 | 0.02 / 0.08 | 0.04 / 0 | 0.06 / 0 |
+| `study` | `spin-nominal` | 0.7 m | **all** | 52 | 48 | 48 | 48 | 48 | 0 | 46 | 0.02 / 0.19 | 0.03 / 0.09 | 0.07 / 0 | 0.10 / 0 |
+| `study-7` | `spin-placed` | 0.5 m | **all** | 52 | 52 | 50 | 52 | 50 | 0 | 50 | 0.37 / 4.04 | 0.13 / 0.76 | 1.21 / 1 | 0.43 / 0 |
+| `study-7` | `spin-placed` | 0.7 m | **all** | 52 | 52 | 52 | 52 | 52 | 0 | 50 | 0.18 / 1.57 | 0.10 / 0.64 | 0.97 / 0 | 0.44 / 0 |
+| `study-7` | `spin-nominal` | 0.5 m | **all** | 52 | 52 | 50 | 52 | 50 | 0 | 50 | 0.02 / 0.14 | 0.02 / 0.12 | 0.05 / 0 | 0.04 / 0 |
+| `study-7` | `spin-nominal` | 0.7 m | **all** | 52 | 52 | 52 | 52 | 52 | 0 | 50 | 0.02 / 0.17 | 0.02 / 0.11 | 0.06 / 0 | 0.11 / 0 |
+| `default` | `spin-placed` | 0.5 m | **all** | 52 | 18 | 0 | 18 | 0 | 0 | 18 | 0.74 / 6.06 | 0.24 / 1.15 | 0.73 / 0 | 0.47 / 0 |
+| `default` | `spin-placed` | 0.7 m | **all** | 52 | 18 | 0 | 18 | 0 | 0 | 18 | 1.09 / 7.20 | 0.30 / 0.96 | 0.88 / 0 | 0.34 / 0 |
+| `default` | `spin-nominal` | 0.5 m | **all** | 52 | 18 | 0 | 18 | 0 | 0 | 18 | 0.06 / 0.26 | 0.02 / 0.14 | 0.03 / 0 | 0.04 / 0 |
+| `default` | `spin-nominal` | 0.7 m | **all** | 52 | 18 | 0 | 18 | 0 | 0 | 18 | 0.11 / 0.38 | 0.06 / 0.16 | 0.07 / 0 | 0.06 / 0 |
 
 ## 4. Shots without a measured spin, and the status
 
-Reason: the reason of the spin step (`no_images`: too few moving ball images give an orientation; `no_anchor`, `few_orientations`, `fit_failed`, `rate_too_high`, `turns_unknown`, `error`: vision-design.md section 8.7.1 step 6), or `no_fit` (the fit of the trajectory is not `ok`: the spin step does not run). Image reasons: the reasons of the images of the shot (vision-design.md section 8.7.1 step 4). Status: of the measured spin rate.
+Reason: the reason of the spin step (`no_images`: too few moving ball images give an orientation; `no_anchor`, `few_orientations`, `fit_failed`, `rate_too_high`, `turns_unknown`, `error`: vision-design.md section 8.7.1 step 6), or `no_fit` (the fit of the trajectory is not `ok`: the spin step does not run). Image reasons: the reasons of the images of the shot (vision-design.md section 8.7.1 step 4).
 
-| Set | D | Shots | No measured spin | Reasons | Status measured / estimated | The shots |
-| --- | --- | --- | --- | --- | --- | --- |
-| `spin-placed` | 0.5 m | 52 | 4 | no_images 4 | 42 / 6 | record 7 SW no_images (touches:5); record 19 PW no_images (touches:9); record 24 9i no_images (saturated:1;touches:10); record 25 GW no_images (saturated:2;touches:10) |
-| `spin-placed` | 0.7 m | 52 | 4 | no_images 4 | 35 / 13 | record 7 SW no_images (touches:7); record 19 PW no_images (touches:6); record 24 9i no_images (saturated:1;touches:10); record 25 GW no_images (saturated:1;touches:5) |
-| `spin-nominal` | 0.5 m | 52 | 4 | no_images 4 | 39 / 9 | record 7 SW no_images (touches:5); record 19 PW no_images (touches:9); record 24 9i no_images (saturated:2;touches:10); record 25 GW no_images (saturated:2;touches:10) |
-| `spin-nominal` | 0.7 m | 52 | 4 | no_images 4 | 34 / 14 | record 7 SW no_images (touches:7); record 19 PW no_images (touches:6); record 24 9i no_images (saturated:2;touches:10); record 25 GW no_images (saturated:1;touches:5) |
+The share of the status `measured` (issue #307): of the shots with a measured spin, the shots whose spin rate and spin axis both have the status `measured`. Flags of the `estimated` spins: the quality flags with the key `spin_rate_rpm` of the measured spins that are not `measured` (vision-design.md section 10.1; for example `spin_few_flashes`: the images of the spin come from fewer than 3 flashes), and `top spin` (a spin axis of more than 90 degrees from back spin, section 8.7.1 step 10). Flashes used: the smallest and the median number of flashes of the images of the fit of the spin step.
 
-All sets: 150 measured spins with the status `measured`, 42 with `estimated` (a flag of vision-design.md section 10.1, for example `saturated`, or a top spin).
+| Profile | Set | D | Shots | No measured spin | Reasons | Status `measured` (share) | Flags of the `estimated` spins | Flashes used min / median | The shots without a measured spin |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `measured` | `spin-placed` | 0.5 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 3 / 4 | record 7 SW no_images (touches:5); record 19 PW no_images (touches:9); record 24 9i no_images (saturated:1;touches:10); record 25 GW no_images (saturated:2;touches:10) |
+| `measured` | `spin-placed` | 0.7 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 3 / 5 | record 7 SW no_images (touches:7); record 19 PW no_images (touches:6); record 24 9i no_images (saturated:1;touches:10); record 25 GW no_images (saturated:1;touches:5) |
+| `measured` | `spin-nominal` | 0.5 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 3 / 4 | record 7 SW no_images (touches:5); record 19 PW no_images (touches:9); record 24 9i no_images (saturated:2;touches:10); record 25 GW no_images (saturated:2;touches:10) |
+| `measured` | `spin-nominal` | 0.7 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 4 / 5 | record 7 SW no_images (touches:7); record 19 PW no_images (touches:6); record 24 9i no_images (saturated:2;touches:10); record 25 GW no_images (saturated:1;touches:5) |
+| `measured-7` | `spin-placed` | 0.5 m | 52 | 0 | - | **52 of 52 (100 %)** | - | 3 / 4 | - |
+| `measured-7` | `spin-placed` | 0.7 m | 52 | 0 | - | **52 of 52 (100 %)** | - | 3 / 4 | - |
+| `measured-7` | `spin-nominal` | 0.5 m | 52 | 0 | - | **52 of 52 (100 %)** | - | 3 / 4 | - |
+| `measured-7` | `spin-nominal` | 0.7 m | 52 | 0 | - | **52 of 52 (100 %)** | - | 3 / 4 | - |
+| `study` | `spin-placed` | 0.5 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 3 / 4 | record 7 SW no_images (touches:10); record 19 PW no_images (touches:10); record 24 9i no_images (saturated:1;touches:10); record 25 GW no_images (saturated:2;touches:10) |
+| `study` | `spin-placed` | 0.7 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 4 / 5 | record 7 SW no_images (touches:7); record 19 PW no_images (touches:10); record 24 9i no_images (saturated:2;touches:10); record 25 GW no_images (saturated:2;touches:10) |
+| `study` | `spin-nominal` | 0.5 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 3 / 4 | record 7 SW no_images (touches:10); record 19 PW no_images (touches:10); record 24 9i no_images (saturated:1;touches:10); record 25 GW no_images (saturated:2;touches:10) |
+| `study` | `spin-nominal` | 0.7 m | 52 | 4 | no_images 4 | **48 of 48 (100 %)** | - | 4 / 5 | record 7 SW no_images (touches:5); record 19 PW no_images (touches:10); record 24 9i no_images (saturated:2;touches:10); record 25 GW no_images (saturated:2;touches:10) |
+| `study-7` | `spin-placed` | 0.5 m | 52 | 0 | - | **50 of 52 (96 %)** | few_ball_images 2, spin_few_flashes 2 | 2 / 4 | - |
+| `study-7` | `spin-placed` | 0.7 m | 52 | 0 | - | **52 of 52 (100 %)** | - | 4 / 4 | - |
+| `study-7` | `spin-nominal` | 0.5 m | 52 | 0 | - | **50 of 52 (96 %)** | few_ball_images 2, spin_few_flashes 2 | 2 / 4 | - |
+| `study-7` | `spin-nominal` | 0.7 m | 52 | 0 | - | **52 of 52 (100 %)** | - | 4 / 4 | - |
+| `default` | `spin-placed` | 0.5 m | 52 | 34 | no_images 34 | **0 of 18 (0 %)** | few_ball_images 18, spin_few_flashes 18 | 2 / 2 | record 3 4H no_images (not_searched:2;saturated:2); record 4 5i no_images (not_searched:2;saturated:2); record 5 7i no_images (not_searched:1;saturated:1); record 6 PW no_images (not_searched:2;saturated:2); record 7 SW no_images (saturated:2;touches:2); record 9 5W no_images (not_searched:2;saturated:2); record 10 3H no_images (not_searched:2;saturated:2); record 12 GW no_images (not_searched:2;saturated:2); record 13 LW no_images (saturated:2;touches:2); record 16 4H no_images (not_searched:2;saturated:2); record 17 5i no_images (not_searched:2;saturated:2); record 19 PW no_images (saturated:1;touches:2); record 21 DR no_images (not_searched:2;saturated:2); record 22 5W no_images (not_searched:2;touches:2); record 24 9i no_images (saturated:2;touches:2); record 25 GW no_images (saturated:2;touches:2); record 26 LW no_images (not_searched:2;saturated:2); record 28 3W no_images (not_searched:2;touches:2); record 29 4H no_images (not_searched:2;saturated:2); record 32 PW no_images (not_searched:2;saturated:2); record 33 SW no_images (saturated:2;touches:2); record 35 5W no_images (not_searched:2;saturated:2); record 38 GW no_images (not_searched:2;saturated:1;touches:1); record 40 DR no_images (not_searched:2;saturated:1); record 42 4H no_images (not_searched:2;touches:2); record 43 5i no_images (not_searched:2;touches:2); record 44 7i no_images (not_searched:2;saturated:2); record 45 PW no_images (saturated:1;touches:1); record 46 SW no_images (not_searched:2;touches:2); record 47 DR no_images (not_searched:2;saturated:2); record 49 3H no_images (not_searched:2;saturated:2); record 50 9i no_images (not_searched:2;saturated:2); record 51 GW no_images (not_searched:1;saturated:2;touches:1); record 52 LW no_images (not_searched:2;saturated:2) |
+| `default` | `spin-placed` | 0.7 m | 52 | 34 | no_images 34 | **0 of 18 (0 %)** | few_ball_images 18, spin_few_flashes 18 | 2 / 2 | record 3 4H no_images (not_searched:2;touches:2); record 4 5i no_images (not_searched:2;touches:2); record 5 7i no_images (not_searched:2;touches:2); record 6 PW no_images (not_searched:2;touches:2); record 7 SW no_images (touches:4); record 9 5W no_images (not_searched:2;touches:2); record 10 3H no_images (not_searched:2;touches:2); record 12 GW no_images (not_searched:2;touches:2); record 13 LW no_images (touches:4); record 16 4H no_images (not_searched:2;touches:2); record 17 5i no_images (not_searched:2;touches:2); record 19 PW no_images (touches:4); record 21 DR no_images (not_searched:2;touches:2); record 22 5W no_images (not_searched:2;touches:2); record 24 9i no_images (touches:4); record 25 GW no_images (touches:4); record 26 LW no_images (not_searched:2;touches:2); record 28 3W no_images (not_searched:2;touches:2); record 29 4H no_images (not_searched:2;touches:2); record 32 PW no_images (not_searched:2;touches:2); record 33 SW no_images (touches:4); record 35 5W no_images (not_searched:2;touches:2); record 38 GW no_images (not_searched:2;touches:2); record 40 DR no_images (not_searched:2;touches:2); record 42 4H no_images (not_searched:2;touches:2); record 43 5i no_images (not_searched:2;touches:2); record 44 7i no_images (not_searched:2;touches:2); record 45 PW no_images (touches:4); record 46 SW no_images (not_searched:2;touches:2); record 47 DR no_images (not_searched:2;touches:2); record 49 3H no_images (not_searched:2;touches:2); record 50 9i no_images (not_searched:2;touches:2); record 51 GW no_images (touches:4); record 52 LW no_images (not_searched:2;touches:2) |
+| `default` | `spin-nominal` | 0.5 m | 52 | 34 | no_fit 1, no_images 33 | **0 of 18 (0 %)** | few_ball_images 18, spin_few_flashes 18 | 2 / 2 | record 3 4H no_images (not_searched:2;saturated:2); record 4 5i no_images (not_searched:2;saturated:2); record 5 7i no_fit (-); record 6 PW no_images (not_searched:2;saturated:2); record 7 SW no_images (saturated:2;touches:2); record 9 5W no_images (not_searched:2;saturated:2); record 10 3H no_images (not_searched:2;saturated:2); record 12 GW no_images (not_searched:2;saturated:2); record 13 LW no_images (saturated:2;touches:2); record 16 4H no_images (not_searched:2;saturated:2); record 17 5i no_images (not_searched:2;saturated:2); record 19 PW no_images (saturated:2;touches:2); record 21 DR no_images (not_searched:2;saturated:2); record 22 5W no_images (not_searched:2;touches:2); record 24 9i no_images (saturated:2;touches:2); record 25 GW no_images (saturated:2;touches:2); record 26 LW no_images (not_searched:2;saturated:2); record 28 3W no_images (not_searched:2;touches:2); record 29 4H no_images (not_searched:2;saturated:2); record 32 PW no_images (not_searched:2;saturated:2); record 33 SW no_images (saturated:2;touches:2); record 35 5W no_images (not_searched:2;saturated:2); record 38 GW no_images (not_searched:2;saturated:1;touches:1); record 40 DR no_images (not_searched:2;saturated:2); record 42 4H no_images (not_searched:2;touches:2); record 43 5i no_images (not_searched:2;touches:2); record 44 7i no_images (not_searched:2;saturated:2); record 45 PW no_images (saturated:2;touches:2); record 46 SW no_images (not_searched:2;touches:2); record 47 DR no_images (not_searched:2;saturated:2); record 49 3H no_images (not_searched:2;saturated:2); record 50 9i no_images (not_searched:2;saturated:2); record 51 GW no_images (not_searched:1;saturated:2;touches:1); record 52 LW no_images (not_searched:2;saturated:2) |
+| `default` | `spin-nominal` | 0.7 m | 52 | 34 | no_images 34 | **0 of 18 (0 %)** | few_ball_images 18, spin_few_flashes 18 | 2 / 2 | record 3 4H no_images (not_searched:2;touches:2); record 4 5i no_images (not_searched:1;touches:1); record 5 7i no_images (not_searched:2;touches:2); record 6 PW no_images (not_searched:2;touches:2); record 7 SW no_images (touches:4); record 9 5W no_images (not_searched:2;touches:2); record 10 3H no_images (not_searched:2;touches:2); record 12 GW no_images (not_searched:2;touches:2); record 13 LW no_images (touches:4); record 16 4H no_images (not_searched:2;touches:2); record 17 5i no_images (not_searched:2;touches:2); record 19 PW no_images (touches:4); record 21 DR no_images (not_searched:2;touches:2); record 22 5W no_images (not_searched:2;touches:2); record 24 9i no_images (touches:2); record 25 GW no_images (touches:4); record 26 LW no_images (not_searched:2;touches:2); record 28 3W no_images (not_searched:2;touches:2); record 29 4H no_images (not_searched:2;touches:2); record 32 PW no_images (not_searched:2;touches:2); record 33 SW no_images (touches:4); record 35 5W no_images (not_searched:2;touches:2); record 38 GW no_images (not_searched:2;touches:2); record 40 DR no_images (not_searched:2;touches:2); record 42 4H no_images (not_searched:2;touches:2); record 43 5i no_images (not_searched:2;touches:2); record 44 7i no_images (not_searched:2;touches:2); record 45 PW no_images (touches:4); record 46 SW no_images (not_searched:2;touches:2); record 47 DR no_images (not_searched:2;touches:2); record 49 3H no_images (not_searched:2;touches:2); record 50 9i no_images (not_searched:2;touches:2); record 51 GW no_images (touches:4); record 52 LW no_images (not_searched:2;touches:2) |
+
+All profiles and sets: 796 of 872 measured spins (91 %) have the status `measured`.
 
 ## 5. Orientation error of one image
 
 The angle between the orientation of the ball in one moving ball image and the truth, for the images that give an orientation (`images.csv`). Reasons: the images that give no orientation.
 
-| Set | D | Camera | Images | Median (deg) | 95 % (deg) | Largest (deg) | Reasons |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `spin-placed` | 0.5 m | A | 205 | 1.45 | 2.89 | 33.61 | edge 12, saturated 24, touches 31 |
-| `spin-placed` | 0.5 m | B | 203 | 1.62 | 3.27 | 34.10 | edge 12, saturated 10, touches 29 |
-| `spin-placed` | 0.7 m | A | 254 | 1.42 | 2.92 | 4.06 | edge 2, saturated 18, touches 24 |
-| `spin-placed` | 0.7 m | B | 232 | 1.55 | 2.90 | 3.78 | edge 5, saturated 15, touches 43 |
-| `spin-nominal` | 0.5 m | A | 205 | 0.07 | 0.19 | 23.12 | edge 13, saturated 22, touches 31 |
-| `spin-nominal` | 0.5 m | B | 203 | 0.08 | 0.19 | 23.06 | edge 11, saturated 14, touches 29 |
-| `spin-nominal` | 0.7 m | A | 255 | 0.11 | 0.24 | 0.33 | edge 2, saturated 18, touches 23 |
-| `spin-nominal` | 0.7 m | B | 229 | 0.11 | 0.22 | 0.43 | edge 5, saturated 17, touches 43 |
+| Profile | Set | D | Camera | Images | Median (deg) | 95 % (deg) | Largest (deg) | Reasons |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `measured` | `spin-placed` | 0.5 m | A | 205 | 1.45 | 2.89 | 33.61 | edge 12, saturated 24, touches 31 |
+| `measured` | `spin-placed` | 0.5 m | B | 203 | 1.62 | 3.27 | 34.10 | edge 12, saturated 10, touches 29 |
+| `measured` | `spin-placed` | 0.7 m | A | 254 | 1.42 | 2.92 | 4.06 | edge 2, saturated 18, touches 24 |
+| `measured` | `spin-placed` | 0.7 m | B | 232 | 1.55 | 2.90 | 3.78 | edge 5, saturated 15, touches 43 |
+| `measured` | `spin-nominal` | 0.5 m | A | 205 | 0.07 | 0.19 | 23.12 | edge 13, saturated 22, touches 31 |
+| `measured` | `spin-nominal` | 0.5 m | B | 203 | 0.08 | 0.19 | 23.06 | edge 11, saturated 14, touches 29 |
+| `measured` | `spin-nominal` | 0.7 m | A | 255 | 0.11 | 0.24 | 0.33 | edge 2, saturated 18, touches 23 |
+| `measured` | `spin-nominal` | 0.7 m | B | 229 | 0.11 | 0.22 | 0.43 | edge 5, saturated 17, touches 43 |
+| `measured-7` | `spin-placed` | 0.5 m | A | 196 | 1.54 | 2.93 | 27.56 | edge 10, saturated 20, touches 7 |
+| `measured-7` | `spin-placed` | 0.5 m | B | 191 | 1.65 | 3.26 | 28.97 | edge 9, saturated 12, touches 15 |
+| `measured-7` | `spin-placed` | 0.7 m | A | 229 | 1.50 | 2.91 | 4.19 | edge 1, saturated 19, touches 11 |
+| `measured-7` | `spin-placed` | 0.7 m | B | 211 | 1.44 | 2.82 | 4.08 | edge 1, saturated 16, touches 21 |
+| `measured-7` | `spin-nominal` | 0.5 m | A | 196 | 0.07 | 0.15 | 0.26 | edge 10, saturated 20, touches 7 |
+| `measured-7` | `spin-nominal` | 0.5 m | B | 192 | 0.08 | 0.20 | 0.27 | edge 8, saturated 11, touches 15 |
+| `measured-7` | `spin-nominal` | 0.7 m | A | 229 | 0.11 | 0.25 | 0.37 | edge 1, saturated 19, touches 11 |
+| `measured-7` | `spin-nominal` | 0.7 m | B | 211 | 0.11 | 0.23 | 0.38 | edge 1, saturated 16, touches 21 |
+| `study` | `spin-placed` | 0.5 m | A | 201 | 1.51 | 2.72 | 49.31 | edge 13, saturated 22, touches 33 |
+| `study` | `spin-placed` | 0.5 m | B | 190 | 1.56 | 3.28 | 47.27 | edge 8, saturated 16, touches 35 |
+| `study` | `spin-placed` | 0.7 m | A | 252 | 1.47 | 2.68 | 4.80 | edge 1, saturated 18, touches 34 |
+| `study` | `spin-placed` | 0.7 m | B | 223 | 1.51 | 2.93 | 3.31 | edge 4, saturated 14, touches 39 |
+| `study` | `spin-nominal` | 0.5 m | A | 201 | 0.07 | 0.19 | 47.34 | edge 13, saturated 22, touches 33 |
+| `study` | `spin-nominal` | 0.5 m | B | 193 | 0.09 | 0.21 | 47.32 | edge 6, saturated 18, touches 34 |
+| `study` | `spin-nominal` | 0.7 m | A | 252 | 0.11 | 0.24 | 0.43 | edge 1, saturated 18, touches 34 |
+| `study` | `spin-nominal` | 0.7 m | B | 226 | 0.11 | 0.21 | 0.44 | edge 4, saturated 16, touches 38 |
+| `study-7` | `spin-placed` | 0.5 m | A | 193 | 1.54 | 2.99 | 27.31 | edge 10, saturated 18, touches 7 |
+| `study-7` | `spin-placed` | 0.5 m | B | 181 | 1.64 | 3.42 | 28.91 | edge 11, saturated 11, touches 15 |
+| `study-7` | `spin-placed` | 0.7 m | A | 228 | 1.44 | 2.77 | 3.84 | edge 4, saturated 17, touches 10 |
+| `study-7` | `spin-placed` | 0.7 m | B | 205 | 1.61 | 3.19 | 4.02 | edge 5, saturated 14, touches 21 |
+| `study-7` | `spin-nominal` | 0.5 m | A | 193 | 0.07 | 0.15 | 0.23 | edge 10, saturated 19, touches 7 |
+| `study-7` | `spin-nominal` | 0.5 m | B | 182 | 0.08 | 0.17 | 0.30 | edge 11, saturated 12, touches 14 |
+| `study-7` | `spin-nominal` | 0.7 m | A | 228 | 0.11 | 0.23 | 0.47 | edge 3, saturated 16, touches 10 |
+| `study-7` | `spin-nominal` | 0.7 m | B | 205 | 0.11 | 0.25 | 0.34 | edge 5, saturated 15, touches 21 |
+| `default` | `spin-placed` | 0.5 m | A | 36 | 1.44 | 2.72 | 3.32 | not_searched 25, saturated 27, touches 14 |
+| `default` | `spin-placed` | 0.5 m | B | 36 | 1.43 | 3.20 | 3.56 | not_searched 27, saturated 26, touches 11 |
+| `default` | `spin-placed` | 0.7 m | A | 36 | 1.47 | 2.76 | 2.80 | not_searched 26, touches 42 |
+| `default` | `spin-placed` | 0.7 m | B | 36 | 1.37 | 2.87 | 3.24 | not_searched 26, touches 42 |
+| `default` | `spin-nominal` | 0.5 m | A | 36 | 0.08 | 0.14 | 0.14 | not_searched 25, saturated 27, touches 14 |
+| `default` | `spin-nominal` | 0.5 m | B | 36 | 0.05 | 0.11 | 0.12 | not_searched 26, saturated 28, touches 12 |
+| `default` | `spin-nominal` | 0.7 m | A | 36 | 0.10 | 0.22 | 0.24 | not_searched 26, touches 40 |
+| `default` | `spin-nominal` | 0.7 m | B | 36 | 0.11 | 0.20 | 0.20 | not_searched 25, touches 41 |
 
 ## 6. Time of the analysis of one shot
 
@@ -130,39 +198,85 @@ The time of `analyse_record` for each shot, against the live budget of 2 s (repo
 
 Marked: the time of the marked shot (`time_s`). Plain: the time of the same record with the ball label `normal` (a plain ball, no spin step; `plain_time_s`), in the same process directly before or after the marked shot: the same computer, load and images. The order changes for each record in turn (the index of the record in its session: even, the marked shot first; odd, the plain shot first), thus a cache that the first analysis of a record makes warm helps the two times equally. Ratio: the median of the marked times divided by the median of the plain times. Marked - plain: the median and the largest difference of the two times of one shot (the cost of the marked ball).
 
-| Set | D | Shots | Marked median (s) | Marked 90 % (s) | Marked largest (s) | Marked above 2 s | Plain median (s) | Plain largest (s) | Plain above 2 s | Ratio | Marked - plain median / largest (s) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `spin-placed` | 0.5 m | 52 | 1.60 | 1.98 | 2.33 | 5 | 1.36 | 2.10 | 1 | 1.18 | 0.27 / 0.62 |
-| `spin-placed` | 0.7 m | 52 | 1.36 | 1.66 | 1.71 | 0 | 0.99 | 1.34 | 0 | 1.38 | 0.39 / 0.85 |
-| `spin-nominal` | 0.5 m | 52 | 1.61 | 2.01 | 2.36 | 6 | 1.34 | 2.07 | 1 | 1.20 | 0.25 / 0.41 |
-| `spin-nominal` | 0.7 m | 52 | 1.37 | 1.61 | 1.83 | 0 | 1.01 | 1.51 | 0 | 1.36 | 0.36 / 0.58 |
+| Profile | Set | D | Shots | Marked median (s) | Marked 90 % (s) | Marked largest (s) | Marked above 2 s | Plain median (s) | Plain largest (s) | Plain above 2 s | Ratio | Marked - plain median / largest (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `measured` | `spin-placed` | 0.5 m | 52 | 1.61 | 1.98 | 2.70 | 5 | 1.36 | 2.47 | 1 | 1.19 | 0.28 / 1.10 |
+| `measured` | `spin-placed` | 0.7 m | 52 | 1.37 | 1.63 | 1.79 | 0 | 1.00 | 1.33 | 0 | 1.37 | 0.40 / 0.57 |
+| `measured` | `spin-nominal` | 0.5 m | 52 | 1.62 | 2.01 | 2.42 | 6 | 1.35 | 2.08 | 2 | 1.20 | 0.26 / 0.40 |
+| `measured` | `spin-nominal` | 0.7 m | 52 | 1.39 | 1.66 | 1.89 | 0 | 1.02 | 1.49 | 0 | 1.36 | 0.38 / 0.58 |
+| `measured-7` | `spin-placed` | 0.5 m | 52 | 1.53 | 1.86 | 2.08 | 2 | 1.23 | 1.83 | 0 | 1.24 | 0.26 / 0.37 |
+| `measured-7` | `spin-placed` | 0.7 m | 52 | 1.21 | 1.51 | 1.80 | 0 | 0.88 | 1.25 | 0 | 1.39 | 0.36 / 0.66 |
+| `measured-7` | `spin-nominal` | 0.5 m | 52 | 1.51 | 1.83 | 2.30 | 2 | 1.25 | 1.98 | 0 | 1.20 | 0.24 / 0.34 |
+| `measured-7` | `spin-nominal` | 0.7 m | 52 | 1.21 | 1.50 | 1.61 | 0 | 0.87 | 1.20 | 0 | 1.39 | 0.36 / 0.59 |
+| `study` | `spin-placed` | 0.5 m | 52 | 1.46 | 1.77 | 1.95 | 0 | 1.19 | 1.86 | 0 | 1.23 | 0.25 / 0.45 |
+| `study` | `spin-placed` | 0.7 m | 52 | 1.20 | 1.47 | 1.69 | 0 | 0.84 | 1.19 | 0 | 1.42 | 0.37 / 0.53 |
+| `study` | `spin-nominal` | 0.5 m | 52 | 1.39 | 1.69 | 2.00 | 1 | 1.16 | 1.69 | 0 | 1.20 | 0.24 / 0.48 |
+| `study` | `spin-nominal` | 0.7 m | 52 | 1.17 | 1.41 | 1.79 | 0 | 0.82 | 1.32 | 0 | 1.42 | 0.36 / 0.51 |
+| `study-7` | `spin-placed` | 0.5 m | 52 | 1.22 | 1.66 | 1.87 | 0 | 1.00 | 1.63 | 0 | 1.23 | 0.23 / 0.32 |
+| `study-7` | `spin-placed` | 0.7 m | 52 | 1.03 | 1.31 | 1.38 | 0 | 0.71 | 1.05 | 0 | 1.44 | 0.34 / 0.47 |
+| `study-7` | `spin-nominal` | 0.5 m | 52 | 1.19 | 1.56 | 1.76 | 0 | 0.97 | 1.52 | 0 | 1.23 | 0.22 / 0.32 |
+| `study-7` | `spin-nominal` | 0.7 m | 52 | 1.04 | 1.29 | 1.73 | 0 | 0.70 | 1.21 | 0 | 1.47 | 0.32 / 0.52 |
+| `default` | `spin-placed` | 0.5 m | 52 | 0.48 | 0.69 | 0.84 | 0 | 0.40 | 0.83 | 0 | 1.19 | 0.01 / 0.22 |
+| `default` | `spin-placed` | 0.7 m | 52 | 0.39 | 0.50 | 0.59 | 0 | 0.31 | 0.56 | 0 | 1.26 | 0.01 / 0.35 |
+| `default` | `spin-nominal` | 0.5 m | 52 | 0.48 | 0.68 | 0.82 | 0 | 0.40 | 0.79 | 0 | 1.21 | 0.02 / 0.20 |
+| `default` | `spin-nominal` | 0.7 m | 52 | 0.37 | 0.51 | 0.57 | 0 | 0.30 | 0.55 | 0 | 1.26 | 0.01 / 0.32 |
 
-The first marked shot of a process (after the warm-up of the spin step and after one analysis of the same record as a plain ball, not timed: thus the time does not contain the first-call costs of the steps of a plain ball), and the same shot analysed again at the end of its session: `spin-placed` 0.5 m record 1: 1.51 s, again 1.46 s.
+The first marked shot of a process (after the warm-up of the spin step and after one analysis of the same record as a plain ball, not timed: thus the time does not contain the first-call costs of the steps of a plain ball), and the same shot analysed again at the end of its session: `spin-placed` 0.5 m record 1: 2.38 s, again 1.49 s.
 
 ## 7. Number of turns
 
-The candidates of the number of turns that fit the images (vision-design.md section 8.7.1 step 7), for the shots with a measured spin: 1 candidate: 192 shots. Shots where the data prefer another candidate than the spin model: 0.
+The candidates of the number of turns that fit the images (vision-design.md section 8.7.1 step 7), for the shots with a measured spin of each profile. Not the best fit: the shots where the spin model selected a candidate that is not the candidate with the smallest chi2 (`turns_disagree`). Wrong turns: shots with a measured spin rate error of 10 % or more and more than one candidate.
 
-## 8. Notes
+| Profile | Flashes | Measured spins | Candidates: shots | Not the best fit | The shots that are not the best fit | Wrong turns |
+| --- | --- | --- | --- | --- | --- | --- |
+| `measured` | 8 x 1750 us, 2 before the impact | 192 | 1: 192 | 0 | - | 0 |
+| `measured-7` | 7 x 2000 us, 2 before the impact | 208 | 1: 208 | 0 | - | 0 |
+| `study` | 8 x 1750 us, 2 before the impact | 192 | 1: 192 | 0 | - | 0 |
+| `study-7` | 7 x 2000 us, 2 before the impact | 208 | 1: 208 | 0 | - | 0 |
+| `default` | 3 x 1500 us, 1 before the impact | 72 | 1: 72 | 0 | - | 0 |
+
+## 8. The profiles
+
+The rules 1 to 4 of section 2 on the set `spin-placed` of each profile (issue #310). Only the profile `measured` is in the result of section 2; the other lines are reported, not a rule (a decision of the owner). The profile `default` has 1 flash before the impact, thus 2 moving ball flashes: a measured spin of it has the status `estimated` (flag `spin_few_flashes`, vision-design.md section 10.1).
+
+| Profile | Flashes | Shots `spin-placed` | Measured | (a) | (b) | Status `measured` | Outside | Rules 1 to 4 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `measured` | 8 x 1750 us, 2 before the impact | 104 | 96 | 96 | 96 | 96 | 0 | fail: rule 4 (0.5 m camera A), rule 4 (0.5 m camera B) |
+| `measured-7` | 7 x 2000 us, 2 before the impact | 104 | 104 | 104 | 104 | 104 | 0 | fail: rule 4 (0.5 m camera A), rule 4 (0.5 m camera B) |
+| `study` | 8 x 1750 us, 2 before the impact | 104 | 96 | 96 | 96 | 96 | 0 | fail: rule 4 (0.5 m camera A), rule 4 (0.5 m camera B) |
+| `study-7` | 7 x 2000 us, 2 before the impact | 104 | 104 | 104 | 102 | 102 | 0 | fail: rule 4 (0.5 m camera A), rule 4 (0.5 m camera B) |
+| `default` | 3 x 1500 us, 1 before the impact | 104 | 36 | 36 | 0 | 0 | 0 | fail: rule 3 (0.5 m), rule 3 (0.7 m) |
+
+## 9. Notes
 
 Written by a person, not by the command (the file `vision-benchmark-vision-8/notes.md`).
 
-### 8.1 The largest orientation errors of the set `spin-nominal`
+### 9.1 The largest orientation errors (near-symmetries of the pattern)
 
-Section 5 gives a largest orientation error of 23 degrees for `spin-nominal` at 0.5 m. All these values are of one shot: record 40, a driver at 2195 RPM. All the 9 images of the two cameras that give an orientation have the same error of 23 degrees, with a score of 0.996. The error is the same turn in the ball frame for each image: the visible dots of the pattern `a1` are almost the same after this turn of the ball (a near-symmetry), and a low spin shows almost the same part of the ball in each flash. The rotations between the flashes are thus correct, and the spin of this shot is within the targets (rate error 0.05 %, axis error less than 0.15 degrees). The same shot of `spin-placed` gives orientation errors of less than 2.1 degrees. The orientation of one image is not in `analysis.json`; the spin is the result. vision-design.md section 8.7.1 tells it. Not corrected.
+Section 5 gives a largest orientation error of 23 degrees for `spin-nominal` at 0.5 m (profile `measured`). All these values are of one shot: record 40, a driver at 2195 RPM. All the 9 images of the two cameras that give an orientation have the same error of 23 degrees, with a score of 0.996. The error is the same turn in the ball frame for each image: the visible dots of the pattern `a1` are almost the same after this turn of the ball (a near-symmetry), and a low spin shows almost the same part of the ball in each flash. The rotations between the flashes are thus correct, and the spin of this shot is within the targets (rate error 0.05 %, axis error less than 0.15 degrees). The same shot of `spin-placed` gives orientation errors of less than 2.1 degrees. The orientation of one image is not in `analysis.json`; the spin is the result. vision-design.md section 8.7.1 tells it. Not corrected.
 
-Analysis 0.9.1 (detector 1.8.0, #302; measured again in pull request #322, the results of #322 are the same as those of 0.9.1 before #306): the same near-symmetry now also occurs in the set `spin-placed` at 0.5 m, record 47 (a driver at 3233 RPM). The 8 images that give an orientation have errors of 33.1 to 34.1 degrees; the spin of the shot is within the targets (rate error 0.07 %, axis error 0.2 degrees). This shot makes rule 4 fail at 0.5 m (largest 33.6 degrees for camera A and 34.1 degrees for camera B; the limit is 5 degrees). With analysis 0.9.0 the largest values were 4.68 and 3.60 degrees. Not corrected (a decision of the owner).
+Analysis 0.9.1 (detector 1.8.0, #302; measured again in pull request #322, the results of #322 are the same as those of 0.9.1 before #306): the same near-symmetry now also occurs in the set `spin-placed` at 0.5 m, record 47 (a driver at 3233 RPM). The 8 images that give an orientation have errors of 33.1 to 34.1 degrees; the spin of the shot is within the targets (rate error 0.07 %, axis error 0.2 degrees). This shot makes rule 4 fail at 0.5 m (largest 33.6 degrees for camera A and 34.1 degrees for camera B; the limit is 5 degrees). With analysis 0.9.0 the largest values were 4.68 and 3.60 degrees. Not corrected (a decision of the owner, #305). Analysis 0.10.0 (issue #307) gives the same orientations: rule 4 still fails at 0.5 m for this cause only.
 
-### 8.2 The time of one shot
+The part `profiles` (issue #310) shows the same kind of error on the other profiles at 0.5 m, each time in all the images of one shot with a correct spin: `measured-7` and `study-7` `spin-placed` record 40 (the driver at 2195 RPM; 26.8 to 29.0 degrees; rate errors -0.89 % and -1.94 %, axis errors less than 0.25 degrees), `study` record 4 of the two sets (a 5i at 4502 RPM; 45.2 to 49.3 degrees; rate errors 0.03 % and -1.22 %, axis errors less than 0.15 degrees). Thus rule 4 would fail at 0.5 m on each of these profiles (section 8). Not corrected (#305).
 
-Issue #306 (pull request #322, the faster spin step). On 1 process without other work, section 6: at 0.5 m 5 of 52 shots of `spin-placed` and 6 of 52 of `spin-nominal` take more than 2 s (largest 2.36 s); at 0.7 m none (largest 1.83 s). The same records as a plain ball (no spin step) take 1.36 s and 0.99 s (median, `spin-placed`), and at 0.5 m one plain shot of each set takes more than 2 s (largest 2.10 s). Thus at 0.5 m the time above 2 s comes mostly from the steps of a plain ball (the detection of the frames, approximately 1 s of the time of a shot at 0.5 m; issue #323); the spin step adds 0.27 s (median) at 0.5 m and 0.39 s at 0.7 m. The sessions were rendered by a run on 4 processes; this run used them again. The budget of 2 s is reported, not a rule.
+### 9.2 The time of one shot
+
+Issue #306 (pull request #322, the faster spin step). Profile `measured`, on 1 process without other work, section 6 (analysis 0.10.0): at 0.5 m 5 of 52 shots of `spin-placed` and 6 of 52 of `spin-nominal` take more than 2 s (largest 2.70 s); at 0.7 m none (largest 1.89 s). The same records as a plain ball (no spin step) take 1.36 s and 1.00 s (median, `spin-placed`), and at 0.5 m 1 plain shot of `spin-placed` and 2 of `spin-nominal` take more than 2 s (largest 2.47 s). Thus at 0.5 m the time above 2 s comes mostly from the steps of a plain ball (the detection of the frames, approximately 1 s of the time of a shot at 0.5 m; issue #323); the spin step adds 0.28 s (median) at 0.5 m and 0.40 s at 0.7 m. The final run of pull request #322 (analysis 0.9.1, the same computer without other work) gave 5 and 6 shots above 2 s at 0.5 m (largest 2.36 s) and none at 0.7 m: the new status rule of analysis 0.10.0 does not change the time. The sessions were rendered by runs on 4 processes; this run used them again. The budget of 2 s is reported, not a rule.
 
 The live path of the app was measured with `python -m flopshot.runner.livetime` (the marked sessions of this report, a shot each 4 s): the calculation of a marked shot took longer than in this report (median 2.1 s to 2.2 s in one run, 1.7 s at 0.7 m in a second run of the same records). The cause is not known: issue #325.
 
-### 8.3 Numbers of other issues (measured only, nothing corrected)
+### 9.3 Numbers of other issues (measured only, nothing corrected)
 
 These numbers were measured on the development PC during the work of the spin step (pull request #303), on the sets of full swings of `flopshot.synth.sets` (profile `measured`, 0.5 m and 0.7 m, the pattern `a1`, the dots with a placement error of 1.5 degrees), not on the spin sets. No new set was made for them.
 
 - Slow shots with overlapping ball images (#100): `LW` at 1750 µs gives no measured spin (`no_images`, the images touch) in 6 of 72 shots. Chips (8 shots, 0.5 m): 2 with a measured spin (within 0.5 % and 0.3 degrees), 3 `no_images` (saturated or touching images), 3 without a trajectory fit. In the spin sets of this report: 4 of 52 shots at each distance (`SW`, `PW`, `9i`, `GW` with a high spin and a low speed), all `no_images` with touching images (section 4).
 - A longer time between the flashes (#98, #286): at 3000 µs, 7 of 8 shots with a measured spin (within 0.8 % and 0.5 degrees). At 3500 µs, 8 of 8 shots with a measured spin, after the correction of the selection of the number of turns in pull request #303 (it compares the spin vectors). The earlier version, which compared only the spin rates, selected the opposite sense of the spin (a top spin) in 4 of 8 shots.
 - A saturated marked ball (#302): with the strobe 2.5 times brighter (`full-irons`, 0.5 m, 4 shots) the trajectory fit is `ok` in 4 of 4, but all the moving ball images are saturated: no measured spin, the spin of the model is used. The marked ball at rest at 0.5 m on the profile `measured` gave no failed fit in 72 shots. The study profile of #302 was not run.
+
+### 9.4 The status `measured` and the profiles (issues #307 and #310)
+
+The share of the status `measured` (section 4): on the profile `measured`, 192 of 192 measured spins (48 of 48 in each set and distance). With analysis 0.9.1 (the data of pull request #322) it was 42, 35, 39 and 34 of 48 (`spin-placed` 0.5 m and 0.7 m, `spin-nominal` 0.5 m and 0.7 m): the other spins had the flag `saturated` (issue #307). A run of the other profiles with analysis 0.9.1 (the same sessions, numbers of the build agent of #307, #308 and #310) gave 38 to 45 of 52 (`measured-7`, `study-7`), 35 to 37 of 48 (`study`) and 9 or 10 of 18 (`default`).
+
+The profiles other than `measured` are reported only (section 8). `measured-7` and `study-7` (7 flashes, 2000 µs) give a measured spin in each of the 104 shots of each set, also the 4 slow wedge shots that the 8 flashes at 1750 µs lose (the ball images touch). `default` (3 flashes, 1 before the impact) gives a measured spin in 18 of 52 shots: only 2 flashes have moving ball images, thus the spin step needs both flashes in the two cameras, and a saturated or touching image, or an image that is not searched, leaves no spin. Each of these 18 spins is within the targets, and each is `estimated` (flag `spin_few_flashes`). On this profile rule 3 fails. Rule 4 fails at 0.5 m on each other profile (section 9.1).
+
+The number of turns: each measured spin of each profile has 1 candidate (section 7), thus the spin model had nothing to select (no shot with `turns_disagree`). The cause: a candidate differs by one turn (360 degrees) between two flashes. For a rotation of φ between two flashes the nearest other candidate is the opposite sense with 360 degrees − φ: for the spins of these sets (at most approximately 10 500 RPM, φ at most 110 degrees at 1750 µs and 126 degrees at 2000 µs) that is a spin of more than 19 000 RPM, above the limit of 16 000 RPM (`rate_max_rpm`). The rate of that candidate is 30 000 RPM less the spin at 2000 µs, and 34 286 RPM less the spin at 1750 µs: a second candidate below 16 000 RPM needs a spin of 14 000 RPM or more at 2000 µs (the profiles with 7 flashes), and is not possible at 1750 µs. The sets have no such spin; the selection of the turns of the profiles with 7 flashes is thus not tested by these sets.

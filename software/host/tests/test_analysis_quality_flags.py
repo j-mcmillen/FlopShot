@@ -402,6 +402,94 @@ def test_saturated(shot):
     )
 
 
+def _pattern(flashes_used: int | None = 6) -> SpinResult:
+    """A measured spin of a marked ball (method ``pattern``) with small uncertainties."""
+    return SpinResult(
+        spin_rate_rpm=5000.0,
+        spin_rate_sigma_rpm=40.0,
+        spin_axis_deg=3.0,
+        spin_axis_sigma_deg=0.5,
+        method="pattern",
+        flashes_used=flashes_used,
+    )
+
+
+def _saturated_positions(pos, sat=0.3):
+    moving = tuple(
+        replace(
+            p,
+            images={
+                c: replace(im, obs=replace(im.obs, saturated_fraction=sat))
+                for c, im in p.images.items()
+            },
+        )
+        for p in pos.moving
+    )
+    return replace(pos, moving=moving)
+
+
+def test_saturated_does_not_limit_a_measured_spin(shot):
+    """Issue #307: with a measured spin (method ``pattern``) the flag ``saturated`` keeps its
+    factor 0.9 for BS, VLA and HLA, but it does not limit the spin rate and the spin axis: its
+    keys in the file are BS, VLA and HLA. With the spin of the spin model it is as before."""
+    assoc, pos, f, angles = shot[:4]
+    sat = _saturated_positions(pos)
+    measured = _pattern()
+    flags = _flags(shot, positions=sat, spin=measured)
+    flag = _named(flags, "saturated")
+    assert flag is not None and flag.value == pytest.approx(0.3)
+    assert flag.limits == {}
+    assert flag.factors == dict.fromkeys((BS, VLA, HLA), 0.9)
+    assert flag.flag().keys == (BS, VLA, HLA)
+    assert _named(flags, "spin_few_flashes") is None
+    q = with_flags(with_spin(quality(assoc, sat, f, angles), measured), flags)
+    assert q.values[SR].status == "measured" and q.values[SA].status == "measured"
+    assert q.values[SR].method == "pattern"
+    plain = with_flags(with_spin(quality(assoc, sat, f, angles), measured), ())
+    for k in (BS, VLA, HLA):
+        assert q.values[k].confidence == pytest.approx(0.9 * plain.values[k].confidence)
+    # The spin model (and no spin): the flag limits the spin rate and the spin axis.
+    model = SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model")
+    for spin in (model, None):
+        flag = _named(_flags(shot, positions=sat, spin=spin), "saturated")
+        assert flag is not None and flag.limits == {SR: "estimated", SA: "estimated"}
+        assert flag.flag().keys == (BS, VLA, HLA, SR, SA)
+    q = with_flags(_q0(shot, pos=sat), _flags(shot, positions=sat, spin=model))
+    assert q.values[SR].status == "estimated" and q.values[SR].method == "model"
+
+
+def test_spin_few_flashes(shot):
+    """Issue #307: a measured spin from the images of fewer than ``spin_flashes_min`` (3)
+    flashes is ``estimated`` at best; 3 flashes or more give no flag; the spin model and no
+    spin give no flag. The value is the number of flashes."""
+    assoc, pos, f, angles = shot[:4]
+    assert S.spin_flashes_min == 3
+    two = _pattern(2)
+    flag = _named(_flags(shot, spin=two), "spin_few_flashes")
+    assert flag is not None and flag.value == 2
+    assert flag.limits == {SR: "estimated", SA: "estimated"} and flag.factors == {}
+    assert flag.flag().keys == (SR, SA)
+    assert "2 flashes" in flag.text
+    q = with_flags(with_spin(quality(assoc, pos, f, angles), two), (flag,))
+    assert q.values[SR].status == "estimated" and q.values[SA].status == "estimated"
+    assert q.values[BS].status == "measured"
+    # 3 flashes: no flag; the spin stays "measured".
+    assert _named(_flags(shot, spin=_pattern(3)), "spin_few_flashes") is None
+    q = with_flags(with_spin(quality(assoc, pos, f, angles), _pattern(3)), _flags(shot))
+    assert q.values[SR].status == "measured" and q.values[SA].status == "measured"
+    # The number of flashes is not known: the flag applies.
+    flag = _named(_flags(shot, spin=_pattern(None)), "spin_few_flashes")
+    assert flag is not None and flag.value is None
+    # The threshold is a setting.
+    four = replace(S, spin_flashes_min=4)
+    assert _named(_flags(shot, spin=_pattern(3), settings=four), "spin_few_flashes") is not None
+    # The spin model and no spin: no flag.
+    model = SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model")
+    assert _named(_flags(shot, spin=model), "spin_few_flashes") is None
+    assert _named(_flags(shot), "spin_few_flashes") is None
+    assert FLAG_NAMES[-1] == "spin_few_flashes"
+
+
 def test_fit_rejected(shot):
     f = shot[2]
     rejected = replace(f, status="rejected", reason="chi2", chi2_per_dof=12.5)

@@ -2,10 +2,11 @@
 marked ball (task V8-T4, issue #105; ``flopshot.benchmark.vision8``).
 
     flopshot-benchmark-v8 run --work <folder> --data <folder> [--doc <file>]
-                              [--part ci|full] [--profile measured] [--distance 0.5,0.7]
+                              [--part ci|full|profiles] [--profile P,...]
+                              [--distance 0.5,0.7]
                               [--count N] [--jobs N] [--load TEXT] [--note TEXT] [--check]
     flopshot-benchmark-v8 report --data <folder> --doc <file>
-    flopshot-benchmark-v8 check --data <folder> [--part ci|full]
+    flopshot-benchmark-v8 check --data <folder> [--part ci|full|profiles]
 
 ``run`` makes the sessions of the spin sets of the part (``flopshot.synth.sets.plan``,
 ``SPIN_SETS``, full size) in the work folder, analyses each record (the time of each shot) and
@@ -14,6 +15,11 @@ compares the spin and the orientation of each image with the truth, writes the d
 ``--doc``, the Markdown report. A session that the index of the work folder has with the same
 size, count and spec hash is not made again (as ``flopshot-benchmark-v4``). ``report`` makes
 ``cells.csv`` and the report again from the data tables. ``check`` is ``vision8.check``.
+
+``--profile``: the profiles of the run; the default is the profiles of the part (``measured``
+for the parts ``ci`` and ``full``, ``vision8.ALL_PROFILES`` for the part ``profiles``, issue
+#310). The data of a run with each profile has the rows of each profile; the check (rules 1 to
+4) uses the profile ``measured`` only.
 
 Exit status: 0; 1 when the check fails or a file cannot be written; 2 for a bad argument.
 """
@@ -49,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--data", type=Path, required=True, help="the folder of the data tables")
     r.add_argument("--doc", type=Path, default=None, help="write the Markdown report here")
     r.add_argument("--part", choices=list(vision8.PARTS), default="ci", help="(ci)")
-    r.add_argument("--profile", type=_names, default=list(vision8.PROFILES), help="(measured)")
+    r.add_argument("--profile", type=_names, default=None, help="(the profiles of the part)")
     r.add_argument(
         "--distance", type=_floats, default=list(vision8.DISTANCES_M), help="m (0.5,0.7)"
     )
@@ -155,6 +161,8 @@ def do_run(args: argparse.Namespace) -> int:
     from flopshot.synth.sets.profiles import PROFILES
 
     part = vision8.PARTS[args.part]
+    if args.profile is None:
+        args.profile = list(part.profiles)
     sets = args.sets or list(part.sets)
     count = args.count if args.count is not None else part.count
     bad = [s for s in sets if s not in SPIN_SETS] + [p for p in args.profile if p not in PROFILES]
@@ -241,6 +249,7 @@ def do_run(args: argparse.Namespace) -> int:
         sh = [vision8.Shot(**s) for s in r["shots"]]
         print(
             f"{r['key']}: {len(sh)} shots, measured spin {sum(s.measured_spin for s in sh)}, "
+            f"status measured {sum(s.status_measured for s in sh)}, "
             f"(a) {sum(s.inside_a for s in sh)}; render {r['render_s']:.0f} s, analysis "
             f"{r['analysis_s']:.0f} s ({len(results)} of {len(todo)})",
             flush=True,
