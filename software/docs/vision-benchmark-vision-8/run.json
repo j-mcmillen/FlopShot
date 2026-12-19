@@ -1,57 +1,77 @@
 {
  "analysis_versions": [
-  "0.9.1"
+  "0.10.0"
  ],
- "command": "flopshot-benchmark-v8 run --part full --profile measured --distance 0.5,0.7 --jobs 1",
- "commit": "b0ab2cf5620fbfacb504ac489c85e58b92622df5",
+ "command": "flopshot-benchmark-v8 run --part profiles --profile measured,measured-7,study,study-7,default --distance 0.5,0.7 --jobs 1",
+ "commit": "4f67871850a30476c17e1de9d675c0e37e85ff11",
  "complete": true,
  "count": null,
- "created_utc": "2026-12-19T03:00:58Z",
+ "created_utc": "2026-12-19T05:28:17Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "first_shots": [
   {
-   "again_s": 1.494,
+   "again_s": 1.501,
    "distance_m": 0.5,
-   "first_s": 1.638,
+   "first_s": 1.857,
    "record": 1,
    "set": "spin-placed"
   }
  ],
  "image_size": "1280 x 800",
  "jobs": 1,
- "load": "no other work during the analysis (1 process); the sessions and the render time are of an earlier run of the same command with --jobs 4",
- "note": "Development PC (Windows, 8 threads). The sessions were rendered by an earlier run of the same command with --jobs 4 and reused (the same spec hashes).",
- "part": "full",
+ "load": "the analysis on 1 process without other work of this run; another session possibly used the computer at the same time (not known); the sessions and the render time are of earlier runs with --jobs 4",
+ "note": "Development PC (Windows, 8 threads). The sessions were rendered by earlier runs with --jobs 4 and reused (the same spec hashes).",
+ "part": "profiles",
  "platform": "Windows AMD64, Python 3.13.18",
  "profiles": [
-  "measured"
+  "measured",
+  "measured-7",
+  "study",
+  "study-7",
+  "default"
  ],
- "sessions_done": 4,
- "sessions_total": 4,
+ "sessions_done": 20,
+ "sessions_total": 20,
  "sets": {
   "spin-nominal": {
    "seed": 72110,
    "session_seeds": [
+    721100000,
+    721100200,
+    721101000,
+    721101200,
+    721102000,
+    721102200,
     721103000,
-    721103200
+    721103200,
+    721104000,
+    721104200
    ]
   },
   "spin-placed": {
    "seed": 72111,
    "session_seeds": [
+    721110000,
+    721110200,
+    721111000,
+    721111200,
+    721112000,
+    721112200,
     721113000,
-    721113200
+    721113200,
+    721114000,
+    721114200
    ]
   }
  },
- "shots": 208,
+ "shots": 1040,
  "time_s": {
-  "analysis": 590.3,
-  "render": 2163.0,
+  "analysis": 2255.9,
+  "render": 7737.7,
   "render_in_run": 0.0,
-  "wall": 591.1
+  "wall": 2260.9
  }
 }
