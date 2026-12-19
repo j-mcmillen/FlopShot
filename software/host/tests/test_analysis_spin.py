@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from flopshot.analysis import orientation as ori
+from flopshot.analysis import pattern as pattern_module
+from flopshot.analysis import spin
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.geometry import rays_cam
 from flopshot.analysis.pattern import (
@@ -181,6 +184,35 @@ def test_the_global_search_finds_the_orientation(seed: int) -> None:
     assert ori.angle_deg(res.R_unit_ball, r) < 1.0
     assert res.score > 0.8
     assert ori.marks_in_view(px, load_pattern(), res.R_unit_ball, 15) >= 2
+
+
+@pytest.mark.parametrize("npx", [37, 330, 1100, 2500])
+def test_the_lookup_block_does_not_change_a_score(npx: int, monkeypatch) -> None:
+    """Issue #306: ``scores`` does the field lookup in blocks of ``_LOOKUP_BLOCK`` values. The
+    lookup is done for each value alone, thus each block size gives the same bits as one block
+    for the full chunk (the matrix products keep the chunks of ``_CHUNK``)."""
+    rng = np.random.default_rng(npx)
+    n = rng.normal(size=(npx, 3))
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    w = rng.random(npx)
+    w /= w.sum()
+    a = rng.random(npx)
+    oc = w * (a - w @ a)
+    level = ori.Level(
+        n.astype(np.float32),
+        w.astype(np.float32),
+        oc.astype(np.float32),
+        float(w @ (a - w @ a) ** 2),
+        mark_field(load_pattern(), ori.SIGMA_COARSE_DEG),
+    )
+    grid = ori.so3_grid(ori.GRID_SIZE)
+    sets = (grid, grid[:27], grid[rng.integers(0, ori.GRID_SIZE, 324)])
+    monkeypatch.setattr(ori, "_LOOKUP_BLOCK", ori._CHUNK)  # one block for each chunk
+    full = [ori.scores(level, rs) for rs in sets]
+    for block in (1 << 12, 1 << 16):
+        monkeypatch.setattr(ori, "_LOOKUP_BLOCK", block)
+        for rs, ref in zip(sets, full, strict=True):
+            assert np.array_equal(ori.scores(level, rs), ref)
 
 
 def test_the_local_search_from_a_start_8_degrees_away() -> None:
@@ -451,3 +483,84 @@ def test_mean_rotation() -> None:
     r = random_rotation(rng)
     rs = [ori.rotvec_to_matrix(rng.normal(size=3) * 0.01) @ r for _ in range(10)]
     assert ori.angle_deg(mean_rotation(rs), r) < 0.5
+
+
+# ---------------------------------------------------------------- the warm-up (issue #306)
+
+
+def _new_pattern(seed: int) -> MarkPattern:
+    """A pattern that no other test uses: the caches of the process do not have its data."""
+    rng = np.random.default_rng(seed)
+    d = rng.normal(size=(16, 3))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    return MarkPattern(
+        f"warm-up-{seed}", tuple(tuple(float(v) for v in row) for row in d), (0.0045,) * 16
+    )
+
+
+def test_the_warm_up_makes_each_mark_field_once_also_from_more_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[float] = []
+    real = pattern_module._cube_tables
+
+    def counted(p: MarkPattern, sigma: float, radius: float) -> np.ndarray:
+        calls.append(sigma)
+        return real(p, sigma, radius)
+
+    monkeypatch.setattr(pattern_module, "_cube_tables", counted)
+    pat = _new_pattern(1)
+    threads = [threading.Thread(target=spin.warm_up, args=(pat,)) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60.0)
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG)
+    spin.warm_up(pat)  # the data is in the caches: nothing is made again
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG)
+    misses = ori.so3_grid.cache_info().misses
+    ori.so3_grid(ori.GRID_SIZE)
+    assert ori.so3_grid.cache_info().misses == misses
+
+
+def test_the_warm_up_makes_the_data_again_after_an_eviction_from_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``warm_up`` does not remember "done" itself (issue #306, finding F6 of pull request
+    #322): data that an LRU cache removed is made again by the next call."""
+    calls: list[float] = []
+    real = pattern_module._cube_tables
+
+    def counted(p: MarkPattern, sigma: float, radius: float) -> np.ndarray:
+        calls.append(sigma)
+        return real(p, sigma, radius)
+
+    monkeypatch.setattr(pattern_module, "_cube_tables", counted)
+    pat = _new_pattern(3)
+    spin.warm_up(pat)
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG)
+    pattern_module.mark_field.cache_clear()  # as an eviction of the fields of this pattern
+    spin.warm_up(pat)
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG * 2)
+
+
+def test_after_the_warm_up_the_searches_make_no_mark_field_and_no_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The structure of "the first marked shot is not slower than the later shots": after the
+    warm-up, the searches of a first image use only the data of the warm-up."""
+    pat = _new_pattern(2)
+    assert spin.warm_up(pat) > 0.0
+
+    def fail(*_args: object) -> None:
+        raise AssertionError("a mark field was made after the warm-up")
+
+    monkeypatch.setattr(pattern_module, "_cube_tables", fail)
+    misses = ori.so3_grid.cache_info().misses
+    r = random_rotation(np.random.default_rng(14))
+    img, circle = render(r, pat, seed=14)
+    px = ori.image_pixels(img, circle, MODEL, np.eye(3))
+    levels = ori.Levels(px, pat)
+    res = ori.search_global(levels)
+    ori.search_local(ori.Levels(px, pat), res.R_unit_ball)
+    assert ori.so3_grid.cache_info().misses == misses

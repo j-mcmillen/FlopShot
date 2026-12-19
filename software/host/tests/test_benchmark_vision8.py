@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -385,6 +386,149 @@ def test_the_csv_files_give_the_same_rows() -> None:
     images = [_image(), _image(reason="saturated", error_deg=None)]
     assert vision8.read_shots_csv(vision8.shots_csv(shots)) == shots
     assert vision8.read_images_csv(vision8.images_csv(images)) == images
+
+
+def test_the_plain_time_in_the_csv_and_data_without_it() -> None:
+    """Issue #306: ``plain_time_s`` goes through the CSV file; a file of an earlier version
+    (without the column) gives ``None``."""
+    shots = [_shot(plain_time_s=1.2), _shot(record=2)]
+    assert vision8.read_shots_csv(vision8.shots_csv(shots)) == shots
+    old = vision8.shots_csv([_shot()]).splitlines()
+    head = old[0].split(",")
+    k = head.index("plain_time_s")
+    rows = [",".join(c for i, c in enumerate(r.split(",")) if i != k) for r in old]
+    (back,) = vision8.read_shots_csv("\n".join(rows) + "\n")
+    assert back.plain_time_s is None and back.time_s == 1.5
+
+
+def test_the_report_gives_the_time_of_the_marked_and_of_the_plain_ball() -> None:
+    """Issue #306: section 6 gives the marked time, the plain time of the same records, the
+    ratio of the medians, the difference, and the first shot of the process. The time is not a
+    rule: a time above 2 s does not change the result of the check."""
+    shots, images = _part("ci")
+    shots = [replace(s, time_s=1.5, plain_time_s=1.0) for s in shots]
+    shots[0] = replace(shots[0], time_s=2.5, plain_time_s=2.1)
+    meta = {
+        "part": "ci",
+        "jobs": 1,
+        "complete": True,
+        "first_shots": [
+            {
+                "set": "spin-placed",
+                "distance_m": 0.5,
+                "record": 1,
+                "first_s": 1.61,
+                "again_s": 1.52,
+            }
+        ],
+    }
+    text = vision8.markdown(shots, images, meta, data_folder="d")
+    six = text.split("## 6.")[1].split("## 7.")[0]
+    assert "| Marked median (s) |" in six and "| Ratio |" in six
+    row = next(r for r in six.splitlines() if r.startswith("| `spin-placed` | 0.5 m"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    # Shots, marked median / 90 % / largest / above 2 s, plain median / largest / above 2 s,
+    # ratio, difference.
+    assert cells[3] == "1.50" and cells[5] == "2.50" and cells[6] == "1"
+    assert cells[7] == "1.00" and cells[8] == "2.10" and cells[9] == "1"
+    assert cells[10] == "1.50" and cells[11] == "0.50 / 0.50"
+    assert "`spin-placed` 0.5 m record 1: 1.61 s, again 1.52 s" in six
+    assert "**The check of the targets (ci): pass.**" in text
+    # Data of an earlier version: no plain time, no first shot.
+    old = [replace(s, plain_time_s=None) for s in shots]
+    six = vision8.markdown(old, images, {**meta, "first_shots": []}, data_folder="d")
+    six = six.split("## 6.")[1].split("## 7.")[0]
+    row = next(r for r in six.splitlines() if r.startswith("| `spin-placed` | 0.5 m"))
+    assert [c.strip() for c in row.strip("|").split("|")][7:] == ["-", "-", "-", "-", "- / -"]
+    assert "not measured" in six
+
+
+@dataclass(frozen=True)
+class _Input:
+    """The two fields of ``AnalysisInput`` that ``analyse_session`` uses."""
+
+    labels: Any
+    path: Path
+
+
+def test_analyse_session_times_the_record_also_as_a_plain_ball(tmp_path, monkeypatch) -> None:
+    """Issue #306: each record is analysed as it is (marked) and with the ball label ``normal``.
+    The order changes for each record in turn (even index: marked first; odd index: plain
+    first), and the result of the shot is always the result of the marked analysis. Before the
+    first shot of the process, its record is analysed one time as a plain ball (not timed); the
+    first shot of the process is analysed again at the end of its session."""
+    import types
+
+    import flopshot.analysis as analysis
+    import flopshot.storage.reader as reader
+    from flopshot.storage.model import Labels
+
+    refs = []
+    for k in (1, 2, 3):
+        folder = tmp_path / f"r{k}"
+        folder.mkdir()
+        truth = {"shot": {"spin_rate_rpm": 6000.0, "spin_axis_deg": 1.0}}
+        (folder / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
+        refs.append(types.SimpleNamespace(path=folder, number=k))
+    monkeypatch.setattr(reader, "read_session", lambda _f: types.SimpleNamespace(records=refs))
+    monkeypatch.setattr(
+        reader,
+        "read_shot",
+        lambda p, load_images: types.SimpleNamespace(
+            labels=Labels(club="7i", ball="marked"), path=p
+        ),
+    )
+    monkeypatch.setattr(
+        analysis, "record_input", lambda _d, path, rec, _p: _Input(rec.labels, path)
+    )
+    seen = []
+
+    def fake(inp):
+        seen.append((inp.path.name, inp.labels.ball))
+        # The marked analysis measures the spin, the plain analysis gives the model spin.
+        method = "pattern" if inp.labels.ball == "marked" else "model"
+        value = types.SimpleNamespace(method=method, value=6000.0, uncertainty=None, status="ok")
+        q = types.SimpleNamespace(
+            result="ok", values={"spin_rate_rpm": value, "spin_axis_deg": value}
+        )
+        return types.SimpleNamespace(quality=q, spin_measurement=None)
+
+    monkeypatch.setattr(analysis, "analyse_record", fake)
+    monkeypatch.setattr(vision8, "warm_up", lambda: None)
+    monkeypatch.setattr(vision8, "first_shot", None)
+    monkeypatch.setattr(vision8, "_shots_in_process", 0)
+    shots, _images = vision8.analyse_session(
+        tmp_path, set_name="spin-placed", profile="measured", distance_m=0.5, session_seed=1
+    )
+    assert seen == [
+        ("r1", "normal"),  # not timed: the first-call costs of a plain ball
+        ("r1", "marked"),
+        ("r1", "normal"),
+        ("r2", "normal"),  # an odd index: the plain shot first
+        ("r2", "marked"),
+        ("r3", "marked"),
+        ("r3", "normal"),
+        ("r1", "marked"),  # the first shot again
+    ]
+    assert all(s.plain_time_s is not None and s.plain_time_s >= 0.0 for s in shots)
+    # The kept result is the marked result in the two orders.
+    assert [s.method for s in shots] == ["pattern", "pattern", "pattern"]
+    assert vision8.first_shot is not None and vision8.first_shot["record"] == 1
+    assert {"first_s", "again_s"} <= set(vision8.first_shot)
+    # A second session of the same process: no other first shot.
+    seen.clear()
+    vision8.analyse_session(
+        tmp_path, set_name="spin-placed", profile="measured", distance_m=0.7, session_seed=2
+    )
+    assert seen == [
+        ("r1", "marked"),
+        ("r1", "normal"),
+        ("r2", "normal"),
+        ("r2", "marked"),
+        ("r3", "marked"),
+        ("r3", "normal"),
+    ]
+    assert vision8.first_shot["distance_m"] == 0.5
 
 
 def test_the_report_has_the_sections_and_the_result() -> None:

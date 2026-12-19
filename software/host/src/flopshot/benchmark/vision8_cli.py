@@ -114,6 +114,7 @@ def one_session(
         made_s = render_s
         folder = session.folder
         entry = index_entry(job, out, folder, render_s)
+    first_before = vision8.first_shot
     t0 = time.perf_counter()
     shots, images = vision8.analyse_session(
         Path(folder),
@@ -136,6 +137,8 @@ def one_session(
         "render_s": render_s,
         "made_s": None if made_s is None else float(made_s),
         "analysis_s": analysis_s,
+        # The first shot of this process, when it is in this session (issue #306).
+        "first_shot": vision8.first_shot if vision8.first_shot is not first_before else None,
     }
 
 
@@ -208,6 +211,7 @@ def do_run(args: argparse.Namespace) -> int:
                 "render_in_run": round(sum(r["render_s"] for r in results), 1),
                 "analysis": round(sum(r["analysis_s"] for r in results), 1),
             },
+            "first_shots": [r["first_shot"] for r in results if r.get("first_shot")],
             "platform": (
                 f"{platform.system()} {platform.machine()}, Python {platform.python_version()}"
             ),

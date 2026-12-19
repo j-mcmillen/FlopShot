@@ -380,6 +380,9 @@ class Core:
         if self.opengolfsim is not None:
             self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
+        if self.analysis is not None:
+            # A marked ball: the warm-up of the spin step before the first shot (issue #306).
+            self.analysis.ball_type(self.current.ball)
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
 
@@ -2119,6 +2122,8 @@ class Core:
         session = self.session
         if field == "ball":
             self._write_task("session.json ball", lambda: _set_session_ball(session, value))
+            if self.analysis is not None:
+                self.analysis.ball_type(value)  # issue #306: a marked ball, the warm-up
         elif field == "player" and value is not None:
             self._write_task("session.json players", lambda: _add_player(session, value))
 
