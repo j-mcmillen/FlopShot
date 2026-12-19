@@ -52,7 +52,8 @@ of the session to ``ball_type`` at the start of the session and at each change. 
 marked ball type (``MARKED_BALL_TYPES``) for the first time in the session, ``ball_type``
 starts the warm-up in its own thread (``core-spin-warm-up``), and returns at once. Thus:
 
-- a session with a plain ball does not load the spin step and does not make its data;
+- a session with a plain ball does not make the data of the spin step and does not run the
+  warm-up (the module of the spin step is loaded with the pipeline, but that costs no data);
 - the warm-up does not wait in the queue of the analysis thread: a shot in the queue does not
   wait for it;
 - a marked shot that comes during the warm-up waits for the end of the warm-up in the spin step

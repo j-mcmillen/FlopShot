@@ -551,8 +551,11 @@ class _Input:
 
 
 def test_analyse_session_times_the_record_also_as_a_plain_ball(tmp_path, monkeypatch) -> None:
-    """Issue #306: each record is analysed as it is (marked) and then with the ball label
-    ``normal``; the first shot of the process is analysed again at the end of its session."""
+    """Issue #306: each record is analysed as it is (marked) and with the ball label ``normal``.
+    The order changes for each record in turn (even index: marked first; odd index: plain
+    first), and the result of the shot is always the result of the marked analysis. Before the
+    first shot of the process, its record is analysed one time as a plain ball (not timed); the
+    first shot of the process is analysed again at the end of its session."""
     import types
 
     import flopshot.analysis as analysis
@@ -560,7 +563,7 @@ def test_analyse_session_times_the_record_also_as_a_plain_ball(tmp_path, monkeyp
     from flopshot.storage.model import Labels
 
     refs = []
-    for k in (1, 2):
+    for k in (1, 2, 3):
         folder = tmp_path / f"r{k}"
         folder.mkdir()
         truth = {"shot": {"spin_rate_rpm": 6000.0, "spin_axis_deg": 1.0}}
@@ -581,7 +584,9 @@ def test_analyse_session_times_the_record_also_as_a_plain_ball(tmp_path, monkeyp
 
     def fake(inp):
         seen.append((inp.path.name, inp.labels.ball))
-        value = types.SimpleNamespace(method="model", value=6000.0, uncertainty=None, status="ok")
+        # The marked analysis measures the spin, the plain analysis gives the model spin.
+        method = "pattern" if inp.labels.ball == "marked" else "model"
+        value = types.SimpleNamespace(method=method, value=6000.0, uncertainty=None, status="ok")
         q = types.SimpleNamespace(
             result="ok", values={"spin_rate_rpm": value, "spin_axis_deg": value}
         )
@@ -595,13 +600,18 @@ def test_analyse_session_times_the_record_also_as_a_plain_ball(tmp_path, monkeyp
         tmp_path, set_name="spin-placed", profile="measured", distance_m=0.5, session_seed=1
     )
     assert seen == [
+        ("r1", "normal"),  # not timed: the first-call costs of a plain ball
         ("r1", "marked"),
         ("r1", "normal"),
+        ("r2", "normal"),  # an odd index: the plain shot first
         ("r2", "marked"),
-        ("r2", "normal"),
-        ("r1", "marked"),
+        ("r3", "marked"),
+        ("r3", "normal"),
+        ("r1", "marked"),  # the first shot again
     ]
     assert all(s.plain_time_s is not None and s.plain_time_s >= 0.0 for s in shots)
+    # The kept result is the marked result in the two orders.
+    assert [s.method for s in shots] == ["pattern", "pattern", "pattern"]
     assert vision8.first_shot is not None and vision8.first_shot["record"] == 1
     assert {"first_s", "again_s"} <= set(vision8.first_shot)
     # A second session of the same process: no other first shot.
@@ -609,7 +619,15 @@ def test_analyse_session_times_the_record_also_as_a_plain_ball(tmp_path, monkeyp
     vision8.analyse_session(
         tmp_path, set_name="spin-placed", profile="measured", distance_m=0.7, session_seed=2
     )
-    assert len(seen) == 4 and vision8.first_shot["distance_m"] == 0.5
+    assert seen == [
+        ("r1", "marked"),
+        ("r1", "normal"),
+        ("r2", "normal"),
+        ("r2", "marked"),
+        ("r3", "marked"),
+        ("r3", "normal"),
+    ]
+    assert vision8.first_shot["distance_m"] == 0.5
 
 
 def test_the_report_has_the_sections_and_the_result() -> None:

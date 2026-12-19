@@ -55,10 +55,15 @@ The other rules apply to the set ``spin-placed`` of the profile ``measured``, ea
 The time (issue #306; reported, not a rule of ``check``): ``time_s`` is the time of
 ``analyse_record`` of the marked shot. ``plain_time_s`` is the time of ``analyse_record`` of the
 same record with the ball label ``normal`` (a plain ball: no spin step), in the same process
-directly after it. Thus the two times have the same computer, the same load and the same images,
-and their difference is the cost of the marked ball. ``first_shot`` of ``analyse_session``: the
-first shot of the process, analysed again at the end of the session (the cost of the first
-shot).
+directly before or after it. The order changes for each record in turn (the index of the record
+in its session: even, the marked shot first; odd, the plain shot first), thus a cache that the
+first analysis of a record makes warm helps the two times equally. The result of the marked
+shot is always the result of the marked analysis. Thus the two times have the same computer,
+the same load and the same images, and their difference is the cost of the marked ball.
+``first_shot`` of ``analyse_session``: the first marked shot of the process, analysed again at
+the end of the session (the cost of the first shot of the spin step). Before it, the process
+analyses that record one time as a plain ball, not timed: thus the first-call costs of the
+steps of a plain ball are not in the time of the first marked shot.
 """
 
 from __future__ import annotations
@@ -322,8 +327,9 @@ def analyse_session(
 ) -> tuple[list[Shot], list[Image]]:
     """Analyse each record of one session (``flopshot.analysis.analyse_record``, the time of
     each call) and compare the spin and the orientation of each image with ``truth.json``. The
-    time of each record also with the ball label ``normal`` (``Shot.plain_time_s``) and, for the
-    first shot of the process, ``first_shot`` (see the module text)."""
+    time of each record also with the ball label ``normal`` (``Shot.plain_time_s``; the order
+    changes for each record in turn) and, for the first shot of the process, ``first_shot``
+    (see the module text)."""
     global first_shot, _shots_in_process
     from flopshot.analysis import analyse_record, record_input
     from flopshot.storage.reader import read_session, read_shot
@@ -335,21 +341,30 @@ def analyse_session(
     shots: list[Shot] = []
     images: list[Image] = []
     again = None
-    for ref in data.records:
+
+    def timed(one: Any) -> tuple[Any, float]:
+        t0 = time.perf_counter()
+        out = analyse_record(one)
+        return out, time.perf_counter() - t0
+
+    for index, ref in enumerate(data.records):
         rec = read_shot(ref.path, load_images=True)
         inp = record_input(data, ref.path, rec, provider)
-        t0 = time.perf_counter()
-        res = analyse_record(inp)
-        dt = time.perf_counter() - t0
+        plain = replace(inp, labels=replace(inp.labels, ball="normal"))
+        if _shots_in_process == 0:
+            # Not timed: the first-call costs of the steps of a plain ball (module text).
+            analyse_record(plain)
+        if index % 2 == 0:  # the marked shot first
+            res, dt = timed(inp)
+            _plain_res, plain_dt = timed(plain)
+        else:  # the plain shot first
+            _plain_res, plain_dt = timed(plain)
+            res, dt = timed(inp)
         _shots_in_process += 1
         if _shots_in_process == 1:
             first_shot = {"set": set_name, "distance_m": distance_m, "record": int(ref.number)}
             first_shot["first_s"] = round(dt, 3)
             again = inp
-        plain = replace(inp, labels=replace(inp.labels, ball="normal"))
-        t0 = time.perf_counter()
-        analyse_record(plain)
-        plain_dt = time.perf_counter() - t0
         truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
         t_rate = float(truth["shot"]["spin_rate_rpm"])
         t_axis = float(truth["shot"]["spin_axis_deg"])
@@ -1171,8 +1186,9 @@ def markdown(
         "## 6. Time of the analysis of one shot",
         "",
         f"The time of `analyse_record` for each shot, against the live budget of "
-        f"{TIME_BUDGET_S:g} s (reported, not a rule). The mark fields of the pattern are made "
-        "before the first shot of each process. The run had "
+        f"{TIME_BUDGET_S:g} s (reported, not a rule). The mark fields of the pattern and the "
+        "grid of the search of all orientations are made before the first shot of each process "
+        "(the warm-up of the spin step). The run had "
         f'{_processes(meta.get("jobs"))} at the same time (row "Load" of section 1): a time '
         "with more than one process, or with other work on the computer, is longer than the "
         "time of a computer that does only this analysis.",
@@ -1181,7 +1197,10 @@ def markdown(
     lines += [
         "Marked: the time of the marked shot (`time_s`). Plain: the time of the same record "
         "with the ball label `normal` (a plain ball, no spin step; `plain_time_s`), in the same "
-        "process directly after the marked shot: the same computer, load and images. Ratio: "
+        "process directly before or after the marked shot: the same computer, load and images. "
+        "The order changes for each record in turn (the index of the record in its session: "
+        "even, the marked shot first; odd, the plain shot first), thus a cache that the first "
+        "analysis of a record makes warm helps the two times equally. Ratio: "
         "the median of the marked times divided by the median of the plain times. Marked - "
         "plain: the median and the largest difference of the two times of one shot (the cost "
         "of the marked ball).",
@@ -1232,8 +1251,10 @@ def markdown(
     firsts = meta.get("first_shots") or []
     lines += [
         "",
-        "The first marked shot of a process (after the warm-up), and the same shot analysed "
-        "again at the end of its session: "
+        "The first marked shot of a process (after the warm-up of the spin step and after one "
+        "analysis of the same record as a plain ball, not timed: thus the time does not contain "
+        "the first-call costs of the steps of a plain ball), and the same shot analysed again "
+        "at the end of its session: "
         + (
             "; ".join(
                 f"`{f.get('set')}` {_num(f.get('distance_m')) or 0:g} m record {f.get('record')}: "

@@ -1,9 +1,11 @@
 """The warm-up of the spin step in the capture app (issue #306; ``flopshot.core.analysis``,
 ``LiveAnalysis.ball_type``): it runs for a marked ball type, never for a plain ball, once in a
-session, in its own thread."""
+session, in its own thread. A session with a plain ball does not make the data of the spin step
+and does not run the warm-up."""
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,6 +19,8 @@ from flopshot.core import commands as cmd
 from flopshot.core.analysis import LiveAnalysis
 from flopshot.core.core import Current
 from flopshot.storage.model import AppInfo
+from flopshot.synth.cli import main as synth_main
+from flopshot.synth.sets import DEFAULT_PROFILE
 
 APP = AppInfo(version="test")
 
@@ -139,24 +143,73 @@ def test_the_ball_type_becomes_marked_during_the_session(tmp_path: Path) -> None
     assert warm.calls == 1
 
 
-def test_a_plain_session_does_not_load_the_spin_step() -> None:
-    """In a new process: the live analysis of a session with a plain ball does not import the
-    spin step (no time and no memory for it)."""
+@pytest.fixture(scope="module")
+def plain_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The ``ci`` session of the set full-driver at 0.6 m (two shots of a plain ball)."""
+    out_dir = tmp_path_factory.mktemp("sets")
+    args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
+    assert synth_main(args) == 0
+    (folder,) = (out_dir / DEFAULT_PROFILE / "full-driver" / "0.60m").iterdir()
+    return folder
+
+
+def test_a_plain_session_does_not_make_the_spin_data_and_runs_no_warm_up(
+    plain_source: Path, tmp_path: Path
+) -> None:
+    """In a new process: the live analysis of a session with a plain ball analyses its shots
+    and does not make the data of the spin step (the caches of the mark fields and of the grid
+    stay empty) and does not run the warm-up. The module ``flopshot.analysis.spin`` is loaded
+    (``flopshot.analysis.pipeline`` imports it); that costs no data and no warm-up."""
+    folder = tmp_path / "session"
+    shutil.copytree(plain_source, folder)
     code = (
-        "import sys, tempfile\n"
+        "import sys\n"
+        "from pathlib import Path\n"
         "from flopshot.core.analysis import LiveAnalysis\n"
         "from flopshot.storage.model import AppInfo\n"
-        "a = LiveAnalysis(tempfile.gettempdir(), app=AppInfo('test'),\n"
-        "                 submit_write=lambda f, *, name: None, put=lambda i: None)\n"
+        "from flopshot.analysis import orientation, pattern, spin\n"
+        "warm = []\n"
+        "real = spin.warm_up\n"
+        "spin.warm_up = lambda *a, **k: (warm.append(1), real(*a, **k))[1]\n"
+        "folder = Path(sys.argv[1])\n"
+        "writes = []\n"
+        "a = LiveAnalysis(folder, app=AppInfo('test'),\n"
+        "                 submit_write=lambda f, *, name: writes.append(f()), put=lambda i: None)\n"
         "for ball in (None, 'normal', 'radar'):\n"
         "    assert not a.ball_type(ball)\n"
-        "assert 'flopshot.analysis.spin' not in sys.modules\n"
-        "assert 'flopshot.analysis.orientation' not in sys.modules\n"
+        "records = sorted((folder / 'records').glob('*_shot'))\n"
+        "assert len(records) == 2\n"
+        "for rec in records:\n"
+        "    assert a.submit(int(rec.name[:4]), rec)[0]\n"
+        "assert a.close(120.0) == 0\n"
+        "assert len(writes) == 2, writes\n"
+        "for rec in records:\n"
+        "    assert (rec / 'analysis.json').is_file()\n"
+        "assert a.warm_up_thread is None and a.warm_up_s is None\n"
+        "assert warm == []\n"
+        "assert pattern.mark_field.cache_info().currsize == 0\n"
+        "assert orientation.so3_grid.cache_info().currsize == 0\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(folder)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_warm_up_of_a_marked_ball_type_makes_the_spin_data() -> None:
+    """In a new process: the warm-up thread makes the data of the spin step."""
+    code = (
+        "from flopshot.core.analysis import LiveAnalysis\n"
+        "from flopshot.storage.model import AppInfo\n"
+        "import tempfile\n"
+        "a = LiveAnalysis(tempfile.gettempdir(), app=AppInfo('test'),\n"
+        "                 submit_write=lambda f, *, name: None, put=lambda i: None)\n"
         "assert a.ball_type('marked')\n"
         "a.warm_up_thread.join(60)\n"
-        "assert 'flopshot.analysis.spin' in sys.modules\n"
-        "from flopshot.analysis import spin\n"
-        "assert spin.warm_up() == 0.0 and a.warm_up_s is not None\n"
+        "from flopshot.analysis import orientation, pattern\n"
+        "assert a.warm_up_s is not None\n"
+        "assert pattern.mark_field.cache_info().currsize == len(orientation.SIGMAS_DEG)\n"
+        "assert orientation.so3_grid.cache_info().currsize == 1\n"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
