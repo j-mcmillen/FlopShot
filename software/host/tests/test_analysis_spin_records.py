@@ -184,6 +184,12 @@ def test_the_measured_spin_of_a_marked_ball(marked, index: int) -> None:
     used = [im for im in m.images if im.reason is None]
     assert len({im.camera for im in used}) == 2
     assert len(used) >= 6
+    # flashes_used (issue #307): the number of different flashes of the images of the fit,
+    # not the number of these images (the two cameras give two images of one flash).
+    flashes = {im.flash for im in used}
+    assert res.spin.flashes_used == len(flashes)
+    assert len(used) > len(flashes)
+    assert res.spin.flashes_used != len(used)
 
 
 def test_the_orientation_error_of_the_images(marked) -> None:
