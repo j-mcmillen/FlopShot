@@ -75,7 +75,7 @@ The code is `flopshot.output.shotvalues` (`decide_shot`, `ValueRules`). The comm
 | `result` | `"ok"`. `"partial"` only with `allow_estimated`. `"failed"`: never. |
 | Ball speed, VLA | `"measured"`. `"estimated"` only with `allow_estimated`. `"none"`: not sent. |
 | HLA | `"measured"`. `"estimated"` only with `allow_estimated`. `"none"` (each real session until Vision 3): sent as 0, with the note "direction not measured: sent as 0" (`hla_if_none` `"zero"`, the default; `"refuse"` does not send). |
-| Spin rate | `"measured"`. `"estimated"` only with `allow_estimated`, except the spin of the spin model (method `"model"`): it goes in both positions of the switch, because it is the only spin until Vision 8. The note names it "model". This exception trusts the `method` field of the file. `"none"` (no club selected, an unknown club name, the putter): the spin policy `spin_if_none`, see below. |
+| Spin rate | `"measured"`. `"estimated"` only with `allow_estimated`, except two methods that go in both positions of the switch: the spin of the spin model (method `"model"`), because it is the only spin of a ball that is not marked, with the note "spin rate from the spin model (model, estimated)"; and the spin measured from a marked ball (method `"pattern"`, Vision 8), with the note "spin rate measured from the marked ball (pattern, estimated)" (owner decision of 18 December 2026, issue #308: the measured value is sent as the model value would be). An estimated spin rate of another method is not sent with the switch off. This exception trusts the `method` field of the file. The plausible ranges below apply as before: for example a measured spin axis of more than 45 degrees is not sent. `"none"` (no club selected, an unknown club name, the putter): the spin policy `spin_if_none`, see below. |
 | Spin axis | `"measured"` or `"estimated"`: an `"estimated"` spin axis is sent in both positions of the `allow_estimated` switch. `"none"`: sent as 0 (pure back spin, the rule of the spin model). Only the debug log tells it: this is the one replacement without a note for the user. Another status: not sent. |
 
 - **`allow_estimated`** (one switch). The default is ON: most shots are estimated today. Off: a shot goes only when the ball speed and the VLA are `"measured"`, and the HLA and the spin rate are `"measured"` or absent under the rules of the table.
@@ -167,7 +167,7 @@ The command uses the rule of the values of section 4.1 (`decide_shot`) with its 
 | --- | --- | --- |
 | Ball speed, VLA | `"measured"` only | `--allow-estimated`: also `"estimated"` |
 | HLA | `"measured"` only | `--allow-estimated`: also `"estimated"`. `--missing-hla-as-zero`: a record with HLA `"none"` goes with HLA 0. |
-| Spin rate | `"measured"` or `"estimated"` (until Vision 8 the spin rate comes from the spin model and is always `"estimated"`) | `--spin-if-none RPM` (0 to 15000 rpm): a record with spin rate `"none"` goes with this spin rate |
+| Spin rate | `"measured"` or `"estimated"`, of each method (the spin of the spin model is always `"estimated"`; an estimated spin of the method `"model"` or `"pattern"` gets the note of section 4.1) | `--spin-if-none RPM` (0 to 15000 rpm): a record with spin rate `"none"` goes with this spin rate |
 | Spin axis | `"measured"` or `"estimated"`; `"none"` goes as 0. Another status: not sent. | - |
 | `result` | `"ok"`. `"failed"` is never sent. | `--allow-estimated`: also `"partial"` (the reader of section 4 sends `"partial"` only with estimated values enabled) |
 

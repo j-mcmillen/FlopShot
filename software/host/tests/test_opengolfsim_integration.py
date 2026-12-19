@@ -371,7 +371,10 @@ def test_a_spin_without_value_follows_the_spin_policy() -> None:
         ({"ball_speed_mps": (60.0, "estimated", "radius")}, "ball speed"),
         ({"vla_deg": (14.0, "estimated", "radius")}, "VLA"),
         ({"hla_deg": (8.0, "estimated", "radius")}, "HLA"),
-        ({"spin_rate_rpm": (6500.0, "estimated", "pattern")}, "spin rate"),
+        # A spin method that is not "model" or "pattern" (issue #308: only these two are sent
+        # with the switch off).
+        ({"spin_rate_rpm": (6500.0, "estimated", "radar")}, "spin rate"),
+        ({"spin_rate_rpm": (6500.0, "estimated", None)}, "spin rate"),
     ],
 )
 def test_an_estimated_value_goes_only_with_the_switch_on(
@@ -383,6 +386,42 @@ def test_an_estimated_value_goes_only_with_the_switch_on(
     assert refused.reason == f"the {name} is estimated"
     assert live_reason(refused).endswith("(allow estimated values to send it)")
     assert decide_shot(data, LIVE).result is not None
+
+
+def test_an_estimated_pattern_spin_goes_in_both_positions_with_a_note() -> None:
+    # Issue #308 (owner decision of 18 December 2026): the spin measured from a marked ball
+    # with the status estimated is sent as the model spin, with a note that names it.
+    data = _analysis(
+        spin_rate_rpm=(3100.0, "estimated", "pattern"), spin_axis_deg=(-4.0, "estimated", "pattern")
+    )
+    for rules in (LIVE, STRICT):
+        decision = decide_shot(data, rules)
+        assert decision.result is not None, decision.reason
+        assert decision.result.spin_rate_rpm == 3100.0
+        assert decision.result.spin_axis_deg == -4.0
+        assert decision.notes == (shotvalues.NOTE_SPIN_PATTERN,)
+        assert decision.result.notes == (shotvalues.NOTE_SPIN_PATTERN,)
+        assert "pattern" in shotvalues.NOTE_SPIN_PATTERN
+        assert decision.debug_notes == ()
+    # A measured pattern spin has no note.
+    measured = _analysis(
+        spin_rate_rpm=(3100.0, "measured", "pattern"), spin_axis_deg=(-4.0, "measured", "pattern")
+    )
+    assert decide_shot(measured, STRICT).notes == ()
+
+
+def test_the_plausible_range_still_refuses_an_estimated_pattern_spin() -> None:
+    # Issue #308: the ranges do not change. A measured spin axis of more than 45 degrees is
+    # refused, also with the switch off.
+    data = _analysis(
+        spin_rate_rpm=(3100.0, "estimated", "pattern"), spin_axis_deg=(50.0, "estimated", "pattern")
+    )
+    for rules in (LIVE, STRICT):
+        decision = decide_shot(data, rules)
+        assert decision.result is None and decision.refusal == shotvalues.REFUSE_RANGE
+        assert decision.reason is not None and decision.reason.startswith("the spin axis 50 deg")
+    high = _analysis(spin_rate_rpm=(16_000.0, "estimated", "pattern"))
+    assert decide_shot(high, STRICT).refusal == shotvalues.REFUSE_RANGE
 
 
 @pytest.mark.parametrize(
