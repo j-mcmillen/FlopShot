@@ -48,8 +48,8 @@ The rule of the values. By default it sends a record only if the ball speed and 
 ``"estimated"``, of each method: the spin of the spin model, method ``"model"``, is always
 ``"estimated"``; an estimated spin of the method ``"model"`` or ``"pattern"`` gets its note,
 see opengolfsim-output.md section 4.1). ``--allow-estimated`` also sends an ``"estimated"``
-ball speed, VLA and HLA, and a result ``"partial"``. ``--missing-hla-as-zero`` sends a record without HLA (status
-``"none"``) with HLA 0. ``--spin-if-none RPM`` sends that spin rate (0 to
+ball speed, VLA and HLA, and a result ``"partial"``. ``--missing-hla-as-zero`` sends a record
+without HLA (status ``"none"``) with HLA 0. ``--spin-if-none RPM`` sends that spin rate (0 to
 ``MAX_SPIN_IF_NONE_RPM``) for a record without spin rate. A spin axis with the status
 ``"none"`` is sent as 0 (pure back spin): that is the rule of the spin model (section 12.5).
 A spin axis with another status that is not known is not sent. A value out of the plausible
