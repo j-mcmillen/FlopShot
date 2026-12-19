@@ -186,8 +186,11 @@ class OpenGolfSimConfig:
 
     - ``allow_estimated`` (default True: most shots are estimated today): also send an
       estimated ball speed, VLA, HLA and spin rate, and a ``"partial"`` result. Off: ball speed
-      and VLA must be measured, HLA and spin rate measured or absent. The spin of the spin model
-      (method ``"model"``) goes in both positions: it is the only spin until Vision 8.
+      and VLA must be measured, HLA and spin rate measured or absent. Two estimated spin rates
+      go in both positions, each with its note: the spin of the spin model (method
+      ``"model"``, the only spin of a ball that is not marked) and the spin measured from a
+      marked ball (method ``"pattern"``, Vision 8). An estimated spin rate of another method
+      is not sent with the switch off.
     - ``hla_if_none``: ``"zero"`` (default: send 0 with the note "direction not measured: sent
       as 0") or ``"refuse"``.
     - ``spin_if_none``: ``"refuse"`` (default ``DEFAULT_SPIN_IF_NONE``: do not send, the reason
