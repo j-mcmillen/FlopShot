@@ -10,18 +10,18 @@ Limit: synthetic shot data proves the calculations only. The images and the trut
 | --- | --- |
 | Part | `profiles`: The full run with each profile: all the shots of spin-placed and spin-nominal, full size, the profiles measured, measured-7, study, study-7, default. The rules 1 to 4 apply to the profile measured; the other profiles are reported (issue #310). |
 | Versions | analysis 0.10.0 |
-| Commit | `4f67871850a30476c17e1de9d675c0e37e85ff11` |
-| Date (UTC) | 2026-12-19T05:28:17Z |
+| Commit | `37da00106e7280b786810e5f18f07563d8d79e16` |
+| Date (UTC) | 2026-12-19T12:47:02Z |
 | Profiles | `measured`, `measured-7`, `study`, `study-7`, `default` |
 | Distances | 0.5 m, 0.7 m |
 | Image size | 1280 x 800 |
 | Shots | 1040 |
 | Sets and seeds | `spin-nominal` 72110 (sessions 721100000, 721100200, 721101000, 721101200, 721102000, 721102200, 721103000, 721103200, 721104000, 721104200); `spin-placed` 72111 (sessions 721110000, 721110200, 721111000, 721111200, 721112000, 721112200, 721113000, 721113200, 721114000, 721114200) |
-| Time | 2260.9 s on 1 process (render 7737.7 s, of which 0.0 s in this run; analysis 2255.9 s; sums of the processes). The render time of the sessions that this run did not make is the time of the run that made them (row "Load") |
+| Time | 2259.3 s on 1 process (render 7737.7 s, of which 0.0 s in this run; analysis 2254.4 s; sums of the processes). The render time of the sessions that this run did not make is the time of the run that made them (row "Load") |
 | Platform | Windows AMD64, Python 3.13.18 |
-| Load | the analysis on 1 process without other work of this run; another session possibly used the computer at the same time (not known); the sessions and the render time are of earlier runs with --jobs 4 |
+| Load | no other work during the analysis (1 process); the sessions and the render time are of earlier runs of the same command with --jobs 4, with other work at the same time |
 | Command | `flopshot-benchmark-v8 run --part profiles --profile measured,measured-7,study,study-7,default --distance 0.5,0.7 --jobs 1` |
-| Note | Development PC (Windows, 8 threads). The sessions were rendered by earlier runs with --jobs 4 and reused (the same spec hashes). |
+| Note | Development PC (Windows, 8 threads). The sessions were rendered by earlier runs of the same command with --jobs 4 and reused (the same spec hashes). |
 
 ## 2. The rule and the result
 
@@ -194,34 +194,34 @@ The angle between the orientation of the ball in one moving ball image and the t
 
 ## 6. Time of the analysis of one shot
 
-The time of `analyse_record` for each shot, against the live budget of 2 s (reported, not a rule). The mark fields of the pattern are made before the first shot of each process. The run had 1 process at the same time (row "Load" of section 1): a time with more than one process, or with other work on the computer, is longer than the time of a computer that does only this analysis.
+The time of `analyse_record` for each shot, against the live budget of 2 s (reported, not a rule). The mark fields of the pattern and the grid of the search of all orientations are made before the first shot of each process (the warm-up of the spin step). The run had 1 process at the same time (row "Load" of section 1): a time with more than one process, or with other work on the computer, is longer than the time of a computer that does only this analysis.
 
-Marked: the time of the marked shot (`time_s`). Plain: the time of the same record with the ball label `normal` (a plain ball, no spin step; `plain_time_s`), in the same process directly after the marked shot: the same computer, load and images. Ratio: the median of the marked times divided by the median of the plain times. Marked - plain: the median and the largest difference of the two times of one shot (the cost of the marked ball).
+Marked: the time of the marked shot (`time_s`). Plain: the time of the same record with the ball label `normal` (a plain ball, no spin step; `plain_time_s`), in the same process directly before or after the marked shot: the same computer, load and images. The order changes for each record in turn (the index of the record in its session: even, the marked shot first; odd, the plain shot first), thus a cache that the first analysis of a record makes warm helps the two times equally. Ratio: the median of the marked times divided by the median of the plain times. Marked - plain: the median and the largest difference of the two times of one shot (the cost of the marked ball).
 
 | Profile | Set | D | Shots | Marked median (s) | Marked 90 % (s) | Marked largest (s) | Marked above 2 s | Plain median (s) | Plain largest (s) | Plain above 2 s | Ratio | Marked - plain median / largest (s) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `measured` | `spin-placed` | 0.5 m | 52 | 1.68 | 1.99 | 2.37 | 5 | 1.37 | 2.26 | 1 | 1.22 | 0.28 / 0.74 |
-| `measured` | `spin-placed` | 0.7 m | 52 | 1.39 | 1.65 | 1.82 | 0 | 1.02 | 1.40 | 0 | 1.36 | 0.40 / 0.56 |
-| `measured` | `spin-nominal` | 0.5 m | 52 | 1.64 | 2.03 | 2.47 | 8 | 1.39 | 2.35 | 1 | 1.18 | 0.25 / 0.43 |
-| `measured` | `spin-nominal` | 0.7 m | 52 | 1.42 | 1.65 | 2.01 | 1 | 1.05 | 1.50 | 0 | 1.36 | 0.38 / 0.61 |
-| `measured-7` | `spin-placed` | 0.5 m | 52 | 1.53 | 1.86 | 2.13 | 2 | 1.26 | 1.88 | 0 | 1.22 | 0.26 / 0.40 |
-| `measured-7` | `spin-placed` | 0.7 m | 52 | 1.25 | 1.53 | 1.63 | 0 | 0.90 | 1.25 | 0 | 1.40 | 0.37 / 0.52 |
-| `measured-7` | `spin-nominal` | 0.5 m | 52 | 1.53 | 1.91 | 2.28 | 3 | 1.27 | 2.07 | 1 | 1.21 | 0.26 / 0.57 |
-| `measured-7` | `spin-nominal` | 0.7 m | 52 | 1.25 | 1.50 | 1.68 | 0 | 0.87 | 1.20 | 0 | 1.43 | 0.37 / 0.51 |
-| `study` | `spin-placed` | 0.5 m | 52 | 1.48 | 1.81 | 2.02 | 1 | 1.24 | 2.21 | 1 | 1.19 | 0.25 / 0.51 |
-| `study` | `spin-placed` | 0.7 m | 52 | 1.21 | 1.48 | 1.68 | 0 | 0.86 | 1.21 | 0 | 1.41 | 0.39 / 0.56 |
-| `study` | `spin-nominal` | 0.5 m | 52 | 1.40 | 1.71 | 1.92 | 0 | 1.16 | 1.73 | 0 | 1.21 | 0.23 / 0.40 |
-| `study` | `spin-nominal` | 0.7 m | 52 | 1.18 | 1.47 | 1.80 | 0 | 0.86 | 1.34 | 0 | 1.37 | 0.35 / 0.49 |
-| `study-7` | `spin-placed` | 0.5 m | 52 | 1.24 | 1.73 | 1.90 | 0 | 1.01 | 1.66 | 0 | 1.23 | 0.23 / 0.43 |
-| `study-7` | `spin-placed` | 0.7 m | 52 | 1.05 | 1.35 | 1.45 | 0 | 0.72 | 1.06 | 0 | 1.47 | 0.34 / 0.51 |
-| `study-7` | `spin-nominal` | 0.5 m | 52 | 1.23 | 1.58 | 1.81 | 0 | 1.01 | 1.61 | 0 | 1.22 | 0.22 / 0.30 |
-| `study-7` | `spin-nominal` | 0.7 m | 52 | 1.03 | 1.29 | 1.68 | 0 | 0.71 | 1.20 | 0 | 1.45 | 0.33 / 0.48 |
-| `default` | `spin-placed` | 0.5 m | 52 | 0.49 | 0.68 | 0.87 | 0 | 0.41 | 0.84 | 0 | 1.19 | 0.02 / 0.21 |
-| `default` | `spin-placed` | 0.7 m | 52 | 0.38 | 0.53 | 0.57 | 0 | 0.32 | 0.56 | 0 | 1.21 | 0.01 / 0.31 |
-| `default` | `spin-nominal` | 0.5 m | 52 | 0.49 | 0.69 | 0.85 | 0 | 0.41 | 0.85 | 0 | 1.19 | 0.02 / 0.27 |
-| `default` | `spin-nominal` | 0.7 m | 52 | 0.38 | 0.52 | 0.56 | 0 | 0.30 | 0.57 | 0 | 1.25 | 0.01 / 0.31 |
+| `measured` | `spin-placed` | 0.5 m | 52 | 1.61 | 1.98 | 2.70 | 5 | 1.36 | 2.47 | 1 | 1.19 | 0.28 / 1.10 |
+| `measured` | `spin-placed` | 0.7 m | 52 | 1.37 | 1.63 | 1.79 | 0 | 1.00 | 1.33 | 0 | 1.37 | 0.40 / 0.57 |
+| `measured` | `spin-nominal` | 0.5 m | 52 | 1.62 | 2.01 | 2.42 | 6 | 1.35 | 2.08 | 2 | 1.20 | 0.26 / 0.40 |
+| `measured` | `spin-nominal` | 0.7 m | 52 | 1.39 | 1.66 | 1.89 | 0 | 1.02 | 1.49 | 0 | 1.36 | 0.38 / 0.58 |
+| `measured-7` | `spin-placed` | 0.5 m | 52 | 1.53 | 1.86 | 2.08 | 2 | 1.23 | 1.83 | 0 | 1.24 | 0.26 / 0.37 |
+| `measured-7` | `spin-placed` | 0.7 m | 52 | 1.21 | 1.51 | 1.80 | 0 | 0.88 | 1.25 | 0 | 1.39 | 0.36 / 0.66 |
+| `measured-7` | `spin-nominal` | 0.5 m | 52 | 1.51 | 1.83 | 2.30 | 2 | 1.25 | 1.98 | 0 | 1.20 | 0.24 / 0.34 |
+| `measured-7` | `spin-nominal` | 0.7 m | 52 | 1.21 | 1.50 | 1.61 | 0 | 0.87 | 1.20 | 0 | 1.39 | 0.36 / 0.59 |
+| `study` | `spin-placed` | 0.5 m | 52 | 1.46 | 1.77 | 1.95 | 0 | 1.19 | 1.86 | 0 | 1.23 | 0.25 / 0.45 |
+| `study` | `spin-placed` | 0.7 m | 52 | 1.20 | 1.47 | 1.69 | 0 | 0.84 | 1.19 | 0 | 1.42 | 0.37 / 0.53 |
+| `study` | `spin-nominal` | 0.5 m | 52 | 1.39 | 1.69 | 2.00 | 1 | 1.16 | 1.69 | 0 | 1.20 | 0.24 / 0.48 |
+| `study` | `spin-nominal` | 0.7 m | 52 | 1.17 | 1.41 | 1.79 | 0 | 0.82 | 1.32 | 0 | 1.42 | 0.36 / 0.51 |
+| `study-7` | `spin-placed` | 0.5 m | 52 | 1.22 | 1.66 | 1.87 | 0 | 1.00 | 1.63 | 0 | 1.23 | 0.23 / 0.32 |
+| `study-7` | `spin-placed` | 0.7 m | 52 | 1.03 | 1.31 | 1.38 | 0 | 0.71 | 1.05 | 0 | 1.44 | 0.34 / 0.47 |
+| `study-7` | `spin-nominal` | 0.5 m | 52 | 1.19 | 1.56 | 1.76 | 0 | 0.97 | 1.52 | 0 | 1.23 | 0.22 / 0.32 |
+| `study-7` | `spin-nominal` | 0.7 m | 52 | 1.04 | 1.29 | 1.73 | 0 | 0.70 | 1.21 | 0 | 1.47 | 0.32 / 0.52 |
+| `default` | `spin-placed` | 0.5 m | 52 | 0.48 | 0.69 | 0.84 | 0 | 0.40 | 0.83 | 0 | 1.19 | 0.01 / 0.22 |
+| `default` | `spin-placed` | 0.7 m | 52 | 0.39 | 0.50 | 0.59 | 0 | 0.31 | 0.56 | 0 | 1.26 | 0.01 / 0.35 |
+| `default` | `spin-nominal` | 0.5 m | 52 | 0.48 | 0.68 | 0.82 | 0 | 0.40 | 0.79 | 0 | 1.21 | 0.02 / 0.20 |
+| `default` | `spin-nominal` | 0.7 m | 52 | 0.37 | 0.51 | 0.57 | 0 | 0.30 | 0.55 | 0 | 1.26 | 0.01 / 0.32 |
 
-The first marked shot of a process (after the warm-up), and the same shot analysed again at the end of its session: `spin-placed` 0.5 m record 1: 1.86 s, again 1.50 s.
+The first marked shot of a process (after the warm-up of the spin step and after one analysis of the same record as a plain ball, not timed: thus the time does not contain the first-call costs of the steps of a plain ball), and the same shot analysed again at the end of its session: `spin-placed` 0.5 m record 1: 2.38 s, again 1.49 s.
 
 ## 7. Number of turns
 
@@ -261,9 +261,9 @@ The part `profiles` (issue #310) shows the same kind of error on the other profi
 
 ### 9.2 The time of one shot
 
-Issue #306 (pull request #322, the faster spin step). Profile `measured`, on 1 process, section 6 (analysis 0.10.0; another session possibly used the computer during the run, see the row "Load"): at 0.5 m 5 of 52 shots of `spin-placed` and 8 of 52 of `spin-nominal` take more than 2 s (largest 2.47 s); at 0.7 m 1 shot of `spin-nominal` (2.01 s). The same records as a plain ball (no spin step) take 1.37 s and 1.02 s (median, `spin-placed`), and at 0.5 m one plain shot of each set takes more than 2 s (largest 2.35 s). Thus at 0.5 m the time above 2 s comes mostly from the steps of a plain ball (the detection of the frames, approximately 1 s of the time of a shot at 0.5 m); the spin step adds 0.28 s (median) at 0.5 m and 0.40 s at 0.7 m. The run of pull request #322 (analysis 0.9.1) gave 5 and 7 shots above 2 s at 0.5 m (largest 2.39 s) and none at 0.7 m: the difference is in the range of the load of the computer. The sessions were rendered by runs on 4 processes; this run used them again. The budget of 2 s is reported, not a rule.
+Issue #306 (pull request #322, the faster spin step). Profile `measured`, on 1 process without other work, section 6 (analysis 0.10.0): at 0.5 m 5 of 52 shots of `spin-placed` and 6 of 52 of `spin-nominal` take more than 2 s (largest 2.70 s); at 0.7 m none (largest 1.89 s). The same records as a plain ball (no spin step) take 1.36 s and 1.00 s (median, `spin-placed`), and at 0.5 m 1 plain shot of `spin-placed` and 2 of `spin-nominal` take more than 2 s (largest 2.47 s). Thus at 0.5 m the time above 2 s comes mostly from the steps of a plain ball (the detection of the frames, approximately 1 s of the time of a shot at 0.5 m; issue #323); the spin step adds 0.28 s (median) at 0.5 m and 0.40 s at 0.7 m. The final run of pull request #322 (analysis 0.9.1, the same computer without other work) gave 5 and 6 shots above 2 s at 0.5 m (largest 2.36 s) and none at 0.7 m: the new status rule of analysis 0.10.0 does not change the time. The sessions were rendered by runs on 4 processes; this run used them again. The budget of 2 s is reported, not a rule.
 
-The live path of the app was measured with `python -m flopshot.runner.livetime` (the marked sessions of this report, a shot each 4 s): the calculation of a marked shot took longer than in this report (median 2.1 s to 2.2 s in one run, 1.7 s at 0.7 m in a second run of the same records). The cause is not known: see the description of pull request #322.
+The live path of the app was measured with `python -m flopshot.runner.livetime` (the marked sessions of this report, a shot each 4 s): the calculation of a marked shot took longer than in this report (median 2.1 s to 2.2 s in one run, 1.7 s at 0.7 m in a second run of the same records). The cause is not known: issue #325.
 
 ### 9.3 Numbers of other issues (measured only, nothing corrected)
 

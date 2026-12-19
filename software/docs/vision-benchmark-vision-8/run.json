@@ -3,27 +3,27 @@
   "0.10.0"
  ],
  "command": "flopshot-benchmark-v8 run --part profiles --profile measured,measured-7,study,study-7,default --distance 0.5,0.7 --jobs 1",
- "commit": "4f67871850a30476c17e1de9d675c0e37e85ff11",
+ "commit": "37da00106e7280b786810e5f18f07563d8d79e16",
  "complete": true,
  "count": null,
- "created_utc": "2026-12-19T05:28:17Z",
+ "created_utc": "2026-12-19T12:47:02Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "first_shots": [
   {
-   "again_s": 1.501,
+   "again_s": 1.494,
    "distance_m": 0.5,
-   "first_s": 1.857,
+   "first_s": 2.379,
    "record": 1,
    "set": "spin-placed"
   }
  ],
  "image_size": "1280 x 800",
  "jobs": 1,
- "load": "the analysis on 1 process without other work of this run; another session possibly used the computer at the same time (not known); the sessions and the render time are of earlier runs with --jobs 4",
- "note": "Development PC (Windows, 8 threads). The sessions were rendered by earlier runs with --jobs 4 and reused (the same spec hashes).",
+ "load": "no other work during the analysis (1 process); the sessions and the render time are of earlier runs of the same command with --jobs 4, with other work at the same time",
+ "note": "Development PC (Windows, 8 threads). The sessions were rendered by earlier runs of the same command with --jobs 4 and reused (the same spec hashes).",
  "part": "profiles",
  "platform": "Windows AMD64, Python 3.13.18",
  "profiles": [
@@ -69,9 +69,9 @@
  },
  "shots": 1040,
  "time_s": {
-  "analysis": 2255.9,
+  "analysis": 2254.4,
   "render": 7737.7,
   "render_in_run": 0.0,
-  "wall": 2260.9
+  "wall": 2259.3
  }
 }
