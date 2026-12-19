@@ -41,6 +41,14 @@ The other rules apply to the set ``spin-placed``, each distance:
    none above ``ORIENT_MAX_DEG``. A camera without an image with an orientation fails. This is
    only a part of the limit of vision-design.md section 8.7.1: the median (2 degrees) and the
    limit of the nominal dots (0.5 degrees, set ``spin-nominal``) are not checked.
+
+The time (issue #306; reported, not a rule of ``check``): ``time_s`` is the time of
+``analyse_record`` of the marked shot. ``plain_time_s`` is the time of ``analyse_record`` of the
+same record with the ball label ``normal`` (a plain ball: no spin step), in the same process
+directly after it. Thus the two times have the same computer, the same load and the same images,
+and their difference is the cost of the marked ball. ``first_shot`` of ``analyse_session``: the
+first shot of the process, analysed again at the end of the session (the cost of the first
+shot).
 """
 
 from __future__ import annotations
@@ -52,7 +60,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +156,9 @@ class Shot:
     turns_disagree: bool
     model_rate_rpm: float | None
     time_s: float
+    #: The time of the same record with the ball label ``normal`` (module text). ``None``: not
+    #: measured (data of an earlier version).
+    plain_time_s: float | None = None
 
     @property
     def measured_spin(self) -> bool:
@@ -253,11 +264,22 @@ def _rotation_angle_deg(a: np.ndarray, b: np.ndarray) -> float:
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
+#: The first marked shot of this process (``analyse_session``), else ``None``: a dictionary
+#: with ``set``, ``distance_m``, ``record``, ``first_s`` (its time as the first shot of the
+#: process, after ``warm_up``) and ``again_s`` (its time when it is analysed again at the end
+#: of its session).
+first_shot: dict[str, Any] | None = None
+_shots_in_process = 0
+
+
 def analyse_session(
     folder: Path, *, set_name: str, profile: str, distance_m: float, session_seed: int
 ) -> tuple[list[Shot], list[Image]]:
     """Analyse each record of one session (``flopshot.analysis.analyse_record``, the time of
-    each call) and compare the spin and the orientation of each image with ``truth.json``."""
+    each call) and compare the spin and the orientation of each image with ``truth.json``. The
+    time of each record also with the ball label ``normal`` (``Shot.plain_time_s``) and, for the
+    first shot of the process, ``first_shot`` (see the module text)."""
+    global first_shot, _shots_in_process
     from flopshot.analysis import analyse_record, record_input
     from flopshot.storage.reader import read_session, read_shot
     from flopshot.synth.calibration import SyntheticCalibrationProvider
@@ -267,12 +289,22 @@ def analyse_session(
     provider = SyntheticCalibrationProvider()
     shots: list[Shot] = []
     images: list[Image] = []
+    again = None
     for ref in data.records:
         rec = read_shot(ref.path, load_images=True)
         inp = record_input(data, ref.path, rec, provider)
         t0 = time.perf_counter()
         res = analyse_record(inp)
         dt = time.perf_counter() - t0
+        _shots_in_process += 1
+        if _shots_in_process == 1:
+            first_shot = {"set": set_name, "distance_m": distance_m, "record": int(ref.number)}
+            first_shot["first_s"] = round(dt, 3)
+            again = inp
+        plain = replace(inp, labels=replace(inp.labels, ball="normal"))
+        t0 = time.perf_counter()
+        analyse_record(plain)
+        plain_dt = time.perf_counter() - t0
         truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
         t_rate = float(truth["shot"]["spin_rate_rpm"])
         t_axis = float(truth["shot"]["spin_axis_deg"])
@@ -331,8 +363,13 @@ def analyse_session(
                 turns_disagree=False if m is None else bool(m.turns_disagree),
                 model_rate_rpm=None if m is None else _num(m.model_rate_rpm),
                 time_s=round(dt, 3),
+                plain_time_s=round(plain_dt, 3),
             )
         )
+    if again is not None and first_shot is not None:
+        t0 = time.perf_counter()
+        analyse_record(again)
+        first_shot["again_s"] = round(time.perf_counter() - t0, 3)
     return shots, images
 
 
@@ -919,23 +956,71 @@ def markdown(
         "time of a computer that does only this analysis.",
         "",
     ]
+    lines += [
+        "Marked: the time of the marked shot (`time_s`). Plain: the time of the same record "
+        "with the ball label `normal` (a plain ball, no spin step; `plain_time_s`), in the same "
+        "process directly after the marked shot: the same computer, load and images. Ratio: "
+        "the median of the marked times divided by the median of the plain times. Marked - "
+        "plain: the median and the largest difference of the two times of one shot (the cost "
+        "of the marked ball).",
+        "",
+    ]
     rows = []
     for set_name, d in keys:
-        t = [s.time_s for s in shots if s.set == set_name and s.distance_m == d]
+        sub = [s for s in shots if s.set == set_name and s.distance_m == d]
+        t = [s.time_s for s in sub]
+        p = [s.plain_time_s for s in sub if s.plain_time_s is not None]
+        diff = [s.time_s - s.plain_time_s for s in sub if s.plain_time_s is not None]
+        tm, pm = _med(t), _med(p)
         rows.append(
             (
                 f"`{set_name}`",
                 f"{d:g} m",
                 len(t),
-                _f(_med(t)),
+                _f(tm),
                 _f(_pct(t, 90)),
                 _f(max(t)),
                 sum(1 for x in t if x > TIME_BUDGET_S),
+                _f(pm),
+                _f(max(p) if p else None),
+                sum(1 for x in p if x > TIME_BUDGET_S) if p else "-",
+                _f(tm / pm if tm is not None and pm else None),
+                f"{_f(_med(diff))} / {_f(max(diff) if diff else None)}",
             )
         )
     lines += _table(
-        ("Set", "D", "Shots", "Median (s)", "90 % (s)", "Largest (s)", "Above 2 s"), rows
+        (
+            "Set",
+            "D",
+            "Shots",
+            "Marked median (s)",
+            "Marked 90 % (s)",
+            "Marked largest (s)",
+            "Marked above 2 s",
+            "Plain median (s)",
+            "Plain largest (s)",
+            "Plain above 2 s",
+            "Ratio",
+            "Marked - plain median / largest (s)",
+        ),
+        rows,
     )
+    firsts = meta.get("first_shots") or []
+    lines += [
+        "",
+        "The first marked shot of a process (after the warm-up), and the same shot analysed "
+        "again at the end of its session: "
+        + (
+            "; ".join(
+                f"`{f.get('set')}` {_num(f.get('distance_m')) or 0:g} m record {f.get('record')}: "
+                f"{_f(_num(f.get('first_s')))} s, again {_f(_num(f.get('again_s')))} s"
+                for f in firsts
+            )
+            if firsts
+            else "not measured"
+        )
+        + ".",
+    ]
 
     turns = Counter(s.turns_candidates for s in shots if s.measured_spin)
     dis = [s for s in shots if s.turns_disagree]

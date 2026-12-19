@@ -332,8 +332,8 @@ def test_the_slow_wedge_shots_are_a_group_that_does_not_count_for_the_target() -
     text = lt.markdown(report)
     assert "- Result: **PASS**" in text
     assert (
-        f"| {lt.SLOW_GROUP} | 2 | ok 2 | 0 | 2.65 | 3.33 | 3.50 | 1 | ABOVE TARGET (not counted) |"
-        in text
+        f"| {lt.SLOW_GROUP} | plain | 2 | ok 2 | 0 | 2.65 | 3.33 | 3.50 | 1 "
+        "| ABOVE TARGET (not counted) |" in text
     )
     assert "## Shots at 2 s or more: 1 of 5" in text
 
@@ -516,7 +516,7 @@ def test_the_target_is_compared_with_the_time_that_is_not_rounded() -> None:
     assert below["verdict"] == lt.PASS
     text = lt.markdown(below)
     assert "## Shots at 2 s or more: 0 of 2\n\nNone." in text
-    assert "| full-driver | 2 | ok 2 | 0 | 2.00 | 2.00 | 2.00 | 0 | PASS |" in text
+    assert "| full-driver | plain | 2 | ok 2 | 0 | 2.00 | 2.00 | 2.00 | 0 | PASS |" in text
     limit = _report([_at(1_999_999_600), _at(2_000_000_000, 2)])
     assert limit["groups"]["full-driver"]["above_target"] == 1
     assert limit["verdict"] == lt.ABOVE_TARGET and lt.exit_code(limit) == 0
@@ -525,7 +525,7 @@ def test_the_target_is_compared_with_the_time_that_is_not_rounded() -> None:
     listed = text.split("## Shots at 2 s or more")[1].split("## ")[0]
     assert "| full-driver-0.50m-study | 2 | DR |" in listed
     assert "| full-driver-0.50m-study | 1 | DR |" not in listed
-    assert "| full-driver | 2 | ok 2 | 0 | 2.00 | 2.00 | 2.00 | 1 | ABOVE TARGET |" in text
+    assert "| full-driver | plain | 2 | ok 2 | 0 | 2.00 | 2.00 | 2.00 | 1 | ABOVE TARGET |" in text
 
 
 def test_the_report_has_each_part(tmp_path: Path) -> None:
@@ -565,7 +565,7 @@ def test_the_report_has_each_part(tmp_path: Path) -> None:
         "a real session uses the nominal calibration at this time",
         f'Rule of the group "{lt.SLOW_GROUP}": the club of the source record is a wedge',
         "## Sessions",
-        "| full-wedges-0.50m-study | 3 of 3 | 1280 x 800 | 30 | 40 | 0.5 |",
+        "| full-wedges-0.50m-study | plain | 3 of 3 | 1280 x 800 | 30 | 40 | 0.5 | - |",
         "## Groups",
         "### full-driver: the stages (ms; n = 1)",
         "### full-wedges: the stages (ms; n = 1)",
@@ -828,6 +828,91 @@ def test_the_sets_are_not_rendered_again(run: Run) -> None:
 
 
 # ---------------------------------------------------------------- a run that is stopped
+
+
+@pytest.fixture(scope="module")
+def marked_run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
+    """Issue #306: one run of the tool with a marked set (3 shots of ``spin-placed``, size
+    ``ci``, 0.6 m) and a plain set (1 driver shot)."""
+    root = tmp_path_factory.mktemp("livetime-marked")
+    cache, output = root / "sets", root / "out"
+    args = ["--size", "ci", "--set", "spin-placed:3", "--set", "full-driver:1"]
+    args += ["--distance", "0.6", "--every", "1", "--workers", "1", "--profile", "measured"]
+    args += ["--sets", str(cache), "--output", str(output)]
+    with pytest.MonkeyPatch.context() as patch:
+        connects = _record_connects(patch)
+        code = lt.main(args)
+    report, text = _read(output)
+    yield Run(code, cache, output, report, text, connects)
+
+
+def test_a_marked_set_is_played_with_the_ball_and_club_labels(marked_run: Run) -> None:
+    """The played records of a marked session have the ball label of the source and the club
+    of their source record; the records of a plain session have no labels, as before."""
+    run = marked_run
+    assert run.code == 0
+    rows = run.report["shots"]
+    assert [(r["set"], r["ball"]) for r in rows] == [
+        ("spin-placed", "marked"),
+        ("spin-placed", "marked"),
+        ("spin-placed", "marked"),
+        ("full-driver", "plain"),
+    ]
+    for folder in sorted((run.output / "played").iterdir()):
+        for rec in sorted((folder / "records").glob("*_shot")):
+            labels = json.loads((rec / "labels.json").read_text(encoding="utf-8"))
+            if "spin-placed" in folder.name:
+                assert labels["ball"] == "marked"
+                assert labels["club"] is not None
+            else:
+                assert labels.get("ball") is None and labels.get("club") is None
+    # The club of each played record is the club of its source record.
+    marked = [r for r in rows if r["ball"] == "marked"]
+    played = sorted((run.output / "played").glob("*spin-placed*/records/*_shot"))
+    clubs = [json.loads((p / "labels.json").read_text("utf-8"))["club"] for p in played]
+    assert clubs == [r["club"] for r in marked]
+
+
+def test_a_marked_set_has_its_warm_up_and_its_own_group(marked_run: Run) -> None:
+    run = marked_run
+    sessions = {s["ball"]: s for s in run.report["sessions"]}
+    assert set(sessions) == {"marked", "plain"}
+    assert sessions["marked"]["spin_warm_up_s"] is not None  # the thread of the app ran
+    assert sessions["plain"]["spin_warm_up_s"] is None  # a plain session has no warm-up
+    assert run.report["spin_warm_up_s"] is not None and run.report["spin_warm_up_s"] > 0
+    assert run.report["groups"]["spin-placed"]["ball"] == "marked"
+    assert run.report["groups"]["full-driver"]["ball"] == "plain"
+    assert "**A marked ball (issue #306).**" in run.text
+    assert "| spin-placed | marked |" in run.text
+    # Each marked shot has its live result (the spin step ran: the ball label is marked).
+    files = sorted((run.output / "played").glob("*spin-placed*/records/*_shot/analysis.json"))
+    assert len(files) == 3
+    for path in files:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        assert check_analysis_object(obj) == [] and obj["origin"] == "live"
+
+
+def test_the_club_feeder_sets_the_club_of_the_next_record() -> None:
+    """``ClubFeeder``: at the start of shot k the club of record k + 1; nothing after the last
+    record, for an unknown shot or for a shot without an id."""
+    from types import SimpleNamespace
+
+    from flopshot.core import commands as cmd
+    from flopshot.core import outputs as out
+
+    records = [SimpleNamespace(number=n) for n in (1, 2, 3)]
+    played = {10: SimpleNamespace(source=records[0]), 11: SimpleNamespace(source=records[2])}
+    player = SimpleNamespace(
+        source=SimpleNamespace(records=records), played_shot=lambda sid: played.get(sid)
+    )
+    sent: list[Any] = []
+    feeder = lt.ClubFeeder(player, ["7i", "PW", None])
+    feeder.bind(SimpleNamespace(command=sent.append))
+    feeder(out.ShotStarted(0, 1, 10))  # record 1: the club of record 2
+    feeder(out.ShotStarted(0, 2, 11))  # record 3: the last record
+    feeder(out.ShotStarted(0, 3, 12))  # not a played shot
+    feeder(out.ShotStarted(0, 4, None))
+    assert sent == [cmd.SetCurrent("club", "PW")]
 
 
 def _wait_for_threads(before: set[threading.Thread]) -> list[threading.Thread]:

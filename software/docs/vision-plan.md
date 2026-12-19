@@ -432,6 +432,8 @@ Task V8-T1: [the ball marking pattern study](ball-marking-pattern.md) gives a re
 
 Task V8-T4: [the benchmark of Vision 8](vision-benchmark-vision-8.md) gives the result against these targets on the spin sets of section 4.8.1, with the rule of the shots that count. The small part (the first 6 shots of `spin-placed` at each distance) runs in the CI job "Light" of each pull request.
 
+The time of a marked shot (issue #306, owner decisions of 18 December 2026): the target is the live budget of 2 s for the marked shot at 0.5 m and 0.7 m, as for a plain ball. The way to it is a faster spin step, not a time limit in the spin step. The time is a reported number of the benchmark of Vision 8 (section 6 of the report: the marked shot, the same records as a plain ball, their ratio, and the first shot of a process), not a rule of its check.
+
 ### Vision 9: labelling tool
 
 Let a person mark the ball and the club in the recorded images, to make data for a trained detector.
