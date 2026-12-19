@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from flopshot.analysis import orientation as ori
+from flopshot.analysis import pattern as pattern_module
+from flopshot.analysis import spin
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.geometry import rays_cam
 from flopshot.analysis.pattern import (
@@ -451,3 +454,62 @@ def test_mean_rotation() -> None:
     r = random_rotation(rng)
     rs = [ori.rotvec_to_matrix(rng.normal(size=3) * 0.01) @ r for _ in range(10)]
     assert ori.angle_deg(mean_rotation(rs), r) < 0.5
+
+
+# ---------------------------------------------------------------- the warm-up (issue #306)
+
+
+def _new_pattern(seed: int) -> MarkPattern:
+    """A pattern that no other test uses: the caches of the process do not have its data."""
+    rng = np.random.default_rng(seed)
+    d = rng.normal(size=(16, 3))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    return MarkPattern(
+        f"warm-up-{seed}", tuple(tuple(float(v) for v in row) for row in d), (0.0045,) * 16
+    )
+
+
+def test_the_warm_up_makes_each_mark_field_once_also_from_more_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[float] = []
+    real = pattern_module._cube_tables
+
+    def counted(p: MarkPattern, sigma: float, radius: float) -> np.ndarray:
+        calls.append(sigma)
+        return real(p, sigma, radius)
+
+    monkeypatch.setattr(pattern_module, "_cube_tables", counted)
+    pat = _new_pattern(1)
+    threads = [threading.Thread(target=spin.warm_up, args=(pat,)) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60.0)
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG)
+    assert spin.warm_up(pat) == 0.0
+    misses = ori.so3_grid.cache_info().misses
+    ori.so3_grid(ori.GRID_SIZE)
+    assert ori.so3_grid.cache_info().misses == misses
+
+
+def test_after_the_warm_up_the_searches_make_no_mark_field_and_no_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The structure of "the first marked shot is not slower than the later shots": after the
+    warm-up, the searches of a first image use only the data of the warm-up."""
+    pat = _new_pattern(2)
+    assert spin.warm_up(pat) > 0.0
+
+    def fail(*_args: object) -> None:
+        raise AssertionError("a mark field was made after the warm-up")
+
+    monkeypatch.setattr(pattern_module, "_cube_tables", fail)
+    misses = ori.so3_grid.cache_info().misses
+    r = random_rotation(np.random.default_rng(14))
+    img, circle = render(r, pat, seed=14)
+    px = ori.image_pixels(img, circle, MODEL, np.eye(3))
+    levels = ori.Levels(px, pat)
+    res = ori.search_global(levels)
+    ori.search_local(ori.Levels(px, pat), res.R_unit_ball)
+    assert ori.so3_grid.cache_info().misses == misses

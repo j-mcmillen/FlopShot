@@ -45,6 +45,22 @@ Rules (owner decisions of 11 December 2026):
 - **An error outside the analysis** (the detector cannot be made, the writer refuses the task)
   gives ``LiveFailed`` to the core: the core tells it and gives the record to the outputs.
 
+The warm-up of the spin step (issue #306). The spin step of a marked ball needs data that is
+the same for each shot (the mark fields of the pattern and the grid of the search, approximately
+0.7 s on the development PC; ``flopshot.analysis.spin.warm_up``). The core gives the ball type
+of the session to ``ball_type`` at the start of the session and at each change. When it is a
+marked ball type (``MARKED_BALL_TYPES``) for the first time in the session, ``ball_type``
+starts the warm-up in its own thread (``core-spin-warm-up``), and returns at once. Thus:
+
+- a session with a plain ball does not load the spin step and does not make its data;
+- the warm-up does not wait in the queue of the analysis thread: a shot in the queue does not
+  wait for it;
+- a marked shot that comes during the warm-up waits for the end of the warm-up in the spin step
+  (the lock of ``spin.warm_up``) and does not make the same data a second time. Its time is then
+  at most the time without the warm-up.
+
+The data stays in the process: a later session of the same process does not make it again.
+
 This module does not import Qt.
 """
 
@@ -60,7 +76,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.storage.events import utc_now
-from flopshot.storage.model import AppInfo
+from flopshot.storage.model import MARKED_BALL_TYPES, AppInfo
 from flopshot.storage.reader import SessionData, list_records, read_session_info, read_shot
 from flopshot.storage.results import ORIGIN_LIVE, write_analysis_file
 
@@ -219,7 +235,8 @@ class LiveAnalysis:
     tests can give a fake); default ``flopshot.analysis.detect.ClassicDetector``.
     ``calibration``: ``"auto"`` (default) or ``"none"``. ``analyse``: replaces the analysis of
     one record (the tests); it gets ``(session, record_dir, record)`` and gives the JSON object
-    builder ``build(run) -> dict``.
+    builder ``build(run) -> dict``. ``warm_up``: replaces the warm-up of the spin step (the
+    tests); default ``flopshot.analysis.spin.warm_up``.
     """
 
     def __init__(
@@ -235,6 +252,7 @@ class LiveAnalysis:
         max_queue: int = LIVE_QUEUE_LIMIT,
         warn_at: int = LIVE_QUEUE_WARN,
         analyse: Callable[[SessionData, Path, Any], Callable[[int], dict[str, Any]]] | None = None,
+        warm_up: Callable[[], object] | None = None,
     ) -> None:
         if calibration not in (CALIBRATION_AUTO, CALIBRATION_NONE):
             raise ValueError(f"unknown calibration {calibration!r}: give auto or none")
@@ -265,8 +283,44 @@ class LiveAnalysis:
         self._versions: dict[str, str] | None = None
         self._provider: Any = None
         self._provider_made = False
+        self._warm_up = warm_up
+        #: The thread of the warm-up of the spin step (``ball_type``), or None.
+        self.warm_up_thread: threading.Thread | None = None
+        #: The seconds of the warm-up thread (the load of the spin step and its data; less
+        #: when the process had them), else None.
+        self.warm_up_s: float | None = None
 
     # ------------------------------------------------------------------ core thread
+
+    def ball_type(self, ball: str | None) -> bool:
+        """The ball type of the session is ``ball`` (the start of the session, or a change).
+        For a marked ball type, the first time in the session: start the warm-up of the spin
+        step in its own thread (module text). Never waits. Returns True when this call started
+        the warm-up."""
+        if ball not in MARKED_BALL_TYPES or self.warm_up_thread is not None:
+            return False
+        with self._lock:
+            if self._closed:
+                return False
+        self.warm_up_thread = threading.Thread(
+            target=self._warm, name="core-spin-warm-up", daemon=True
+        )
+        self.warm_up_thread.start()
+        return True
+
+    def _warm(self) -> None:
+        t0 = time.perf_counter()
+        try:
+            if self._warm_up is not None:
+                self._warm_up()
+            else:
+                from flopshot.analysis.spin import warm_up
+
+                warm_up()
+        except Exception:  # the spin step makes the data at the first marked shot
+            log.exception("live analysis: the warm-up of the spin step failed")
+            return
+        self.warm_up_s = time.perf_counter() - t0
 
     def start(self) -> None:
         if not self._started:

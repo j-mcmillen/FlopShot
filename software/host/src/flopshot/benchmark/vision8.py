@@ -240,14 +240,12 @@ def _num(v: Any) -> float | None:
 
 
 def warm_up() -> None:
-    """Make the blurred mark fields of the pattern before the time of the first shot (once in
-    each process, approximately 0.7 s; not a part of the time of a shot)."""
-    from flopshot.analysis import orientation as ori
-    from flopshot.analysis.pattern import load_pattern, mark_field
+    """The warm-up of the spin step before the time of the first shot, as the capture app does
+    for a marked ball (``flopshot.analysis.spin.warm_up``: the mark fields of the pattern and
+    the grid of the search; once in each process, not a part of the time of a shot)."""
+    from flopshot.analysis.spin import warm_up as spin_warm_up
 
-    pat = load_pattern()
-    for s in (ori.SIGMA_COARSE_DEG, *ori.SIGMA_LEVELS_DEG, ori.SIGMA_FINE_DEG):
-        mark_field(pat, s)
+    spin_warm_up()
 
 
 def _rotation_angle_deg(a: np.ndarray, b: np.ndarray) -> float:

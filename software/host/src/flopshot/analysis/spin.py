@@ -80,6 +80,8 @@ pipeline also catches an exception of the step (``pipeline.measured_spin``, reas
 from __future__ import annotations
 
 import math
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -89,7 +91,7 @@ import numpy as np
 from flopshot.analysis import orientation as ori
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.geometry import sphere_from_circles
-from flopshot.analysis.pattern import MarkPattern, load_pattern
+from flopshot.analysis.pattern import MarkPattern, load_pattern, mark_field
 from flopshot.analysis.types import (
     Association,
     BallImage,
@@ -98,13 +100,11 @@ from flopshot.analysis.types import (
     FrameDetections,
     SpinResult,
 )
+from flopshot.storage.model import MARKED_BALL_TYPES
 
 #: The version of the spin step and of its settings (``SpinSettings``). It is part of
 #: ``ANALYSIS_VERSION``; it is not in ``settings_version`` (as ``RADAR_VERSION``).
 SPIN_VERSION = "1.0.0"
-
-#: The ball types (``labels.ball``) with the marking pattern.
-MARKED_BALL_TYPES = ("marked", "radar-marked")
 
 #: The reasons of an image without an orientation (step 1 of the module text).
 IMAGE_REASONS = (
@@ -706,6 +706,7 @@ def measure_spin(
     """
     st = settings or SpinSettings()
     pat = pattern or load_pattern()
+    warm_up(pat)  # nothing to do when the app made the data before (see ``warm_up``)
     frames = {(d.camera, d.frame): d for d in detections}
     flash_frame = {f.flash: f.frame for f in association.flashes}
     imgs: list[_Img] = []
@@ -981,6 +982,36 @@ def _spin_values(
     )
 
 
+#: The patterns whose data ``warm_up`` made in this process, and the lock of ``warm_up``.
+_warm_done: set[MarkPattern] = set()
+_warm_lock = threading.Lock()
+
+
+def warm_up(pattern: MarkPattern | None = None) -> float:
+    """Make the data of the spin step that is the same for each shot: the mark fields of the
+    pattern at each level of the search (``orientation.SIGMAS_DEG``, ``pattern.mark_field``)
+    and the grid of the search of all orientations (``orientation.so3_grid``). The caches are
+    of the process. Returns the seconds of this call: 0 when the data of the pattern was made
+    before in the process.
+
+    The capture app calls it in its own thread when the ball type of the session is marked
+    (``flopshot.core.analysis.LiveAnalysis.ball_type``), thus the first marked shot does not
+    make the data. ``measure_spin`` calls it too: a shot that comes while the warm-up runs waits
+    for its end and does not make the same data a second time. Thread safe."""
+    pat = pattern or load_pattern()
+    if pat in _warm_done:
+        return 0.0
+    with _warm_lock:
+        if pat in _warm_done:
+            return 0.0
+        t0 = time.perf_counter()
+        for sigma in ori.SIGMAS_DEG:
+            mark_field(pat, sigma)
+        ori.so3_grid(ori.GRID_SIZE)
+        _warm_done.add(pat)
+        return time.perf_counter() - t0
+
+
 def is_marked(ball: object) -> bool:
     """True for a ball type with the marking pattern (``MARKED_BALL_TYPES``)."""
     return isinstance(ball, str) and ball in MARKED_BALL_TYPES
@@ -1003,4 +1034,5 @@ __all__ = [
     "measure_spin",
     "rate_rpm",
     "turn_candidates",
+    "warm_up",
 ]

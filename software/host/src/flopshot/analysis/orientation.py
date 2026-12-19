@@ -69,6 +69,11 @@ from flopshot.analysis.types import BALL_RADIUS_M
 SIGMA_COARSE_DEG = 8.0
 SIGMA_LEVELS_DEG = (4.0, 2.0)
 SIGMA_FINE_DEG = 0.6
+#: All the levels, from the coarse level to the fine level (the mark fields of ``warm_up`` of
+#: ``flopshot.analysis.spin``).
+SIGMAS_DEG = (SIGMA_COARSE_DEG, *SIGMA_LEVELS_DEG, SIGMA_FINE_DEG)
+#: The number of the grid orientations of ``search_global`` (``so3_grid``).
+GRID_SIZE = 8192
 #: The pixels of a level: the coarse level ``COARSE_PIXELS``, the middle levels
 #: ``LEVEL_PIXELS_DEG / sigma``, the fine level ``FINE_PIXELS`` (a regular step of the pixels).
 COARSE_PIXELS = 250.0
@@ -535,7 +540,7 @@ def _last(
 def search_global(
     lv: Levels,
     *,
-    grid_size: int = 8192,
+    grid_size: int = GRID_SIZE,
     keep: int = 12,
     starts: int = 4,
     around: np.ndarray | None = None,
