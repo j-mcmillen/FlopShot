@@ -88,7 +88,13 @@ GREY_SATURATED = 250
 #: The 95th percentile of the grey levels in the circle must be this or more.
 LIGHT_MIN_GREY = 20.0
 
+#: The number of values (rotations x pixels) of one chunk of ``scores``. The matrix products
+#: use the chunks of this size: a different size can change the last bit of a score.
 _CHUNK = 1 << 18
+#: The number of values of one block of the field lookup in ``scores`` (issue #306). The lookup
+#: is done for each value alone, thus the size of the block does not change a result. A block
+#: that stays in the cache of the processor makes the lookup approximately 1.5 times faster.
+_LOOKUP_BLOCK = 1 << 16
 
 
 # ---------------------------------------------------------------- rotations
@@ -356,6 +362,7 @@ def scores(level: Level, rs: np.ndarray) -> np.ndarray:
     out = np.empty(rs.shape[0])
     npx = max(1, level.n_unit.shape[0])
     per = max(1, min(_CHUNK // npx, 32000))
+    sub = max(1, _LOOKUP_BLOCK // npx)
     r32 = rs.astype(np.float32)
     nt = np.ascontiguousarray(level.n_unit.T)
     for k0 in range(0, rs.shape[0], per):
@@ -365,7 +372,10 @@ def scores(level: Level, rs: np.ndarray) -> np.ndarray:
         x = r[:, :, 0] @ nt
         y = r[:, :, 1] @ nt
         z = r[:, :, 2] @ nt
-        m = level.field.lookup_xyz(x, y, z)
+        m = np.empty_like(x)
+        for j in range(0, k1 - k0, sub):
+            b = slice(j, j + sub)
+            m[b] = level.field.lookup_xyz(x[b], y[b], z[b])
         cov = m @ level.oc
         mm = m @ level.w
         var_m = (m * m) @ level.w - mm * mm

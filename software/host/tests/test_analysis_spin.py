@@ -186,6 +186,35 @@ def test_the_global_search_finds_the_orientation(seed: int) -> None:
     assert ori.marks_in_view(px, load_pattern(), res.R_unit_ball, 15) >= 2
 
 
+@pytest.mark.parametrize("npx", [37, 330, 1100, 2500])
+def test_the_lookup_block_does_not_change_a_score(npx: int, monkeypatch) -> None:
+    """Issue #306: ``scores`` does the field lookup in blocks of ``_LOOKUP_BLOCK`` values. The
+    lookup is done for each value alone, thus each block size gives the same bits as one block
+    for the full chunk (the matrix products keep the chunks of ``_CHUNK``)."""
+    rng = np.random.default_rng(npx)
+    n = rng.normal(size=(npx, 3))
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    w = rng.random(npx)
+    w /= w.sum()
+    a = rng.random(npx)
+    oc = w * (a - w @ a)
+    level = ori.Level(
+        n.astype(np.float32),
+        w.astype(np.float32),
+        oc.astype(np.float32),
+        float(w @ (a - w @ a) ** 2),
+        mark_field(load_pattern(), ori.SIGMA_COARSE_DEG),
+    )
+    grid = ori.so3_grid(ori.GRID_SIZE)
+    sets = (grid, grid[:27], grid[rng.integers(0, ori.GRID_SIZE, 324)])
+    monkeypatch.setattr(ori, "_LOOKUP_BLOCK", ori._CHUNK)  # one block for each chunk
+    full = [ori.scores(level, rs) for rs in sets]
+    for block in (1 << 12, 1 << 16):
+        monkeypatch.setattr(ori, "_LOOKUP_BLOCK", block)
+        for rs, ref in zip(sets, full, strict=True):
+            assert np.array_equal(ori.scores(level, rs), ref)
+
+
 def test_the_local_search_from_a_start_8_degrees_away() -> None:
     rng = np.random.default_rng(5)
     r = random_rotation(rng)
