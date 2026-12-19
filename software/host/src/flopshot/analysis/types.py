@@ -713,7 +713,7 @@ class SpinResult:
     #: (no model value, or a measured spin). In the memory only. An addition of task V4-T8.
     model_club: str | None = None
     #: The number of different flashes of the images that the fit of the measured spin used
-    #: (section 8.7.1 step 5), or ``None`` (no measured spin). The quality step uses it (flag
+    #: (section 8.7.1 step 6), or ``None`` (no measured spin). The quality step uses it (flag
     #: ``spin_few_flashes``, section 10.1). Not in the file. An addition of issue #307.
     flashes_used: int | None = None
 
