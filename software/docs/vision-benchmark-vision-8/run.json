@@ -3,19 +3,19 @@
   "0.9.1"
  ],
  "command": "flopshot-benchmark-v8 run --part full --profile measured --distance 0.5,0.7 --jobs 1",
- "commit": "b0ab2cf5620fbfacb504ac489c85e58b92622df5",
+ "commit": "c2321ebac4efb4c92ad33b32ff2d737beb37262d",
  "complete": true,
  "count": null,
- "created_utc": "2026-12-19T03:00:58Z",
+ "created_utc": "2026-12-19T06:05:07Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "first_shots": [
   {
-   "again_s": 1.494,
+   "again_s": 1.462,
    "distance_m": 0.5,
-   "first_s": 1.638,
+   "first_s": 1.51,
    "record": 1,
    "set": "spin-placed"
   }
@@ -49,9 +49,9 @@
  },
  "shots": 208,
  "time_s": {
-  "analysis": 590.3,
+  "analysis": 578.4,
   "render": 2163.0,
   "render_in_run": 0.0,
-  "wall": 591.1
+  "wall": 579.2
  }
 }
