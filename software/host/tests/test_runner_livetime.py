@@ -642,6 +642,8 @@ class Run:
     report: dict[str, Any]
     text: str
     connects: list[tuple[str, int]] = field(default_factory=list)
+    #: The number of calls of the spin step (``pipeline.measure_spin``) in the run.
+    spin_calls: list[int] = field(default_factory=list)
 
 
 def _record_connects(patch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
@@ -839,11 +841,21 @@ def marked_run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
     args = ["--size", "ci", "--set", "spin-placed:3", "--set", "full-driver:1"]
     args += ["--distance", "0.6", "--every", "1", "--workers", "1", "--profile", "measured"]
     args += ["--sets", str(cache), "--output", str(output)]
+    from flopshot.analysis import pipeline
+
+    real = pipeline.measure_spin
+    spin_calls: list[int] = []
+
+    def counted(*call_args: Any, **kwargs: Any) -> Any:
+        spin_calls.append(1)
+        return real(*call_args, **kwargs)
+
     with pytest.MonkeyPatch.context() as patch:
         connects = _record_connects(patch)
+        patch.setattr(pipeline, "measure_spin", counted)
         code = lt.main(args)
     report, text = _read(output)
-    yield Run(code, cache, output, report, text, connects)
+    yield Run(code, cache, output, report, text, connects, spin_calls)
 
 
 def test_a_marked_set_is_played_with_the_ball_and_club_labels(marked_run: Run) -> None:
@@ -884,12 +896,16 @@ def test_a_marked_set_has_its_warm_up_and_its_own_group(marked_run: Run) -> None
     assert run.report["groups"]["full-driver"]["ball"] == "plain"
     assert "**A marked ball (issue #306).**" in run.text
     assert "| spin-placed | marked |" in run.text
-    # Each marked shot has its live result (the spin step ran: the ball label is marked).
+    # Each marked shot has its live result.
     files = sorted((run.output / "played").glob("*spin-placed*/records/*_shot/analysis.json"))
     assert len(files) == 3
     for path in files:
         obj = json.loads(path.read_text(encoding="utf-8"))
         assert check_analysis_object(obj) == [] and obj["origin"] == "live"
+    # The live analysis ran the spin step (``measure_spin``) for each marked shot and not for
+    # the plain shot. At the size ci the step can give no measured spin (then the spin model
+    # gives the spin): this checks that the step ran, not its result.
+    assert len(run.spin_calls) == 3
 
 
 def test_the_club_feeder_sets_the_club_of_the_next_record() -> None:
