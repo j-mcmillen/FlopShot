@@ -425,22 +425,121 @@ def test_the_report_gives_the_time_of_the_marked_and_of_the_plain_ball() -> None
     text = vision8.markdown(shots, images, meta, data_folder="d")
     six = text.split("## 6.")[1].split("## 7.")[0]
     assert "| Marked median (s) |" in six and "| Ratio |" in six
-    row = next(r for r in six.splitlines() if r.startswith("| `spin-placed` | 0.5 m"))
+    row = next(r for r in six.splitlines() if r.startswith("| `measured` | `spin-placed` | 0.5 m"))
     cells = [c.strip() for c in row.strip("|").split("|")]
-    # Shots, marked median / 90 % / largest / above 2 s, plain median / largest / above 2 s,
-    # ratio, difference.
-    assert cells[3] == "1.50" and cells[5] == "2.50" and cells[6] == "1"
-    assert cells[7] == "1.00" and cells[8] == "2.10" and cells[9] == "1"
-    assert cells[10] == "1.50" and cells[11] == "0.50 / 0.50"
+    # Profile, set, distance, shots, marked median / 90 % / largest / above 2 s, plain median /
+    # largest / above 2 s, ratio, difference.
+    assert cells[4] == "1.50" and cells[6] == "2.50" and cells[7] == "1"
+    assert cells[8] == "1.00" and cells[9] == "2.10" and cells[10] == "1"
+    assert cells[11] == "1.50" and cells[12] == "0.50 / 0.50"
     assert "`spin-placed` 0.5 m record 1: 1.61 s, again 1.52 s" in six
     assert "**The check of the targets (ci): pass.**" in text
     # Data of an earlier version: no plain time, no first shot.
     old = [replace(s, plain_time_s=None) for s in shots]
     six = vision8.markdown(old, images, {**meta, "first_shots": []}, data_folder="d")
     six = six.split("## 6.")[1].split("## 7.")[0]
-    row = next(r for r in six.splitlines() if r.startswith("| `spin-placed` | 0.5 m"))
-    assert [c.strip() for c in row.strip("|").split("|")][7:] == ["-", "-", "-", "-", "- / -"]
+    row = next(r for r in six.splitlines() if r.startswith("| `measured` | `spin-placed` | 0.5 m"))
+    assert [c.strip() for c in row.strip("|").split("|")][8:] == ["-", "-", "-", "-", "- / -"]
     assert "not measured" in six
+
+
+def test_the_share_of_the_status_measured() -> None:
+    """Issue #307: section 4 gives for each profile, set and distance the measured spins whose
+    two values have the status ``measured``, and the flags of the other measured spins."""
+    shots, images = _part("ci")
+    assert all(s.status_measured for s in shots)
+    shots[0] = replace(shots[0], rate_status="estimated", spin_flags="spin_few_flashes")
+    shots[1] = replace(shots[1], axis_status="estimated", axis_deg=170.0, truth_axis_deg=170.0)
+    shots[2] = replace(shots[2], method="model", reason="no_images")
+    assert not shots[0].status_measured and not shots[1].status_measured
+    assert not shots[2].status_measured
+    meta = {"part": "ci", "jobs": 1, "complete": True}
+    text = vision8.markdown(shots, images, meta, data_folder="d")
+    four = text.split("## 4.")[1].split("## 5.")[0]
+    row = next(r for r in four.splitlines() if r.startswith("| `measured` | `spin-placed` | 0.5 m"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    # 6 shots, 1 without a measured spin, 3 of 5 measured spins with the status measured.
+    assert cells[3:5] == ["6", "1"]
+    assert cells[6] == "**3 of 5 (60 %)**"
+    assert cells[7] == "spin_few_flashes 1, top spin 1"
+    cell = next(c for c in vision8.cell_rows(shots) if c.group == "all" and c.distance_m == 0.5)
+    assert (cell.profile, cell.measured_spin, cell.status_measured) == ("measured", 5, 3)
+    assert "have the status `measured`" in four
+
+
+def test_the_profiles_are_reported_and_the_check_stays_on_measured() -> None:
+    """Issue #310: the part ``profiles`` has the rows of each profile (rule 0); the rules 1 to
+    4 use the profile ``measured`` only; section 8 gives the result of each profile."""
+    assert vision8.PARTS["profiles"].profiles == vision8.ALL_PROFILES
+    assert vision8.ALL_PROFILES[0] == vision8.CHECK_PROFILE == "measured"
+    assert vision8.PARTS["ci"].profiles == vision8.PARTS["full"].profiles == ("measured",)
+    good, imgs = _part("full")
+    shots = [replace(s, profile=p) for p in vision8.ALL_PROFILES for s in good]
+    images = [replace(i, profile=p) for p in vision8.ALL_PROFILES for i in imgs]
+    assert all(line.ok for line in check(shots, images, "profiles", complete=True))
+    # The part full with the rows of more profiles: rule 0 fails (other shots).
+    assert not all(line.ok for line in check(shots, images, "full", complete=True))
+    # One profile missing: rule 0 fails.
+    some = [s for s in shots if s.profile != "default"]
+    assert not all(line.ok for line in check(some, images, "profiles", complete=True))
+    # A bad value of another profile does not change the check; it shows in section 8.
+    bad = [replace(s, rate_rpm=7000.0) if s.profile == "default" else s for s in shots]
+    assert all(line.ok for line in check(bad, images, "profiles", complete=True))
+    assert not all(
+        line.ok for line in check(bad, images, "profiles", complete=True, profile="default")
+    )
+    # The images of the other profiles do not count for rule 4 of the profile measured.
+    worse = [*images, _image(profile="study", error_deg=9.0)]
+    assert all(line.ok for line in check(shots, worse, "profiles", complete=True))
+    meta = {"part": "profiles", "jobs": 1, "complete": True}
+    text = vision8.markdown(bad, images, meta, data_folder="d")
+    assert "**The check of the targets (profiles): pass.**" in text
+    eight = text.split("## 8. The profiles")[1]
+    lines = {r.split("|")[1].strip(): r for r in eight.splitlines() if r.startswith("| `")}
+    assert set(lines) == {f"`{p}`" for p in vision8.ALL_PROFILES}
+    assert lines["`measured`"].rstrip(" |").endswith("pass")
+    assert "fail: rule 1" in lines["`default`"]
+    assert "3 x 1500 us, 1 before the impact" in lines["`default`"]
+    seven = text.split("## 7.")[1].split("## 8.")[0]
+    assert "8 x 1750 us, 2 before the impact" in seven and "7 x 2000 us" in seven
+
+
+def test_the_turns_of_each_profile() -> None:
+    """Issue #310: section 7 gives the candidates of the number of turns and the shots where
+    the spin model did not select the best fit, for each profile."""
+    shots, images = _part("ci")
+    shots[0] = replace(
+        shots[0],
+        turns_candidates=2,
+        turns_disagree=True,
+        turns_by_data_rpm=9000.0,
+        rate_rpm=6060.0,
+    )
+    shots[1] = replace(shots[1], turns_candidates=2, rate_rpm=9000.0)
+    other = [replace(s, profile="measured-7") for s in shots[:2]]
+    meta = {"part": "ci", "jobs": 1, "complete": True}
+    text = vision8.markdown([*shots, *other], images, meta, data_folder="d")
+    seven = text.split("## 7.")[1].split("## 8.")[0]
+    row = next(r for r in seven.splitlines() if r.startswith("| `measured` |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[2] == "12" and cells[3] == "1: 10, 2: 2" and cells[4] == "1"
+    assert "best fit 9000 RPM" in cells[5] and cells[6] == "1"
+    assert any(r.startswith("| `measured-7` |") for r in seven.splitlines())
+
+
+def test_csv_data_of_an_earlier_version_get_the_defaults() -> None:
+    """The CSV files of #305 and #306 have no column ``profile`` in ``images.csv`` and no
+    columns ``flashes_used``, ``spin_flags`` and ``turns_by_data_rpm``: the defaults."""
+    text = vision8.images_csv([_image()])
+    head = text.splitlines()[0].split(",")
+    k = head.index("profile")
+    old = "\n".join(
+        ",".join(c for i, c in enumerate(r.split(",")) if i != k) for r in text.splitlines()
+    )
+    (img,) = vision8.read_images_csv(old + "\n")
+    assert img.profile == "measured"
+    shots = [_shot(flashes_used=6, spin_flags="saturated", turns_by_data_rpm=6100.0)]
+    assert vision8.read_shots_csv(vision8.shots_csv(shots)) == shots
 
 
 @dataclass(frozen=True)
@@ -561,11 +660,11 @@ def test_the_command_reports_and_checks_the_data_tables(tmp_path: Path, capsys) 
     doc = tmp_path / "report.md"
     assert cli.main(["report", "--data", str(tmp_path / "data"), "--doc", str(doc)]) == 0
     assert "(data/)" in doc.read_text(encoding="utf-8")
-    assert "## 8. Notes" not in doc.read_text(encoding="utf-8")
+    assert "## 9. Notes" not in doc.read_text(encoding="utf-8")
     (tmp_path / "data" / vision8.NOTES_FILE).write_text("A text of a person.", encoding="utf-8")
     assert cli.main(["report", "--data", str(tmp_path / "data"), "--doc", str(doc)]) == 0
     text = doc.read_text(encoding="utf-8")
-    assert "## 8. Notes" in text and text.rstrip().endswith("A text of a person.")
+    assert "## 9. Notes" in text and text.rstrip().endswith("A text of a person.")
     assert (tmp_path / "data" / "cells.csv").is_file()
     bad = [*shots[1:], _shot(record=1, axis_deg=9.0)]
     vision8.write_data(tmp_path / "data", bad, images, meta)

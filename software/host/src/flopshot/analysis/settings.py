@@ -29,8 +29,9 @@ from dataclasses import dataclass
 #: nodes and 316 lines with 8 flashes, 355 nodes and 232 lines with 7). 0.6.0: the club step
 #: (task V6-T2); contact_half_us 225 -> 195. 0.7.0: the values of the quality flags (section
 #: 10.1, task V4-T5). 0.8.0: the values of the check of the rival assignments (section 8.8,
-#: issue #231): ``rival_check_max`` and ``rival_agreement_part``.
-SETTINGS_VERSION = "0.8.0"
+#: issue #231): ``rival_check_max`` and ``rival_agreement_part``. 0.9.0: ``spin_flashes_min``,
+#: the value of the flag ``spin_few_flashes`` (section 10.1, issue #307).
+SETTINGS_VERSION = "0.9.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +289,9 @@ class AnalysisSettings:
     club_overlap_fraction: float = 0.2
     #: ``saturated``: a moving ball image that the fit uses has a larger saturated part.
     saturated_fraction_max: float = 0.1
+    #: ``spin_few_flashes``: the images of a measured spin (method ``pattern``) come from fewer
+    #: flashes than this value (issue #307).
+    spin_flashes_min: int = 3
 
     # --- The rivals of the flash numbers (section 8.8, issue #231) ---
     #: The largest number of rival assignments (``rival`` of section 8.2 step 5) that the

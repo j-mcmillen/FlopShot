@@ -1112,7 +1112,7 @@ The keys of `shot` are the shot data keys. Each key has a value object (section 
 
 The units are SI units, with the unit in the key. RPM is the unit of the spin rate. Only the OpenGolfSim output changes a speed to miles per hour. [The vision frames](vision-frames.md), section 8.2, give the formulas and the signs. The signs in this table are a summary. If the two documents do not agree, the vision frames document applies.
 
-For a ball of the type `"marked"` or `"radar-marked"` (`labels.ball`, section 5.2), the analysis measures the spin from the pattern of the ball (`analysis_version` 0.9.0 or later; [vision design](vision-design.md), section 8.7.1): `spin_rate_rpm` and `spin_axis_deg` have the method `"pattern"`, and the status of section 12.4 (`"measured"` or `"estimated"`; a spin axis of more than 90 degrees from back spin, a top spin, is never better than `"estimated"`). A spin rate of less than 100 RPM gives no spin axis (status `"none"`). When the pattern gives no spin (for example the ball images touch, or they are saturated), and for each other ball type, `spin_rate_rpm` comes from the spin model (method `"model"`, status `"estimated"`), and `spin_axis_deg` has the status `"none"`. The format of the file does not change.
+For a ball of the type `"marked"` or `"radar-marked"` (`labels.ball`, section 5.2), the analysis measures the spin from the pattern of the ball (`analysis_version` 0.9.0 or later; [vision design](vision-design.md), section 8.7.1): `spin_rate_rpm` and `spin_axis_deg` have the method `"pattern"`, and the status of section 12.4 (`"measured"` or `"estimated"`; a spin axis of more than 90 degrees from back spin, a top spin, is never better than `"estimated"`; since `analysis_version` 0.10.0 the flag `saturated` does not limit this spin, and the flag `spin_few_flashes` limits it to `"estimated"` when the spin comes from the images of fewer than 3 flashes, section 12.6). A spin rate of less than 100 RPM gives no spin axis (status `"none"`). When the pattern gives no spin (for example the ball images touch, or they are saturated), and for each other ball type, `spin_rate_rpm` comes from the spin model (method `"model"`, status `"estimated"`), and `spin_axis_deg` has the status `"none"`. The format of the file does not change.
 
 ### 12.6 Cameras, times, ball at rest and quality flags
 
@@ -1183,7 +1183,7 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `no_camera_calibration` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps` |
 | `few_ball_images` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
 | `club_overlap` | All six keys |
-| `saturated` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
+| `saturated` | `ball_speed_mps`, `vla_deg`, `hla_deg`; also `spin_rate_rpm`, `spin_axis_deg` when the spin is not measured from a marked ball (a spin of the method `pattern` has not these two keys, `analysis_version` 0.10.0 or later, issue #307) |
 | `fit_rejected` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
 | `no_session_calibration` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `unit_moved` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
@@ -1196,8 +1196,9 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `mic_disagrees` | `ball_speed_mps` |
 | `calibration_scale_not_known` | `ball_speed_mps`, `club_speed_mps` |
 | `club_not_found` | `club_speed_mps` |
+| `spin_few_flashes` | `spin_rate_rpm`, `spin_axis_deg` |
 
-The last five names are additions of task V4-T5 (issue #87). An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
+The five names from `radius_contradiction` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
 
 An author that needs a new flag adds its rule to the vision design and its name and keys to this table.
 

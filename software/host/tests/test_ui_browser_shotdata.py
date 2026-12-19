@@ -223,12 +223,12 @@ def test_a_note_about_a_result_file_shows_before_the_longest_list_of_flags(
     tmp_path: Path,
 ) -> None:
     """R4: the note tells the user that a newer result exists (shot record format, section
-    12.2). The line is cut at its end, thus the note is first. All 18 flags of section 12.6."""
+    12.2). The line is cut at its end, thus the note is first. All 19 flags of section 12.6."""
     qapp()
     root = tmp_path / "data"
     session = make_session(root, "notes")
     one = add_shot(session, 1)
-    assert len(FLAG_NAMES) == 18
+    assert len(FLAG_NAMES) == 19
     flags = [{"name": n, "keys": [], "value": None, "text": f"Text of {n}."} for n in FLAG_NAMES]
     add_analysis(one, quality={"examined": list(FLAG_NAMES), "flags": flags})
     add_analysis(one, 2, format_version=99)  # a newer program wrote a newer result
