@@ -1,5 +1,5 @@
-"""Tests of the image reasons ``club`` and ``few_marks`` of the spin step with rendered scenes
-(Vision 8, issue #310; vision-design.md section 8.7.1 step 1).
+"""Tests of the spin step with rendered scenes: the image reason ``few_marks``, and the club head
+in the scene (Vision 8, issue #310; vision-design.md section 8.7.1 step 1).
 
 The scenes are rendered records, not changed inputs: the analysis sees the images as they are.
 
@@ -8,13 +8,14 @@ The scenes are rendered records, not changed inputs: the analysis sees the image
   covers few pixels, and fewer than ``marks_min`` dots cover ``mark_pixels_min`` used pixels in
   some images.
 - The club head: two shots of ``spin-placed`` (a wood and an iron, 0.5 m) with the club head,
-  the first flash 450 us to 650 us after the impact (at the end of the contact phase). The
-  image reason ``club`` does not occur in these scenes: a ball image that a club box covers is
-  not detected, or it is saturated (the light of the head and of the ball add in the frame of
-  all flashes), and the reason ``saturated`` comes first (issue #310, the description of the
-  pull request gives the numbers). The test checks only the spin of the shots. The logic of
-  the reason ``club`` has a test with a club observation added to the detections
-  (``test_analysis_spin_records.py``).
+  the first flash 450 us to 650 us after the impact (at the end of the contact phase). The test
+  proves only that the club head in the scene does not break the spin of the marked ball: the
+  club detector finds the club head in each shot, each shot has a correct spin or a reason of
+  the spin step, and at least one shot has a measured spin. The image reason ``club`` does not
+  occur in these rendered scenes: with the club head in the frame the detector gives almost no
+  ball observation (issue #327), thus no ball image that a club box covers comes to the spin
+  step. The reason ``club`` has only the test with a club observation added to the detections
+  (``tests/test_analysis_spin_records.py``).
 
 For each shot the spin is correct (a measured spin within 10 % and 3 degrees of the truth) or
 the shot has a reason of the spin step and the spin of the spin model. The sessions are not in
@@ -114,8 +115,14 @@ def club(tmp_path_factory: pytest.TempPathFactory) -> list[tuple[Any, dict]]:
     return _analyse(folder)
 
 
-def test_the_spin_of_a_marked_ball_with_the_club_head(club) -> None:
+def test_the_club_head_does_not_break_the_spin_of_a_marked_ball(club) -> None:
+    """The club head in the scene does not break the spin of the marked ball. The test does not
+    prove the image reason ``club``: it does not occur in these scenes (issue #327, see the
+    module text). ``tests/test_analysis_spin_records.py`` has the test of that reason."""
     assert len(club) == 2
+    for res, _ in club:
+        # The scene has the club head: the club detector finds it in each shot.
+        assert sum(len(d.clubs) for d in res.detections) >= 1
     kinds = [_spin_is_correct_or_has_a_reason(res, truth) for res, truth in club]
     for res, _ in club:
         assert res.quality.values["spin_rate_rpm"].method in ("pattern", "model")
