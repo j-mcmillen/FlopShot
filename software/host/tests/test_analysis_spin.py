@@ -516,10 +516,32 @@ def test_the_warm_up_makes_each_mark_field_once_also_from_more_threads(
     for t in threads:
         t.join(60.0)
     assert sorted(calls) == sorted(ori.SIGMAS_DEG)
-    assert spin.warm_up(pat) == 0.0
+    spin.warm_up(pat)  # the data is in the caches: nothing is made again
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG)
     misses = ori.so3_grid.cache_info().misses
     ori.so3_grid(ori.GRID_SIZE)
     assert ori.so3_grid.cache_info().misses == misses
+
+
+def test_the_warm_up_makes_the_data_again_after_an_eviction_from_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``warm_up`` does not remember "done" itself (issue #306, finding F6 of pull request
+    #322): data that an LRU cache removed is made again by the next call."""
+    calls: list[float] = []
+    real = pattern_module._cube_tables
+
+    def counted(p: MarkPattern, sigma: float, radius: float) -> np.ndarray:
+        calls.append(sigma)
+        return real(p, sigma, radius)
+
+    monkeypatch.setattr(pattern_module, "_cube_tables", counted)
+    pat = _new_pattern(3)
+    spin.warm_up(pat)
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG)
+    pattern_module.mark_field.cache_clear()  # as an eviction of the fields of this pattern
+    spin.warm_up(pat)
+    assert sorted(calls) == sorted(ori.SIGMAS_DEG * 2)
 
 
 def test_after_the_warm_up_the_searches_make_no_mark_field_and_no_grid(
