@@ -6,7 +6,7 @@ marked ball (task V8-T4, issue #105; ``flopshot.benchmark.vision8``).
                               [--distance 0.5,0.7]
                               [--count N] [--jobs N] [--load TEXT] [--note TEXT] [--check]
     flopshot-benchmark-v8 report --data <folder> --doc <file>
-    flopshot-benchmark-v8 check --data <folder> [--part ci|full]
+    flopshot-benchmark-v8 check --data <folder> [--part ci|full|profiles]
 
 ``run`` makes the sessions of the spin sets of the part (``flopshot.synth.sets.plan``,
 ``SPIN_SETS``, full size) in the work folder, analyses each record (the time of each shot) and
