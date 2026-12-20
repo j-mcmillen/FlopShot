@@ -403,6 +403,10 @@ REPORT_FIELDS = ("reports.false_trigger", "reports.bad_capture")
 #: "radar-marked": a ball with a metal dot for the radar and with dark marks. A reader keeps a
 #: value that it does not know (a value of a later app).
 BALL_TYPES = ("normal", "radar", "marked", "radar-marked")
+#: The ball types with the marking pattern: the analysis measures their spin
+#: (``flopshot.analysis.spin``), and the live analysis makes the data of that step before the
+#: first shot (``flopshot.core.analysis``).
+MARKED_BALL_TYPES = ("marked", "radar-marked")
 SOURCES = ("capture", "key", "browser", "auto")
 
 

@@ -69,6 +69,20 @@ fits such ball images with the overlap fit (vision design, section 7.3, step 12)
 more time. The owner accepted this time for now (issue #253): the group is in the report, but
 it does not count for the target.
 
+**A marked ball (issue #306).** A source session whose first record has the ball label
+``marked`` or ``radar-marked`` (``labels.json``; for example the spin sets ``spin-placed`` and
+``spin-nominal`` of ``flopshot-synth sets``) is played as a marked session: the app starts the
+session with that ball label and the club of the first record, and before each next shot the
+tool sets the club of the next source record (``SetCurrent``, as a person does in the app).
+Thus the live analysis runs the spin step with the spin model of the club, as for a real marked
+shot. The app makes the warm-up of the spin step itself when the ball label is marked
+(``LiveAnalysis.ball_type``, capture app design section 16.1): the tool does not do it. The
+mark fields stay in the memory of the process: only the first marked session of a run pays
+the warm-up (``spin_warm_up_s`` of each session; the report also gives the time of the warm-up
+in a new process). A plain session is played as before (no ball label, no club label). The
+column ``ball`` of each shot and of each session tells ``marked`` or ``plain``; the groups are
+the sets, thus a marked set is a group of its own.
+
 **OpenGolfSim.** The owner starts OpenGolfSim himself as a load on the computer. The tool
 sends nothing to it. Only with ``--opengolfsim-send HOST:PORT`` (the host and the port are
 mandatory: no default) the OpenGolfSim output of the app is on during the measure: then
@@ -82,6 +96,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import dataclasses
 import json
 import math
 import os
@@ -200,6 +215,8 @@ class ShotTimes:
     error: str | None = None
     #: The cause of a halt of the played shot (the strobe was stopped or not armed), else None.
     halt: str | None = None
+    #: ``marked`` (a marked session: module text) or ``plain``.
+    ball: str = "plain"
 
     @property
     def complete(self) -> bool:
@@ -338,6 +355,7 @@ class Probe:
         self.player: Any = None
         self.sim_clock: Any = None
         self.analysis: Any = None
+        self.ball = "plain"  # "marked" for a marked session (module text)
 
     # --- set-up
 
@@ -454,6 +472,7 @@ class Probe:
             truth_speed_mps=float(speed) if isinstance(speed, int | float) else None,
             impact_from=impact_from,
             first_of_session=not self.shots,
+            ball=self.ball,
             impact_ns=to_ns(round(float(impact_us)) + played.offset_us),
             trigger_ns=to_ns(played.trigger_us),
             started_ns=now,
@@ -515,14 +534,61 @@ def _utc(text: Any) -> datetime | None:
         return None
 
 
-def _source_club(record_dir: Path) -> str | None:
-    """The club label of the source record (``labels.json``), else None."""
+def _source_label(record_dir: Path, name: str) -> str | None:
+    """The label ``name`` of the source record (``labels.json``), else None."""
     try:
         obj = json.loads((Path(record_dir) / "labels.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    club = obj.get("club") if isinstance(obj, dict) else None
-    return club if isinstance(club, str) else None
+    value = obj.get(name) if isinstance(obj, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def _source_club(record_dir: Path) -> str | None:
+    """The club label of the source record (``labels.json``), else None."""
+    return _source_label(record_dir, "club")
+
+
+def marked_ball(records: Sequence[Any]) -> str | None:
+    """The ball label of a marked source session (module text): the label of its first
+    record if it is a marked ball type, else None (a plain session)."""
+    from flopshot.storage.model import MARKED_BALL_TYPES
+
+    if not records:
+        return None
+    ball = _source_label(records[0].path, "ball")
+    return ball if ball in MARKED_BALL_TYPES else None
+
+
+class ClubFeeder:
+    """A listener of the core for a marked session (module text): at the start of a shot it
+    sets the club of the next source record as the current club of the app (``SetCurrent``).
+    It runs in the core thread and only queues a command; the clubs are read before the
+    session starts."""
+
+    def __init__(self, player: Any, clubs: Sequence[str | None]) -> None:
+        self.player = player
+        self.clubs = list(clubs)
+        self.index = {r.number: k for k, r in enumerate(player.source.records)}
+        self.app: Any = None
+        self.sent: list[str | None] = []  # the clubs that were set (tests)
+
+    def bind(self, app: Any) -> None:
+        self.app = app
+
+    def __call__(self, event: object) -> None:
+        from flopshot.core import commands as cmd
+        from flopshot.core import outputs as out
+
+        if not isinstance(event, out.ShotStarted) or event.shot_id is None or self.app is None:
+            return
+        played = self.player.played_shot(event.shot_id)
+        k = None if played is None else self.index.get(played.source.number)
+        if k is None or k + 1 >= len(self.clubs):
+            return
+        club = self.clubs[k + 1]
+        self.app.command(cmd.SetCurrent("club", club))
+        self.sent.append(club)
 
 
 # ---------------------------------------------------------------- the computer
@@ -651,6 +717,20 @@ ANALYSIS_MODULES = (
     "flopshot.analysis.result",
     "flopshot.synth.calibration",
 )
+
+
+def spin_warm_up_s() -> float | None:
+    """The time of the warm-up of the spin step of a marked ball in a new Python process
+    (``flopshot.analysis.spin.warm_up``: the mark fields and the grid; seconds), else None. It
+    does not contain the time to load the code."""
+    code = "from flopshot.analysis.spin import warm_up; print(warm_up())"
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=300
+        )
+        return round(float(done.stdout.strip().splitlines()[-1]), 2)
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
 
 
 def analysis_load_s() -> float | None:
@@ -784,6 +864,18 @@ def find_sessions(folders: Iterable[Path]) -> list[PlaySource]:
     return [PlaySource(p) for p in found]
 
 
+def _records_of(folder: Path) -> list[Any]:
+    """The shot record folders of a session, sorted (objects with ``path``), for
+    ``marked_ball``."""
+    from types import SimpleNamespace
+
+    try:
+        names = sorted(p for p in (Path(folder) / "records").iterdir() if p.is_dir())
+    except OSError:
+        return []
+    return [SimpleNamespace(path=p) for p in names if (p / "labels.json").is_file()]
+
+
 def planned_shots(source: PlaySource) -> int:
     """The shot records of a session to play (the folders of its ``records`` folder)."""
     from flopshot.storage.names import SHOT, parse_record_folder
@@ -872,6 +964,12 @@ def play_session(
     }
     probe = Probe(player.source.name, set_name, distance)
     truth_writer = TruthWriter(player)
+    ball = marked_ball(player.source.records)
+    feeder = None
+    if ball is not None:
+        probe.ball = "marked"
+        feeder = ClubFeeder(player, [_source_club(r.path) for r in player.source.records])
+    info["ball"] = probe.ball
     sim = make_sim_setup(player=player)
     app = None
     folder: Path | None = None
@@ -896,15 +994,19 @@ def play_session(
                 spin_if_none=SPIN_IF_NONE_DEFAULT,
             )
         params = played_params(SessionParams(f"live-time-{player.source.name}", data_root), player)
+        if feeder is not None:
+            params = dataclasses.replace(params, club=feeder.clubs[0], ball=ball)
         app = CaptureApp(
             params,
             TcpTransport("127.0.0.1", port),
             sim.cameras,
-            listeners=[probe, truth_writer],
+            listeners=[probe, truth_writer] + ([feeder] if feeder is not None else []),
             opengolfsim=ogs_config,
             live_analysis=True,
         )
         truth_writer.bind(app)
+        if feeder is not None:
+            feeder.bind(app)
         app.start()
         assert app.session is not None
         folder = Path(app.session.folder)
@@ -955,8 +1057,15 @@ def play_session(
             "stop or a disarm: the strobe was not armed, or the app stopped it). A shot that "
             "is halted before its last flash does not have each ball image."
         )
+    analysis = probe.analysis
+    warm = getattr(analysis, "warm_up_thread", None)
+    if warm is not None:
+        warm.join(timeout=60.0)  # it ends long before the session (module text)
     info.update(
         {
+            "spin_warm_up_s": None
+            if getattr(analysis, "warm_up_s", None) is None
+            else round(float(analysis.warm_up_s), 2),
             "played": len(probe.shots),
             "halted": halted,
             "stopped": stopped,
@@ -1023,6 +1132,7 @@ def shot_row(
         "halt": shot.halt,
         "verdict": shot.verdict,
         "first_of_session": shot.first_of_session,
+        "ball": shot.ball,
         "jobs_before": shot.jobs_before,
         "impact_from": shot.impact_from,
         "total_ms": None if total is None else round(total, 3),
@@ -1197,12 +1307,14 @@ def build_report(
     stopped: str | None = None,
     planned: int | None = None,
     folders: Mapping[str, Path | str | None] | None = None,
+    warm_up_s: float | None = None,
 ) -> dict[str, Any]:
     """The report object (the JSON output).
 
-    ``stopped``: why the run was stopped before its end (None: a complete run); ``planned``:
-    the shots of all the sessions of the run. ``folders``: the folders of the computer that
-    the texts of the report must not have (``folder_names``)."""
+    ``warm_up_s``: the warm-up of the spin step in a new process (``spin_warm_up_s``; only for
+    a run with a marked session). ``stopped``: why the run was stopped before its end (None: a
+    complete run); ``planned``: the shots of all the sessions of the run. ``folders``: the
+    folders of the computer that the texts of the report must not have (``folder_names``)."""
     rows = [shot_row(s, slow_speed_mps, target_s) for s in shots]
     names: list[str] = []
     for r in rows:
@@ -1211,6 +1323,10 @@ def build_report(
     if any(r["group"] == SLOW_GROUP for r in rows):
         names.append(SLOW_GROUP)
     groups = {n: group_summary([r for r in rows if r["group"] == n]) for n in names}
+    for n, g in groups.items():
+        g["ball"] = " / ".join(
+            sorted({str(r.get("ball") or "plain") for r in rows if r["group"] == n})
+        )
     without = [r for r in rows if not r["shot_data"]]
     versions: dict[str, list[Any]] = {}
     for s in shots:
@@ -1247,6 +1363,7 @@ def build_report(
         "versions": versions,
         "ui_drain_ms": UI_DRAIN_MS,
         "analysis_load_s": load_s,
+        "spin_warm_up_s": warm_up_s,
         "real_controller": real_controller(rows),
         "slow_group": {
             "name": SLOW_GROUP,
@@ -1380,26 +1497,29 @@ def markdown(report: Mapping[str, Any]) -> str:
         "",
         "## Sessions",
         "",
-        "| Session | Shots | Image | Time (s) | Load of the computer (%) | This process (cores) |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Session | Ball | Shots | Image | Time (s) | Load of the computer (%) "
+        "| This process (cores) | Spin warm-up (s) |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in report["sessions"]:
         out.append(
-            f"| {s['session']} | {s['played']} of {s['records']} | {s['width']} x {s['height']} "
-            f"| {s['seconds']:.0f} | {_text(s['computer_load_percent'])} | {s['process_cores']} |"
+            f"| {s['session']} | {s.get('ball') or 'plain'} | {s['played']} of {s['records']} "
+            f"| {s['width']} x {s['height']} | {s['seconds']:.0f} "
+            f"| {_text(s['computer_load_percent'])} | {s['process_cores']} "
+            f"| {_text(s.get('spin_warm_up_s'))} |"
         )
     out += ["", "## Groups", ""]
     out += [
-        "| Group | Shots | Results | No shot data | Total median (s) | Total 90 % (s) "
+        "| Group | Ball | Shots | Results | No shot data | Total median (s) | Total 90 % (s) "
         f"| Total largest (s) | {target:g} s or more | Result |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for name, g in report["groups"].items():
         total = g["total"] or {}
         words = ", ".join(f"{k} {v}" for k, v in g["results"].items())
         verdict = g["verdict"] + (" (not counted)" if name == SLOW_GROUP else "")
         out.append(
-            f"| {name} | {g['shots']} | {words} | {g['no_shot_data']} "
+            f"| {name} | {g.get('ball') or 'plain'} | {g['shots']} | {words} | {g['no_shot_data']} "
             f"| {_s(total.get('median_ms'))} | {_s(total.get('p90_ms'))} "
             f"| {_s(total.get('largest_ms'))} | {g['above_target']} | {verdict} |"
         )
@@ -1474,6 +1594,20 @@ def markdown(report: Mapping[str, Any]) -> str:
             "that took "
             + ("a time that is not known" if load_s is None else f"{load_s:g} s")
             + " (not in the table; only the first shot of a session has it).",
+        ]
+    if any(s.get("ball") == "marked" for s in report["sessions"]):
+        warm = report.get("spin_warm_up_s")
+        out += [
+            "",
+            "**A marked ball (issue #306).** A marked session runs the spin step (the session has "
+            "the ball label of its source records, and each shot the club of its source record). "
+            "The app makes the warm-up of the spin step (the mark fields and the grid) in its own "
+            "thread when the ball label becomes marked: here at the start of the session. The "
+            'column "Spin warm-up" of the sessions is the time of that thread (0: the fields '
+            "were already in the memory of the process from an earlier session). In a new "
+            "Python process on this computer the warm-up took "
+            + ("a time that is not known" if warm is None else f"{warm:g} s")
+            + ". Groups of marked sets and of plain sets are apart.",
         ]
     checks = [
         abs(r["file_created_minus_impact_utc_ms"] - r["calculation_end_at_ms"])
@@ -1740,10 +1874,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     code = 0
     stopped: str | None = None
     load_s: float | None = None
+    warm_s: float | None = None
     planned = 0
     try:
         planned = sum(planned_shots(source) for source in sources)
         load_s = analysis_load_s()
+        if any(marked_ball(_records_of(source.folder)) for source in sources):
+            warm_s = spin_warm_up_s()
         for k, source in enumerate(sources, 1):
             say(f"Play session {k} of {len(sources)}: {source.folder.name}")
             probe, info = play_session(
@@ -1794,6 +1931,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         load_percent=cpu_load_percent(load_before, cpu_times()),
         opengolfsim_output=args.opengolfsim_send is not None,
         load_s=load_s,
+        warm_up_s=warm_s,
         stopped=stopped,
         planned=planned or None,
         folders=report_folders(output, cache, args.sessions),
