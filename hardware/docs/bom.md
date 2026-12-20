@@ -10,6 +10,7 @@ Revision O is a design. No board of revision O exists. Revision O has no assembl
 | --- | --- |
 | `timing-strobe-board/fab/rev-O/kit-parts-list.csv` | The kit: one line for each LCSC part number, with the quantity for one board, the stock, and the order quantity, unit price and line cost for 1, 2 and 5 boards at the price step of that quantity (prices read on 17 and 18 December 2026) |
 | `timing-strobe-board/docs/bom.csv` | All parts of revision O, grouped by value and footprint, with notes for each part |
+| `radar-daughterboard-klc2/fab/kit-parts-list.csv`, `radar-daughterboard-klc2/docs/bom.csv` | The K-LC2 radar daughterboard (issue #314, a design): its kit and its parts. The K-LC2 module is not at LCSC. Cost in [its README](../radar-daughterboard-klc2/README.md), section "Parts and cost". |
 
 - Parts to buy for one board: 147 surface-mount and 13 through-hole, and one strip of 40 header pins (cut for J6, J9, J10, J12). The test points, the mounting holes and the fiducial marks are not parts.
 - The kit also has 3 shunts, 4 JST PH housings with 16 contacts (one cable plug for each camera port) and 4 keyed IDC sockets (two for each radar ribbon cable). The 14-way ribbon cable (1.27 mm) is not on LCSC: buy it from another distributor.
