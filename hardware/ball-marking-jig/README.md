@@ -9,7 +9,10 @@ The jig has four printed parts: half A, half B and two clips.
 
 ## Status
 
-No person printed the jig at this time.
+The owner printed the two halves and the clips of revision 1.
+The clips of revision 1 were too tight: they went on the ears, but they did not come off (20 December 2026).
+The clip of revision 2 replaces them. It is designed and checked by the script. No person printed it.
+The clip of revision 2 fits the halves of revision 1. The halves did not change: print only the two clips again.
 The width of the marker nib (2 mm) is an assumption. The marker is ordered. No person measured the nib.
 The dot pattern is pattern A1. It is a first candidate for issue #102, not the selected pattern (see "Pattern status").
 
@@ -28,12 +31,13 @@ The dot pattern is pattern A1. It is a first candidate for issue #102, not the s
 | --- | --- |
 | `ball-marking-jig-half-a.stl` | Half A, in the print orientation: split face on the bed, dome up. Ear at longitude 0 has a hole of 2.5 mm. |
 | `ball-marking-jig-half-b.stl` | Half B, in the print orientation: split face on the bed, dome up. No hole in the ears. |
-| `ball-marking-jig-clip.stl` | The clip, pocket mouth up. Print two. |
+| `ball-marking-jig-clip-r2.stl` | The clip, revision 2, on its side. Print two. |
 | `ball-marking-jig-assembly.step` | Both halves in the ball frame, a ball of 42.67 mm and the two clips, for a CAD program |
 | `dot-pattern-a1.json` | The dot pattern. The script reads it. |
 | `ball-marking-jig-assembly.png` | The assembly |
 | `ball-marking-jig-half-a-outside.png`, `ball-marking-jig-half-b-outside.png` | Each half from the outside, with the dot numbers and the ears |
 | `ball-marking-jig-section.png` | Cross-section through a dot hole and a pad, with the standoff, the seat lip and the dimensions |
+| `ball-marking-jig-clip-r2.png` | Two sections of the clip on the ears |
 | `make_ball_marking_jig.py` | Python script that makes all the files above and does the checks |
 
 ![Half A from the outside](ball-marking-jig-half-a-outside.png)
@@ -70,18 +74,37 @@ The picture of half B shows the part as it is on the print bed. This is the ball
 | Small dot hole | 3.5 mm at the inside surface, 4.77 mm at the outside surface | Pattern file |
 | Large dot hole | 5.5 mm at the inside surface, 6.76 mm at the outside surface | Pattern file |
 | Dot holes | Radial cones: the axis goes through the centre of the ball. Half-angle 20 degrees, wider to the outside. | `HOLE_HALF_ANGLE` |
-| Clip | Outside 14.3 mm x 8.15 mm x 10.0 mm. Pocket 10.3 mm x 4.15 mm x 8.0 mm deep. Walls 2.0 mm. Chamfer 0.5 mm at the mouth. | `CLIP_FIT_W`, `CLIP_FIT_H`, `CLIP_WALL`, `CLIP_CHAMFER` |
+| Clip, revision 2 | 17.2 mm long x 7.4 mm x 13.0 mm wide. Two spring arms 1.4 mm thick. See "The clip". | `CLIP_W`, `CLIP_ARM_T`, `CLIP_GRIP`, `CLIP_GAP_EXTRA` |
 | Size of each half | 67.1 mm x 53.3 mm x 22.2 mm | - |
 
 - The ball touches the jig only at the seat lip and at the pads. Near a hole, the shell is 0.5 mm from the ball. Thus wet paint does not touch the shell and does not go under it.
 - The script selects the pad longitudes. Each pad is as far as possible from the holes. The gap between two adjacent pads is not more than 150 degrees. The pad edges are 9.5 degrees or more from the hole edges.
 - The hole edges are 1.2 mm or more from the seat lip, the flange, the pole window, the pads and the other holes (along the surface). The smallest distance is 1.67 mm (dot 9 to the flange).
 
+## The clip
+
+![Two sections of the clip on the ears](ball-marking-jig-clip-r2.png)
+
+The clip of revision 1 was a box with a pocket. The pocket was 0.15 mm higher and 0.3 mm wider than the stacked ears. A printed pocket is usually smaller than the model and a printed ear is usually wider near the print bed. This is the probable cause of the tight fit (no person measured the parts). The clip also had no surface to pull on.
+
+The clip of revision 2 is a spring clip:
+
+- **Two spring arms** hold the two stacked ears. The gap between the arms is 4.6 mm: 0.3 mm of clearance on each side of the stack of 4.0 mm.
+- **A ridge** near the tip of each arm makes the gap 3.6 mm. Thus each arm bends 0.2 mm on the stack and clamps the ears. A thicker stack bends the arms more. It does not jam.
+- **A tongue with two ramps** of 45 degrees is between the arms. When you push the clip on, the corners of the ear tips touch the two ramps. This puts the ears of half A exactly on the ears of half B. The ramps accept ears from 8.2 mm to 11.2 mm wide (design: 10.0 mm). No side wall must fit the width of the ears.
+- The tongue is not attached to the arms (a slot of 0.8 mm on each side). Thus it does not make the arms stiff.
+- **A pull tab** is behind the clip: a neck 4.0 mm thick and a head 7.4 mm thick. Hold the head to pull the clip off.
+- The clip stops on the ramps. The tips of the arms stay 0.8 mm from the flange.
+
+A calculation for PLA (modulus 3000 MPa, arm length 9.5 mm): each arm pushes with approximately 6 N and the stress at the root of the arm is approximately 14 MPa. For PETG the values are approximately two thirds of these. This is a calculation. No person measured the force.
+
+If you look at the model in a CAD program, each ridge is 0.2 mm inside an ear. The model does not bend the arms.
+
 ## Print
 
 1. Use PLA or PETG. The colour is not important.
 2. Put each half with the split face on the print bed. The dome points up. Supports are not necessary.
-3. Put each clip with the pocket mouth up. Supports are not necessary.
+3. Put each clip on its side, as it is in the file: the profile with the two arms is on the print bed. Do not turn it. In this orientation the layers follow the arms, and the arms can bend without a break between the layers. Supports are not necessary. Do not use a brim: a brim closes the slots.
 4. Use a nozzle of 0.4 mm and a layer height of 0.2 mm.
 5. Use 3 perimeters or more. The shell is 1.8 mm thick: with 4 perimeters, the shell is solid.
 6. Print two clips.
@@ -93,12 +116,12 @@ The inside of the dome has an overhang that becomes larger to the top. It is 70 
 1. Clean the ball with isopropyl alcohol. Let it dry. Do not touch the surface with your fingers after this step.
 2. Put half B on a table with the split face up. Put the ball into half B.
 3. Put half A on half B. Turn half A until its ears are on the ears of half B. The hole in one ear is on half A.
-4. Push a clip on each pair of ears until the clip touches the flange.
+4. Push a clip on each pair of ears until it stops. The clip stops when the tips of the ears touch the two ramps in the clip. It does not touch the flange.
 5. Prime the marker on a piece of scrap paper until the nib is wet. Do not prime the marker in a hole.
 6. Put the nib into a hole until it touches the ball. Fill the circle at the bottom of the hole. Do not pump the nib in a hole. Too much paint can go between the ball and the shell.
 7. Do step 6 for each hole. Turn the jig as necessary.
 8. Let the paint dry before you remove the halves.
-9. Remove the two clips. Lift half A straight up.
+9. Remove the two clips: hold the head of the pull tab and pull the clip straight off, away from the ball. Lift half A straight up.
 10. Push the ball out of half B through the pole window.
 11. Let the dots dry fully before the first shot.
 
@@ -142,7 +165,7 @@ The pattern has 24 dots: 12 on half A and 12 on half B, 18 small and 6 large. Th
 | Check | Procedure | Satisfactory result | If the result is not satisfactory |
 | --- | --- | --- | --- |
 | Ball fit | Put a ball into half B. Put half A on it and push the clips on. | The ball goes in by hand. It does not move in the jig. | Ball too tight: increase `PAD_CLEARANCE` (for example 0.15). Ball loose: decrease it (for example 0.05). |
-| Clip fit | Push a clip on the stacked ears. | The clip goes on by hand and stays in position. The halves do not move. | Clip loose: decrease `CLIP_FIT_H` (pocket height). Clip too tight: increase it. |
+| Clip fit | Push a clip on the stacked ears until it stops. Then pull it off by the pull tab. | The clip goes on and comes off by hand. It stays in position. The halves do not move. | Clip loose: increase `CLIP_GRIP` (for example 0.6). Clip too tight: decrease it (for example 0.2). Slots closed at the print bed: decrease the first layer expansion in the slicer, or decrease `CLIP_TONGUE_T`. |
 | Nib reach | Put the nib into a small hole (3.5 mm). | The nib touches the ball and can fill the circle. | See "If the nib is not 2 mm". |
 | Low holes near the ears | Put the nib into dots 12, 18 and 23. | The marker body does not hit a clip or an ear. | Tilt the marker up in the hole. |
 | Paint | Mark one ball. Remove the jig after the paint is dry. | The dots are round. No paint is on the ball outside the dots. | Use less paint. Do not pump the nib in a hole. |
@@ -168,13 +191,13 @@ The pattern has 24 dots: 12 on half A and 12 on half B, 18 small and 6 large. Th
 
 1. Open `make_ball_marking_jig.py`.
 2. Change the values in the section `PARAMETERS`.
-3. Run `python3 make_ball_marking_jig.py`. The script needs `cadquery`, `trimesh`, `numpy`, `rtree` and `shapely`. To make the pictures again, add `--render`. The pictures need VTK (it comes with `cadquery`) and `matplotlib`.
+3. Run `python3 make_ball_marking_jig.py`. The script needs `cadquery`, `trimesh`, `numpy`, `rtree`, `shapely` and `networkx`. To make the pictures again, add `--render`. The pictures need VTK (it comes with `cadquery`) and `matplotlib`.
 4. The script makes the files again and does the checks on the STL files:
    1. Each STL file is watertight and is one body.
    2. Nothing of a half is below the bed. The split face is flat.
    3. No point of a half is nearer to the ball centre than the contact radius.
    4. Each of the 24 holes is open, in the correct half, with the correct diameter at the inside surface.
    5. 2000 random directions that are not in a hole hit the shell: there is no other opening.
-   6. The ears of half A and half B have the same outline. The clip pocket fits on the stacked ears.
+   6. The ears of half A and half B have the same outline. The clip fits on the stacked ears: the gap at the ridges, the gap behind the ridges, the two ramps at the ear tips, and no overlap with the halves.
    7. The distances between the features and the largest overhang.
 5. If a change puts a hole too near to another feature, the script stops with a message.
