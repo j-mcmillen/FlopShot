@@ -22,15 +22,25 @@ Which shots count (the decision of this task; vision-benchmark-vision-8.md secti
   10 %, spin axis 3 degrees), whatever the status. Reading (b): reading (a), and the two values
   have the status ``measured``. The rules use reading (a); the report gives both.
 
+The share of the status ``measured`` (issue #307): of the shots with a measured spin, the
+shots whose two spin values have the status ``measured`` (``Shot.status_measured``). The report
+gives it for each profile, set and distance (section 4), with the flags that limit the status
+(``Shot.spin_flags``).
+
+The profiles (issue #310): the part ``profiles`` runs the spin sets with each profile of
+``ALL_PROFILES``. The rules 1 to 4 of ``check`` apply to the profile ``measured``
+(``CHECK_PROFILE``) only; the other profiles are reported (section 8 of the report gives for
+each profile the result that the rules 1 to 4 would give, for the decision of the owner).
+
 The rules of ``check``:
 
-0. The shots are the part (``complete_line``): each set of the part at each profile of
-   ``PROFILES`` and each distance of ``DISTANCES_M``, with the number of shots of the part
-   (``part_counts``), no other shot, and the run is complete (``complete`` of ``run.json``). A
-   run of a part of the sets, shots or distances (``--set``, ``--count``, ``--distance``) does
-   not pass.
+0. The shots are the part (``complete_line``): each set of the part at each profile of the
+   part (``Part.profiles``) and each distance of ``DISTANCES_M``, with the number of shots of
+   the part (``part_counts``), no other shot, and the run is complete (``complete`` of
+   ``run.json``). A run of a part of the sets, shots, profiles or distances (``--set``,
+   ``--count``, ``--profile``, ``--distance``) does not pass.
 
-The other rules apply to the set ``spin-placed``, each distance:
+The other rules apply to the set ``spin-placed`` of the profile ``measured``, each distance:
 
 1. No measured spin value (each status) has an error of the limit or more. A value that is not
    a finite number counts as outside.
@@ -79,8 +89,13 @@ from flopshot.storage.fields import FLASH_KEY
 TARGET_SET = "spin-placed"
 NOMINAL_SET = "spin-nominal"
 SETS: tuple[str, ...] = (TARGET_SET, NOMINAL_SET)
-#: The measured unit of the owner and the flash pattern of the study (8 flashes, 1750 us).
-PROFILES: tuple[str, ...] = ("measured",)
+#: The measured unit of the owner and the flash pattern of the study (8 flashes, 1750 us): the
+#: profile of the rules 1 to 4 of ``check``, and the profile of the parts ``ci`` and ``full``.
+CHECK_PROFILE = "measured"
+PROFILES: tuple[str, ...] = (CHECK_PROFILE,)
+#: The profiles of the part ``profiles`` (``flopshot.synth.sets.profiles``, issue #310): the
+#: profile of the check, then the other profiles (reported only).
+ALL_PROFILES: tuple[str, ...] = (CHECK_PROFILE, "measured-7", "study", "study-7", "default")
 #: vision-plan.md section 5: "at 0.5 m and at 0.7 m" (the distances of Vision 4).
 DISTANCES_M: tuple[float, ...] = (0.5, 0.7)
 RATE_LIMIT_PCT = TARGETS["spin_rate_rpm"].limit
@@ -107,6 +122,7 @@ class Part:
     sets: tuple[str, ...]
     count: int | None
     text: str
+    profiles: tuple[str, ...] = PROFILES
 
 
 PARTS: dict[str, Part] = {
@@ -121,7 +137,17 @@ PARTS: dict[str, Part] = {
         "full",
         SETS,
         None,
-        "The full run: all the shots of spin-placed and spin-nominal, full size.",
+        "The full run: all the shots of spin-placed and spin-nominal, full size, the profile "
+        "measured.",
+    ),
+    "profiles": Part(
+        "profiles",
+        SETS,
+        None,
+        "The full run with each profile: all the shots of spin-placed and spin-nominal, full "
+        "size, the profiles " + ", ".join(ALL_PROFILES) + ". The rules 1 to 4 apply to the "
+        "profile measured; the other profiles are reported (issue #310).",
+        ALL_PROFILES,
     ),
 }
 #: Rule 3, part ``ci``: the shots of the part (12: 6 at each distance) inside by reading (a).
@@ -164,10 +190,27 @@ class Shot:
     #: The time of the same record with the ball label ``normal`` (module text). ``None``: not
     #: measured (data of an earlier version).
     plain_time_s: float | None = None
+    #: The number of flashes of the images that the fit of the spin step used
+    #: (``SpinResult.flashes_used``, issue #307), or ``None`` (no measured spin, or data of an
+    #: earlier version).
+    flashes_used: int | None = None
+    #: The names of the quality flags with the key ``spin_rate_rpm`` that apply (``;`` between
+    #: them; the flags that can limit the status of the spin rate).
+    spin_flags: str = ""
+    #: The spin rate of the candidate of the number of turns with the smallest chi2 (RPM), or
+    #: ``None`` (``SpinMeasurement.turns_by_data_rpm``).
+    turns_by_data_rpm: float | None = None
 
     @property
     def measured_spin(self) -> bool:
         return self.method == "pattern"
+
+    @property
+    def status_measured(self) -> bool:
+        """A measured spin whose two values have the status ``measured`` (issue #307)."""
+        return (
+            self.measured_spin and self.rate_status == "measured" and self.axis_status == "measured"
+        )
 
     @property
     def rate_err_pct(self) -> float | None:
@@ -229,6 +272,8 @@ class Image:
     search: str
     reason: str
     error_deg: float | None
+    #: The profile of the shot (data of an earlier version: ``measured``).
+    profile: str = CHECK_PROFILE
 
 
 def group_of(club: str, truth_rate_rpm: float) -> str:
@@ -344,9 +389,20 @@ def analyse_session(
                     str(im.search),
                     im.reason or "",
                     err,
+                    profile,
                 )
             )
         club = str(rec.labels.club or "")
+        spin_flags = ";".join(
+            str(f.name)
+            for f in getattr(res.quality, "flags", ())
+            if "spin_rate_rpm" in tuple(f.keys)
+        )
+        used_flashes = (
+            getattr(getattr(res, "spin", None), "flashes_used", None)
+            if sr.method == "pattern"
+            else None
+        )
         # No spin measurement: the pipeline did not run the spin step (the fit of the
         # trajectory is not "ok"; each ball of these sets is marked).
         reason = "no_fit" if m is None else (m.reason or "")
@@ -379,6 +435,9 @@ def analyse_session(
                 model_rate_rpm=None if m is None else _num(m.model_rate_rpm),
                 time_s=round(dt, 3),
                 plain_time_s=round(plain_dt, 3),
+                flashes_used=None if used_flashes is None else int(used_flashes),
+                spin_flags=spin_flags,
+                turns_by_data_rpm=None if m is None else _num(m.turns_by_data_rpm),
             )
         )
     if again is not None and first_shot is not None:
@@ -403,11 +462,15 @@ def _to_csv(rows: Sequence[Any], cls: type) -> str:
 
 
 def _from_csv(text: str, cls: type) -> list[Any]:
+    """The rows of a CSV file. A column that the file does not have (data of an earlier
+    version) gets the default of the field."""
     out = []
     types = {f.name: f.type for f in fields(cls)}
     for row in csv.DictReader(io.StringIO(text)):
         kw: dict[str, Any] = {}
         for k, t in types.items():
+            if k not in row:
+                continue
             v = row.get(k, "")
             ts = str(t)
             if "None" in ts and v == "":
@@ -440,8 +503,24 @@ def read_images_csv(text: str) -> list[Image]:
     return _from_csv(text, Image)
 
 
+def _profile_index(profile: str) -> int:
+    return ALL_PROFILES.index(profile) if profile in ALL_PROFILES else len(ALL_PROFILES)
+
+
+def _set_index(name: str) -> int:
+    return SETS.index(name) if name in SETS else 9
+
+
 def sort_key(s: Shot) -> tuple[Any, ...]:
-    return (SETS.index(s.set) if s.set in SETS else 9, s.profile, s.distance_m, s.record)
+    return (_profile_index(s.profile), s.profile, _set_index(s.set), s.distance_m, s.record)
+
+
+def _keys(shots: Sequence[Shot]) -> list[tuple[str, str, float]]:
+    """The (profile, set, distance) of the shots, in the sequence of the report."""
+    return sorted(
+        {(s.profile, s.set, s.distance_m) for s in shots},
+        key=lambda k: (_profile_index(k[0]), k[0], _set_index(k[1]), k[2]),
+    )
 
 
 # ---------------------------------------------------------------- tables
@@ -467,11 +546,14 @@ def _f(v: float | None, fmt: str = ".2f") -> str:
 class Cell:
     """One row of the table of the errors (``cells.csv``)."""
 
+    profile: str
     set: str
     distance_m: float
     group: str
     shots: int
     measured_spin: int
+    #: Measured spins whose two values have the status ``measured`` (issue #307).
+    status_measured: int
     inside_a: int
     inside_b: int
     outside: int
@@ -486,18 +568,20 @@ class Cell:
     axis_z_above_3: int
 
 
-def _cell(set_name: str, d: float, group: str, rows: Sequence[Shot]) -> Cell:
+def _cell(profile: str, set_name: str, d: float, group: str, rows: Sequence[Shot]) -> Cell:
     ms = [s for s in rows if s.measured_spin]
     er = [abs(s.rate_err_pct) for s in ms if s.rate_err_pct is not None]
     ea = [abs(s.axis_err_deg) for s in ms if s.axis_err_deg is not None]
     zr = [s.rate_z for s in ms if s.rate_z is not None]
     za = [s.axis_z for s in ms if s.axis_z is not None]
     return Cell(
+        profile,
         set_name,
         d,
         group,
         len(rows),
         len(ms),
+        sum(1 for s in ms if s.status_measured),
         sum(1 for s in rows if s.inside_a),
         sum(1 for s in rows if s.inside_b),
         sum(1 for s in rows if s.outside),
@@ -514,16 +598,15 @@ def _cell(set_name: str, d: float, group: str, rows: Sequence[Shot]) -> Cell:
 
 
 def cell_rows(shots: Sequence[Shot]) -> list[Cell]:
-    """For each set and distance: each club group, then all the shots."""
+    """For each profile, set and distance: each club group, then all the shots."""
     out = []
-    keys = sorted({(s.set, s.distance_m) for s in shots}, key=lambda k: (SETS.index(k[0]), k[1]))
-    for set_name, d in keys:
-        rows = [s for s in shots if s.set == set_name and s.distance_m == d]
+    for profile, set_name, d in _keys(shots):
+        rows = [s for s in shots if (s.profile, s.set, s.distance_m) == (profile, set_name, d)]
         for g in GROUPS:
             sub = [s for s in rows if s.group == g]
             if sub:
-                out.append(_cell(set_name, d, g, sub))
-        out.append(_cell(set_name, d, "all", rows))
+                out.append(_cell(profile, set_name, d, g, sub))
+        out.append(_cell(profile, set_name, d, "all", rows))
     return out
 
 
@@ -531,10 +614,14 @@ def cells_csv(cells: Sequence[Cell]) -> str:
     return _to_csv(cells, Cell)
 
 
-def _image_groups(images: Sequence[Image]) -> dict[tuple[str, float, str], list[float]]:
+def _image_groups(
+    images: Sequence[Image], profile: str | None = None
+) -> dict[tuple[str, float, str], list[float]]:
+    """The orientation errors by (set, distance, camera); ``profile``: only the images of this
+    profile (``None``: all)."""
     by: dict[tuple[str, float, str], list[float]] = {}
     for im in images:
-        if im.error_deg is not None:
+        if im.error_deg is not None and (profile is None or im.profile == profile):
             by.setdefault((im.set, im.distance_m, im.camera), []).append(im.error_deg)
     return by
 
@@ -567,15 +654,16 @@ def _mm(d: float) -> float:
 
 
 def complete_line(shots: Sequence[Shot], part: str, complete: bool) -> CheckLine:
-    """Rule 0: each set of the part at each profile of ``PROFILES`` and each distance of
-    ``DISTANCES_M`` has the records 1 to the number of shots of the part, there is no other
-    shot, and the run is complete (``complete``: the value of ``run.json``)."""
+    """Rule 0: each set of the part at each profile of the part (``Part.profiles``) and each
+    distance of ``DISTANCES_M`` has the records 1 to the number of shots of the part, there is
+    no other shot, and the run is complete (``complete``: the value of ``run.json``)."""
     want = part_counts(part)
+    profiles = PARTS[part].profiles
     have: dict[tuple[str, float, str], list[int]] = {}
     for s in shots:
         have.setdefault((s.profile, _mm(s.distance_m), s.set), []).append(s.record)
     wrong = []
-    for profile in PROFILES:
+    for profile in profiles:
         for d in DISTANCES_M:
             for name, n in want.items():
                 got = have.pop((profile, _mm(d), name), [])
@@ -584,7 +672,7 @@ def complete_line(shots: Sequence[Shot], part: str, complete: bool) -> CheckLine
     wrong += [f"{p} {d:g} m {n}: not in the part" for (p, d, n) in sorted(have)]
     if not complete:
         wrong.append("the run is not complete")
-    total = len(PROFILES) * len(DISTANCES_M) * sum(want.values())
+    total = len(profiles) * len(DISTANCES_M) * sum(want.values())
     return CheckLine(
         0,
         not wrong and len(shots) == total,
@@ -594,13 +682,21 @@ def complete_line(shots: Sequence[Shot], part: str, complete: bool) -> CheckLine
 
 
 def check(
-    shots: Sequence[Shot], images: Sequence[Image], part: str, *, complete: bool
+    shots: Sequence[Shot],
+    images: Sequence[Image],
+    part: str,
+    *,
+    complete: bool,
+    profile: str = CHECK_PROFILE,
 ) -> list[CheckLine]:
     """The rules of the module text: rule 0 on all the shots, the other rules on the set
-    ``spin-placed``. ``complete``: the value ``complete`` of ``run.json``."""
+    ``spin-placed`` of the profile ``profile`` (the check: ``CHECK_PROFILE``; another profile
+    only for the report of the profiles). ``complete``: the value ``complete`` of
+    ``run.json``."""
     if part not in PARTS:
         raise ValueError(f"unknown part {part!r}")
-    rows = [s for s in shots if s.set == TARGET_SET]
+    rows = [s for s in shots if s.set == TARGET_SET and s.profile == profile]
+    images = [i for i in images if i.profile == profile]
     lines = [complete_line(shots, part, complete)]
     out = [s for s in rows if s.outside]
     lines.append(
@@ -694,6 +790,72 @@ def _processes(jobs: Any) -> str:
     return "1 process" if jobs == 1 else f"{jobs} processes"
 
 
+def _share(n: int, total: int) -> str:
+    return f"{100.0 * n / total:.0f} %" if total else "-"
+
+
+def _flash_text(profile: str) -> str:
+    """The flashes of a profile: the count, the period and the flashes before the impact."""
+    from flopshot.synth.sets.profiles import PROFILES as SYNTH_PROFILES
+
+    p = SYNTH_PROFILES.get(profile)
+    if p is None:
+        return "-"
+    return f"{p.count} x {p.period_us} us, {p.before} before the impact"
+
+
+def _profiles_section(
+    shots: Sequence[Shot], images: Sequence[Image], part: str, meta: Mapping[str, Any]
+) -> list[str]:
+    """Section 8: for each profile, the result that the rules 1 to 4 of ``check`` would give
+    (issue #310). Only the profile ``CHECK_PROFILE`` is in the result of section 2."""
+    profiles = sorted({s.profile for s in shots}, key=lambda p: (_profile_index(p), p))
+    lines = [
+        "## 8. The profiles",
+        "",
+        f"The rules 1 to 4 of section 2 on the set `{TARGET_SET}` of each profile (issue #310). "
+        f"Only the profile `{CHECK_PROFILE}` is in the result of section 2; the other lines are "
+        "reported, not a rule (a decision of the owner). The profile `default` has 1 flash "
+        "before the impact, thus 2 moving ball flashes: a measured spin of it has the status "
+        "`estimated` (flag `spin_few_flashes`, vision-design.md section 10.1).",
+        "",
+    ]
+    rows = []
+    for profile in profiles:
+        sub = [s for s in shots if s.profile == profile and s.set == TARGET_SET]
+        ms = [s for s in sub if s.measured_spin]
+        res = check(shots, images, part, complete=True, profile=profile)
+        fails = [f"rule {c.rule} ({c.text.split(':')[0]})" for c in res if c.rule and not c.ok]
+        rows.append(
+            (
+                f"`{profile}`",
+                _flash_text(profile),
+                len(sub),
+                len(ms),
+                sum(1 for s in sub if s.inside_a),
+                sum(1 for s in sub if s.inside_b),
+                sum(1 for s in ms if s.status_measured),
+                sum(1 for s in sub if s.outside),
+                "pass" if not fails else "fail: " + ", ".join(fails),
+            )
+        )
+    lines += _table(
+        (
+            "Profile",
+            "Flashes",
+            f"Shots `{TARGET_SET}`",
+            "Measured",
+            "(a)",
+            "(b)",
+            "Status `measured`",
+            "Outside",
+            "Rules 1 to 4",
+        ),
+        rows,
+    )
+    return lines
+
+
 def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
     t = meta.get("time_s", {})
     vers = ", ".join(f"analysis {v}" for v in meta.get("analysis_versions", []))
@@ -736,7 +898,7 @@ def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 
 NOTES_FILE = "notes.md"
-"""A text of a person in the data folder. The report gives it as its last section, "8. Notes"
+"""A text of a person in the data folder. The report gives it as its last section, "9. Notes"
 (for example the analysis of a value of the tables, or numbers of other issues)."""
 
 
@@ -791,14 +953,23 @@ def markdown(
         "rules use reading (a); the tables give both.",
         "- A spin axis error is the difference of the angles (degrees). A measured spin without "
         "a spin axis (a spin rate of less than 100 RPM) is outside.",
+        "- The share of the status `measured` (issue #307): of the shots with a measured spin, "
+        "the shots whose two spin values have the status `measured`. Section 4 gives it for "
+        "each profile, set and distance, with the flags that limit the status. It is reported, "
+        "not a rule.",
+        f"- The rules 1 to 4 apply to the profile `{CHECK_PROFILE}` only (the measured unit of "
+        "the owner). The other profiles of the part `profiles` are reported: section 8 gives "
+        "for each of them the result that the rules 1 to 4 would give (issue #310; a decision "
+        "of the owner).",
         "",
         "The rules:",
         "",
-        "0. The shots are the part: each set of the part at each distance (0.5 m and 0.7 m) "
-        "with all its shots, no other shot, and the run is complete. A run of only a part of the "
-        "sets, shots or distances does not pass.",
+        "0. The shots are the part: each set of the part at each profile of the part and at "
+        "each distance (0.5 m and 0.7 m) with all its shots, no other shot, and the run is "
+        "complete. A run of only a part of the sets, shots, profiles or distances does not pass.",
         "",
-        "The other rules apply to the set `spin-placed`, each distance:",
+        f"The other rules apply to the set `spin-placed` of the profile `{CHECK_PROFILE}`, each "
+        "distance:",
         "",
         "1. No measured spin value (each status) has an error of the limit or more. A value that "
         "is not a finite number counts as outside.",
@@ -827,23 +998,28 @@ def markdown(
 
     cells = cell_rows(shots)
     lines += [
-        "## 3. Errors by set, distance and club group",
+        "## 3. Errors by profile, set, distance and club group",
         "",
-        "Measured: shots with a measured spin. Outside: measured spin values with an error of "
+        "Measured: shots with a measured spin. Status `measured`: measured spins whose two values "
+        "have the status `measured` (issue #307). Outside: measured spin values with an error of "
         "the limit or more (rule 1). Required: 95 of 100 of the shots with a measured spin. "
         "Errors: absolute values. z: the error divided by the uncertainty (an honest "
         "uncertainty gives an RMS of approximately 1 and few values above 3); the uncertainty of "
         "the spin axis contains the uncertainty of the level. `driver-low`: driver shots of "
-        f"{LOW_DRIVER_MAX_RPM:g} RPM or less.",
+        f"{LOW_DRIVER_MAX_RPM:g} RPM or less. The club groups are given for the profile "
+        f"`{CHECK_PROFILE}`; for the other profiles only all the shots (`cells.csv` has each "
+        "group).",
         "",
     ]
     lines += _table(
         (
+            "Profile",
             "Set",
             "D",
             "Group",
             "Shots",
             "Measured",
+            "Status `measured`",
             "(a)",
             "(b)",
             "Outside",
@@ -855,11 +1031,13 @@ def markdown(
         ),
         (
             (
+                f"`{c.profile}`",
                 f"`{c.set}`",
                 f"{c.distance_m:g} m",
                 f"**{c.group}**" if c.group == "all" else c.group,
                 c.shots,
                 c.measured_spin,
+                c.status_measured,
                 c.inside_a,
                 c.inside_b,
                 c.outside,
@@ -870,8 +1048,14 @@ def markdown(
                 f"{_f(c.axis_z_rms)} / {c.axis_z_above_3}",
             )
             for c in cells
+            if c.group == "all" or c.profile == CHECK_PROFILE
         ),
     )
+
+    keys = _keys(shots)
+
+    def sub_of(key: tuple[str, str, float]) -> list[Shot]:
+        return [s for s in shots if (s.profile, s.set, s.distance_m) == key]
 
     lines += [
         "",
@@ -881,49 +1065,73 @@ def markdown(
         "orientation; `no_anchor`, `few_orientations`, `fit_failed`, `rate_too_high`, "
         "`turns_unknown`, `error`: vision-design.md section 8.7.1 step 6), or `no_fit` (the fit "
         "of the trajectory is not `ok`: the spin step does not run). Image reasons: the "
-        "reasons of the images of the shot (vision-design.md section 8.7.1 step 4). Status: of "
-        "the measured spin rate.",
+        "reasons of the images of the shot (vision-design.md section 8.7.1 step 4).",
+        "",
+        "The share of the status `measured` (issue #307): of the shots with a measured spin, "
+        "the shots whose spin rate and spin axis both have the status `measured`. Flags of the "
+        "`estimated` spins: the quality flags with the key `spin_rate_rpm` of the measured spins "
+        "that are not `measured` (vision-design.md section 10.1; for example "
+        "`spin_few_flashes`: the images of the spin come from fewer than 3 flashes), and `top "
+        "spin` (a spin axis of more than 90 degrees from back spin, section 8.7.1 step 10). "
+        "Flashes used: the smallest and the median number of flashes of the images of the fit "
+        "of the spin step.",
         "",
     ]
     rows = []
-    keys = sorted({(s.set, s.distance_m) for s in shots}, key=lambda k: (SETS.index(k[0]), k[1]))
-    for set_name, d in keys:
-        sub = [s for s in shots if s.set == set_name and s.distance_m == d]
+    for key in keys:
+        sub = sub_of(key)
         no = [s for s in sub if not s.measured_spin]
-        st = Counter(s.rate_status for s in sub if s.measured_spin)
+        ms = [s for s in sub if s.measured_spin]
+        n_meas = sum(1 for s in ms if s.status_measured)
         reasons = Counter(s.reason or "-" for s in no)
+        causes: Counter[str] = Counter()
+        for s in ms:
+            if s.status_measured:
+                continue
+            names = [n for n in s.spin_flags.split(";") if n]
+            if s.axis_deg is not None and abs(s.axis_deg) > 90.0:
+                names.append("top spin")
+            for n in names or ["-"]:
+                causes[n] += 1
+        used = [s.flashes_used for s in ms if s.flashes_used is not None]
         detail = "; ".join(
             f"record {s.record} {s.club} {s.reason or '-'} ({s.image_reasons or '-'})" for s in no
         )
         rows.append(
             (
-                f"`{set_name}`",
-                f"{d:g} m",
+                f"`{key[0]}`",
+                f"`{key[1]}`",
+                f"{key[2]:g} m",
                 len(sub),
                 len(no),
                 ", ".join(f"{k} {v}" for k, v in sorted(reasons.items())) or "-",
-                f"{st.get('measured', 0)} / {st.get('estimated', 0)}",
+                f"**{n_meas} of {len(ms)} ({_share(n_meas, len(ms))})**",
+                ", ".join(f"{k} {v}" for k, v in sorted(causes.items())) or "-",
+                f"{min(used)} / {_f(_med(used), '.0f')}" if used else "-",
                 detail or "-",
             )
         )
     lines += _table(
         (
+            "Profile",
             "Set",
             "D",
             "Shots",
             "No measured spin",
             "Reasons",
-            "Status measured / estimated",
-            "The shots",
+            "Status `measured` (share)",
+            "Flags of the `estimated` spins",
+            "Flashes used min / median",
+            "The shots without a measured spin",
         ),
         rows,
     )
-    flags = Counter(s.rate_status for s in shots if s.measured_spin)
+    ms_all = [s for s in shots if s.measured_spin]
+    n_all = sum(1 for s in ms_all if s.status_measured)
     lines += [
         "",
-        f"All sets: {flags.get('measured', 0)} measured spins with the status `measured`, "
-        f"{flags.get('estimated', 0)} with `estimated` (a flag of vision-design.md section 10.1, "
-        "for example `saturated`, or a top spin).",
+        f"All profiles and sets: {n_all} of {len(ms_all)} measured spins "
+        f"({_share(n_all, len(ms_all))}) have the status `measured`.",
         "",
         "## 5. Orientation error of one image",
         "",
@@ -932,21 +1140,25 @@ def markdown(
         "no orientation.",
         "",
     ]
-    by = _image_groups(images)
-    reasons_by: dict[tuple[str, float, str], Counter[str]] = {}
+    reasons_by: dict[tuple[str, str, float, str], Counter[str]] = {}
+    errs_by: dict[tuple[str, str, float, str], list[float]] = {}
     for im in images:
-        reasons_by.setdefault((im.set, im.distance_m, im.camera), Counter())[
-            im.reason or "used"
-        ] += 1
+        k4 = (im.profile, im.set, im.distance_m, im.camera)
+        reasons_by.setdefault(k4, Counter())[im.reason or "used"] += 1
+        if im.error_deg is not None:
+            errs_by.setdefault(k4, []).append(im.error_deg)
     rows = []
-    for key in sorted(reasons_by, key=lambda k: (SETS.index(k[0]), k[1], k[2])):
-        errs = by.get(key, [])
-        rc = reasons_by[key]
+    for k4 in sorted(
+        reasons_by, key=lambda k: (_profile_index(k[0]), k[0], _set_index(k[1]), k[2], k[3])
+    ):
+        errs = errs_by.get(k4, [])
+        rc = reasons_by[k4]
         rows.append(
             (
-                f"`{key[0]}`",
-                f"{key[1]:g} m",
-                key[2].upper(),
+                f"`{k4[0]}`",
+                f"`{k4[1]}`",
+                f"{k4[2]:g} m",
+                k4[3].upper(),
                 len(errs),
                 _f(_med(errs)),
                 _f(_pct(errs, 95)),
@@ -955,7 +1167,17 @@ def markdown(
             )
         )
     lines += _table(
-        ("Set", "D", "Camera", "Images", "Median (deg)", "95 % (deg)", "Largest (deg)", "Reasons"),
+        (
+            "Profile",
+            "Set",
+            "D",
+            "Camera",
+            "Images",
+            "Median (deg)",
+            "95 % (deg)",
+            "Largest (deg)",
+            "Reasons",
+        ),
         rows,
     )
 
@@ -985,16 +1207,17 @@ def markdown(
         "",
     ]
     rows = []
-    for set_name, d in keys:
-        sub = [s for s in shots if s.set == set_name and s.distance_m == d]
+    for key in keys:
+        sub = sub_of(key)
         t = [s.time_s for s in sub]
         p = [s.plain_time_s for s in sub if s.plain_time_s is not None]
         diff = [s.time_s - s.plain_time_s for s in sub if s.plain_time_s is not None]
         tm, pm = _med(t), _med(p)
         rows.append(
             (
-                f"`{set_name}`",
-                f"{d:g} m",
+                f"`{key[0]}`",
+                f"`{key[1]}`",
+                f"{key[2]:g} m",
                 len(t),
                 _f(tm),
                 _f(_pct(t, 90)),
@@ -1009,6 +1232,7 @@ def markdown(
         )
     lines += _table(
         (
+            "Profile",
             "Set",
             "D",
             "Shots",
@@ -1041,38 +1265,60 @@ def markdown(
             else "not measured"
         )
         + ".",
-    ]
-
-    turns = Counter(s.turns_candidates for s in shots if s.measured_spin)
-    dis = [s for s in shots if s.turns_disagree]
-    lines += [
         "",
         "## 7. Number of turns",
         "",
         "The candidates of the number of turns that fit the images (vision-design.md section "
-        "8.7.1 step 7), for the shots with a measured spin: "
-        + ", ".join(
-            f"{k} candidate{'s' if k != 1 else ''}: {v} shots" for k, v in sorted(turns.items())
-        )
-        + f". Shots where the data prefer another candidate than the spin model: {len(dis)}"
-        + (
-            " ("
-            + ", ".join(
-                f"`{s.set}` {s.distance_m:g} m record {s.record}: truth "
-                f"{s.truth_rate_rpm:.0f} RPM, result {_f(s.rate_rpm, '.0f')} RPM, "
-                f"model {_f(s.model_rate_rpm, '.0f')} RPM"
-                for s in dis
-            )
-            + ")"
-            if dis
-            else ""
-        )
-        + ".",
+        "8.7.1 step 7), for the shots with a measured spin of each profile. Not the best fit: "
+        "the shots where the spin model selected a candidate that is not the candidate with "
+        "the smallest chi2 (`turns_disagree`). Wrong turns: shots with a measured spin rate "
+        f"error of {RATE_LIMIT_PCT:g} % or more and more than one candidate.",
         "",
     ]
+    rows = []
+    for profile in sorted({s.profile for s in shots}, key=lambda p: (_profile_index(p), p)):
+        ms = [s for s in shots if s.profile == profile and s.measured_spin]
+        turns = Counter(s.turns_candidates for s in ms)
+        dis = [s for s in ms if s.turns_disagree]
+        wrong = [
+            s
+            for s in ms
+            if s.turns_candidates > 1
+            and (s.rate_err_pct is None or abs(s.rate_err_pct) >= RATE_LIMIT_PCT)
+        ]
+        rows.append(
+            (
+                f"`{profile}`",
+                _flash_text(profile),
+                len(ms),
+                ", ".join(f"{k}: {v}" for k, v in sorted(turns.items())) or "-",
+                len(dis),
+                "; ".join(
+                    f"`{s.set}` {s.distance_m:g} m record {s.record} {s.club}: truth "
+                    f"{s.truth_rate_rpm:.0f} RPM, result {_f(s.rate_rpm, '.0f')} RPM, best fit "
+                    f"{_f(s.turns_by_data_rpm, '.0f')} RPM, model {_f(s.model_rate_rpm, '.0f')} RPM"
+                    for s in dis
+                )
+                or "-",
+                len(wrong),
+            )
+        )
+    lines += _table(
+        (
+            "Profile",
+            "Flashes",
+            "Measured spins",
+            "Candidates: shots",
+            "Not the best fit",
+            "The shots that are not the best fit",
+            "Wrong turns",
+        ),
+        rows,
+    )
+    lines += ["", *_profiles_section(shots, images, part, meta), ""]
     if notes.strip():
         lines += [
-            "## 8. Notes",
+            "## 9. Notes",
             "",
             f"Written by a person, not by the command (the file `{data_folder}/{NOTES_FILE}`).",
             "",
@@ -1092,7 +1338,9 @@ def write_data(
     images = sorted(
         images,
         key=lambda i: (
-            SETS.index(i.set) if i.set in SETS else 9,
+            _profile_index(i.profile),
+            i.profile,
+            _set_index(i.set),
             i.distance_m,
             i.record,
             i.camera,

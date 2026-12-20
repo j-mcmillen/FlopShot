@@ -21,9 +21,13 @@ The rule (each step refuses the shot or goes to the next one):
    0 with the note ``NOTE_HLA_ZERO``; ``HLA_IF_NONE_REFUSE`` refuses.
 5. Spin rate: ``"measured"``. ``"estimated"`` when allowed; the spin of the spin model
    (method ``"model"``) is accepted in both positions of the switch: until Vision 8 it is the
-   only spin there is, and the note names it "model". This exception trusts the ``method``
-   field of the file: the rule does not examine where the spin rate came from. ``"none"``: the
-   spin policy (``SPIN_IF_NONE_REFUSE``, ``SPIN_IF_NONE_DEFAULT``, ``SPIN_IF_NONE_ZERO``).
+   only spin there is, and the note names it "model". The spin measured from a marked ball
+   (method ``"pattern"``, Vision 8) with the status ``"estimated"`` gets the same treatment
+   (owner decision of 18 December 2026, issue #308): it is sent in both positions of the
+   switch, with the note ``NOTE_SPIN_PATTERN``. An estimated spin rate of another method is
+   sent only when estimated values are allowed. This exception trusts the ``method`` field of
+   the file: the rule does not examine where the spin rate came from. ``"none"``: the spin
+   policy (``SPIN_IF_NONE_REFUSE``, ``SPIN_IF_NONE_DEFAULT``, ``SPIN_IF_NONE_ZERO``).
 6. Spin axis: ``"measured"`` or ``"estimated"``. An ``"estimated"`` spin axis is sent in both
    positions of the ``allow_estimated`` switch (the switch does not apply to the spin axis).
    ``"none"`` is sent as 0 (pure back spin, the rule of the spin model, section 12.5). The note
@@ -53,6 +57,8 @@ STATUS_ESTIMATED = "estimated"
 STATUS_NONE = "none"
 METHOD_MODEL = "model"
 """The method of the spin of the spin model (``flopshot.analysis.spinmodel``)."""
+METHOD_PATTERN = "pattern"
+"""The method of the spin measured from a marked ball (``flopshot.analysis.spin``, Vision 8)."""
 
 # ---------------------------------------------------------------- plausible ranges
 # A value out of its range is not sent; the reason names the value (owner decision, review of
@@ -98,6 +104,7 @@ the spin of a driver (about 2700 rpm). Not measured."""
 
 NOTE_HLA_ZERO = "direction not measured: sent as 0"
 NOTE_SPIN_MODEL = "spin rate from the spin model (model, estimated)"
+NOTE_SPIN_PATTERN = "spin rate measured from the marked ball (pattern, estimated)"
 NOTE_SPIN_ZERO = "no spin rate: sent as 0"
 NOTE_AXIS_ZERO = "spin axis not measured: sent as 0 (pure back spin)"
 REASON_NO_SPIN_LIVE = "no spin: select a club"
@@ -184,7 +191,8 @@ class ValueRules:
 
     ``origins``: the origins that are sent (None: each origin). ``any_estimated_spin``: an
     estimated spin rate of each method is sent also when estimated values are not allowed
-    (``flopshot-opengolfsim-send``); False: only the spin of the spin model."""
+    (``flopshot-opengolfsim-send``); False: only the spin of the spin model and the spin
+    measured from a marked ball (methods ``"model"`` and ``"pattern"``, issue #308)."""
 
     allow_estimated: bool = True
     origins: tuple[str, ...] | None = (ORIGIN_LIVE,)
@@ -344,12 +352,16 @@ def decide_shot(
             )
     elif spin == STATUS_ESTIMATED:
         model = spin_method == METHOD_MODEL
-        if not (rules.allow_estimated or rules.any_estimated_spin or model):
+        # Issue #308: the estimated pattern spin is sent as the model spin.
+        pattern = spin_method == METHOD_PATTERN
+        if not (rules.allow_estimated or rules.any_estimated_spin or model or pattern):
             return _refused(
                 REFUSE_STATUS, "the spin rate is estimated", key="spin_rate_rpm", status=spin
             )
         if model:
             notes.append(NOTE_SPIN_MODEL)
+        elif pattern:
+            notes.append(NOTE_SPIN_PATTERN)
     elif spin != STATUS_MEASURED:
         return _refused(REFUSE_STATUS, f"the spin rate is {spin}", key="spin_rate_rpm", status=spin)
 

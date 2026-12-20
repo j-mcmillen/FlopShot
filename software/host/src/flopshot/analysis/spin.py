@@ -104,7 +104,10 @@ from flopshot.storage.model import MARKED_BALL_TYPES
 
 #: The version of the spin step and of its settings (``SpinSettings``). It is part of
 #: ``ANALYSIS_VERSION``; it is not in ``settings_version`` (as ``RADAR_VERSION``).
-SPIN_VERSION = "1.0.0"
+#: 1.0.0: the first version (Vision 8, issues #103 and #104). 1.1.0: ``SpinResult.flashes_used``,
+#: the number of flashes of the images of the fit, for the flag ``spin_few_flashes`` (issue
+#: #307). The spin values do not change.
+SPIN_VERSION = "1.1.0"
 
 #: The reasons of an image without an orientation (step 1 of the module text).
 IMAGE_REASONS = (
@@ -953,7 +956,12 @@ def _spin_values(
         for f, v in sorted(per_flash.items())
     )
     if u_unit is None:
-        return SpinResult(method="none", omega_target_radps=w_t, orientations=orients)
+        return SpinResult(
+            method="none",
+            omega_target_radps=w_t,
+            orientations=orients,
+            flashes_used=len(per_flash),
+        )
     u = r.T @ u_unit
     rate = rate_rpm(w_t, u)
     eps = 1e-4
@@ -979,6 +987,7 @@ def _spin_values(
         omega_target_radps=w_t,
         method="pattern",
         orientations=orients,
+        flashes_used=len(per_flash),
     )
 
 
