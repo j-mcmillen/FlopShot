@@ -1,8 +1,7 @@
 import sys, pcbnew
 b=pcbnew.LoadBoard(sys.argv[1]); mm=pcbnew.ToMM
-OX,OY=100.0,100.0
-BH=99.0
-XL,XR=0.55,99.55
+import os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from outline import OX, OY, H as BH, XL, XR
 boxes=[]
 for fp in b.GetFootprints():
     side='B' if fp.IsFlipped() else 'F'

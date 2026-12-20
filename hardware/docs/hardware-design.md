@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision N (6 December 2026).
+Applies to: timing and strobe board, revision N (6 December 2026, ordered). Section 2.1 gives the differences of revision O (a design of 17 December 2026). For revision O, the procedures of section 9 and section 10 are in [the assembly guide for revision O](assembly-guide-rev-O.md).
 
 ## 1. About this document
 
@@ -16,6 +16,33 @@ The file `README.md` in that folder is the engineering record.
 It contains more data than this document, but it does not obey the STE rules.
 
 ## 2. Status
+
+### 2.1 Revision O
+
+Revision O is a design (issue #313). No board of revision O exists. No person measured it. Three independent reviewers examined the first layout of revision O, and two independent reviewers examined the second layout (pull request #315, 18 December 2026). The corrections of the two reviews are in the board. The KiCad project folder now contains revision O. Revision N is in the folder `archive/rev-N/` and its files for manufacture stay in `fab/rev-N/`.
+
+| Block | Revision O, differences from revision N |
+| --- | --- |
+| A: power input | Power-only USB-C receptacle (6 contacts). No 0 ohm links at U10. Fuse F1 0.75 A. |
+| B: capacitor bank | Radial through-hole capacitors, 16 mm tall, 16 mm or more from the emitters. |
+| C: emitter strings | No change. |
+| D: strobe switch | The clamp diode D4 and a new 10 uF capacitor C23 are adjacent to the drain of Q1. This keeps the loop of the switch-off current short on a board with two layers. |
+| E: flash limiter | One SN74LV123A (SOIC-16) in place of two 74LVC1G123. R33 4.53 kilohm, R35 34.0 kilohm, C30 and C34 10 nF with 1 % tolerance. Flash limit 40.0 to 50.8 microseconds, hold-off 300 to 382 microseconds (calculated over all tolerances). |
+| F: controller | The same controller board and the same pins. The outer row of the sockets now has signals. |
+| G and L: cameras | Four camera ports. C and D are an optional section with the same circuit as A and B. Through-hole connectors. |
+| H and J: microphone | Electret capsule (through-hole) in place of the MEMS part. Multi-turn trimmer. |
+| K: radar | No radar circuit. Two radar expansion ports ([radar-expansion-header.md](radar-expansion-header.md)). |
+| M: safety | No change in the circuit. |
+
+- Passive parts are 0805 or larger, with land patterns for hand soldering. ICs are in leaded packages. Connectors and headers are through-hole. All parts are on the front.
+- The board is 150 mm x 100 mm with two copper layers. The back is a ground plane. Below the strobe circuit, the back has only ground.
+- Layout of revision O (second layout, 18 December 2026). The board hangs between the cameras the right way up. The emitters are at the top centre: the centre of the two rows is on the vertical centre line, 16.0 mm below the top edge. The bank capacitors are left and right of the emitters. The gate driver and the flash limiter are below the emitters. The controller board is at the bottom left: its USB end is at the left edge and its antenna end points to the right. The 15 V input J1 is at the left edge, 39.0 mm from the top edge. Camera ports A and C are at the right edge, B and D at the left edge, near the top. The microphone and its trigger are on the right side. The radar ports are at the bottom edge, right of the controller board. The board README gives all positions.
+- Revision O mounts with the emitters at the top. The front has the text "THIS EDGE UP" at the top edge, and the back has "TOP EDGE".
+- The front shows the value beside most parts, the names of the blocks, and dashed boxes with the word OPTIONAL around the optional sections.
+- The build agent ran the checks on 17 and 18 December 2026 in KiCad 10.0.8: electrical rule check 0 errors, 0 warnings; design rule check with the schematic parity check 0 violations, 0 unconnected pads.
+- The test points have the same names as in revision N, with four new test points for cameras C and D (TP28 to TP31). TP18 to TP20 (radar) are removed.
+
+### 2.2 Revision N
 
 Revision N is a design. No board of this revision exists at this time.
 The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service. Section 8.1 gives the risk of this service for the emitters.
@@ -56,16 +83,19 @@ No person made a simulation of the circuits.
 | File or folder | Contents |
 | --- | --- |
 | `timing-strobe-board.kicad_pro` | KiCad project. Open this file. |
-| `timing-strobe-board.kicad_sch` | Schematic, one sheet, 13 blocks (A to M) |
-| `timing-strobe-board.kicad_pcb` | Board, 4 layers |
+| `timing-strobe-board.kicad_sch` | Schematic, revision O, one sheet, 13 blocks (A to M) |
+| `timing-strobe-board.kicad_pcb` | Board, revision O, 2 layers |
+| `archive/rev-N/` | Revision N (ordered): project, parts list, schematic as a PDF file, images |
 | `GolfSim.kicad_sym`, `GolfSim.pretty/` | Project symbol library and footprint library |
 | `docs/` | Schematic as a PDF file, images of the board, parts list, design reviews of revision N, revision M and revision F |
-| `fab/rev-N/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
+| `fab/rev-O/` | Revision O: Gerber files, drill files, kit parts list |
+| `fab/rev-N/` | Revision N: files for manufacture: Gerber files, drill files, assembly parts list, placement file |
 | `generator/` | Python scripts that make the schematic and the board |
-| `archive/` | Revision F (a board with 2 layers) to revision M. For reference only. |
+| `archive/` | Revision F (a board with 2 layers) to revision N. For reference. |
 
-The files are in the KiCad 7 format.
-KiCad 7 and later versions can open them.
+Revision O was made with KiCad 10. Open it in KiCad 10. The archived revisions are in the KiCad 7 format.
+
+The blocks, headers, test points and layout in sections 4 to 7 are for revision N. Section 2.1 gives the differences of revision O. In revision O the board is turned: left, right, top and bottom in sections 4 to 7 are not correct for revision O.
 
 ## 4. Schematic blocks
 

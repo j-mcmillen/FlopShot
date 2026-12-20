@@ -5,11 +5,25 @@ The hardware portion is the timing and strobe board.
 The board controls the cameras and the strobe and holds the trigger sensors and the side radar.
 The folder also contains the print files for the filter cap of the camera lens and for the ball marking jig.
 
-![Front of the timing and strobe board, revision N](timing-strobe-board/docs/preview-front.png)
+![Front of the timing and strobe board, revision O (design)](timing-strobe-board/docs/preview-front.png)
+
+The picture shows revision O, a design. The picture of revision N is `timing-strobe-board/archive/rev-N/preview-front-rev-N.png`.
 
 ## Status
 
-The timing and strobe board is at revision N.
+Revision N is the revision that the owner ordered. The firmware is for revision N.
+Revision O is a new design (issue #313, 17 December 2026). No board of revision O exists. No person measured revision O. Three independent reviewers examined the first layout of revision O, and two independent reviewers examined the second layout (pull request #315, 18 December 2026). The corrections of the two reviews are in the board.
+
+- Revision O is for assembly by hand: a stencil, solder paste, a hot plate and a soldering iron. It has no assembly service. [The assembly guide](docs/assembly-guide-rev-O.md) gives the procedure.
+- Revision O is 150 mm x 100 mm (width x height), with two copper layers. It fits on a hot plate of 200 mm x 200 mm.
+- Revision O has a second layout (18 December 2026, decision of the owner). The board hangs between the cameras with the emitters at the top edge. Camera ports A and C are on the right edge (the side of camera A), B and D on the left edge (the side of camera B). The three USB-C plugs leave at the left edge. The circuit did not change.
+- Revision O has four camera ports (C and D are an optional section) and two radar expansion ports. The radar circuit is on daughterboards ([the radar expansion ports](docs/radar-expansion-header.md)). The K-LC2 daughterboard is issue #314.
+- Revision O keeps all the controller pins of revision N. The present firmware does not use the new pins.
+- The enclosure of version 1 is for revision N. Revision O does not fit it. Revision O needs a new camera bar (issue #321); on that bar it mounts the right way up.
+- [The board README](timing-strobe-board/README.md), section "The board (rev O)", gives the design decisions, the checks and the cost.
+
+Revision N:
+
 The board is 99 mm x 99 mm.
 Ten independent reviewers examined revision M on 6 December 2026. [The design review](timing-strobe-board/docs/design-review-rev-M.md) gives the result.
 Revision N includes the corrections of the design review, with one exception: R2 and R3 stay at 68 ohm. The placement file is corrected. The parts were placed again and the tracks are new.
@@ -32,11 +46,14 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [docs/specifications.md](docs/specifications.md) | Specifications of the board |
 | [docs/hardware-design.md](docs/hardware-design.md) | How the board operates, test points, manufacture, procedures |
 | [docs/bom.md](docs/bom.md) | Bill of materials |
-| [timing-strobe-board/](timing-strobe-board/) | KiCad project: schematic, board with 4 layers, symbol library, footprint library |
-| [timing-strobe-board/fab/rev-N/](timing-strobe-board/fab/rev-N/) | Files for manufacture: Gerber files, drill files, assembly parts list, placement file. Do not use the folder `fab/rev-M/`: its placement file is incorrect. |
+| [docs/radar-expansion-header.md](docs/radar-expansion-header.md) | Revision O: the two radar expansion ports |
+| [docs/assembly-guide-rev-O.md](docs/assembly-guide-rev-O.md) | Revision O: assembly by hand |
+| [timing-strobe-board/](timing-strobe-board/) | KiCad project, revision O: schematic, board with 2 layers, symbol library, footprint library |
+| [timing-strobe-board/fab/rev-O/](timing-strobe-board/fab/rev-O/) | Revision O: Gerber and drill files for the bare board and the stencil, kit parts list with LCSC numbers |
+| [timing-strobe-board/fab/rev-N/](timing-strobe-board/fab/rev-N/) | Revision N (ordered): files for manufacture: Gerber files, drill files, assembly parts list, placement file. Do not use the folder `fab/rev-M/`: its placement file is incorrect. |
 | [timing-strobe-board/docs/](timing-strobe-board/docs/) | Schematic as a PDF file, images of the board, parts list, design reviews of revision N and revision M with the reports of the reviewers, design review of revision F |
 | [timing-strobe-board/generator/](timing-strobe-board/generator/) | Python scripts that make the schematic and the board |
-| [timing-strobe-board/archive/](timing-strobe-board/archive/) | Revision F (2 layers) to revision M, for reference only |
+| [timing-strobe-board/archive/](timing-strobe-board/archive/) | Revision F (2 layers) to revision N, for reference. Revision N (`archive/rev-N/`) is the revision on order. |
 | [timing-strobe-board/README.md](timing-strobe-board/README.md) | Engineering record of the board. This file is not in Simplified Technical English. |
 | [calibration-target/](calibration-target/) | Print files for the flat target of the camera calibration: a ChArUco board for white and black filament, with the pattern on the bottom face or on the top face. |
 | [calibration-target-holder/](calibration-target-holder/) | Print file for a foot that holds the camera calibration target at 10 degrees from the vertical. No person printed the foot at this time. |
@@ -44,7 +61,7 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [filter-cap/](filter-cap/) | Print files for the cap that holds the 850 nm filter in front of the camera lens. No person printed the cap at this time. |
 | [ball-marking-jig/](ball-marking-jig/) | Print files for a jig that goes around a golf ball. You use it to put the dots of pattern A1 on the ball with a paint marker. No person printed the jig at this time. |
 
-The KiCad files are in the KiCad 7 format. KiCad 7 and later versions can open them.
+Revision O was made with KiCad 10. Open it in KiCad 10. The archived revisions are in the KiCad 7 format.
 
 [The system overview](../docs/system-overview.md) shows how the board operates with the other parts of the system.
 
@@ -59,5 +76,5 @@ This failure is not probable. But you must include it when you select the positi
 ## Material from other sources
 
 The schematic and the board contain symbols and footprints from the KiCad libraries.
-The letters of the FlopShot name on the board come from the Montserrat font (SIL Open Font License).
+The letters of the FlopShot name on the board come from the Montserrat font (SIL Open Font License). Revision O uses a copy of the finished shapes from the board of revision N (`timing-strobe-board/generator/art/flopshot-logo.json`); `timing-strobe-board/generator/brand.py` is the original source.
 

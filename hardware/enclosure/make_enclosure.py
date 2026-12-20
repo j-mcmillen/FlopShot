@@ -23,7 +23,7 @@ of camera bar revision 2 and tower revision 1 come from an earlier commit
 (see README.md).
 
 All positions of the board come from the KiCad file of the board
-(../timing-strobe-board/timing-strobe-board.kicad_pcb).
+(../timing-strobe-board/archive/rev-N/timing-strobe-board.kicad_pcb, the board of revision N).
 
 Run:  python3 make_enclosure.py            (build, export, check)
       python3 make_enclosure.py --render   (also write PNG renders)
@@ -48,7 +48,7 @@ import cadquery as cq
 # PARAMETERS
 # --------------------------------------------------------------------------
 OUT_DIR = Path(__file__).resolve().parent
-KICAD_PCB = OUT_DIR.parent / "timing-strobe-board" / "timing-strobe-board.kicad_pcb"
+KICAD_PCB = OUT_DIR.parent / "timing-strobe-board" / "archive" / "rev-N" / "timing-strobe-board.kicad_pcb"   # the enclosure is for rev N
 R2_BAR_STEP = OUT_DIR / "enclosure-v1-camera-bar-r2.step"   # for the check that the camera mounts did not change
 
 # Heat-set insert holes

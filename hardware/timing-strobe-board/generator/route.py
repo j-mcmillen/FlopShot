@@ -8,13 +8,25 @@ on a 0.1 mm grid with exact clearance bookkeeping.
 - A net that cannot get through rips up the routed nets in its way and they are routed again.
 
 Usage: python3 route.py <in.kicad_pcb> <out.kicad_pcb>"""
-import sys, math, heapq, time
+import sys, math, heapq, time, os
 import numpy as np
 import pcbnew
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from outline import OX, OY, W, H, XL, XR, LAYERS, tf_rect
 
-OX, OY, W, H = 100.0, 100.0, 100.0, 99.0
-XL, XR = 0.55, 99.55             # rev M: the board edges (99 mm wide inside the 100 mm drawing)
+# Rev O: two copper layers. The back is a ground plane with as few tracks as possible; ground pads reach it through a
+# via (surface-mount) or directly (through-hole). Under the strobe block the back carries ground only.
 RES = 0.1
+
+
+def _ys(boxes, block='MAIN'):
+    """Second layout: the areas below are written in first-layout table coordinates (as pcbgen.py's tables); move a
+    rectangle, or a list of them, with its block onto the board (outline.tf_rect)."""
+    if boxes and isinstance(boxes[0], (tuple, list)):
+        return [_ys(b, block) for b in boxes]
+    return tf_rect(block, boxes)
+
+
 NX, NY = int(round(W / RES)) + 1, int(round(H / RES)) + 1
 CLR = 0.2                      # copper to copper
 EPS = 0.011
@@ -23,52 +35,66 @@ WIDTH = {'sig': 0.25, 'pwr': 0.5}
 NARROW = 0.55                  # a pad narrower than this cannot take a 0.5 mm track
 VIA_D, VIA_DRILL = 0.6, 0.3
 EDGE = 0.4                     # copper to board edge
-# +3V3 is drawn at signal width from rev G: it carries tens of mA, and at 0.5 mm it could not get through the logic blocks
-PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE_Q', '/SNUB',
-            'Net-(U1-OUTH)', 'Net-(U1-OUTL)', '/RAD_5V', '/RAD_VIN'}
+PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE_Q', '/SNUB', '/DRV_VDD',
+            'Net-(U1-OUTH)', 'Net-(U1-OUTL)', '/R1_15V', '/R2_15V'}
 LAST = ['+15V', '+5V', '+3V3']
-FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/FSIN_A_CMD', '/STB_A', '/FSIN_B_CMD', '/STB_B']   # these get the direct paths, before the board fills up
-NO_RIP = ('/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC')      # rev K: the radar input tracks and the gate signal are never taken up to let another net through
-LOOP = (12.0, 54.0, 88.0, 98.0)           # keep the back-side ground plane whole under the strobe loop
-# Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus
-# and the two bank capacitors. No routed track may enter them.
-STROBE_ONLY = [(31.8, 69.0, 68.6, 90.4), (27.0, 90.4, 73.0, 98.5), (73.0, 86.3, 86.6, 98.5), (13.4, 86.3, 27.0, 98.5)]   # rev K floorplan (rev J block turned 180 degrees)
+FIRST = ['/GATE_LOGIC', '/GATE_DRV', '/ARM', '/FLASH_CMD', '/R1_MCLK', '/MCLK_MCU', '/R2_MCLK', '/R2_MCLK_MCU', '/MIC_TRIG_N',
+         '/FSIN_A_CMD', '/STB_A', '/FSIN_B_CMD', '/STB_B']   # these get the direct paths, before the board fills up
+NO_RIP = ('/GATE_LOGIC', '/GATE_DRV')        # the gate signal is never taken up to let another net through
+# Front areas reserved for the hand-drawn strobe copper: emitter strings, string resistors, both buses.
+STROBE_ONLY = [(46.4, 77.0, 83.6, 110.0), (29.5, 100.6, 100.5, 110.0)]    # second layout: bus 2.5 mm longer at each end
+STROBE_ONLY = _ys(STROBE_ONLY)
+# Back areas that carry ground only: the plane under the whole strobe block (bank capacitors, strings, switch, driver)
+BACK_GND_ONLY = [(20.5, 76.0, 110.0, 110.0), (44.0, 54.0, 84.0, 76.0)]      # second layout: bank capacitors 2.5 mm further out
+BACK_GND_ONLY = _ys(BACK_GND_ONLY)
+ANTENNA = (62.0, 23.0, 71.6, 43.0)          # rev O: the controller board's antenna overhang (no copper fill)
+ANTENNA = _ys(ANTENNA, 'CTRL')
 HOLE_KEEPOUT = 3.3                       # radius around M3 holes (screw head)
 VIA_SPACING = 0.62                       # minimum centre distance between two vias
-VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four layers in rev G: the planes are inside, the back is a routing layer
-# ---- rev G rules, from the rev F design review
-PAD_VIA_GAP, PAD_VIA_GAP_FINE = 0.45, 0.55   # via centre to the edge of a surface-mount pad: the ring stays 0.15 mm (0.25) clear, the hole 0.3 mm
+VIA_COST, GND_VIA_COST, B_COST = 30.0, 4.0, 3.0      # two layers: the back is the plane, so a track there costs more
+PAD_VIA_GAP, PAD_VIA_GAP_FINE = 0.45, 0.55   # via centre to the edge of a surface-mount pad
 FINE_PAD = 0.62                              # a pad narrower than this counts as fine pitch
-FINE_REFS = ('MK1',)                         # parts whose pads always get the larger gap
-NO_BACK = [(2.8, 50.1, 21.8, 64.2), (17.1, 29.7, 39.1, 44.7), (49.1, 33.2, 69.1, 43.3)]   # the analog blocks: little back-side traffic under them
+FINE_REFS = ('J1',)                          # parts whose pads always get the larger gap
+NO_BACK = [(2.0, 14.0, 52.0, 52.0)]          # the microphone block: little back-side traffic under it
+NO_BACK = _ys(NO_BACK, 'MIC')
 NO_BACK_COST = 8.0
-J1_BODY = (93.8, 50.4, 99.4, 63.7)             # under the USB-C receptacle's shell: ground only on the front
-HEADER_BACK_GAP = 0.7                        # other nets stay this much further from hand-soldered header pads on the back
-HEADER_SKIP = ()                             # rev N: the controller sockets get the gap too (design review of rev M): nothing runs between their pins on the back
-SOCKET_WALL = 'J2'                           # rev N: on the front, nothing crosses this row between two pins except the hand-drawn crossings from pcbgen.py
+J1_BODY = (0.0, 85.0, 5.8, 97.0)             # under the USB-C receptacle's shell: ground only on the front
+J1_BODY = _ys(J1_BODY, 'PD')
+HEADER_GAP = 0.7                             # rev O: other nets stay this much further from hand-soldered pins, on both layers
+SOCKET_WALLS = ('J2', 'J3')                  # rev O: no track passes between two pins of either socket row, on either layer
 AVOID_COST = 400.0
-_MIC = (2.8, 44.1, 25.8, 63.6)               # microphone amplifier and trigger comparator
-_RADAR = (1.0, 24.6, 39.0, 44.1)            # radar amplifier and its inputs
-_SWITCH = (28.5, 54.5, 72.0, 76.0)           # switch node bus, MOSFET and gate driver
-NET_AVOID = {n: [_MIC, _RADAR] for n in ('/I2S_BCLK', '/I2S_WS', '/I2S_DIN', '/MCLK_MCU', '/I2S_MCLK', '/ADC_DOUT')}
-# rev J: the control nets no longer avoid the switch area on both layers; FRONT_ZONES keeps them off the front around the MOSFET
-_DRIVER = (53.4, 54.5, 70.5, 69.2)             # gate driver and gate track
-NET_AVOID['+5V'] = [(69.0, 3.5, 93.5, 26.4)]     # rev N: the 5 V rail leaves its pin on the outside of the row; it does not run between the rows, across the limiter's five crossings
-for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_A_CMD', '/FSIN_B_CMD', '/FSIN_A', '/FSIN_B'):          # camera timing nets stay away from the gate drive, on both layers
-    NET_AVOID[_n] = [_DRIVER]
-# rev J: front-side areas kept for one analog block. A net that does not belong to the block pays heavily to run
-# on the front there (it may pass on the back, with the two ground planes between it and the block).
-_CONV = ('/ADC_', '/RAD_5V', '/I2S_', '/MCLK_', '+3V3', 'GND')
-_SWN = ('/SW', '/ISENSE', '/SNUB', '/GATE_Q', '/VBANK', '/STR1_', '/STR2_', '/STR3_', '/STR4_', '/STR5_', '/STR6_', 'GND')   # the string nets by name: '/STR' alone also matched the camera STROBE nets
-FRONT_ZONES = [((0.5, 27.4, 39.0, 45.1), ('/RAD_', '/ADC_', 'GND', '+15V')),                         # radar amplifier, regulator, module pins
-               ((0.5, 45.1, 36.1, 62.8), ('/MIC_', 'GND', '+3V3', '+5V')),                           # microphone stage and trigger comparator
-               ((49.1, 34.8, 61.0, 43.3), _CONV), ((61.0, 36.6, 69.1, 43.3), _CONV),                 # converter (the strip above its capacitors stays open)
-               ((42.5, 28.9, 61.3, 34.8), _CONV + ('+5V',)),                                         # the I2S pins: controller socket, external converter header, clock resistor
-               ((36.1, 54.7, 54.8, 69.2), _SWN), ((29.0, 62.8, 36.1, 69.2), _SWN),                   # MOSFET, switched bus, sense resistor
-               ((1.4, 1.5, 27.2, 27.4), ('/RAD_', 'GND')),                                           # under the radar module: its cover sits on the board
-               ((81.1, 53.1, 88.9, 59.2), ('/PD_', '/CC', '/VBUS', '/VIN_F', 'GND'))]                # rev N: under the PD controller: only its own nets (camera B's trigger ran beside its centre pad)                                           # under the radar module: its cover sits on the board
-EDGE_BAND, EDGE_COST = 2.0, 3.0                 # a track within 2 mm of the board edge costs four times as much: no runs along the edge
-FRONT_ONLY = ('/ADC_L', '/ADC_R', '/RAD_I', '/RAD_Q', '/RAD_IP', '/RAD_QP', '/RAD_IN', '/RAD_QN', '/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP')
+_DRIVER = (66.0, 54.0, 84.0, 77.0)           # gate driver and gate track
+_DRIVER = _ys(_DRIVER)
+NET_AVOID = {}
+for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_A_CMD', '/FSIN_B_CMD', '/FSIN_A', '/FSIN_B',
+           '/STROBE_C', '/STROBE_D', '/STB_C', '/STB_D', '/FSIN_C_CMD', '/FSIN_D_CMD', '/FSIN_C', '/FSIN_D'):
+    NET_AVOID[_n] = [_DRIVER]            # camera timing nets stay away from the gate drive, on both layers
+_SWN = ('/SW', '/ISENSE', '/SNUB', '/GATE_Q', '/VBANK', '/STR1_', '/STR2_', '/STR3_', '/STR4_', '/STR5_', '/STR6_', 'GND')
+FRONT_ZONES = [((2.0, 14.0, 52.0, 52.0), ('/MIC_', 'GND', '+3V3', '+5V')),                       # microphone stage and trigger
+               ((49.0, 60.0, 66.0, 77.0), _SWN),                                                 # MOSFET, sense resistor, snubber
+               ((0.0, 83.0, 24.0, 100.0), ('/PD_', '/CC', '/VBUS', '/VIN_F', 'GND', '+15V'))]    # USB-C PD input
+FRONT_ZONES = [(_ys(z, blk), a) for (z, a), blk in zip(FRONT_ZONES, ('MIC', 'MAIN', 'PD'))]
+STRINGS = _ys((46.0, 77.0, 84.0, 110.0))       # the emitter strings and string resistors (stitching of the front fill)
+STRINGS_IN = _ys((46.5, 77.0, 84.0, 108.0))
+EDGE_BAND, EDGE_COST = 2.0, 3.0                 # a track within 2 mm of the board edge costs four times as much
+FRONT_ONLY = ('/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP', '/GATE_DRV', '/GATE_LOGIC',
+              '/I2C_SCL', '/I2C_SDA')        # fix of the review: the I2C lines do not run on the back under the radar 2 lines
+# fix of the review of the second layout: the nets that must leave the space between the socket rows cross the antenna
+# area by the shortest way; every other net keeps out of it, and no via is in it (the rule area forbids vias)
+SIGNAL_BACK_COST = 40.0           # fix of the review: every signal net pays this for each 0.1 mm on the back (short crossings only)
+# fix of the review: the radar clock and the camera A trigger keep 1 mm (edge to edge) apart
+PAIR_GAP = {'/R1_MCLK': ('/FSIN_A_CMD',), '/FSIN_A_CMD': ('/R1_MCLK',), '/R2_MCLK': ('/FSIN_A_CMD', '/FSIN_B_CMD'),
+            '/FSIN_B_CMD': ('/R2_MCLK',)}
+PAIR_MM = 1.0
+# fix of the review: the I2C clock does not run on the back under the radar 2 lines (bottom band, controller to the ports)
+BACK_AVOID = {}
+ANTENNA_OK = ('/R1_MCLK', '/R1_BCLK', '/R1_WS', '/R1_DATA', '/VBANK_SNS')
+ANTENNA_COST = 40.0
+ANTENNA_BLOCK = 5000.0                # every other net: only if there is no other way
+# fix of the review: copper of other nets keeps this far (mm, edge to edge) from these nets, outside the named parts
+GUARD = {'/GATE_DRV': (1.0, ('U1', 'C103', 'R34'))}
+NET_AVOID['/MIC_TRIG_N'] = [_DRIVER]
+NET_AVOID['/GATE_LOGIC'] = [_ys((2.0, 14.0, 52.0, 52.0), 'MIC')]     # the gate logic to U15 keeps clear of the microphone stage
 TURN, TIGHT = 3.0, 0.8                   # cost of a bend, and of each step taken close to other copper
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 F, B = 0, 1
@@ -100,8 +126,6 @@ class Router:
         self.flat = {c: memoryview(self.own[c].reshape(-1)) for c in HALF}
         self.cost = np.ones((2, NY, NX), np.float32)
         self.cost[B] = B_COST
-        x1, y1, x2, y2 = [int(round(v / RES)) for v in LOOP]
-        self.cost[B, y1:y2, x1:x2] = B_LOOP_COST
         for (x1, y1, x2, y2) in NO_BACK:
             self.cost[B, int(y1 / RES):int(y2 / RES) + 1, int(x1 / RES):int(x2 / RES) + 1] = NO_BACK_COST
         k = int(EDGE_BAND / RES)
@@ -171,15 +195,18 @@ class Router:
                     r = HOLE_KEEPOUT if d > 2.0 else d / 2 + 0.05      # mounting hole, or a connector's locating peg
                     self.mark_rect([F, B], cx - r, cy - r, cx + r, cy + r, -1)
                     continue
+                if fp.GetReference().startswith('FID'):     # fiducial: 0.6 mm clearance and a 2 mm mask opening
+                    g = 0.45
+                    x1, y1, x2, y2 = x1 - g, y1 - g, x2 + g, y2 + g
                 layers = [F, B] if att == pcbnew.PAD_ATTRIB_PTH else ([B] if fp.IsFlipped() else [F])
                 name = p.GetNetname()
                 net = self.nid(name) if name else -1
                 self.mark_rect(layers, x1, y1, x2, y2, net)
                 if att == pcbnew.PAD_ATTRIB_PTH:
                     self.mark_novia(x1, y1, x2, y2, 0.32)
-                    if fp.GetReference()[0] in 'JA' and fp.GetReference() not in HEADER_SKIP and net > 0:      # 'A': the radar module, also soldered by hand
-                        g = HEADER_BACK_GAP
-                        self.mark_rect([B], x1 - g, y1 - g, x2 + g, y2 + g, net)
+                    if fp.GetReference()[0] in 'JMR' and net > 0:      # connectors, the microphone, the trimmer: soldered by hand
+                        g = HEADER_GAP
+                        self.mark_rect([F, B], x1 - g, y1 - g, x2 + g, y2 + g, net)
                 else:           # no via in or against a pad: the ring stays clear of it, so the hole cannot draw solder
                     fine = min(x2 - x1, y2 - y1) < FINE_PAD or fp.GetReference() in FINE_REFS
                     self.mark_novia(x1, y1, x2, y2, PAD_VIA_GAP_FINE if fine else PAD_VIA_GAP)
@@ -188,16 +215,16 @@ class Router:
                                                                box=(x1, y1, x2, y2), c=(cx, cy)))
         x1, y1, x2, y2 = J1_BODY
         self.mark_rect([F], x1, y1, x2, y2, self.nid('GND'))
-        # rev N: wall off every gap of the inner socket row on the front, except the gaps that carry a hand-drawn crossing
-        row = sorted((TO(p.GetPosition().x) - OX, TO(p.GetPosition().y) - OY) for p in b.FindFootprintByReference(SOCKET_WALL).Pads())
-        crossed = [TO(t.GetStart().x) - OX for t in b.GetTracks() if t.IsLocked() and t.Type() != pcbnew.PCB_VIA_T
-                   and abs(t.GetStart().x - t.GetEnd().x) < 1000
-                   and min(t.GetStart().y, t.GetEnd().y) < MM(OY + row[0][1]) < max(t.GetStart().y, t.GetEnd().y)]
-        for (xa, ya), (xb, yb) in zip(row, row[1:]):
-            xc = (xa + xb) / 2
-            if not any(abs(xc - x) < 0.3 for x in crossed):
-                self.mark_rect([F], xc - 0.05, ya - 0.5, xc + 0.05, ya + 0.5, -1)
-        self.mark_rect([F, B], row[-1][0] + 0.8, row[-1][1] - 0.5, W, row[-1][1] + 0.5, -1)      # and nothing passes between the last pin and the board edge
+        # rev O: wall off every gap of both socket rows, on both layers, and the ends of the rows toward the board edge
+        for ref in SOCKET_WALLS:
+            row = sorted((TO(p.GetPosition().x) - OX, TO(p.GetPosition().y) - OY) for p in b.FindFootprintByReference(ref).Pads())
+            for (xa, ya), (xb, yb) in zip(row, row[1:]):
+                xc = (xa + xb) / 2
+                self.mark_rect([F, B], xc - 0.05, ya - 0.5, xc + 0.05, ya + 0.5, -1)
+            if row[0][0] - XL < XR - row[-1][0]:      # second layout: the USB end of the rows is at the left edge
+                self.mark_rect([F, B], XL, row[0][1] - 0.5, row[0][0] - 0.8, row[0][1] + 0.5, -1)
+            else:
+                self.mark_rect([F, B], row[-1][0] + 0.8, row[-1][1] - 0.5, W, row[-1][1] + 0.5, -1)
         self.manual = {}                     # net -> list of cell sets, one per track or via on the board
         self.viacells = set()
         self.rcell = {}                      # cell -> net id, for copper this router added
@@ -210,7 +237,7 @@ class Router:
             net = self.nid(name)
             if t.Type() == pcbnew.PCB_VIA_T:
                 x, y = TO(t.GetPosition().x) - OX, TO(t.GetPosition().y) - OY
-                r = TO(t.GetWidth()) / 2
+                r = TO(t.GetWidth(pcbnew.F_Cu)) / 2      # KiCad 9+: a via has a width per layer
                 self.mark_rect([F, B], x - r, y - r, x + r, y + r, net)
                 self.mark_novia(x, y, x, y, VIA_SPACING + 0.05)
                 ix, iy = int(round(x / RES)), int(round(y / RES))
@@ -244,12 +271,57 @@ class Router:
             for (x1, y1, x2, y2) in (STROBE_ONLY if RESERVE[0] else []):
                 r = o[F, int(y1 / RES):int(y2 / RES) + 1, int(x1 / RES):int(x2 / RES) + 1]
                 r[r == 0] = -1
+            gnd = self.nid('GND')
+            for (x1, y1, x2, y2) in BACK_GND_ONLY:      # the back under the strobe block: ground only
+                r = o[B, int(y1 / RES):int(y2 / RES) + 1, int(x1 / RES):int(x2 / RES) + 1]
+                r[r == 0] = gnd
         for (x, y) in BAD_VIA_SPOTS:
             self.mark_novia(x, y, x, y, 0.9)
+        x1, y1, x2, y2 = ANTENNA                     # fix of the review: no via under the antenna
+        self.mark_novia(x1, y1, x2, y2, 0.35)
+        self.guard()
         self.hard = {c: self.own[c].copy() for c in HALF}
         self.hardf = {c: memoryview(self.hard[c].reshape(-1)) for c in HALF}
         self.novia_hard = self.novia.copy()
         self.novia_hardf = memoryview(self.novia_hard.reshape(-1))
+
+    def guard(self):
+        """Cells near the GUARD nets' copper (outside the named parts' courtyards) belong to that net: no other track or via."""
+        b = self.board
+        for gnet, (dist, refs) in GUARD.items():
+            nid = self.nid(gnet)
+            courts = []
+            for ref in refs:
+                fp = b.FindFootprintByReference(ref)
+                xs, ys = [], []
+                for g in fp.GraphicalItems():
+                    if g.GetLayer() == pcbnew.F_CrtYd:
+                        bb = g.GetBoundingBox(); xs += [bb.GetLeft(), bb.GetRight()]; ys += [bb.GetTop(), bb.GetBottom()]
+                courts.append((TO(min(xs)) - OX, TO(min(ys)) - OY, TO(max(xs)) - OX, TO(max(ys)) - OY))
+            for t in b.GetTracks():
+                if t.GetNetname() != gnet or t.Type() == pcbnew.PCB_VIA_T:
+                    continue
+                ax, ay = TO(t.GetStart().x) - OX, TO(t.GetStart().y) - OY
+                bx, by = TO(t.GetEnd().x) - OX, TO(t.GetEnd().y) - OY
+                wg = TO(t.GetWidth()) / 2
+                l = F if t.GetLayer() == pcbnew.F_Cu else B
+                for c, h in HALF.items():
+                    r = dist + wg + h + EPS
+                    i0, i1 = max(0, int((min(ax, bx) - r) / RES)), min(NX - 1, int((max(ax, bx) + r) / RES) + 1)
+                    j0, j1 = max(0, int((min(ay, by) - r) / RES)), min(NY - 1, int((max(ay, by) + r) / RES) + 1)
+                    X, Y = np.meshgrid(np.arange(i0, i1 + 1) * RES, np.arange(j0, j1 + 1) * RES)
+                    dx, dy = bx - ax, by - ay
+                    L2 = dx * dx + dy * dy or 1e-9
+                    u = np.clip(((X - ax) * dx + (Y - ay) * dy) / L2, 0, 1)
+                    d = np.hypot(X - ax - u * dx, Y - ay - u * dy)
+                    m = d <= r
+                    for (cx1, cy1, cx2, cy2) in courts:
+                        m &= ~((X >= cx1) & (X <= cx2) & (Y >= cy1) & (Y <= cy2))
+                    o = self.own[c][l, j0:j1 + 1, i0:i1 + 1]
+                    o[m & (o == 0)] = nid
+                    if c == 'via':
+                        nv = self.novia[j0:j1 + 1, i0:i1 + 1]
+                        nv[m] = 1
 
     def terminal_cells(self, pad, half):
         x1, y1, x2, y2 = pad['box']
@@ -573,6 +645,38 @@ class Router:
             sl = (slice(B, B + 1), slice(None), slice(None))
             saved.append((sl, self.cost[sl].copy()))
             self.cost[sl] += AVOID_COST
+        elif name not in PWR_NETS and name not in LAST and name != 'GND':
+            # fix of the review of the second layout: a signal net uses the back only for short crossings (the back
+            # is the ground plane; a long back track cuts a slot in it)
+            sl = (slice(B, B + 1), slice(None), slice(None))
+            saved.append((sl, self.cost[sl].copy()))
+            self.cost[sl] += SIGNAL_BACK_COST
+        x1, y1, x2, y2 = ANTENNA
+        sl = (slice(None), slice(int(y1 / RES), int(y2 / RES) + 1), slice(int(x1 / RES), int(x2 / RES) + 1))
+        saved.append((sl, self.cost[sl].copy()))
+        self.cost[sl] += ANTENNA_COST if name in ANTENNA_OK else ANTENNA_BLOCK
+        for (x1, y1, x2, y2) in BACK_AVOID.get(name, ()):
+            sl = (slice(B, B + 1), slice(int(y1 / RES), int(y2 / RES) + 1), slice(int(x1 / RES), int(x2 / RES) + 1))
+            saved.append((sl, self.cost[sl].copy()))
+            self.cost[sl] += AVOID_COST
+        for other in PAIR_GAP.get(name, ()):
+            if other not in self.netid:
+                continue
+            oid = self.netid[other]
+            m = np.zeros((2, NY, NX), bool)
+            for cells in self.manual.get(other, []) + [[c for c, n in self.rcell.items() if n == oid]]:
+                for (l, iy, ix) in cells:
+                    if 0 <= iy < NY and 0 <= ix < NX:
+                        m[l, iy, ix] = True
+            k = int(math.ceil((PAIR_MM + HALF['pwr']) / RES))
+            d = m.copy()
+            for _ in range(k):               # grow the other net's copper by k cells (square)
+                g = d.copy()
+                g[:, 1:, :] |= d[:, :-1, :]; g[:, :-1, :] |= d[:, 1:, :]
+                g[:, :, 1:] |= d[:, :, :-1]; g[:, :, :-1] |= d[:, :, 1:]
+                d = g
+            saved.append(((slice(None), slice(None), slice(None)), self.cost.copy()))
+            self.cost[d] += AVOID_COST
         try:
             return self._route_net(name)
         finally:
@@ -678,9 +782,12 @@ class Router:
     def route_all(self):
         fails = {}
         for n in self.order():
+            t0 = time.time()
             f = self.route_net(n)
             if f:
                 fails[n] = f
+            if VERBOSE or f:
+                print('  %-22s %5.1f s %s' % (n, time.time() - t0, ('open %d' % f) if f else ''), flush=True)
         return fails
 
     def open_all(self):
@@ -704,7 +811,7 @@ class Router:
                 continue
             c = fp.GetPosition()
             z = pcbnew.ZONE(b)
-            z.SetIsRuleArea(True); z.SetDoNotAllowCopperPour(True); z.SetDoNotAllowTracks(False)
+            z.SetIsRuleArea(True); z.SetDoNotAllowZoneFills(True); z.SetDoNotAllowTracks(False)
             z.SetDoNotAllowVias(False); z.SetDoNotAllowPads(False); z.SetDoNotAllowFootprints(False)
             ls = pcbnew.LSET(); ls.AddLayer(pcbnew.F_Cu); ls.AddLayer(pcbnew.B_Cu)
             z.SetLayerSet(ls); z.SetZoneName('Screw head ' + ref)
@@ -713,13 +820,24 @@ class Router:
                 a = 2 * math.pi * k / 24
                 o.Append(int(c.x + MM(3.5) * math.cos(a)), int(c.y + MM(3.5) * math.sin(a)))
             b.Add(z)
+        # rev O: no copper fill under the controller board's antenna, which reaches past its pin 1 end
+        x1, y1, x2, y2 = ANTENNA
+        z = pcbnew.ZONE(b)
+        z.SetIsRuleArea(True); z.SetDoNotAllowZoneFills(True); z.SetDoNotAllowTracks(False)
+        z.SetDoNotAllowVias(True); z.SetDoNotAllowPads(False); z.SetDoNotAllowFootprints(False)     # review fix: no vias
+        ls = pcbnew.LSET(); ls.AddLayer(pcbnew.F_Cu); ls.AddLayer(pcbnew.B_Cu)
+        z.SetLayerSet(ls); z.SetZoneName('Antenna of the controller board')
+        o = z.Outline(); o.NewOutline()
+        for x, y in ((x1, y1), (x2, y1), (x2, y2), (x1, y2)):
+            o.Append(MM(OX + x), MM(OY + y))
+        b.Add(z)
 
     def zones(self):
         b = self.board
         self.hole_keepouts()
         plane = None
         # two unbroken ground planes inside the board, and a ground fill on the back around its tracks
-        for layer, name in ((GND_LAYER, 'Ground plane 1'), (pcbnew.In2_Cu, 'Ground plane 2'), (pcbnew.B_Cu, 'Back ground fill')):
+        for layer, name in ((pcbnew.B_Cu, 'Back ground plane'),):
             z = pcbnew.ZONE(b)
             z.SetLayer(layer); z.SetNet(b.FindNet('GND')); z.SetZoneName(name)
             o = z.Outline(); o.NewOutline()
@@ -769,7 +887,8 @@ class Router:
             ol = polys.Outline(i)
             cut_off = not any(polys.Contains(a, i) for a in anchors)
             bb = ol.BBox()
-            in_strings = bb.GetLeft() > MM(OX + 36.0) and bb.GetRight() < MM(OX + 68.0) and bb.GetBottom() < MM(OY + 38.0)
+            in_strings = bb.GetLeft() > MM(OX + STRINGS[0]) and bb.GetRight() < MM(OX + STRINGS[2]) \
+                and bb.GetTop() > MM(OY + STRINGS[1]) and bb.GetBottom() < MM(OY + STRINGS[3])
             if not (cut_off or in_strings) or abs(ol.Area()) < MM(1.5) * MM(1.5):
                 continue
             spots = []
@@ -801,7 +920,7 @@ class Router:
             while y <= H - 1.5:
                 x = XL + 1.5
                 while x <= XR - 1.5:
-                    inside = 36.5 < x < 68.0 and 8.5 < y < 37.5
+                    inside = STRINGS_IN[0] < x < STRINGS_IN[2] and STRINGS_IN[1] < y < STRINGS_IN[3]
                     need = 4.0 if inside else 7.0
                     ix, iy = int(round(x / RES)), int(round(y / RES))
                     if inside == block and not novia[iy, ix] and vown[F, iy, ix] in (0, net) and vown[B, iy, ix] in (0, net) \
@@ -820,17 +939,40 @@ class Router:
         return added
 
 
-GND_LAYER = pcbnew.In1_Cu      # the ground plane the vias are checked against
+GND_LAYER = pcbnew.B_Cu       # rev O: the back ground plane, which the vias are checked against
 BAD_VIA_SPOTS = []            # places where a ground via ended up cut off from the plane
+VERBOSE = bool(os.environ.get('ROUTE_VERBOSE'))
 RESERVE = [True]              # False while placing stitching vias, which may sit in the strobe-only areas
 
 
 def ripup_loop(board, r, fails, t0):
+    seen = set()
+    last = None
     for it in range(40):
         if not fails:
             break
         name = sorted(fails, key=lambda n: (n in LAST, len(r.pads[n])))[it % len(fails)]
         rip = [n for n in r.blockers(name) if n not in NO_RIP]
+        state = tuple(sorted(fails.items()))
+        if state in seen:
+            # rev O: two nets that keep taking each other's place: take up the blockers of both and of their blockers,
+            # then route the open net first
+            # every routed net with copper in the area of the open nets' pads (2 mm round them)
+            local = [n for n in list(fails) + [last] if n and n not in LAST] or [n for n in list(fails) + [last] if n]
+            # second layout: only the pads of the open pieces (not of the largest piece) of each net, so that an open
+            # supply net does not take up the whole board
+            opads = []
+            for n in local:
+                gs = sorted(r.groups_for(n), key=lambda g: len(g['pads']))
+                opads += [p for g in (gs[:-1] if len(gs) > 1 else gs) for p in g['pads']]
+            xs = [p['c'][0] for p in opads] or [p['c'][0] for n in local for p in r.pads.get(n, [])]
+            ys = [p['c'][1] for p in opads] or [p['c'][1] for n in local for p in r.pads.get(n, [])]
+            x1, x2, y1, y2 = (int((min(xs) - 2) / RES), int((max(xs) + 2) / RES), int((min(ys) - 2) / RES), int((max(ys) + 2) / RES))
+            area = {r.netname[nid] for (l, iy, ix), nid in r.rcell.items() if x1 <= ix <= x2 and y1 <= iy <= y2}
+            rip = sorted((area | set(rip)) - set(NO_RIP) - {name, 'GND'})
+            print('  (same open nets as before: rip-up of every net in the area)', flush=True)
+        seen.add(state)
+        last = name
         if not rip:
             # nothing in the way any more (an earlier rip-up may have opened a path): try it as it stands
             r.route_net(name)
@@ -841,7 +983,9 @@ def ripup_loop(board, r, fails, t0):
                 print('  %s: routed once the way was clear -> open %s' % (name, fails or 'none'), flush=True)
                 continue
             fails = now
-            print('  %s: blocked by fixed copper, cannot clear' % name, flush=True)
+            gs = sorted(r.groups_for(name), key=lambda g: len(g['pads']))
+            print('  %s: blocked by fixed copper, cannot clear; open piece(s): %s' % (name, [
+                [(p['ref'], p['num']) for p in g['pads']] for g in gs[:-1]]), flush=True)
             if all(not r.blockers(n) for n in fails):
                 break
             continue

@@ -29,8 +29,8 @@ This failure is not probable. But you must include it when you select the positi
 
 - In normal operation, the flashes are short and the exposure is small at all distances (see section 2.2).
 - In a failure, the emitters can stay on continuously. The resistors R2 and R3 then keep the total current to approximately 0.3 A.
-- These failures can cause this condition: a short circuit in the switch Q1, a gate driver that stays on, a tool that connects the switch node (TP3) to ground, solder or a tool that connects the 12 V supply of the gate driver to its input (the left pads of C20 and C103 are 0.6 mm apart), or firmware that gives flashes without a stop at the maximum rate.
-- You cannot see the radiation. Revision N has a red lamp with the text "IR ON" (D8), at the left end of the emitter block. On camera bar revision 3 of the enclosure the board is upside down: seen from the front, the lamp IR ON is to the right of the emitters and below them, all the silkscreen text is upside down, and the SAFE position (J10 pins 1-2) is the two pins nearer the centre of the board. This lamp gives a continuous light in this condition. The lamp ARMED shows only the ARM signal.
+- These failures can cause this condition: a short circuit in the switch Q1, a gate driver that stays on, a tool that connects the switch node (TP3) to ground, solder or a tool that connects the 12 V supply of the gate driver to its input (revision N: the left pads of C20 and C103 are 0.6 mm apart; revision O: C20 and C103 are 7.9 mm apart, and the nearest 12 V copper to the input is U1 pin 1, 0.96 mm from pin 6), or firmware that gives flashes without a stop at the maximum rate.
+- You cannot see the radiation. Revision N has a red lamp with the text "IR ON" (D8), at the left end of the emitter block. Revision O (second layout) has the same lamp at the right end of the emitter strings, above the test point SW (TP3); revision O mounts the right way up, with the emitters at the top. On camera bar revision 3 of the enclosure the board is upside down: seen from the front, the lamp IR ON is to the right of the emitters and below them, all the silkscreen text is upside down, and the SAFE position (J10 pins 1-2) is the two pins nearer the centre of the board. This lamp gives a continuous light in this condition. The lamp ARMED shows only the ARM signal.
 - If the lamp IR ON gives a continuous light, disconnect the USB-C power supply immediately. Keep your eyes away from the emitters.
 - One flash gives a very short light of this lamp. This is normal.
 - During the watch frames of firmware 0.5.0, the lamp blinks at the rate of the watch flashes (section 2.3). At 10 flashes per second you can see each blink. This is normal. A continuous light is not normal.
@@ -41,11 +41,18 @@ This failure is not probable. But you must include it when you select the positi
 - Children and animals can come very near to the emitters and can look at them for a long time. Put the system where they cannot do this, or put a cover or a barrier in front of the emitters that keeps this distance.
 - Do not let the system have power when no person is there to monitor it.
 - Disconnect the USB-C power supply when you do not use the system. Without this power supply, the emitters cannot come on.
-- The owner kept R2 and R3 at 68 ohm in revision N. A larger value decreases the distance, but the bank then charges more slowly.
+- The owner kept R2 and R3 at 68 ohm in revision N. Revision O keeps 68 ohm. A larger value decreases the distance, but the bank then charges more slowly.
 
-### 2.2 Exposure calculation for revision J to revision N
+### 2.2 Exposure calculation for revision J to revision O
 
 Revision K, revision L, revision M and revision N have the same emitters, the same currents and the same hardware limits as revision J. Thus the result is the same.
+
+Revision O (a design, 17 December 2026) has the same emitters, the same string resistors (3.0 ohm), the same bank and the same R2 and R3 (68 ohm). Its flash limiter is a different part (SN74LV123A). Its limits, calculated over all tolerances of the part, the resistors and the capacitors: a flash stops after 40.0 to 50.8 microseconds, and a new flash is not possible for 299.9 to 381.5 microseconds after each flash. The calculation below uses 52 microseconds as the longest flash and 300 microseconds as the shortest hold-off. For revision O:
+
+- The longest flash is 50.8 microseconds. This is less than 52 microseconds.
+- The shortest hold-off is 299.9 microseconds. This is 0.1 microseconds less than the 300 microseconds of the calculation. The value that sets the result of the fastest burst is the duty cycle (flash time divided by flash time plus hold-off). For revision O the largest duty cycle is 50.8 / (50.8 + 299.9) = 14.5 %. The calculation uses 52 / (52 + 300) = 14.8 %. Thus revision O stays inside the calculation.
+
+Thus the result applies to revision O. No calculation in this section was changed for revision O.
 The calculation uses the procedure of the ams-OSRAM application note AN090 and the limits of IEC 62471:2006.
 The inputs are the datasheet of the emitter and the hardware limits of the board.
 The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation.
