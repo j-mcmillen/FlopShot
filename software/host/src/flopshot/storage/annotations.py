@@ -943,7 +943,7 @@ def _parse_item(raw: Mapping[str, Any]) -> Item | _Problem:
             values[name] = float(value)
         flash = raw.get(FLASH_KEY)
         if flash is not None and (not _is_int(flash) or flash < 0):
-            return _Problem("flash", f"bad flash {flash!r}")
+            return _Problem(FLASH_KEY, f"bad flash {flash!r}")
         values[FLASH_KEY] = flash
         partial = raw.get("partial", False)
         if partial is None:
@@ -1016,7 +1016,7 @@ _NEW_ITEM_TEXTS = {
     "number": "the coordinate {name} must be a finite number",
     "radius": "the radius r must be more than 0",
     "box": "the club box must have min < max on each axis",
-    "flash": "{text}: an index from 0, or None",
+    FLASH_KEY: "{text}: an index from 0, or None",
     "at_rest": "at_rest must be True, False or None",
     "partial": "partial must be True or False",
     "note": "the note of a tag must be a text",
