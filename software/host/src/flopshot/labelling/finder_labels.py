@@ -198,37 +198,39 @@ def session_context(session_folder: Path) -> SessionContext:
 
 
 class SessionCache:
-    """The ``SessionContext`` of the session folder of the last record, for a batch.
+    """The result of ``read_session`` for the session folder of the last record, for a batch.
 
-    The cache reads the session again if ``session.json`` or a file of ``calibrations`` changed:
-    a session calibration that arrives during the batch is used from the next record.
+    ``get`` reads the session again if a file or a folder that ``read_session`` reads changed.
+    It makes a new calibration provider for each call: a calibration file that could not be read
+    is read again for the next record, and a calibration that arrives during the batch (in the
+    session folder or in the calibration store) is used from the next record. An error of
+    ``read_session`` goes to the caller and is not kept.
     """
 
     def __init__(self) -> None:
         self._key: tuple[Any, ...] | None = None
-        self._context: SessionContext | None = None
+        self._session: Any = None
 
     def get(self, session_folder: Path) -> SessionContext:
         # The signature is made before the read: a later change gives a different signature.
         key = (Path(session_folder), _signature(session_folder))
-        if self._context is None or key != self._key:
-            self._context = None
-            self._context = session_context(session_folder)
+        if self._session is None or key != self._key:
+            self._session = None
+            self._session = read_session(session_folder)
             self._key = key
-        return self._context
+        return SessionContext(self._session, calibration_provider(self._session))
 
 
 def _signature(session_folder: Path) -> tuple[Any, ...]:
-    """The size and the time of the files that ``SessionContext`` depends on."""
+    """The size and the time of the files and of the folders that ``read_session`` reads."""
     folder = Path(session_folder)
-    calibrations = folder / names.CALIBRATIONS_DIR
     out: list[Any] = []
-    for path in (folder / names.SESSION_JSON, *sorted(calibrations.glob("*.json"))):
+    for name in (names.SESSION_JSON, names.EVENTS_JSONL, names.RECORDS_DIR, names.ORPHANS_DIR):
         try:
-            st = path.stat()
+            st = (folder / name).stat()
         except OSError:
             continue
-        out.append((path.name, st.st_mtime_ns, st.st_size, st.st_ino))
+        out.append((name, st.st_mtime_ns, st.st_size, st.st_ino))
     return tuple(out)
 
 
@@ -321,7 +323,7 @@ def label_record(
     ``record``: the record with its images if the caller has it, else it is read.
     ``frames``: only these frames. ``again``: also the frames that this detector version
     examined before (else they are skipped). ``stop``: stop between two frames. ``sessions``:
-    the cache of a batch; without it the function reads the session.
+    the cache of ``read_session`` of a batch; without it the function reads the session.
     """
     detector = detector or default_detector()
     version = source_version(detector)
@@ -405,8 +407,9 @@ def label_records(
     stop: threading.Event | None = None,
     progress: Callable[[int, int, RecordOutcome], None] | None = None,
 ) -> BatchOutcome:
-    """``label_record`` for each record, in order (worker thread). The session and its
-    calibration are read one time for the records of a session folder (``SessionCache``)."""
+    """``label_record`` for each record, in order (worker thread). The session is read one
+    time for the records of a session folder; its calibration is read for each record
+    (``SessionCache``)."""
     detector = detector or default_detector()
     sessions = SessionCache()
     batch = BatchOutcome()

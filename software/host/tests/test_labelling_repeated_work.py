@@ -4,15 +4,21 @@ as before (issue #358). ``PlainAnnotations`` has the old search: all the items f
 from __future__ import annotations
 
 import itertools
+import json
+import os
 import random
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
-from label_rig import StoreEditor, copy_session, summary
+from label_rig import StoreEditor, copy_session, current, summary
+from test_calibration_camera import _exact
 
 from flopshot.analysis.types import BallObservation, FrameDetections
+from flopshot.calibration import store as cs
 from flopshot.labelling import finder_labels as fl
 from flopshot.labelling import review
 from flopshot.storage import annotations as an
@@ -160,7 +166,9 @@ def test_the_batch_reads_a_session_one_time_and_writes_the_same_labels(
 
     batch = fl.label_records(StoreEditor(), records, detector=Detector())
     assert [r.error for r in batch.records] == [""] * 5
-    assert calls == [f"{what} {s.name}" for s in (session, other) for what in "sc"]
+    # One read of each session; a new calibration provider for each record.
+    a, b = session.name, other.name
+    assert calls == [f"s {a}", *[f"c {a}"] * 3, f"s {b}", *[f"c {b}"] * 2]
 
     # One record at a time, as before: a read of the session for each record.
     single = copy_session(tmp_path / "two", numbers=(1, 2, 3))
@@ -172,19 +180,134 @@ def test_the_batch_reads_a_session_one_time_and_writes_the_same_labels(
     assert files(session) == files(single)
 
 
-def test_the_batch_reads_the_session_again_after_a_new_session_calibration(
+#: An identifier with no file in the store: the detector then uses the default lens.
+CAMERA_CALIBRATION = "cam-0123456789abcdef"
+
+
+def save_session_calibration(session: Path, calibration_id: str, distance_m: float) -> None:
+    """The file of a session calibration that is valid for the records of the example session."""
+    value = cs.SessionCalibration(
+        session_calibration_id="sc-2026-12-20-1",
+        calibration_id=calibration_id,
+        fixture_id="f",
+        created_utc=datetime(2026, 12, 20, 10, 0, tzinfo=UTC),
+        status="ok",
+        reasons=(),
+        R_unit_fixture=np.eye(3),
+        t_unit_fixture=np.zeros(3),
+        t_unit_cam_b=np.zeros(3),
+        distance_m=distance_m,
+        aim_sigma_deg=0.1,
+        level_sigma_deg=0.1,
+        pointing_sigma_deg=0.1,
+        level_reference="mat",
+        scale_error_ratio=0.0,
+        scale_error_ratio_sigma=None,
+    )
+    folder = session / "calibrations"
+    folder.mkdir(exist_ok=True)
+    text = json.dumps(cs.session_calibration_to_json(value))
+    (folder / f"{value.session_calibration_id}.json").write_text(text, encoding="utf-8")
+
+
+def radii(session: Path) -> list[float]:
+    """The radius of the ball of camera A for each record: it shows the calibration that the
+    detector got."""
+    out = []
+    for n in range(1, 4):
+        (ball,) = current(summary(session, n).folder, type="ball", camera="a", frame=0)
+        out.append(ball.r)
+    return out
+
+
+def batch_of(session: Path, change: Any = None) -> list[float]:
+    """The batch of the records 1 to 3. ``change``: a function that runs after the record 1."""
+
+    def progress(_n: int, _total: int, outcome: Any) -> None:
+        if change is not None and outcome.number == 1:
+            change()
+
+    records = [summary(session, n) for n in (1, 2, 3)]
+    batch = fl.label_records(StoreEditor(), records, detector=Detector(), progress=progress)
+    assert [r.error for r in batch.records] == [""] * 3
+    return radii(session)
+
+
+def test_the_batch_does_not_keep_a_failed_read_of_the_session_calibration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = batch_of(copy_session(tmp_path / "default", numbers=(1, 2, 3)))
+    session = copy_session(tmp_path / "data", numbers=(1, 2, 3))
+    save_session_calibration(session, CAMERA_CALIBRATION, 0.5)
+    failed: list[str] = []
+    real = Path.read_text
+
+    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self.name.startswith("sc-") and not failed:
+            failed.append(self.name)
+            raise PermissionError(13, "a different program uses the file")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    first, second, third = batch_of(session)
+    assert len(failed) == 1
+    assert first == default[0]  # the read failed: the default distance
+    assert second == third == pytest.approx(43.924, abs=0.01)
+    assert second != first
+
+
+def test_the_batch_uses_a_new_session_calibration_from_the_next_record(
     tmp_path: Path, calls: list[str]
 ) -> None:
     session = copy_session(tmp_path, numbers=(1, 2, 3))
+    first, second, third = batch_of(
+        session, lambda: save_session_calibration(session, CAMERA_CALIBRATION, 0.5)
+    )
+    assert first != second
+    assert second == third
+    assert [c[0] for c in calls] == list("sccc")  # one read of the session
+
+
+def test_the_batch_uses_a_camera_calibration_that_arrives_in_the_store(tmp_path: Path) -> None:
+    result = _exact()
+    session = copy_session(tmp_path / "data", numbers=(1, 2, 3))
+    save_session_calibration(session, result.calibration_id, 0.5)
+    store = cs.calibration_root_for(session.parent)
+    first, second, third = batch_of(session, lambda: cs.save_camera_calibration(result, store))
+    assert first == pytest.approx(43.924, abs=0.01)  # the default lens
+    assert second == third == pytest.approx(42.669, abs=0.01)
+
+
+@pytest.mark.parametrize("name", ["session.json", "events.jsonl", "records", "orphans"])
+def test_the_batch_reads_the_session_again_after_a_change(
+    tmp_path: Path, calls: list[str], name: str
+) -> None:
+    session = copy_session(tmp_path, numbers=(1, 2, 3))
+
+    def change() -> None:
+        path = session / name
+        if path.suffix:
+            path.write_bytes(path.read_bytes() + b"\n")
+        else:
+            path.mkdir(exist_ok=True)
+            (path / "new.txt").touch()
+            os.utime(path, ns=(1, 1))  # not dependent on the time resolution of the disk
+
+    batch_of(session, change)
+    assert [c[0] for c in calls] == list("scscc")
+
+
+def test_the_batch_does_not_keep_a_session_that_cannot_be_read(tmp_path: Path) -> None:
+    session = copy_session(tmp_path, numbers=(1, 2, 3))
+    (session / "session.json").rename(session / "x")
 
     def progress(_n: int, _total: int, outcome: Any) -> None:
         if outcome.number == 1:
-            (session / "calibrations").mkdir()
-            (session / "calibrations" / "sc-1.json").write_text("{}", encoding="utf-8")
+            (session / "x").rename(session / "session.json")
 
     records = [summary(session, n) for n in (1, 2, 3)]
-    fl.label_records(StoreEditor(), records, detector=Detector(), progress=progress)
-    assert len(calls) == 4  # the record 1; then the records 2 and 3
+    batch = fl.label_records(StoreEditor(), records, detector=Detector(), progress=progress)
+    assert [r.error.split(":")[0] for r in batch.records] == ["FileNotFoundError", "", ""]
 
 
 def test_a_session_that_cannot_be_read_gives_an_error_for_each_record(tmp_path: Path) -> None:
