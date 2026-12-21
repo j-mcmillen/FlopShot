@@ -790,3 +790,164 @@ def test_a_second_window_does_not_start_a_second_calculation(rendered, tmp_path:
             win.jobs.close()
             win.close()
         rig.close()
+
+
+# ---------------------------------------------------------------------------- issue #345
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_a_closed_calibration_window_is_released(tmp_path: Path) -> None:
+    """Issue #345: a closed window is disconnected, its job runner is closed and the window is
+    deleted. Open and close some times: only one window object stays."""
+    import shiboken6
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from ui_rig import UiRig
+
+    from flopshot.ui import calibration_window as cw
+
+    def live_windows() -> list[cw.CalibrationWindow]:
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        return [w for w in QApplication.allWidgets() if isinstance(w, cw.CalibrationWindow)]
+
+    root = tmp_path / "store"
+    rig = UiRig(tmp_path / "ui")
+    old_dialog = cw._DIALOG
+    cw._DIALOG = None
+    before = live_windows()
+    closed: list[cw.CalibrationWindow] = []
+    try:
+        for _ in range(4):
+            win = cw.open_calibration(rig.window, rig.proxy, calibration_root=root)
+            assert win not in closed and not win.jobs.closed
+            win.sess_status_label.setText("x")
+            win.close()
+            assert win.jobs.closed and cw._DIALOG is None
+            # Disconnected: a new calibration status does not go to the closed window.
+            rig.proxy.events.calibration_status.emit(None)
+            assert win.sess_status_label.text() == "x"
+            closed.append(win)
+        last = cw.open_calibration(rig.window, rig.proxy, calibration_root=root)
+        assert cw.open_calibration(rig.window, rig.proxy, calibration_root=root) is last
+        assert [w for w in live_windows() if w not in before] == [last]
+        assert not any(shiboken6.isValid(w) for w in closed)
+        last.close()
+        assert [w for w in live_windows() if w not in before] == []
+    finally:
+        cw._DIALOG = old_dialog
+        rig.close()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_a_window_closed_during_its_calculation_is_released_at_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #345: a window that is closed during its camera calculation stays until the end of
+    the calculation (``open_calibration`` can show it again), then it is released."""
+    import threading
+
+    import shiboken6
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from ui_rig import UiRig, process_events
+
+    from flopshot.ui import calibration_window as cw
+
+    go = threading.Event()
+
+    def slow_solve(*_args: object, **_kwargs: object) -> object:
+        go.wait(10.0)
+        raise ValueError("stopped by the test")
+
+    monkeypatch.setattr(cw, "solve_picture_folder", slow_solve)
+    folder = tmp_path / "pics"
+    folder.mkdir()
+    rig = UiRig(tmp_path / "ui")
+    old_dialog = cw._DIALOG
+    cw._DIALOG = None
+    try:
+        win = cw.open_calibration(
+            rig.window, rig.proxy, store=FakeStore({}), calibration_root=tmp_path / "store"
+        )
+        win.pair_dir_edit.setText(str(folder))
+        win.rotation_confirm_check.setChecked(True)
+        win.run_camera_calibration_from_dir()
+        assert win.camera_job_running
+        win.close()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        # Kept: hidden, not released, its job runner open, shown again by open_calibration.
+        assert shiboken6.isValid(win) and not win.isVisible() and not win.jobs.closed
+        assert cw.open_calibration(rig.window, rig.proxy) is win
+        win.close()
+        go.set()
+        assert win.jobs.wait_idle(10.0)
+        assert not win.camera_job_running
+        process_events()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not shiboken6.isValid(win)
+        assert cw._DIALOG is None
+    finally:
+        go.set()
+        cw._DIALOG = old_dialog
+        rig.close()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_the_folder_field_is_read_after_the_typing_not_at_each_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #345: the keys in the folder field do not read files; the folder is read after a
+    short time, when the field loses the focus, or when a value of the rotation is read. A text
+    that the program sets is read at once. The store is scanned one time for each refresh."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from ui_rig import UiRig
+
+    import flopshot.calibration.capture as capture_module
+    from flopshot.ui import calibration_window as cw
+
+    folder = _write_pictures(tmp_path / "pics", [])
+    reads: list[Path] = []
+    real_read = capture_module.read_capture_info
+
+    def counted_read(path: Path) -> object:
+        reads.append(Path(path))
+        return real_read(path)
+
+    monkeypatch.setattr(capture_module, "read_capture_info", counted_read)
+    scans: list[object] = []
+    real_scan = cw.scan_camera_calibrations
+
+    def counted_scan(root: object = None) -> object:
+        scans.append(root)
+        return real_scan(root)
+
+    monkeypatch.setattr(cw, "scan_camera_calibrations", counted_scan)
+    rig = UiRig(tmp_path / "ui")
+    win = cw.CalibrationWindow(
+        rig.proxy, calibration_root=tmp_path / "store", store=FakeStore({"a": "0", "b": "0"})
+    )
+    try:
+        assert len(scans) == 1  # one scan, also without active.json (two before #345)
+        win.show()
+        win.pair_dir_edit.setFocus()
+        QTest.keyClicks(win.pair_dir_edit, str(folder))
+        assert reads == []  # no file work at the keys
+        assert win.rotations() == {"a": 180, "b": 180}  # the waiting folder is read now
+        assert reads == [folder]
+        assert not win.rotation_needs_confirmation()
+
+        # The timer reads the folder after the last key.
+        QTest.keyClick(win.pair_dir_edit, Qt.Key.Key_Backspace)
+        QTest.keyClicks(win.pair_dir_edit, str(folder)[-1])
+        assert len(reads) == 1
+        QTest.qWait(cw.FOLDER_CHECK_DELAY_MS + 300)
+        assert len(reads) == 2
+        assert win.rotation_source_label.text() == "From capture.json of the folder."
+
+        # A text that the program sets is read at once.
+        win.pair_dir_edit.setText(str(tmp_path))
+        assert len(reads) == 3 and win.rotation_needs_confirmation()
+    finally:
+        win.close()
+        rig.close()
