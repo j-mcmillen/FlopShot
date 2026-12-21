@@ -24,6 +24,14 @@ from flopshot.ui import tee_settings as tee
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
+
+@pytest.fixture(autouse=True)
+def decode_in_the_ui_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests read the result of a tick at once: the preview decodes in the UI thread.
+    The tests of the decode workers (issue #367) set ``DECODE_IN_WORKER`` True themselves."""
+    monkeypatch.setattr(preview_window, "DECODE_IN_WORKER", False)
+
+
 S = 1_000_000_000
 WIDTH, HEIGHT = 1280, 800
 

@@ -6,6 +6,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -15,6 +16,7 @@ import numpy as np
 import pytest
 import shiboken6
 from PySide6.QtCore import QObject, QRectF, Qt, Signal
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -24,6 +26,13 @@ from flopshot.core.outputs import CameraStatus, SessionEnded
 from flopshot.ui import preview_window as pw
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+
+
+@pytest.fixture(autouse=True)
+def decode_in_the_ui_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests read the result of a tick at once: the preview decodes in the UI thread.
+    The tests of the decode workers (issue #367) set ``DECODE_IN_WORKER`` True themselves."""
+    monkeypatch.setattr(pw, "DECODE_IN_WORKER", False)
 
 
 class FakeEvents(QObject):
@@ -548,3 +557,194 @@ def test_one_update_with_two_noisy_1280x800_jpeg_frames(parent: QWidget) -> None
     # About 15 updates in one second: an update must take much less than 66 ms.
     slowest = slowest_best_update(times, len(frames))
     assert slowest < 0.040, f"best update of the slowest frame {slowest * 1000:.1f} ms"
+
+
+# ----- the decode workers (issue #367) --------------------------------------------------------
+
+
+@pytest.fixture
+def in_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(pw, "DECODE_IN_WORKER", True)
+    yield
+    # No decode thread stays after a test (each window of the test is closed).
+    left = [t.name for t in threading.enumerate() if t.name.startswith("preview-decode-")]
+    assert left == []
+
+
+def settle(window: pw.PreviewWindow) -> None:
+    """Wait until each worker has done its frame, then take the results (one tick)."""
+    for worker in window.workers.values():
+        assert worker.wait_idle(10.0)
+    window.update_frames()
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_the_workers_decode_scale_and_give_the_focus_value(
+    parent: QWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads: list[str] = []
+    real = pw.focus_value
+    monkeypatch.setattr(
+        pw, "focus_value", lambda img: threads.append(threading.current_thread().name) or real(img)
+    )
+    proxy = FakeProxy()
+    grey, jpeg_image = scene(), scene(640, 400)
+    proxy.frames = {"a": grey_frame("a", 1, grey), "b": jpeg_frame("b", 1, jpeg_image)}
+    window = open_window(parent, proxy)
+    window.resize(1000, 400)
+    window.show()
+    assert set(window.workers) == {"a", "b"}
+    window.update_frames()  # the frames go to the workers
+    settle(window)
+    assert sorted(threads) == ["preview-decode-a", "preview-decode-b"]  # not the UI thread
+    feed_a, feed_b = window.feeds["a"], window.feeds["b"]
+    assert feed_a.image is grey  # shown without a copy
+    assert feed_a.focus == pytest.approx(real(grey))
+    assert feed_b.image is not None and feed_b.image.shape == (400, 640)
+    assert np.mean(np.abs(feed_b.image.astype(int) - jpeg_image.astype(int))) < 5
+    # The worker scaled the image for the view: the paint uses it.
+    view = window.views["a"]
+    target = view.image_target()
+    scaled = view._scaled
+    assert isinstance(scaled, QImage)
+    assert (scaled.width(), scaled.height()) == (round(target.width()), round(target.height()))
+    grab = view.grab().toImage()
+    c = grab.pixelColor(grab.width() // 2 + 6, grab.height() // 2 + 6)
+    assert c.red() > 200 and c.blue() > 200
+    window.close()
+    assert previews(proxy) == [True, False]
+    assert all(w.thread is not None and not w.thread.is_alive() for w in window.workers.values())
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_a_worker_keeps_only_the_newest_frame_and_the_counter_counts_each_frame(
+    parent: QWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    go = threading.Event()
+    real = pw.decode_payload
+    decoded: list[int] = []
+
+    def slow(payload: Any, encoding: str, expected: Any = None) -> Any:
+        go.wait(10.0)
+        decoded.append(int(payload[0, 0]))
+        return real(payload, encoding, expected)
+
+    monkeypatch.setattr(pw, "decode_payload", slow)
+    proxy = FakeProxy()
+    window = open_window(parent, proxy)
+    try:
+        for seq in range(1, 31):  # 30 frames in 0.25 s while the worker waits
+            image = np.full((200, 320), seq, np.uint8)
+            proxy.frames = {"a": grey_frame("a", seq, image, t_ns=seq * 8_333_333)}
+            window.update_frames()
+        assert window.feeds["a"].image is None  # no result yet
+        # The frame counter counts each frame that the UI thread read (as before).
+        assert window.feeds["a"].fps.fps == pytest.approx(120.0, rel=0.01)
+        go.set()
+        settle(window)
+        # Frame 1 (in work when the others came) and the newest frame only.
+        assert decoded == [1, 30]
+        assert window.workers["a"].done_count == 2
+        assert window.feeds["a"].image is not None and window.feeds["a"].image[0, 0] == 30
+    finally:
+        go.set()
+        window.close()
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_with_workers_the_old_frame_rule_and_the_errors_do_not_change(
+    parent: QWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [100.0]
+    proxy = FakeProxy()
+    window = pw.PreviewWindow(parent, proxy, clock=lambda: now[0])
+    window.timer.stop()
+    try:
+        proxy.frames = {
+            "a": grey_frame("a", 1, scene(320, 200)),
+            "b": Frame("b", 1, 0, b"\xff\xd8not a jpeg", "jpeg", 640, 400),
+        }
+        window.update_frames()
+        settle(window)
+        assert window.feeds["a"].image is not None
+        assert "did not decode" in (window.feeds["b"].error or "")
+        now[0] += 3.0
+        top, bottom = window.views["a"].overlay_lines()
+        assert "No new image for 3 s" in bottom and "-- fps" in top
+
+        # An exception in the worker: its text, and the worker does the next frame.
+        real = pw.decode_payload
+
+        def broken(payload: Any, encoding: str, expected: Any = None) -> Any:
+            if encoding == "jpeg":
+                raise MemoryError("decoder")
+            return real(payload, encoding, expected)
+
+        monkeypatch.setattr(pw, "decode_payload", broken)
+        proxy.frames["b"] = jpeg_frame("b", 2, scene(320, 200))
+        window.update_frames()
+        settle(window)
+        assert window.feeds["b"].error == "no frame: MemoryError: decoder"
+        monkeypatch.setattr(pw, "decode_payload", real)
+        proxy.frames["b"] = jpeg_frame("b", 3, scene(320, 200))
+        window.update_frames()
+        settle(window)
+        assert window.feeds["b"].image is not None and window.feeds["b"].error is None
+
+        # The camera disappears while a frame is in work: its result is not shown.
+        go_event = threading.Event()
+
+        def held(payload: Any, encoding: str, expected: Any = None) -> Any:
+            go_event.wait(10.0)
+            return real(payload, encoding, expected)
+
+        monkeypatch.setattr(pw, "decode_payload", held)
+        proxy.frames["a"] = grey_frame("a", 2, scene(320, 200))
+        window.update_frames()
+        proxy.frames = {}
+        window.update_frames()
+        assert window.feeds["a"].image is None
+        go_event.set()
+        settle(window)
+        assert window.feeds["a"].image is None
+    finally:
+        window.close()
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_the_ui_thread_of_one_update_with_two_noisy_jpeg_frames_in_workers(
+    parent: QWidget,
+) -> None:
+    """Issue #367: with the workers, the UI thread only reads the frames, takes the results
+    and paints the scaled images. The same frames as the test of review P-7 (UI thread)."""
+    proxy = FakeProxy()
+    window = open_window(parent, proxy)
+    window.resize(1280, 520)
+    window.show()
+    try:
+        rng = np.random.default_rng(5)
+        frames = []
+        for k in range(4):
+            noisy = scene().astype(np.float32) + rng.normal(0, 8, (800, 1280))
+            image = np.clip(cv2.GaussianBlur(noisy, (0, 0), 0.5 + k * 0.3), 0, 255)
+            ok, data = cv2.imencode(".jpg", image.astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 85])
+            assert ok
+            frames.append(data.tobytes())
+        times = []
+        for seq in range(48):
+            data = frames[seq % len(frames)]
+            proxy.frames = {
+                c: Frame(c, seq, seq * 8_333_333, data, "jpeg", 1280, 800) for c in ("a", "b")
+            }
+            for worker in window.workers.values():
+                assert worker.wait_idle(10.0)  # the result of the last frame waits
+            start = time.perf_counter()
+            window.update_frames()  # the new frames go out, the last results come in
+            window.views["a"].grab()
+            window.views["b"].grab()
+            times.append(time.perf_counter() - start)
+        assert window.feeds["a"].image is not None
+        slowest = slowest_best_update(times, len(frames))
+        assert slowest < 0.020, f"best update of the slowest frame {slowest * 1000:.1f} ms"
+    finally:
+        window.close()

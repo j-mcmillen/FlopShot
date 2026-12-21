@@ -31,12 +31,22 @@ The window reads the frames with ``latest_frame(camera)`` from a QTimer in the U
 never touches the link, the camera services or the storage. It decodes and paints a camera
 view only when the camera gives a new frame (or the view changes its size). A JPEG frame
 whose header gives a size other than the size of the frame is not decoded.
+
+The decode is not in the UI thread (issue #367): one worker thread for each camera
+(``FrameWorker``) decodes the JPEG, calculates the focus value and scales the image to the
+size of the view (a ``QImage``; a ``QPixmap`` is only for the UI thread). The worker keeps only
+the newest frame: a frame that waits is replaced by a newer frame. The UI thread counts the
+frames (the frames per second and the time without a new image) when it reads them, as
+before, and takes the result of the worker at the next tick. The workers stop, and the window
+waits for them, when the window closes. ``DECODE_IN_WORKER`` False does the same work in the
+UI thread (for the tests that read the result of a tick at once).
 """
 
 from __future__ import annotations
 
 import contextlib
 import math
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -54,7 +64,6 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
-    QPixmap,
     QResizeEvent,
 )
 from PySide6.QtWidgets import (
@@ -99,6 +108,13 @@ FPS_WINDOW_NS = 1_000_000_000
 STALE_S = 1.0
 # The largest image that the preview decodes (a corrupt JPEG header can give any size).
 MAX_PIXELS = 4096 * 4096
+#: Decode, focus value and scale in one worker thread for each camera (issue #367). False:
+#: in the UI thread at each tick (the tests that read the result of a tick at once).
+DECODE_IN_WORKER = True
+#: The time that the window waits for a worker when it closes.
+WORKER_JOIN_S = 2.0
+#: The format of a scaled image (the format of the screen: a paint without a conversion).
+PAINT_FORMAT = QImage.Format.Format_RGB32
 
 NOTE_TEXT = (
     "The strobe is not armed while this window is open. The cameras are in stream mode. "
@@ -219,6 +235,53 @@ class FpsMeter:
         self._samples.clear()
 
 
+@dataclass(frozen=True, slots=True)
+class DecodedFrame:
+    """The work of one frame (``process_frame``): the grey image and its focus value, or the
+    error text. ``scaled``: the image scaled to the view size ``scaled_for`` (width, height),
+    or None. A ``QImage``, not a ``QPixmap``: the worker thread makes it."""
+
+    sequence: int
+    image: np.ndarray | None = None
+    focus: float | None = None
+    scaled: QImage | None = None
+    scaled_for: tuple[int, int] | None = None
+    error: str | None = None
+
+
+def scale_image(image: np.ndarray, view_size: tuple[int, int]) -> QImage | None:
+    """The image scaled (smooth) to its rectangle in a view of ``view_size``, or None.
+    No ``QPixmap``: a worker thread can call this."""
+    height, width = image.shape
+    target = image_rect(width, height, QRectF(0, 0, view_size[0], view_size[1]))
+    w, h = round(target.width()), round(target.height())
+    if w <= 0 or h <= 0:
+        return None
+    array = image if image.flags.c_contiguous else np.ascontiguousarray(image)
+    scaled = to_qimage(array).scaled(
+        w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
+    # The format of the screen: the paint only copies it (no conversion at each paint).
+    return scaled.convertToFormat(PAINT_FORMAT)
+
+
+def process_frame(frame: Frame, view_size: tuple[int, int] | None = None) -> DecodedFrame:
+    """Decode a frame, calculate its focus value and, with ``view_size``, scale it (no Qt
+    object of the UI thread: the worker thread calls this). An exception goes to the caller."""
+    image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
+    if image is None:
+        error = f"frame {frame.sequence}: the {frame.encoding} image did not decode"
+        return DecodedFrame(frame.sequence, error=error)
+    focus = focus_value(image)
+    scaled = scale_image(image, view_size) if view_size is not None else None
+    return DecodedFrame(frame.sequence, image, focus, scaled, view_size if scaled else None)
+
+
+def error_text(exc: BaseException) -> str:
+    """The text of a frame that raised (the feed shows it)."""
+    return f"no frame: {type(exc).__name__}: {exc}"
+
+
 @dataclass
 class CameraFeed:
     """The preview state of one camera: last frame, image, focus, fps and status."""
@@ -232,33 +295,51 @@ class CameraFeed:
     last_new_s: float | None = None
     status_text: str = "Status not known."
     error: str | None = None
+    #: Changes when the camera gives no frame: a result of the worker for an older frame is
+    #: then not shown.
+    generation: int = 0
 
-    def update(self, frame: Frame | None, now_s: float) -> bool:
-        """Take the newest frame. Returns True if the view must paint again (a new image,
-        or a frame that did not decode: its error text)."""
+    def take(self, frame: Frame | None, now_s: float) -> str:
+        """Take the newest frame of the camera: "new" (a new frame to decode), "cleared"
+        (no frame now: the image is removed) or "same" (nothing to do). The frame counter
+        (fps) and the time of the last new frame change here, in the UI thread."""
         if frame is None:
+            self.generation += 1
             if self.image is not None:
                 self.image = None
                 self.sequence = None
                 self.focus = None
                 self.fps.reset()
-                return True
-            return False
+                return "cleared"
+            return "same"
         if frame.sequence == self.sequence:
-            return False  # the same frame (also one that did not decode): no second decode
+            return "same"  # the same frame (also one that did not decode): no second decode
         # The sequence first: a frame that raises or does not decode is not tried again.
         self.sequence = frame.sequence
         self.last_new_s = now_s
         self.fps.add(frame.t_ns, frame.sequence)
-        image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
-        if image is None:
-            self.error = f"frame {frame.sequence}: the {frame.encoding} image did not decode"
-            return True
+        return "new"
+
+    def apply(self, done: DecodedFrame) -> None:
+        """Show the result of a decoded frame: the image and its focus value, or its error."""
+        if done.image is None:
+            self.error = done.error
+            return
         self.error = None
-        self.image = image
-        self.focus = focus_value(image)
-        self.best.add(self.focus)
-        return True
+        self.image = done.image
+        self.focus = done.focus
+        if done.focus is not None:
+            self.best.add(done.focus)
+
+    def update(self, frame: Frame | None, now_s: float) -> bool:
+        """Take the newest frame and decode it in this thread. Returns True if the view must
+        paint again (a new image, or a frame that did not decode: its error text)."""
+        state = self.take(frame, now_s)
+        if state == "new":
+            assert frame is not None
+            self.apply(process_frame(frame))
+            return True
+        return state == "cleared"
 
     def stale_s(self, now_s: float) -> float | None:
         """Seconds since the last new frame, if more than STALE_S."""
@@ -266,6 +347,96 @@ class CameraFeed:
             return None
         age = now_s - self.last_new_s
         return age if age > STALE_S else None
+
+
+class FrameWorker:
+    """One worker thread of one camera (issue #367): it runs ``process_frame`` for the newest
+    frame that the UI thread gives it. A frame that waits is replaced by a newer frame, and a
+    result that the UI thread did not take is replaced by a newer result. The thread starts at
+    the first frame. ``stop`` ends it and waits for it. No Qt object of the UI thread here."""
+
+    def __init__(self, camera: str) -> None:
+        self.camera = camera
+        self._cond = threading.Condition()
+        self._job: tuple[int, Frame, tuple[int, int] | None] | None = None
+        self._result: tuple[int, DecodedFrame] | None = None
+        self._stopped = False
+        self._busy = False  # a frame is in work
+        self._thread: threading.Thread | None = None
+        #: The number of frames that the worker did (for the tests).
+        self.done_count = 0
+
+    @property
+    def thread(self) -> threading.Thread | None:
+        return self._thread
+
+    def submit(self, generation: int, frame: Frame, view_size: tuple[int, int] | None) -> bool:
+        """Give the newest frame to the worker (it replaces a frame that waits). False after
+        ``stop``."""
+        with self._cond:
+            if self._stopped:
+                return False
+            self._job = (generation, frame, view_size)
+            if self._thread is None:
+                self._thread = threading.Thread(
+                    target=self._run, name=f"preview-decode-{self.camera}", daemon=True
+                )
+                self._thread.start()
+            self._cond.notify()
+        return True
+
+    def take(self) -> tuple[int, DecodedFrame] | None:
+        """The newest result (generation, result) that the UI thread did not take, or None."""
+        with self._cond:
+            result, self._result = self._result, None
+        return result
+
+    def wait_idle(self, timeout: float = 5.0) -> bool:
+        """For the tests: wait until the worker has no frame. False after ``timeout``."""
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while self._job is not None or self._busy:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self._cond.wait(left)
+        return True
+
+    def stop(self, timeout: float = WORKER_JOIN_S) -> bool:
+        """End the thread (a frame that waits is dropped) and wait for it. True if it ended.
+        A frame in work completes first (its result is not used)."""
+        with self._cond:
+            self._stopped = True
+            self._job = None
+            self._result = None
+            self._cond.notify_all()
+            thread = self._thread
+        if thread is None or thread is threading.current_thread():
+            return True
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while self._job is None and not self._stopped:
+                    self._cond.wait()
+                if self._stopped:
+                    return
+                assert self._job is not None
+                generation, frame, view_size = self._job
+                self._job = None
+                self._busy = True
+            try:
+                result = process_frame(frame, view_size)
+            except Exception as exc:  # a bad frame must not end the worker
+                result = DecodedFrame(frame.sequence, error=error_text(exc))
+            with self._cond:
+                self._busy = False
+                self.done_count += 1
+                if not self._stopped:
+                    self._result = (generation, result)
+                self._cond.notify_all()
 
 
 # ----- Qt -------------------------------------------------------------------------------------
@@ -297,7 +468,8 @@ class CameraView(QWidget):
         self._clock = clock
         self._qimage: QImage | None = None
         self._array: np.ndarray | None = None  # keeps the memory of _qimage
-        self._scaled: QPixmap | None = None  # the image at the size of the view
+        #: The image at the size of the view (of the worker, or scaled here after a resize).
+        self._scaled: QImage | None = None
         self._painted_lines: tuple[str, str] | None = None
         # Tee zone tool: the zone (image pixels), saved or not, the detector result, and the
         # callback for a zone that the user draws (camera, zone).
@@ -310,14 +482,20 @@ class CameraView(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
 
-    def image_changed(self) -> None:
+    def view_size(self) -> tuple[int, int]:
+        """The size of the view (width, height): the worker scales the image for it."""
+        return self.width(), self.height()
+
+    def image_changed(self, scaled: QImage | None = None) -> None:
+        """The feed has a new image (or none). ``scaled``: the image already scaled to its
+        rectangle in this view (by the worker), or None (scaled at the paint)."""
         image = self.feed.image
         if image is None:
             self._qimage = self._array = None
         else:
             self._array = image if image.flags.c_contiguous else np.ascontiguousarray(image)
             self._qimage = to_qimage(self._array)
-        self._scaled = None
+        self._scaled = scaled if image is not None else None
         self.update()
 
     def texts_changed(self) -> bool:
@@ -377,8 +555,9 @@ class CameraView(QWidget):
         self._press = None
         super().mouseReleaseEvent(event)
 
-    def _scaled_pixmap(self, target: QRectF) -> QPixmap | None:
-        """The image scaled to ``target`` once for each new frame or size (smooth)."""
+    def _scaled_image(self, target: QRectF) -> QImage | None:
+        """The image scaled to ``target`` once for each new frame or size (smooth). The worker
+        gives it for a new frame; after a change of the size of the view, it is scaled here."""
         if self._qimage is None:
             return None
         width, height = round(target.width()), round(target.height())
@@ -386,13 +565,12 @@ class CameraView(QWidget):
             return None
         cached = self._scaled
         if cached is None or (cached.width(), cached.height()) != (width, height):
-            scaled = self._qimage.scaled(
+            cached = self._qimage.scaled(
                 width,
                 height,
                 Qt.AspectRatioMode.IgnoreAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
-            )
-            cached = QPixmap.fromImage(scaled)
+            ).convertToFormat(PAINT_FORMAT)
             self._scaled = cached
         return cached
 
@@ -423,15 +601,15 @@ class CameraView(QWidget):
             area = QRectF(self.rect())
             top, bottom = self.overlay_lines()
             self._painted_lines = (top, bottom)
-            pixmap = None
+            scaled = None
             target = QRectF()
             if self._qimage is not None:
                 target = image_rect(self._qimage.width(), self._qimage.height(), area)
-                pixmap = self._scaled_pixmap(target)
-            if pixmap is None:
+                scaled = self._scaled_image(target)
+            if scaled is None:
                 self._paint_no_image(painter, area)
             else:
-                painter.drawPixmap(target.topLeft(), pixmap)
+                painter.drawImage(target.topLeft(), scaled)
                 self._paint_cross(painter, target)
                 self._paint_focus_bar(painter, target)
                 assert self._qimage is not None
@@ -516,6 +694,10 @@ class PreviewWindow(QDialog):
 
         self.feeds = {c: CameraFeed(c) for c in CAMERAS}
         self.views = {c: CameraView(self.feeds[c], clock, self) for c in CAMERAS}
+        #: One decode worker for each camera (issue #367); empty: decode in the UI thread.
+        self.workers: dict[CameraId, FrameWorker] = (
+            {c: FrameWorker(c) for c in CAMERAS} if DECODE_IN_WORKER else {}
+        )
         self.zone_rows = {c: ZoneRow(c, self) for c in CAMERAS}
         self._image_sizes: dict[CameraId, tuple[int, int]] = {}
         #: (time, radius) of the last balls in the zone of each camera (review finding M2).
@@ -620,15 +802,33 @@ class PreviewWindow(QDialog):
         for camera in CAMERAS:
             feed = self.feeds[camera]
             view = self.views[camera]
+            worker = self.workers.get(camera)
+            scaled: QImage | None = None
             try:
                 frame = self.proxy.latest_frame(camera)
-                changed = feed.update(frame, now)
+                if worker is None:
+                    changed = feed.update(frame, now)
+                else:
+                    state = feed.take(frame, now)
+                    if state == "new":
+                        assert frame is not None
+                        worker.submit(feed.generation, frame, view.view_size())
+                    changed = state == "cleared"
             except Exception as exc:  # the app ended, the camera service is gone, a bad frame
-                feed.error = f"no frame: {type(exc).__name__}: {exc}"
+                feed.error = error_text(exc)
                 changed = True
+            if worker is not None:
+                # The newest result of the worker (an older frame of this generation is OK:
+                # the worker gives the frames in their order).
+                taken = worker.take()
+                if taken is not None and taken[0] == feed.generation:
+                    feed.apply(taken[1])
+                    if taken[1].image is not None:
+                        scaled = taken[1].scaled
+                    changed = True
             if changed:
                 self._feed_detector(camera, now)
-                view.image_changed()
+                view.image_changed(scaled)
             elif view.texts_changed():
                 view.update()
 
@@ -863,7 +1063,18 @@ class PreviewWindow(QDialog):
         self._finished = True
         self.timer.stop()
         self._disconnect()
-        self.proxy.command(cmd.SetPreview(open=False))
+        try:
+            self.proxy.command(cmd.SetPreview(open=False))
+        finally:
+            self.stop_workers()
+
+    def stop_workers(self) -> bool:
+        """End the decode workers and wait for them (``WORKER_JOIN_S`` each at most). True if
+        each ended. A frame in work completes first; its result is not used."""
+        ended = True
+        for worker in self.workers.values():
+            ended = worker.stop() and ended
+        return ended
 
     def done(self, result: int) -> None:
         # Esc, the Close button and the window close button all come here (QDialog.reject).
