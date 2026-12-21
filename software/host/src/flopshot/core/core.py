@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from flopshot.calibration.store import calibration_root_for
-from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, Frame
+from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import rotations_differ_text
 from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
@@ -65,17 +65,10 @@ from flopshot.core.assembly import ShotAssembly
 from flopshot.core.calibration import CAL_TAGS, CalibrationManager
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
+from flopshot.core.controls import CameraControls
+from flopshot.core.controls import camera_controls as camera_controls  # the tests use it here
 from flopshot.core.counts import SessionCounter
 from flopshot.core.dumping import DumpManager
-from flopshot.core.exposure import (
-    CameraExposureCheck,
-    FlashSequenceKey,
-    assess_camera_exposure,
-    exposure_us_from_log2,
-    flash_sequence,
-    format_us,
-    is_log2_s_unit,
-)
 from flopshot.core.frames import FrameSource
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
@@ -274,17 +267,8 @@ class Core:
         self.preview_open = False
         self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
         self._camera_devices: dict[str, CameraDevice | None] = {}
-        self._camera_settings: dict[str, dict[str, Any] | None] = {}
-        # Cameras whose settings in session.json wait for the first frame (pixels, format).
-        self._settings_after_frame: set[CameraId] = set()
-        # SetCameraControls: for each camera, in order, the settings before the change and the
-        # wanted controls, until the camera service applies them (one event each).
-        self._controls_wanted: dict[CameraId, list[_ControlChange]] = {}
-        # Cameras that got controls while not connected: session.json again at the connect.
-        self._controls_at_connect: set[CameraId] = set()
-        # Exposure auto-tune and warning guards (issue #222): prevent retry loops and spam.
-        self._exposure_tune_blocked: dict[CameraId, tuple[FlashSequenceKey, int]] = {}
-        self._exposure_unverified_warned: dict[CameraId, tuple[str, object]] = {}
+        # The camera controls and the automatic exposure (core/controls.py).
+        self.controls = CameraControls(self)
         self._shown_warnings: set[tuple[int | None, str]] = set()
         self.current = current or Current()
 
@@ -514,7 +498,7 @@ class Core:
             self.arm.on_tick(now)
             self.tee.on_tick(now)
             self._preview_mode_after_record()
-            self._camera_settings_after_first_frame()
+            self.controls.on_tick()
             self._check_stale(now)
         except Exception as exc:
             log.exception("core: error in the timer tick")
@@ -1072,7 +1056,7 @@ class Core:
         self.controller_settings = dict(settings)
         if self.session_settings is None:
             self.session_settings = dict(settings)
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
         # The tee watcher settings are not restored: the tee watcher sends them in IDLE and
@@ -1111,7 +1095,7 @@ class Core:
                 self.info("controller", f"setting {name}: {old} -> {new} (session value)")
             else:
                 self.error("controller", f"setting {name} not set again to {new}: {text}")
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     # ================================================================== cameras and frames
 
@@ -1150,36 +1134,16 @@ class Core:
             self.camera_modes[camera] = mode
         if ev.kind == "connected":
             self.camera_connected[camera] = True
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
             self.tee.on_camera_connected(camera)
             self._camera_known(camera, ev.detail)
-            # Drain only changes that were queued before a disconnect/stop and applied by
-            # CameraService._wait_and_open; leave newly queued post-connect changes intact.
-            queued = self._controls_wanted.get(camera)
-            while queued:
-                idx = next((i for i, item in enumerate(queued) if item.at_connect), None)
-                if idx is None:
-                    break
-                self._controls_applied(camera, index=idx)
-            if camera in self._controls_at_connect:
-                self._controls_at_connect.discard(camera)
-                self._settings_after_frame.add(camera)  # the settings of the camera again
-            cam_settings = dict(self.frames.settings(camera) or ev.detail.get("settings") or {})
-            self._check_camera_exposure(camera, settings=cam_settings)
+            self.controls.on_connected(camera, ev.detail.get("settings"))
         elif ev.kind in ("disconnected", "stopped"):
             self.camera_connected[camera] = False
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
-            queued = self._controls_wanted.get(camera)
-            if queued:
-                queued[:] = [dataclasses.replace(item, at_connect=True) for item in queued]
+            self.controls.on_disconnected(camera)
         elif ev.kind == "controls":
-            applied = self._controls_applied(camera)
-            self._on_controls_applied_exposure(camera, applied)
+            self.controls.on_applied(camera, ev.detail)
         elif ev.kind == "error" and ev.detail.get("what") == "controls":
-            failed = self._controls_failed(camera)
-            self._on_controls_failed_exposure(camera, failed, ev)
+            self.controls.on_failed(camera, ev.detail, ev.text)
         self.emit(
             out.CameraStatus(
                 ev.t_ns, camera, self.camera_connected[camera], self.camera_modes[camera], ev.text
@@ -1198,9 +1162,7 @@ class Core:
             if isinstance(device, dict)
             else None
         )
-        settings = detail.get("settings")
-        self._camera_settings[camera] = dict(settings) if isinstance(settings, dict) else None
-        self._settings_after_frame.add(camera)
+        self.controls.first_settings(camera, detail.get("settings"))
         self._write_session_cameras()
         self._check_rotations()
 
@@ -1215,25 +1177,22 @@ class Core:
             return
         self.warn("cameras", rotations_differ_text(a, b))
 
+    @property
+    def _camera_settings(self) -> dict[CameraId, dict[str, Any] | None]:
+        """The last known settings of each camera (the manager of the controls keeps them)."""
+        return self.controls.settings
+
+    def jsonl_camera_setting(self, camera: CameraId, name: str, old: object, new: object) -> None:
+        self._jsonl("settings", f"camera_{camera}", name, old, new)
+
+    def write_camera_settings(self) -> None:
+        self._write_session_cameras()
+
     def _write_session_cameras(self) -> None:
         devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
         self.calibration.on_camera_settings()  # the rotation check of the camera calibration
-
-    def _camera_settings_after_first_frame(self) -> None:
-        """session.json ``cameras.<x>.settings`` again after the first frame of the camera:
-        the service knows ``pixels``, ``format`` and ``frame_note`` only then."""
-        if not self._settings_after_frame:
-            return
-        for camera in sorted(self._settings_after_frame):
-            settings = self.frames.settings(camera)
-            if not settings or settings.get("pixels") is None:
-                continue
-            self._settings_after_frame.discard(camera)
-            self._camera_settings[camera] = dict(settings)
-            self._write_session_cameras()
-            self._check_camera_exposure(camera, settings=settings)
 
     # ================================================================== storage results
 
@@ -1504,7 +1463,7 @@ class Core:
         elif isinstance(c, cmd.ChangeSetting):
             self._change_setting(c.name, c.value)
         elif isinstance(c, cmd.SetCameraControls):
-            self._set_camera_controls(c.camera, c.controls)
+            self.controls.request(c.camera, c.controls)
         elif isinstance(c, cmd.Reconnect):
             self._reconnect(c.target)
         elif isinstance(c, cmd.ReleaseController):
@@ -1754,7 +1713,7 @@ class Core:
             self.session_settings = dict(reply.ack.settings)
         self._emit_settings(reply, "")
         self.arm.publish()
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     def _on_setting_changed(self, done: JobDone) -> None:
         name = str(done.data.get("name"))
@@ -1796,11 +1755,11 @@ class Core:
         if get is None or settings is None:
             why = change.get_error or (get.text if get is not None else "no answer")
             self.warn("controller", f"the settings were not read after 'set': {why}")
-            self._check_camera_exposures()
+            self.controls.check_exposures()
             return
         self._emit_settings(get, set_reply.text if set_reply is not None else "")
         self.arm.publish()  # auto_limit_s can change auto_end_ns
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     def _session_setting(self, name: str, new: object, old: object) -> None:
         """A controller setting of the session changed: design 7.2 step 4 restores it."""
@@ -1818,269 +1777,6 @@ class Core:
                 text,
             )
         )
-
-    def _effective_camera_settings(self, camera: CameraId) -> dict[str, Any]:
-        settings = dict(self.frames.settings(camera) or {})
-        if not settings and isinstance(self._camera_settings.get(camera), dict):
-            settings = dict(self._camera_settings[camera] or {})
-        return settings
-
-    def _check_camera_exposures(self) -> None:
-        """Verify exposure on connected cameras against the controller flash sequence."""
-        for camera in CAMERA_IDS:
-            if self.frames.connected(camera):
-                self._check_camera_exposure(camera)
-
-    def _check_camera_exposure(
-        self, camera: CameraId, *, settings: dict[str, Any] | None = None
-    ) -> None:
-        """Raise camera exposure if shorter than required or if auto exposure is active."""
-        cam_settings = (
-            dict(settings) if settings is not None else self._effective_camera_settings(camera)
-        )
-        check = assess_camera_exposure(self.controller_settings, cam_settings)
-        seq = check.sequence
-        if seq is None or check.state == "unknown_flash":
-            return
-        if check.state == "ok":
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
-            return
-        if check.state in ("unsupported_unit", "unreadable"):
-            key: tuple[str, object] = (
-                check.state,
-                check.exposure_unit if check.state == "unsupported_unit" else None,
-            )
-            if self._exposure_unverified_warned.get(camera) == key:
-                return
-            self._exposure_unverified_warned[camera] = key
-            min_us_text = format_us(seq.min_exposure_us)
-            if check.state == "unsupported_unit":
-                unit_text = (
-                    repr(check.exposure_unit) if check.exposure_unit is not None else "missing"
-                )
-                self.warn(
-                    f"camera_{camera}",
-                    f"Camera {camera.upper()}: cannot check or adjust exposure because its "
-                    f"exposure unit ({unit_text}) is not supported (requires log2 s). Minimum "
-                    f"for the controller flash sequence: {min_us_text} "
-                    f"(exposure >= {seq.min_log2}).",
-                )
-            else:
-                self.warn(
-                    f"camera_{camera}",
-                    f"Camera {camera.upper()}: could not read current exposure; cannot verify "
-                    f"the {min_us_text} minimum (exposure >= {seq.min_log2}) for the "
-                    "controller flash sequence.",
-                )
-            return
-        # state == "needs_tune"
-        for pending in self._controls_wanted.get(camera, ()):
-            if "exposure" in pending.wanted and (
-                pending.auto_target == seq.min_log2 or pending.wanted["exposure"] >= seq.min_log2
-            ):
-                return
-        if self._exposure_tune_blocked.get(camera) == (seq.key, seq.min_log2):
-            return
-        controls = {"exposure": float(seq.min_log2)}
-        before = dict(self.frames.settings(camera) or cam_settings)
-        queued = self._controls_wanted.setdefault(camera, [])
-        for earlier in queued:
-            before.update(earlier.wanted)
-        min_us_text = format_us(seq.min_exposure_us)
-        target_us_text = format_us(exposure_us_from_log2(seq.min_log2))
-        try:
-            self.frames.set_controls(camera, controls)
-        except Exception as exc:
-            self._exposure_tune_blocked[camera] = (seq.key, seq.min_log2)
-            self.warn(
-                f"camera_{camera}",
-                f"Camera {camera.upper()}: could not raise exposure to {seq.min_log2} "
-                f"({target_us_text}) for the controller flash sequence ({min_us_text}): {exc}",
-            )
-            return
-        queued.append(
-            _ControlChange(
-                before,
-                controls,
-                auto_target=seq.min_log2,
-                auto_seq_key=seq.key,
-            )
-        )
-        reason = _exposure_tune_reason(check, min_us_text)
-        self.info(
-            f"camera_{camera}",
-            f"Camera {camera.upper()}: set exposure to {seq.min_log2} ({target_us_text}) "
-            f"because {reason}; controller flash sequence requires at least {min_us_text} "
-            f"(exposure >= {seq.min_log2}).",
-        )
-        if not self.frames.connected(camera):
-            self._controls_applied(camera, index=len(queued) - 1)  # the entry added above
-
-    def _on_controls_applied_exposure(self, camera: CameraId, applied: _ControlChange) -> None:
-        """Verify exposure readback after controls apply; warn once without retrying on failure."""
-        if not self.frames.connected(camera):
-            return
-        if any("exposure" in item.wanted for item in self._controls_wanted.get(camera, ())):
-            return
-        seq = flash_sequence(self.controller_settings)
-        if seq is None:
-            return
-        check = assess_camera_exposure(
-            self.controller_settings, self._effective_camera_settings(camera)
-        )
-        if check.state == "ok":
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
-            return
-        if applied.auto_target is not None and applied.auto_seq_key == seq.key:
-            self._exposure_tune_blocked[camera] = (seq.key, seq.min_log2)
-            if check.state in ("unreadable", "unsupported_unit"):
-                unit = check.exposure_unit if check.state == "unsupported_unit" else None
-                self._exposure_unverified_warned[camera] = (check.state, unit)
-            reason = _exposure_readback_reason(check, seq.min_log2)
-            self.warn(
-                f"camera_{camera}",
-                f"Camera {camera.upper()}: automatic exposure adjustment to {seq.min_log2} "
-                f"({format_us(exposure_us_from_log2(seq.min_log2))}) was not confirmed "
-                f"({reason}); controller flash sequence requires "
-                f"{format_us(seq.min_exposure_us)}.",
-            )
-            return
-        self._check_camera_exposure(camera)
-
-    def _on_controls_failed_exposure(
-        self, camera: CameraId, failed: _ControlChange | None, ev: CameraEvent
-    ) -> None:
-        if not self.frames.connected(camera):
-            return
-        if any("exposure" in item.wanted for item in self._controls_wanted.get(camera, ())):
-            return
-        seq = flash_sequence(self.controller_settings)
-        if (
-            failed is not None
-            and failed.auto_target is not None
-            and seq is not None
-            and failed.auto_seq_key == seq.key
-        ):
-            self._exposure_tune_blocked[camera] = (seq.key, seq.min_log2)
-            err = ev.detail.get("error") or ev.text
-            self.warn(
-                f"camera_{camera}",
-                f"Camera {camera.upper()}: automatic exposure adjustment to {seq.min_log2} "
-                f"({format_us(exposure_us_from_log2(seq.min_log2))}) failed ({err}); "
-                f"controller flash sequence requires {format_us(seq.min_exposure_us)}.",
-            )
-            return
-        self._check_camera_exposure(camera)
-
-    def _set_camera_controls(self, camera: str, controls: object) -> None:
-        if camera not in ("a", "b"):
-            self.message("error", "camera", f"unknown camera {camera!r}")
-            return
-        clean = camera_controls(controls)
-        if clean is None:
-            self.message("error", f"camera_{camera}", f"camera controls not valid: {controls!r}")
-            return
-        cam: CameraId = "a" if camera == "a" else "b"
-        seq = flash_sequence(self.controller_settings)
-        if "exposure" in clean and seq is not None:
-            current = self._effective_camera_settings(cam)
-            unit = current.get("exposure_unit")
-            check_log2 = is_log2_s_unit(unit) or (not self.frames.connected(cam) and unit is None)
-            if check_log2 and clean["exposure"] < seq.min_log2:
-                min_us_text = format_us(seq.min_exposure_us)
-                target_us_text = format_us(exposure_us_from_log2(seq.min_log2))
-                # Atomic refusal: keep camera settings consistent when a request asks for an
-                # exposure shorter than the controller flash sequence (for example with gain).
-                text = (
-                    f"Camera {cam.upper()}: exposure {clean['exposure']:g} is below the "
-                    f"{min_us_text} minimum for the controller flash settings (requires "
-                    f"exposure >= {seq.min_log2}, at least {target_us_text}). Nothing was set."
-                )
-                self.message("error", f"camera_{cam}", text)
-                mode = self.frames.mode(cam)
-                self.emit(
-                    out.CameraStatus(
-                        self.clock.now_ns(),
-                        cam,
-                        self.frames.connected(cam),
-                        mode if mode in ("stream", "trigger") else self.camera_modes.get(cam),
-                        text,
-                    )
-                )
-                return
-        before = dict(self.frames.settings(cam) or {})
-        queued = self._controls_wanted.setdefault(cam, [])
-        for earlier in queued:  # the changes that the service did not apply yet
-            before.update(earlier.wanted)
-        try:
-            self.frames.set_controls(cam, clean)
-        except Exception as exc:
-            self.message("error", f"camera_{camera}", f"camera controls not set: {exc}")
-            return
-        queued.append(_ControlChange(before, clean))
-        if not self.frames.connected(cam):
-            # The service keeps the controls and sets them when the camera connects. Only the
-            # entry added above is done: an older entry waits for the connect (issue #338).
-            self._controls_applied(cam, index=len(queued) - 1)
-            self.emit(
-                out.CameraStatus(
-                    self.clock.now_ns(),
-                    cam,
-                    False,
-                    self.camera_modes.get(cam),
-                    f"Camera {cam.upper()} is not connected. The app sets the controls when "
-                    "it connects.",
-                )
-            )
-
-    def _controls_applied(self, camera: CameraId, *, index: int = 0) -> _ControlChange:
-        """events.jsonl ``settings`` events and session.json ``cameras.<x>.settings``.
-
-        A connected camera: the settings that the camera service read back. A camera that is
-        not connected: the last settings with the wanted controls (set at the connect).
-        """
-        queued = self._controls_wanted.get(camera)
-        item = queued.pop(index) if queued and 0 <= index < len(queued) else _ControlChange({}, {})
-        before, wanted = item.before, item.wanted
-        settings = dict(self.frames.settings(camera) or {})
-        connected = self.frames.connected(camera)
-        if not connected:
-            settings.update(wanted)
-        for name, value in wanted.items():
-            new = value if not connected else settings.get(name, value)
-            if before.get(name) != new:
-                self._jsonl("settings", f"camera_{camera}", name, before.get(name), new)
-        if (
-            "exposure" in wanted
-            and connected
-            and before.get("exposure_auto") is not None
-            and settings.get("exposure_auto") is not None
-            and before.get("exposure_auto") != settings.get("exposure_auto")
-        ):
-            self._jsonl(
-                "settings",
-                f"camera_{camera}",
-                "exposure_auto",
-                before.get("exposure_auto"),
-                settings.get("exposure_auto"),
-            )
-        self._camera_settings[camera] = settings
-        self._write_session_cameras()
-        if connected:
-            self._settings_after_frame.add(camera)  # again with the next frame (pixels)
-        else:
-            # The service of a camera that is not connected has old settings: no rewrite
-            # from them. The settings are read again after the next connect.
-            self._settings_after_frame.discard(camera)
-            self._controls_at_connect.add(camera)
-        return item
-
-    def _controls_failed(self, camera: CameraId) -> _ControlChange | None:
-        """The camera service could not set the oldest change: no settings event for it."""
-        queued = self._controls_wanted.get(camera)
-        return queued.pop(0) if queued else None
 
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""
@@ -2481,22 +2177,6 @@ def setting_ranges(ranges: dict[str, Any] | None) -> dict[str, dict]:
     return result
 
 
-def camera_controls(controls: object) -> dict[str, float] | None:
-    """The camera controls as names and finite numbers, or None if they are not valid."""
-    if not isinstance(controls, dict) or not controls:
-        return None
-    clean: dict[str, float] = {}
-    for name, value in controls.items():
-        if not isinstance(name, str) or not name:
-            return None
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            return None
-        if not math.isfinite(value):
-            return None
-        clean[name] = float(value)
-    return clean
-
-
 def _stored_arm_time(session: Session) -> int | None:
     """``settings.arm_time_s`` of session.json if it is valid (a session opened again)."""
     settings = session.info.extra.get("settings")
@@ -2546,41 +2226,6 @@ def finish_session(
         except Exception as close_exc:
             text += f"; the session close failed too: {close_exc}"
         return session.info, text if error is None else f"{error}; {text}"
-
-
-@dataclass(frozen=True, slots=True)
-class _ControlChange:
-    before: dict[str, Any]
-    wanted: dict[str, float]
-    auto_target: int | None = None
-    auto_seq_key: FlashSequenceKey | None = None
-    at_connect: bool = False
-
-
-def _exposure_tune_reason(check: CameraExposureCheck, min_us_text: str) -> str:
-    parts: list[str] = []
-    if check.exposure_auto is True:
-        parts.append("auto exposure was on")
-    if (
-        check.exposure is not None
-        and check.sequence is not None
-        and check.exposure < check.sequence.min_log2
-    ):
-        parts.append(
-            f"exposure {check.exposure:g} ({format_us(exposure_us_from_log2(check.exposure))}) "
-            f"was below {min_us_text}"
-        )
-    return " and ".join(parts) if parts else f"exposure was below {min_us_text}"
-
-
-def _exposure_readback_reason(check: CameraExposureCheck, target_log2: int) -> str:
-    if check.state == "unsupported_unit":
-        return f"unsupported exposure unit {check.exposure_unit!r}"
-    if check.state == "unreadable" or check.exposure is None:
-        return "exposure readback is not available"
-    if check.exposure_auto is True:
-        return f"exposure_auto stayed True (exposure {check.exposure:g})"
-    return f"readback is {check.exposure:g} (requires >= {target_log2})"
 
 
 @dataclass(frozen=True, slots=True)
