@@ -39,7 +39,7 @@ The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two soc
 | `GolfSim.pretty/` | Project footprint library: the emitter (`LED_JNJ_3838_3P`), the PD controller's package, the rev O electret microphone (`Electret_D6.0mm_P2.00mm_THT`), the FlopShot artwork (`FlopShot_Logo`, for use by hand; the board does not use it); the OSRAM emitter, the ZTS6117 microphone, the radar module and the tooling hole are kept for the archived boards. |
 | `GolfSim.kicad_sym` | Project symbol library: the CH224A PD controller (the symbol keeps its old name, CH224K; the two parts share a pinout), the MOSFET symbol `Q_NMOS_GDS` (rev O: no longer in KiCad 10's library), and for the archived boards the ZTS6117 microphone, the K-LC2 radar module and the PCM1808 converter. |
 | `fp-lib-table`, `sym-lib-table` | Tell KiCad where the two project libraries are. |
-| `generator/` | The Python scripts that produced the rev O schematic and board. The scripts of the earlier revisions are in `archive/rev-*/generator/` (see "Regenerating the schematic and the board"). |
+| `generator/` | The Python scripts that produced the rev O schematic and board, and the eye-safety calculations of `docs/safety.md`. The scripts of the earlier revisions are in `archive/rev-*/generator/` (see "Regenerating the schematic and the board"). |
 
 The schematic is written in KiCad 7 format with symbols from KiCad 10's libraries; the board was made with KiCad 10's Python module, so open rev O in KiCad 10. The archived revisions open in KiCad 7 or later.
 
@@ -400,8 +400,8 @@ The review compared the placement file with JLCPCB's own footprint for each part
 | Q1, U14 (TO-252) | | moved 1.89 mm | Off centre, toward the tab |
 | J1 (USB-C socket) | | moved 1.43 mm | Off centre, toward the edge |
 
-- **Cause:** `jlcfab.py` (now `archive/rev-N/generator/jlcfab.py`) corrected rotations by package name. JLCPCB has several footprints per package, drawn in different orientations and with different origins. For the bank capacitor, JLCPCB's footprint has the positive pad on the same side as KiCad's, so the usual half turn for electrolytic cans reversed it.
-- **Fix:** the corrections are now keyed on the JLCPCB part number, each worked out from JLCPCB's footprint data for that number on 6 December 2026. The script names any polarised or many-pin part that has no entry. Rev N adds one part number, D2 (C115250); the follow-up review checked its footprint.
+- **Cause:** `jlcfab.py` corrected rotations by package name. JLCPCB has several footprints per package, drawn in different orientations and with different origins. For the bank capacitor, JLCPCB's footprint has the positive pad on the same side as KiCad's, so the usual half turn for electrolytic cans reversed it.
+- **Fix:** the corrections are now keyed on the JLCPCB part number (in `archive/rev-N/generator/jlcfab.py`), each worked out from JLCPCB's footprint data for that number on 6 December 2026. The script names any polarised or many-pin part that has no entry. Rev N adds one part number, D2 (C115250); the follow-up review checked its footprint.
 - **Not yet done:** none of this has been seen in JLCPCB's placement preview. That is still the check that counts.
 - The parts file has one line for each JLCPCB part number: 55 lines, 169 parts.
 
@@ -748,7 +748,7 @@ Rev K changes the controller to an ESP32-S3 development board and places the boa
 - The I2S pins (controller socket, RADAR header, clock resistor) are an area of their own on the front.
 - One supply link in the radar corner is drawn by hand: the 5 V for the amplifier's bias divider crosses under the two radar input tracks on the back, so no routed track crosses them on the front.
 
-**Measured on the two boards** (`measure.py`, now `archive/rev-N/generator/measure.py`)
+**Measured on the two boards** (`measure.py`; its last version is in `archive/rev-N/generator/`)
 
 | Net | Rev J | Rev K |
 | --- | --- | --- |
@@ -804,7 +804,7 @@ Rev J has two more emitters, and its placement was made again from the start. Re
 - A track within 2 mm of the board edge costs four times as much, so tracks do not run along the edge.
 - The radar inputs, the amplifier outputs, the flash signal, ARM and the converter clock are routed first, so they get the direct paths.
 
-**Measured on the two boards** (`measure.py`, now `archive/rev-N/generator/measure.py`)
+**Measured on the two boards** (`measure.py`; its last version is in `archive/rev-N/generator/`)
 
 | Net | Rev H | Rev J |
 | --- | --- | --- |
@@ -861,7 +861,7 @@ Rev G carries out section A of `docs/design-review-rev-F.md`. The board was plac
 - **Camera interface:** R51 and R52 are 1 k. Unfitted positions R109/R110 (2 k to ground, making a divider for a 3.3 V trigger) and R111/R112 (10 k pull-ups on the strobe inputs). The connector pin names are printed on the back.
 - **Test access:** new points TP17 (+15V), TP18 (radar 5 V), TP19 and TP20 (radar amplifier outputs), TP21 (master clock at the controller), TP22 (camera B trigger). TP23 to TP26 are ground posts: 2 mm pads with a 1 mm hole for a pin or wire loop, one beside each group of test points. TP5 moved.
 - **Master clock:** R100 and R99 now sit at the controller pin, not at the converter.
-- **Layout faults found by the review, and what the new board measures** (`measure.py`, now `archive/rev-N/generator/measure.py`):
+- **Layout faults found by the review, and what the new board measures** (`measure.py`; its last version is in `archive/rev-N/generator/`):
   - Tracks other than ground under the USB-C receptacle's shell: 2 in rev F, 0 now.
   - Vias whose ring touches a pad of their own net: 125 in rev F, 2 now. The two are the thermal vias in the PD controller's centre pad, which are meant to be there. The router now keeps a via's centre at least 0.45 mm from any surface-mount pad edge (0.55 mm for fine-pitch parts), so the ring is 0.15 mm clear and the hole 0.3 mm clear.
   - Audio clock and data tracks inside the microphone amplifier or radar amplifier areas: 0 mm.
@@ -1034,7 +1034,9 @@ sh fab.sh O                                                      # out/fabO/: Ge
 
 ### Regenerating rev N (archived scripts)
 
-These need KiCad 7 or later with its Python module (`pcbnew`) and `kicad-cli`. The silkscreen step also needs the Python packages `shapely` and `fonttools` and the Montserrat variable font; set its path at the top of `brand.py`. `design.py` reads the CH224K symbol from `GolfSim.kicad_sym` in the project folder. Run them from `generator/`.
+These need KiCad 7 or later with its Python module (`pcbnew`) and `kicad-cli`. The silkscreen step also needs the Python packages `shapely` and `fonttools` and the Montserrat variable font; set its path at the top of `brand.py`. `design.py` reads the CH224K symbol from `GolfSim.kicad_sym` in the project folder.
+
+`archive/rev-N/generator/` has only the rev N scripts that rev O changed or does not use: `design.py`, `pcbgen.py`, `route.py`, `finish.py`, `run_all.sh`, `fab.sh`, `jlcfab.py`, `measure.py` and `syncvalues.py`. The other scripts (for example `verify.py`, `bom.py`, `pcbcheck.py`, `projset.py`, `drc.py`, `compare.py` and `dangle.py`) are only in `generator/`, and some of them (`bom.py`, `pcbcheck.py`, `projset.py`, `compare.py`) changed for rev O. The commands below, run from `generator/` as it is now, thus use the rev O scripts. To build rev N again, copy the scripts of `archive/rev-N/generator/` over a copy of `generator/` and run the commands in that copy. The other scripts in that copy are possibly a later version than the rev N scripts, so the result is not necessarily equal to the rev N board.
 
 ```
 python3 design.py out
@@ -1051,6 +1053,6 @@ python3 projset.py final.kicad_pro ../timing-strobe-board.kicad_pro
 python3 drc.py final.kicad_pcb                          # KiCad design rule check
 ```
 
-The router does not give the same tracks on every run. The rev N board (`archive/rev-N/timing-strobe-board.kicad_pcb`; the board in this folder is rev O) is the run of 6 December 2026 for rev N (1,552 track segments, 326 vias). In `archive/rev-N/generator/`: `run_all.sh` runs every step from the netlist to the checks, `fab.sh N` writes the fabrication files, `measure.py` prints the figures the rev F review measured, and `jlcfab.py` writes the JLCPCB files. `syncvalues.py` (also in `archive/rev-N/generator/`) is not used for rev N as it now stands; it copies changed values onto a routed board without routing again. In `generator/`: `compare.py` checks the board against the netlist, `crop.py` draws a close-up of any area, and `dangle.py` also trims the hand-drawn crossings of the socket row to the points where the router joined them. `archive/rev-G/generator/route_2layer_attempt.py` is the two-layer router that was tried for rev G, kept for reference; it is not the router of rev O.
+The router does not give the same tracks on every run. The rev N board (`archive/rev-N/timing-strobe-board.kicad_pcb`; the board in this folder is rev O) is the run of 6 December 2026 for rev N (1,552 track segments, 326 vias). In `archive/rev-N/generator/`: `run_all.sh` runs every step from the netlist to the checks (it also calls scripts that are only in `generator/`), `fab.sh N` writes the fabrication files, `measure.py` prints the figures the rev F review measured, and `jlcfab.py` writes the JLCPCB files. `syncvalues.py` (also in `archive/rev-N/generator/`) is not used for rev N as it now stands; it copies changed values onto a routed board without routing again. In `generator/`: `compare.py` checks the board against the netlist, `crop.py` draws a close-up of any area, and `dangle.py` also trims the hand-drawn crossings of the socket row to the points where the router joined them. `archive/rev-G/generator/route_2layer_attempt.py` is the two-layer router that was tried for rev G, kept for reference; it is not the router of rev O.
 
 Placement lives in the tables at the top of `pcbgen.py`, in millimetres from the board's top-left corner. `route.py` works on a 0.1 mm grid, sends each ground pad to the back plane through a via, and rips up and re-routes nets that block each other. The same netlist file gives the same board. A change to `design.py` gives every part a new identifier, so the board must then be built again from the start, and the router can give slightly different tracks.
