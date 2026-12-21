@@ -839,14 +839,139 @@ def test_writers_at_the_same_time_leave_a_good_file(tmp_path: Path) -> None:
     assert 1 <= cache.counts.written <= 40
 
 
-def test_a_run_that_writes_leaves_the_mark_for_the_workflow(
-    cache: render_cache.RenderCache,
+def test_only_the_new_files_go_to_the_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    mark = cache.root / render_cache.WRITTEN_MARK
-    assert not mark.exists()
-    rig, scene, flashes = _scene()
-    Renderer(rig).render_electrons(scene, "a", flashes)
-    assert mark.read_text(encoding="utf-8") == cache.folder.name
+    root, out = tmp_path / "cache", tmp_path / "new"
+    monkeypatch.setenv(render_cache.ENV_FOLDER, str(root))
+    old, damaged, new = ("ab" + str(k) * 62 for k in range(3))
+    first = render_cache.RenderCache(root)
+    first.save(old, np.zeros((2, 2), np.float32))
+    first.save(damaged, np.zeros((2, 2), np.float32))
+    other = render_cache.RenderCache(root, "0" * 20)  # an old state of the sources
+    assert render_cache.main(["remember"]) == 0
+    assert "2 files in the cache" in capsys.readouterr().out
+
+    # A run that writes no frame makes no folder.
+    assert first.load(old) is not None
+    assert render_cache.main(["export", str(out)]) == 0
+    assert "0 new files" in capsys.readouterr().out and not out.exists()
+
+    # A new frame and a frame that replaced a damaged file; not a frame of a different state.
+    first.path(damaged).write_bytes(b"damaged")
+    assert first.load(damaged) is None
+    first.save(damaged, np.zeros((2, 2), np.float32))
+    first.save(new, np.ones((2, 2), np.float32))
+    other.save(new, np.ones((2, 2), np.float32))
+    assert render_cache.main(["export", str(out)]) == 0
+    assert "2 new files" in capsys.readouterr().out
+    copies = render_cache.RenderCache(out)
+    assert copies.files() == [copies.path(damaged), copies.path(new)]
+    kept = copies.load(new)
+    assert kept is not None and np.array_equal(kept, np.ones((2, 2), np.float32))
+
+    # Without a list, each file of the current state is new.
+    (root / render_cache.LIST_FILE).unlink()
+    assert len(render_cache.export_new(root, tmp_path / "all")) == 3
+
+    # With the value ``off``, the commands do nothing.
+    monkeypatch.setenv(render_cache.ENV_FOLDER, "off")
+    assert render_cache.main(["remember"]) == 0
+    assert render_cache.main(["export", str(tmp_path / "off")]) == 0
+    assert not (tmp_path / "off").exists()
+
+
+def test_four_processes_can_use_one_folder(tmp_path: Path) -> None:
+    """The workers of ``pytest-xdist``: each process removes the old states at its start, and
+    all of them write and read the same frames."""
+    root = tmp_path / "cache"
+    for k in range(40):
+        folder = root / f"{k:020x}" / "ab"
+        folder.mkdir(parents=True)
+        (folder / "x.bin").write_bytes(b"x")
+        os.utime(folder.parent, (1000 + k, 1000 + k))
+    script = (
+        "import json, sys, time\n"
+        f"sys.path.insert(0, {str(tiers.TESTS)!r})\n"
+        "import numpy as np, render_cache\n"
+        "render_cache.source_hash()\n"
+        "print('ready', flush=True)\n"
+        "sys.stdin.readline()\n"  # all the processes start at the same time
+        "cache = render_cache._cache_of(render_cache.cache_root())\n"
+        "for k in range(60):\n"
+        "    key = f'{k % 4:02x}' + f'{k:062x}'\n"
+        "    if cache.load(key) is None:\n"
+        "        cache.rendered()\n"
+        "        cache.save(key, np.full((100, 160), k, np.float32))\n"
+        "print(json.dumps(render_cache.counts()))\n"
+    )
+    env = {**os.environ, render_cache.ENV_FOLDER: str(root)}
+    workers = [
+        subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        for _ in range(4)
+    ]
+    try:
+        for w in workers:
+            assert w.stdout is not None and w.stdout.readline() == "ready\n"
+        done = [w.communicate(timeout=60) for w in _started(workers)]
+    finally:
+        for w in workers:
+            w.kill()
+    assert [err for _, err in done] == [""] * 4
+    counts = [json.loads(out.splitlines()[-1]) for out, _ in done]
+    assert all(c["hits"] + c["renders"] == 60 and c["damaged"] == 0 for c in counts)
+
+    cache = render_cache.RenderCache(root)
+    names = sorted(p.name for p in root.iterdir())
+    assert names == sorted([f"{38:020x}", f"{39:020x}", cache.folder.name])
+    files = [p for p in cache.folder.rglob("*") if p.is_file()]
+    assert len(files) == 60 and all(p.suffix == ".bin" for p in files)  # no temporary file
+    for p in files:
+        kept = cache.load(p.stem)
+        assert kept is not None and np.all(kept == int(p.stem[2:], 16))
+
+
+def _started(workers: list[subprocess.Popen[str]]) -> list[subprocess.Popen[str]]:
+    for w in workers:
+        assert w.stdin is not None
+        w.stdin.write("\n")
+        w.stdin.flush()
+    return workers
+
+
+def test_the_summary_adds_the_counts_of_other_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(render_cache.ENV_FOLDER, str(tmp_path))
+    monkeypatch.setattr(render_cache, "_CACHES", {})
+    # The process that starts the workers rendered nothing.
+    zero = render_cache.counts()
+    assert set(zero.values()) == {0} and json.loads(json.dumps(zero)) == zero
+    assert render_cache.summary() is None
+    assert render_cache.summary([zero, zero]) is None
+    one = {**zero, "hits": 3, "renders": 1, "written": 1}
+    two = {**zero, "hits": 4, "not_kept": 2, "damaged": 1}
+    expected = (
+        f"render cache {tmp_path.resolve()}: 7 from the cache, 1 rendered, 1 written, "
+        "1 damaged files, 2 renders without the cache"
+    )
+    assert render_cache.summary([one, two]) == expected
+
+    # A process with counts of its own.
+    cache = render_cache._cache_of(tmp_path.resolve())
+    cache.counts.hits = 10
+    cache.counts.verified = 5
+    assert render_cache.counts() == {**zero, "hits": 10, "verified": 5}
+    text = render_cache.summary(iter([one, two]))
+    assert text == expected.replace(": 7 from", ": 17 from") + ", 5 compared with a new render"
+    assert render_cache.counts()["hits"] == 10  # the counts of this process do not change
 
 
 def test_prune_removes_the_folders_of_old_renderer_states(tmp_path: Path) -> None:
@@ -862,6 +987,16 @@ def test_prune_removes_the_folders_of_old_renderer_states(tmp_path: Path) -> Non
     assert sorted(p.name for p in tmp_path.iterdir() if p.is_dir()) == sorted(
         [current.folder.name, *names[2:]]
     )
+    # The folder of a process that was stopped during the removal.
+    dying = tmp_path / f"{render_cache.DYING}{names[0]}-{'0' * 32}"
+    other = tmp_path / f"{render_cache.DYING}by hand"
+    now = tmp_path / f"{render_cache.DYING}{names[1]}-{'0' * 32}"  # its process removes it
+    for folder in (dying, other, now):
+        folder.mkdir()
+    for folder in (dying, other):
+        os.utime(folder, (1000, 1000))
+    assert render_cache.prune(tmp_path, keep=2) == []
+    assert not dying.exists() and other.exists() and now.exists()
 
 
 def test_prune_and_clear_remove_only_the_folders_of_the_cache(
@@ -876,6 +1011,7 @@ def test_prune_and_clear_remove_only_the_folders_of_the_cache(
     (tmp_path / "notes.txt").write_text("data", encoding="utf-8")
     cache = render_cache.RenderCache(tmp_path)
     cache.save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
+    render_cache.remember(tmp_path)
     old = tmp_path / ("ab" * 10)
     old.mkdir()
 
@@ -886,7 +1022,7 @@ def test_prune_and_clear_remove_only_the_folders_of_the_cache(
     monkeypatch.setenv(render_cache.ENV_FOLDER, str(tmp_path))
     assert render_cache.main(["clear"]) == 0
     assert "removed 1 state folders" in capsys.readouterr().out
-    assert not cache.folder.exists() and not (tmp_path / render_cache.WRITTEN_MARK).exists()
+    assert not cache.folder.exists() and not (tmp_path / render_cache.LIST_FILE).exists()
     assert all((tmp_path / name / "file.txt").is_file() for name in others)
     assert (tmp_path / "notes.txt").is_file()
 
