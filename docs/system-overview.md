@@ -32,7 +32,7 @@ FlopShot has a hardware portion and a software portion.
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
 | Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The first boards of revision N are ordered. No board exists at this time. Revision O is a design for assembly by hand, with four camera ports and radar ports for daughterboards (17 December 2026). |
-| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.6.1. No person operated it with the timing and strobe board at this time. The computer software is the capture app. It records the shots and has the tee watcher, but it does not calculate the shot data at this time. The vision software is a plan ([software/docs/vision-plan.md](../software/docs/vision-plan.md)). |
+| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.6.1. No person operated it with the timing and strobe board at this time. The computer software is the capture app. It records the shots and has the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. The analysis was examined only on synthetic images, not on real shots. [software/docs/vision-plan.md](../software/docs/vision-plan.md) gives the milestones of the vision software. |
 
 ## 4. Parts of the system
 
@@ -46,7 +46,7 @@ FlopShot has a hardware portion and a software portion.
 | RFbeam K-LC2 radar module | 1 | Side radar. Revision N: installs on the board by hand. Revision O: on a K-LC2 daughterboard (issue #314) on the radar port RADAR 1. |
 | USB-C power supply with USB Power Delivery and a 15 V output | 1 | Supplies the strobe and the radar (revision O: the radar daughterboards through the radar ports). |
 | Computer | 1 | Operates the computer software and the simulator software. |
-| Enclosure | 1 | Holds the two cameras and the board. Version 1, camera bar revision 3 (design; the printed unit is revision 2): the board is between the cameras, with the emitters level with the cameras ([hardware/enclosure](../hardware/enclosure/README.md)). |
+| Enclosure | 1 | Holds the two cameras and the board. Version 1, camera bar revision 3 (design; the printed unit is revision 2): the board is between the cameras, with the emitters level with the cameras ([hardware/enclosure](../hardware/enclosure/README.md)). This enclosure is for revision N of the board. Revision O needs a new camera bar (issue #321). |
 
 Cables:
 

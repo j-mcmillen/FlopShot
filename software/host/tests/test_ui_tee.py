@@ -356,7 +356,7 @@ def test_a_saved_zone_turns_the_tee_watcher_on_unless_the_user_turned_it_off() -
 
 def auto_labels(on: bool = True, source: str = tee.AUTO_SOURCE) -> Labels:
     history = (LabelChange("2026-12-08T10:00:00Z", "reports.false_trigger", not on, on, source),)
-    return Labels(club="7i", ball="normal", player="Justin", false_trigger=on, history=history)
+    return Labels(club="7i", ball="normal", player="Jordan", false_trigger=on, history=history)
 
 
 def test_the_verdict_bar_shows_the_tee_result_of_a_record(rig: UiRig) -> None:
@@ -425,7 +425,7 @@ def test_the_shot_browser_detail_shows_the_tee_result() -> None:
         created_utc=record.created_utc,
         club="7i",
         ball="normal",
-        player="Justin",
+        player="Jordan",
         note="",
         false_trigger=False,
         bad_capture=False,

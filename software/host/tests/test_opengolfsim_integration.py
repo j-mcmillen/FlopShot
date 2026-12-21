@@ -1441,7 +1441,7 @@ def test_capture_app_consumer_and_output_failure_isolation(
     events = Events()
     app = CaptureApp(
         SessionParams(
-            "ogs-fail", tmp_path, players=["Justin"], club="7i", ball="normal", player="Justin"
+            "ogs-fail", tmp_path, players=["Jordan"], club="7i", ball="normal", player="Jordan"
         ),
         TcpTransport("127.0.0.1", sim_setup.server.port),
         sim_setup.cameras,  # type: ignore[arg-type]
@@ -1490,7 +1490,7 @@ def test_capture_app_direct_consumer_sends_to_receiver(tmp_path: Path, sim_setup
     events = Events()
     app = CaptureApp(
         SessionParams(
-            "ogs-ok", tmp_path, players=["Justin"], club="7i", ball="normal", player="Justin"
+            "ogs-ok", tmp_path, players=["Jordan"], club="7i", ball="normal", player="Jordan"
         ),
         TcpTransport("127.0.0.1", sim_setup.server.port),
         sim_setup.cameras,  # type: ignore[arg-type]

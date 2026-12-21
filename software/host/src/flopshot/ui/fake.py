@@ -187,7 +187,7 @@ def make_shot_record(
     with_images: bool = True,
     club: str | None = "7i",
     ball: str | None = "normal",
-    player: str | None = "Justin",
+    player: str | None = "Jordan",
     tee: dict[str, Any] | None = None,
 ) -> Any:
     """A complete ``ShotRecord`` with images, radar data and checks (no file is written).
@@ -310,7 +310,7 @@ def make_missed_record(number: int, *, status: str = "ok") -> Any:
         radar=RadarInfo("ok", fs, first, n, 0, 214, 214, samples=samples),
         detector=DetectorInfo(5000, first, 400, det),
         status=status,
-        labels=Labels(club="7i", ball="normal", player="Justin"),
+        labels=Labels(club="7i", ball="normal", player="Jordan"),
     )
 
 

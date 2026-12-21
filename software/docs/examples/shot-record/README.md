@@ -14,4 +14,4 @@ To make the example again:
 
     python make_example.py
 
-The script needs `numpy` and `Pillow`. The random values are always the same, so the files are the same each time.
+The script needs `numpy` and `Pillow`. The random values are always the same, so the files are the same each time. Exception: with a different version of Pillow, the bytes of the PNG files can be different. The pixels are the same.

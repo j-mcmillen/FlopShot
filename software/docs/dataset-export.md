@@ -77,7 +77,7 @@ One JSON object on each line (UTF-8, a line feed at the end of each line). The s
 The paths are text:
 
 - Manifest and copy: relative to the export folder, with `/` between the folder names. Example: `2026-12-20_143005_driver-tests/records/0001_shot/cam_a_0.png`.
-- Manifest only: absolute paths of the computer that made the export. Example: `C:\Users\Justin\FlopShot\data\2026-12-20_143005_driver-tests\records\0001_shot\cam_a_0.png`.
+- Manifest only: absolute paths of the computer that made the export. Example: `C:\Users\<user>\FlopShot\data\2026-12-20_143005_driver-tests\records\0001_shot\cam_a_0.png`.
 
 A value that is not in the record is `null`.
 

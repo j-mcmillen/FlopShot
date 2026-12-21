@@ -85,7 +85,7 @@ def test_record_names() -> None:
 def test_create_session(tmp_path: Path) -> None:
     s = make(
         tmp_path,
-        players=["Justin", "Pete"],
+        players=["Jordan", "Pete"],
         notes=SessionNotes("Garage bay", "LED", "0.6 m", "first test", ball="normal"),
         controller={"t": "hello", "fw": "0.4.0", "proto": 2, "boot": 77},
         cameras={"a": CameraDevice("cam", "USB#a", None), "b": CameraDevice("cam", "USB#b", "S")},
@@ -121,7 +121,7 @@ def test_create_session(tmp_path: Path) -> None:
         "serial": "S",
         "settings": {"exposure": -8},
     }
-    assert data["players"] == ["Justin", "Pete"]
+    assert data["players"] == ["Jordan", "Pete"]
     assert data["notes"]["ball"] == "normal"
     assert len(data["session_id"]) == 36
     events, _ = read_events(s.events_path)
@@ -231,13 +231,13 @@ def test_open_an_ended_session_makes_it_open_again(tmp_path: Path) -> None:
 
 
 def test_update_rewrites_session_json_atomically(tmp_path: Path) -> None:
-    s = make(tmp_path, players=["Justin"])
-    s.set_players(["Justin", "Pete"])
+    s = make(tmp_path, players=["Jordan"])
+    s.set_players(["Jordan", "Pete"])
     s.set_notes(SessionNotes(location="Range", ball="radar"))
     s.set_controller({"t": "hello", "fw": "0.4.1", "proto": 2})
     s.set_cameras({"a": CameraDevice("n", "p", None), "b": None}, {"a": {"gain": 3}})
     info = read_session_info(s.folder)
-    assert info.players == ["Justin", "Pete"]
+    assert info.players == ["Jordan", "Pete"]
     assert info.notes.location == "Range" and info.notes.ball == "radar"
     assert info.controller == {"t": "hello", "fw": "0.4.1", "proto": 2}
     assert info.camera_settings["a"] == {"gain": 3}
@@ -249,12 +249,12 @@ def test_update_rewrites_session_json_atomically(tmp_path: Path) -> None:
 
 
 def test_failed_rewrite_keeps_the_old_file(tmp_path: Path) -> None:
-    s = make(tmp_path, players=["Justin"])
+    s = make(tmp_path, players=["Jordan"])
     before = (s.folder / "session.json").read_bytes()
     with pytest.raises(TypeError):
         s.update(players=[object()])  # not valid JSON: refused before the replace
     assert (s.folder / "session.json").read_bytes() == before
-    assert s.info.players == ["Justin"]
+    assert s.info.players == ["Jordan"]
     assert not list(s.folder.glob("*.tmp"))
     s.close()
 

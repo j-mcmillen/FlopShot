@@ -965,7 +965,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 The analysis (package `flopshot.analysis`) calculates the shot data of one shot record. This section gives the files that it adds to the record folder.
 Issue #65 is the record of this section.
 
-**Status: draft.** The benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. The replay tool `flopshot-analyse` (task V4-T6) writes them with the origin `"replay"`. The live analysis in the app (task V5-T1) does not exist at this time. The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
+**Status: draft.** The benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. The replay tool `flopshot-analyse` (task V4-T6) writes them with the origin `"replay"`. The live analysis in the app (task V5-T1, issue #90, `flopshot.core.analysis`) writes `analysis.json` with the origin `"live"`. The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
 
 This section gives the encoding and the file mechanics: the file names, the fields, the names of the methods and of the flags, and who writes the file. [The vision design](vision-design.md) gives the rules: the steps of the analysis, the rule of the value status, the rule of each quality flag and the calculation of the confidence. [The vision frames](vision-frames.md) give the frames, the axes and the signs.
 
@@ -1280,7 +1280,7 @@ Rules:
 
 ### 12.11 Examples
 
-The values of these examples are invented. No analysis program made them. They do not come from the images or the radar data of the example session. The unit is 0.6 m from the ball, in the range of 0.5 m to 0.7 m. The confidences obey the vision design (the limits of the uncertainty and the factors of the flags). The identifiers `cam-5f1c2e7a9b3d4c60` and `sess-2026-12-20-1` are invented. `cam-5f1c2e7a9b3d4c60` has the form of section 6.6, but no calibration file has this identifier. The example session has no session calibration record at this time.
+The values of these examples are invented. No analysis program made them. They do not come from the images or the radar data of the example session. The unit is 0.6 m from the ball, in the range of 0.5 m to 0.7 m. The confidences obey the vision design (the limits of the uncertainty and the factors of the flags). The identifiers `cam-5f1c2e7a9b3d4c60` and `sc-2026-12-20-1` are invented. `cam-5f1c2e7a9b3d4c60` has the form of section 6.6, but no calibration file has this identifier. The example session has no session calibration record at this time.
 
 #### Result from two cameras
 
@@ -1454,8 +1454,8 @@ Issue #70 is the record of this section.
 - Positions are lists of 3 numbers in metres. A rotation matrix is a list of 3 rows (vision frames, section 3.1).
 - Times of the controller are microseconds (`_us`), as in `shot.json`. The flash times are the times that the generator used for the images. They are equal to `flash_us` of the frame in `shot.json` and of the controller record.
 - The truth of other objects of the scene (the club head, the legs and the shoes, a marked ball, a background) is in `objects` (section 13.4, task V2-T3). These fields did not change `format_version`.
-- A record of a played session (section 6.1) has a copy of `truth.json` of its source record. Section 13.5 gives the changes. Exception: a played shot with a `stop` or a `disarm` before its first flash has no `truth.json` (section 13.5).
-- Only shot records have `truth.json`. The generator also makes calibration frames, frames of the flat target of the camera calibration and watch frames of the tee watcher (task V2-T3). This format does not keep these frames: the calibration record is not defined yet (issue #133), and the app does not write watch frames (section 5.8). The generator gives them through its Python interface only.
+- A record of a played session (section 6.1) has a copy of `truth.json` of its source record. Section 13.5 gives the changes. Exception: a played shot with a halt (a `stop`, a `disarm`, a fault or the end of the arm time) before its first flash has no `truth.json` (section 13.5).
+- Only shot records have `truth.json`. The generator also makes calibration frames, frames of the flat target of the camera calibration and watch frames of the tee watcher (task V2-T3). This format does not keep these frames: the generator does not write calibration records (section 6.5: a calibration record of a synthetic session has no truth file), and the app does not write watch frames (section 5.8). The generator gives them through its Python interface only.
 - `format_version` increases only for a change that an older reader cannot read (section 10). A reader that cannot read the `format_version` of the file does not use it, and tells the user.
 
 ### 13.2 Fields
@@ -1666,7 +1666,7 @@ The app writes `truth.json` into each record of a played session (section 6.1, t
 
 - Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us`, `contact_us` and `separation_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`, `contact_time_us`) do not move.
 - `record` and `session_id` are those of the new record.
-- One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number), and `halt` (object, only after a `stop` or a `disarm` during the shot, table below).
+- One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number), and `halt` (object, only after a halt during the shot, table below).
 
 `offset_us` is the difference of the controller clocks: each controller time of the new record (`shot.json` and `link.txt`) is the time of the source record plus `offset_us`. It is a multiple of 5000 us (one detector block of the radar, so that the radar samples stay on the sample grid of the controller). Thus the flash times relative to the trigger are equal to the source, and `times.flash_us` is equal to `flash_us` of the frame in `shot.json` (section 13.1). The other values (the shot data, the positions, the images of the ball) do not change: the images of the new record have the same pixels as the source.
 

@@ -3,7 +3,7 @@
  "format_version": 1,
  "club": "7i",
  "ball": "normal",
- "player": "Justin",
+ "player": "Jordan",
  "reports": {
   "false_trigger": false,
   "bad_capture": false
@@ -28,7 +28,7 @@
    "utc": "2026-12-20T19:30:35.816767Z",
    "field": "player",
    "old": null,
-   "new": "Justin",
+   "new": "Jordan",
    "source": "capture"
   }
  ]

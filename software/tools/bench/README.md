@@ -1,6 +1,6 @@
 # Bench tools for the cameras
 
-These are small scripts for the first work with the two cameras on a bench. They are **rough tools**: they are not a part of the capture app, they have no tests in CI, and CI does not examine them. The camera calibration of the app (Vision 3) will replace `lens_capture_gui.py` and `lens_calibrate.py`.
+These are small scripts for the first work with the two cameras on a bench. They are **rough tools**: they are not a part of the capture app, they have no tests in CI, and CI does not examine them. The camera calibration of the app (`flopshot-calibrate`, Vision 3; [camera calibration](../../docs/calibration.md)) replaces `lens_capture_gui.py` and `lens_calibrate.py`: only its result is a calibration file of the app.
 
 The owner used them on 12 December 2026 to set the focus of the two lenses with the 850 nm filters and to make a first lens calibration.
 
@@ -16,7 +16,7 @@ The owner used them on 12 December 2026 to set the focus of the two lenses with 
 - Python with OpenCV 4.8 or later and NumPy. The environment of the capture app has them: run the scripts with `uv run --project software/host python <script>`.
 - Windows: the scripts open the cameras with DirectShow, 1280 x 800, MJPG. Camera index 0 and camera index 1.
 - The cameras of the unit are upside down. The scripts turn each frame 180 degrees. All saved pictures and all values are for the turned (upright) picture.
-- The calibration target of [hardware/calibration-target](../../../hardware/calibration-target/README.md): 9 x 7 squares, `DICT_4X4_50`. The scripts use the measured square of the print of the owner, 23.90 mm (`SQUARE`). Change this value for a different print.
+- The calibration target of [hardware/calibration-target](../../../hardware/calibration-target/README.md): 9 x 7 squares, `DICT_4X4_50`. `lens_capture_gui.py` and `lens_calibrate.py` use the measured square of the print of the owner, 23.90 mm (`SQUARE`). Change this value for a different print. `focus_gui.py` only finds the target: its square size has no effect on the score.
 
 ## focus_gui.py: set the focus
 

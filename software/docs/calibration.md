@@ -295,7 +295,7 @@ A first version of this tool took the angles relative to the camera frame of cam
 `camera_calibration_<calibration_id>.json` (in the folder of the pictures; `<calibration_id>.json` in the calibration store), format `flopshot-camera-calibration`, version 1. The fields are in the [shot record format](shot-record-format.md), section 6.6. Rules:
 
 - **Identifier.** `calibration_id` is `cam-` and the first 16 hexadecimal digits of the SHA-256 of the canonical JSON of the file without `calibration_id`. The same content gives the same identifier. A program that reads the file calculates it again: `read_calibration` refuses a changed file.
-- **Rotation.** `rotation` gives the rotation of each camera (0 or 180) at the pictures. `camera_calibration(rotations=..., sizes=...)` raises `CalibrationMismatch` for frames with another rotation or another size. For the rotation 180 the lens values are those of the turned image: the principal point is at `(w - 1 - cx, h - 1 - cy)` and `p1`, `p2` change their sign (test `test_a_rotation_of_180_degrees_gives_the_turned_calibration`).
+- **Rotation.** `rotation` gives the rotation of each camera (0 or 180) at the pictures. `camera_calibration(rotations=..., sizes=...)` raises `CalibrationMismatch` for frames with another rotation or another size. For the rotation 180 the lens values are those of the turned image: the principal point is at `(w - 1 - cx, h - 1 - cy)` and `p1`, `p2` change their sign (test `test_turned_images_give_the_turned_values_and_are_refused`).
 - **Optics.** `optics.state` is `"final"` or `"provisional"`, `optics.note` a text.
 - **Refused results** are written too (the user can see the reasons). `camera_calibration()` refuses them.
 - The tool writes the file with a temporary name, then a rename.

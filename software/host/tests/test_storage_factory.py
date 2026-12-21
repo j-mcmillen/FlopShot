@@ -99,7 +99,7 @@ def shot_record(number: int = 1, *, jpeg_b: bool = False, frames: int = 1) -> Sh
         ),
         checks={"version": 1, "verdict": "pass", "results": []},
         link_lines=['@{"t":"shot","id":7}', '@{"t":"shot_end","id":7}'],
-        labels=lb.new_labels("7i", "normal", "Justin", UTC0),
+        labels=lb.new_labels("7i", "normal", "Jordan", UTC0),
     )
 
 
@@ -129,7 +129,7 @@ def missed_record(number: int = 2, n: int = 4800) -> MissedRecord:
         detector=DetectorInfo(block_us=5000, first_us=1_000_000, n=det.shape[0], values=det),
         status="ok",
         link_lines=['@{"t":"dump","dump":1}', '@{"t":"dump_end","dump":1}'],
-        labels=lb.new_labels("DR", None, "Justin", UTC0),
+        labels=lb.new_labels("DR", None, "Jordan", UTC0),
     )
 
 

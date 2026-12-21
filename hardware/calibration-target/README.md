@@ -15,8 +15,8 @@ No person printed the top variant at this time.
 The owner measured the scale of the print of the bottom variant with a caliper on 12 December 2026: 143.4 mm across 6 squares along the long side and along the short side (model: 144.0 mm), and 119.3 mm across 5 squares. The square of this print is 23.90 mm: the print is 0.4 % small, the same in the two directions. No person measured the flatness of a print.
 With the two cameras of the owner (room light, no 850 nm filters, 0.4 m to 0.8 m), OpenCV found 34 to 48 of the 48 corners in each of 40 frames. A lens calibration with these 20 pairs of frames removed approximately one corner for each view and had an RMS error of 0.23 pixel (issue #75). With the 850 nm filters and a continuous infrared lamp, OpenCV found 27 to 48 of the 48 corners in each of 40 frames (44 or more in most frames), and the lens calibration had an RMS error of 0.23 pixel (camera A) and 0.18 pixel (camera B).
 The owner selected the ChArUco pattern on 11 December 2026 (task V3-T1, issue #75: "select a flat target that the user can print").
-The camera calibration tool does not exist at this time.
-The generator of synthetic images (`flopshot.synth.objects.target`) has a chessboard and a circle grid only. It does not have this ChArUco board at this time.
+The camera calibration tool is `flopshot-calibrate` ([camera calibration](../../software/docs/calibration.md)).
+The generator of synthetic images (`flopshot.synth.objects.target`) has a ChArUco board (`Charuco`, any board of `flopshot.calibration.board.BoardSpec`), a chessboard and a circle grid.
 No person examined the two filaments at 850 nm (task V3-T11, issue #134). Do the check "Infrared contrast" before you use the target.
 
 ## Pattern
@@ -50,6 +50,7 @@ The default board of that tool is different: 11 x 9 squares of 18 mm (80 corners
 | `calibration-target-black.stl` | The black parts of the pattern. Use black filament. |
 | `calibration-target-face.png` | The face as a camera sees it |
 | `calibration-target-print-view.png` | The part as the slicer shows it from above |
+| `calibration-target-top-white.stl`, `calibration-target-top-black.stl`, `calibration-target-top-face.png` | The same files for the top variant (see [Two variants](#two-variants)) |
 | `board.json` | The pattern values for the software |
 | `make_calibration_target.py` | Python script that makes all the files and does the checks |
 
