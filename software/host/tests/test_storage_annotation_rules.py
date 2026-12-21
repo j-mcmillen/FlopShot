@@ -1,6 +1,8 @@
 """The rules of an annotation item (issue #363): one table for the two paths, the reader of
 ``annotations.json`` and the builders of a new item. The table was made on the code that had the
-rules two times; no accepted and no refused item and no text can change."""
+rules two times. The accepted and the refused items, the type of the error and, for an item with
+one fault, the text do not change. For a new item with two faults the text names one of them: the
+sequence of the checks is not a part of the interface."""
 
 from __future__ import annotations
 
@@ -153,6 +155,34 @@ def test_the_two_paths_accept_and_refuse_the_same_items_as_before(
             assert str(error.value).startswith(build)
         else:
             assert str(error.value) == build
+
+
+@pytest.mark.parametrize(
+    ("kind", "fields"),
+    [
+        ("ball", {"r": {}, "partial": ""}),
+        ("ball", {"confidence": 2.0, "x": NAN}),
+        ("ball", {"flash": -1, "at_rest": 1}),
+        ("club", {"box_x_min": 500.0, "partial": 1}),
+        ("tag", {"tag": "", "confidence": -1}),
+    ],
+)
+def test_the_text_for_a_new_item_with_two_faults_names_one_of_them(
+    kind: str, fields: dict[str, Any]
+) -> None:
+    """Refused with ``ValueError``, as before. The old code possibly named the other fault."""
+    where: dict[str, Any] = {**SOURCE, "camera": "a", "frame": 0, "utc": UTC}
+
+    def text(changed: dict[str, Any]) -> str:
+        geometry = GEOMETRY[kind](**{**DEFAULTS[kind], **changed})
+        with pytest.raises(ValueError) as error:
+            an.add_items(an.Annotations(), items=[geometry], **where)
+        assert type(error.value) is ValueError
+        return str(error.value)
+
+    one_fault = {text({name: value}) for name, value in fields.items()}
+    assert len(one_fault) == 2
+    assert text(fields) in one_fault
 
 
 @pytest.mark.parametrize(
