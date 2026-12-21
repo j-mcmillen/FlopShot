@@ -210,11 +210,15 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
     # A new module of the renderer needs a decision: does it run during a render?
     not_pixel = {
         "flopshot.synth",
+        # The placement of the cameras: only the parameters of a scene (the key has them).
+        "flopshot.synth.arrangement",
         "flopshot.synth.calibration",
         # The poses of the calibration board, and a fast board renderer of its own that the
         # cache does not keep (the pictures of the ray tracer go through ``target``).
         "flopshot.synth.camcal",
         "flopshot.synth.cli",
+        # The blur of the lens on a frame that is already rendered: after the cache.
+        "flopshot.synth.lens_blur",
         "flopshot.synth.measured",
         "flopshot.synth.replay",
         "flopshot.synth.session",
@@ -235,6 +239,8 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
     extra = {m for m in render_cache.source_modules() if not m.startswith("flopshot.synth")}
     assert extra == {
         "flopshot.analysis.types",
+        # The limit of the BLAS threads of a render worker (``flopshot.synth.parallel``).
+        "flopshot.blasthreads",
         "flopshot.calibration.board",
         "flopshot.storage.fields",
     }

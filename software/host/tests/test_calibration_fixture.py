@@ -25,10 +25,12 @@ from flopshot.calibration.presence import (
     _quick_ball_centres,
     fixture_presence,
 )
+from flopshot.synth.arrangement import Arrangement, place, strobe_position
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.lens_blur import F_NUMBER_SELLER, blur_and_expose, psf_sigma_px
 from flopshot.synth.objects import (
     BackgroundOptions,
     make_background,
@@ -41,9 +43,6 @@ from flopshot.synth.scene import Mat, Scene, Strobe, Tee
 from flopshot.synth.sets import profiles
 from flopshot.synth.sets.build import moved_geometry
 from flopshot.synth.shot import build_scene, render_frames
-from flopshot.synth.study.arrangement import Arrangement, place
-from flopshot.synth.study.optics import F_NUMBER_SELLER, psf_sigma_px
-from flopshot.synth.study.rendered import blur_and_expose, strobe_position
 
 
 def _angle_deg(a: np.ndarray, b: np.ndarray) -> float:

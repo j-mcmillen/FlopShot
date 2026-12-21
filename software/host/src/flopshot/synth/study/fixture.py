@@ -24,12 +24,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flopshot.synth.arrangement import Arrangement, Placement, place
 from flopshot.synth.camera import StereoRig, stereo_rig
 from flopshot.synth.constants import BALL_RADIUS_M, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.geometry import SessionGeometry, place_unit
 from flopshot.synth.objects.fixture import default_fixture_definition
 from flopshot.synth.projection import outline_points, project_ball
-from flopshot.synth.study.arrangement import Arrangement, Placement, place
 
 AIM_LIMIT_DEG = 0.1
 LEVEL_LIMIT_DEG = 0.1

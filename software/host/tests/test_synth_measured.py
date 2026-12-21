@@ -21,6 +21,14 @@ from flopshot.analysis import geometry as ageo
 from flopshot.analysis.pipeline import analyse_record, record_input
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth import cli as synth_cli
+from flopshot.synth.arrangement import (
+    TEE_MARGIN_M,
+    Arrangement,
+    common_view_x,
+    place,
+    place_rig,
+    rig_frame,
+)
 from flopshot.synth.calibration import SyntheticCalibrationProvider, synthetic_camera_calibration
 from flopshot.synth.camera import (
     CameraModel,
@@ -43,14 +51,6 @@ from flopshot.synth.measured import (
 from flopshot.synth.projection import project_ball
 from flopshot.synth.session import default_notes, write_session
 from flopshot.synth.sets.profiles import PROFILES, unit
-from flopshot.synth.study.arrangement import (
-    TEE_MARGIN_M,
-    Arrangement,
-    common_view_x,
-    place,
-    place_rig,
-    rig_frame,
-)
 from flopshot.synth.truth import read_truth, rig_from_json
 
 # ---------------------------------------------------------------- the values

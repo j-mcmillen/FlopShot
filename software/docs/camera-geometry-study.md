@@ -1160,13 +1160,14 @@ These commands do not make the design tables again and do not change them. They 
 | Module | Contents |
 | --- | --- |
 | `flopshot/analysis/errors.py` | The formulas of vision-design section 9 |
-| `flopshot/synth/study/arrangement.py` | The arrangements, the placement at a distance, the common view |
+| `flopshot/synth/arrangement.py` | The arrangements, the placement at a distance, the common view, the position of the strobe |
+| `flopshot/synth/lens_blur.py` | The blur of the lens (the values of the lens, the Gaussian approximation) and its use on a rendered frame |
 | `flopshot/synth/study/stereo.py` | Triangulation, the correction of the sphere image, the fit, the shot values (study only) |
 | `flopshot/synth/study/montecarlo.py` | The Monte Carlo and the linear model |
 | `flopshot/synth/study/estimator.py` | The reference estimator (study only, not the first detector) |
 | `flopshot/synth/study/rendered.py` | The rendered moving balls and fixture balls |
 | `flopshot/synth/study/fixture.py` | FX-1 (appendix A of the fixture specification), the fixture view |
-| `flopshot/synth/study/optics.py` | Focus, light, first-order spin and club speed |
+| `flopshot/synth/study/optics.py` | The best focus, the depth of field, light, first-order spin and club speed |
 | `flopshot/synth/study/printed.py` | The printed numbers of the Vision 1 documents |
 | `flopshot/synth/study/pattern.py` | The pattern comparison of revision 2: candidates, timing, images in the common view, brightness of the objects that do not move, the ball at rest, mount bar |
 | `flopshot/synth/study/run.py` | All the steps and the tables; `step_select` is the rule of revision 1, `step_pattern` and `select_pattern` are the comparison and the rule of revision 2 (section 7.4), `step_pattern_rendered` and `step_rest` give sections 9.4 and 9.5 |

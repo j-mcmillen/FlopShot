@@ -1,19 +1,11 @@
-"""Lens, focus, light and first-order estimates for spin and club speed (study only).
+"""Focus, light and first-order estimates for spin and club speed (study only).
 
-Inputs from the documents:
+The blur of the lens (the values of the lens, the blur diameter and its Gaussian approximation)
+is in ``flopshot.synth.lens_blur``: code out of the study uses it. The F-number of the seller is
+not measured: the study gives the results for a range of F-numbers.
 
-- Focal length 4 mm, pixel 3 micrometres, 1280 x 800 (vision-design.md section 6.2).
-- F-number: F2.0 from the page of the seller (hardware/filter-cap/README.md, "Parts that the
-  cap is made for"). Nobody measured it. The study gives the results for a range of F-numbers.
-- The filter passes approximately 815 nm to 880 nm (same README); the study uses 850 nm for
-  the diffraction.
-
-Thin-lens formulas. The blur diameter on the sensor of a point at the distance ``d`` when the
-lens is focused at ``s``: ``c = (f^2 / N) * |d - s| / (d * (s - f))``. The best single focus for
-the range ``d_near`` to ``d_far`` gives the same blur at the two ends:
-``s = 2 d_near d_far / (d_near + d_far)``. A Gaussian approximation of the point spread function
-has the standard deviation ``sqrt((c / 4)^2 + (0.42 lambda N)^2)`` (a uniform disc of diameter
-``c`` has ``c / 4``; the Airy pattern is approximately a Gaussian of ``0.42 lambda N``).
+Thin-lens formulas. The best single focus for the range ``d_near`` to ``d_far`` gives the same
+blur at the two ends: ``s = 2 d_near d_far / (d_near + d_far)``.
 """
 
 from __future__ import annotations
@@ -21,24 +13,11 @@ from __future__ import annotations
 import math
 
 from flopshot.analysis import errors
-
-FOCAL_MM = 4.0
-PIXEL_UM = 3.0
-F_NUMBER_SELLER = 2.0
-WAVELENGTH_UM = 0.85
+from flopshot.synth.lens_blur import FOCAL_MM, WAVELENGTH_UM
 
 
 def best_focus_m(d_near_m: float, d_far_m: float) -> float:
     return 2.0 * d_near_m * d_far_m / (d_near_m + d_far_m)
-
-
-def blur_diameter_um(
-    d_m: float, focus_m: float, f_number: float, focal_mm: float = FOCAL_MM
-) -> float:
-    """Geometric blur diameter on the sensor (micrometres) of a point at ``d_m``."""
-    d = d_m * 1000.0
-    s = focus_m * 1000.0
-    return 1000.0 * (focal_mm**2 / f_number) * abs(d - s) / (d * (s - focal_mm))
 
 
 def airy_diameter_um(f_number: float, wavelength_um: float = WAVELENGTH_UM) -> float:
@@ -59,13 +38,6 @@ def depth_of_field_m(
     near = focus_m * (h - f) / (h + focus_m - 2.0 * f)
     far = focus_m * (h - f) / (h - focus_m) if focus_m < h else math.inf
     return near, far
-
-
-def psf_sigma_px(d_m: float, focus_m: float, f_number: float, pixel_um: float = PIXEL_UM) -> float:
-    """Gaussian approximation of the blur (defocus and diffraction), in pixels."""
-    c = blur_diameter_um(d_m, focus_m, f_number)
-    sig = math.hypot(c / 4.0, 0.42 * WAVELENGTH_UM * f_number)
-    return sig / pixel_um
 
 
 def ball_diameter_px(distance_m: float) -> float:

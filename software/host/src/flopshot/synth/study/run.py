@@ -23,6 +23,16 @@ from pathlib import Path
 import numpy as np
 
 from flopshot.analysis import errors as E
+from flopshot.synth import lens_blur
+from flopshot.synth.arrangement import (
+    CONVERGE_M,
+    HEIGHT_M,
+    TEE_MARGIN_M,
+    Arrangement,
+    common_view_x,
+    place,
+    strobe_position,
+)
 from flopshot.synth.constants import BALL_RADIUS_M, FLASH_GAP_MIN_US
 from flopshot.synth.flight import ShotSpec, launch_velocity_target
 from flopshot.synth.projection import project_ball
@@ -31,14 +41,6 @@ from flopshot.synth.scene import Strobe
 from flopshot.synth.study import fixture as fx
 from flopshot.synth.study import optics, rendered, stereo
 from flopshot.synth.study import pattern as pt
-from flopshot.synth.study.arrangement import (
-    CONVERGE_M,
-    HEIGHT_M,
-    TEE_MARGIN_M,
-    Arrangement,
-    common_view_x,
-    place,
-)
 from flopshot.synth.study.montecarlo import (
     SHOT_CLASSES,
     FlashPlan,
@@ -722,8 +724,8 @@ def step_rendered(ctx: Context, arr: Arrangement, plan: FlashPlan) -> dict:
             plan_r = FlashPlan(
                 plan.before, plan.after, plan.period_us, round(plan.width_us * (d / 0.5) ** 2)
             )
-        strobe = Strobe(position_unit_m=rendered.strobe_position(p, base_mode), e_per_us_at_ref=e)
-        psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+        strobe = Strobe(position_unit_m=strobe_position(p, base_mode), e_per_us_at_ref=e)
+        psf = lens_blur.psf_sigma_px(d, focus, lens_blur.F_NUMBER_SELLER)
         for cls in cfg.classes:
             seed = config_seed("rendered", mode, d, cls.name)
             ie, se = rendered.moving_ball(
@@ -957,10 +959,10 @@ def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -
                 p0 = ctx.placement(arr, d)
                 p = place(arr, d, view_centre_x_m=p0.view_centre_x_m + off)
                 st = Strobe(
-                    position_unit_m=rendered.strobe_position(p, "centre"),
+                    position_unit_m=strobe_position(p, "centre"),
                     e_per_us_at_ref=strobe0.e_per_us_at_ref,
                 )
-                psf = optics.psf_sigma_px(d, rinfo["focus_m"], optics.F_NUMBER_SELLER)
+                psf = lens_blur.psf_sigma_px(d, rinfo["focus_m"], lens_blur.F_NUMBER_SELLER)
                 one = rendered.fixture_balls(
                     p,
                     st,
@@ -1285,17 +1287,17 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
         },
     )
     for n in (1.4, 2.0, 2.8, 4.0):
-        n1, f1 = optics.depth_of_field_m(focus, n, optics.PIXEL_UM)
-        n2, f2 = optics.depth_of_field_m(focus, n, 2 * optics.PIXEL_UM)
+        n1, f1 = optics.depth_of_field_m(focus, n, lens_blur.PIXEL_UM)
+        n2, f2 = optics.depth_of_field_m(focus, n, 2 * lens_blur.PIXEL_UM)
         tf.add(
             f_number=n,
-            blur_0_45_px=optics.blur_diameter_um(0.45, focus, n) / optics.PIXEL_UM,
-            blur_0_5_px=optics.blur_diameter_um(0.5, focus, n) / optics.PIXEL_UM,
-            blur_0_7_px=optics.blur_diameter_um(0.7, focus, n) / optics.PIXEL_UM,
-            blur_0_8_px=optics.blur_diameter_um(0.8, focus, n) / optics.PIXEL_UM,
-            airy_px=optics.airy_diameter_um(n) / optics.PIXEL_UM,
-            psf_sigma_0_5_px=optics.psf_sigma_px(0.5, focus, n),
-            psf_sigma_0_7_px=optics.psf_sigma_px(0.7, focus, n),
+            blur_0_45_px=lens_blur.blur_diameter_um(0.45, focus, n) / lens_blur.PIXEL_UM,
+            blur_0_5_px=lens_blur.blur_diameter_um(0.5, focus, n) / lens_blur.PIXEL_UM,
+            blur_0_7_px=lens_blur.blur_diameter_um(0.7, focus, n) / lens_blur.PIXEL_UM,
+            blur_0_8_px=lens_blur.blur_diameter_um(0.8, focus, n) / lens_blur.PIXEL_UM,
+            airy_px=optics.airy_diameter_um(n) / lens_blur.PIXEL_UM,
+            psf_sigma_0_5_px=lens_blur.psf_sigma_px(0.5, focus, n),
+            psf_sigma_0_7_px=lens_blur.psf_sigma_px(0.7, focus, n),
             dof_1px_near_m=n1,
             dof_1px_far_m=f1,
             dof_2px_near_m=n2,
@@ -1780,7 +1782,7 @@ def step_pattern(ctx: Context) -> dict:
     for d in cfg.pattern_render_distances:
         p = ctx.placement(arr, d)
         strobe = Strobe(
-            position_unit_m=rendered.strobe_position(p, "centre"),
+            position_unit_m=strobe_position(p, "centre"),
             e_per_us_at_ref=strobe0.e_per_us_at_ref,
         )
         renderer = Renderer(p.rig, RenderSettings())
@@ -1942,10 +1944,10 @@ def step_pattern_rendered(ctx: Context, pinfo: dict) -> None:
         for d in cfg.pattern_render_distances:
             p = ctx.placement(arr, d)
             strobe = Strobe(
-                position_unit_m=rendered.strobe_position(p, "centre"),
+                position_unit_m=strobe_position(p, "centre"),
                 e_per_us_at_ref=strobe0.e_per_us_at_ref,
             )
-            psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+            psf = lens_blur.psf_sigma_px(d, focus, lens_blur.F_NUMBER_SELLER)
             groups = []
             allx = {"a": [], "b": []}
             radii = []
@@ -2085,10 +2087,10 @@ def step_rest(ctx: Context, pinfo: dict) -> None:
         p = ctx.placement(arr, d)
         strobe0 = rendered.calibrate_strobe(ctx.placement(arr, 0.5), "centre", sel)
         strobe = Strobe(
-            position_unit_m=rendered.strobe_position(p, "centre"),
+            position_unit_m=strobe_position(p, "centre"),
             e_per_us_at_ref=strobe0.e_per_us_at_ref,
         )
-        psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+        psf = lens_blur.psf_sigma_px(d, focus, lens_blur.F_NUMBER_SELLER)
         renderer = Renderer(p.rig, RenderSettings())
         shot = ShotSpec(ball_speed_mps=speed, vla_deg=vla, hla_deg=0.0, launch_us=1e6)
         for pl in plans:

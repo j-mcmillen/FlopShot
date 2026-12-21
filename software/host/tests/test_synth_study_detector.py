@@ -13,8 +13,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from flopshot.synth import lens_blur
+from flopshot.synth.arrangement import place
 from flopshot.synth.study import optics, rendered
-from flopshot.synth.study.arrangement import place
 from flopshot.synth.study.detector import (
     ARRANGEMENT,
     QUICK,
@@ -82,8 +83,8 @@ def test_the_detector_gets_the_same_images_as_the_reference_estimator() -> None:
         "shots": 1,
         "seed": config_seed("pattern-rendered", plan.label, d, cls.name),
         "strobe": _strobe("centre", d, plan),
-        "psf_sigma_px": optics.psf_sigma_px(
-            d, optics.best_focus_m(0.5, 0.7), optics.F_NUMBER_SELLER
+        "psf_sigma_px": lens_blur.psf_sigma_px(
+            d, optics.best_focus_m(0.5, 0.7), lens_blur.F_NUMBER_SELLER
         ),
     }
     study, _ = rendered.moving_ball(p, cls, plan, **kwargs)

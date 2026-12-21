@@ -4,13 +4,13 @@ The crop comes from the renderer of ``flopshot.synth`` (``Renderer.render_electr
 scene that has only the marked ball (``MarkedBall``): no mat, no tee, no club. The renderer
 gives the motion blur over the flash width (12 us: the ball moves AND turns during the flash)
 and the anti-aliasing of the edges of the marks. The study then adds, as the camera geometry
-study does (``flopshot.synth.study.rendered.blur_and_expose``), the Gaussian blur of the lens
-(``optics.psf_sigma_px`` for one focus at 0.583 m and F2.0: approximately 0.31 px) and the
+study does (``flopshot.synth.lens_blur.blur_and_expose``), the Gaussian blur of the lens
+(``lens_blur.psf_sigma_px`` for one focus at 0.583 m and F2.0: approximately 0.31 px) and the
 shot noise and the read noise (8 bits).
 
 Unit and light: the profile ``measured`` (the measured unit of the owner, with the lens
 distortion) at the session distance. The strobe is the strobe of the enclosure (0.10 m below
-the centre of the baseline, ``rendered.strobe_position(..., "enclosure")``) with the energy
+the centre of the baseline, ``strobe_position(..., "enclosure")``) with the energy
 of the rule of the camera geometry study: the brightest pixel of a moving WHITE ball image at
 0.5 m is 220 grey levels without noise (``rendered.calibrate_strobe``). The same energy is
 used at 0.7 m (the ball image is then darker, vision-design.md section 5).
@@ -33,6 +33,8 @@ from functools import cache
 import cv2
 import numpy as np
 
+from flopshot.synth import lens_blur
+from flopshot.synth.arrangement import strobe_position
 from flopshot.synth.camera import Cam, StereoRig
 from flopshot.synth.constants import IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.flash import Flash, FlashPattern
@@ -81,9 +83,11 @@ def strobe_energy() -> float:
 def setup(distance_m: float, supersample: int = 8, blur_samples: int = 8) -> Setup:
     rig, geometry = unit(PROFILE, distance_m)
     placement = get_unit("measured").placement(distance_m)
-    pos = rendered.strobe_position(placement, "enclosure")
+    pos = strobe_position(placement, "enclosure")
     strobe = Strobe(position_unit_m=pos, e_per_us_at_ref=strobe_energy())
-    psf = optics.psf_sigma_px(distance_m, optics.best_focus_m(0.5, 0.7), optics.F_NUMBER_SELLER)
+    psf = lens_blur.psf_sigma_px(
+        distance_m, optics.best_focus_m(0.5, 0.7), lens_blur.F_NUMBER_SELLER
+    )
     settings = RenderSettings(supersample=supersample, blur_samples=blur_samples)
     return Setup(distance_m, rig, geometry, strobe, psf, Renderer(rig, settings))
 

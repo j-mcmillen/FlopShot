@@ -19,7 +19,7 @@ the observation nearest to the true centre (less than half a radius from it) is 
 that ball image. An image that has no such observation is "not found". The detector gets the
 calibration input of the synthetic provider (``flopshot.synth.calibration``), not the truth.
 
-Strobe positions (``rendered.strobe_position``): ``centre``, the strobe of the study (0.05 m
+Strobe positions (``arrangement.strobe_position``): ``centre``, the strobe of the study (0.05 m
 above the centre of the baseline), and ``enclosure``, the strobe of the camera bar of pull
 request #183 (0.10 m below the centre of the baseline, hardware/enclosure/README.md). For each,
 the strobe energy gives 220 DN at 0.5 m (``rendered.calibrate_strobe``).
@@ -41,6 +41,8 @@ import numpy as np
 
 from flopshot.analysis.calibration import ball_radius_range_px
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
+from flopshot.synth import lens_blur
+from flopshot.synth.arrangement import Arrangement, Placement, place, strobe_position
 from flopshot.synth.calibration import (
     synthetic_camera_calibration,
     synthetic_session_calibration,
@@ -52,7 +54,6 @@ from flopshot.synth.scene import Strobe
 from flopshot.synth.study import fixture as fx
 from flopshot.synth.study import optics, rendered
 from flopshot.synth.study import pattern as pt
-from flopshot.synth.study.arrangement import Arrangement, Placement, place
 from flopshot.synth.study.estimator import CircleEstimate, estimate_circle
 from flopshot.synth.study.montecarlo import SHOT_CLASSES, FlashPlan, ShotClass, config_seed
 from flopshot.synth.study.tables import Table, write_all
@@ -293,9 +294,7 @@ def _rms(a: np.ndarray) -> float:
 def _strobe(mode: str, d: float, plan: FlashPlan) -> Strobe:
     """The strobe of ``mode`` at the distance ``d`` with the energy of 220 DN at 0.5 m."""
     e = rendered.calibrate_strobe(place(ARRANGEMENT, 0.5), mode, plan).e_per_us_at_ref
-    return Strobe(
-        position_unit_m=rendered.strobe_position(place(ARRANGEMENT, d), mode), e_per_us_at_ref=e
-    )
+    return Strobe(position_unit_m=strobe_position(place(ARRANGEMENT, d), mode), e_per_us_at_ref=e)
 
 
 def measure_pattern(cfg: DetectorStudyConfig, mode: str, log: Callable[[str], None]) -> dict:
@@ -307,7 +306,7 @@ def measure_pattern(cfg: DetectorStudyConfig, mode: str, log: Callable[[str], No
         for d in cfg.distances:
             p = place(ARRANGEMENT, d)
             strobe = _strobe(mode, d, pl)
-            psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+            psf = lens_blur.psf_sigma_px(d, focus, lens_blur.F_NUMBER_SELLER)
             det = DetectorEstimator(p)
             shots = {}
             t0 = time.time()
@@ -354,14 +353,14 @@ def measure_fixture(cfg: DetectorStudyConfig, mode: str, log: Callable[[str], No
             for k, off in enumerate(cfg.fixture_offsets):
                 p = place(ARRANGEMENT, d, view_centre_x_m=p0.view_centre_x_m + off)
                 e = rendered.calibrate_strobe(place(ARRANGEMENT, 0.5), mode, plan).e_per_us_at_ref
-                st = Strobe(position_unit_m=rendered.strobe_position(p, mode), e_per_us_at_ref=e)
+                st = Strobe(position_unit_m=strobe_position(p, mode), e_per_us_at_ref=e)
                 det = DetectorEstimator(p)
                 one = rendered.fixture_balls(
                     p,
                     st,
                     frames=frames,
                     seed=config_seed("fixture", d, frames, k),
-                    psf_sigma_px=optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER),
+                    psf_sigma_px=lens_blur.psf_sigma_px(d, focus, lens_blur.F_NUMBER_SELLER),
                     width_us=plan.width_us,
                     estimator=det,
                 )
@@ -392,7 +391,7 @@ def measure_rest(cfg: DetectorStudyConfig, mode: str, log: Callable[[str], None]
     out: dict = {}
     for d in cfg.distances:
         p = place(ARRANGEMENT, d)
-        psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+        psf = lens_blur.psf_sigma_px(d, focus, lens_blur.F_NUMBER_SELLER)
         renderer = Renderer(p.rig, RenderSettings())
         for pl in cfg.plans:
             strobe = _strobe(mode, d, pl)

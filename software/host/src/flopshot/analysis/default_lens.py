@@ -13,10 +13,11 @@ a camera calibration was 12 % to 19 % too high on this unit.
 Source of the values: the stereo calibration of the unit of the owner of 12 December 2026, with
 the 850 nm filters and a continuous infrared lamp, after the owner set the focus. All digits
 are in issue #219, comment "The full values of the stereo calibration with the 850 nm filters,
-12 December 2026". The values come from a rough tool (``software/tools/bench/lens_calibrate.py``),
-from one set of 20 image pairs. ``flopshot.synth.measured`` has the same values for the
-synthetic images of the measured unit; a test makes sure that the two copies are equal (the
-analysis does not import the synthetic generator).
+12 December 2026". The values come from a rough script (``lens_calibrate.py`` of commit
+``9225eff``, now in ``software/tools/bench/archive``), from one set of 20 image pairs.
+``flopshot.synth.measured`` has the same values for the synthetic images of the measured unit;
+a test makes sure that the two copies are equal (the analysis does not import the synthetic
+generator).
 
 Limits (the result tells them with the flag ``no_camera_calibration`` and the status
 ``estimated``):

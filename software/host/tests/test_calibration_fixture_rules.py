@@ -21,14 +21,13 @@ import pytest
 from flopshot.analysis.geometry import FOCAL_NOMINAL_PX
 from flopshot.calibration import benchmark as cal_bench
 from flopshot.calibration.fixture_solver import ball_radius_range_px, solve_fixture
+from flopshot.synth.arrangement import Arrangement, place, strobe_position
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.lens_blur import F_NUMBER_SELLER, blur_and_expose, psf_sigma_px
 from flopshot.synth.objects import make_fixture, render_calibration_frames
 from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
 from flopshot.synth.scene import Strobe
-from flopshot.synth.study.arrangement import Arrangement, place
-from flopshot.synth.study.optics import F_NUMBER_SELLER, psf_sigma_px
-from flopshot.synth.study.rendered import blur_and_expose, strobe_position
 
 
 @pytest.fixture(scope="module")
