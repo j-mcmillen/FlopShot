@@ -6,7 +6,10 @@ runners and a fake detector (tests/tee_fake.py). Clock relation: app ns = contro
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +21,11 @@ from tee_fake import FakeTeeWatcher
 from flopshot.cameras.test_layer import TeeScene
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.arm import ArmNotSent
+from flopshot.core.jobs import JobDone
 from flopshot.core.tee import (
     OLD_FIRMWARE,
+    STATUS_FRESH_S,
     TeePrep,
     TeeWant,
     apply_firmware_settings,
@@ -390,6 +396,79 @@ def test_stop_drops_a_queued_ball_present(tmp_path: Path) -> None:
     t.core.handle(cmd.Stop())
     assert "gate_open" not in [tag for tag, *_ in t.rig.gate_jobs.queued]
     assert "arm_stop" in [tag for tag, *_ in t.rig.stop_jobs.queued]
+
+
+def _the_ball_left(t: TeeRig) -> None:
+    status = t.core.tee.status
+    assert status is not None
+    t.core.tee.status = dataclasses.replace(status, state="no_ball")
+
+
+def _the_status_became_old(t: TeeRig) -> None:
+    t.rig.clock.advance(STATUS_FRESH_S + 0.1)
+
+
+def _session_calibration_started(t: TeeRig) -> None:
+    t.core.calibration.session_cal_active = True
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (_the_ball_left, "not in the zone"),
+        (_the_status_became_old, "status is old"),
+        (_session_calibration_started, "Session calibration is active"),
+        (None, ""),
+    ],
+)
+def test_tee_status_changes_while_ball_present_waits_for_the_send_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[TeeRig], None] | None,
+    reason: str,
+) -> None:
+    """Issue #353: the job of 'ball present' passed its first check and waits for the send
+    lock of the ArmLink (a different command is on its way). The tee status changes: the
+    last check, with the lock held, stops the command. With no change, the command goes."""
+    t = _armed_and_watching(tmp_path)
+    arm = t.core.arm
+    with monkeypatch.context() as m:
+        m.setattr(arm, "ball_present", lambda: False)  # the test asks for it below
+        t.watch_frames(1.5)
+    assert t.core.tee_may_open() == ""
+    assert arm.ball_present()
+
+    first_check = threading.Event()
+    may_open = t.core.tee_may_open
+
+    def tee_may_open() -> str:
+        answer = may_open()
+        first_check.set()
+        return answer
+
+    monkeypatch.setattr(t.core, "tee_may_open", tee_may_open)
+    done: list[JobDone] = []
+    thread = threading.Thread(target=lambda: done.extend(t.rig.gate_jobs.run()), daemon=True)
+    assert arm._arm_link is not None
+    with arm._arm_link._send_lock:
+        thread.start()
+        assert first_check.wait(10.0)  # the first check gave "it may"
+        if change is not None:
+            change(t)
+        assert "ball present" not in t.sent()
+    thread.join(10.0)
+    assert not thread.is_alive() and len(done) == 1
+
+    t.core.handle(done[0])
+    assert not arm.gate_open_out
+    if change is None:
+        assert done[0].error is None
+        assert t.sent().count("ball present") == 1 and t.core.tee.gate == "open"
+        return
+    assert "ball present" not in t.sent()
+    assert isinstance(done[0].error, ArmNotSent) and reason in str(done[0].error)
+    # Not sent: the gate is known (closed), thus no 'ball absent' is necessary.
+    assert t.core.tee.gate == "closed" and "ball absent" not in t.sent()
 
 
 def test_watch_frames_expire_without_orphans(tmp_path: Path) -> None:

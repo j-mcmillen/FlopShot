@@ -927,7 +927,7 @@ Rules (owner decisions of 11 December 2026):
 
 ## 18. Tee watcher detector
 
-The package `flopshot.teewatch` finds the ball in the tee zone of each camera (issues #53 and #54). It does not import Qt. The core gives each watch frame to `TeeWatcher.feed` and reads `TeeWatcher.status`. Section 7 and section 9 give the flow (watch frames, `ball present`, the ball-gone check after a shot). This section gives only the decisions of the detector.
+The package `flopshot.teewatch` finds the ball in the tee zone of each camera (issues #53 and #54). It does not import Qt. The core gives each watch frame to `TeeWatcher.feed` and reads `TeeWatcher.status`. Section 7 and section 9 give the flow (watch frames, `ball present`, the ball-gone check after a shot). This section gives only the decisions of the detector. The arm manager reads the tee status again in its last check before `ball present`, with the send lock of the `ArmLink` held (section 9.2). If the status is not "placed" or is old at that moment, `ball present` does not go.
 
 ### 18.1 One frame of one camera
 
