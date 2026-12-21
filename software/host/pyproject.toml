@@ -43,7 +43,6 @@ flopshot-firmware-update = "flopshot.firmware.cli:main"
 
 [dependency-groups]
 dev = [
-    "pillow>=11",
     "pytest>=8.3",
     "pyyaml>=6",
     "ruff>=0.8",
