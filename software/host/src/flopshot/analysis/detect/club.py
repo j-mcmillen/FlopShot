@@ -114,35 +114,6 @@ def _disc(diameter_px: float) -> np.ndarray:
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (d, d))
 
 
-def _lower_hull(values: np.ndarray) -> np.ndarray:
-    """The lower convex hull of the points ``(i, values[i])``, at each ``i`` (monotone chain)."""
-    vals = values.tolist()
-    n = len(vals)
-    hull: list[int] = []
-    for i in range(n):
-        yi = vals[i]
-        while len(hull) >= 2:
-            a, b = hull[-2], hull[-1]
-            ya = vals[a]
-            # Remove b if it is above the line from a to i.
-            if (vals[b] - ya) * (i - a) >= (yi - ya) * (b - a):
-                hull.pop()
-            else:
-                break
-        hull.append(i)
-    out = [0.0] * n
-    for k in range(len(hull) - 1):
-        a, b = hull[k], hull[k + 1]
-        ya, yb = vals[a], vals[b]
-        slope = (yb - ya) / (b - a)
-        for idx in range(a, b):
-            out[idx] = ya + slope * (idx - a)
-    if hull:
-        last = hull[-1]
-        out[last] = vals[last]
-    return np.asarray(out, dtype=np.float64)
-
-
 def _morph_cropped(mask: np.ndarray, op: int, kern: np.ndarray) -> np.ndarray:
     """Apply ``cv2.morphologyEx`` on the padded non-zero bounding box of ``mask``."""
     ys, xs = np.nonzero(mask)
