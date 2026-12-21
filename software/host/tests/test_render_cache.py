@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 import render_cache
 import tiers
+import yaml
 
 from flopshot.synth import Renderer, RenderSettings, ShotSpec, render_frames, render_shot
 from flopshot.synth.objects import record_objects
@@ -1143,3 +1144,57 @@ def test_the_result_of_a_pool_task_is_always_given(
             got_image, got_electrons = out.result(timeout=5)
             assert got_image is image and got_electrons is electrons
         assert len(inners) == 4 and not cache.files()
+
+
+# --------------------------------------------------------------------------- the workflows
+
+GITHUB = tiers.REPO / ".github"
+ACTION = "./.github/actions/render-cache/"
+
+
+def _action(name: str) -> list[dict]:
+    path = GITHUB / "actions" / "render-cache" / name / "action.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["runs"]["steps"]
+
+
+def test_the_groups_and_the_join_use_the_same_entry_of_the_cache_of_github() -> None:
+    """GitHub gives an entry only for the same path and the same start of the key."""
+    (restore,) = (s["with"] for s in _action("restore") if "cache/restore@" in s.get("uses", ""))
+    (base,) = (s["with"] for s in _action("join") if "cache/restore@" in s.get("uses", ""))
+    (save,) = (s["with"] for s in _action("join") if "cache/save@" in s.get("uses", ""))
+    assert restore == base
+    assert (save["path"], save["key"]) == (restore["path"], restore["key"])
+    prefix = restore["restore-keys"].strip()
+    assert "steps.state.outputs.state" in prefix and prefix.endswith("-joined-")
+    # Each save has a new key: an entry of the cache cannot be changed.
+    assert save["key"] == prefix + "${{ github.run_id }}-${{ github.run_attempt }}"
+    for name in ("restore", "upload", "join"):
+        assert all("shell" in s for s in _action(name) if "run" in s), name
+
+
+@pytest.mark.parametrize(
+    ("workflow", "groups"), [("host.yml", ("light", "changed")), ("host-full.yml", ("full",))]
+)
+def test_each_group_of_a_workflow_uses_the_joined_cache(
+    workflow: str, groups: tuple[str, ...]
+) -> None:
+    jobs = yaml.safe_load((GITHUB / "workflows" / workflow).read_text(encoding="utf-8"))["jobs"]
+    names = set()
+    for name in groups:
+        steps = jobs[name]["steps"]
+        assert "/software/host/.render-cache" in jobs[name]["env"][render_cache.ENV_FOLDER]
+        uses = [s.get("uses", "") for s in steps]
+        runs = [i for i, s in enumerate(steps) if "uv run pytest" in s.get("run", "")]
+        assert len(runs) == 2  # the test files without and with the user interface
+        assert uses.index(ACTION + "restore") < runs[0]
+        upload = uses.index(ACTION + "upload")
+        assert upload > runs[1] and "!cancelled()" in steps[upload]["if"]
+        names.add(steps[upload]["with"]["group"])
+    assert len(names) == len(groups)
+    join = jobs["render-cache"]
+    assert set([join["needs"]] if isinstance(join["needs"], str) else join["needs"]) == set(groups)
+    assert join["steps"][-1]["uses"] == ACTION + "join"
+    # The groups also give their frames when a test failed; a fault of the cache is not a fault
+    # of the run; the system is a part of the key.
+    assert "!cancelled()" in join["if"] and join["continue-on-error"] is True
+    assert {join["runs-on"]} == {jobs[name]["runs-on"] for name in groups}
