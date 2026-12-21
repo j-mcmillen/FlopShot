@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import math
 import os
@@ -193,19 +194,23 @@ def read_format_json(
     texts: FormatTexts = FormatTexts(),
     where: str | None = None,
     detect_encoding: bool = False,
+    raw: bytes | None = None,
 ) -> dict[str, Any]:
     """The JSON object of a file, with the check of ``check_format``.
 
     ``expected`` None: no check of the format. ``error``: the type of the error for a damaged
     file. An ``OSError`` of the read goes to the caller. ``where``: the name of the file in the
     texts (default: the path). ``detect_encoding``: also accept the other encodings that
-    ``json.loads`` finds in the bytes (UTF-8 with a byte order mark, UTF-16, UTF-32).
+    ``json.loads`` finds in the bytes (UTF-8 with a byte order mark, UTF-16, UTF-32). ``raw``: the
+    bytes of the file, if the caller has them (only with ``detect_encoding``).
     """
     path = Path(path)
     where = str(path) if where is None else where
     try:
-        raw = path.read_bytes() if detect_encoding else path.read_text(encoding="utf-8")
-        data = json.loads(raw)
+        if detect_encoding:
+            data = json.loads(path.read_bytes() if raw is None else raw)
+        else:
+            data = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:  # JSONDecodeError, UnicodeDecodeError
         if texts.not_json is None:
             raise
@@ -215,6 +220,18 @@ def read_format_json(
     if expected is not None:
         check_format(data, expected, version, error=error, texts=texts, where=where)
     return data
+
+
+def is_plain_utf8(raw: bytes) -> bool:
+    """True if the bytes of a JSON file are UTF-8 without a byte order mark: a reader without
+    ``detect_encoding`` can then read them. (UTF-16 and UTF-32 without a mark have NUL bytes.)"""
+    if raw.startswith(codecs.BOM_UTF8) or b"\0" in raw:
+        return False
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def check_format(

@@ -306,7 +306,8 @@ def read_annotations(
     file. A bad item gives a problem: the item is ignored and kept for the next write.
 
     For a caller that reads many records and has this data already (the result is the same):
-    ``shot``: the JSON object of ``shot.json`` of the record; else the function reads the file.
+    ``shot``: the JSON object of ``shot.json`` of the record, only if the file is plain UTF-8
+    (``fileio.is_plain_utf8``); else the function reads the file.
     ``plain_files``: the names of the files in the record folder that are not links. The
     function does not look for these image files on the disk again; it always checks the text of
     the name. It does the full check of the path for each other name. ``write_command`` always

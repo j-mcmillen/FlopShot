@@ -145,3 +145,38 @@ def test_a_name_with_a_separator_or_a_drive_is_ignored_with_and_without_the_list
         assert (result.count, result.image_label_annotations) == (1, 0)
         (line,) = (dest / "manifest.jsonl").read_text("utf-8").splitlines()
         assert json.loads(line)["image_labels"] == found[0].image_labels.to_json()
+
+
+NOT_PLAIN = ["utf-8-sig", "utf-16", "utf-16-le", "utf-32", "surrogate"]
+
+
+@pytest.mark.parametrize("encoding", NOT_PLAIN)
+def test_a_shot_json_that_is_not_plain_utf8_gives_no_image_labels(
+    record: Path, tmp_path: Path, encoding: str
+) -> None:
+    """The index and the export read such a file (``json.loads`` finds the encoding), but the
+    reader of the image labels does not: the index and the labelling view must agree."""
+    path = record / "shot.json"
+    data = json.loads(path.read_text("utf-8"))
+    if encoding == "surrogate":  # bytes that json.loads accepts and strict UTF-8 does not
+        data["extra"] = "\ud800"
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8", "surrogatepass")
+    else:
+        raw = json.dumps(data).encode(encoding)
+    path.write_bytes(raw)
+    assert json.loads(raw) == data
+    full = an.read_annotations(record)
+    assert full.annotations.items == ()
+    assert full.problems[0] == "the record has no readable shot.json: each item is ignored"
+
+    session = record.parents[1]
+    found = DataIndex(session.parent).records([session])
+    summary = found[0].image_labels
+    assert (summary.items, summary.problems) == (0, len(full.problems))
+    for copy in (False, True):
+        dest = tmp_path / f"export-{copy}"
+        options = {"sources": ["finder"]}
+        result = export_manifest(found, dest, copy, image_labels=options)
+        assert (result.count, result.image_label_annotations) == (1, 0)
+        (line,) = (dest / "manifest.jsonl").read_text("utf-8").splitlines()
+        assert json.loads(line)["image_labels"] == summary.to_json()

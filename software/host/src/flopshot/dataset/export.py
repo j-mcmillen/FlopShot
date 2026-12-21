@@ -63,6 +63,7 @@ from flopshot.storage.events import utc_now
 from flopshot.storage.fileio import (
     FormatTexts,
     check_format,
+    is_plain_utf8,
     json_line,
     json_text,
     read_format_json,
@@ -201,8 +202,13 @@ _TEXTS = FormatTexts(
 )
 
 
-def _load(path: Path) -> dict[str, Any]:
-    return read_format_json(path, None, texts=_TEXTS, where=path.name, detect_encoding=True)
+def _load(path: Path) -> tuple[dict[str, Any], bytes]:
+    """The JSON object of a file, and the bytes of the file."""
+    raw = path.read_bytes()
+    data = read_format_json(
+        path, None, texts=_TEXTS, where=path.name, detect_encoding=True, raw=raw
+    )
+    return data, raw
 
 
 def _map(v: Any) -> Mapping[str, Any]:
@@ -234,8 +240,8 @@ def _entry_and_labels(
     """``manifest_entry``, and the read of ``annotations.json`` that it used: the COCO file uses
     the same read."""
     main_name = names.SHOT_JSON if record.kind == names.SHOT else names.MISSED_JSON
-    data = _load(folder / main_name)
-    labels = _load(folder / names.LABELS_JSON)
+    data, raw = _load(folder / main_name)
+    labels, _ = _load(folder / names.LABELS_JSON)
     check_format(data, FORMAT_RECORD, FORMAT_VERSION, texts=_TEXTS, where=main_name)
     check_format(labels, FORMAT_LABELS, FORMAT_VERSION, texts=_TEXTS, where=names.LABELS_JSON)
     reports = _map(labels.get("reports"))
@@ -355,7 +361,7 @@ def _entry_and_labels(
     label_file = LabelFile()
     if record.kind == names.SHOT:
         files["annotations_json"] = file_or_none(names.ANNOTATIONS_JSON)
-        label_file = read_label_file(folder, data)
+        label_file = read_label_file(folder, data if is_plain_utf8(raw) else None)
     else:
         files["annotations_json"] = None
     entry["image_labels"] = label_file.summary().to_json()

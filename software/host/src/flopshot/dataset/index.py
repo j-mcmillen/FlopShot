@@ -79,7 +79,7 @@ from flopshot.dataset.annotation_index import (
 )
 from flopshot.dataset.shotdata import ShotData
 from flopshot.storage import names
-from flopshot.storage.fileio import FormatTexts, read_format_json
+from flopshot.storage.fileio import FormatTexts, is_plain_utf8, read_format_json
 from flopshot.storage.labels import CHANGE_SOURCES
 from flopshot.storage.lock import LOCK_FILE, SessionInUseError, SessionLock
 from flopshot.storage.model import (
@@ -228,8 +228,14 @@ _TEXTS = FormatTexts(
 
 def _load_json(path: Path, expected: str) -> dict[str, Any]:
     """The JSON object of a file of the format ``expected``; ``_Damaged`` if it is not usable."""
+    return _load_with_bytes(path, expected)[0]
+
+
+def _load_with_bytes(path: Path, expected: str) -> tuple[dict[str, Any], bytes]:
+    """``_load_json``, and the bytes of the file."""
     try:
-        return read_format_json(
+        raw = path.read_bytes()
+        data = read_format_json(
             path,
             expected,
             FORMAT_VERSION,
@@ -237,7 +243,9 @@ def _load_json(path: Path, expected: str) -> dict[str, Any]:
             texts=_TEXTS,
             where=path.name,
             detect_encoding=True,
+            raw=raw,
         )
+        return data, raw
     except FileNotFoundError as exc:
         raise _Damaged(f"{path.name} is missing") from exc
     except OSError as exc:
@@ -345,7 +353,7 @@ def _summarise(
     function lists the folder."""
     main_name = names.SHOT_JSON if kind == names.SHOT else names.MISSED_JSON
     main_path = folder / main_name
-    data = _load_json(main_path, FORMAT_RECORD)
+    data, raw = _load_with_bytes(main_path, FORMAT_RECORD)
     if data.get("kind") != kind:
         raise _Damaged(f"{main_name}: kind is {data.get('kind')!r}, not {kind!r}")
     labels_path = folder / names.LABELS_JSON
@@ -385,7 +393,7 @@ def _summarise(
             status_a=_text(_mapping(cams.get("a")).get("status")),
             status_b=_text(_mapping(cams.get("b")).get("status")),
             analysis=read_record_analysis(folder, result_names),
-            image_labels=read_summary(folder, data),
+            image_labels=read_summary(folder, data if is_plain_utf8(raw) else None),
         )
     return RecordSummary(
         **common,

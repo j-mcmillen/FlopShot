@@ -152,7 +152,9 @@ class LabelFile:
 
 def read_label_file(record_dir: Path, shot: Mapping[str, Any] | None = None) -> LabelFile:
     """Read ``annotations.json`` of a record. Never raises for a damaged file. ``shot``: the
-    JSON object of ``shot.json``, if the caller has it: the function does not read it again."""
+    JSON object of ``shot.json``, if the caller has it: the function does not read it again.
+    None if the file is not plain UTF-8 (``is_plain_utf8``): ``read_annotations`` does not read
+    such a file, and its result must not depend on the caller."""
     record_dir = Path(record_dir)
     if not (record_dir / an.FILE_NAME).exists():
         return LabelFile()
