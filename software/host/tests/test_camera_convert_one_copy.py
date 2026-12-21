@@ -1,6 +1,7 @@
 """One copy for each camera frame (issue #368): from_opencv with the rotation gives the same
-frame as the old path (the conversion, then rotate_converted), for each payload layout and each
-rotation, and the payload never shares memory with the frame of the capture."""
+frame as the old path, for each payload layout and each rotation, and the payload never shares
+memory with the frame of the capture. The old path is a frozen copy of the code of main before
+issue #368 (commit d3540ad), in bench_camera_convert.py."""
 
 from __future__ import annotations
 
@@ -14,6 +15,9 @@ from flopshot.cameras.rotation import ROTATIONS
 KINDS = list(sample_frames(40, 24, seed=1))
 
 
+# The main test is a light test by a mark in this file, not by the list of ``tests/tiers.py``:
+# it must run in the tier "Light" also before the lists are made again.
+@pytest.mark.light
 @pytest.mark.parametrize("size", [(40, 24), (33, 17)])
 @pytest.mark.parametrize("rotation", ROTATIONS)
 @pytest.mark.parametrize("kind", KINDS)

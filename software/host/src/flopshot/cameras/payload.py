@@ -177,7 +177,7 @@ def from_opencv(
     converter: str = "OpenCV",
     rotation: int = 0,
 ) -> Converted:
-    """The payload of a frame from cv2.VideoCapture.read(), turned by `rotation` degrees.
+    """The payload of a cv2.VideoCapture.read() frame: grey turned by `rotation`, JPEG not turned.
 
     width and height are the frame size that the capture reports. They are necessary to
     understand a raw frame (one row of bytes, CAP_PROP_CONVERT_RGB 0). native_fourcc is the
