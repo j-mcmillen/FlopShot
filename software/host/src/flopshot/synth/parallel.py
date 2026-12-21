@@ -13,6 +13,10 @@ of one process, for each number of workers and in each order in which the worker
 files of a complete session are the same; after an error the files on the disk can be different
 (``flopshot.synth.session.write_session``).
 
+``RenderPool.frames`` gives the workers the tasks of one session. A run of many sessions (the
+shot sets) uses ``flopshot.synth.session.SessionRenders``: the workers get the tasks of the next
+sessions while the main process writes a session.
+
 Rules:
 
 - ``workers`` 1 (the default of the Python functions) does not make a pool: the old path in one

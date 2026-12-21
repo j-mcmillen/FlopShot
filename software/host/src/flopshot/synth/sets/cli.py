@@ -33,8 +33,9 @@ from typing import Any
 from flopshot.synth.cli import BROKEN_WORKER, WORKERS_HELP, workers_arg, workers_default
 from flopshot.synth.constants import DISTANCE_MAX_M, DISTANCE_MIN_M
 from flopshot.synth.parallel import RenderPool
+from flopshot.synth.session import SessionRenders
 from flopshot.synth.sets import plan as plans
-from flopshot.synth.sets.build import INDEX_FILE, Job, jobs, write_job
+from flopshot.synth.sets.build import INDEX_FILE, Job, jobs, render_ahead, write_job
 from flopshot.synth.sets.manifest import (
     MANIFEST_PATH,
     add_to_index,
@@ -161,11 +162,30 @@ def _write_jobs(
     pool: RenderPool | None,
 ) -> tuple[int, int]:
     """Write the sessions of ``todo`` that the index does not have. Gives the exit code and the
-    number of written sessions."""
+    number of written sessions. With a pool, the workers get the tasks of the next sessions
+    while a session is written (``render_ahead``)."""
+    done = [_in_index(job, out, index) for job in todo]
+    missing = [job for job, there in zip(todo, done, strict=True) if not there]
+    with render_ahead(missing, pool) as renders:
+        return _write_missing(todo, done, out, times, pool, renders)
+
+
+def _in_index(job: Job, out: Path, index: dict[str, Any]) -> bool:
+    old = index.get(job.key)
+    return old is not None and (out / str(old.get("folder", ""))).is_dir()
+
+
+def _write_missing(
+    todo: Sequence[Job],
+    done: Sequence[bool],
+    out: Path,
+    times: dict[str, float],
+    pool: RenderPool | None,
+    renders: SessionRenders | None,
+) -> tuple[int, int]:
     written = 0
-    for job in todo:
-        old = index.get(job.key)
-        if old is not None and (out / str(old.get("folder", ""))).is_dir():
+    for job, there in zip(todo, done, strict=True):
+        if there:
             print(f"{job.key}: in the index, not written again")
             continue
         if _existing(job, out):
@@ -177,7 +197,7 @@ def _write_jobs(
             return 1, written
         t0 = time.perf_counter()
         try:
-            session = write_job(job, out, pool=pool)
+            session = write_job(job, out, pool=pool, renders=renders)
             dt = time.perf_counter() - t0
             add_to_index(out, job.key, index_entry(job, out, session.folder, dt))
         except (OSError, ValueError) as exc:
