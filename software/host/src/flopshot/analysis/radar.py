@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 
 from flopshot.analysis.associate import record_flashes
+from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import RadarValues
 
@@ -376,43 +377,46 @@ def _start(t_s: np.ndarray, f: np.ndarray, k: float, s: RadarSettings) -> np.nda
     return np.array([vv[i, 0], tt[i, 0], dd[i, 0]])
 
 
+_RULES = Rules(
+    iterations=100,
+    trials=12,
+    lam_start=1e-3,
+    lam_min=1e-12,
+    accept="<",
+    singular="damp",
+)
+
+
 def _levenberg(params: np.ndarray, t_s: np.ndarray, f: np.ndarray, k: float, drag: float = 0.0):
-    """Levenberg-Marquardt with the Marquardt scaling. Returns the parameters, the residuals and
-    the Jacobian at the end."""
-    p = params.astype(float).copy()
-    g, jac = _model(p, t_s, k, drag)
-    r = f - g
-    cost = float(r @ r)
-    lam = 1e-3
-    for _ in range(100):
+    """Levenberg-Marquardt with the Marquardt scaling (``analysis.levenberg``). Returns the
+    parameters, the residuals and the Jacobian at the end."""
+
+    # The state of the fit: the residuals, the Jacobian and the cost.
+    def state_at(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+        g, jac = _model(q, t_s, k, drag)
+        r = f - g
+        return r, jac, float(r @ r)
+
+    def linearise(_q: np.ndarray, state: tuple[np.ndarray, np.ndarray, float]) -> Normal:
+        r, jac, cost = state
         jtj = jac.T @ jac
-        grad = jac.T @ r
-        improved = False
-        for _ in range(12):
-            a = jtj + lam * np.diag(np.maximum(np.diag(jtj), 1e-12))
-            try:
-                step = np.linalg.solve(a, grad)
-            except np.linalg.LinAlgError:
-                lam *= 10.0
-                continue
-            q = p + step
-            q[0], q[2] = abs(q[0]), abs(q[2])
-            if not (q[0] < 1000.0 and 1e-3 < q[2] < 10.0 and abs(q[1]) < 1.0):
-                lam *= 10.0  # outside every physical case: a shorter step
-                continue
-            g2, jac2 = _model(q, t_s, k, drag)
-            r2 = f - g2
-            cost2 = float(r2 @ r2)
-            if np.isfinite(cost2) and cost2 < cost:
-                small = cost - cost2 < 1e-12 * max(cost, 1e-30)
-                p, r, jac, cost = q, r2, jac2, cost2
-                lam = max(lam / 10.0, 1e-12)
-                improved = True
-                break
-            lam *= 10.0
-        if not improved or small:
-            break
-    return p, r, jac
+        return Normal(jtj, jac.T @ r, np.maximum(np.diag(jtj), 1e-12), cost)
+
+    def trial(q: np.ndarray) -> tuple[float, tuple[np.ndarray, np.ndarray, float]] | None:
+        q[0], q[2] = abs(q[0]), abs(q[2])
+        if not (q[0] < 1000.0 and 1e-3 < q[2] < 10.0 and abs(q[1]) < 1.0):
+            return None  # outside every physical case: a shorter step
+        state = state_at(q)
+        return state[2], state
+
+    def finished(s: Step) -> str | None:
+        small = s.cost_before - s.cost < 1e-12 * max(s.cost_before, 1e-30)
+        return "converged" if small else None
+
+    p = params.astype(float)
+    fit = minimise(p, state_at(p), linearise, trial, finished, _RULES)
+    r, jac, _ = fit.state
+    return fit.p, r, jac
 
 
 def _fit_track(

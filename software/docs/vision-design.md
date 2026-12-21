@@ -2204,6 +2204,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
         spinmodel.py       the spin from a model (section 8.7.2, task V4-T8)
         quality.py         step 8 and section 10
         errors.py          the formulas of section 9, for the tests and the camera geometry study
+        levenberg.py       the loop of Levenberg-Marquardt of the fits (shading.py, overlap.py, radar.py, the fixture solver); each fit has its own rules
         pipeline.py        the sequence of the steps: analyse_record, record_input
         result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
         cli.py             the command flopshot-analyse (section 12.4)
