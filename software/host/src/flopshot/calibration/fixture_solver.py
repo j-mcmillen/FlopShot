@@ -1611,25 +1611,7 @@ def fixture_presence(
                             non_tee_by_cam[cam_name].append(
                                 (float(obs.x), float(obs.y), float(obs.r))
                             )
-            else:
-                pos_map = fdef.positions_m()
-                pts_u = np.stack(
-                    [scal.R_unit_fixture @ pos_map[n] + scal.t_unit_fixture for n in non_tee_names],
-                    axis=0,
-                )
-                non_tee_by_cam = {}
-                for cam_name, model in (("a", ma), ("b", mb)):
-                    r_uc, t_uc = (
-                        (np.eye(3), np.zeros(3))
-                        if cam_name == "a"
-                        else (np.eye(3), scal.t_unit_cam_b)
-                    )
-                    circles = geometry.ball_circles(model, (r_uc, t_uc), pts_u, BALL_RADIUS_M)
-                    non_tee_by_cam[cam_name] = [
-                        (float(c[0]), float(c[1]), float(c[2]))
-                        for c in circles
-                        if np.all(np.isfinite(c))
-                    ]
+            # Else no targets: the check runs as with ``last_result`` None (spec 14.6, #341).
 
     nominal_cache: dict[tuple[int, int], CameraModel] = {size_a: ma, size_b: mb}
     for cam_name, frames_list, expected_size, base_model in (
