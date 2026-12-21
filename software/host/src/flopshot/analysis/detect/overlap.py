@@ -75,6 +75,13 @@ OUTLINE_POINTS_MAX = 720
 OUTLINE_ITERATIONS = 25
 OUTLINE_HUBER_PX = 1.5
 COUNT_MARGIN_FRACTION = 0.03
+#: Stage 1, the early stop (detector 1.9.0, issue #370; only with ``radius_margin``): a candidate
+#: of ``RUNAWAY_FROM`` discs or more with a disc larger than ``RUNAWAY_RADIUS_FACTOR`` x
+#: ``r_max`` shows that the area is not a chain. The straight side of a bar, a tee or a club pulls
+#: the discs to very large radii. One disc or two discs on a long chain can do the same, thus the
+#: test starts at three (vision-design.md section 7.3, step 12, gives the measurements).
+RUNAWAY_FROM = 3
+RUNAWAY_RADIUS_FACTOR = 5.0
 #: Stage 2: the most iterations of the first phase, the step of each centre under which a phase
 #: stops (px), and the relative decrease of the cost under which a phase stops.
 ITERATIONS = 30
@@ -355,18 +362,28 @@ def _outline_start(
     r_max: float,
     n_max: int,
     shape: tuple[int, int] | None = None,
+    radius_margin: float | None = None,
 ) -> tuple[list[tuple[float, float, float]], _Axis, float] | None:
     """Stage 1: the start circles, the axis and the area of disagreement (relative to pi r^2).
     ``mask``: the area (bool) in a window whose top left pixel is ``(x0, y0)``. ``shape``: the
     shape of the image; the outline points on its edge are not used (a chain cut by the edge
-    of the image: the edge is not the outline of a ball image)."""
+    of the image: the edge is not the outline of a ball image). ``radius_margin``: stop early
+    (None) if the area cannot be a chain (None: no early stop):
+
+    - Before the first fit, if half the width of the area across its axis is less than ``r_min``
+      x (1 - margin): a chain is not narrower than one of its ball images.
+    - After the fit of a candidate of ``RUNAWAY_FROM`` discs or more, if the radius of a disc is
+      more than ``RUNAWAY_RADIUS_FACTOR`` x ``r_max``."""
     ys, xs = np.nonzero(mask)
     if xs.size < 50:
         return None
     xs = xs.astype(np.float64) + x0
     ys = ys.astype(np.float64) + y0
     ax = _axis(xs, ys)
-    r0 = min(max(_start_radius(xs, ys, ax), r_min), r_max)
+    half_width = _start_radius(xs, ys, ax)
+    if radius_margin is not None and half_width < r_min * (1.0 - radius_margin):
+        return None
+    r0 = min(max(half_width, r_min), r_max)
     axis = _Axis(ax[0], ax[1], ax[2], ax[3], r0)
     contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours:
@@ -394,6 +411,12 @@ def _outline_start(
         centres = np.stack([axis.mx + ts * axis.ux, axis.my + ts * axis.uy], axis=1)
         c, a, b, _ = _union_fit(pts, centres, r0, 0.0, axis)
         radii = a + b * axis.s(c[:, 0], c[:, 1])
+        if (
+            radius_margin is not None
+            and n >= RUNAWAY_FROM
+            and not float(np.max(np.abs(radii))) <= RUNAWAY_RADIUS_FACTOR * r_max
+        ):
+            return None
         circles = [(float(cx), float(cy), float(r)) for (cx, cy), r in zip(c, radii, strict=True)]
         union = _disc_union(mask.shape, x0, y0, circles)
         mismatch = float(np.count_nonzero(union ^ mask)) / area
@@ -599,7 +622,8 @@ def fit_overlap(
     its circles than this do not show the shading of a lit sphere (``unshaded``; None: no
     test; the start can have two circles on one image: circles nearer than a radius count as
     one). ``radius_margin``: stop after stage 1 if a radius of its circles is outside
-    ``r_min`` x (1 - margin) to ``r_max`` x (1 + margin) (None: no test). ``may_fit``: called
+    ``r_min`` x (1 - margin) to ``r_max`` x (1 + margin), and stop stage 1 early if the area
+    cannot be a chain (``_outline_start``; None: no test). ``may_fit``: called
     before stage 2 (the slow part); stop if it gives False. Gives ``None`` if the area is too
     small, stage 1 stops, or the fit fails.
     """
@@ -625,7 +649,7 @@ def fit_overlap(
         y0, y1 = max(0, box[2] - pad), min(h, box[3] + pad)
         area = np.zeros((y1 - y0, x1 - x0), dtype=bool)
         area[box[2] - y0 : box[3] - y0, box[0] - x0 : box[1] - x0] = mask
-        got = _outline_start(area, x0, y0, r_min, r_max, n_max, (h, w))
+        got = _outline_start(area, x0, y0, r_min, r_max, n_max, (h, w), radius_margin)
         if got is None:
             return None
         circles, axis, mismatch = got
