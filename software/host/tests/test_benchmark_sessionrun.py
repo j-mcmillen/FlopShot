@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import time
 from concurrent.futures import ALL_COMPLETED
 from pathlib import Path
@@ -105,10 +106,11 @@ def test_one_process_stops_at_the_error(tmp_path: Path, capsys) -> None:
 @pytest.mark.parametrize("jobs", [1, 2])
 def test_ctrl_c_stops_and_keeps_the_finished_session(tmp_path: Path, capsys, jobs: int) -> None:
     def ctrl_c(_r: dict[str, Any]) -> None:
-        raise KeyboardInterrupt
+        signal.raise_signal(signal.SIGINT)
 
     status, keys = _run(tmp_path, quick, jobs, ctrl_c)
     assert status == 130
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
     assert "prog: stopped by Ctrl+C" in capsys.readouterr().err
     # ``done`` got no session two times. With 2 processes the second session possibly finished
     # before the stop: its entry is then in the index too.

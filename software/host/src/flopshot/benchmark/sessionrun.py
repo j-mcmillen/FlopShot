@@ -14,7 +14,9 @@ Rules for the worker processes (as ``flopshot.synth.parallel``):
 - The pool gets a new session only when a worker is free. ``ProcessPoolExecutor`` puts one more
   task than its workers into a queue that it cannot cancel, thus a session that waits in the
   pool could start after an error.
-- A worker ignores Ctrl+C: the main process gets it and stops the workers.
+- A worker ignores Ctrl+C: the main process gets it and stops the workers. The main process
+  reads it only between two steps of the loop (``_CtrlC``): a ``KeyboardInterrupt`` in the code
+  of ``concurrent.futures`` can leave a lock closed, and the process then never ends.
 
 The stop. After an error, or after Ctrl+C:
 
@@ -33,17 +35,19 @@ from __future__ import annotations
 import multiprocessing
 import signal
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from flopshot.benchmark.runner import BenchmarkError
 
 #: The exit status after Ctrl+C (as ``flopshot-analyse``).
 EXIT_INTERRUPTED = 130
-#: The main process waits for a result in steps of this time. On Windows, Ctrl+C does not end a
-#: wait without a time limit.
+#: The main process waits for a result in steps of this time, and looks for Ctrl+C after each
+#: step.
 _WAIT_S = 0.5
 #: The largest time to wait for the end of a stopped worker.
 _STOP_S = 10.0
@@ -54,6 +58,36 @@ Result = dict[str, Any]
 def _init_worker() -> None:
     # The main process gets Ctrl+C and stops the workers.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+class _CtrlC:
+    """In the ``with`` block, Ctrl+C sets ``pressed`` and raises nothing. ``check`` raises
+    ``KeyboardInterrupt`` after Ctrl+C. Only the main thread can change the handler of a signal;
+    another handler than that of Python does not change."""
+
+    def __init__(self) -> None:
+        self.pressed = False
+        self._active = False
+
+    def _press(self, _signum: int, _frame: FrameType | None) -> None:
+        self.pressed = True
+
+    def check(self) -> None:
+        if self.pressed:
+            raise KeyboardInterrupt
+
+    def __enter__(self) -> _CtrlC:
+        self._active = (
+            threading.current_thread() is threading.main_thread()
+            and signal.getsignal(signal.SIGINT) is signal.default_int_handler
+        )
+        if self._active:
+            signal.signal(signal.SIGINT, self._press)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._active:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def _stop_workers(pool: ProcessPoolExecutor) -> None:
@@ -110,6 +144,7 @@ def _run_pool(
     calls: Sequence[tuple[Any, ...]],
     jobs: int,
     recorder: _Recorder,
+    ctrl_c: _CtrlC,
 ) -> None:
     pool = ProcessPoolExecutor(
         max_workers=max(1, min(jobs, len(calls))),
@@ -126,10 +161,12 @@ def _run_pool(
             if not futures:
                 break
             finished, _ = wait(futures, timeout=_WAIT_S, return_when=FIRST_COMPLETED)
+            ctrl_c.check()
             for f in finished:
                 r = f.result()
                 futures.discard(f)
                 recorder.record(r)
+                ctrl_c.check()
     except BaseException:
         _stop_workers(pool)
         wait(futures, timeout=_STOP_S)
@@ -141,6 +178,9 @@ def _run_pool(
                 if f.done() and not f.cancelled() and f.exception() is None
             ],
         )
+        # Ctrl+C can also stop a worker that starts, before it ignores the signal. The reason of
+        # the stop is then Ctrl+C, not the lost worker.
+        ctrl_c.check()
         raise
     pool.shutdown(wait=True)
 
@@ -175,7 +215,8 @@ def run_sessions(
                 recorder.after_stop(prog, [])
                 raise
         else:
-            _run_pool(prog, session, calls, jobs, recorder)
+            with _CtrlC() as ctrl_c:
+                _run_pool(prog, session, calls, jobs, recorder, ctrl_c)
     except (BenchmarkError, OSError, ValueError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
         return 1
