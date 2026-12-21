@@ -330,7 +330,7 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         transport: Any = TcpTransport("127.0.0.1", sim.server.port)
         cameras: dict[str, Any] = sim.cameras
     elif args.tcp:
-        transport = TcpTransport.from_spec(args.tcp)
+        transport = TcpTransport(*parse_host_port(args.tcp))
         cameras = _cameras_real(args)
     else:
         transport = SerialTransport(args.port)
