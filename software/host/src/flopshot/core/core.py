@@ -279,7 +279,7 @@ class Core:
         # Exposure auto-tune and warning guards (issue #222): prevent retry loops and spam.
         self._exposure_tune_blocked: dict[CameraId, tuple[FlashSequenceKey, int]] = {}
         self._exposure_unverified_warned: dict[CameraId, tuple[str, object]] = {}
-        self._shown_warnings: set[tuple[int | None, str]] = set()
+        self._shown_warnings: set[tuple[str, int | None, str]] = set()
         self.current = current or Current()
 
         # Controller state
@@ -1376,7 +1376,7 @@ class Core:
     def _show_warnings(self, result: WriteResult) -> None:
         """The problems of a record that was written all the same (each one once)."""
         for warning in result.warnings:
-            key = (result.number, warning)
+            key = (result.kind, result.number, warning)
             if key in self._shown_warnings:
                 continue
             if len(self._shown_warnings) > 1000:
