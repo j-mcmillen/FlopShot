@@ -28,7 +28,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
+import shiboken6
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QCloseEvent, QFontDatabase, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -103,10 +104,13 @@ LEAVE_CONFIRM_TEXT = (
 
 def _camera_job_owner() -> CalibrationWindow | None:
     """The window whose camera calculation runs, or None. A window whose job runner was closed
-    keeps the calculation only while its worker still runs."""
+    keeps the calculation only while its worker still runs. A window that Qt deleted (for
+    example with its parent) has no calculation."""
     global _CAMERA_JOB_OWNER
     owner = _CAMERA_JOB_OWNER
-    if owner is not None and owner.jobs.closed and not owner.jobs.busy():
+    if owner is not None and (
+        not shiboken6.isValid(owner) or (owner.jobs.closed and not owner.jobs.busy())
+    ):
         _CAMERA_JOB_OWNER = owner = None
     return owner
 
@@ -274,11 +278,15 @@ class CalibrationWindow(QDialog):
         self.store = store
         self.jobs = JobRunner(self)
         # A closed window is released (issue #345), except while its camera calculation runs:
-        # ``closeEvent`` then keeps it, and ``open_calibration`` shows it again.
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        # ``_closed`` then keeps it, and ``open_calibration`` shows it again. Each way to close
+        # (the Close button, ``close()``, Esc, ``reject()``, ``accept()``, ``done()``) goes to
+        # ``_closed``. No ``WA_DeleteOnClose``: ``QDialog.done`` would delete the window with
+        # no close event (review B1 of #384).
         #: True if the window was closed while its camera calculation ran: the window is
         #: released when the calculation ends, if it is not shown again before.
         self._release_after_job = False
+        #: True after ``_release``: the window is deleted.
+        self._released = False
         #: True while the window is connected to ``calibration_status``.
         self._connected = False
         self.setWindowTitle("FlopShot Calibration")
@@ -308,19 +316,31 @@ class CalibrationWindow(QDialog):
 
     # ------------------------------------------------------------------ close and release
 
+    def done(self, result: int) -> None:
+        """Esc, ``reject()``, ``accept()`` and ``done()``: hide the window, then ``_closed``.
+        (``close()`` and the close button come here too, through ``QDialog.closeEvent``.)"""
+        super().done(result)
+        self._closed()
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
-        """Release the window (issue #345): disconnect it from the proxy and close its job
-        runner. While its camera calculation runs, the window is only hidden: it keeps the
-        calculation, ``open_calibration`` shows it again, and it is released when the
-        calculation ends (if it is not shown again before)."""
-        if self.camera_job_running:
-            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
-            self._release_after_job = True
-            super().closeEvent(event)
-            return
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self._release()
+        # ``QDialog.closeEvent`` calls ``reject()`` for a shown window. ``_closed`` again covers
+        # a window that is already hidden (it does nothing the second time).
         super().closeEvent(event)
+        if event.isAccepted():
+            self._closed()
+
+    def _closed(self) -> None:
+        """Release the closed window (issue #345): disconnect it from the proxy, close its job
+        runner and delete it. While its camera calculation runs, the window is only hidden: it
+        keeps the calculation, ``open_calibration`` shows it again, and it is released when the
+        calculation ends (if it is not shown again before)."""
+        if self._released:
+            return
+        if self.camera_job_running:
+            self._release_after_job = True
+            return
+        self._release()
+        self.deleteLater()
 
     def _release_if_closed(self) -> None:
         """After the calculation of a window that was closed during it: release the window if
@@ -334,6 +354,7 @@ class CalibrationWindow(QDialog):
         deleted after this)."""
         global _DIALOG
         self._release_after_job = False
+        self._released = True
         if self._connected:
             self._connected = False
             with contextlib.suppress(RuntimeError, TypeError):  # already disconnected
@@ -346,7 +367,6 @@ class CalibrationWindow(QDialog):
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
         # Shown again during its calculation: the window stays after the calculation.
         self._release_after_job = False
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         super().showEvent(event)
 
     # ------------------------------------------------------------------ tabs
@@ -957,6 +977,8 @@ def open_calibration(
     calculation still runs, is shown again: never a second calculation (review I6 of #201).
     ``calibration_root``: the calibration store of the data root of the app."""
     global _DIALOG
+    if _DIALOG is not None and not shiboken6.isValid(_DIALOG):
+        _DIALOG = None  # deleted by Qt (for example with its parent)
     keep = _DIALOG is not None and (_DIALOG.isVisible() or _DIALOG.camera_job_running)
     if not keep:
         _DIALOG = CalibrationWindow(

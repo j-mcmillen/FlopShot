@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -951,3 +953,191 @@ def test_the_folder_field_is_read_after_the_typing_not_at_each_key(
     finally:
         win.close()
         rig.close()
+
+
+# ---------------------------------------------------------------------------- review B1 of #384
+
+
+def _flush_deletes() -> None:
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from ui_rig import process_events
+
+    process_events()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def _live_calibration_windows() -> list[Any]:
+    from PySide6.QtWidgets import QApplication
+
+    from flopshot.ui import calibration_window as cw
+
+    _flush_deletes()
+    return [w for w in QApplication.allWidgets() if isinstance(w, cw.CalibrationWindow)]
+
+
+@pytest.fixture
+def cal_rig(tmp_path: Path) -> Iterator[Any]:
+    """The test rig with the real main window; the window references of the module are kept
+    and set back after the test."""
+    from ui_rig import UiRig
+
+    from flopshot.ui import calibration_window as cw
+
+    old_dialog, old_owner = cw._DIALOG, cw._CAMERA_JOB_OWNER
+    cw._DIALOG = None
+    rig = UiRig(tmp_path / "ui")
+    try:
+        yield rig
+    finally:
+        cw._DIALOG, cw._CAMERA_JOB_OWNER = old_dialog, old_owner
+        rig.close()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_esc_releases_the_calibration_window_and_the_menu_opens_a_new_one(
+    cal_rig: Any, tmp_path: Path
+) -> None:
+    """Review B1 of #384: Esc (``QDialog.reject``) releases the window as the close button does.
+    The menu then opens a new window, with no exception, and only one window object stays."""
+    import shiboken6
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from flopshot.ui import calibration_window as cw
+
+    root = tmp_path / "store"
+    before = _live_calibration_windows()
+    win = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
+    win.sess_status_label.setText("x")
+    QTest.keyClick(win, Qt.Key.Key_Escape)
+    assert win.jobs.closed and cw._DIALOG is None
+    cal_rig.proxy.events.calibration_status.emit(None)  # disconnected
+    assert win.sess_status_label.text() == "x"
+    _flush_deletes()
+    assert not shiboken6.isValid(win)
+    again = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
+    assert again is not win and again.isVisible() and not again.jobs.closed
+    assert [w for w in _live_calibration_windows() if w not in before] == [again]
+    again.close()
+    assert [w for w in _live_calibration_windows() if w not in before] == []
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+@pytest.mark.parametrize("way", ["reject", "accept", "done"])
+def test_reject_accept_and_done_release_the_calibration_window(
+    cal_rig: Any, tmp_path: Path, way: str
+) -> None:
+    """Review B1 of #384: ``reject()``, ``accept()`` and ``done()`` use the close path."""
+    import shiboken6
+
+    from flopshot.ui import calibration_window as cw
+
+    root = tmp_path / "store"
+    win = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
+    if way == "done":
+        win.done(5)
+    else:
+        getattr(win, way)()
+    assert win.jobs.closed and cw._DIALOG is None
+    _flush_deletes()
+    assert not shiboken6.isValid(win)
+    again = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
+    assert again is not win
+    again.close()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_esc_during_the_calculation_hides_the_window_and_the_menu_shows_it_again(
+    cal_rig: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review B1 of #384 (the rule of review I6 of #201): Esc during the camera calculation only
+    hides the window. The menu shows the same window again, and the result of the calculation
+    arrives in it."""
+    import threading
+
+    import shiboken6
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from ui_rig import process_events
+
+    from flopshot.ui import calibration_window as cw
+
+    go = threading.Event()
+
+    def slow_solve(*_args: object, **_kwargs: object) -> object:
+        go.wait(10.0)
+        raise ValueError("stopped by the test")
+
+    monkeypatch.setattr(cw, "solve_picture_folder", slow_solve)
+    folder = tmp_path / "pics"
+    folder.mkdir()
+    root = tmp_path / "store"
+    try:
+        win = cw.open_calibration(
+            cal_rig.window, cal_rig.proxy, store=FakeStore({}), calibration_root=root
+        )
+        win.pair_dir_edit.setText(str(folder))
+        win.rotation_confirm_check.setChecked(True)
+        win.run_camera_calibration_from_dir()
+        assert win.camera_job_running
+        QTest.keyClick(win, Qt.Key.Key_Escape)
+        _flush_deletes()
+        assert shiboken6.isValid(win) and not win.isVisible() and not win.jobs.closed
+        assert cw._camera_job_owner() is win
+        assert cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root) is win
+        assert win.isVisible()
+        go.set()
+        assert win.jobs.wait_idle(10.0)
+        process_events()
+        assert not win.camera_job_running
+        assert "stopped by the test" in win.cam_result_label.text()
+        _flush_deletes()
+        assert shiboken6.isValid(win) and cw._DIALOG is win  # shown again: it stays
+        win.close()
+        _flush_deletes()
+        assert not shiboken6.isValid(win) and cw._DIALOG is None
+    finally:
+        go.set()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_esc_in_the_calibration_window_sends_one_stop(cal_rig: Any, tmp_path: Path) -> None:
+    """Review B1 of #384: with the real main window, Esc in the calibration window sends Stop
+    one time (the Stop filter of the main window) and closes the window."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from ui_rig import process_events
+
+    from flopshot.core import commands as cmd
+    from flopshot.ui import calibration_window as cw
+
+    app = cal_rig.start()
+    win = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=tmp_path / "store")
+    process_events()
+    app.commands.clear()
+    QTest.keyClick(win, Qt.Key.Key_Escape)
+    assert app.commands == [cmd.Stop()]
+    assert cw._DIALOG is None
+    _flush_deletes()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_a_calibration_window_deleted_by_qt_is_not_used_again(cal_rig: Any, tmp_path: Path) -> None:
+    """Review B1 of #384: ``open_calibration`` and the calculation owner do not use a window
+    that Qt already deleted (for example with its parent)."""
+    import shiboken6
+    from PySide6.QtWidgets import QWidget
+
+    from flopshot.ui import calibration_window as cw
+
+    root = tmp_path / "store"
+    parent = QWidget()
+    win = cw.open_calibration(parent, cal_rig.proxy, calibration_root=root)
+    cw._CAMERA_JOB_OWNER = win
+    shiboken6.delete(parent)
+    assert not shiboken6.isValid(win)
+    assert cw._camera_job_owner() is None
+    again = cw.open_calibration(cal_rig.window, cal_rig.proxy, calibration_root=root)
+    assert again is not win and shiboken6.isValid(again)
+    again.close()
