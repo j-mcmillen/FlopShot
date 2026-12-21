@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,17 +13,18 @@ import pytest
 
 from flopshot.analysis.calibration import SessionCalibration
 from flopshot.analysis.types import BALL_RADIUS_M
+from flopshot.calibration import presence
 from flopshot.calibration.benchmark import (
     run_calibration_benchmark,
     write_calibration_report,
 )
-from flopshot.calibration.fixture_solver import (
+from flopshot.calibration.fixture_solver import solve_fixture
+from flopshot.calibration.movement import check_movement
+from flopshot.calibration.presence import (
     _non_tee_ball_names,
     _quick_ball_centres,
     fixture_presence,
-    solve_fixture,
 )
-from flopshot.calibration.movement import check_movement
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
@@ -664,15 +664,13 @@ def test_fixture_presence_other_image_size_has_no_non_tee_targets(
     fr_b4 = render_frames(build_scene(shot_b4, p.geometry), p.rig, flashes, seed=12)
 
     targets: list[int] = []
-    # The module of the function: the test also holds when the function moves.
-    module = sys.modules[fixture_presence.__module__]
-    real = module._quick_ball_centres
+    real = presence._quick_ball_centres
 
     def spy(*args, non_tee_targets=(), **kwargs):
         targets.append(len(non_tee_targets))
         return real(*args, non_tee_targets=non_tee_targets, **kwargs)
 
-    monkeypatch.setattr(module, "_quick_ball_centres", spy)
+    monkeypatch.setattr(presence, "_quick_ball_centres", spy)
 
     # One ball at the position of B4, in one camera only.
     def check(last, cc) -> tuple[str, set[int]]:

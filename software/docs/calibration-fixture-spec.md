@@ -863,7 +863,7 @@ The app writes these fields into the result file of the session calibration and 
 
 The core keeps the state "session calibration" while a fixture is on the mat (issue #133). The ball gate stays closed in this state. The cameras see only strobe light: a dark frame shows no balls. Thus a dark frame must not end the state.
 
-The fixture solver package gives this function (task V3-T4, updated by issue #247):
+The module `flopshot.calibration.presence` gives this function (task V3-T4, updated by issue #247):
 
     fixture_presence(frames_a, frames_b, last_result, *, camera_calibration=None, fixture_definition=None, min_frames=10) -> "present" | "absent" | "unknown"
 
