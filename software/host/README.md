@@ -677,7 +677,9 @@ The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #
 | `--check` | Do the check of the targets after the run. |
 | `--note <text>` | A text for the row "Note" of the report, kept in `run.json` (for example the computer that rendered the sessions). |
 
-Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 for a bad argument.
+An error or Ctrl+C stops `run` at once: no other session starts, and the sessions that run at that time are stopped and lost. The sessions that finished are in the index and in the data tables. The same command continues the run.
+
+Exit status: 0; 1 when a session or the check fails or a file cannot be written or read; 2 for a bad argument; 130 after Ctrl+C.
 
 To make the committed report again (on the development PC with other work at the same time: the sets approximately 1 hour 50 minutes on 4 processes, the analysis 58 minutes on 4 processes; the sessions need approximately 2 GB):
 
@@ -707,7 +709,9 @@ The benchmark of the measured spin of a marked ball (task V8-T4, issue #105). Th
 | `--load` | A text for the row "Load" of the report: the other work of the computer during the run. |
 | `--note` | A text for the row "Note" of the report. |
 
-Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 for a bad argument.
+An error or Ctrl+C stops `run` at once: no other session starts, and the sessions that run at that time are stopped and lost. The sessions that finished are in the index and in the data tables. The same command continues the run.
+
+Exit status: 0; 1 when a session or the check fails or a file cannot be written or read; 2 for a bad argument; 130 after Ctrl+C.
 
 To make the committed report again (the second command uses the sessions of the first one and measures the time of each shot on 1 process; do not run other work at the same time). The texts of `--load` and `--note` are the texts of the committed `run.json`; change them when the conditions of your run are different:
 
