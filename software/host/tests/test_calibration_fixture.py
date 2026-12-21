@@ -13,17 +13,18 @@ import pytest
 
 from flopshot.analysis.calibration import SessionCalibration
 from flopshot.analysis.types import BALL_RADIUS_M
+from flopshot.calibration import presence
 from flopshot.calibration.benchmark import (
     run_calibration_benchmark,
     write_calibration_report,
 )
-from flopshot.calibration.fixture_solver import (
+from flopshot.calibration.fixture_solver import solve_fixture
+from flopshot.calibration.movement import check_movement
+from flopshot.calibration.presence import (
     _non_tee_ball_names,
     _quick_ball_centres,
     fixture_presence,
-    solve_fixture,
 )
-from flopshot.calibration.movement import check_movement
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
@@ -623,6 +624,72 @@ def test_fixture_presence_non_tee_fallback_without_camera_calibration_f3() -> No
         )
         == "present"
     )
+
+
+def test_fixture_presence_other_image_size_has_no_non_tee_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #341: a ``SessionCalibration`` with a camera calibration of a different image size.
+
+    The specification (calibration-fixture-spec.md section 14.6) gives no positions of the
+    balls ``B2``, ``B3``, ``B4`` in this case: the check runs as with no result.
+    """
+    fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+    p = place(Arrangement(0.25, "toed"), 0.60)
+    cam_cal = synthetic_camera_calibration(p.rig)
+    cal0 = render_calibration_frames(
+        make_fixture(p.geometry, fdef),
+        p.rig,
+        first_us=1_000_000,
+        frames=1,
+        count=1,
+        width_us=16,
+        seed=10,
+    )[0]
+    scal = solve_fixture([cal0.images["a"]], [cal0.images["b"]], cam_cal, fdef).calibration
+    assert scal.status != "fail"
+    small_cc = replace(
+        cam_cal,
+        cameras={c: replace(cam_cal.cameras[c], width_px=640, height_px=400) for c in ("a", "b")},
+    )
+    flashes = FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes()
+    empty = render_frames(Scene((Mat(p.geometry),), Strobe()), p.rig, flashes, seed=12)
+    shot_b4 = ShotSpec(
+        ball_speed_mps=45.0,
+        vla_deg=15.0,
+        hla_deg=0.0,
+        launch_us=1_000_000.0,
+        ball_fixture_m=tuple(float(v) for v in fdef.positions_m()["B4"]),
+    )
+    fr_b4 = render_frames(build_scene(shot_b4, p.geometry), p.rig, flashes, seed=12)
+
+    targets: list[int] = []
+    real = presence._quick_ball_centres
+
+    def spy(*args, non_tee_targets=(), **kwargs):
+        targets.append(len(non_tee_targets))
+        return real(*args, non_tee_targets=non_tee_targets, **kwargs)
+
+    monkeypatch.setattr(presence, "_quick_ball_centres", spy)
+
+    # One ball at the position of B4, in one camera only.
+    def check(last, cc) -> tuple[str, set[int]]:
+        targets.clear()
+        out = fixture_presence(
+            [fr_b4.images["a"]] * 10,
+            [empty.images["b"]] * 10,
+            last,
+            camera_calibration=cc,
+            fixture_definition=fdef,
+        )
+        return out, set(targets)
+
+    # The size agrees: the three balls are targets, and the ball at B4 is one of them.
+    assert check(scal, cam_cal) == ("present", {3})
+    # The size does not agree, or there is no camera calibration: no targets, as with no result.
+    for cc in (small_cc, None):
+        assert check(scal, cc) == ("absent", {0})
+        assert check(None, cc) == ("absent", {0})
 
 
 def test_fixture_presence_default_12us_empty_mat_and_dark_noise_f5() -> None:

@@ -57,6 +57,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from flopshot.blasthreads import one_blas_thread
 from flopshot.calibration.board import BoardSpec
 from flopshot.calibration.budget import StereoModel, effects
 from flopshot.calibration.detect import DEFAULT_DETECT, Detection, DetectSettings, detect_board
@@ -312,14 +313,16 @@ def _shape_step(
     scale = np.sqrt(np.diag(normal))
     scale[scale == 0] = 1.0
     scaled = normal / np.outer(scale, scale)
+    # Only 3 rows of the solution and the first 3 x 3 block of the inverse are necessary: solve
+    # for the gradient and for 3 unit vectors, not for the full inverse.
+    rhs = np.column_stack([grad / scale, np.eye(n, 3)])
     try:
-        inv = np.linalg.inv(scaled)
+        sol = np.linalg.solve(scaled, rhs)[:3]
     except np.linalg.LinAlgError:
-        inv = np.linalg.pinv(scaled)
-    x = -(inv @ (grad / scale)) / scale
+        sol = np.linalg.pinv(scaled)[:3] @ rhs
     dof = max(1, rows - n)
-    cov = inv[:3, :3] / np.outer(scale[:3], scale[:3]) * (sse / dof)
-    return x[:3], cov, sse
+    cov = sol[:, 1:] / np.outer(scale[:3], scale[:3]) * (sse / dof)
+    return -sol[:, 0] / scale[:3], cov, sse
 
 
 def _bend(spec: BoardSpec, coef: np.ndarray, cov: np.ndarray | None) -> dict[str, float]:
@@ -551,6 +554,7 @@ def _rotation_angle_deg(r1: np.ndarray, r2: np.ndarray) -> float:
 # ---------------------------------------------------------------------------- main
 
 
+@one_blas_thread()
 def calibrate(
     pictures: Sequence[Picture],
     board: BoardSpec,
@@ -569,6 +573,8 @@ def calibrate(
     ``exclude``: the names of pictures that the calculation must not use (an outlier that the
     user removed). ``jackknife`` False: no uncertainty of the position of camera B and of the
     shot values (faster; the status then has the warning ``no_uncertainty``).
+
+    The calculation uses one BLAS thread (``flopshot.blasthreads``): the matrices are small.
     """
     rotation = {c: int((rotation or {}).get(c, 0)) for c in CAMERAS}
     optics = optics or Optics()

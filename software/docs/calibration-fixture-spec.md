@@ -378,7 +378,14 @@ With b = 150 mm, the two cameras together need 870 pixels at 0.5 m. With b = 60 
 
 The session calibration in the app (task V3-T5) can show the outline of the fixture in the setup preview. If a ball is not fully in the image of each camera, the fixture solver stops with the reason `ball_missing` (section 14.4).
 
-The ball images of the near row have a radius of approximately 58 pixels at 0.5 m. The far row at 0.7 m is at a depth of approximately 0.78 m: its ball images have a radius of approximately 36 pixels. The fixture solver looks for ball images with a radius of 33 to 62 pixels (first value).
+The ball images of the near row have a radius of approximately 58 pixels at 0.5 m. The far row at 0.7 m is at a depth of approximately 0.78 m: its ball images have a radius of approximately 36 pixels. The two values are inside the radius range of the fixture solver.
+
+**Radius range of the ball images** (first values; decided by the owner, 21 December 2026, issue #330). The range comes from the depth limits of a ball, 0.40 m (`PAIR_DEPTH_MIN_M`) and 0.90 m (`PAIR_DEPTH_MAX_M`), with a margin:
+
+- Smallest radius: 0.65 × `fx` × `R` / 0.90 m.
+- Largest radius: 1.35 × `fx` × `R` / 0.40 m.
+
+`fx` is the focal length of the camera calibration of each camera, and `R` = 21.335 mm is the ball radius. With the nominal focal length (1333.3 pixels), the range is 20.5 to 96.0 pixels. The range is wider than the ball images at 0.5 m to 0.7 m. Thus the fixture solver can also find a fixture that is outside the permitted distance, and tell it with the reason `distance_out_of_range` (section 14.3).
 
 ### 6.3 No ball hides a different ball
 
@@ -755,7 +762,7 @@ The app uses `measured_positions_m` if it is not `null`. Else it uses `design_po
 The fixture solver does its own fit of the sphere outline for the balls of the fixture. It does not use the acceptance rules of the first detector (vision design, section 7.3), because the seat is a part of the outline of each ball (section 8.2). The detector interface does not change. The fixture solver uses functions from the vision design (section 7.3): `find_regions` (the region stage), `fit_circle` (the circle fit with edge points from the caller), `shading.refine_circle` (the sphere shading fit), and the edge and circle-search helpers of the first detector.
 
 1. **Mean image.** For each camera, calculate the mean of the calibration frames (pixel by pixel). This decreases only the sensor noise (section 5.4).
-2. **Regions.** Run `find_regions` on the mean image of each camera, with a ball image radius of 33 to 62 pixels (section 6.2). Each region that can be a ball is a candidate.
+2. **Regions.** Run `find_regions` on the mean image of each camera, with the radius range of section 6.2 (0.65 × `fx` × `R` / 0.90 m to 1.35 × `fx` × `R` / 0.40 m; 20.5 to 96.0 pixels with the nominal focal length). Each region that can be a ball is a candidate.
 3. **Outline, pass 1.** For each candidate, find the outline points on 128 radial lines from the centre of the region (first value; sub-pixel maximum of the gradient). Remove the points in a sector of 120 degrees, centred on the down direction of the image. The frames document (section 6.5) requires that up in the scene is up in the image within 60 degrees. Thus this sector covers the seat. Fit a circle to the other points with `fit_circle`.
 4. **Image of a sphere.** The outline of a sphere off the optical axis is an ellipse. Its centre is not the projection of the centre of the sphere. The difference is along the line from the principal point to the ball image: Δ = f × (tan(θ + α) + tan(θ − α)) / 2 − f × tan θ, where θ is the angle between the optical axis and the line to the ball, and α = asin(R / distance to the ball). For the fixture at 0.5 m, Δ is 0.15 to 0.37 pixel. At the corner of the image it is 1.4 pixels. This is more than requirement FX-1. Thus the solver corrects each centre by Δ (in undistorted image coordinates, with the lens data of the camera calibration), or fits the exact image of the sphere.
 5. **Pairs.** A ball image of camera A and a ball image of camera B are a candidate pair if the image of camera B is 3 pixels or less from the epipolar line (first value), and if the depth is 0.4 m to 0.9 m.
@@ -863,7 +870,7 @@ The app writes these fields into the result file of the session calibration and 
 
 The core keeps the state "session calibration" while a fixture is on the mat (issue #133). The ball gate stays closed in this state. The cameras see only strobe light: a dark frame shows no balls. Thus a dark frame must not end the state.
 
-The fixture solver package gives this function (task V3-T4, updated by issue #247):
+The module `flopshot.calibration.presence` gives this function (task V3-T4, updated by issue #247):
 
     fixture_presence(frames_a, frames_b, last_result, *, camera_calibration=None, fixture_definition=None, min_frames=10) -> "present" | "absent" | "unknown"
 
