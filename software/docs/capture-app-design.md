@@ -454,7 +454,7 @@ The ball gate:
 
 - `ball present` opens the gate. Only the arm manager sends it, through its `ArmLink`. The guard of the link client accepts it only with the arm key, and only as exactly the two words `ball present`. Any other line that starts with `ball` needs the key too, except `ball` and `ball absent`.
 - `ball absent` closes the gate. Any part of the core can send it (`SafeLink`). The `SafeLink` refuses all other `ball` lines except `ball`.
-- The arm manager sends `ball present` only for the app's normal arm, with no stop intention and no fault, in the same arm session, and only while the tee watcher sees the status "placed" with a new status of this arm. It checks these rules again just before the send.
+- The arm manager sends `ball present` only for the app's normal arm, with no stop intention and no fault, in the same arm session, and only while the tee watcher sees the status "placed" with a new status of this arm. It checks these rules, also the tee status, again just before the send, with the send lock of the `ArmLink` held. If a rule does not permit it at that moment, `ball present` does not go.
 - `ball present` and `ball absent` go in their own job thread. The firmware sends the acknowledgement of `ball present` only after the end of the last watch frame and the records of its sequencer (approximately 2.4 s on a slow link; it refuses after 3 s). The app waits 4.5 s. `stop` (in its own job thread) never waits for it. An arm command waits for it (the `ArmLink` sends one command at a time); it checks the rules again after the wait.
 - `stop` removes a `ball present` that waits in the queue. A restart of the controller and the end of the session do the same. The end of the session does not wait for a `ball present` on its way: it sends `stop` at once, and again after the `ball present` (so `stop` is the last command). A late acknowledgement of `stop` after a `state` record with `idle` gives no warning.
 - The source-code test also finds the text `ball present`, also when the code makes it from constants (a tuple or a list of words, `+`, `str.format` or `%` of constants, an f-string of constants, a name with one text constant) or has it as bytes (`b"ball present"`). The test finds the arm commands in the same forms. Only `core/arm.py` and the two guard modules can contain it: `link/client.py` (the guard of the link) and `core/safety.py` (the `ArmLink`), with exactly that text.
@@ -927,7 +927,7 @@ Rules (owner decisions of 11 December 2026):
 
 ## 18. Tee watcher detector
 
-The package `flopshot.teewatch` finds the ball in the tee zone of each camera (issues #53 and #54). It does not import Qt. The core gives each watch frame to `TeeWatcher.feed` and reads `TeeWatcher.status`. Section 7 and section 9 give the flow (watch frames, `ball present`, the ball-gone check after a shot). This section gives only the decisions of the detector. The arm manager reads the tee status again in its last check before `ball present`, with the send lock of the `ArmLink` held (section 9.2). If the status is not "placed" or is old at that moment, `ball present` does not go.
+The package `flopshot.teewatch` finds the ball in the tee zone of each camera (issues #53 and #54). It does not import Qt. The core gives each watch frame to `TeeWatcher.feed` and reads `TeeWatcher.status`. Section 7 and section 9 give the flow (watch frames, `ball present`, the ball-gone check after a shot). This section gives only the decisions of the detector.
 
 ### 18.1 One frame of one camera
 
