@@ -1907,7 +1907,7 @@ class Core:
             f"(exposure >= {seq.min_log2}).",
         )
         if not self.frames.connected(camera):
-            self._controls_applied(camera)
+            self._controls_applied(camera, index=len(queued) - 1)  # the entry added above
 
     def _on_controls_applied_exposure(self, camera: CameraId, applied: _ControlChange) -> None:
         """Verify exposure readback after controls apply; warn once without retrying on failure."""
@@ -2013,8 +2013,9 @@ class Core:
             return
         queued.append(_ControlChange(before, clean))
         if not self.frames.connected(cam):
-            # The service keeps the controls and sets them when the camera connects.
-            self._controls_applied(cam)
+            # The service keeps the controls and sets them when the camera connects. Only the
+            # entry added above is done: an older entry waits for the connect (issue #338).
+            self._controls_applied(cam, index=len(queued) - 1)
             self.emit(
                 out.CameraStatus(
                     self.clock.now_ns(),
