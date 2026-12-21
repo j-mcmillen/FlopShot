@@ -167,9 +167,8 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
 
     def factory(params: Any, listeners: Sequence[Listener]) -> Any:
         if options.tcp:
-            host, _, port = options.tcp.rpartition(":")
-            # The entry point checks the port; an error here is shown as a failed start.
-            transport: Any = TcpTransport(host or "127.0.0.1", int(port))
+            # The entry point checks the text; an error here is shown as a failed start.
+            transport: Any = TcpTransport.from_spec(options.tcp)
         else:
             assert options.port is not None
             transport = SerialTransport(options.port)

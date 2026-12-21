@@ -882,7 +882,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | --- | --- |
 | `--sim` | The simulated controller and two test cameras |
 | `--port COM5` | The serial port of the controller |
-| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
+| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal. The text is `HOST:PORT`: the host is mandatory, the port is from 1 to 65535, an IPv6 address is in brackets (`[::1]:7878`). Each command reads `HOST:PORT` with this rule. |
 | `--every 15` | With `--sim`: the time in seconds between two `trig` commands. With `--play`: the time in seconds between two shots. |
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
