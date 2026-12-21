@@ -6,7 +6,9 @@ A non-modal dialog with six tabs:
   Apply sends ``ChangeSetting`` for each value that the user changed. Each
   ``ControllerSettings`` from the core sets the editors to the controller values again.
 - Cameras: exposure, gain and the other numeric controls of camera A and camera B. Apply
-  sends ``SetCameraControls`` with the changed controls. The image format is read-only.
+  sends ``SetCameraControls`` with the changed controls. A new read of the camera settings
+  (each ``CameraStatus``) keeps an edit that was not sent (issue #366). The image format is
+  read-only.
   The rotation of each camera (0 or 180 degrees, cameras/rotation.py) is stored in the
   preference store at once; it applies when the cameras open at the next session start.
 - Session: the arm time (10 s to 600 s; the value of the core from ``ArmState.arm_time_s``),
@@ -543,6 +545,8 @@ class CameraBox(QGroupBox):
         self.range_labels: dict[str, QLabel] = {}
         self.info: dict[str, QLabel] = {}
         self.not_read: set[str] = set()
+        #: The controls of the last Apply: the next refresh shows their read values.
+        self.sent_names: set[str] = set()
         self._controller_settings: Mapping[str, object] | None = None
         self._has_camera_settings: bool = False
         self._exposure_base_range: tuple[float, float] = (-CONTROL_LIMIT, CONTROL_LIMIT)
@@ -608,7 +612,16 @@ class CameraBox(QGroupBox):
         )
 
     def refresh(self) -> None:
-        """Read camera_settings() and show the values. The shown values become the baseline."""
+        """Read camera_settings() and show the values. The read values become the baseline.
+        An edit that the user did not send stays (issue #366, as ``ControllerTab``): its field
+        keeps the value of the user, and the read value becomes its new baseline. The controls
+        of the last Apply show the read values."""
+        sent, self.sent_names = self.sent_names, set()
+        kept = {
+            name: spin.value()
+            for name, spin in self.editors.items()
+            if name not in sent and spin.value() != self.baselines.get(name)
+        }
         try:
             settings = dict(self.window_.proxy.camera_settings(self.camera) or {})
         except Exception as exc:
@@ -618,7 +631,7 @@ class CameraBox(QGroupBox):
             self.status.setText("" if settings else "The camera settings are not known.")
         self._has_camera_settings = bool(settings)
         self._exposure_unit = settings.get("exposure_unit")
-        self._exposure_user_edited = False
+        self._exposure_user_edited = "exposure" in kept
         ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
         # The device controls (DirectShow) are whole numbers (cameras/opencv_layer.py).
         integers = settings.get("controls_source") == "device"
@@ -652,6 +665,9 @@ class CameraBox(QGroupBox):
             spin.setSingleStep(1.0 if whole else 0.1)
             spin.setRange(lo, hi)
             spin.setValue(float(value) if finite else max(lo, min(hi, 0.0)))
+            read_value = spin.value()
+            if name in kept:
+                spin.setValue(kept[name])  # the edit of the user stays (in the new range)
             spin.blockSignals(False)
             range_text = rng.text() if rng is not None else RANGE_NOT_KNOWN
             self.range_labels[name].setText(range_text)
@@ -660,7 +676,7 @@ class CameraBox(QGroupBox):
                 self._exposure_base_range = (lo, hi)
                 self._exposure_range_text = range_text
                 self._exposure_readback = float(value) if finite else None
-            self.baselines[name] = spin.value()
+            self.baselines[name] = read_value
             if finite:
                 self.not_read.discard(name)
             else:
@@ -783,6 +799,7 @@ class CameraBox(QGroupBox):
         if not self.window_.send(cmd.SetCameraControls(camera=self.camera, controls=controls)):
             self.status.setText(NOT_SENT_TEXT)
             return
+        self.sent_names.update(controls)
         self.status.setText(f"Sent: {', '.join(controls)}. Waiting for the camera.")
 
 

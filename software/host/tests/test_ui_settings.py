@@ -388,14 +388,51 @@ def test_camera_apply_sends_the_changed_controls(parent: QWidget, proxy: FakePro
 
 
 def test_camera_status_reads_the_settings_again(parent: QWidget, proxy: FakeProxy) -> None:
+    """A CameraStatus reads the settings again. The controls of the last Apply show the read
+    values (issue #366: an edit that was not sent stays, see the next test)."""
     window = open_window(parent, proxy)
     box = window.cameras_tab.boxes["a"]
     box.editors["exposure"].setValue(-6.0)
+    box.apply()
+    assert sent(proxy, "SetCameraControls") == [
+        commands.SetCameraControls(camera="a", controls={"exposure": -6.0})
+    ]
     proxy.cameras["a"]["exposure"] = -7.0
     proxy.events.camera_status.emit(CameraStatus(3, "a", True, "stream", "Camera A: controls set."))
     assert box.editors["exposure"].value() == -7.0
     assert box.changes() == {}
     assert box.status.text() == "Camera A: controls set."
+
+
+def test_camera_status_keeps_an_edit_that_was_not_sent(parent: QWidget, proxy: FakeProxy) -> None:
+    """Issue #366 (owner decision of 21 December 2026): a CameraStatus (also at each arm and
+    disarm) does not delete an edit that the user did not send, as the controller tab. The
+    read value becomes the baseline of the field; the other fields show the read values."""
+    window = open_window(parent, proxy)
+    box = window.cameras_tab.boxes["a"]
+    box.editors["gain"].setValue(20.0)
+    proxy.cameras["a"]["gain"] = 12.0
+    proxy.cameras["a"]["exposure"] = -7.0
+    for t in (3, 4):  # two status events: the edit stays
+        proxy.events.camera_status.emit(CameraStatus(t, "a", True, "stream", ""))
+    assert box.editors["gain"].value() == 20.0
+    assert box.baselines["gain"] == 12.0
+    assert box.editors["exposure"].value() == -7.0
+    assert box.changes() == {"gain": 20.0}
+    assert box.labels["gain"].font().bold()  # marked as changed
+    assert not box.labels["exposure"].font().bold()
+    # After the Apply, the next read shows the value of the camera.
+    box.apply()
+    proxy.cameras["a"]["gain"] = 19.0
+    proxy.events.camera_status.emit(CameraStatus(5, "a", True, "stream", ""))
+    assert box.editors["gain"].value() == 19.0
+    assert box.changes() == {}
+    # A changed exposure that was not sent stays too (also with the flash minimum).
+    box.editors["exposure"].setValue(-5.0)
+    proxy.cameras["a"]["exposure"] = -8.0
+    proxy.events.camera_status.emit(CameraStatus(6, "a", True, "stream", ""))
+    assert box.editors["exposure"].value() == -5.0
+    assert box.changes() == {"exposure": -5.0}
 
 
 def test_camera_settings_error_is_shown(parent: QWidget, proxy: FakeProxy) -> None:
