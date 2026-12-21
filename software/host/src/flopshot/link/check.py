@@ -28,7 +28,7 @@ import queue
 import statistics
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,8 @@ from flopshot.link.client import (
     RequestTimeout,
 )
 from flopshot.link.clock import AppClock
+from flopshot.link.guard import UnsafeCommand as UnsafeCommand
+from flopshot.link.guard import check_permitted
 from flopshot.link.linklog import RECEIVED, SENT, LinkLog
 from flopshot.link.protocol import (
     Dump,
@@ -50,7 +52,6 @@ from flopshot.link.protocol import (
     Hello,
     ParseError,
     parse_line,
-    parse_request,
 )
 from flopshot.link.transport import (
     SERIAL_RX_BUFFER,
@@ -74,42 +75,43 @@ REOPEN_S = 5.0  # time to wait for a port that disappeared (USB re-enumeration)
 TransportFactory = Callable[[], Transport]
 
 
-class UnsafeCommand(ValueError):
-    """A command that this tool must not send."""
-
-
 def assert_safe(command: str) -> str:
-    words = command.split()
-    if not words or words[0] not in SAFE_COMMANDS:
-        raise UnsafeCommand(f"the link check does not send '{command}'")
-    return command
+    """Check a command of this tool, or a request ``@<n> <command>`` with it: its first word
+    must be in ``SAFE_COMMANDS``. Raises ``UnsafeCommand``."""
+    return check_permitted(command, SAFE_COMMANDS, sender="the link check")
 
 
-def check_line(line: str) -> str:
-    """Check a line before it goes to the port: a console command, or a request
-    ``@<n> <command>``. The command must be safe."""
-    if "\r" in line or "\n" in line:
-        raise UnsafeCommand("the link check sends one line at a time")
-    command = line
-    if line.startswith("@"):
-        parsed = parse_request(line)
-        if parsed is None:
-            raise UnsafeCommand(f"the link check does not send '{line}'")
-        command = parsed[1]
-    assert_safe(command)
-    return line
+#: The check of a line before it goes to the port. The same rule as for a command.
+check_line = assert_safe
 
 
 class SafeTransport(Transport):
-    """A transport that refuses each line that is not safe (``check_line``).
+    """A transport that refuses each line that is not permitted.
 
     The link check gives only this transport to its sessions and to the link client, so
-    every send path goes through the check, also a later change in the client.
+    every send path goes through the check, also a later change in the client. ``permitted``,
+    ``max_words`` and ``sender`` are the arguments of ``guard.check_permitted``; the defaults
+    are the rule of ``check_line``. The firmware update uses a different list.
     """
 
-    def __init__(self, inner: Transport) -> None:
+    def __init__(
+        self,
+        inner: Transport,
+        permitted: Collection[str] = SAFE_COMMANDS,
+        *,
+        max_words: int | None = None,
+        sender: str = "the link check",
+    ) -> None:
         super().__init__()
         self.inner = inner
+        self._permitted = frozenset(permitted)
+        self._max_words = max_words
+        self._sender = sender
+
+    def _check(self, line: str) -> str:
+        return check_permitted(
+            line, self._permitted, sender=self._sender, max_words=self._max_words
+        )
 
     @property
     def name(self) -> str:
@@ -133,7 +135,7 @@ class SafeTransport(Transport):
         return self.inner.read_line(timeout)
 
     def write_line(self, line: str) -> None:
-        self.inner.write_line(check_line(line))
+        self.inner.write_line(self._check(line))
 
     def _read_some(self, timeout: float) -> bytes:
         return self.inner._read_some(timeout)
@@ -141,7 +143,7 @@ class SafeTransport(Transport):
     def _write_bytes(self, data: bytes) -> None:
         for line in data.decode("utf-8").split("\n"):
             if line:
-                check_line(line)
+                self._check(line)
         self.inner._write_bytes(data)
 
 
