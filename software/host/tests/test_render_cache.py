@@ -239,6 +239,8 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
     extra = {m for m in render_cache.source_modules() if not m.startswith("flopshot.synth")}
     assert extra == {
         "flopshot.analysis.types",
+        # The limit of the BLAS threads of a render worker (``flopshot.synth.parallel``).
+        "flopshot.blasthreads",
         "flopshot.calibration.board",
         "flopshot.storage.fields",
     }
