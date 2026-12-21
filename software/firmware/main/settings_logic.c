@@ -51,8 +51,8 @@ static const sdesc_t DESC[] = {
     U32(radar_blocks, 1, 40, "", "consecutive 5 ms blocks above the threshold (first value)"),
     U32(mic_enable, 0, 1, "", "1: the microphone starts a shot"),
     U32(mic_wait_ms, 0, 1000, "ms", "after a radar start: longest wait for the microphone"),
-    U32(radar_pre_ms, 0, 500, "ms", "radar samples before the trigger"),
-    U32(radar_post_ms, 0, 1000, "ms", "radar samples after the trigger"),
+    U32(radar_pre_ms, 0, RADAR_PRE_MS_MAX, "ms", "radar samples before the trigger"),
+    U32(radar_post_ms, 0, RADAR_POST_MS_MAX, "ms", "radar samples after the trigger"),
     U32(lockout_ms, 0, 5000, "ms", "after a shot, triggers are ignored"),   /* ARM stays high in the lock-out: keep it short (R5) */
     /* 0.4.0, controller-link.md section 7.4 (R5): 'ready auto' is refused if the last user extension is older. */
     U32(auto_limit_s, 0, STROBE_AUTO_LIMIT_MAX_S, "s", "ready auto: refused after this time from the last user key; "

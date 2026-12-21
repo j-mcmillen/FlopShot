@@ -323,14 +323,51 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
                         "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
     CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000],\"mic_blank\":[0,1]}") != NULL);   /* 0.6.1 */
+    /* The ranges of radar_pre_ms and radar_post_ms are RADAR_PRE_MS_MAX and RADAR_POST_MS_MAX (radar.h asserts
+     * them against the window buffer). */
+    char range[64];
+    snprintf(range, sizeof(range), "\"radar_pre_ms\":[0,%u],\"radar_post_ms\":[0,%u]", RADAR_PRE_MS_MAX,
+             RADAR_POST_MS_MAX);
+    CHECK(strstr(s_buf, range) != NULL);
     CHECK(strlen(s_buf) <= SETTINGS_RANGES_JSON_MAX);
     printf("settings ranges JSON: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_RANGES_JSON_MAX);
+    settings_defaults(&s);
+    snprintf(range, sizeof(range), "%u", RADAR_PRE_MS_MAX);
+    CHECK(settings_apply(&s, "radar_pre_ms", range) == NULL && s.radar_pre_ms == RADAR_PRE_MS_MAX);
+    snprintf(range, sizeof(range), "%u", RADAR_PRE_MS_MAX + 1);
+    CHECK(settings_apply(&s, "radar_pre_ms", range) != NULL && s.radar_pre_ms == RADAR_PRE_MS_MAX);
+    snprintf(range, sizeof(range), "%u", RADAR_POST_MS_MAX);
+    CHECK(settings_apply(&s, "radar_post_ms", range) == NULL && s.radar_post_ms == RADAR_POST_MS_MAX);
+    snprintf(range, sizeof(range), "%u", RADAR_POST_MS_MAX + 1);
+    CHECK(settings_apply(&s, "radar_post_ms", range) != NULL && s.radar_post_ms == RADAR_POST_MS_MAX);
     /* Worst case of the settings object: every number with 10 digits. */
     memset(&s, 0xff, sizeof(s));
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_json(&w, &s);
     CHECK(!w.overflow && strlen(s_buf) <= SETTINGS_JSON_MAX);
     printf("settings JSON worst case: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_JSON_MAX);
+}
+
+/* The number parser of the settings and of the console arguments (main.c, shot.c, dump.c use it). */
+static void test_parse_u32(void)
+{
+    uint32_t v = 77;
+    CHECK(settings_parse_u32("0", 0, 10, &v) && v == 0);
+    CHECK(settings_parse_u32("10", 0, 10, &v) && v == 10);
+    CHECK(settings_parse_u32("007", 0, 10, &v) && v == 7);                 /* leading zeros are digits */
+    CHECK(settings_parse_u32("999999999", 0, UINT32_MAX, &v) && v == 999999999u);   /* 9 digits */
+    CHECK(settings_parse_u32("000000001", 1, 1, &v) && v == 1);
+    v = 77;
+    CHECK(!settings_parse_u32("0000000001", 0, UINT32_MAX, &v) && v == 77);   /* 10 characters */
+    CHECK(!settings_parse_u32("4294967295", 0, UINT32_MAX, &v) && v == 77);
+    CHECK(!settings_parse_u32("11", 0, 10, &v) && v == 77);                 /* above max */
+    CHECK(!settings_parse_u32("0", 1, 10, &v) && v == 77);                  /* below min */
+    CHECK(!settings_parse_u32("", 0, 10, &v) && v == 77);
+    CHECK(!settings_parse_u32(NULL, 0, 10, &v) && v == 77);
+    CHECK(!settings_parse_u32("+1", 0, 10, &v) && !settings_parse_u32("-1", 0, 10, &v));
+    CHECK(!settings_parse_u32(" 1", 0, 10, &v) && !settings_parse_u32("1 ", 0, 10, &v));
+    CHECK(!settings_parse_u32("1.0", 0, 10, &v) && !settings_parse_u32("0x1", 0, 10, &v));
+    CHECK(!settings_parse_u32("1e1", 0, 100, &v) && v == 77);
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
@@ -1587,6 +1624,7 @@ int main(int argc, char **argv)
     test_evring();
     test_cmdreq();
     test_settings();
+    test_parse_u32();
     test_chunks_det();
     test_ring();
     test_lines();

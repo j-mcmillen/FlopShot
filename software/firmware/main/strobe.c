@@ -374,6 +374,13 @@ static const char *check_armed_locked(void)
     return NULL;
 }
 
+/* The texts of check_gap_locked(), monitor_step_locked() and strobe_hold_test() name these limits as literal
+ * numbers. A change of a limit stops the build here: change the text with it. */
+_Static_assert(STROBE_GAP_MIN_US == 400, "check_gap_locked: the text names 400 us");
+_Static_assert(STROBE_BANK_MAX_MV == 15800, "monitor_step_locked: the texts name 15.8 V");
+_Static_assert(STROBE_LOW_FAULT_TIME_US == 1000000, "monitor_step_locked: the text names more than 1 s");
+_Static_assert(STROBE_BANK_EMPTY_MV == 2000, "strobe_hold_test: the texts name 2.0 V");
+
 /* R3: at least 400 us from the end of the last pulse of any kind to the start of the next. */
 static const char *check_gap_locked(void)
 {
