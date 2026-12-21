@@ -37,18 +37,14 @@ static void (*s_after)(void);
  * 'stop' and 'disarm' lines, so that they act during the wait. Console task only.
  */
 #define IN_BUF   512
+_Static_assert(IN_BUF <= CMDREQ_SCAN_MAX, "cmd_wait: one line of s_in must fit in the urgent scan");
 static char s_in[IN_BUF];
 static size_t s_in_head;       /* the next byte to feed */
 static size_t s_in_len;        /* bytes in s_in */
 static void (*s_urgent)(cmdreq_urgent_t kind);
 
-/* Line reader. Console task only. */
-static char s_line[CMDREQ_LINE_MAX + 1];
-static size_t s_len;
-static bool s_too_long;
-static bool s_echo;
-static bool s_prev_cr;
-static cmdreq_esc_t s_esc;
+/* Line reader (the rules are in cmdreq.c, cmdreq_reader_feed()). Console task only. */
+static cmdreq_reader_t s_rd;
 
 /*
  * Writes the echo of the line end of a typed command, if it is still due. Console task only.
@@ -143,8 +139,8 @@ bool cmd_wait(SemaphoreHandle_t sem, uint32_t ms)
     /* The bytes after the line of the running command start at s_in_head, at the start of a line. */
     /* One line of s_in: the scan starts at s_in_head, at the start of a line, and s_in holds at most IN_BUF unfed
      * bytes, so a line has at most IN_BUF bytes here. */
-    static char acc[IN_BUF];
-    size_t acc_n = 0;
+    static cmdreq_scan_t us;   /* the rules are in cmdreq.c, cmdreq_scan_byte() */
+    cmdreq_scan_reset(&us);
     size_t scan = s_in_head;
     int64_t end = esp_timer_get_time() + (int64_t)ms * 1000;
     for (;;) {
@@ -153,17 +149,9 @@ bool cmd_wait(SemaphoreHandle_t sem, uint32_t ms)
         }
         in_read_now(&scan);
         for (; scan < s_in_len; scan++) {
-            char c = s_in[scan];
-            if (c == '\r' || c == '\n') {
-                cmdreq_urgent_t kind = cmdreq_urgent(acc, acc_n);
-                if (kind != CMDREQ_URGENT_NONE && s_urgent != NULL) {
-                    s_urgent(kind);   /* at once; the line itself runs later, as usual, with its ack */
-                }
-                acc_n = 0;
-            } else if (c == 0x03) {
-                acc_n = 0;            /* review F4: Ctrl-C clears the line, as the line reader */
-            } else if (acc_n < sizeof(acc)) {
-                acc[acc_n++] = c;     /* always true (see above); a line over 127 characters gives NONE */
+            cmdreq_urgent_t kind = cmdreq_scan_byte(&us, s_in[scan]);
+            if (kind != CMDREQ_URGENT_NONE && s_urgent != NULL) {
+                s_urgent(kind);   /* at once; the line itself runs later, as usual, with its ack */
             }
         }
         if (esp_timer_get_time() >= end) {
@@ -219,23 +207,25 @@ static void run(uint32_t req, const char *cmd)
     s_after = NULL;
 }
 
-/* A complete line arrived. */
+/* The refusal texts of line_done() name the limit as a literal number (controller-link.md section 7.1). */
+_Static_assert(CMDREQ_LINE_MAX == 127, "line_done: the texts name 127 characters");
+
+/* A complete line arrived (s_rd: cmdreq_reader_feed() returned CMDREQ_READ_LINE). */
 static void line_done(void)
 {
     s_line_us = esp_timer_get_time();
-    s_line[s_len] = '\0';
-    bool person = s_echo || s_len == 0;
+    bool person = s_rd.echo || s_rd.len == 0;
     uint32_t req = 0;
     const char *cmd = NULL;
-    cmdreq_kind_t kind = (s_len == 0) ? CMDREQ_PERSON : cmdreq_parse(s_line, &req, &cmd);
+    cmdreq_kind_t kind = (s_rd.len == 0) ? CMDREQ_PERSON : cmdreq_parse(s_rd.line, &req, &cmd);
     if (person) {
         /* A typed command runs before the echo of the line end (review F3). Other lines get it now. */
         s_nl_pending = true;
-        if (s_too_long || kind != CMDREQ_PERSON || s_len == 0) {
+        if (s_rd.too_long || kind != CMDREQ_PERSON || s_rd.len == 0) {
             nl_flush();
         }
     }
-    if (s_too_long) {
+    if (s_rd.too_long) {
         if (kind == CMDREQ_OK) {
             link_ack(req, "", false, "Refused: The line is longer than 127 characters.", NULL);
         } else {
@@ -245,12 +235,10 @@ static void line_done(void)
         printf("Refused: A request must be '@<number> <command>' with a number from 1 to 999999.\n");
     } else if (kind == CMDREQ_OK) {
         run(req, cmd);
-    } else if (s_len > 0) {
+    } else if (s_rd.len > 0) {
         run(0, cmd);
     }
-    s_len = 0;
-    s_too_long = false;
-    s_echo = true;
+    cmdreq_reader_next(&s_rd);
     if (person) {
         nl_flush();   /* a command with no console text */
         prompt();
@@ -259,52 +247,28 @@ static void line_done(void)
     }
 }
 
+/* One received byte: the rules are in cmdreq_reader_feed() (cmdreq.c); this function writes what it asks for. */
 static void feed(char c)
 {
-    if (c == '\n' && s_prev_cr) {
-        s_prev_cr = false;   /* CR LF: one line end */
-        return;
-    }
-    s_prev_cr = (c == '\r');
-    if (cmdreq_esc_skip(&s_esc, c)) {
-        return;                     /* arrow keys and other escape sequences: no line editing (review F7) */
-    }
-    if (c == '\r' || c == '\n') {
-        line_done();
-        return;
-    }
-    if (c == 0x08 || c == 0x7f) {   /* backspace */
-        if (s_len > 0 && !s_too_long) {
-            s_len--;
-            if (s_echo) {
-                fputs("\b \b", stdout);
-                fflush(stdout);
-            }
-        }
-        return;
-    }
-    if (c == 0x03) {                /* Ctrl-C: forget the line */
-        s_len = 0;
-        s_too_long = false;
-        s_echo = true;
+    switch (cmdreq_reader_feed(&s_rd, c)) {
+    case CMDREQ_READ_ECHO:
+        fputc(c, stdout);
+        fflush(stdout);
+        break;
+    case CMDREQ_READ_ERASE:
+        fputs("\b \b", stdout);
+        fflush(stdout);
+        break;
+    case CMDREQ_READ_CANCEL:
         fputs("^C\n", stdout);
         prompt();
-        return;
-    }
-    if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) {
-        return;                     /* other control bytes and non-ASCII bytes are ignored */
-    }
-    if (s_len == 0 && !s_too_long) {
-        s_echo = (c != '@');        /* no echo for a request: console text never starts with '@' */
-    }
-    if (s_len < CMDREQ_LINE_MAX) {
-        s_line[s_len++] = c;
-        if (s_echo) {
-            fputc(c, stdout);
-            fflush(stdout);
-        }
-    } else {
-        s_too_long = true;
+        break;
+    case CMDREQ_READ_LINE:
+        line_done();
+        break;
+    case CMDREQ_READ_NONE:
+    default:
+        break;
     }
 }
 
@@ -332,7 +296,7 @@ esp_err_t cmdline_start(const char *prompt_text)
         return ESP_ERR_INVALID_STATE;
     }
     s_prompt = prompt_text;
-    s_echo = true;
+    cmdreq_reader_init(&s_rd);
     s_task = xTaskCreateStatic(task, "console", TASK_STACK, NULL, TASK_PRIO, s_stack, &s_tcb);
     return s_task != NULL ? ESP_OK : ESP_FAIL;
 }
