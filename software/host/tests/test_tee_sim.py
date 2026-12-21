@@ -11,7 +11,8 @@ import time
 from collections.abc import Callable
 
 import pytest
-from conftest import ClientFactory, drain, wait_item
+from conftest import ClientFactory
+from helpers import drain, wait_item
 
 from flopshot.link.client import LineReceived, LinkClient
 from flopshot.link.protocol import DumpEnd, DumpGated, Shot, State, Watch

@@ -7,7 +7,7 @@ import threading
 import time
 
 import pytest
-from conftest import drain, wait_item
+from helpers import drain, wait_item
 
 from flopshot.link.client import (
     LinkClient,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import numpy as np
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 from test_storage_factory import missed_record, shot_record
 
 from flopshot.link.clock import AppClock, ClockRelation, ClockSample

@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 
 from flopshot.storage import labels as lab
 from flopshot.storage.model import Labels, ShotRecord, TeeInfo, tee_of

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 
 from flopshot.link.linklog import read_link_log
 from flopshot.link.protocol import (

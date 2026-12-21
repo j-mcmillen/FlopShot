@@ -9,7 +9,7 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 
 from flopshot.core import checks as checks_module
 from flopshot.core.ballfind import find_balls

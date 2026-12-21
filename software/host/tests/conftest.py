@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import gc
 import os
-import queue
-import time
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
 import tiers
 
-from flopshot.link.client import LineReceived, LinkClient
+from flopshot.link.client import LinkClient
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer
 
@@ -57,19 +54,6 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
         terminalreporter.write_line(text)
 
 
-EXAMPLE = (
-    Path(__file__).resolve().parents[2]
-    / "docs"
-    / "examples"
-    / "shot-record"
-    / "2026-12-20_143005_example"
-)
-
-#: Name patterns of the files that the analysis adds to a complete record (shot record format,
-#: section 12). The storage writer does not write them with the record.
-ANALYSIS_FILE_PATTERNS = ("analysis*.json",)
-
-
 @pytest.fixture
 def sim() -> Iterator[SimServer]:
     server = SimServer(port=0, seed=7)
@@ -97,35 +81,6 @@ def make_client() -> Iterator[ClientFactory]:
     yield make
     for c in clients:
         c.stop()
-
-
-def wait_item(q: queue.Queue, pred: Callable[[Any], bool], timeout: float = 5.0) -> Any:
-    """The first item of the queue for which ``pred`` is true. Fails after ``timeout``."""
-    deadline = time.monotonic() + timeout
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            pytest.fail("the expected item did not arrive")
-        try:
-            item = q.get(timeout=remaining)
-        except queue.Empty:
-            continue
-        if pred(item):
-            return item
-
-
-def record_of(kind: type) -> Callable[[Any], bool]:
-    """A predicate for ``wait_item``: a received line with a record of this type."""
-    return lambda it: isinstance(it, LineReceived) and isinstance(it.item, kind)
-
-
-def drain(q: queue.Queue) -> list[Any]:
-    out = []
-    while True:
-        try:
-            out.append(q.get_nowait())
-        except queue.Empty:
-            return out
 
 
 @pytest.fixture

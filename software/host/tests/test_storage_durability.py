@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import ANALYSIS_FILE_PATTERNS, EXAMPLE
+from helpers import ANALYSIS_FILE_PATTERNS, EXAMPLE
 from test_storage_factory import shot_record
 
 from flopshot.storage import fileio
