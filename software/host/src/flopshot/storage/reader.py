@@ -223,9 +223,9 @@ def _check_record_dir(record_dir: Path) -> names.RecordName:
     return parsed
 
 
-def frame_file_problem(record_dir: Path, file: object) -> str:
-    """The problem of a frame file name from ``shot.json``, or "" if it is good. A good name is
-    a plain file name (no path separator, no drive) of a file in the record folder."""
+def frame_name_problem(file: object) -> str:
+    """The problem of the text of a frame file name from ``shot.json``, or "" if it is a plain
+    file name (no path separator, no drive). No access to the disk."""
     if not isinstance(file, str) or not file:
         return "the frame file name is not a text"
     if (
@@ -236,6 +236,15 @@ def frame_file_problem(record_dir: Path, file: object) -> str:
         or Path(file).name != file
     ):
         return f"the frame file {file!r} is not a plain file name"
+    return ""
+
+
+def frame_file_problem(record_dir: Path, file: object) -> str:
+    """The problem of a frame file name from ``shot.json``, or "" if it is good. A good name is
+    a plain file name (``frame_name_problem``) of a file in the record folder."""
+    problem = frame_name_problem(file)
+    if problem:
+        return problem
     record_dir = Path(record_dir)
     try:
         inside = (record_dir / file).resolve().is_relative_to(record_dir.resolve())

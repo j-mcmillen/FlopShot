@@ -25,7 +25,7 @@ from typing import Any, Literal, NamedTuple
 from flopshot.storage import names
 from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.fileio import FormatTexts, read_format_json, write_json_atomic
-from flopshot.storage.reader import FormatError, frame_file_problem
+from flopshot.storage.reader import FormatError, frame_file_problem, frame_name_problem
 
 FILE_NAME = names.ANNOTATIONS_JSON
 FORMAT = "flopshot-annotations"
@@ -308,8 +308,9 @@ def read_annotations(
     For a caller that reads many records and has this data already (the result is the same):
     ``shot``: the JSON object of ``shot.json`` of the record; else the function reads the file.
     ``plain_files``: the names of the files in the record folder that are not links. The
-    function does not test these image files again. It does the full check of the path for each
-    other name. ``write_command`` always does the full check.
+    function does not look for these image files on the disk again; it always checks the text of
+    the name. It does the full check of the path for each other name. ``write_command`` always
+    does the full check.
     """
     record_dir = Path(record_dir)
     path = record_dir / FILE_NAME
@@ -774,10 +775,11 @@ def _frame_table(
             if not isinstance(fr, dict) or not _is_int(fr.get("frame")):
                 continue
             file = fr.get("file")
+            if frame_name_problem(file):
+                continue  # not a plain file name (ignored)
             # A name from the list of the folder is a file of this folder. Any other name (no
-            # list, a link, a path, no file) gets the full check.
-            listed = isinstance(file, str) and file in plain_files
-            if not listed and (
+            # list, a link, no file) gets the full check on the disk.
+            if file not in plain_files and (
                 frame_file_problem(record_dir, file) or not (record_dir / file).is_file()
             ):
                 continue  # no image file, or a name out of the record folder (ignored)

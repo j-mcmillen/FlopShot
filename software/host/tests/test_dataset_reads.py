@@ -116,3 +116,32 @@ def test_the_index_uses_the_same_frames_as_the_full_check(
     assert read_label_file(record, shot).result == full
     assert bool(full.annotations.items) is used
     assert len(full.problems) == (0 if used else 7)
+
+
+@pytest.mark.parametrize("name", ["s\\x.png", "C:cam_a_0.png"])
+def test_a_name_with_a_separator_or_a_drive_is_ignored_with_and_without_the_list(
+    record: Path, tmp_path: Path, name: str
+) -> None:
+    """Linux and macOS permit a file with such a name in the folder. The format does not
+    (shot-record-format.md section 5.4)."""
+    if os.name == "nt":
+        pytest.skip("Windows does not permit such a file name")
+    (record / "cam_a_0.png").rename(record / name)
+    set_file(record, name)
+    listed = frozenset(p.name for p in record.iterdir())
+    assert name in listed
+    full = an.read_annotations(record)
+    assert full.annotations.items == ()
+    assert len(full.problems) == 7
+    assert an.read_annotations(record, plain_files=listed) == full
+
+    session = record.parents[1]
+    found = DataIndex(session.parent).records([session])
+    assert (found[0].image_labels.items, found[0].image_labels.problems) == (0, 7)
+    for copy in (False, True):
+        dest = tmp_path / f"export-{copy}"
+        options = {"sources": ["finder"]}
+        result = export_manifest(found, dest, copy, image_labels=options)
+        assert (result.count, result.image_label_annotations) == (1, 0)
+        (line,) = (dest / "manifest.jsonl").read_text("utf-8").splitlines()
+        assert json.loads(line)["image_labels"] == found[0].image_labels.to_json()
