@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from flopshot.storage import names
 from flopshot.storage.fields import FLASH_KEY
@@ -623,9 +623,9 @@ def apply_command(annotations: Annotations, command: Command) -> Annotations:
             raise ValueError("a new item must not have 'id' or 'state'")
         data = {**raw, "id": next_id, "state": "active"}
         data.setdefault("created_utc", command.utc)
-        item, problem = _parse_item(data)
-        if item is None:
-            raise ValueError(f"bad new item: {problem}")
+        item = _parse_item(data)
+        if isinstance(item, _Problem):
+            raise ValueError(f"bad new item: {item.text}")
         if item.source != command.source:
             raise ValueError("a new item must have the source of the command")
         for ref in item.replaces:
@@ -776,9 +776,9 @@ def _parse_file(
             problems.append(f"{where}: not a JSON object; ignored")
             ignored.append(raw)  # type: ignore[arg-type]
             continue
-        item, problem = _parse_item(raw)
-        if item is None:
-            problems.append(f"{where}: {problem}; ignored")
+        item = _parse_item(raw)
+        if isinstance(item, _Problem):
+            problems.append(f"{where}: {item.text}; ignored")
             ignored.append(raw)
             continue
         if item.id in ids:
@@ -829,35 +829,48 @@ def _parse_file(
     return ReadResult(annotations, tuple(problems))
 
 
-def _parse_item(raw: Mapping[str, Any]) -> tuple[Item | None, str]:
-    """An ``Item`` from its JSON object, or (None, the reason)."""
+class _Problem(NamedTuple):
+    """The reason for which ``_parse_item`` refuses an item. ``rule``: the name of the rule (a
+    field, or "number", "radius", "box"). ``name``: the coordinate of the rule "number"."""
+
+    rule: str
+    text: str
+    name: str = ""
+
+
+def _parse_item(raw: Mapping[str, Any]) -> Item | _Problem:
+    """An ``Item`` from its JSON object, or the reason why it is not one.
+
+    This is the one place with the rules of an item (section 5.9.2). The reader uses it for
+    each item of the file, and the builders use it for each new item (``_check_new_item``).
+    """
     item_id = raw.get("id")
     if not _is_int(item_id) or item_id < 1:
-        return None, "the id is not a positive integer"
+        return _Problem("id", "the id is not a positive integer")
     type_ = raw.get("type")
     if type_ not in ITEM_TYPES:
-        return None, f"unknown type {type_!r}"
+        return _Problem("type", f"unknown type {type_!r}")
     camera = raw.get("camera")
     if camera not in CAMERAS:
-        return None, f"bad camera {camera!r}"
+        return _Problem("camera", f"bad camera {camera!r}")
     frame = raw.get("frame")
     if not _is_int(frame) or frame < 0:
-        return None, f"bad frame {frame!r}"
+        return _Problem("frame", f"bad frame {frame!r}")
     source = raw.get("source")
     if source not in SOURCES:
-        return None, f"bad source {source!r}"
+        return _Problem("source", f"bad source {source!r}")
     state = raw.get("state")
     if state not in STATES:
-        return None, f"bad state {state!r}"
+        return _Problem("state", f"bad state {state!r}")
     created = raw.get("created_utc")
     if not isinstance(created, str):
-        return None, "created_utc is not a text"
+        return _Problem("created_utc", "created_utc is not a text")
     source_version = raw.get("source_version")
     if source_version is not None and not isinstance(source_version, str):
-        return None, "source_version is not a text"
+        return _Problem("source_version", "source_version is not a text")
     prompt_version = raw.get("prompt_version")
     if prompt_version is not None and not isinstance(prompt_version, str):
-        return None, "prompt_version is not a text"
+        return _Problem("prompt_version", "prompt_version is not a text")
     values: dict[str, Any] = {
         "id": item_id,
         "type": type_,
@@ -872,72 +885,72 @@ def _parse_item(raw: Mapping[str, Any]) -> tuple[Item | None, str]:
     if type_ == "examination":
         kind = raw.get("kind")
         if kind not in KINDS:
-            return None, f"bad kind {kind!r}"
+            return _Problem("kind", f"bad kind {kind!r}")
         values["kind"] = kind
     else:
         confidence = raw.get("confidence")
         if confidence is not None and not (_is_number(confidence) and 0 <= confidence <= 1):
-            return None, f"bad confidence {confidence!r}"
+            return _Problem("confidence", f"bad confidence {confidence!r}")
         values["confidence"] = None if confidence is None else float(confidence)
         replaces = raw.get("replaces", [])
         if replaces is None:
             replaces = []
         if not isinstance(replaces, list) or not all(_is_int(r) for r in replaces):
-            return None, "replaces is not a list of ids"
+            return _Problem("replaces", "replaces is not a list of ids")
         values["replaces"] = tuple(replaces)
         confirmed = raw.get("confirmed_from")
         if confirmed is not None and not _is_int(confirmed):
-            return None, "confirmed_from is not an id"
+            return _Problem("confirmed_from", "confirmed_from is not an id")
         values["confirmed_from"] = confirmed
     if type_ in ("ball", "club"):
         geometry = _BALL_GEOMETRY if type_ == "ball" else _CLUB_GEOMETRY
         for name in geometry:
             value = raw.get(name)
             if not _is_number(value):
-                return None, f"the coordinate {name} is not a finite number"
+                return _Problem("number", f"the coordinate {name} is not a finite number", name)
             values[name] = float(value)
         flash = raw.get(FLASH_KEY)
         if flash is not None and (not _is_int(flash) or flash < 0):
-            return None, f"bad flash {flash!r}"
+            return _Problem("flash", f"bad flash {flash!r}")
         values[FLASH_KEY] = flash
         partial = raw.get("partial", False)
         if partial is None:
             partial = False
         if not isinstance(partial, bool):
-            return None, "partial is not true or false"
+            return _Problem("partial", "partial is not true or false")
         values["partial"] = partial
         problem = _geometry_problem(values, type_)
-        if problem:
-            return None, problem
+        if problem is not None:
+            return problem
     if type_ == "ball":
         at_rest = raw.get("at_rest")
         if at_rest is not None and not isinstance(at_rest, bool):
-            return None, "at_rest is not true, false or null"
+            return _Problem("at_rest", "at_rest is not true, false or null")
         values["at_rest"] = at_rest
     if type_ == "tag":
         tag = raw.get("tag")
         if not isinstance(tag, str) or not tag:
-            return None, "the tag name is not a text"
+            return _Problem("tag", "the tag name is not a text")
         note = raw.get("note", "")
         if note is None:
             note = ""
         if not isinstance(note, str):
-            return None, "the note is not a text"
+            return _Problem("note", "the note is not a text")
         values["tag"] = tag
         values["note"] = note
     extra = {k: v for k, v in raw.items() if k not in _KNOWN[type_]}
-    return Item(**values, extra=extra), ""
+    return Item(**values, extra=extra)
 
 
-def _geometry_problem(values: Mapping[str, Any], type_: str) -> str:
+def _geometry_problem(values: Mapping[str, Any], type_: str) -> _Problem | None:
     if type_ == "ball" and values["r"] <= 0:
-        return "the radius r is not more than 0"
+        return _Problem("radius", "the radius r is not more than 0")
     if type_ == "club":
         if values["box_x_min"] >= values["box_x_max"]:
-            return "box_x_min is not less than box_x_max"
+            return _Problem("box", "box_x_min is not less than box_x_max")
         if values["box_y_min"] >= values["box_y_max"]:
-            return "box_y_min is not less than box_y_max"
-    return ""
+            return _Problem("box", "box_y_min is not less than box_y_max")
+    return None
 
 
 def _parse_history(raw: Any) -> HistoryEntry | None:
@@ -963,6 +976,38 @@ def _parse_history(raw: Any) -> HistoryEntry | None:
 # ---------------------------------------------------------------- private: builders
 
 
+#: The texts of the builders for the rules of ``_parse_item`` (``{text}``: the text of the rule).
+_NEW_ITEM_TEXTS = {
+    "kind": "{text}: use 'ball' or 'club'",
+    "prompt_version": "prompt_version must be a text",
+    "confidence": "{text}: 0 to 1, or None",
+    "number": "the coordinate {name} must be a finite number",
+    "radius": "the radius r must be more than 0",
+    "box": "the club box must have min < max on each axis",
+    "flash": "{text}: an index from 0, or None",
+    "at_rest": "at_rest must be True, False or None",
+    "partial": "partial must be True or False",
+    "note": "the note of a tag must be a text",
+}
+
+
+def _check_new_item(**fields: Any) -> Item:
+    """Check the fields of a new item with ``_parse_item``: the ``Item``, or ``ValueError``. A
+    call can check only some fields: the default values below are those of an examination."""
+    raw = {"type": "examination", "kind": "ball", "camera": "a", "frame": 0, "source": "human"}
+    # ``apply_command`` gives the id and the state, and checks ``created_utc``.
+    raw |= {**fields, "id": 1, "state": "active", "created_utc": ""}
+    item = _parse_item(raw)
+    for name in ("partial", "note"):
+        # In a file, null is the default value. A new item must have a value.
+        if isinstance(item, Item) and raw.get(name, "") is None:
+            item = _Problem(name, f"{name} is null")
+    if isinstance(item, _Problem):
+        text = _NEW_ITEM_TEXTS.get(item.rule, "{text}")
+        raise ValueError(text.format(text=item.text, name=item.name))
+    return item
+
+
 def _check_source_fields(source: str, source_version: str | None, prompt: str | None) -> None:
     if source == "human":
         if source_version is not None or prompt is not None:
@@ -972,15 +1017,11 @@ def _check_source_fields(source: str, source_version: str | None, prompt: str | 
         raise ValueError(f"the source {source!r} needs a source_version")
     if prompt is not None and source != "vlm":
         raise ValueError("only a 'vlm' item has a prompt_version")
-    if prompt is not None and not isinstance(prompt, str):
-        raise ValueError("prompt_version must be a text")
+    _check_new_item(prompt_version=prompt)
 
 
 def _check_frame_ref(camera: str, frame: int) -> None:
-    if camera not in CAMERAS:
-        raise ValueError(f"bad camera {camera!r}")
-    if not _is_int(frame) or frame < 0:
-        raise ValueError(f"bad frame {frame!r}")
+    _check_new_item(camera=camera, frame=frame)
 
 
 def _check_kinds(kinds: Sequence[str]) -> tuple[Kind, ...]:
@@ -988,8 +1029,7 @@ def _check_kinds(kinds: Sequence[str]) -> tuple[Kind, ...]:
         raise ValueError("kinds must be a list of kinds, not a text")
     out: list[Kind] = []
     for kind in kinds:
-        if kind not in KINDS:
-            raise ValueError(f"bad kind {kind!r}: use 'ball' or 'club'")
+        _check_new_item(kind=kind)
         if kind not in out:
             out.append(kind)  # type: ignore[arg-type]
     return tuple(out)
@@ -1026,58 +1066,28 @@ def _geometry_type(geometry: NewGeometry) -> str:
 
 
 def _label_item(base: Mapping[str, Any], geometry: NewGeometry, source: str) -> dict[str, Any]:
-    """A new ball, club or tag item (without id and state). ValueError for a bad value."""
+    """A new ball, club or tag item (without id and state). ValueError for a bad value.
+
+    ``_parse_item`` has the rules. Only a new item has these rules too: a person gives no
+    confidence, the tag name is a known name (``_check_tag``), and ``partial`` and ``note`` have
+    a value (``_check_new_item``).
+    """
     type_ = _geometry_type(geometry)
-    confidence = geometry.confidence
-    if confidence is not None:
-        if source == "human":
-            raise ValueError("a human item has no confidence")
-        if not _is_number(confidence) or not 0 <= confidence <= 1:
-            raise ValueError(f"bad confidence {confidence!r}: 0 to 1, or None")
-        confidence = float(confidence)
+    if geometry.confidence is not None and source == "human":
+        raise ValueError("a human item has no confidence")
+    if isinstance(geometry, NewTag):
+        _check_tag(geometry.tag)
+    names_of_type = [f for f in _FIELDS[type_] if hasattr(geometry, f)]
     item: dict[str, Any] = {
         **base,
         "type": type_,
-        "confidence": confidence,
         "replaces": [],
         "confirmed_from": None,
+        **{name: getattr(geometry, name) for name in names_of_type},
     }
-    if isinstance(geometry, NewTag):
-        _check_tag(geometry.tag)
-        if not isinstance(geometry.note, str):
-            raise ValueError("the note of a tag must be a text")
-        item.update(tag=geometry.tag, note=geometry.note)
-        return item
-    _check_flags(geometry.flash, getattr(geometry, "at_rest", None), geometry.partial)
-    if isinstance(geometry, NewBall):
-        for name in _BALL_GEOMETRY:
-            _check_number(name, getattr(geometry, name))
-        if geometry.r <= 0:
-            raise ValueError("the radius r must be more than 0")
-        item.update(
-            x=float(geometry.x),
-            y=float(geometry.y),
-            r=float(geometry.r),
-            flash=geometry.flash,
-            at_rest=geometry.at_rest,
-            partial=geometry.partial,
-        )
-    else:
-        for name in _CLUB_GEOMETRY:
-            _check_number(name, getattr(geometry, name))
-        if geometry.box_x_min >= geometry.box_x_max or geometry.box_y_min >= geometry.box_y_max:
-            raise ValueError("the club box must have min < max on each axis")
-        item.update(
-            x=float(geometry.x),
-            y=float(geometry.y),
-            box_x_min=float(geometry.box_x_min),
-            box_y_min=float(geometry.box_y_min),
-            box_x_max=float(geometry.box_x_max),
-            box_y_max=float(geometry.box_y_max),
-            flash=geometry.flash,
-            partial=geometry.partial,
-        )
-    return item
+    checked = _check_new_item(**item)
+    # The values of the item: the numbers are ``float``.
+    return item | {name: getattr(checked, name) for name in names_of_type}
 
 
 def _check_tag(tag: str) -> None:
@@ -1090,17 +1100,9 @@ def _check_tag(tag: str) -> None:
 
 
 def _check_flags(flash: Any, at_rest: Any, partial: Any) -> None:
-    if flash is not None and (not _is_int(flash) or flash < 0):
-        raise ValueError(f"bad flash {flash!r}: an index from 0, or None")
-    if at_rest is not None and not isinstance(at_rest, bool):
-        raise ValueError("at_rest must be True, False or None")
-    if not isinstance(partial, bool):
-        raise ValueError("partial must be True or False")
-
-
-def _check_number(name: str, value: Any) -> None:
-    if not _is_number(value):
-        raise ValueError(f"the coordinate {name} must be a finite number")
+    """Check the flags with the rules of a ball, which has each of them."""
+    flags = {FLASH_KEY: flash, "at_rest": at_rest, "partial": partial}
+    _check_new_item(type="ball", x=0.0, y=0.0, r=1.0, **flags)
 
 
 def _unique_ids(item_ids: Sequence[int]) -> tuple[int, ...]:
