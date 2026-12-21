@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 import cv2
 import numpy as np
 import pytest
+from threadpoolctl import threadpool_info
 
 from flopshot.calibration import solve
 from flopshot.calibration.board import DEFAULT_BOARD
@@ -296,3 +297,44 @@ def test_a_steep_board_is_detected_at_the_truth(rig, name, cam) -> None:
     )
     assert np.sqrt(np.mean(err**2)) < 0.25
     assert err.max() < 1.0
+
+
+def test_the_shape_step_agrees_with_the_full_inverse(rig, monkeypatch) -> None:
+    """The step solves for 4 right-hand sides, not for the full inverse (issue #374). A matrix
+    that numpy cannot solve gives the step of the pseudo-inverse."""
+    dets = [p.detections["a"] for p in truth_pictures(rig, board_poses(8))]
+    pts = DEFAULT_BOARD.corner_points_m()
+    size = (dets[0].width_px, dets[0].height_px)
+    lens = solve._calibrate_lens(pts, dets, size, "radial3")
+    args = (pts, solve._shape_basis(DEFAULT_BOARD), [(dets, lens)], "radial3")
+    step, cov, sse = solve._shape_step(*args)
+
+    def singular(*_args):
+        raise np.linalg.LinAlgError("singular")
+
+    monkeypatch.setattr(np.linalg, "solve", singular)
+    step_p, cov_p, sse_p = solve._shape_step(*args)
+    assert sse == sse_p
+    assert np.allclose(step, step_p, rtol=1e-6, atol=1e-12)
+    assert np.allclose(cov, cov_p, rtol=1e-6, atol=0.0)
+
+
+def test_the_calibration_uses_one_blas_thread(rig, monkeypatch) -> None:
+    """Each caller of ``calibrate`` gets the limit, and the limit ends with it (issue #374)."""
+
+    def blas_threads() -> list[int]:
+        return [p["num_threads"] for p in threadpool_info() if p["user_api"] == "blas"]
+
+    seen: list[list[int]] = []
+    real = solve._shape_step
+
+    def spy(*args):
+        seen.append(blas_threads())
+        return real(*args)
+
+    monkeypatch.setattr(solve, "_shape_step", spy)
+    before = blas_threads()
+    calibrate(truth_pictures(rig, board_poses(8)), DEFAULT_BOARD, jackknife=False)
+    assert seen
+    assert all(n == 1 for threads in seen for n in threads)
+    assert blas_threads() == before
