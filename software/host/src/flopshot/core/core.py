@@ -180,6 +180,10 @@ RELEASE_RECORD_TEXT = (
     "A shot record or a missed-shot dump is open. Wait for its end, then start the firmware "
     "update again."
 )
+#: ``EditRecordAnnotations`` after the session end (issue #339): the storage writer is closed.
+ANNOTATIONS_ENDED_TEXT = (
+    "The session ended. The image labels were not changed. Do the change again."
+)
 
 
 class RecordSink(Protocol):
@@ -242,6 +246,8 @@ class Core:
         self.app = app or session.info.app
         self.inbox: queue.Queue[object] = queue.Queue()
         self.events: queue.Queue[out.CoreEvent] | None = queue.Queue() if keep_events else None
+        self.ended = False  # ``put`` reads it in other threads
+        self._ending = False
         self._link = SafeLink(link) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
         self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
@@ -362,14 +368,14 @@ class Core:
 
         self._thread: threading.Thread | None = None
         self._next_tick_ns = 0
-        self.ended = False
-        self._ending = False
 
     # ================================================================== thread
 
     def put(self, item: object) -> None:
         """Give an input to the core (any thread)."""
         self.inbox.put(item)
+        if self.ended and isinstance(item, cmd.EditRecordAnnotations):
+            self._refuse_late_annotations()  # the core reads the inbox no more
 
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
@@ -436,6 +442,8 @@ class Core:
 
     def _dispatch(self, item: object) -> None:
         if self.ended:
+            if isinstance(item, cmd.EditRecordAnnotations):
+                _refuse_after_end(item)
             return
         if isinstance(item, LineReceived):
             self._on_line(item)
@@ -2142,6 +2150,18 @@ class Core:
             self._end_capture()
         finally:
             self.ended = True
+            self._refuse_late_annotations()
+
+    def _refuse_late_annotations(self) -> None:
+        """After the end (any thread): the changes of the image labels in the inbox fail at once
+        (issue #339). The caller of such a command waits for its result.
+
+        The core calls it after it sets ``ended``, and ``put`` calls it after it puts a command
+        in the inbox and reads ``ended``. Thus one of the two finds each command.
+        """
+        for item in self._drain():
+            if isinstance(item, cmd.EditRecordAnnotations):
+                _refuse_after_end(item)
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
@@ -2195,6 +2215,10 @@ class Core:
                 self._finish_opengolfsim()
         finally:
             self._disk_jobs.close(5.0)
+        # The changes of the image labels that came during the last steps (issue #339).
+        for item in self._drain():
+            if isinstance(item, cmd.EditRecordAnnotations):
+                self._edit_record_annotations(item)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -2227,19 +2251,24 @@ class Core:
 
     def _end_ogs_items(self) -> None:
         """Handle the messages and the statuses of the OpenGolfSim output that are in the
-        inbox now (no wait). The other inputs are dropped: the core ends."""
+        inbox now (no wait), and the changes of the image labels. The other inputs are
+        dropped: the core ends."""
         for item in self._drain():
-            if isinstance(item, (_OgsStatus, _OgsMessage)):
+            if isinstance(item, _OgsStatus | _OgsMessage | cmd.EditRecordAnnotations):
                 self._end_item(item)
 
     def _end_item(self, item: object) -> None:
         """An input at the session end. The messages and the statuses of the OpenGolfSim
-        output are always handled (issue #243). With the live analysis on: also the results of
-        the writer and of the analysis. The other inputs are dropped."""
+        output are always handled (issue #243), and the changes of the image labels (issue
+        #339: the writer is still open, and the caller waits for the result). With the live
+        analysis on: also the results of the writer and of the analysis. The other inputs are
+        dropped."""
         if isinstance(item, _OgsStatus):
             self._emit_ogs_snapshot(item.snapshot)
         elif isinstance(item, _OgsMessage):
             self.message(item.level, "opengolfsim", item.text)
+        elif isinstance(item, cmd.EditRecordAnnotations):
+            self._edit_record_annotations(item)
         elif self.analysis is None:
             return
         elif isinstance(item, WriteResult):
@@ -2568,6 +2597,13 @@ class _OgsMessage:
 def _same_folder(a: Path, b: Path) -> bool:
     """True for two paths of the same folder (Windows: no case)."""
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:
+    """The result of a change of the image labels that came after the session end."""
+    log.warning("core: image labels of record %s not written: the session ended", c.number)
+    if c.done.set_running_or_notify_cancel():
+        c.done.set_exception(RuntimeError(ANNOTATIONS_ENDED_TEXT))
 
 
 def _copy_future(source: Future[Any], target: Future[Any]) -> None:
