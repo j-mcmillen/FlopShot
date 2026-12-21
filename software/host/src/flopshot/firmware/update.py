@@ -377,22 +377,17 @@ class UpdateTransport(SafeTransport):
 
 _FW_STROBE = re.compile(r"^State\s+(\S.*?)\s*$", re.M)  # firmware 'status'
 _FW_SEQUENCER = re.compile(r"^Sequencer state\s+(\S+)", re.M)  # firmware 'shot'
-_SIM_STATE = re.compile(r"^state (\w+), arm (\w+)")  # simulated controller 'status'
 
 
 def parse_state(status_text: str | None, shot_text: str | None) -> tuple[str | None, str | None]:
     """The strobe state and the sequencer state (lower case) from the answers of ``status``
     and ``shot``. Firmware (main.c ``cmd_status``, shot.c ``cmd_shot``): "State  armed",
-    "Sequencer state  IDLE". The simulated controller: "state idle, arm none, ..."."""
+    "Sequencer state  IDLE". The simulated controller gives the same lines."""
     strobe = sequencer = None
     if status_text:
         m = _FW_STROBE.search(status_text)
         if m:
             strobe = m.group(1).lower()
-        m = _SIM_STATE.search(status_text)
-        if m:
-            sequencer = m.group(1).lower()
-            strobe = "disarmed" if m.group(2) == "none" else "armed"
     if shot_text:
         m = _FW_SEQUENCER.search(shot_text)
         if m:

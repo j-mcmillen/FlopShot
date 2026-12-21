@@ -1,0 +1,224 @@
+"""The console texts of the commands ``status``, ``ball`` and ``shot`` of the simulator.
+
+The formats are those of the firmware source (``software/firmware/main``: main.c
+``cmd_status``, shot.c ``shot_print_ball`` and ``cmd_shot``), without the line end.
+``tests/test_sim_firmware_agree.py`` compares them with that source. Pure functions: they
+give text and send nothing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from flopshot.sim.records import collect_end_us, halt_fate
+
+#: main.c ``print_volts`` (also the bank voltage of ``cmd_shot``).
+VOLTS = "%s %d.%02d V"
+VOLTS_NONE = "%s not available"
+
+#: main.c ``cmd_status``. The labels of ``VOLTS`` are in ``STATUS_VOLT_LABELS``.
+STATUS_FORMATS = {
+    "state": "State          %s",
+    "mode": "Mode           %s",
+    "seconds": "Seconds left   %u",
+    "user": "Last user key  %u s ago (ready auto needs less than auto_limit_s)",
+    "no_low": "Low limit      none (bench arm, empty bank)",
+    "flashes": "Flashes sent   %u",
+    "fault": "Last fault     %s",
+}
+STATUS_VOLT_LABELS = {
+    "bank": "Bank voltage  ",
+    "recorded": "Recorded       ",
+    "low": "Low limit     ",
+}
+
+#: shot.c ``shot_print_ball`` (firmware 0.5.0 and later).
+BALL_FORMATS = {
+    "open": "Ball gate            open, %u s of ball_hold_s remain",
+    "closed": "Ball gate            closed (a trigger does not start a shot)",
+    "none": "Ball gate            none (IDLE, bench arm or ball_gate 0)",
+    "watch": "Watch frames         running: %u Hz, a watch flash on every %u. frame (0: none), "
+    "%u us",
+    "no_watch": "Watch frames         not running (settings: watch_hz %u, watch_flash_div %u, "
+    "ball_gate %u)",
+    "counts": "Watch counts         %u frames, %u flashes, %u no shutter, %u late, %u gated (from "
+    "the last watch start)",
+    "gated": "Gated triggers       %u since start-up",
+}
+
+#: shot.c ``cmd_shot``.
+SHOT_FORMATS = {
+    "state": "Sequencer state      %s",
+    "ignored": "Ignored triggers     %u",
+    "no_shot": "No shot since start-up.",
+    "shot": "Shot                 %u, trigger %s",
+    "shutter": "Camera %c shutter      %u edge(s)",
+    "flashes": "Flashes              %u x %u us, period %u us, delay %u us, camera_sync %s",
+    "one_flash": "  flash %2u            %d us (%+d us)",
+    "no_flash": "No flash: %s",
+    "bank": "Bank voltage before  %d.%02d V",
+    "no_bank": "Bank voltage before  not measured",
+    "exposure": "Flashes in exposure  %s",
+    "timeout": "Shutter time-out     %s",
+    "mic": "Microphone seen      %s",
+    "aborted": "Aborted              %s",
+    "gate": "Ball gate            %s",
+    "radar": "Radar window         %u samples per channel from %d us, %u missing",
+    "no_radar": "Radar window         no data",
+}
+#: shot.c ``print_time``.
+TIME = "%-22s %d us (%+d us from the camera trigger)"
+TIME_NONE = "%-22s none"
+TIME_LABELS = {
+    "trigger_us": "Trigger event",
+    "radar_us": "Radar detection",
+    "mic_us": "Microphone edge",
+    "camera_us": "Camera trigger",
+    "open_us": "  open",
+    "close_us": "  close",
+}
+GATE_OPEN_TEXT = "open"
+GATE_NONE_TEXT = "none (ball_gate 0 or bench arm)"
+
+#: strobe_logic.h: the bank voltage limits (mV) for the low-voltage check of an arm.
+BANK_LOW_FAULT_MV = 12_000
+BANK_EMPTY_MV = 2000
+BENCH_DROP_MIN_MV = 1000
+BENCH_DROP_PERCENT = 15
+
+
+def low_limit_mv(mode: str, recorded_mv: int) -> int:
+    """strobe_logic.c ``strobe_low_limit_mv``: the low-voltage limit of an arm, or -1."""
+    if mode == "normal":
+        return BANK_LOW_FAULT_MV
+    if recorded_mv < BANK_EMPTY_MV:
+        return -1
+    return recorded_mv - max(BENCH_DROP_MIN_MV, recorded_mv * BENCH_DROP_PERCENT // 100)
+
+
+def _volts(label: str, mv: int) -> str:
+    if mv < 0:
+        return VOLTS_NONE % label
+    return VOLTS % (label, mv // 1000, mv % 1000 // 10)
+
+
+@dataclass(frozen=True, slots=True)
+class StrobeStatus:
+    """The values of ``strobe_get_status`` (strobe.c)."""
+
+    mode: str | None  # "normal", "bench" or None (not armed)
+    seconds_left: int
+    since_user_s: int
+    bank_mv: int
+    recorded_mv: int
+    flashes: int
+    last_fault: str
+
+
+def status_lines(st: StrobeStatus) -> list[str]:
+    """``status`` without the lines of ``ball_lines``. The simulator has only the states
+    armed and disarmed: it has no fault that stays latched."""
+    f = STATUS_FORMATS
+    armed = st.mode is not None
+    lines = [
+        f["state"] % ("armed" if armed else "disarmed"),
+        f["mode"] % (st.mode or "none"),
+        f["seconds"] % st.seconds_left,
+    ]
+    if armed:
+        lines.append(f["user"] % st.since_user_s)
+    lines.append(_volts(STATUS_VOLT_LABELS["bank"], st.bank_mv))
+    if st.mode is not None:
+        lines.append(_volts(STATUS_VOLT_LABELS["recorded"], st.recorded_mv))
+        low = low_limit_mv(st.mode, st.recorded_mv)
+        lines.append(_volts(STATUS_VOLT_LABELS["low"], low) if low >= 0 else f["no_low"])
+    return [*lines, f["flashes"] % st.flashes, f["fault"] % st.last_fault]
+
+
+def ball_lines(
+    *,
+    gate: str | None,
+    hold_left_s: int,
+    watch: Mapping[str, int] | None,
+    settings: Mapping[str, Any],
+    counts: Mapping[str, int],
+    gated: int,
+) -> list[str]:
+    """``ball``, and the end of ``status``. ``watch``: ``flash_div`` and ``width_us`` of the
+    watch frames that run, or None."""
+    f = BALL_FORMATS
+    lines = [f["open"] % hold_left_s if gate == "open" else f[gate or "none"]]
+    if watch is not None:
+        lines.append(f["watch"] % (settings["watch_hz"], watch["flash_div"], watch["width_us"]))
+    else:
+        names = ("watch_hz", "watch_flash_div", "ball_gate")
+        lines.append(f["no_watch"] % tuple(settings[n] for n in names))
+    names = ("frames", "flashes", "no_shutter", "late", "gated")
+    lines.append(f["counts"] % tuple(counts[n] for n in names))
+    return [*lines, f["gated"] % gated]
+
+
+def shot_state(head: Mapping[str, Any], halt: Any, now_us: int) -> str:
+    """The name of the sequencer state (shot.c ``STATE_NAME``) at ``now_us`` for the shot
+    with the record ``head`` (without the halt)."""
+    fate = halt_fate(head, halt)
+    if now_us < int(head["camera_us"]):
+        return "TRIGGERED"
+    planned = head.get("flash_us") or []
+    if head.get("camera_sync") == "strobe":
+        opens = [(head.get(n) or {}).get("open_us") for n in ("shutter_a", "shutter_b")]
+        if None in opens:
+            timeout = int((head.get("settings") or {}).get("shutter_timeout_us", 0))
+            opens = [int(head["camera_us"]) + timeout]
+        if now_us < max(opens) and fate.cut_us is None:
+            return "WAIT_SHUTTER"
+    if planned and now_us < (fate.seq_end_us or planned[0]) and fate.cut_us is None:
+        return "FLASH"
+    return "COLLECT" if now_us < (fate.cut_us or collect_end_us(head)) else "SEND"
+
+
+def shot_lines(state: str, ignored: int, record: Mapping[str, Any] | None) -> list[str]:
+    """``shot``: the sequencer state and the last ``shot`` record that was sent."""
+    f = SHOT_FORMATS
+    lines = [f["state"] % state, f["ignored"] % ignored]
+    if record is None:
+        return [*lines, f["no_shot"]]
+    ref = record["camera_us"]
+
+    def time(name: str, value: int | None) -> str:
+        label = TIME_LABELS[name]
+        return TIME_NONE % label if value is None else TIME % (label, value, value - ref)
+
+    def yes(name: str) -> str:
+        return "yes" if (record.get("flags") or {}).get(name) else "no"
+
+    lines.append(f["shot"] % (record["id"], record["trigger"]))
+    for name in ("trigger_us", "radar_us", "mic_us", "camera_us"):
+        lines.append(time(name, record.get(name)))
+    for letter in "ab":
+        shutter = record.get(f"shutter_{letter}") or {}
+        lines.append(f["shutter"] % (letter.upper(), shutter.get("edges") or 0))
+        lines += [time(name, shutter.get(name)) for name in ("open_us", "close_us")]
+    flash, times = record.get("flash") or {}, record.get("flash_us") or []
+    values = tuple(flash.get(n) or 0 for n in ("width_us", "period_us", "delay_us"))
+    lines.append(f["flashes"] % (len(times), *values, record.get("camera_sync")))
+    for k, t in enumerate(times, 1):
+        lines.append(f["one_flash"] % (k, t, t - ref))
+    if record.get("flash_error") is not None:
+        lines.append(f["no_flash"] % record["flash_error"])
+    mv = record.get("bank_mv")
+    lines.append(f["no_bank"] if mv is None else f["bank"] % (mv // 1000, mv % 1000 // 10))
+    lines.append(f["exposure"] % yes("flashes_in_exposure"))
+    lines.append(f["timeout"] % yes("shutter_timeout"))
+    lines.append(f["mic"] % yes("mic_seen"))
+    lines.append(f["aborted"] % yes("aborted"))
+    if "gate" in record:  # firmware 0.5.0 and later
+        lines.append(f["gate"] % (GATE_OPEN_TEXT if record["gate"] == "open" else GATE_NONE_TEXT))
+    radar = record.get("radar") or {}
+    if yes("radar_ok") == "yes":
+        lines.append(f["radar"] % (radar["n"], radar["first_us"], radar["missing"]))
+    else:
+        lines.append(f["no_radar"])
+    return lines

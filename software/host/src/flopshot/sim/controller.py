@@ -1,4 +1,4 @@
-"""The simulated controller: a model of firmware 0.6.0 (protocol version 4), of firmware 0.5.0
+"""The simulated controller: a model of firmware 0.6.1 (protocol version 4), of firmware 0.5.0
 (protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol version 2) with
 ``proto=2``.
 
@@ -13,8 +13,11 @@ What it has:
 
 - The sequencer states IDLE, READY, shot and lock-out, and the arm with its end time.
 - The commands ``info``, ``ready`` (with the extension rules of section 7.4), ``stop``,
-  ``disarm``, ``trig``, ``get``, ``set``, ``clock``, ``dump``, ``status`` and ``help``, with
-  and without request numbers (section 7.1). It refuses the other firmware commands.
+  ``disarm``, ``trig``, ``get``, ``set``, ``clock``, ``dump``, ``status``, ``shot`` (it only
+  shows the state and the last shot) and ``help``, with and without request numbers (section
+  7.1). It refuses the other firmware commands. ``tests/test_sim_firmware_agree.py`` compares
+  the settings, the limits, the constants and the texts of ``status`` and ``shot`` with the
+  firmware source.
 - ``hello`` with ``boot``, ``state`` records, shot records with synthetic radar data,
   detector values and times that agree with the settings, the missed-shot dump in a
   separate thread, and ``fault`` records on request.
@@ -69,6 +72,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from flopshot.link.protocol import dumps_record, parse_request
+from flopshot.sim import console
 from flopshot.sim import settings as cfg
 from flopshot.sim.output import SimOutput
 from flopshot.sim.play import halt_played_records
@@ -122,11 +126,27 @@ STOP_RECORDS_DELAY_S = 0.005
 RING_S = 16
 BOOT_START_US = 250_000  # controller time when the simulated start-up is complete
 DEFAULT_ARM_S = 30
+MIN_ARM_S = 1
 MAX_ARM_S = 600
+REASON_ARM_TIME = "Refused: The arm time must be a whole number of seconds from 1 to 600."
 SEND_DELAY_US = 30_000  # from the end of the radar window to the records
 MAX_ACK_TEXT = 1000
 MAX_LINE = 127
 DUMP_MAX_S = 10
+DUMP_DEFAULT_S = 10
+REASON_DUMP_TIME = "Refused: The time must be a whole number of seconds from 1 to 10."
+REASON_DUMP_BUSY = "Refused: A dump is in progress. Wait for its dump_end record."
+#: The events that the firmware keeps for a dump (evring.h): when the ring is full, the oldest
+#: event is lost.
+EVENT_RING = 64
+#: The limits of the lists of the ``dump`` and ``dump_gated`` records (link_fmt.h): with more
+#: events in the window, the firmware sends the newest. ``DUMP_IGNORED_MAX`` is the value of
+#: firmware 0.6.1; firmware 0.5.0 and 0.4.0 have ``DUMP_IGNORED_MAX_OLD`` (controller link 7.6).
+DUMP_MIC_MAX = 64
+DUMP_IGNORED_MAX = 30
+DUMP_IGNORED_MAX_OLD = 32
+DUMP_SHOTS_MAX = 24
+DUMP_GATED_MAX = 64
 MIC_DELAY_US = 6420  # radar trigger to the impact sound, as in make_example.py
 NORMAL_BANK_MV = (13_000, 15_800)
 
@@ -213,7 +233,7 @@ class SimController:
         ``on_watch_frame``: a test hook for each watch frame (protocol 3, with ``cameras``
         only): the controller time of its camera trigger and True if it has a watch flash.
 
-        ``proto``: 4 (firmware 0.6.0, the default), 3 (firmware 0.5.0: no
+        ``proto``: 4 (firmware 0.6.1, the default), 3 (firmware 0.5.0: no
         ``mic_blank_after_us``, no ``mic_blank_us`` fields) or 2 (firmware 0.4.0: no watch
         settings, no ``ball`` commands, no new fields).
 
@@ -291,9 +311,13 @@ class SimController:
         self._next_auto_us = 0
         self.shot_id = 0
         self.ignored_triggers = 0
-        self._ignored: deque[dict[str, Any]] = deque(maxlen=64)
-        self._mic_events: deque[int] = deque(maxlen=64)
-        self._shot_times: deque[tuple[int, int]] = deque(maxlen=256)
+        self._last_shot: dict[str, Any] | None = None  # the last ``shot`` record that was sent
+        self._shot_flashes = 0  # the flashes of the shot records that were sent
+        self._recorded_mv = -1  # the bank voltage at the start of the arm
+        self._last_fault = "none"
+        self._ignored: deque[dict[str, Any]] = deque(maxlen=EVENT_RING)
+        self._mic_events: deque[int] = deque(maxlen=EVENT_RING)
+        self._shot_times: deque[tuple[int, int]] = deque(maxlen=EVENT_RING)
         self.dump_no = 0
         self.dump_active = False
         self._dump_abort: str | None = None
@@ -301,7 +325,7 @@ class SimController:
         self.gate_open = False
         self._gate_pending = False  # ball present waits for the end of the last watch frame
         self._gate_until_us = 0
-        self._gated: deque[tuple[int, str]] = deque(maxlen=64)
+        self._gated: deque[tuple[int, str]] = deque(maxlen=EVENT_RING)
         self.gated_triggers = 0
         self.watch_on = False
         self._watch: dict[str, int] = {}
@@ -512,7 +536,7 @@ class SimController:
         if self.proto < 3:
             return _Result(False, "Unknown command 'ball'. Type 'help'.")
         if not args:
-            return _Result(True, self._ball_text())
+            return _Result(True, "\n".join(self._ball_lines()))
         if args == ["absent"]:
             if not self.gate_open:
                 return _Result(True, "The ball gate was not open.")
@@ -520,7 +544,7 @@ class SimController:
             self._update_watch(self.clock.now_us())
             return _Result(True, "The ball gate is closed.")
         if args != ["present"]:
-            return _Result(False, "Refused: use 'ball', 'ball present' or 'ball absent'.")
+            return _Result(False, "Refused: Use: ball, ball present or ball absent.")
         if self.gate_open and self._gate_applies():
             return _Result(True, "The ball gate is already open.")
         reason = self._ball_present_refusal()
@@ -566,17 +590,16 @@ class SimController:
             return "Refused: A shot or the lock-out is in progress."
         return ""
 
-    def _ball_text(self) -> str:
-        w = (
-            self._watch_counts()
-            if self.watch_on
-            else dict.fromkeys(("frames", "flashes", "no_shutter", "gated"), 0)
-        )
-        gate = self._gate_value() or "none"
-        return (
-            f"gate {gate}, watch {'on' if self.watch_on else 'off'}, frames {w['frames']}, "
-            f"flashes {w['flashes']}, no_shutter {w['no_shutter']}, gated {w['gated']}, "
-            f"gated total {self.gated_triggers}"
+    def _ball_lines(self) -> list[str]:
+        """The lines of ``ball``, and the end of ``status`` (firmware 0.5.0 and later)."""
+        left = self._gate_until_us - self.clock.now_us()
+        return console.ball_lines(
+            gate=self._gate_value(),
+            hold_left_s=max(0, (left + 999_999) // 1_000_000),
+            watch=self._watch if self.watch_on else None,
+            settings=self.settings,
+            counts=self._watch_counts(),
+            gated=self.gated_triggers,
         )
 
     # --- commands ------------------------------------------------------------------------------
@@ -711,11 +734,12 @@ class SimController:
             "clock": self._cmd_clock,
             "dump": self._cmd_dump,
             "status": self._cmd_status,
+            "shot": self._cmd_shot,
             "help": self._cmd_help,
             "ball": self._cmd_ball,
         }.get(name)
         if handler is None:
-            if name in ("pins", "bank", "arm", "flash", "hold", "flashtest", "selftest", "shot"):
+            if name in ("pins", "bank", "arm", "flash", "hold", "flashtest", "selftest"):
                 return _Result(False, f"The simulator does not have the command '{name}'.")
             if name == "radar":
                 return _Result(False, "The simulator does not have the command 'radar'.")
@@ -734,20 +758,43 @@ class SimController:
         return _Result(
             True,
             "Simulated commands: info, ready [bench|auto] [seconds], stop, disarm, trig, "
-            "get [name], set <name> <value>, clock, dump [seconds], status, help"
+            "get [name], set <name> <value>, clock, dump [seconds], status, shot, help"
             + (", ball [present|absent]" if self.proto >= 3 else ""),
         )
 
     def _cmd_status(self, args: list[str]) -> _Result:
+        if args:
+            return _Result(False, "Refused: The command 'status' has no arguments.")
         now = self.clock.now_us()
-        remain = max(0, (self._arm_end_us - now) // 1_000_000) if self.armed else 0
-        text = (
-            f"state {self.seq}, arm {self.mode or 'none'}, {remain} s remain, "
-            f"bank {self.bank_mv} mV, shots {self.shot_id}"
+        left = self._arm_end_us - now if self.armed else 0
+        lines = console.status_lines(
+            console.StrobeStatus(
+                mode=self.mode,
+                seconds_left=max(0, (left + 999_999) // 1_000_000),
+                since_user_s=max(0, now - self._last_user_us) // 1_000_000,
+                bank_mv=self.bank_mv,
+                recorded_mv=self._recorded_mv,
+                flashes=self._shot_flashes + self.watch_flashes_total,
+                last_fault=self._last_fault,
+            )
         )
         if self.proto >= 3:
-            text += f", {self._ball_text()}"
-        return _Result(True, text)
+            lines += self._ball_lines()
+        return _Result(True, "\n".join(lines))
+
+    def _cmd_shot(self, args: list[str]) -> _Result:
+        """The sequencer state and the last shot. This command only gives text: it starts no
+        shot and gives no flash (the firmware does the same)."""
+        if args:
+            return _Result(False, "Refused: The command 'shot' has no arguments.")
+        head = self._shot_head()
+        if head is not None and self._shot is not None:
+            state = console.shot_state(head, self._shot.halt, self.clock.now_us())
+        else:
+            state = self.seq.upper()
+        return _Result(
+            True, "\n".join(console.shot_lines(state, self.ignored_triggers, self._last_shot))
+        )
 
     def _cmd_ready(self, args: list[str]) -> _Result:
         kind = "normal"
@@ -755,12 +802,9 @@ class SimController:
             kind, args = args[0], args[1:]
         if len(args) > 1:
             return _Result(False, "Usage: ready [bench|auto] [seconds]")
-        try:
-            seconds = int(args[0]) if args else DEFAULT_ARM_S
-        except ValueError:
-            return _Result(False, "Refused: the arm time must be a number of seconds.")
-        if not 1 <= seconds <= MAX_ARM_S:
-            return _Result(False, f"Refused: the arm time must be 1 s to {MAX_ARM_S} s.")
+        seconds = cfg.parse_u32(args[0], MIN_ARM_S, MAX_ARM_S) if args else DEFAULT_ARM_S
+        if seconds is None:
+            return _Result(False, REASON_ARM_TIME)
         self._idle_now()  # the last records of a stop first
         now = self.clock.now_us()
         end = now + seconds * 1_000_000
@@ -782,6 +826,7 @@ class SimController:
             if kind == "bench" and self.bank_mv > hi:
                 return _Result(False, f"Refused: the bank voltage is {volts:.2f} V, above 15.8 V.")
             self.mode = kind
+            self._recorded_mv = self.bank_mv
             self._arm_end_us = end
             self._last_user_us = now
             self._disarm_after_shot = False
@@ -962,14 +1007,14 @@ class SimController:
             return _Result(True, "", extra)  # section 7.3: the text is empty
         spec = cfg.SPEC_BY_NAME.get(args[0])
         if spec is None or spec.name not in self.settings:
-            return _Result(False, f"Unknown setting '{args[0]}'.")
+            return _Result(False, f"Refused: {cfg.NOT_KNOWN}")
         return _Result(
             True, f"{spec.name} = {self.settings[spec.name]} ({spec.range_text()})", extra
         )
 
     def _cmd_set(self, args: list[str]) -> _Result:
         if len(args) != 2:
-            return _Result(False, "Usage: set <name> <value>")
+            return _Result(False, "Refused: Use: set <name> <value>.")
         watch = args[0] in cfg.WATCH_NAMES and args[0] in self.settings
         if watch and self.armed:
             return _Result(False, cfg.WATCH_IDLE_ONLY)
@@ -989,23 +1034,20 @@ class SimController:
         try:
             value = cfg.apply_setting(self.settings, args[0], args[1])
         except ValueError as exc:
-            return _Result(False, f"Refused: {exc}.")
+            return _Result(False, f"Refused: {exc}")
         return _Result(True, f"{args[0]} = {value}")
 
     def _cmd_clock(self, args: list[str]) -> _Result:
         return _Result(True, "")  # now_us is added when the ack is made
 
     def _cmd_dump(self, args: list[str]) -> _Result:
-        if self.dump_active:
-            return _Result(False, "Refused: a dump is in progress. Wait for its end.")
         if len(args) > 1:
-            return _Result(False, "Usage: dump [seconds]")
-        try:
-            seconds = int(args[0]) if args else DUMP_MAX_S
-        except ValueError:
-            return _Result(False, "Refused: the time must be a number of seconds.")
-        if not 1 <= seconds <= DUMP_MAX_S:
-            return _Result(False, f"Refused: the range is 1 s to {DUMP_MAX_S} s.")
+            return _Result(False, "Refused: Use: dump [seconds].")
+        seconds = cfg.parse_u32(args[0], 1, DUMP_MAX_S) if args else DUMP_DEFAULT_S
+        if seconds is None:
+            return _Result(False, REASON_DUMP_TIME)
+        if self.dump_active:
+            return _Result(False, REASON_DUMP_BUSY)
         self.dump_no += 1
         self.dump_active = True
         self._dump_abort = None
@@ -1215,7 +1257,7 @@ class SimController:
             if run.halt is not None:
                 records = halt_played_records(records, run.halt)
             for record in records:
-                self._send_record(record)
+                self._send_shot_record(record)
             self.player.lines_sent(played)
             return
         for record in shot_records(
@@ -1226,7 +1268,13 @@ class SimController:
             cameras=self.cameras,
             ignored_triggers=self.ignored_triggers,
         ):
-            self._send_record(record)
+            self._send_shot_record(record)
+
+    def _send_shot_record(self, record: dict[str, Any]) -> None:
+        self._send_record(record)
+        if record.get("t") == "shot":  # the command ``shot`` shows it
+            self._last_shot = record
+            self._shot_flashes += len(record.get("flash_us") or [])
 
     # --- dump (section 7.6) --------------------------------------------------------------------
 
@@ -1235,6 +1283,11 @@ class SimController:
     ) -> None:
         def cancel() -> bool:
             return gen != self._boot_gen or self._stop.is_set()
+
+        max_ignored = DUMP_IGNORED_MAX if self.proto >= 4 else DUMP_IGNORED_MAX_OLD
+
+        def in_window(t: int) -> bool:
+            return from_us <= t < to_us  # evring_window(): the end is not in the window
 
         with self._lock:
             if cancel():
@@ -1268,13 +1321,14 @@ class SimController:
                     "n": n_det,
                     "chunks": det_chunks,
                 },
-                "mic_us": [t for t in self._mic_events if from_us <= t <= to_us],
+                "mic_us": [t for t in self._mic_events if in_window(t)][-DUMP_MIC_MAX:],
                 **({"mic_blank_us": []} if self.proto >= 4 else {}),  # section 9: no blank
-                "ignored": [dict(x) for x in self._ignored if from_us <= x["us"] <= to_us],
-                "shots": [i for i, t in self._shot_times if from_us <= t <= to_us],
+                "ignored": [dict(x) for x in self._ignored if in_window(x["us"])][-max_ignored:],
+                "shots": [i for i, t in self._shot_times if in_window(t)][-DUMP_SHOTS_MAX:],
                 "settings": dict(self.settings),
             }
-            gated = [[t, src] for t, src in self._gated if from_us <= t <= to_us]
+            newest = [[t, src] for t, src in self._gated if in_window(t)][-DUMP_GATED_MAX:]
+            gated = sorted(newest, key=lambda x: x[0])
         t0 = time.perf_counter_ns()
         if not self.output.send_dump(dumps_record(head), "dump", cancel):
             return
@@ -1363,6 +1417,7 @@ class SimController:
 
     def _fault_now(self, text: str) -> None:
         """The strobe monitor found a fault (under the lock)."""
+        self._last_fault = text
         self._send_record({"t": "fault", "text": text})
         if self.dump_active:
             self._dump_abort = "A fault of the strobe monitor stopped the dump."
@@ -1391,6 +1446,7 @@ class SimController:
             self._idle_now()
             now = self.clock.now_us()
             self.mode = "normal"
+            self._recorded_mv = self.bank_mv
             self._arm_end_us = now + seconds * 1_000_000
             self._last_user_us = now
             self._disarm_after_shot = False
