@@ -193,7 +193,7 @@ class FakeData:
             "trigger": None if kind == "missed" else "radar",
             "club": "7i",
             "ball": "normal",
-            "player": "Justin",
+            "player": "Jordan",
             "note": "",
             "false_trigger": False,
             "bad_capture": False,

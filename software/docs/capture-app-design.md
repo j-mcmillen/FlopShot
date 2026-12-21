@@ -542,13 +542,13 @@ The session row also gives the time that remains for automatic extensions and th
     |   first-trigger complete sets 38 of 40 (target 95 of 100)                  |
     |   false triggers 2   attempts 41  missed 1   auto 41 min                   |
     +----------------------------------------------------------------------------+
-    |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
+    |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Jordan |
     +----------------------------------------------------------------------------+
     | Shot data:  | BALL  125.3  | VLA 17.8 | HLA 1.6 L | CLUB  85.2   | SPIN    |
     | ok          | mph 56.0 m/s | deg      | deg       | mph 38.1 m/s | 7100 rpm|
     | #0042       | measured     | measured | estimated | measured     | est. low|
     +----------------------------------------------------------------------------+
-    | Club [7i]  Ball [normal]  Player [Justin]  [L Apply]  [note field]         |
+    | Club [7i]  Ball [normal]  Player [Jordan]  [L Apply]  [note field]         |
     +-------------------------------+-------------------------------+------------+
     |                               |                               | Checks     |
     |        Camera A image         |        Camera B image         | ok frame A |

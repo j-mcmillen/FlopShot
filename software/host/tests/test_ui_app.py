@@ -168,7 +168,7 @@ def test_real_core_with_the_simulator(sim_setup: Any, tmp_path: Path) -> None:
     window = MainWindow(proxy, Preferences(), store=store, data_root=tmp_path)
     window.confirm = lambda text: True  # type: ignore[method-assign]
     try:
-        params = SessionParams("ui-sim", tmp_path, players=["Justin"], club="7i", player="Justin")
+        params = SessionParams("ui-sim", tmp_path, players=["Jordan"], club="7i", player="Jordan")
         assert window.start_with(params, Preferences())
         assert proxy.wait_worker(20.0)
         proxy.drain()

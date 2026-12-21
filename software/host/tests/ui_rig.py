@@ -85,10 +85,10 @@ class UiRig:
         self,
         name: str = "test",
         *,
-        players: tuple[str, ...] = ("Justin", "Pete"),
+        players: tuple[str, ...] = ("Jordan", "Pete"),
         club: str | None = "7i",
         ball: str | None = "normal",
-        player: str | None = "Justin",
+        player: str | None = "Jordan",
         clubs: list[str] | None = None,
     ) -> fake.FakeApp:
         params = SessionParams(name, None, players=players, club=club, ball=ball, player=player)

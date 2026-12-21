@@ -330,10 +330,10 @@ def main() -> None:
                                        newline="\n")
 
     cap = ctrl_to_utc(end_us + 170_000)
-    labels = {"format": "flopshot-labels", "format_version": 1, "club": "7i", "ball": "normal", "player": "Justin",
+    labels = {"format": "flopshot-labels", "format_version": 1, "club": "7i", "ball": "normal", "player": "Jordan",
               "reports": {"false_trigger": False, "bad_capture": False}, "note": "",
               "history": [{"utc": cap, "field": f, "old": None, "new": v, "source": "capture"}
-                          for f, v in (("club", "7i"), ("ball", "normal"), ("player", "Justin"))]}
+                          for f, v in (("club", "7i"), ("ball", "normal"), ("player", "Jordan"))]}
     (rec_dir / "labels.json").write_text(json.dumps(labels, indent=1) + "\n", encoding="utf-8",
                                          newline="\n")
 
@@ -342,7 +342,7 @@ def main() -> None:
     session = {
         "format": "flopshot-session", "format_version": 1, "session_id": session_id, "name": "example",
         "start_utc": utc(START_UTC), "end_utc": utc(START_UTC + timedelta(minutes=2)), "computer": "CAPTURE-PC",
-        "app": app, "controller": hello, "cameras": cam_ids, "players": ["Justin"],
+        "app": app, "controller": hello, "cameras": cam_ids, "players": ["Jordan"],
         "notes": {"location": "Garage bay", "light": "LED ceiling lights", "setup": "Unit 0.6 m from the ball",
                   "text": "SYNTHETIC EXAMPLE"},
         "counts": {"shots": 1, "missed": 0, "pass": 1, "fail": 0, "false_trigger": 0, "bad_capture": 0,

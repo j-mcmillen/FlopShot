@@ -153,7 +153,7 @@ def test_running_session_edit_reaches_the_core_as_edit_record_labels(
     assert len(edits) == 1 and (edits[0].number, edits[0].labels.club) == (2, "9i")
     assert data.labels[(RUNNING, 2, "shot")].club == "7i"  # not written by the browser
     # The core answers with LabelsChanged: the browser shows the change.
-    rig.emit(LabelsChanged(1, 2, Labels(club="9i", ball="normal", player="Justin"), False, ""))
+    rig.emit(LabelsChanged(1, 2, Labels(club="9i", ball="normal", player="Jordan"), False, ""))
     browser._patch_timer.timeout.emit()  # the table shows a burst of changes once
     assert [r.club for r in browser.selected_records()] == ["9i"]
     browser.close()

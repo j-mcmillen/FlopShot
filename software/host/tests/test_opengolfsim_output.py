@@ -296,7 +296,7 @@ def test_fragmented_and_concatenated_responses() -> None:
             with conn2:
                 conn2.recv(4096)
                 conn2.sendall(
-                    b'{"type":"player","name":"Justin"}\n{"type":"shot","shot":{"ballSpeed":150.0}}\n'
+                    b'{"type":"player","name":"Jordan"}\n{"type":"shot","shot":{"ballSpeed":150.0}}\n'
                 )
 
     thread = threading.Thread(target=server)

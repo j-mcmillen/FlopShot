@@ -143,7 +143,7 @@ def test_filter_values_come_from_the_records(old: BrowserRig) -> None:
     f = old.window.filters
     assert f.clubs.values() == ["7i", "DR", "PW"]
     assert f.balls.values() == ["normal", "radar"]
-    assert f.players.values() == ["Justin", "Pete"]
+    assert f.players.values() == ["Jordan", "Pete"]
     assert f.failed.values() == ["flash_count", "frame_b", "radar_data"]
 
 

@@ -59,7 +59,7 @@ def test_first_frame_in_the_window_is_used(tmp_path: Any) -> None:
     assert rec.radar.det is not None and rec.radar.chunks_received == 16
     assert rec.checks["verdict"] == "pass"
     assert len(rec.link_lines) == 1 + 16 + 1 + 1
-    assert rec.labels.club == "7i" and rec.labels.player == "Justin"
+    assert rec.labels.club == "7i" and rec.labels.player == "Jordan"
     assert rec.controller_settings == rec.controller_record["settings"]
     assert rec.camera_settings["a"]["mode"] == "trigger"
     assert ("a", fa.sequence) in rig.frames.taken and ("b", fb.sequence) in rig.frames.taken

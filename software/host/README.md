@@ -833,7 +833,7 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 1. Open a terminal in the folder `software\host`.
 2. Do the command:
 
-        uv run flopshot-record --sim --every 5 --club 7i --ball normal --player Justin
+        uv run flopshot-record --sim --every 5 --club 7i --ball normal --player Jordan
 
 3. Push the keys of the table below. Push `q` to end the session.
 
@@ -843,7 +843,7 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 2. Close all other programs that use the port or the cameras.
 3. Do the command (use your port name):
 
-        uv run flopshot-record --port COM5 --club 7i --ball normal --player Justin
+        uv run flopshot-record --port COM5 --club 7i --ball normal --player Jordan
 
 The tool uses the cameras in stream mode, with the default camera settings: the DirectShow backend (DSHOW), YUY2, 1280 x 800 pixels, 10 fps. DirectShow converts each frame to BGR; the camera layer makes 8-bit grey from it and records this in `pixels` of the camera settings. At 10 fps, the frame of a shot can arrive up to 100 ms after the camera trigger. The setting is a first value: the camera probe (issue #26) and milestone 5 give the final mode. (Before 11 December 2026 the default was the Media Foundation backend, MSMF. It gave no frames from the 0C45:636D cameras; see "Camera models".)
 
@@ -1206,4 +1206,4 @@ The last line of a test run tells what the cache did, for example `render cache 
 
 - Read the design before you change the code.
 - The modules out of `flopshot.ui` (for example the parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware`) must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.
-- Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.
+- Each pull request: Claude reviews it, then the author merges it. A person merges the pull requests that Claude writes.

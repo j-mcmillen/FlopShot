@@ -759,7 +759,7 @@ def fill_with_long_texts(rig: UiRig) -> None:
     for n in range(1, 13):
         rig.emit(fake.completed(fake.make_shot_record(n, verdict="fail" if n % 2 else "pass")))
     note = "a long note about the shot " * 5
-    labels = Labels(club="7i", ball="normal", player="Justin", false_trigger=True, note=note)
+    labels = Labels(club="7i", ball="normal", player="Jordan", false_trigger=True, note=note)
     rig.emit(out.LabelsChanged(3, 12, labels, True, ""))
     rig.emit(out.DumpProgress(4, 13, 500, 1067, 0, 12, "receiving data"))
     rig.emit(out.Message(5, "error", "core", "a long message of the core " * 20))

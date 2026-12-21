@@ -59,7 +59,7 @@ def start_app(
     events = Events()
     app = CaptureApp(
         SessionParams(
-            "integration", tmp_path, players=["Justin"], club="7i", ball="normal", player="Justin"
+            "integration", tmp_path, players=["Jordan"], club="7i", ball="normal", player="Jordan"
         ),
         TcpTransport("127.0.0.1", s.server.port),
         s.cameras if cameras is None else cameras,  # type: ignore[arg-type]

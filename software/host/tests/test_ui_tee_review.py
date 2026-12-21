@@ -380,7 +380,7 @@ def test_the_fault_texts_say_push_r() -> None:
 
 
 def _auto_labels() -> Labels:
-    labels = Labels(club="7i", ball="normal", player="Justin")
+    labels = Labels(club="7i", ball="normal", player="Jordan")
     return lab.set_field(labels, "reports.false_trigger", True, lab.AUTO, "2026-12-08T20:00:00Z")
 
 
@@ -438,7 +438,7 @@ def test_the_browser_detail_shows_the_automatic_report() -> None:
         created_utc=record.created_utc,
         club="7i",
         ball="normal",
-        player="Justin",
+        player="Jordan",
         note="",
         false_trigger=True,
         bad_capture=False,

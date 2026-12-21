@@ -293,7 +293,7 @@ class Rig:
             writer=self.writer,
             config=self.config,
             camera_modes=dict(self.modes),  # type: ignore[arg-type]
-            current=Current("7i", "normal", "Justin"),
+            current=Current("7i", "normal", "Jordan"),
             listeners=[self.events.append],
             link_jobs=self.link_jobs,
             disk_jobs=self.disk_jobs,

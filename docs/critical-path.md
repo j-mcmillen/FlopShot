@@ -82,7 +82,7 @@ Get hardware that can light the ball and record it with two cameras.
 
 ### Work
 
-1. The boards are ordered. Close the hardware issue [#4](https://github.com/j-mcmillen/FlopShot/issues/4) when the assembler accepts the files for production. The issues #2, #3, #5 and #6 are closed.
+1. The boards are ordered. Close the hardware issue #4 when the assembler accepts the files for production. The issues #2, #3, #5 and #6 are closed.
 2. Order the parts that the assembler does not install. The boards are ordered.
 3. Install the parts that the assembler does not install.
 4. Do the checks before power and the procedure "apply power for the first time" in [the hardware design](../hardware/docs/hardware-design.md), sections 9 and 10.
