@@ -711,6 +711,7 @@ Rules for Esc (safety):
 - Stop sends no user extension.
 - Without a session, Esc and the Stop button show "No session: the app cannot send stop."
 - While the session ends, only Esc and the Stop button operate. The other keys send nothing.
+- One Stop path (issue #365, `ui/stop_path.py`): the main window, the shot browser and the settings window use the same function to send `Stop()` and the same check of the key and of the window. Esc with any modifier is Stop. Esc in one of these windows sends `Stop()` also when a field or another widget of the window has the focus, and the window keeps the key (the window does not close). Esc at a dialog of a window without a parent window (the main window, a shot browser that has no parent) sends `Stop()`, and the dialog then gets the key as usual. A window that sends `Stop()` for Esc itself gets no second one. Each result of the command that is not true counts as "not sent". An error of the command is shown as "Stop was not sent: ..." and does not stop the path.
 
 | Key | Function |
 | --- | --- |

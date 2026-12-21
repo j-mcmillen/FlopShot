@@ -743,6 +743,26 @@ def test_stop_button_and_esc_send_stop(
     assert window.isVisible()  # Esc stops; it does not close the window
 
 
+def test_esc_in_a_field_of_the_window_sends_one_stop(
+    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+) -> None:
+    """Issue #365: the one Stop path. Esc in a field of the window (also with a modifier)
+    sends one Stop, and the window stays open. After the close, Esc sends nothing."""
+    window = open_window(parent, proxy)
+    proxy.result = True  # as AppProxy with a session (the Stop path reads None as not sent)
+    window.tabs.setCurrentWidget(window.session_tab)
+    field = window.session_tab.arm_time
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    QTest.keyClick(field, Qt.Key.Key_Escape, Qt.KeyboardModifier.ShiftModifier)
+    qapp.processEvents()
+    assert sent(proxy, "Stop") == [commands.Stop(), commands.Stop()]
+    assert window.isVisible()
+    assert window.message_label.text() == "Stop sent."
+    window.close()
+    QTest.keyClick(parent, Qt.Key.Key_Escape)
+    assert sent(proxy, "Stop") == [commands.Stop(), commands.Stop()]
+
+
 def test_warning_text_is_in_the_window(parent: QWidget, proxy: FakeProxy) -> None:
     window = open_window(parent, proxy)
     labels = [w.text() for w in window.findChildren(type(window.message_label))]

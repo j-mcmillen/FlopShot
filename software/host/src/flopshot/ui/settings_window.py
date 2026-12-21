@@ -44,9 +44,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 import shiboken6
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -85,6 +86,7 @@ from flopshot.ui import tee_settings as tee
 from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl, OpenGolfSimTab
 from flopshot.ui.status import can_be_armed
+from flopshot.ui.stop_path import StopRoute, is_stop_key, send_stop, stop_route
 
 if TYPE_CHECKING:
     from flopshot.core.outputs import ArmState, CameraStatus, Message
@@ -1356,6 +1358,10 @@ class SettingsWindow(QDialog):
                 self._connections.append((signal, slot))
         for signal, slot in self._connections:
             signal.connect(slot)
+        # Esc is Stop in each widget of this window (design 11, stop_path.py).
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         last_tee = getattr(proxy, "tee_event", None)
         if last_tee is not None:
             self.session_tab.tee_box.on_tee_event(last_tee)
@@ -1378,16 +1384,9 @@ class SettingsWindow(QDialog):
         return sent
 
     def stop(self) -> None:
-        """Esc and the Stop button: only ``Stop()``. Never raises."""
-        try:
-            sent = self.proxy.command(cmd.Stop())
-        except Exception as exc:
-            self.show_message("error", f"Stop was not sent: {exc}")
-            return
-        if sent is False:  # AppProxy: no session
-            self.show_message("warning", "No session: the app cannot send stop.")
-            return
-        self.show_message("info", "Stop sent.")
+        """Esc and the Stop button: only ``Stop()`` (stop_path.py). Never raises."""
+        result = send_stop(self.proxy)
+        self.show_message(result.level, result.text)
 
     # ----- events ---------------------------------------------------------------------------
 
@@ -1437,10 +1436,22 @@ class SettingsWindow(QDialog):
 
     # ----- keys and close -------------------------------------------------------------------
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
-        if event.key() == Qt.Key.Key_Escape:
-            # Esc is Stop in all windows of the app (design 11). It does not close this window.
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
+        """Esc in this window sends ``Stop()`` (the one Stop path, stop_path.py), also when a
+        widget of the window has the focus. It does not close this window."""
+        if self._closed:
+            return False
+        route = stop_route(self, obj, event)
+        if route is StopRoute.OWN:
             self.stop()
+            return True  # no widget gets the key
+        if route is StopRoute.DIALOG:
+            self.stop()  # a dialog of this window (without a parent window): it gets the key
+        return False
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        if is_stop_key(event):
+            # The event filter sent Stop. Esc does not close this window (no reject).
             event.accept()
             return
         super().keyPressEvent(event)
@@ -1471,6 +1482,9 @@ class SettingsWindow(QDialog):
             with contextlib.suppress(RuntimeError, TypeError):
                 signal.disconnect(slot)
         self._connections.clear()
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         _open_windows.discard(self)
 
     @property

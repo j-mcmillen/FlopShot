@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QObject, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QKeyEvent
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -65,8 +65,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from flopshot.core import commands as cmd
 from flopshot.storage import labels as lab
+from flopshot.ui import style
 from flopshot.ui.browser_api import DatasetApi, ProxyRunningSession, load_api
 from flopshot.ui.browser_detail import DetailPanel, read_detail
 from flopshot.ui.browser_edit import EditPanel
@@ -85,9 +85,10 @@ from flopshot.ui.browser_model import (
     session_title,
 )
 from flopshot.ui.browser_stats import StatsPanel
-from flopshot.ui.keys import DEFAULT_CLUBS, Action, action_for_key
+from flopshot.ui.keys import DEFAULT_CLUBS
 from flopshot.ui.label_panel import LabelPanel
 from flopshot.ui.review_panel import ReviewPanel
+from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 
 log = logging.getLogger(__name__)
 
@@ -112,7 +113,6 @@ CLOSE_LABELS_TEXT = "Image labels are not written yet. Wait, then close."
 #: The history sources that undo can revert: a change of the user, and the automatic
 #: false-trigger report of the tee watcher (source "auto").
 USER_SOURCES = lab.CHANGE_SOURCES
-NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
 IN_USE_HINT = "The session is in use by another FlopShot app. Close that app, then try again."
 #: Read threads of the index (data-read F3: 1 thread on a slow disk 6.7 s, 4 threads 1.8 s for
 #: 5000 records). Measure on the capture computer with tests/bench_dataset_index.py.
@@ -524,7 +524,7 @@ class BrowserWindow(QWidget):
     # ================================================================== messages and keys
 
     def show_message(self, text: str, error: bool = False) -> None:
-        self.message.setStyleSheet("color: #ff5a52;" if error else "")
+        self.message.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};" if error else "")
         self.message.setText(text)
         self.message.setToolTip("")
 
@@ -554,46 +554,23 @@ class BrowserWindow(QWidget):
         box.raise_()
 
     def stop(self) -> None:
-        """Esc: only ``Stop()`` (design 11). Never raises."""
-        try:
-            sent = self.proxy.command(cmd.Stop())
-        except Exception as exc:
-            log.exception("Stop")
-            self.show_message(f"Stop was not sent: {exc}", error=True)
-            return
-        if sent is False:
-            self.show_message(NO_SESSION_STOP_TEXT, error=True)
-            return
-        self.show_message("Stop sent.")
+        """Esc: only ``Stop()`` (design 11; stop_path.py). Never raises. A Stop that was not
+        sent is shown as an error."""
+        result = send_stop(self.proxy)
+        self.show_message(result.text, error=not result.sent)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
-        """Esc in this window sends ``Stop()``. The other keys of the main window do nothing
-        here (the main window takes only the keys of its own window)."""
-        if self._closed or event.type() != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
+        """Esc in this window sends ``Stop()`` (the one Stop path, stop_path.py). The other
+        keys of the main window do nothing here (the main window takes only the keys of its
+        own window)."""
+        if self._closed:
             return False
-        assert isinstance(event, QKeyEvent)
-        key_action = action_for_key(event.key(), event.modifiers())
-        if key_action is None or key_action.action is not Action.STOP:
-            return False
-        window = obj.window()
-        if window is self:
+        route = stop_route(self, obj, event)
+        if route is StopRoute.OWN:
             self.stop()
             return True  # the window stays open; no widget gets the key
-        if (
-            self.parentWidget() is None  # with a parent, the main window does this
-            and obj is window
-            and self._is_my_window(window)
-            and not getattr(window, "SENDS_STOP_ON_ESC", False)
-        ):
+        if route is StopRoute.DIALOG:
             self.stop()  # a dialog of this window: it gets the key too (for example to close)
-        return False
-
-    def _is_my_window(self, window: QWidget) -> bool:
-        parent = window.parentWidget()
-        while parent is not None:
-            if parent is self:
-                return True
-            parent = parent.parentWidget()
         return False
 
     # ================================================================== sessions

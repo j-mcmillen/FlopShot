@@ -80,7 +80,7 @@ log = logging.getLogger(__name__)
 #: The key of the last folder of the file window in the preference store.
 LAST_FOLDER_KEY = "firmware/last_folder"
 POLL_MS = 50
-ERROR_COLOUR = "#ff5a52"
+ERROR_COLOUR = style.LEVEL_COLOURS["error"]
 OUTCOME_COLOURS = {"info": style.OK, "warning": style.WARNING, "error": ERROR_COLOUR}
 
 IDLE = "idle"
