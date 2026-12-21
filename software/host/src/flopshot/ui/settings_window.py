@@ -545,8 +545,13 @@ class CameraBox(QGroupBox):
         self.range_labels: dict[str, QLabel] = {}
         self.info: dict[str, QLabel] = {}
         self.not_read: set[str] = set()
-        #: The controls of the last Apply: the next refresh shows their read values.
-        self.sent_names: set[str] = set()
+        #: The controls and values of the last Apply: at the next refresh, a control whose
+        #: field still has the sent value shows the read value (review A4 of #384).
+        self.sent_values: dict[str, float] = {}
+        #: The last known range of each control (a read without a range, for example while
+        #: the camera is disconnected, does not change it): an edit is kept only while the
+        #: range does not change (review A3 of #384, as ``ControllerTab``).
+        self.read_ranges: dict[str, Range] = {}
         self._controller_settings: Mapping[str, object] | None = None
         self._has_camera_settings: bool = False
         self._exposure_base_range: tuple[float, float] = (-CONTROL_LIMIT, CONTROL_LIMIT)
@@ -614,13 +619,15 @@ class CameraBox(QGroupBox):
     def refresh(self) -> None:
         """Read camera_settings() and show the values. The read values become the baseline.
         An edit that the user did not send stays (issue #366, as ``ControllerTab``): its field
-        keeps the value of the user, and the read value becomes its new baseline. The controls
-        of the last Apply show the read values."""
-        sent, self.sent_names = self.sent_names, set()
+        keeps the value of the user, and the read value becomes its new baseline. A control of
+        the last Apply whose field still has the sent value shows the read value; an edit made
+        after the Apply stays (review A4 of #384). An edit is dropped when the range of its
+        control changes (review A3 of #384)."""
+        sent, self.sent_values = self.sent_values, {}
         kept = {
             name: spin.value()
             for name, spin in self.editors.items()
-            if name not in sent and spin.value() != self.baselines.get(name)
+            if spin.value() != self.baselines.get(name) and sent.get(name) != spin.value()
         }
         try:
             settings = dict(self.window_.proxy.camera_settings(self.camera) or {})
@@ -631,13 +638,19 @@ class CameraBox(QGroupBox):
             self.status.setText("" if settings else "The camera settings are not known.")
         self._has_camera_settings = bool(settings)
         self._exposure_unit = settings.get("exposure_unit")
-        self._exposure_user_edited = "exposure" in kept
         ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
         # The device controls (DirectShow) are whole numbers (cameras/opencv_layer.py).
         integers = settings.get("controls_source") == "device"
         for name in control_names(settings):
+            rng = parse_range((ranges or {}).get(name), control_value(settings, name))
+            if rng is not None and self.read_ranges.get(name, rng) != rng:
+                kept.pop(name, None)  # a new range: the edit of the user is dropped
+        self._exposure_user_edited = "exposure" in kept
+        for name in control_names(settings):
             value = control_value(settings, name)
             rng = parse_range((ranges or {}).get(name), value)
+            if rng is not None:
+                self.read_ranges[name] = rng
             spin = self.editors.get(name)
             if spin is None:
                 spin = QDoubleSpinBox(self)
@@ -799,7 +812,7 @@ class CameraBox(QGroupBox):
         if not self.window_.send(cmd.SetCameraControls(camera=self.camera, controls=controls)):
             self.status.setText(NOT_SENT_TEXT)
             return
-        self.sent_names.update(controls)
+        self.sent_values.update(controls)
         self.status.setText(f"Sent: {', '.join(controls)}. Waiting for the camera.")
 
 
