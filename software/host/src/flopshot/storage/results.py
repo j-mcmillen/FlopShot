@@ -212,20 +212,10 @@ class LaterFormatError(ValueError):
     wrote it."""
 
 
-def _json_int(text: str) -> int:
-    """A whole number of a result file. ``OverflowError`` for a number that a ``float`` cannot
-    hold: no reader of the result can use it (section 12.10)."""
-    number = int(text)
-    if len(text) > 300:  # the largest float has 309 digits
-        float(number)
-    return number
-
-
 def read_analysis_file(path: Path) -> dict[str, Any]:
     """The JSON object of a result file. ``ValueError`` for another format,
-    ``LaterFormatError`` (a ``ValueError``) for a later ``format_version``, ``OverflowError``
-    for a whole number that is too large for a ``float``."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"), parse_int=_json_int)
+    ``LaterFormatError`` (a ``ValueError``) for a later ``format_version``."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("format") != FORMAT_ANALYSIS:
         raise ValueError(f"{path}: not a {FORMAT_ANALYSIS} file")
     version = data.get("format_version")

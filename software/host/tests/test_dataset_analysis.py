@@ -365,11 +365,14 @@ def test_the_content_of_a_result_file_never_stops_the_read_of_a_session(
         assert r2.shot_data.headline == (
             "No shot data: analysis.json cannot be read (RecursionError)"
         )
-    else:  # section 12.10: a file with a number that is too large does not count
-        assert r2.shot_data.result is None
+    elif r2.shot_data.result is None:  # ``shotdata`` gives OverflowError for the number
         assert r2.analysis.notes == ("analysis.json cannot be read (OverflowError)",)
+    else:  # ``shotdata`` reads the number as "no number": the other values are there
+        shown = r2.shot_data.value("vla_deg")
+        assert shown.value is None if case == "value" else shown.confidence is None
+        assert r2.shot_data.value("ball_speed_mps").value == 52.3
     assert str(tmp_path) not in " ".join(r2.analysis.notes)
-    assert manifest_analysis(r2.analysis) is None
+    assert manifest_analysis(r2.analysis) is None or case in ("value", "confidence")
     index.refresh(s)  # the record is in the cache: the file is not read again
     assert [r.number for r in index.records([s])] == [1, 2, 3]
 

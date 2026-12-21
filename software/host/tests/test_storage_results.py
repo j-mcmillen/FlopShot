@@ -306,25 +306,23 @@ def test_each_file_that_cannot_be_read_has_its_error(record_dir: Path) -> None:
     _write(record_dir, MINE)
     (record_dir / "analysis_2.json").write_text("{not json", encoding="utf-8")
     (record_dir / "analysis_3.json").write_text("[" * 200_000, encoding="utf-8")
-    text = json.dumps(_obj(4, MINE)).replace('"record": 1', '"record": ' + "9" * 400)
-    assert "9" * 400 in text
-    (record_dir / "analysis_4.json").write_text(text, encoding="utf-8")
+    # A whole number that a 64-bit float cannot hold is not an error of the read: the check of
+    # each reader finds it (section 12.2).
+    large = _obj(4, MINE) | {"record": 10**400}
+    (record_dir / "analysis_4.json").write_text(json.dumps(large), encoding="utf-8")
     later = _obj(5, MINE) | {"format_version": 2}
     (record_dir / "analysis_5.json").write_text(json.dumps(later), encoding="utf-8")
     best = best_result(record_dir)
-    assert best.file is not None and best.file.run == 1
-    assert [type(f.error) for f in best.unreadable] == [
-        json.JSONDecodeError,
-        RecursionError,
-        OverflowError,
-    ]
+    assert best.file is not None and best.file.run == 4
+    assert best.file.data is not None and best.file.data["record"] == 10**400
+    assert [type(f.error) for f in best.unreadable] == [json.JSONDecodeError, RecursionError]
     (file,) = best.later_format
     assert isinstance(file.error, LaterFormatError) and file.later_format
     with pytest.raises(LaterFormatError):
         read_analysis_file(record_dir / "analysis_5.json")
     # The rule for a newer analysis: the damaged files do not stop it.
     decision = decide(record_dir, MINE)
-    assert decision.action == LATER_FORMAT and [f.run for f in decision.unreadable] == [2, 3, 4]
+    assert decision.action == LATER_FORMAT and [f.run for f in decision.unreadable] == [2, 3]
 
 
 def test_each_file_is_read_one_time(record_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

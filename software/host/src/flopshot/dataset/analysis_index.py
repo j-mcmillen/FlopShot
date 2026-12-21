@@ -194,10 +194,10 @@ def read_record_analysis(record_dir: Path, names: Sequence[str] | None = None) -
 
     It never raises for the content of a result file or for a file that cannot be read: a file
     that is damaged, has a later format, has no version number, or has a content that the
-    program cannot use (for example a number that is too large) does not count, and ``notes``
-    gives the file name and the type of the error. If no file counts, the record has no shot
-    data. ``transient`` is true if the read of a file failed with an ``OSError`` that is not
-    ``FileNotFoundError`` (the file is there, but the program cannot read it now).
+    program cannot use does not count, and ``notes`` gives the file name and the type of the
+    error. If no file counts, the record has no shot data. ``transient`` is true if the read of a
+    file failed with an ``OSError`` that is not ``FileNotFoundError`` (the file is there, but
+    the program cannot read it now).
 
     ``names``: the names of the analysis result files of the folder, if the caller listed the
     folder already (the index, ``analysis_signature``). None: the function lists the folder.
