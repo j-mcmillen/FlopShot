@@ -123,6 +123,10 @@ The threads exchange data through queues only. The core keeps all the state, so 
 
 The I/O path: all writes of the records, `labels.json`, `session.json` and `events.jsonl` go through the storage writer thread, in the order that the core gives them. The core puts each write in the queue of the writer. Thus a change of the labels of a record occurs after the record is on the disk. The link writes `link.log` in its own thread.
 
+The state of the core has more than one part. Each part has one owner, a manager in its own module, and only the manager changes it: the arm (`core/arm.py`), the tee watcher flow (`core/tee.py`), the calibration (`core/calibration.py`), the missed-shot dump (`core/dumping.py`) and the camera controls (`core/controls.py`). All the managers run in the core thread. `CameraControls` keeps the last known settings of each camera, the changes that the camera service did not confirm yet, and the state of the automatic exposure. Each change has its own number. The camera service gives the controls of the change in its event, and the manager finds the change by these controls, not by its position.
+
+At the session end the core reads its queue in three steps: after the stop of the cameras (and during the wait for the live analysis), at the end of the OpenGolfSim output, and after the close of the job runners. One table (`_END_INPUTS` in `core/core.py`) tells for each type of input the last step that handles it. The core drops the other inputs. Section 16.1 gives the sequence of the session end.
+
 The core gives its events to the user interface in the core thread. The user interface (and `flopshot-record`) must only put each event in a queue and return. A window or a console that waits must not stop the core.
 
 ## 7. Sequence of one shot
@@ -827,7 +831,7 @@ The check set has a version number. A change of a check increases it (shot recor
             link/          serial port, record parser, requests, clock relation
             cameras/       camera interface, OpenCV camera layer, test camera layer, camera probe
             core/          assembler, checks, session, labels, arm manager, tee watcher flow,
-                           live analysis
+                           camera controls and automatic exposure, live analysis
             storage/       writer and reader of the shot record format
             ui/            Qt windows
             sim/           simulated controller, session player

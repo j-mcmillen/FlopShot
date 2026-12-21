@@ -1262,17 +1262,8 @@ class Core:
             # The outputs get the record when its analysis.json is on the disk.
             self.check_disk()
             return
-        if self.opengolfsim is not None and result.kind == names.SHOT and result.number is not None:
-            rec = self._ogs_pending.pop(result.number, None)
-            if result.ok and result.path is not None and rec is not None:
-                try:
-                    self.opengolfsim.on_analysis_written(rec, result.path)
-                except Exception as exc:
-                    log.exception("core: OpenGolfSim analysis read failed")
-                    self.warn(
-                        "opengolfsim",
-                        f"OpenGolfSim analysis read failed for record {result.number}: {exc}",
-                    )
+        if result.kind == names.SHOT and result.number is not None:
+            self._to_output(result.number, result.path if result.ok else None)
         self.check_disk()
 
     # ------------------------------------------------------------------ live analysis
@@ -1318,7 +1309,8 @@ class Core:
                 )
             )
             self.message("info", "analysis", text)
-            self._live_to_output(number, value.record_dir)
+            self._live_open.discard(number)
+            self._to_output(number, value.record_dir)
         else:
             self._live_not_written(
                 number, f"the live analysis result was not written: {result.error}"
@@ -1340,12 +1332,14 @@ class Core:
             )
         )
         self.warn("analysis", text)
-        self._live_to_output(number, names.record_path(self.session.folder, number, names.SHOT))
-
-    def _live_to_output(self, number: int, record_dir: Path) -> None:
         self._live_open.discard(number)
+        self._to_output(number, names.record_path(self.session.folder, number, names.SHOT))
+
+    def _to_output(self, number: int, record_dir: Path | None) -> None:
+        """Give a written shot record to the OpenGolfSim output (one time). ``record_dir``
+        None: the record was not written, and the output does not get it."""
         rec = self._ogs_pending.pop(number, None)
-        if self.opengolfsim is None or rec is None:
+        if self.opengolfsim is None or rec is None or record_dir is None:
             return
         try:
             self.opengolfsim.on_analysis_written(rec, record_dir)
