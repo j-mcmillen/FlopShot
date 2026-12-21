@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import threadpoolctl
 
 from flopshot.synth import cli as synth_cli
 from flopshot.synth import parallel
@@ -230,6 +231,31 @@ def test_a_broken_worker_gives_a_short_message(
     assert synth_cli.main([*args, "--distance", "0.6"]) == 1
     err = capsys.readouterr().err
     assert "chips" in err and "a render worker stopped without a result" in err
+
+
+def _blas_threads() -> list[int]:
+    """The thread limit of each BLAS library of this process."""
+    return [
+        lib["num_threads"] for lib in threadpoolctl.threadpool_info() if lib["user_api"] == "blas"
+    ]
+
+
+def test_a_worker_uses_one_blas_thread() -> None:
+    with RenderPool(1) as pool:
+        limits = pool._pool().submit(_blas_threads).result()
+    if not limits:
+        pytest.skip("threadpoolctl finds no BLAS library with a thread limit")
+    assert set(limits) == {1}
+
+
+def test_the_main_process_uses_one_blas_thread_while_it_writes(tmp_path: Path) -> None:
+    before = _blas_threads()
+    if not before:
+        pytest.skip("threadpoolctl finds no BLAS library with a thread limit")
+    seen: list[int] = []
+    write_session(small_spec(shots=1), tmp_path, on_record=lambda _r: seen.extend(_blas_threads()))
+    assert set(seen) == {1}
+    assert _blas_threads() == before
 
 
 def test_ctrl_c_in_the_main_process_stops_the_workers(tmp_path: Path) -> None:

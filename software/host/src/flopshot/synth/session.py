@@ -53,6 +53,7 @@ from typing import Any
 import numpy as np
 
 from flopshot import __version__
+from flopshot.blasthreads import one_blas_thread
 from flopshot.cameras.interface import DeviceIdentity, Frame
 from flopshot.core.clock import AppClock
 from flopshot.core.config import MIC_DISTANCE_M
@@ -766,7 +767,9 @@ def write_session(
     1 to ``WORKERS_LIMIT``. 1 (the default): all in this process. More: a ``RenderPool`` for
     this session. ``pool``: a pool of the caller (for many sessions; ``workers`` is then not
     used). The records are written in their order, in this process. The files of a complete
-    session are the same, bit for bit, for each number of workers.
+    session are the same, bit for bit, for each number of workers. This process uses one BLAS
+    thread while it writes the session, as the workers do (``flopshot.blasthreads``): a matrix
+    product with more threads can be different in the last bits.
 
     After an error (an error of a render, or Ctrl+C) the files on the disk are not the same in
     the two paths. In both paths the records before the error are complete, the session stays
@@ -776,10 +779,11 @@ def write_session(
     error has no lines in ``link.log`` and no folder.
     """
     check_workers(workers)
-    if pool is not None or workers == 1:
+    if pool is None and workers > 1:
+        with RenderPool(workers) as own:
+            return write_session(spec, data_root, on_record=on_record, pool=own)
+    with one_blas_thread():
         return _Writer(spec, data_root, on_record, pool).write()
-    with RenderPool(workers) as own:
-        return _Writer(spec, data_root, on_record, own).write()
 
 
 __all__ = [
