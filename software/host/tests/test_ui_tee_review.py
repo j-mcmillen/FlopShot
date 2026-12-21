@@ -31,10 +31,20 @@ pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @pytest.fixture(autouse=True)
-def decode_in_the_ui_thread(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These tests read the result of a tick at once: the preview decodes in the UI thread.
-    The tests of the decode workers (issue #367) set ``DECODE_IN_WORKER`` True themselves."""
-    monkeypatch.setattr(preview_window, "DECODE_IN_WORKER", False)
+def decode_in_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests run on the path of the product: the decode workers of the preview (issue
+    #367, review B3 of #384). ``tick`` reads the frames and takes the results of the workers."""
+    monkeypatch.setattr(preview_window, "DECODE_IN_WORKER", True)
+
+
+def tick(window: preview_window.PreviewWindow) -> None:
+    """One read of the frames, as the timer does. With the decode workers: wait until each
+    worker has done its frame, then one more read at the same clock takes the results."""
+    window.update_frames()
+    if window.workers:
+        for worker in window.workers.values():
+            assert worker.wait_idle(10.0)
+        window.update_frames()
 
 
 ZONE = TeeZone(640.0, 420.0, 40.0)
@@ -155,7 +165,7 @@ def _new_frames(rig: UiRig, window: preview_window.PreviewWindow, seq: int) -> N
     for c in "ab":
         window.feeds[c].sequence = None  # type: ignore[index]
         rig.fake_app.frames[c] = frame(c, seq)
-    window.update_frames()
+    tick(window)
 
 
 def _preview(
@@ -168,7 +178,7 @@ def _preview(
     window.timer.stop()
     window.detector.interval_s = 0.0
     process_events()
-    window.update_frames()
+    tick(window)
     return window
 
 

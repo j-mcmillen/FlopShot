@@ -38,7 +38,8 @@ size of the view (a ``QImage``; a ``QPixmap`` is only for the UI thread). The wo
 the newest frame: a frame that waits is replaced by a newer frame. The UI thread counts the
 frames (the frames per second and the time without a new image) when it reads them, as
 before, and takes the result of the worker at the next tick. The workers stop, and the window
-waits for them, when the window closes. ``DECODE_IN_WORKER`` False does the same work in the
+waits for them (``WORKER_JOIN_S`` for all the workers together), when the window closes or is
+deleted. ``DECODE_IN_WORKER`` False does the same work in the
 UI thread (for the tests that read the result of a tick at once).
 """
 
@@ -49,7 +50,7 @@ import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -111,8 +112,10 @@ MAX_PIXELS = 4096 * 4096
 #: Decode, focus value and scale in one worker thread for each camera (issue #367). False:
 #: in the UI thread at each tick (the tests that read the result of a tick at once).
 DECODE_IN_WORKER = True
-#: The time that the window waits for a worker when it closes.
-WORKER_JOIN_S = 2.0
+#: The time that the window waits for all its workers together when it closes (review B2 of
+#: #384). A decode takes approximately 10 ms; a worker that is still in a decode after this
+#: time stores nothing and ends by itself after the decode.
+WORKER_JOIN_S = 0.25
 #: The format of a scaled image (the format of the screen: a paint without a conversion).
 PAINT_FORMAT = QImage.Format.Format_RGB32
 
@@ -402,19 +405,28 @@ class FrameWorker:
                 self._cond.wait(left)
         return True
 
-    def stop(self, timeout: float = WORKER_JOIN_S) -> bool:
-        """End the thread (a frame that waits is dropped) and wait for it. True if it ended.
-        A frame in work completes first (its result is not used)."""
+    def request_stop(self) -> None:
+        """Set the stop mark: a frame that waits is dropped, a frame in work completes but its
+        result is not stored, and the thread then ends. Does not wait."""
         with self._cond:
             self._stopped = True
             self._job = None
             self._result = None
             self._cond.notify_all()
-            thread = self._thread
+
+    def join(self, deadline: float) -> bool:
+        """Wait for the thread until ``deadline`` (``time.monotonic``). True if it ended."""
+        thread = self._thread
         if thread is None or thread is threading.current_thread():
             return True
-        thread.join(timeout)
+        thread.join(max(0.0, deadline - time.monotonic()))
         return not thread.is_alive()
+
+    def stop(self, timeout: float = WORKER_JOIN_S) -> bool:
+        """End the thread (a frame that waits is dropped) and wait for it. True if it ended.
+        A frame in work completes first (its result is not used)."""
+        self.request_stop()
+        return self.join(time.monotonic() + timeout)
 
     def _run(self) -> None:
         while True:
@@ -698,6 +710,12 @@ class PreviewWindow(QDialog):
         self.workers: dict[CameraId, FrameWorker] = (
             {c: FrameWorker(c) for c in CAMERAS} if DECODE_IN_WORKER else {}
         )
+        if self.workers:
+            # A window that is deleted with its parent gets no done() and no closeEvent: stop
+            # its workers when it is destroyed (review B7 of #384). The slot keeps only the
+            # workers, not the window (the Qt object is deleted then).
+            workers = tuple(self.workers.values())
+            self.destroyed.connect(lambda *_: stop_workers(workers))
         self.zone_rows = {c: ZoneRow(c, self) for c in CAMERAS}
         self._image_sizes: dict[CameraId, tuple[int, int]] = {}
         #: (time, radius) of the last balls in the zone of each camera (review finding M2).
@@ -804,6 +822,7 @@ class PreviewWindow(QDialog):
             view = self.views[camera]
             worker = self.workers.get(camera)
             scaled: QImage | None = None
+            raised = False
             try:
                 frame = self.proxy.latest_frame(camera)
                 if worker is None:
@@ -817,7 +836,10 @@ class PreviewWindow(QDialog):
             except Exception as exc:  # the app ended, the camera service is gone, a bad frame
                 feed.error = error_text(exc)
                 changed = True
-            if worker is not None:
+                raised = True
+            if worker is not None and not raised:
+                # (After an error of ``latest_frame`` the result waits for the next tick: the
+                # error text stays for this tick, review B5 of #384.)
                 # The newest result of the worker (an older frame of this generation is OK:
                 # the worker gives the frames in their order).
                 taken = worker.take()
@@ -1069,12 +1091,9 @@ class PreviewWindow(QDialog):
             self.stop_workers()
 
     def stop_workers(self) -> bool:
-        """End the decode workers and wait for them (``WORKER_JOIN_S`` each at most). True if
-        each ended. A frame in work completes first; its result is not used."""
-        ended = True
-        for worker in self.workers.values():
-            ended = worker.stop() and ended
-        return ended
+        """End the decode workers and wait for them (``WORKER_JOIN_S`` for all together at
+        most). True if each ended. A frame in work completes first; its result is not used."""
+        return stop_workers(self.workers.values())
 
     def done(self, result: int) -> None:
         # Esc, the Close button and the window close button all come here (QDialog.reject).
@@ -1084,6 +1103,20 @@ class PreviewWindow(QDialog):
     def closeEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
         self._finish()
         super().closeEvent(event)
+
+
+def stop_workers(workers: Iterable[FrameWorker], timeout: float = WORKER_JOIN_S) -> bool:
+    """Set the stop mark of each worker first, then wait for all of them against one shared
+    limit ``timeout`` (review B2 of #384). True if each ended. A worker that is still in a
+    decode after the limit stores nothing and ends by itself after the decode."""
+    workers = tuple(workers)
+    for worker in workers:
+        worker.request_stop()
+    deadline = time.monotonic() + timeout
+    ended = True
+    for worker in workers:
+        ended = worker.join(deadline) and ended
+    return ended
 
 
 # Windows without a parent stay referenced here until they close.

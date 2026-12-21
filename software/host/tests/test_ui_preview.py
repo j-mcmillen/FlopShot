@@ -29,10 +29,10 @@ pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @pytest.fixture(autouse=True)
-def decode_in_the_ui_thread(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These tests read the result of a tick at once: the preview decodes in the UI thread.
-    The tests of the decode workers (issue #367) set ``DECODE_IN_WORKER`` True themselves."""
-    monkeypatch.setattr(pw, "DECODE_IN_WORKER", False)
+def decode_in_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests run on the path of the product: the decode workers (issue #367, review B3 of
+    #384). ``tick`` reads the frames and takes the results of the workers."""
+    monkeypatch.setattr(pw, "DECODE_IN_WORKER", True)
 
 
 class FakeEvents(QObject):
@@ -115,6 +115,17 @@ def open_window(parent: QWidget, proxy: FakeProxy) -> pw.PreviewWindow:
     assert window is not None
     window.timer.stop()  # the tests call update_frames() themselves
     return window
+
+
+def tick(window: pw.PreviewWindow) -> None:
+    """One read of the frames, as the timer does. With the decode workers: wait until each
+    worker has done its frame, then one more read at the same clock takes the results (the
+    image of a new frame shows at the next read, review B3 of #384)."""
+    window.update_frames()
+    if window.workers:
+        for worker in window.workers.values():
+            assert worker.wait_idle(10.0)
+        window.update_frames()
 
 
 # ----- open and close -------------------------------------------------------------------------
@@ -231,7 +242,7 @@ def test_grey_frames_render_with_aspect_ratio(parent: QWidget) -> None:
     proxy.frames = {"a": grey_frame("a", 1, image), "b": grey_frame("b", 1, image)}
     window = open_window(parent, proxy)
     window.resize(1000, 400)
-    window.update_frames()
+    tick(window)
     for camera in ("a", "b"):
         feed = window.feeds[camera]
         assert feed.image is image  # shown without a copy
@@ -252,7 +263,7 @@ def test_jpeg_frames_decode(parent: QWidget) -> None:
     image = scene(640, 400)
     proxy.frames = {"a": jpeg_frame("a", 4, image)}
     window = open_window(parent, proxy)
-    window.update_frames()
+    tick(window)
     decoded = window.feeds["a"].image
     assert decoded is not None and decoded.shape == (400, 640)
     assert np.mean(np.abs(decoded.astype(int) - image.astype(int))) < 5
@@ -301,7 +312,7 @@ def test_a_corrupt_jpeg_header_is_not_decoded(
     }
     window = open_window(parent, proxy)
     for _ in range(3):
-        window.update_frames()
+        tick(window)
     assert window.feeds["a"].image is None and "did not decode" in (window.feeds["a"].error or "")
     assert window.feeds["b"].image is not None
     assert decodes == [1]  # camera B only, one time
@@ -328,8 +339,8 @@ def test_an_exception_of_one_camera_does_not_stop_the_other(
         "b": grey_frame("b", 1, scene(320, 200)),
     }
     window = open_window(parent, proxy)
-    window.update_frames()
-    window.update_frames()
+    tick(window)
+    tick(window)
     assert "MemoryError" in (window.feeds["a"].error or "")
     assert window.feeds["b"].image is not None
     assert calls.count("jpeg") == 1
@@ -346,7 +357,7 @@ def test_bad_jpeg_keeps_running_and_shows_the_error(parent: QWidget) -> None:
     proxy = FakeProxy()
     proxy.frames = {"a": Frame("a", 1, 0, b"\xff\xd8not a jpeg", "jpeg", 640, 400)}
     window = open_window(parent, proxy)
-    window.update_frames()
+    tick(window)
     feed = window.feeds["a"]
     assert feed.image is None and feed.error is not None
     assert "did not decode" in window.views["a"].overlay_lines()[1]
@@ -358,7 +369,7 @@ def test_no_frames_shows_no_image_and_the_status(parent: QWidget) -> None:
     proxy.events.camera_status.emit(
         CameraStatus(1, "b", False, None, "Camera B did not open: no device.")
     )
-    window.update_frames()
+    tick(window)
     assert window.feeds["b"].image is None
     top, bottom = window.views["b"].overlay_lines()
     assert top.startswith("Camera B")
@@ -371,10 +382,10 @@ def test_camera_disappears_then_no_image(parent: QWidget) -> None:
     proxy = FakeProxy()
     proxy.frames = {"a": grey_frame("a", 1, scene(320, 200))}
     window = open_window(parent, proxy)
-    window.update_frames()
+    tick(window)
     assert window.feeds["a"].image is not None
     proxy.frames = {}
-    window.update_frames()
+    tick(window)
     assert window.feeds["a"].image is None
 
 
@@ -386,7 +397,7 @@ def test_latest_frame_error_does_not_stop_the_preview(parent: QWidget) -> None:
 
     proxy.latest_frame = broken  # type: ignore[method-assign]
     window = open_window(parent, proxy)
-    window.update_frames()
+    tick(window)
     assert "the app ended" in (window.feeds["a"].error or "")
 
 
@@ -397,8 +408,8 @@ def test_same_frame_is_not_decoded_again(parent: QWidget, monkeypatch: pytest.Mo
     calls: list[int] = []
     real = pw.focus_value
     monkeypatch.setattr(pw, "focus_value", lambda img: calls.append(1) or real(img))
-    window.update_frames()
-    window.update_frames()
+    tick(window)
+    tick(window)
     assert len(calls) == 1
 
 
@@ -410,7 +421,7 @@ def test_fps_and_stale_image(parent: QWidget) -> None:
     image = scene(320, 200)
     for seq in range(31):  # 30 frames in 0.25 s: 120 fps
         proxy.frames = {"a": grey_frame("a", seq, image, t_ns=seq * 8_333_333)}
-        window.update_frames()
+        tick(window)
     fps = window.feeds["a"].fps.fps
     assert fps == pytest.approx(120.0, rel=0.01)
     assert "120.0 fps" in window.views["a"].overlay_lines()[0]
@@ -433,6 +444,15 @@ def test_views_paint_only_for_a_new_frame_or_a_new_text(parent: QWidget) -> None
         view.update = lambda c=camera: painted.append(c)  # type: ignore[method-assign]
     image = scene(320, 200)
     proxy.frames = {"a": grey_frame("a", 1, image)}
+    # The decode workers (review B3 of #384): the first read gives the frame to the worker
+    # and paints the first texts of the views (a real paint keeps them); the read after the
+    # worker is done takes the result and paints "a".
+    window.update_frames()
+    assert painted == ["a", "b"]
+    window.views["a"].grab()
+    window.views["b"].grab()
+    painted.clear()
+    assert window.workers["a"].wait_idle(10.0)
     window.update_frames()
     assert painted.count("a") == 1
     window.views["a"].grab()  # a real paint: it keeps the texts of the overlay
@@ -464,10 +484,10 @@ def test_best_focus_marker_and_reset(parent: QWidget) -> None:
     blurred = cv2.GaussianBlur(sharp, (0, 0), 3.0)
     window = open_window(parent, proxy)
     proxy.frames = {"a": grey_frame("a", 1, sharp)}
-    window.update_frames()
+    tick(window)
     best_sharp = window.feeds["a"].best.best
     proxy.frames = {"a": grey_frame("a", 2, blurred)}
-    window.update_frames()
+    tick(window)
     feed = window.feeds["a"]
     assert feed.focus is not None and best_sharp is not None
     assert feed.focus < best_sharp
@@ -484,10 +504,10 @@ def test_focus_value_increases_for_a_sharper_image(parent: QWidget) -> None:
     values = []
     for seq, sigma in enumerate((4.0, 2.0, 1.0)):
         proxy.frames = {"a": grey_frame("a", seq, cv2.GaussianBlur(sharp, (0, 0), sigma))}
-        window.update_frames()
+        tick(window)
         values.append(window.feeds["a"].focus)
     proxy.frames = {"a": grey_frame("a", 9, sharp)}
-    window.update_frames()
+    tick(window)
     values.append(window.feeds["a"].focus)
     assert values == sorted(values)
 
@@ -520,7 +540,7 @@ def test_one_update_with_two_1280x800_frames_takes_less_than_15_ms(parent: QWidg
         image = images[seq % 2]
         proxy.frames = {"a": grey_frame("a", seq, image), "b": grey_frame("b", seq, image)}
         start = time.perf_counter()
-        window.update_frames()
+        tick(window)
         window.views["a"].repaint()
         window.views["b"].repaint()
         times.append(time.perf_counter() - start)
@@ -550,7 +570,7 @@ def test_one_update_with_two_noisy_1280x800_jpeg_frames(parent: QWidget) -> None
             c: Frame(c, seq, seq * 8_333_333, data, "jpeg", 1280, 800) for c in ("a", "b")
         }
         start = time.perf_counter()
-        window.update_frames()
+        tick(window)
         window.views["a"].grab()  # grab() paints (repaint() can skip offscreen)
         window.views["b"].grab()
         times.append(time.perf_counter() - start)
@@ -748,3 +768,105 @@ def test_the_ui_thread_of_one_update_with_two_noisy_jpeg_frames_in_workers(
         assert slowest < 0.020, f"best update of the slowest frame {slowest * 1000:.1f} ms"
     finally:
         window.close()
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_esc_with_running_workers_closes_and_ends_the_workers(
+    parent: QWidget, qapp: QApplication
+) -> None:
+    """Review A10 and B3 of #384: Esc closes a preview whose workers run, sends
+    ``SetPreview(open=False)`` one time and ends the decode threads."""
+    proxy = FakeProxy()
+    proxy.frames = {"a": grey_frame("a", 1, scene(320, 200)), "b": grey_frame("b", 1, scene())}
+    window = open_window(parent, proxy)
+    tick(window)
+    workers = list(window.workers.values())
+    assert all(w.thread is not None and w.thread.is_alive() for w in workers)
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert previews(proxy) == [True, False]
+    assert all(w.thread is not None and not w.thread.is_alive() for w in workers)
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_the_close_waits_for_all_workers_against_one_shared_limit(
+    parent: QWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review B2 of #384: with a decode that hangs in each worker, the close waits
+    ``WORKER_JOIN_S`` for all the workers together (not for each worker). A worker that is
+    still in its decode after the limit stores nothing and ends by itself."""
+    go = threading.Event()
+    started = threading.Semaphore(0)
+    real = pw.decode_payload
+
+    def held(payload: Any, encoding: str, expected: Any = None) -> Any:
+        started.release()
+        go.wait(10.0)
+        return real(payload, encoding, expected)
+
+    monkeypatch.setattr(pw, "decode_payload", held)
+    proxy = FakeProxy()
+    proxy.frames = {c: grey_frame(c, 1, scene(320, 200)) for c in ("a", "b")}
+    window = open_window(parent, proxy)
+    workers = list(window.workers.values())
+    try:
+        window.update_frames()  # the frames go to the workers
+        assert started.acquire(timeout=10.0) and started.acquire(timeout=10.0)
+        start = time.perf_counter()
+        window.close()
+        elapsed = time.perf_counter() - start
+        assert previews(proxy) == [True, False]
+        assert all(w.thread is not None and w.thread.is_alive() for w in workers)
+        assert elapsed < 2 * pw.WORKER_JOIN_S, f"close took {elapsed:.2f} s"
+    finally:
+        go.set()
+    for worker in workers:
+        assert worker.thread is not None
+        worker.thread.join(10.0)
+        assert not worker.thread.is_alive()
+        assert worker.take() is None  # the result after the stop mark is not stored
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_an_error_of_latest_frame_is_not_hidden_by_a_result_of_the_worker(
+    parent: QWidget,
+) -> None:
+    """Review B5 of #384: in a read in which ``latest_frame`` raises, the result of the worker
+    is not shown: the error text stays. The result shows at the next read."""
+    proxy = FakeProxy()
+    proxy.frames = {"a": grey_frame("a", 1, scene(320, 200))}
+    window = open_window(parent, proxy)
+    window.update_frames()  # the frame goes to the worker
+    assert window.workers["a"].wait_idle(10.0)
+    real = proxy.latest_frame
+
+    def broken(camera: str) -> Frame | None:
+        raise RuntimeError("the app ended")
+
+    proxy.latest_frame = broken  # type: ignore[method-assign]
+    window.update_frames()
+    assert "the app ended" in (window.feeds["a"].error or "")
+    assert window.feeds["a"].image is None
+    proxy.latest_frame = real  # type: ignore[method-assign]
+    window.update_frames()
+    assert window.feeds["a"].image is not None and window.feeds["a"].error is None
+    window.close()
+
+
+@pytest.mark.usefixtures("in_workers")
+def test_a_preview_deleted_with_its_parent_ends_its_decode_threads(qapp: QApplication) -> None:
+    """Review B7 of #384: a preview window that is deleted with its parent (no ``done()`` and
+    no ``closeEvent``) does not leave a decode thread."""
+    owner = QWidget()
+    proxy = FakeProxy()
+    proxy.frames = {c: grey_frame(c, 1, scene(320, 200)) for c in ("a", "b")}
+    window = open_window(owner, proxy)
+    tick(window)
+    threads = [w.thread for w in window.workers.values()]
+    assert all(t is not None and t.is_alive() for t in threads)
+    shiboken6.delete(owner)
+    assert not shiboken6.isValid(window)
+    for thread in threads:
+        assert thread is not None
+        thread.join(5.0)
+        assert not thread.is_alive()
