@@ -908,16 +908,6 @@ def _refine(
     return _Refined(shaded.x, shaded.y, shaded.r, c_sig, r_sig, rms)
 
 
-def ball_in_region(
-    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
-) -> BallObservation | None:
-    """Steps 4 to 8 for one region: the ball observation, or ``None``."""
-    step5 = _edge_circle(image, region, context, search)
-    if step5 is None:
-        return None
-    return _observe_step5(image, region, context, search, step5)[0]
-
-
 @dataclass(frozen=True, slots=True)
 class _Step5:
     """The result of steps 4 to 6 for one region."""
@@ -1403,18 +1393,6 @@ def balls_in_region(
         return found
     chain = balls_in_chain(image, region, context, search, budget)
     return found if chain is None else chain
-
-
-def _balls_to_step_10(
-    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
-) -> tuple[BallObservation, ...]:
-    """Steps 4 to 8 and step 10 for one region (detector 1.4.0)."""
-    step5, found_raw = _step_10_candidates(image, region, context, search)
-    if found_raw is None:
-        assert step5 is not None
-        single = _observe_step5(image, region, context, search, step5)[0]
-        return () if single is None else (single,)
-    return _finish_step_10(image, region, context, search, step5, found_raw)
 
 
 def _step_10_candidates(

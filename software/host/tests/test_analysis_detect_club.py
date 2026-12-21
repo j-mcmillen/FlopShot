@@ -172,10 +172,18 @@ def test_the_balls_are_removed_from_the_club_pixels() -> None:
 
 
 def test_the_background_is_the_lower_convex_hull_of_each_column() -> None:
-    col = np.array([3.0, 3.0, 50.0, 3.0, 4.0, 9.0, 20.0, 40.0])
-    hull = club_module._lower_hull(col)
-    assert hull[2] == pytest.approx(3.0) and hull[7] == 40.0
-    assert np.all(hull <= col + 1e-12)
+    # Each value is one pixel of the reduced image: the bump of 50 is removed, and the convex
+    # rise to the lower edge (the mat) stays.
+    step = club_module.CLUB_BACKGROUND_STEP
+    col = np.array([3, 3, 50, 3, 4, 9, 20, 40], np.uint8)
+    img = np.repeat(np.repeat(col[:, None], 4, axis=1), step, axis=0).repeat(step, axis=1)
+    background = club_module.club_background(img, 0.0)
+    assert background.shape == img.shape
+    assert background[: 3 * step + step // 2] == pytest.approx(3.0)
+    assert np.all(background[-1] == 40.0)
+    assert np.all(np.diff(background[:, 0]) >= 0.0)
+    # Not below the background level of the region stage.
+    assert club_module.club_background(img, 10.0).min() == 10.0
 
 
 # ---------------------------------------------------------------- rendered records
