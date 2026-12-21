@@ -8,8 +8,10 @@ These tests use small frames (scale 0.25, 320 x 200) and a cache folder of their
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import importlib.metadata
+import importlib.util
 import json
 import os
 import subprocess
@@ -28,9 +30,18 @@ import tiers
 from flopshot.synth import Renderer, RenderSettings, ShotSpec, render_frames, render_shot
 from flopshot.synth.objects import record_objects
 from flopshot.synth.objects.fixture import calibration_scene, make_fixture
-from flopshot.synth.objects.marked import BallPattern
+from flopshot.synth.objects.marked import CANDIDATE_NAMES, BallPattern, candidate_pattern
 from flopshot.synth.objects.player import PlayerOptions, SwayOffset
+from flopshot.synth.objects.target import (
+    Charuco,
+    Chessboard,
+    CircleGrid,
+    make_target,
+    target_pose,
+)
+from flopshot.synth.objects.watch import WatchBall, watch_scene
 from flopshot.synth.parallel import RenderPool, camera_tasks
+from flopshot.synth.scene import Scene, Strobe
 from flopshot.synth.sets import profiles
 from flopshot.synth.sets.build import scene_options
 from flopshot.synth.shot import build_scene
@@ -39,7 +50,12 @@ LAUNCH_US = 1_000_000.0
 SCALE = 0.25
 
 
-def _scene(speed: float = 50.0, objects: str = "none", marked: bool = False, player: bool = False):
+def _scene(
+    speed: float = 50.0,
+    objects: str = "none",
+    marked: bool | BallPattern = False,
+    player: bool = False,
+):
     """A small scene: the rig, the scene and the flashes."""
     prof = profiles.PROFILES["default"]
     rig, geometry = profiles.unit(prof, 0.6, SCALE)
@@ -49,7 +65,9 @@ def _scene(speed: float = 50.0, objects: str = "none", marked: bool = False, pla
     pattern = profiles.pattern(prof, LAUNCH_US, 0.8 * prof.period_us)
     options = scene_options(objects)
     if marked:
-        options = dataclasses.replace(options, marked_ball=BallPattern("dots"))
+        options = dataclasses.replace(
+            options, marked_ball=BallPattern("dots") if marked is True else marked
+        )
     if player:
         options = dataclasses.replace(options, player=PlayerOptions())
     objs = record_objects(options, shot, geometry, rig, pattern, club_label="7i")
@@ -181,13 +199,12 @@ def test_the_source_hash_reads_each_file_of_the_renderer(
 ) -> None:
     files = render_cache.renderer_sources()
     names = {p.relative_to(tiers.SRC).as_posix() for p in files}
-    synth = {
-        p.relative_to(tiers.SRC).as_posix()
-        for p in (tiers.SRC / "flopshot" / "synth").rglob("*.py")
-    }
-    assert synth <= names
-    assert "flopshot/synth/render.py" in names and "flopshot/synth/objects/club.py" in names
-    assert not [n for n in names if n.endswith(".pyc")]
+    pixel = {m.replace(".", "/") + ".py" for m in (*render_cache.PIXEL_MODULES, *IMPORTED_BY_PIXEL)}
+    assert "flopshot/synth/render.py" in pixel and "flopshot/synth/objects/club.py" in pixel
+    # The data files in the folders of the pixel modules are the only other files: a study, a
+    # shot set or a command of ``flopshot.synth`` does not change the state of the sources.
+    assert names - pixel == {"flopshot/synth/objects/dot-pattern-a1.json"}
+    assert pixel <= names
 
     # A change of one byte of one file changes the hash; the line ends do not.
     a = tmp_path / "flopshot" / "synth" / "a.py"
@@ -204,6 +221,124 @@ def test_the_source_hash_reads_each_file_of_the_renderer(
     assert compute() == first
     a.write_bytes(b"x = 1\ny = 3\n")
     assert compute() != first
+
+
+#: The modules that the pixel modules import directly and that are not in ``PIXEL_MODULES``. They
+#: are in the key, but the modules that they import are not.
+IMPORTED_BY_PIXEL = {
+    # The strobe latency: a parameter of the flashes of a watch frame.
+    "flopshot.synth.session",
+    # The truth of an object as JSON, made after the render.
+    "flopshot.synth.truth",
+    # The constants of the ball and of the camera.
+    "flopshot.analysis.types",
+    # The squares of the ChArUco board: its code runs during the render of a target.
+    "flopshot.calibration.board",
+    # Names of fields of the shot record.
+    "flopshot.storage.fields",
+}
+
+
+def test_each_module_that_a_pixel_module_imports_is_in_the_key() -> None:
+    # A pixel module that starts to import one more module (also inside a function, and with a
+    # relative import) needs a decision: does the code of that module run during a render? If
+    # yes, it goes into PIXEL_MODULES, so that its own imports are in the key too. If no, it
+    # goes into IMPORTED_BY_PIXEL. An import from a package (``from flopshot.synth import x``)
+    # is not permitted: it does not show the module that has ``x``.
+    known = tiers._modules()
+    found: dict[str, set[str]] = {}
+    for name in render_cache.PIXEL_MODULES:
+        for module in _imports_of(known[name].read_text(encoding="utf-8"), name, set(known)):
+            if module not in render_cache.PIXEL_MODULES:
+                found.setdefault(module, set()).add(name)
+    assert set(found) == IMPORTED_BY_PIXEL, found
+    assert set(found) | set(render_cache.PIXEL_MODULES) == render_cache.pixel_modules()
+    assert render_cache.source_modules() == render_cache.pixel_modules()
+
+
+def _imports_of(text: str, name: str, known: set[str]) -> set[str]:
+    """The modules of the app that a source text imports, at each place of the text. This is a
+    second method, independent of ``tiers._imports``, which gives the key."""
+    out: set[str] = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            out |= {a.name for a in node.names if a.name.split(".")[0] == "flopshot"}
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                base = importlib.util.resolve_name("." * node.level + base, name.rpartition(".")[0])
+            if base.split(".")[0] == "flopshot":
+                for a in node.names:
+                    full = f"{base}.{a.name}"
+                    out.add(full if full in known else base)
+    return out
+
+
+def test_the_search_for_imports_sees_functions_and_relative_imports() -> None:
+    text = (
+        "from . import measured\n"
+        "def f():\n"
+        "    from ..sets import profiles\n"
+        "    from .measured import X\n"
+        "    import flopshot.synth.cli\n"
+        "    from flopshot.synth import replay, Renderer\n"
+    )
+    known = set(tiers._modules())
+    assert _imports_of(text, "flopshot.synth.objects.club", known | {"flopshot.synth.sets"}) == {
+        "flopshot.synth.objects",  # ``measured`` is not a module of ``objects``
+        "flopshot.synth.objects.measured",
+        "flopshot.synth.sets.profiles",
+        "flopshot.synth.cli",
+        "flopshot.synth.replay",
+        "flopshot.synth",
+    }
+
+
+def test_the_code_that_runs_during_a_render_is_in_the_pixel_modules() -> None:
+    """Record each function of the app that runs in ``Renderer.render_electrons``, for each kind
+    of object: a module that is not in ``PIXEL_MODULES`` could change an image with no change of
+    the key."""
+    scenes = []
+    for objects in ("none", "club", "background", "glare", "round"):
+        rig, scene, flashes = _scene(objects=objects, marked=objects == "club", player=True)
+        scenes.append((rig, scene, flashes))
+    prof = profiles.PROFILES["study"]
+    rig, geometry = profiles.unit(prof, 0.6, SCALE)
+    scenes.append((rig, calibration_scene(make_fixture(geometry)), flashes))
+    for layout in (Charuco(), Chessboard(), CircleGrid()):
+        target = make_target(layout, *target_pose(0.6, layout=layout))
+        scenes.append((rig, Scene((target,), Strobe()), flashes))
+    for name in CANDIDATE_NAMES:
+        rig, scene, flashes = _scene(marked=candidate_pattern(name))
+        scenes.append((rig, scene, flashes))
+    watch = WatchBall()
+    scenes.append((rig, watch_scene(geometry, watch), flashes))
+
+    files: set[str] = set()
+    tool = 4  # a free tool number of ``sys.monitoring``
+    mon = sys.monitoring
+    mon.use_tool_id(tool, "render cache test")
+    try:
+
+        def started(code, offset):  # noqa: ANN001, ANN202
+            files.add(code.co_filename)
+            return mon.DISABLE
+
+        mon.register_callback(tool, mon.events.PY_START, started)
+        for rig, scene, flashes in scenes:
+            mon.set_events(tool, mon.events.PY_START)
+            Renderer(rig, RenderSettings()).render_electrons(scene, "a", flashes)
+            mon.set_events(tool, 0)
+    finally:
+        mon.free_tool_id(tool)
+
+    known = {str(path): name for name, path in tiers._modules().items()}
+    ran = {known[f] for f in files if f in known} - {__name__}
+    # ``board`` gives the squares of the ChArUco board. It is in the key, but not in the list:
+    # its own imports (inside functions that do not run here) are not a part of a render.
+    assert ran <= set(render_cache.PIXEL_MODULES) | {"flopshot.calibration.board"}
+    assert {"flopshot.synth.render", "flopshot.synth.objects.club"} <= ran
+    assert {"flopshot.synth.objects.target", "flopshot.calibration.board"} <= ran
 
 
 def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() -> None:
@@ -231,13 +366,6 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
         and not m.startswith(("flopshot.synth.sets", "flopshot.synth.study"))
     }
     assert modules == set(render_cache.PIXEL_MODULES) | not_pixel
-    # The modules out of the renderer folder that the pixel modules import directly.
-    extra = {m for m in render_cache.source_modules() if not m.startswith("flopshot.synth")}
-    assert extra == {
-        "flopshot.analysis.types",
-        "flopshot.calibration.board",
-        "flopshot.storage.fields",
-    }
 
 
 class _OwnBall:

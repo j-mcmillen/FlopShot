@@ -17,8 +17,10 @@ The key of a result is the SHA-256 of:
 
 - the scene, the rig, the render settings, the camera and the flashes: all their fields, also the
   arrays and the fields of each object of the scene (``fingerprint``);
-- the source files of the renderer (``source_hash``): each file of ``src/flopshot/synth`` and
-  each module of the app that the modules of the image use;
+- the source files of the renderer (``source_hash``): the modules that run during a render
+  (``PIXEL_MODULES``), the modules of the app that they import directly, and the data files in
+  their folders. The other files of ``src/flopshot/synth`` (studies, sets, commands) give only
+  the parameters of a scene: a change of them does not change the state of the sources;
 - the versions of Python, NumPy and OpenCV and the type of the computer (the last bits of a
   render are not the same on Windows and Linux).
 
@@ -80,9 +82,11 @@ FORMAT = 2
 #: The tests of the renderer itself always render: the test modules with these prefixes.
 ALWAYS_RENDER = ("test_synth_", "test_render_cache")
 #: The modules that run during a render (the renderer, the camera model, the objects of a
-#: scene). ``source_hash`` reads each file of ``src/flopshot/synth``, and also each module out
-#: of that folder that one of these modules imports directly (their constants). The other
-#: modules of the app give only the parameters of a scene, and the key has the parameters.
+#: scene). ``source_hash`` reads these files and each module of the app that one of them
+#: imports directly (their constants). The other modules of the app, also the other modules of
+#: ``src/flopshot/synth``, give only the parameters of a scene, and the key has the parameters.
+#: Two tests examine that the list is complete: one reads the imports of these modules, one
+#: records the modules whose code runs during a render.
 PIXEL_MODULES = (
     "flopshot.synth.render",
     "flopshot.synth.scene",
@@ -124,8 +128,6 @@ KEEP_OLD_STATES = 2
 #: save the cache of GitHub Actions only then).
 WRITTEN_MARK = "written.txt"
 
-SYNTH = tiers.SRC / "flopshot" / "synth"
-
 
 # --------------------------------------------------------------------------- the sources
 
@@ -143,18 +145,24 @@ def pixel_modules() -> frozenset[str]:
     return frozenset(names)
 
 
-def renderer_sources() -> list[Path]:
-    """The files whose change makes each cached image invalid: each file of
-    ``src/flopshot/synth`` (not the compiled files), and the modules out of that folder that
-    the modules of ``PIXEL_MODULES`` import directly (``pixel_modules``)."""
-    files = {
-        p
-        for p in SYNTH.rglob("*")
-        if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
-    }
+def data_files() -> list[Path]:
+    """The files that are not Python files in the folders of ``PIXEL_MODULES`` (for example a dot
+    pattern): a module there can read them."""
     known = tiers._modules()
-    files.update(known[name] for name in pixel_modules())
-    return sorted(files)
+    folders = {known[name].parent for name in PIXEL_MODULES}
+    return sorted(
+        p
+        for folder in folders
+        for p in folder.iterdir()
+        if p.is_file() and p.suffix not in (".py", ".pyc") and not p.name.startswith(".")
+    )
+
+
+def renderer_sources() -> list[Path]:
+    """The files whose change makes each cached image invalid: the modules of ``pixel_modules``
+    and the data files in the folders of ``PIXEL_MODULES`` (``data_files``)."""
+    known = tiers._modules()
+    return sorted({*(known[name] for name in pixel_modules()), *data_files()})
 
 
 @functools.cache
