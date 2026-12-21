@@ -290,7 +290,7 @@ This procedure runs the full sequence on a controller board without the timing a
 8. Do the command `trig`.
 9. Read the message "Shot 1". Do the command `shot`.
 
-Result: a complete record goes to the computer. `shutter_a_seen` and `shutter_b_seen` are `false`. `flashes_in_exposure` is `false`. The radar data are zeros or noise. The flash command (GPIO8) gives 3 pulses of 12 us. Examine them with a logic analyser.
+Result: a complete record goes to the computer. `shutter_a_seen` and `shutter_b_seen` are `false`. `flashes_in_exposure` is `false`. The radar data are zeros or noise. The flash command (GPIO8) gives 8 pulses of 12 us, 1750 us apart (the default pattern of 0.6.1; 0.6.0: 3 pulses, 1500 us apart). Examine them with a logic analyser.
 
 The steps 2 to 4 are not in the brief of the lead. The brief gives only GPIO10, `ready bench 60`, `set camera_sync delay` and `trig`. Those four steps also give a record, but false triggers can occur before the `trig` command.
 
@@ -537,6 +537,8 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/dump.h`, `main/dump.c` | Command `dump` and the dump task |
 | `main/main.c` | Report, start-up, commands of the strobe, `clock` |
 | `test/run_host_tests.sh`, `test/test_host.c` | Unit tests of the functions that do not use the hardware (gcc on a computer) |
+| `test/stubs/hal/rmt_types.h` | Replacement of the ESP-IDF header `hal/rmt_types.h` for the unit tests on a computer |
+| `CMakeLists.txt`, `main/CMakeLists.txt` | Build files of the ESP-IDF project. `CMakeLists.txt` takes the version from `FW_VERSION` (section "Build"). |
 | `sdkconfig.defaults` | Settings of the project |
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE FIRMWARE THAT CONTROLS THE STROBE.**

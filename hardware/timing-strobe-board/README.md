@@ -36,7 +36,7 @@ The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two soc
 | `docs/design-review-rev-M.md` | The design review of rev M (6 December 2026): ten independent reviewers, one ranked report. The raw reports are in `docs/design-review-rev-M-reports/`. |
 | `archive/rev-L/` | The rev L project (the same circuit on a 100 x 103 mm board, flash limiter beside the debug header) as it stood before rev M, with its README and parts list. |
 | `archive/rev-K/` | The rev K project (camera triggers through two 5 V buffers from one controller pin, optical gate input on GPIO11) as it stood before rev L, with its README and parts list. |
-| `GolfSim.pretty/` | Project footprint library: the emitter (`LED_JNJ_3838_3P`), the PD controller's package, the rev O electret microphone (`Electret_D6.0mm_P2.00mm_THT`); the OSRAM emitter, the ZTS6117 microphone, the radar module and the tooling hole are kept for the archived boards. |
+| `GolfSim.pretty/` | Project footprint library: the emitter (`LED_JNJ_3838_3P`), the PD controller's package, the rev O electret microphone (`Electret_D6.0mm_P2.00mm_THT`), the FlopShot artwork (`FlopShot_Logo`, for use by hand; the board does not use it); the OSRAM emitter, the ZTS6117 microphone, the radar module and the tooling hole are kept for the archived boards. |
 | `GolfSim.kicad_sym` | Project symbol library: the CH224A PD controller (the symbol keeps its old name, CH224K; the two parts share a pinout), the MOSFET symbol `Q_NMOS_GDS` (rev O: no longer in KiCad 10's library), and for the archived boards the ZTS6117 microphone, the K-LC2 radar module and the PCM1808 converter. |
 | `fp-lib-table`, `sym-lib-table` | Tell KiCad where the two project libraries are. |
 | `generator/` | The Python scripts that produced the schematic and the board. |
@@ -344,7 +344,7 @@ Pictures: `docs/preview-front.png` and `docs/preview-back.png` (with parts, KiCa
 ### Ordering rev O (files in `fab/rev-O/`)
 
 - Bare boards only: Gerbers and drill files for a two-layer board, 150 x 100 mm, and a front stencil (`F_Paste`). No assembly service. See `fab/rev-O/README.txt`.
-- `fab/rev-O/kit-parts-list.csv`: 66 lines, one for each LCSC number, with the quantity for one board, stock, and the order quantity, unit price and line cost for 1, 2 and 5 boards at the price step of that quantity (LCSC product data, read on 17 and 18 December 2026). The column "Optional sections" names the parts that can stay out. The kit adds 3 shunts, 4 JST PH housings with 16 contacts (one cable plug for each camera port) and 4 keyed IDC sockets for the radar ribbon cables. Every line has an LCSC number. Low stock on the read date: MK1 (125), U2 (388), U4 (180). R21 is now C25301 (2.2 ohm 5 %, in stock; C17521 had none).
+- `fab/rev-O/kit-parts-list.csv`: 65 lines after the header, one for each LCSC number, with the quantity for one board, stock, and the order quantity, unit price and line cost for 1, 2 and 5 boards at the price step of that quantity (LCSC product data, read on 17 and 18 December 2026). The column "Optional sections" names the parts that can stay out. The kit adds 3 shunts, 4 JST PH housings with 16 contacts (one cable plug for each camera port) and 4 keyed IDC sockets for the radar ribbon cables. Every line has an LCSC number. Low stock on the read date: MK1 (125), U2 (388), U4 (180). R21 is now C25301 (2.2 ohm 5 %, in stock; C17521 had none).
 - `docs/bom.csv`: the parts list grouped by value and footprint, with the LCSC number.
 - `fab/rev-O/placement-smd-front.csv`: positions of the surface-mount parts in millimetres from the upper-left corner of the board (x to the right, y down), as an aid for hand placement.
 
@@ -1015,17 +1015,17 @@ Rev O. These need KiCad 7 or later with its Python module (`pcbnew`) and `kicad-
 
 ```
 sh sch.sh            # design.py -> schematic, KiCad netlist, verify.py, ERC, schematic PDF
-sh run_all.sh        # pcbgen.py (placement), pcbcheck.py, route.py (about 5 minutes), dangle.py, finish.py (with the pin list check), fields.py, DRC, compare.py, shading.py
+sh run_all.sh        # pcbgen.py (placement), pcbcheck.py, route.py (about 5 minutes), dangle.py, finish.py (with the pin list check), fields.py, DRC, compare.py, shading.py, netcheck.py
 cp pcb/final.kicad_pcb ../timing-strobe-board.kicad_pcb
 kicad-cli pcb drc --severity-all --schematic-parity --refill-zones ../timing-strobe-board.kicad_pcb
 python3 twolayer_check.py ../timing-strobe-board.kicad_pcb     # the two-layer criteria
 python3 loop_estimate.py                                         # loop inductance, rev N against rev O (calculated)
 python3 positions.py ../timing-strobe-board.kicad_pcb           # positions of the emitters, connectors, holes (second layout)
 python3 render.py ../timing-strobe-board.kicad_pcb pcb/doc       # pictures (KiCad's 3D renderer)
-sh fab.sh O                                                      # out/fabO/: Gerbers, drill, kit parts list
+sh fab.sh O                                                      # out/fabO/: Gerbers, drill, kit parts list, placement list
 ```
 
-- `outline.py` holds the board size, the layer count and the block moves of the second layout (`BLOCKS`); `parts.py` the LCSC numbers; `lcsc_prices.csv` the prices and stock read on 17 December 2026 (`kit.py` uses them).
+- `outline.py` holds the board size, the layer count and the block moves of the second layout (`BLOCKS`); `parts.py` the LCSC numbers; `lcsc_prices.csv` the prices and stock read on 17 and 18 December 2026 (`kit.py` uses them).
 - The router gives the same tracks for the same netlist and placement (`PYTHONHASHSEED=0`), but a small change of placement can change the result; when two nets keep taking each other's place, the rip-up widens (rev O).
 - `finish.py` places the FlopShot artwork with `logo.py` (from `art/flopshot-logo.json`, no font needed). `brand.py` is the original source of the artwork; after a change there, run `logo.py --extract` on a board that `brand.py` printed.
 - The rev N scripts are in `archive/rev-N/generator/`. The paragraphs below describe them.

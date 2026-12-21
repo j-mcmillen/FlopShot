@@ -44,7 +44,7 @@ a 5 V regulator. The port is defined in [`../docs/radar-expansion-header.md`](..
 | I2C (pins 13, 14) | Optional identification memory U4 (M24C02, I2C address 0x50, 0.13 USD) and C26. **Fit U4 only if it is needed** (section "Connector": a forced reversed plug puts +15V_EXP on SCL, and U4 then conducts it into +3V3). Its write control (WC, pin 7) is tied to ground: the memory can be written. Without U4 the pins have only the pads of U4. | Port document 7.6, address table: 0x50 = K-LC2 board. No pull-up resistors on the board (port document 5.1). |
 | Ground | One ground on both layers. No split. | PCM1808 datasheet (SLES177B, 10.1.2): AGND and DGND "should be connected directly to each other under the PCM1808 device package". Port document 7.5: one ground plane on the daughterboard. All five ground pins of the port are connected. |
 | Connector | J1: the same 2 x 7 shrouded box header as J14 and J15 of the main board (Ckmtw B-3000S14P-0110, LCSC C132432), the same KiCad footprint, holes 1.1 mm | A straight ribbon cable then connects pin n to pin n (section "Connector"). |
-| Assembly | All parts on the front. Passives 0805 (one 1206). ICs in SOIC-8, DPAK and TSSOP-14. Through-hole: J1, the module, one ground post. | The owner's rules for rev O: stencil, paste, hot plate, iron; no assembly service. **The PCM1808 is TSSOP-14 at 0.65 mm pitch: the accepted exception, as on rev N.** No leaded stereo converter with a wider pitch was found for the same price. |
+| Assembly | All parts on the front. Passives 0805 (one 1206: C1; one 2512: R14). ICs in SOIC-8, DPAK and TSSOP-14. Through-hole: J1, the module, one ground post. | The owner's rules for rev O: stencil, paste, hot plate, iron; no assembly service. **The PCM1808 is TSSOP-14 at 0.65 mm pitch: the accepted exception, as on rev N.** No leaded stereo converter with a wider pitch was found for the same price. |
 | Copper | Two layers | The owner's rule for rev O. |
 
 ## Circuit
@@ -332,11 +332,11 @@ a daughterboard are stated as not defined (7.4).
 
 ## Faults found outside this folder (not corrected here)
 
-- **Main board rev O, back print of the radar port pinout is the old pinout.** `timing-strobe-board/generator/finish.py`
-  (line with `'RADAR PORTS: 1 +15V_EXP 2 GND 3 +5V 4 GND ...'`) and the committed `timing-strobe-board.kicad_pcb` (and so the
-  back silkscreen Gerber of `fab/rev-O`, not opened) print "3 +5V 4 GND". The copper of J14 and J15 and the port document
-  have the corrected pinout (3 GND, 4 +5V). A person who wires a cable or a daughterboard from the print gets +5V and GND
-  wrong.
+- **Main board rev O, back print of the radar port pinout was the old pinout.** The first layout of rev O printed
+  "3 +5V 4 GND" on the back. **Corrected in the second layout of rev O:** `timing-strobe-board/generator/finish.py` now
+  makes the printed pin list from the netlist and stops with an error if it differs. The committed
+  `timing-strobe-board.kicad_pcb` prints "RADAR PORTS: 1 +15V_EXP 2 GND 3 GND 4 +5V 5 +3V3 ...", the same as the copper
+  of J14 and J15 and the port document. The back silkscreen Gerber of `fab/rev-O` was not opened.
 
 ## Not done and not known
 
@@ -384,5 +384,7 @@ KiCad's libraries are not in `/usr/share/kicad`, and `KPYTHON` to a Python that 
   then the project board, the design rule check with and without a zone refill and with the schematic parity, and the
   netlist-to-board comparison (`compare.py`). `measure.py` gives the numbers of the section "Board". `look.py` and
   `render.py` make pictures.
+- `fab.sh` (after `sch.sh`): the Gerbers, the drill files and the placement aid of the committed board into `fab/`, the
+  kit parts list (`kit.py`) and `docs/bom.csv` (`bom.py`). It keeps `fab/README.txt`.
 - The router is not fully repeatable: two runs can give a few different track segments (KiCad gives new identifiers to the
   parts on each run). The committed board is the checked one; the fab files come from it.

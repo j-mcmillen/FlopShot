@@ -25,7 +25,7 @@ In this document, "level" has one meaning only: the direction of the fixture +Z 
 
 ## 2. Status
 
-**Status: draft, revision 3 (11 December 2026) with the addition of 14 December 2026.** No person made a model or a print of the fixture. No code of the fixture solver exists (task V3-T4, issue #78, is open).
+**Status: draft, revision 3 (11 December 2026) with the addition of 14 December 2026.** The 3D model of the fixture is in [hardware/calibration-fixture](../../hardware/calibration-fixture/README.md) (task V3-T3, issue #77). No person printed or measured the fixture. The fixture solver is in the package `flopshot.calibration.fixture_solver` (task V3-T4, issue #78).
 
 | Revision | Date | Change |
 | --- | --- | --- |
@@ -248,7 +248,7 @@ The fit is linear: the values are in proportion to σc. With the larger baseline
 - Task V2-T6 (#74), done: the study rendered the fixture with the decided arrangement, the seat, the light from one side and the lens blur. Its reference estimator gives a total error of 0.546 pixel at 0.7 m (0.94 to 0.96 pixel at 0.5 m), systematic: the mean of 8 frames does not decrease it. **It does not meet FX-1** (study section 9.3, table `fixture_rendered`). The aim and level errors that it gives are 0.18 to 0.31 degrees.
 - Issue #218, done: the same rendered fixture with the measured lens and camera arrangement (study section 9.6.2, table `fixture_rendered` of the folder `camera-geometry-study/measured`). The reference estimator gives a total error of 0.646 pixel at 0.7 m with the strobe of the study (design 0.546 pixel) and 0.346 pixel with the strobe of the enclosure (design 0.590 pixel); at 0.5 m, 1.013 pixel and 0.914 pixel (8 frames). **It does not meet FX-1 with the measured lens.** The aim and level errors that it gives are 0.10 to 0.19 degrees. A part of the error is the shape of the outline: with the lens distortion the outline of a ball image is not a circle, and a circle fit without the sector of the seat has a centre error of up to approximately 1 pixel (study section 9.6.3). The fixture solver must fit the outline with the lens of the camera. The first detector was not measured on these images.
 - Task V4-T1 (#83), done: the first detector gives 0.102 pixel at 0.7 m and 0.075 pixel at 0.5 m on synthetic calibration frames ([vision design](vision-design.md), section 7.3), but with the default rig of `flopshot.synth` (b = 0.10 m, parallel cameras), not with the decided arrangement and not on the study images.
-- Task V3-T4 (#78), open: the outline fit of the fixture solver (section 14.2).
+- Task V3-T4 (#78), done: the outline fit of the fixture solver (section 14.2, `flopshot.calibration.fixture_solver`). Its error on the rendered fixture frames of the study is not measured (section 20).
 - Issue #188: the measurement of the first detector on the rendered fixture frames of the study.
 - The acceptance conditions AC3 and AC4 of [the vision design](vision-design.md), section 9.13, apply to the detector and to the fixture solver on the same images: the rendered fixture frames of the study (`step_fixture` of `python -m flopshot.synth.study`, 0.5 m, 0.6 m and 0.7 m, three placements, 1 and 8 frames). The limit: FX-1 (0.239 pixel at 0.7 m), and the aim, the level and the scale within the limits of section 14.3.
 - Task V12-T2 (#120) does the session calibration many times on real images. The spread of `scale_error_ratio` and the residuals of the distances against the measured part give the real total σc.

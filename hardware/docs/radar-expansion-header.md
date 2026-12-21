@@ -302,13 +302,6 @@ timing for 20 pF of load; DATA with 150 mm of cable is probably more (not measur
 **Mechanical rules for a daughterboard (size, holes, how it is fixed, cable exit, orientation of a radar beam) are not
 defined.** Each daughterboard README gives its own (the K-LC2 board: 84 x 70 mm, three M3 holes, beam axis printed).
 
-Only the header position is defined. The headers are at the top edge of the board, J14 with its pin 1 at
-66 mm from the left edge, J15 with its pin 1 at 100 mm, both 10 mm from the top edge (pin row of pin 1).
-The space above the main board near the headers was not checked for a daughterboard that plugs on
-directly: the controller board stands approximately 16 mm high beside them, and the mounting holes H1 and
-H2 are in the top corners. A daughterboard on a ribbon cable has no limit from the main board.
-
-
 Only the header position is defined. Second layout of revision O (150 mm x 100 mm): the headers are at the
 bottom edge of the board, J14 (RADAR 1) with its pin 1 at 131.0 mm from the left edge, J15 (RADAR 2) with its pin 1
 at 97.0 mm, both 92.2 mm from the top edge (pin row of pin 1, the row of the odd pins, the upper row). The bodies are

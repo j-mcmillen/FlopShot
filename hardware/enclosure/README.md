@@ -33,6 +33,7 @@ A screw M2 goes through the holes of the camera of the owner and a screw M3 does
 | `insert-test-coupon.stl` | Small part to test the holes for the inserts | 1 |
 | `enclosure-v1-camera-bar-r3.step`, `enclosure-v1-tower-r2.step` | The same parts for a CAD program | - |
 | `enclosure-v1-assembly.step` | Bar revision 3 and tower revision 2 with models of the board, its parts, its leads, the plugs and the cameras | - |
+| `enclosure-v1-front-iso.png`, `enclosure-v1-rear-iso.png`, `enclosure-v1-front.png`, `enclosure-v1-top.png` | Pictures of the assembly (the script makes them with `--render`) | - |
 | `make_enclosure.py` | Python script that makes the files above | - |
 | `enclosure-v1-camera-bar-r2.stl`, `.step` | Camera bar, revision 2 (the unit of the owner) | - |
 | `enclosure-v1-tower.stl`, `.step` | Tower, revision 1 (the unit of the owner): the board is on the tower | - |

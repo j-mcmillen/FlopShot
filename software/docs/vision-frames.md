@@ -15,10 +15,10 @@ Values that show "(first value)" are not measured. Change them when the camera g
 
 ## 2. Status
 
-**Status: draft, revision 2, 8 December 2026.** No code uses these definitions at this time. Revision 2 includes the results of an independent review and the owner decisions of 8 December 2026: the distance range 0.5 m to 0.7 m, the spirit level, the level reference and the definition of the spin rate.
+**Status: draft, revision 2, 8 December 2026.** Revision 2 includes the results of an independent review and the owner decisions of 8 December 2026: the distance range 0.5 m to 0.7 m, the spirit level, the level reference and the definition of the spin rate. The code uses these definitions: the analysis (`flopshot.analysis`: the reference step `reference.py` for the launch angles, the spin step `spin.py` for the spin rate and the spin axis), the fixture solver (`flopshot.calibration.fixture_solver`) and the synthetic shots (`flopshot.synth`).
 
 - Right-handed players only. Section 13 tells what changes for a left-handed player. It does not design that case.
-- The position of camera B relative to camera A is not designed. This document uses the symbol `b` (baseline). The examples use an assumed value (section 14).
+- The owner decided the position of camera B relative to camera A on 10 December 2026: a baseline of 0.25 m, each camera turned toward the other camera ([vision design](vision-design.md), sections 2 and 9.11). This document uses the symbol `b` (baseline). The examples use a simpler assumed value (section 14).
 - The sign of the spin axis is **not examined on OpenGolfSim**. The sign of the horizontal launch angle was examined with one shot on 11 December 2026 (section 10.2.1). Section 10.2 gives the full test.
 
 ## 3. Summary of the frames
@@ -100,8 +100,8 @@ Note: when the ball is far from the optical axis, the image of the ball is not a
 
 ### 4.4 Cases that fail
 
-- **Mirrored or turned image.** A camera or its driver can send a mirrored image, or an image turned by 180 degrees. These definitions are then not correct for that image. The camera probe (issue #26) and the camera calibration (task V3-T1) must find this. The capture app stores the image without a change (shot record format, section 5.4).
-- **Different image size.** The definitions apply to all sizes. The lens data apply only to the image size of the camera calibration. The analysis must reject an image with a different `width` or `height` (shot record format, section 5.4).
+- **Mirrored or turned image.** A camera or its driver can send a mirrored image, or an image turned by 180 degrees. These definitions are then not correct for that image. The camera probe (issue #26) and the camera calibration (task V3-T1) must find this. A camera that is mounted upside down has the setting `rotation` 180: the camera layer turns each frame by 180 degrees directly after it made the frame, and the files contain the turned image (shot record format, section 5.4). These definitions apply to the turned image. The capture app does not correct a mirrored image. The fixture solver refuses a camera that is not upright (`not_upright`, section 6.5).
+- **Different image size.** The definitions apply to all sizes. The lens data apply only to the image size of the camera calibration. The analysis does not use the camera calibration for an image with a different `width` or `height` (shot record format, section 5.4; [vision design](vision-design.md), sections 6.5 and 11.4).
 
 ## 5. Camera frames and the unit frame
 
@@ -286,7 +286,7 @@ Why the sign is correct: write `ω = |ω⊥| (cos α · b̂ + sin α · l̂) + (
 
 The part `cos α · l̂` is the lift. The part `sin α · (−b̂)` is the side force. A positive α gives a side force to the left of the ball (`−b̂`).
 To examine the sign of a spin vector, use `(ω × v) · (−b̂)`: positive is left. Do not use the Y component of `ω × v`: it gives an incorrect answer when the horizontal launch angle is not 0 (section 11.3).
-- An angle of more than 90 degrees, or less than −90 degrees, is top spin. A full swing or a chip does not give top spin. The quality step (task V1-T1) can flag it.
+- An angle of more than 90 degrees, or less than −90 degrees, is top spin. A full swing or a chip does not give top spin. The quality step gives a measured top spin the best status `estimated` for the spin rate and the spin axis ([vision design](vision-design.md), section 8.7.1, step 10).
 
 In words for a person: seen from behind the ball, the axis of rotation is a line through the ball. For pure back spin, it is horizontal. For a hook, its left end is lower than its right end.
 
@@ -319,7 +319,7 @@ Then use the formulas of section 8.2.
 
 Sources (read on 8 December 2026):
 
-- [The OpenGolfSim output document](opengolfsim-output.md) and the class `OpenGolfSimShot`. They are on the branch `tivoysasi/opengolfsimplugin` (pull request #62).
+- [The OpenGolfSim output document](opengolfsim-output.md) and the class `OpenGolfSimShot`. They were on the branch `tivoysasi/opengolfsimplugin` (pull request #62). The class is now `flopshot.output.opengolfsim.OpenGolfSimShot` on the main branch.
 - The OpenGolfSim facts in the vision plan, section 4.7.
 
 | FlopShot value | `OpenGolfSimShot` field | OpenGolfSim field | Unit conversion | Sign conversion | Examined on OpenGolfSim |
@@ -327,8 +327,8 @@ Sources (read on 8 December 2026):
 | `ball_speed_mps` | `ball_speed_mph` | `ballSpeed` (with `"unit": "imperial"`) | mph = m/s / 0.44704 | None | No. The unit is from the output document. |
 | `vla_deg` | `vertical_launch_angle_deg` | `verticalLaunchAngle` | None (degrees) | None. Positive is up. | No. The help pages give the range 0 to 45 degrees, which agrees with positive up. |
 | `hla_deg` | `horizontal_launch_angle_deg` | `horizontalLaunchAngle` | None (degrees) | None. OpenGolfSim positive is to the right. | Examined with one shot on 11 December 2026 (section 10.2.1): a negative angle went to the left. The full test of section 10.2 is not done. |
-| `spin_rate_rpm` | `spin_speed_rpm` | `spinSpeed` and `totalSpin` (same value) | None (RPM) | None | No. Until Vision 8 measures the spin, the analysis gives a spin rate from a model (task V4-T8), with the status `estimated`. |
-| `spin_axis_deg` | `spin_axis_deg` | `spinAxis` | None (degrees) | None. Positive is a hook (left), from the OpenGolfSim code example. | **No. Not examined on OpenGolfSim.** Until Vision 8, the spin axis has the status `none`. |
+| `spin_rate_rpm` | `spin_speed_rpm` | `spinSpeed` | None (RPM) | None | No. For a marked ball, the analysis measures the spin from the pattern (Vision 8, method `pattern`). For a different ball, or when that measurement gives no spin, the analysis gives a spin rate from a model (task V4-T8), with the status `estimated`. |
+| `spin_axis_deg` | `spin_axis_deg` | `spinAxis` | None (degrees) | None. Positive is a hook (left), from the OpenGolfSim code example. | **No. Not examined on OpenGolfSim.** Only a spin measured from a marked ball has a spin axis. The spin of the model has a spin axis with the status `none`. |
 | `club_speed_mps` | None | None | - | - | OpenGolfSim has no field for the club speed (vision plan, section 4.7). The output does not send it. |
 
 Notes:
@@ -599,7 +599,7 @@ This section tells what changes. It does not design the left-handed case.
 
 | Assumption | Why | Who confirms |
 | --- | --- | --- |
-| Camera B is parallel to camera A, at `t_unit_cam_b` = (0.10, 0, 0) m (baseline `b` = 0.10 m, toward the target). Used only in the optional image check of section 11.1. | The position of camera B is not designed. | Camera geometry study, task V2-T6 (#74) |
+| Camera B is parallel to camera A, at `t_unit_cam_b` = (0.10, 0, 0) m (baseline `b` = 0.10 m, toward the target). Used only in the optional image check of section 11.1. | A simple arrangement for a hand calculation. The decided arrangement (owner decision of 10 December 2026: 0.25 m, each camera turned toward the other) is in the vision design, section 9.11. | Camera geometry study, task V2-T6 (#74): done |
 | Each camera is installed upright: the top of the image is up in the scene. | The enclosure is not designed. The image directions of section 12 and the checks of section 6.5 use it. | Enclosure design |
 | The camera and its driver do not mirror or turn the image. | The definitions of section 4 use the image as the sensor gives it. | Camera probe, issue #26 |
 | OpenGolfSim positive horizontal launch angle is to the right. | The help pages do not give the sign. Most simulator software uses this sign. | Test of section 10.2 |

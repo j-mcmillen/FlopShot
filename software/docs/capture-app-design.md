@@ -31,7 +31,7 @@ The capture app has two jobs at this time:
 
 The capture app calculates the shot data of each shot after the capture (the live analysis, Vision 5, issue #90, section 16.1). The same analysis exists as a separate command (`flopshot-analyse`, Vision 4): it adds the shot data to the records of a recorded session.
 
-The capture app becomes the main FlopShot program later. A later version adds the shot calculation in the app. The link to OpenGolfSim exists (section 10.2); it sends the result of the live analysis of each shot. Section 16 tells how the design lets these functions connect without a rewrite.
+The capture app becomes the main FlopShot program later. The shot calculation in the app exists as the live analysis (section 16.1). The link to OpenGolfSim exists (section 10.2); it sends the result of the live analysis of each shot. Section 16 tells how the design lets these functions connect without a rewrite.
 
 ## 4. Decisions
 
@@ -66,8 +66,8 @@ flowchart LR
     CORE -- events --> UI[User interface<br/>Qt]
     UI -- user commands --> CORE
     CORE -- commands --> LINK
-    CORE -. later .-> ANA[Analysis:<br/>shot calculation]
-    ANA -. later .-> OUT[Outputs:<br/>OpenGolfSim<br/>(exists, section 10.2)]
+    CORE -. written shot records .-> ANA[Live analysis:<br/>shot calculation<br/>(section 16.1)]
+    ANA -. results .-> OUT[Outputs:<br/>OpenGolfSim<br/>(section 10.2)]
 ```
 
 | Part | Function |
@@ -113,6 +113,10 @@ The real cameras (OpenCV camera layer, `flopshot/cameras/opencv_layer.py`; statu
 | Ball gate commands | Section 9.2. Sends `ball present` and `ball absent`, so that `stop` never waits for their acknowledgement. | Send an arm command |
 | Arm commands | Section 9.1. Sends the tee watcher settings before an arm and the arm commands. | Send `stop` |
 | Stop command | Section 9.1. Sends only `stop`, at once. It does not wait for an arm job, for the tee watcher settings or for the acknowledgement of another command. | Send an arm command |
+| Link commands | The other requests to the controller that wait for an acknowledgement (for example `get`, `set`, `dump`). | Send an arm command |
+| Disk jobs | The check of the free disk space and the jobs of the calibration (section 16.1). | Change the state |
+| Live analysis | Section 16.1 (`core-live-analysis`). Analyses each written shot record. The warm-up of the spin step has a thread of its own (`core-spin-warm-up`). | Write files (the storage writer writes `analysis.json`) |
+| OpenGolfSim output | The worker of the OpenGolfSim output ([OpenGolfSim output](opengolfsim-output.md), section 5). All network work of the output. | Block the core |
 | Qt main thread | The windows | Capture work |
 
 The threads exchange data through queues only. The core keeps all the state, so the state needs no locks. The rings of the camera services are the only exception: the camera thread adds frames, and the core finds and takes frames. Each ring has a lock.
@@ -466,7 +470,7 @@ The health check (trigger mode with watch flashes):
 
 ## 10. Screens
 
-The app has a main window and these other windows: the start-session window, the settings window, the setup preview, the fault window and the shot browser. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
+The app has a main window and these other windows: the start-session window, the settings window, the setup preview, the fault window, the shot browser and the calibration window. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
 
 ### 10.1 Main window
 
@@ -484,6 +488,7 @@ The status row gives the connections, the free disk space, the tee indicator and
 | `FAULT - STOP NOT CONFIRMED` | A fault. The controller did not confirm the disarm yet. |
 | `MAYBE ARMED until 14:36:05 (not confirmed)` | The controller did not confirm the arm state (for example no `ack` of an arm command). The time is the end of the arm time. |
 | `FAULT - NOT ARMED` | A fault. The strobe is not armed. The fault window is open. |
+| `NOT ARMED (stopped)` | The state is "stopped", but the strobe is not armed and the arm state is confirmed (`armed` and `unconfirmed` are false). |
 | `NOT ARMED` | The strobe is not armed. |
 | `MAYBE ARMED until 14:36:05 (stop not confirmed)` | No session, or a new session before the controller confirmed the `stop` of the session start (section 9.1). The last session ended while the strobe was armed, and the controller did not confirm a stop. The text stays until 2 s after the end of the arm time, or until the controller confirms the arm state in the new session. |
 | `MAYBE ARMED (stop not confirmed)` | A new session. The controller did not confirm the `stop` of the session start yet (section 9.1). The app does not know the arm state: for example, a crashed app can leave the strobe armed. With a controller that is connected, this text stays for less than 1 s. |
@@ -592,6 +597,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
+| Calibration | The menu "Tools", "Calibration...". Two tabs: "Session calibration" and "Camera calibration" (code `ui/calibration_window.py`). [The camera calibration](calibration.md), section 10.1, gives the details. |
 
 The tabs of the settings window:
 
@@ -819,15 +825,26 @@ The check set has a version number. A change of a check increases it (shot recor
         README.md
         src/flopshot/
             link/          serial port, record parser, requests, clock relation
-            cameras/       camera interface, OpenCV camera layer, test camera layer
-            core/          assembler, checks, session, labels, arm manager
+            cameras/       camera interface, OpenCV camera layer, test camera layer, camera probe
+            core/          assembler, checks, session, labels, arm manager, tee watcher flow,
+                           live analysis
             storage/       writer and reader of the shot record format
             ui/            Qt windows
-            sim/           simulated controller
+            sim/           simulated controller, session player
             firmware/      firmware file check and firmware update (esptool)
+            runner/        headless runner flopshot-record, time test of the live analysis
+            teewatch/      tee watcher detector (section 18)
+            output/        OpenGolfSim output and flopshot-opengolfsim-send
+            analysis/      analysis of a shot record (flopshot-analyse)
+            calibration/   camera calibration, calibration store (flopshot-calibrate)
+            dataset/       index of the data root, statistics, export (shot browser)
+            labelling/     finder labels and review queue (no Qt)
+            vlm/           VLM labeller
+            synth/         synthetic frames and sessions (flopshot-synth)
+            benchmark/     benchmark of the analysis (flopshot-benchmark)
         tests/
 
-- The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
+- Only the package `ui` imports Qt. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
 - The firmware update (issue #195): `flopshot.firmware` checks a merged firmware file (`inspect_image`) and loads it (`update_firmware`), with the command `flopshot-firmware-update`. It refuses the update while the strobe is armed or a session runs, and also without a `hello` record, except for a silent USB Serial/JTAG port of the ESP32-S3 (USB 303A:1001: the recovery case). It sends `stop` (only after a `hello` record), releases the port, runs esptool in a separate process, and compares the version of the new `hello` record with the version of the file. It sends only `info`, `clock`, `status`, `shot` and `stop`. The host README (section "Firmware update") has the details. The settings tab of the app uses the same module (issue #195, part 2).
 - The test camera layer gives frames from files. The tests and the simulated controller use it.
 - The session player (`sim/play.py`, task V2-T7, issue #131) plays the records of a synthetic session as live shots: `flopshot-record --sim --play <session folder>` and `flopshot --sim --play <session folder>`. It is a part of the simulated controller and of the test cameras. It is not available without `--sim`: the tools refuse `--play` with `--port` or `--tcp`. The rules of the arm and of the ball gate (sections 7.3 and 9) do not change: the simulated controller starts a played shot only while it is armed, in READY, and with the ball gate open when the gate applies.
@@ -848,7 +865,7 @@ The check set has a version number. A change of a check increases it (shot recor
     - The app records what it gets: the checks of section 13 give the verdict. A shot without a flash fails `flash_count` and `flashes_in_exposure`. A `stop` before the end of the radar window fails `radar_data` (`missing` is more than 0).
     - The order of the `ack` of a `stop` and the shot lines (in the firmware the shot task has a higher priority than the console, so the order can change): `SimController` models both orders (`stop_shot_before_ack`, default `false` for `ack` first; `true` sends the shot lines and `state` `idle` before the `ack`). Not modelled: a microphone edge in the last millisecond before a `stop` (the firmware can lose it).
   - The new session has the synthetic mark of the source with `played`, and each record has `truth.json` with the moved times (shot record format sections 6.1 and 13.5). It does not mix with real sessions in the statistics.
-- GitHub Actions runs ruff and pytest on Windows for each pull request that changes `software/host/`.
+- GitHub Actions runs ruff and pytest on Windows for each pull request that changes `software/host/` (workflow `host.yml`: the tiers "Light" and "Changed"). All tests run each day on `main` (workflow `host-full.yml`, the tier "Full"). The host README, section "The tiers of the tests", gives the tiers.
 
 ## 15. Tests
 

@@ -10,8 +10,8 @@ An STE checker tool did not examine the text.
 ## 2. Status
 
 The controller firmware exists at version 0.6.1, with protocol version 4 of [the controller link](controller-link.md) (section 9). No person operated it with the timing and strobe board at this time. [The firmware README](../firmware/README.md) gives the status.
-The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. The capture app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. [The capture app design](capture-app-design.md), sections 7.3, 9.2 and 18, gives the tee watcher. It does not calculate the shot data at this time. [The capture app README](../host/README.md) gives the status.
-The vision software and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](vision-plan.md) gives their design outline and their milestones.
+The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. The capture app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. [The capture app design](capture-app-design.md), sections 7.3, 9.2 and 18, gives the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. [The capture app README](../host/README.md) gives the status.
+The vision software (the analysis) and the OpenGolfSim output are on the main branch. All the numbers of the analysis are calculations on synthetic images: no person operated it with real shots. [The vision plan](vision-plan.md) gives their design outline and their milestones.
 This document gives the functions that the software must have.
 
 ## 3. Parts of the software
@@ -25,9 +25,11 @@ The computer software has these packages (Python package `flopshot`):
 
 | Package | Function | Status |
 | --- | --- | --- |
-| Capture app (`flopshot.link`, `flopshot.cameras`, `flopshot.core`, `flopshot.storage`, `flopshot.ui`, `flopshot.runner`, `flopshot.sim`, `flopshot.dataset`) | Records the shots and shows if each capture was successful. Shot browser, statistics and data set export. | Exists. [The capture app design](capture-app-design.md). |
-| Analysis (`flopshot.analysis`) | Gets each completed record and calculates the shot data. Writes the analysis result (`analysis.json`) in the record folder. Does not change the raw files. | Plan. No code exists. [The vision plan](vision-plan.md), section 4. Design: [the vision design](vision-design.md) and [the vision frames](vision-frames.md). Result format: [the shot record format](shot-record-format.md#12-analysis-result-analysisjson), section 12. |
-| Outputs (`flopshot.output`) | Get the shot data of the analysis result. The first output is the OpenGolfSim output. | Pull request #62 (not merged). |
+| Capture app (`flopshot.link`, `flopshot.cameras`, `flopshot.core`, `flopshot.storage`, `flopshot.ui`, `flopshot.runner`, `flopshot.sim`, `flopshot.dataset`, `flopshot.teewatch`, `flopshot.firmware`) | Records the shots and shows if each capture was successful. Shot browser, statistics and data set export. Tee watcher. Firmware update. | Exists. [The capture app design](capture-app-design.md). |
+| Analysis (`flopshot.analysis`) | Gets each completed record and calculates the shot data. Writes the analysis result (`analysis.json`) in the record folder. Does not change the raw files. | Exists. Examined only on synthetic images. [The vision plan](vision-plan.md), section 4. Design: [the vision design](vision-design.md) and [the vision frames](vision-frames.md). Result format: [the shot record format](shot-record-format.md#12-analysis-result-analysisjson), section 12. |
+| Calibration (`flopshot.calibration`) | The camera calibration (command `flopshot-calibrate`) and the session calibration with the calibration fixture. | Exists. [The camera calibration](calibration.md). |
+| Outputs (`flopshot.output`) | Get the shot data of the analysis result. The first output is the OpenGolfSim output. | Exists. [The OpenGolfSim output](opengolfsim-output.md). |
+| Vision tools (`flopshot.synth`, `flopshot.benchmark`, `flopshot.labelling`, `flopshot.vlm`) | Synthetic sessions, the benchmarks, the image labels and the VLM labeller. | Exist. [The capture app README](../host/README.md). |
 
 The analysis and the outputs are the "record consumers" of [the capture app design](capture-app-design.md), section 16.
 
@@ -74,7 +76,7 @@ The computer software must do these functions:
 - Calculate the speed of the club and the speed of the ball from the radar data.
 - Compare the values from the images with the values from the side radar.
 - Give an estimated spin rate from a model until the milestone Vision 8 measures the spin (task V4-T8, issue #150). The estimated value is never a measured value.
-- Calculate the measured spin of the ball in a later version (milestone Vision 8).
+- Calculate the measured spin of the ball (milestone Vision 8). At this time the analysis measures the spin of a marked ball, examined only on synthetic images.
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.
 - Do the session calibration with the calibration fixture at the start of each session.
