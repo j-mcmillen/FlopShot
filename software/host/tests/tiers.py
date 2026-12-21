@@ -23,8 +23,10 @@ How ``select`` finds the test files of a change:
    inside a function). This gives, for each test file, all the modules that it can load.
 2. A changed module selects each test file that can load it. A changed test file selects itself
    and each test file that imports it. A changed helper module of ``tests`` selects each test
-   file that imports it. A module of ``tests`` that ``conftest.py`` imports counts for each test
-   file.
+   file that imports it (also ``helpers.py``). A module of ``tests`` that ``conftest.py`` imports
+   counts for each test file. The modules of the app that ``conftest.py`` imports count for no
+   test file, also not for a test file that imports a name from ``conftest.py``: a test file that
+   uses a fixture of ``conftest.py`` loads the part of the app itself (``dependencies``).
 2a. A changed module of ``src/flopshot`` that no test file can load (for example a new module
    that only a command runs) selects the test files of its nearest package: the module itself if
    it is a package, then each package above it, down to the package below ``flopshot``. A test
@@ -38,18 +40,32 @@ How ``select`` finds the test files of a change:
 3. A changed file of ``src/flopshot`` that is not a Python file (data of a package) counts as a
    change of each module of its folder (thus rule 2a applies to these modules). A Python module
    of ``src/flopshot`` that is gone selects ALL test files: a test file that still imports it
-   must run, and the import graph of the new state does not show that test file.
+   must run, and the import graph of the new state does not show that test file. A data file in a
+   folder with no Python module counts as a change of the module that reads the folder
+   (``DATA_FOLDERS``); a folder that is not in this list selects ALL test files.
 4. A change that this method cannot follow selects ALL test files: ``flopshot/__init__.py``,
-   ``conftest.py``, this module
-   and its lists, ``pyproject.toml``, ``uv.lock``, the workflows, the example records of
-   ``software/docs/examples``, and each file of ``software/host`` that is not known.
+   ``conftest.py``, this module and its lists, ``pyproject.toml``, ``uv.lock``, the workflows,
+   the actions of ``.github/actions``, and each file of ``software/host`` that is not known.
 5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
    sources as text (the scans of the safety rules in ``test_core_safety.py``, and the check of
    ``test_core_set.py`` that no source file names the core set of frames).
 6. A file out of ``software/host`` that a test reads (``READ_BY_TESTS``) selects its test files.
+   An entry that ends with ``/`` is a folder: each file below it selects the test files.
+6a. A file of the example record (``EXAMPLE_RECORD``) selects the test files that make a path to
+   the record (``example_readers`` finds them, no list is necessary). A document (``*.md``) and
+   ``make_example.py`` of ``software/docs/examples``, out of the record, select no test. Each
+   other file of ``software/docs/examples`` (for example a new record) selects ALL test files.
 7. A data file of ``tests/data`` (the core set of frames) counts as a change of the module
    that reads it (``core_set.py``).
 8. Other files out of these folders (documents, firmware, hardware) select no test.
+
+How ``example_readers`` finds a path (``outside_paths``): it computes the path expressions of the
+Python files of ``tests`` that start from ``__file__`` (``Path(__file__).resolve().parents[2] /
+"docs"``), also through a name of the module and a name that comes from another module of
+``tests``. A test of ``test_tiers.py`` uses the same function: each path out of ``software/host``
+must have an entry in rule 6 or 6a, and a path that the function cannot compute is an error. It
+does not see a path that a module of ``src/flopshot`` makes, a path from the current folder, or
+the name of a file that a function gets as an argument.
 
 Limits of the method. It sees an import by name at run time only when the module name is a
 text constant. It does not see a subprocess, and not the packages above an imported module
@@ -68,6 +84,8 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 HOST = Path(__file__).resolve().parents[1]
@@ -88,15 +106,38 @@ DEFAULT_FILE_S = 10.0
 
 #: Paths (relative to the repository, POSIX) whose change selects all test files.
 ALL_PREFIXES = (
-    "software/docs/examples/",
     ".github/workflows/host",
+    ".github/actions/",
 )
 #: Files out of ``software/host`` that tests read (relative to the repository), with their test
-#: files. The path filter of the workflow host.yml has the same paths.
+#: files. A path that ends with ``/`` is a folder with all its files. The path filter of the
+#: workflow host.yml has the same paths (a folder with ``**`` at the end).
 READ_BY_TESTS = {
+    "hardware/ball-marking-jig/dot-pattern-a1.json": (
+        "test_analysis_spin.py",
+        "test_synth_marked_dotset.py",
+    ),
+    "software/docs/camera-geometry-study/": ("test_synth_study_unit.py",),
+    "software/docs/capture-app-design.md": ("test_runner_livetime.py",),
     "software/firmware/main/main.c": ("test_firmware_image.py",),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
-    "software/docs/shot-record-format.md": ("test_analysis_result.py",),
+    "software/docs/shot-record-format.md": (
+        "test_analysis_result.py",
+        "test_storage_annotations.py",
+    ),
+    # The path comes from the command of the study (``default_out``), not from the test file.
+    "software/docs/vision-flash-pattern-study/contract.md": ("test_flashpattern_study.py",),
+}
+#: The examples of the documents, and the example record in them that many tests read.
+EXAMPLES = "software/docs/examples/"
+EXAMPLE_RECORD = EXAMPLES + "shot-record/2026-12-20_143005_example/"
+#: A file with this name in ``EXAMPLES`` makes the example again. No test runs it.
+EXAMPLE_MAKER = "make_example.py"
+#: The folders of ``src/flopshot`` with data and no Python module (relative to ``src``), with the
+#: Python file that reads them (also relative to ``src``). Not the module name: ``_imports``
+#: counts a module name as text as an import, and each test file loads this module.
+DATA_FOLDERS = {
+    "flopshot/analysis/patterns": "flopshot/analysis/pattern.py",
 }
 #: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
 #: A changed data file selects each test file that imports this module.
@@ -213,6 +254,22 @@ def _imports(path: Path, name: str, known: dict[str, Path]) -> set[str]:
     return found
 
 
+def closure(
+    start: str, direct: Mapping[str, Iterable[str]], stop: tuple[str, ...] = ()
+) -> set[str]:
+    """The modules that ``start`` loads through the imports ``direct``. The imports of a module
+    of ``stop`` are not followed."""
+    seen: set[str] = set()
+    todo = [start]
+    while todo:
+        for dep in direct.get(todo.pop(), ()):
+            if dep not in seen:
+                seen.add(dep)
+                if dep not in stop:
+                    todo.append(dep)
+    return seen
+
+
 @functools.cache
 def dependencies() -> dict[str, frozenset[str]]:
     """For each test file (its module name): the modules that it can load through its imports,
@@ -220,27 +277,212 @@ def dependencies() -> dict[str, frozenset[str]]:
     known = _modules()
     direct = {name: _imports(path, name, known) for name, path in known.items()}
 
-    def closure(start: str) -> set[str]:
-        seen: set[str] = set()
-        todo = [start]
-        while todo:
-            for dep in direct.get(todo.pop(), ()):
-                if dep not in seen:
-                    seen.add(dep)
-                    todo.append(dep)
-        return seen
-
     # Each test file can use the fixtures of conftest.py. The modules of tests/ that conftest.py
     # imports (also inside a fixture: the arm command check of test_core_safety) thus count for
     # each test file. The modules of the app that conftest.py imports do not: a test file that
     # uses such a fixture imports the simulated controller and the link itself (review of the
     # tiers, 12 December 2026), and with them each change of those parts would select all files.
+    # For the same reason the imports of conftest.py are not followed for a test file that
+    # imports a name from it (``ClientFactory``). A test of test_tiers.py checks these files.
     shared = {dep for dep in direct.get("conftest", ()) if not dep.startswith("flopshot")}
     out: dict[str, frozenset[str]] = {}
     for name in known:
         if name.startswith("test_"):
-            out[name] = frozenset((closure(name) | shared) - {name})
+            out[name] = frozenset((closure(name, direct, ("conftest",)) | shared) - {name})
     return out
+
+
+# --------------------------------------------------------------------------- the paths of tests
+
+#: These two modules work with each path of the repository: they are not examined.
+PATH_TOOLS = ("tiers", "test_tiers")
+
+
+@dataclass(frozen=True)
+class _Partial:
+    """A path expression with a known start (``path``) and an end that is not known."""
+
+    path: Path
+
+
+@dataclass(frozen=True)
+class OutsidePath:
+    """A path of a file of ``tests`` that is out of ``software/host`` and in the repository."""
+
+    path: str  #: relative to the repository, POSIX ("" is the repository itself)
+    complete: bool  #: False: the expression goes on with a part that is not known
+    line: int
+
+
+class _Paths:
+    """Computes the path expressions of one module of ``tests``, without running it."""
+
+    def __init__(self, path: Path, module_of: Callable[[str], _Paths | None]) -> None:
+        self.file = path
+        self.tree = ast.parse(path.read_text(encoding="utf-8"))
+        self.module_of = module_of
+        self.names: dict[str, object] = {}
+        self.modules: dict[str, _Paths] = {}
+        self.definitions: set[int] = set()  # the values of the names below: no use of the path
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if other := module_of(alias.name):
+                        self.modules[alias.asname or alias.name] = other
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                other = module_of(node.module or "")
+                if other is not None:
+                    for alias in node.names:
+                        if alias.name in other.names:
+                            self.names[alias.asname or alias.name] = other.names[alias.name]
+        for node in self.tree.body:
+            targets = node.targets if isinstance(node, ast.Assign) else []
+            if isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets = [node.target]
+            if len(targets) == 1 and isinstance(targets[0], ast.Name):
+                value = self.value(node.value)
+                if value is not None:
+                    self.names[targets[0].id] = value
+                    self.definitions.add(id(node.value))
+
+    def value(self, node: ast.AST) -> object:
+        """A ``Path``, a ``_Partial``, a text, or None (not known)."""
+        if isinstance(node, ast.Constant):
+            return node.value if isinstance(node.value, str) else None
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load):
+                return None
+            return str(self.file) if node.id == "__file__" else self.names.get(node.id)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return self._join(self.value(node.left), [node.right])
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id in self.modules:
+                return self.modules[node.value.id].names.get(node.attr)
+            base = self.value(node.value)
+            if node.attr == "parent" and isinstance(base, Path):
+                return base.parent
+            return None
+        if isinstance(node, ast.Subscript):
+            of, index = node.value, node.slice
+            if isinstance(of, ast.Attribute) and of.attr == "parents":
+                base = self.value(of.value)
+                if isinstance(base, Path) and isinstance(index, ast.Constant):
+                    parents = base.parents
+                    if isinstance(index.value, int) and index.value < len(parents):
+                        return parents[index.value]
+            return None
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "Path" and node.args:
+                first = self.value(node.args[0])
+                if isinstance(first, str):
+                    first = Path(first)
+                return self._join(first, node.args[1:])
+            if isinstance(node.func, ast.Attribute):
+                base = self.value(node.func.value)
+                if node.func.attr in ("resolve", "absolute") and isinstance(base, Path | _Partial):
+                    return base
+                if node.func.attr == "joinpath":
+                    return self._join(base, node.args)
+        return None
+
+    def _join(self, base: object, parts: Iterable[ast.AST]) -> object:
+        for part in parts:
+            if not isinstance(base, Path):
+                break
+            more = self.value(part)
+            if isinstance(more, str | Path):
+                base = Path(os.path.normpath(base / more))  # also without a part ".."
+            else:
+                base = _Partial(base)
+        return base if isinstance(base, Path | _Partial) else None
+
+    def uses(self) -> list[tuple[Path | None, bool, int]]:
+        """(path, complete, line) of each largest path expression. The definition of a name at
+        the top of the module is not a use, a use of the name is one. The path is None for a
+        ``__file__`` that is in no path expression."""
+        out: list[tuple[Path | None, bool, int]] = []
+
+        def visit(node: ast.AST) -> None:
+            if id(node) in self.definitions:
+                return
+            value = self.value(node) if isinstance(node, ast.expr) else None
+            if isinstance(value, Path) and value.is_absolute():
+                out.append((value, True, node.lineno))
+                return
+            if isinstance(value, _Partial) and value.path.is_absolute():
+                out.append((value.path, False, node.lineno))
+                return
+            if isinstance(node, ast.Name) and node.id == "__file__":
+                out.append((None, False, node.lineno))
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+
+        visit(self.tree)
+        return out
+
+
+@functools.cache
+def outside_paths() -> dict[str, tuple[OutsidePath, ...]]:
+    """For each module of ``tests``: the paths in it that go out of ``software/host``. A
+    ``__file__`` that the method cannot follow gives the repository itself, not complete."""
+    files = {path.stem: path for path in TESTS.glob("*.py")}
+    made: dict[str, _Paths | None] = {}
+
+    def module_of(name: str) -> _Paths | None:
+        if name not in files:
+            return None
+        if name not in made:
+            made[name] = None  # two modules that import each other: the names are not known
+            made[name] = _Paths(files[name], module_of)
+        return made[name]
+
+    out: dict[str, tuple[OutsidePath, ...]] = {}
+    for name in sorted(files):
+        if name in PATH_TOOLS:
+            continue
+        found: list[OutsidePath] = []
+        module = module_of(name)
+        for path, complete, line in module.uses() if module else ():
+            if path is None:
+                found.append(OutsidePath("", False, line))
+            elif path.is_relative_to(REPO) and not path.is_relative_to(HOST):
+                rel = path.relative_to(REPO).as_posix()
+                found.append(OutsidePath("" if rel == "." else rel, complete, line))
+        out[name] = tuple(found)
+    return out
+
+
+def example_readers() -> set[str]:
+    """The test files that make a path to the example record, or that import a module of
+    ``tests`` that does it (a rig, or another test file)."""
+    record = EXAMPLE_RECORD.rstrip("/")
+    readers = {
+        name
+        for name, paths in outside_paths().items()
+        # Also a path to a folder above the record: the test can go down to the record. Not the
+        # repository itself: test_tiers.py has the list of the files that are permitted to use it.
+        if any(f"{p.path}/".startswith(EXAMPLE_RECORD) or _is_above(p.path, record) for p in paths)
+    }
+    return {
+        test + ".py" for test, deps in dependencies().items() if test in readers or deps & readers
+    }
+
+
+def _is_above(folder: str, path: str) -> bool:
+    return bool(folder) and path.startswith(folder + "/")
+
+
+def readers_of(path: str) -> set[str] | None:
+    """The test files of ``READ_BY_TESTS`` for a path, or None if the path has no entry."""
+    names = [
+        tests
+        for entry, tests in READ_BY_TESTS.items()
+        if path == entry or (entry.endswith("/") and path.startswith(entry))
+    ]
+    return {name for tests in names for name in tests} if names else None
+
+
+# --------------------------------------------------------------------------- the selection
 
 
 def all_test_files() -> list[str]:
@@ -258,9 +500,20 @@ def select(changed: list[str]) -> tuple[list[str], str]:
         s = p.as_posix()
         if s in ALL_FILES or s.startswith(ALL_PREFIXES):
             return tests, f"all: {s} changed"
-        if s in READ_BY_TESTS:
-            chosen |= set(READ_BY_TESTS[s]) & set(tests)
+        readers = readers_of(s)
+        if readers is not None:
+            chosen |= readers & set(tests)
             continue
+        if s.startswith(EXAMPLE_RECORD):
+            try:
+                chosen |= example_readers()
+            except (SyntaxError, UnicodeDecodeError) as exc:
+                return tests, f"all: a file does not parse ({exc})"
+            continue
+        if s.startswith(EXAMPLES):
+            if p.suffix == ".md" or p.name == EXAMPLE_MAKER:
+                continue
+            return tests, f"all: {s} is not in the example record"
         if not s.startswith("software/host/"):
             continue  # documents, firmware, hardware: no test of the capture app
         rel = PurePosixPath(*p.parts[2:])
@@ -277,6 +530,9 @@ def select(changed: list[str]) -> tuple[list[str], str]:
                 # Data of a package: each module of its folder.
                 folder = (REPO / s).parent.resolve()
                 mods = {n for n, path in known.items() if path.parent.resolve() == folder}
+                reader = DATA_FOLDERS.get(PurePosixPath(*rel.parts[1:-1]).as_posix())
+                if not mods and reader is not None:
+                    mods = {n for n, path in known.items() if path == SRC / reader}
                 if not mods:
                     return tests, f"all: {s} is not in a known package"
                 changed_modules |= mods

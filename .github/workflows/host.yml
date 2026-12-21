@@ -13,21 +13,37 @@ on:
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # The document and the script of the examples: no test reads them.
+      - "!software/docs/examples/*/*.md"
+      - "!software/docs/examples/*/make_example.py"
       # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "hardware/ball-marking-jig/dot-pattern-a1.json"
+      - "software/docs/camera-geometry-study/**"
+      - "software/docs/capture-app-design.md"
       - "software/docs/shot-record-format.md"
+      - "software/docs/vision-flash-pattern-study/contract.md"
       - "software/firmware/main/main.c"
       - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
+      - ".github/actions/**"
   push:
     branches: [main]
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # The document and the script of the examples: no test reads them.
+      - "!software/docs/examples/*/*.md"
+      - "!software/docs/examples/*/make_example.py"
       # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "hardware/ball-marking-jig/dot-pattern-a1.json"
+      - "software/docs/camera-geometry-study/**"
+      - "software/docs/capture-app-design.md"
       - "software/docs/shot-record-format.md"
+      - "software/docs/vision-flash-pattern-study/contract.md"
       - "software/firmware/main/main.c"
       - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
+      - ".github/actions/**"
 
 permissions:
   contents: read

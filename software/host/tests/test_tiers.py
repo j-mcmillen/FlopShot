@@ -29,19 +29,226 @@ def test_a_document_or_the_firmware_selects_no_test() -> None:
 def test_a_file_out_of_the_app_that_a_test_reads_selects_that_test(
     path: str, tests: tuple[str, ...], all_files: list[str]
 ) -> None:
-    """The file exists, its name is in the text of each of its test files, and it selects them."""
-    assert (tiers.REPO / path).is_file()
+    """The file (or the folder, with ``/`` at the end) exists, its name is in the text of each of
+    its test files, and it selects them."""
+    if path.endswith("/"):
+        assert (tiers.REPO / path).is_dir()
+        changed = path + "a/file.csv"
+    else:
+        assert (tiers.REPO / path).is_file()
+        changed = path
     for name in tests:
         assert name in all_files
         assert Path(path).name in (tiers.TESTS / name).read_text(encoding="utf-8")
-    files, _ = tiers.select([path])
+    files, _ = tiers.select([changed])
     assert files == sorted(tests)
 
 
 def test_the_workflow_starts_for_each_file_that_a_test_reads() -> None:
-    workflow = (tiers.REPO / ".github" / "workflows" / "host.yml").read_text(encoding="utf-8")
-    for path in tiers.READ_BY_TESTS:
-        assert workflow.count(f'- "{path}"') == 2, path  # pull_request and push
+    path = tiers.REPO / ".github" / "workflows" / "host.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    needed = {read + "**" if read.endswith("/") else read for read in tiers.READ_BY_TESTS}
+    needed |= {tiers.EXAMPLES + "**", ".github/actions/**", HOST + "**"}
+    for event in ("pull_request", "push"):
+        paths = workflow[True][event]["paths"]  # "on" is True in YAML 1.1
+        assert needed <= set(paths), event
+        assert len(paths) == len(set(paths))
+        # A change of only these files selects no test. A later pattern wins.
+        for name in ("*.md", tiers.EXAMPLE_MAKER):
+            without = f"!{tiers.EXAMPLES}*/{name}"
+            assert paths.index(without) > paths.index(tiers.EXAMPLES + "**"), event
+
+
+#: The modules of ``tests`` that use the folder of the repository itself, with the reason why no
+#: file of it is read.
+USES_THE_REPOSITORY_FOLDER = {
+    "test_render_cache": "makes sure that the cache folder is not in the repository",
+}
+
+
+def _faults_of_the_paths(module: str, users: set[str]) -> list[str]:
+    """The paths of a module of ``tests`` that go out of ``software/host`` and have no entry for
+    each test file of ``users``."""
+    faults = []
+    for use in tiers.outside_paths()[module]:
+        where = f"tests/{module}.py line {use.line}: '{use.path}'"
+        if not use.path or use.path == "software":
+            if not use.complete or module not in USES_THE_REPOSITORY_FOLDER:
+                faults.append(f"{where}: this check cannot follow the path")
+            continue
+        path = tiers.REPO / use.path
+        folder = use.path + "/" if path.is_dir() or not use.complete else use.path
+        if folder.startswith(tiers.EXAMPLES):
+            missing = users - {name.removesuffix(".py") for name in tiers.example_readers()}
+        else:
+            readers = tiers.readers_of(folder) or set()
+            missing = users - {name.removesuffix(".py") for name in readers}
+        if missing:
+            faults.append(f"{where}: no entry for {sorted(missing)}")
+    return faults
+
+
+def test_each_path_out_of_the_app_in_a_test_file_has_an_entry() -> None:
+    """Each test file that makes a path to a file out of ``software/host`` is a reader of that
+    path in ``READ_BY_TESTS``, or a reader of the example record. A path in a helper module (a
+    rig) counts for each test file that can load the helper. A folder needs an entry for the
+    folder. The text of ``tiers.py`` tells the limits (``outside_paths``)."""
+    faults: list[str] = []
+    for module in tiers.outside_paths():
+        if module.startswith("test_"):
+            users = {module}
+        else:
+            users = {test for test, deps in tiers.dependencies().items() if module in deps}
+        faults += _faults_of_the_paths(module, users)
+    assert not faults, "\n".join(faults)
+
+
+def test_the_check_of_the_paths_finds_a_path_without_an_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the entries of ``READ_BY_TESTS`` the check finds each file of the issue #343."""
+    monkeypatch.setattr(tiers, "READ_BY_TESTS", {})
+    for module, path in (
+        ("test_analysis_spin", "hardware/ball-marking-jig/dot-pattern-a1.json"),
+        ("test_synth_marked_dotset", "hardware/ball-marking-jig/dot-pattern-a1.json"),
+        ("test_runner_livetime", "software/docs/capture-app-design.md"),
+        ("test_synth_study_unit", "software/docs/camera-geometry-study/views.csv"),
+        ("test_storage_annotations", "software/docs/shot-record-format.md"),
+        ("test_analysis_result", "software/docs/shot-record-format.md"),
+        ("test_firmware_image", "software/firmware/main/main.c"),
+    ):
+        assert any(f"'{path}': no entry" in f for f in _faults_of_the_paths(module, {module})), path
+
+
+def test_the_paths_of_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The forms of a path that ``outside_paths`` computes, and the forms that it reports as not
+    complete."""
+    tests = tmp_path / "software" / "host" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "rig.py").write_text(
+        "from pathlib import Path\n"
+        "DOCS = Path(__file__).resolve().parents[2] / 'docs'\n"
+        "RECORD: Path = DOCS / 'record'\n",
+        encoding="utf-8",
+    )
+    (tests / "test_a.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "import rig\n"
+        "from rig import RECORD as R\n"
+        "ROOT = Path(__file__).parent.parent.parent.parent\n"
+        "HERE = Path(__file__).resolve().parents[1]\n"
+        "def test_1(name):\n"
+        "    (R / 'a.json').read_text()\n"
+        "    rig.DOCS.joinpath('b', 'c.md').is_file()\n"
+        "    open(HERE / '..' / 'firmware' / 'd.c')\n"
+        "    Path(ROOT, 'hardware', 'e.csv')\n"
+        "    R.parent / 'f.md'\n"
+        "    HERE / 'src' / name\n"
+        "    Path('relative') / 'g'\n"
+        "    ROOT / name\n"
+        "    rig.DOCS / f'{name}.csv' / 'h'\n"
+        "    os.path.dirname(__file__)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(tiers, "REPO", tmp_path)
+    monkeypatch.setattr(tiers, "HOST", tmp_path / "software" / "host")
+    monkeypatch.setattr(tiers, "TESTS", tests)
+    paths = tiers.outside_paths.__wrapped__()
+    assert paths["rig"] == ()  # the definition of a name is no use
+    assert [(p.line, p.path, p.complete) for p in paths["test_a"]] == [
+        (8, "software/docs/record/a.json", True),
+        (9, "software/docs/b/c.md", True),
+        (10, "software/firmware/d.c", True),
+        (11, "hardware/e.csv", True),
+        (12, "software/docs/f.md", True),
+        (15, "", False),
+        (16, "software/docs", False),
+        (17, "", False),
+    ]
+
+
+def test_a_file_of_the_example_record_selects_its_readers(all_files: list[str]) -> None:
+    """Each test file that names the record or imports ``EXAMPLE`` (a search in the text, not the
+    method of ``tiers.py``), and each test file that imports such a module."""
+    record = Path(tiers.EXAMPLE_RECORD).name
+    texts = {p.stem: p.read_text(encoding="utf-8") for p in tiers.TESTS.glob("*.py")}
+    reading = {
+        name
+        for name, text in texts.items()
+        if name not in (*tiers.PATH_TOOLS, "helpers", "conftest")
+        and (
+            any("import" in ln and "EXAMPLE" in ln.split() for ln in _words(text))
+            or f'/ "{record}"' in text
+            or f"/{record}" in text
+        )
+    }
+    assert {"dataset_rig", "test_basics", "test_dataset_shotdata", "test_sim"} <= reading
+    needed = {
+        test + ".py"
+        for test, deps in tiers.dependencies().items()
+        if test in reading or deps & reading
+    }
+    for path in ("session.json", "records/0001_shot/cam_a_0.png", "a_new_file.md"):
+        files, reason = tiers.select([tiers.EXAMPLE_RECORD + path])
+        assert needed == set(files), reason
+    assert len(needed) < len(all_files) / 2
+    assert (tiers.REPO / tiers.EXAMPLE_RECORD / "session.json").is_file()
+
+
+def _words(text: str) -> list[str]:
+    return [line.replace(",", " ") for line in text.splitlines()]
+
+
+def test_the_documents_of_the_examples_select_no_test(all_files: list[str]) -> None:
+    folder = tiers.EXAMPLES + "shot-record/"
+    for name in ("README.md", tiers.EXAMPLE_MAKER):
+        assert (tiers.REPO / folder / name).is_file()
+        assert tiers.select([folder + name])[0] == []
+    # A new record: no rule knows its readers.
+    files, reason = tiers.select([folder + "2027-01-01_120000_new/session.json"])
+    assert files == all_files, reason
+
+
+def test_each_data_folder_of_the_app_has_its_reader(all_files: list[str]) -> None:
+    """Each folder of the app with a data file and no Python module is in ``DATA_FOLDERS``. The
+    reader names the folder and each file. A folder that is not in the list selects all tests."""
+    data = {
+        p
+        for p in (tiers.SRC / "flopshot").rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts and not any(p.parent.glob("*.py"))
+    }
+    folders = {p.parent.relative_to(tiers.SRC).as_posix() for p in data}
+    assert folders == set(tiers.DATA_FOLDERS)
+    for path in data:
+        folder = path.parent.relative_to(tiers.SRC).as_posix()
+        reader = tiers.SRC / tiers.DATA_FOLDERS[folder]
+        text = reader.read_text(encoding="utf-8")
+        assert f'"{path.parent.name}"' in text and f'"{path.name}"' in text
+        files, reason = tiers.select([path.relative_to(tiers.REPO).as_posix()])
+        assert files == tiers.select([reader.relative_to(tiers.REPO).as_posix()])[0]
+        assert len(files) < len(all_files), reason
+    assert "test_analysis_spin.py" in files
+    files, reason = tiers.select([HOST + "src/flopshot/analysis/new_folder/table.json"])
+    assert files == all_files, reason
+
+
+def test_the_helpers_do_not_bring_the_imports_of_conftest() -> None:
+    """``helpers.py`` does not import ``conftest`` and the reverse (issue #349). A test file that
+    imports a name from ``conftest.py`` loads the simulated controller and the link itself:
+    ``dependencies`` does not follow the imports of ``conftest.py``."""
+    known = tiers._modules()
+    direct = {n: tiers._imports(known[n], n, known) for n in ("helpers", "conftest")}
+    assert "conftest" not in direct["helpers"] and "helpers" not in direct["conftest"]
+    # No module name as one text constant: it counts as an import of this file.
+    sim, link = (f"{tiers.TOP_PACKAGE}.{name}" for name in ("sim.server", "link.client"))
+    assert sim not in tiers.dependencies()["test_storage_reader"]
+    users = [test for test, deps in tiers.dependencies().items() if "conftest" in deps]
+    assert users, "no test file imports conftest: remove this part of the test"
+    for test in users:
+        used = tiers.dependencies()[test]
+        assert {sim, link} <= used, test
+        assert "sim_setup" not in (tiers.TESTS / f"{test}.py").read_text(encoding="utf-8")
 
 
 def test_a_later_push_to_a_pull_request_cancels_only_the_runs_of_that_pull_request() -> None:
@@ -82,8 +289,9 @@ def test_each_change_of_the_app_selects_the_scans_of_the_sources() -> None:
         HOST + "tests/conftest.py",
         HOST + "tests/tiers.py",
         HOST + "tests/light_tests.txt",
-        "software/docs/examples/shot-record/2026-12-20_143005_example/session.json",
+        "software/docs/examples/a_file_that_is_not_known.json",
         ".github/workflows/host.yml",
+        ".github/actions/render-cache/action.yml",
         HOST + "a_new_file_that_is_not_known.cfg",
         HOST + "src/flopshot/__init__.py",
     ],
