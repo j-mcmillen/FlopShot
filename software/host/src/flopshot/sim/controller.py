@@ -1023,6 +1023,11 @@ class SimController:
             wait = max(0.0, (self._idle_due_us - self.clock.now_us()) / 1e6) + 0.01
 
             def later() -> _Result:
+                due = self._idle_due_us
+                if due is not None and self.clock.now_us() >= due:
+                    # The time of IDLE came during the wait. The thread of the sequencer did not
+                    # do it yet (it possibly runs this line: _run_console).
+                    self._idle_now()
                 if self._idle_due_us is not None or self.armed:
                     return _Result(False, cfg.WATCH_IDLE_ONLY)
                 return self._apply_set(args)
