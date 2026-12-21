@@ -78,9 +78,9 @@ COUNT_MARGIN_FRACTION = 0.03
 #: Stage 1, the early stop (detector 1.9.0, issue #370; only with ``radius_margin``): a candidate
 #: of ``RUNAWAY_FROM`` discs or more with a disc larger than ``RUNAWAY_RADIUS_FACTOR`` x
 #: ``r_max`` shows that the area is not a chain. The straight side of a bar, a tee or a club pulls
-#: the discs to very large radii. One disc or two discs on a long chain can do the same, thus the
-#: test starts at three (vision-design.md section 7.3, step 12, gives the measurements).
-RUNAWAY_FROM = 3
+#: the discs to very large radii. One to three discs on a long chain can do the same, thus the
+#: test starts at four (vision-design.md section 7.3, step 12, gives the measurements).
+RUNAWAY_FROM = 4
 RUNAWAY_RADIUS_FACTOR = 5.0
 #: Stage 2: the most iterations of the first phase, the step of each centre under which a phase
 #: stops (px), and the relative decrease of the cost under which a phase stops.

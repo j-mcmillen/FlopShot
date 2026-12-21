@@ -150,6 +150,11 @@ Steps (all thresholds are first values):
    radii of the start are in the range of the context (``OVERLAP_START_RADIUS_MARGIN``) and at
    most one place of the start does not show the shading of a lit sphere (``overlap.unshaded``),
    for at most ``OVERLAP_FITS_MAX`` (3) regions of a frame.
+   Version 1.9.0 (issue #370): the start (stage 1) stops early for an area that is not a chain
+   (too narrow for a ball image, or discs with a very large radius: ``overlap._outline_start``).
+   If the circles of step 10 do not explain the region before their refinement
+   (``_step_12_first``), step 12 runs first, and the refinements run only if step 12 gives no
+   result.
 
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
@@ -207,8 +212,11 @@ DETECTOR_NAME = "classic"
 #: ``FIT_RATIO_MAX_SATURATED``, and the circle of step 5 without the refinement has the larger
 #: bias ``EDGE_BIAS_FRACTION_SATURATED`` in its uncertainty; in step 10 the refined circle of
 #: steps 4 to 8 replaces a circle of the search if a refinement from that circle does not stay
-#: there (the same ball image, ``_replace_same_image``).
-DETECTOR_VERSION = "1.8.0"
+#: there (the same ball image, ``_replace_same_image``). 1.9.0 (issue #370): less time in step 12.
+#: The start stops early for an area that is not a chain (``overlap._outline_start``), and step
+#: 12 runs before the refinements of step 10 for a region that the circles of step 10 do not
+#: explain before their refinement (``_step_12_first``).
+DETECTOR_VERSION = "1.9.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -1380,7 +1388,7 @@ class OverlapBudget:
         return True
 
 
-def _definitely_needs_overlap(
+def _step_12_first(
     image: np.ndarray,
     region: Region,
     context: DetectContext,
@@ -1388,29 +1396,27 @@ def _definitely_needs_overlap(
     step5: _Step5 | None,
     found: list[tuple[CircleFit, EdgePoints]],
 ) -> bool:
-    """True when step 10 cannot possibly cover ``region`` even under maximum shift/growth of
-    every candidate circle, guaranteeing ``_needs_overlap_fit`` would return True."""
+    """True if step 12 runs before the refinements of step 10 (version 1.9.0, issue #370). The
+    rule of ``_needs_overlap_fit`` with the circles before their refinement (the circles of the
+    search and the circle of step 5; r: the largest radius of the circles): they leave more than
+    ``MERGED_OUTSIDE_MAX`` x pi r^2 of the region pixels outside. The refinement moves a circle
+    of a ball image only a little, thus step 10 almost never explains such a region, and step 12
+    then replaces its observations. A circle that the edge of the frame cuts: false (step 12
+    refuses a cut disc)."""
     if region.area_px < OVERLAP_MIN_AREA_FACTOR * math.pi * context.ball_r_min_px**2:
         return False
-    cands = [(f.x, f.y, f.r) for f, _ in found]
+    circles = [(f.x, f.y, f.r) for f, _ in found]
     if step5 is not None:
-        cands.append((step5.fit.x, step5.fit.y, step5.fit.r))
-    if not cands:
+        circles.append((step5.fit.x, step5.fit.y, step5.fit.r))
+    if not circles:
         return True
-    shape = image.shape
-    for cx, cy, cr in cands:
-        if cut_part(cx, cy, (1.0 + 2.0 * CUT_SHIFT_FRACTION_MAX) * cr, shape) > 0.0:
-            return False
-    grow = 1.0 + 2.0 * shading.MAX_SHIFT_FRACTION
-    expanded = [(cx, cy, grow * cr) for cx, cy, cr in cands]
-    rest = _outside_pixels(search, region, expanded)
+    if any(cut_part(x, y, r, image.shape) > 0.0 for x, y, r in circles):
+        return False
+    rest = _outside_pixels(search, region, circles)
     if rest is None:
         return False
-    r_upper = min(
-        context.ball_r_max_px,
-        max(cr * (1.0 + shading.MAX_SHIFT_FRACTION) for _, _, cr in cands),
-    )
-    return rest[2] > MERGED_OUTSIDE_MAX * math.pi * r_upper * r_upper
+    r_ref = max(r for _, _, r in circles)
+    return rest[2] > MERGED_OUTSIDE_MAX * math.pi * r_ref * r_ref
 
 
 def balls_in_region(
@@ -1436,7 +1442,7 @@ def balls_in_region(
             return found
         chain = balls_in_chain(image, region, context, search, budget)
         return found if chain is None else chain
-    if _definitely_needs_overlap(image, region, context, search, step5, found_raw):
+    if _step_12_first(image, region, context, search, step5, found_raw):
         chain = balls_in_chain(image, region, context, search, budget)
         if chain is not None:
             return chain

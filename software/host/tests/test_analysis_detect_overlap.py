@@ -495,7 +495,7 @@ def test_slow_wedges_of_the_ci_size_get_two_cameras(tmp_path_factory) -> None:
             assert len(res.association.moving.get(cam, ())) >= 5, (ref.number, cam)
 
 
-def test_definitely_needs_overlap_skips_step_10_refinement_and_falls_back(monkeypatch) -> None:
+def test_step_12_first_skips_step_10_refinement_and_falls_back(monkeypatch) -> None:
     from flopshot.analysis.detect import overlap, shading
 
     f = frame(0.9)
@@ -651,3 +651,126 @@ def test_early_collapsed_uses_distorted_outline_and_handles_none(monkeypatch) ->
     # Degenerate _outline returning None does not crash.
     monkeypatch.setattr(shading, "_outline", lambda *_a, **_kw: None)
     assert not overlap._early_collapsed(lens, c_close, r_mid)
+
+
+# ---------------------------------------------------------------- the early stop of stage 1 (#370)
+
+R_MIN, R_MAX = 30.0, 53.0
+
+
+def area_of(shape: str) -> np.ndarray:
+    """An area (bool) with the outline of an object that is not a chain, or of a chain. The
+    radius of a ball image is 40 px; the permitted range is ``R_MIN`` to ``R_MAX``."""
+    yy, xx = np.mgrid[0:420, 0:640].astype(np.float64)
+    if shape == "bar":  # narrower than a ball image
+        return (np.abs(xx - 320) <= 200) & (np.abs(yy - 200) <= 18)
+    if shape == "tee with a wide cup":  # the cup passes the limit of the width
+        stem = (np.abs(xx - 320) <= 6) & (yy > 20) & (yy < 400)
+        return stem | ((np.abs(xx - 320) <= 27) & (yy > 20) & (yy < 65))
+    if shape == "tee":  # a cup on a stem
+        stem = (np.abs(xx - 320) <= 9) & (yy >= 100) & (yy <= 330)
+        return stem | ((np.abs(xx - 320) <= 26) & (yy >= 90) & (yy <= 112))
+    if shape == "club":  # the face of a head, higher at the toe, with a piece of the shaft
+        face = (xx >= 220) & (xx <= 430) & (np.abs(yy - 280) <= 12 + 0.05 * (xx - 220))
+        return face | ((np.abs(xx - 225) <= 8) & (yy >= 262) & (yy <= 292))
+    n = int(shape.removeprefix("chain "))
+    out = np.zeros(yy.shape, dtype=bool)
+    for k in range(n):
+        out |= (xx - 60 - 62 * k) ** 2 + (yy - 180 - 3 * k) ** 2 <= (40 - k) ** 2
+    return out
+
+
+def stage_1(monkeypatch, area: np.ndarray, margin: float | None):
+    """The result of stage 1 and the number of its fits."""
+    from flopshot.analysis.detect import overlap
+
+    fits = []
+    original = overlap._union_fit
+
+    def count(*args):
+        fits.append(1)
+        return original(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(overlap, "_union_fit", count)
+        got = overlap._outline_start(area, 0, 0, R_MIN, R_MAX, 8, area.shape, margin)
+    return got, len(fits)
+
+
+@pytest.mark.parametrize(
+    ("shape", "most_fits"), [("bar", 0), ("tee", 0), ("club", 0), ("tee with a wide cup", 4)]
+)
+def test_stage_1_stops_early_on_an_area_that_is_not_a_chain(
+    monkeypatch, shape: str, most_fits: int
+) -> None:
+    area = area_of(shape)
+    margin = classic.OVERLAP_START_RADIUS_MARGIN
+    got, fits = stage_1(monkeypatch, area, margin)
+    assert got is None
+    assert fits <= most_fits
+    # Without the early stop: more fits, and the gates after stage 1 refuse the area.
+    old, old_fits = stage_1(monkeypatch, area, None)
+    assert old_fits > fits
+    assert old is not None
+    in_range = all(R_MIN * (1 - margin) <= c[2] <= R_MAX * (1 + margin) for c in old[0])
+    assert old[2] > classic.OVERLAP_MISMATCH_MAX or not in_range
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 8])
+def test_stage_1_of_a_chain_does_not_change_with_the_early_stop(monkeypatch, n: int) -> None:
+    area = area_of(f"chain {n}")
+    got, fits = stage_1(monkeypatch, area, classic.OVERLAP_START_RADIUS_MARGIN)
+    old, old_fits = stage_1(monkeypatch, area, None)
+    assert got is not None and len(got[0]) == n
+    assert got == old
+    assert fits == old_fits
+
+
+def test_the_width_limit_of_the_early_stop_at_its_value(monkeypatch) -> None:
+    # One disc smaller than R_MIN x (1 - margin) stops before the first fit, a larger one not.
+    margin = classic.OVERLAP_START_RADIUS_MARGIN
+    yy, xx = np.mgrid[0:120, 0:120]
+    for r, stops in ((R_MIN * (1 - margin) - 1.0, True), (R_MIN * (1 - margin) + 1.0, False)):
+        area = (xx - 60) ** 2 + (yy - 60) ** 2 <= r * r
+        got, fits = stage_1(monkeypatch, area, margin)
+        assert (got is None, fits == 0) == (stops, stops)
+
+
+@pytest.mark.parametrize("step_d", [0.5, 0.9])
+def test_the_early_stop_does_not_change_the_result_of_a_rendered_chain(
+    monkeypatch, step_d: float
+) -> None:
+    from flopshot.analysis.detect import overlap
+
+    f = frame(step_d)
+    search, region = chain_of(f)
+    new = classic.balls_in_chain(f.image, region, f.context, search)
+    original = overlap._outline_start
+    monkeypatch.setattr(overlap, "_outline_start", lambda *a: original(*a[:7]))
+    assert new is not None
+    assert new == classic.balls_in_chain(f.image, region, f.context, search)
+
+
+# ---------------------------------------------------------------- step 12 before step 10 (#370)
+
+
+def fit_at(x: float, y: float, r: float):
+    from flopshot.analysis.detect.circlefit import CircleFit
+
+    return CircleFit(x, y, r, np.zeros(64), np.ones(64, dtype=bool), 0.1, 64, 360.0, 0.1, 0.1)
+
+
+def test_step_12_runs_first_only_if_the_circles_do_not_explain_the_region() -> None:
+    f = frame(0.9)
+    search, region = chain_of(f)
+    circles = [(fit_at(x, y, r), None) for x, y, r, _ in f.truth]
+
+    def first(found) -> bool:
+        return classic._step_12_first(f.image, region, f.context, search, None, found)
+
+    assert first([])  # no circle at all
+    assert first(circles[:2])  # two images of the chain
+    assert not first(circles)  # each image has its circle: step 10 explains the region
+    _, y, r, _ = f.truth[0]
+    # A circle that the edge of the frame cuts: step 12 refuses a cut disc, step 10 comes first.
+    assert not first([*circles[:2], (fit_at(5.0, y, r), None)])
