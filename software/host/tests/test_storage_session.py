@@ -495,6 +495,40 @@ def test_open_removes_the_temporary_files_of_the_added_files(tmp_path: Path) -> 
     assert {p.name for p in res.path.iterdir()} == kept
 
 
+def test_open_removes_only_the_names_that_the_program_writes(tmp_path: Path) -> None:
+    """The name before the identifier is a name of a result file or movement.json, and the
+    identifier has 8 hexadecimal digits. A file that a person made stays."""
+    s = make(tmp_path)
+    res = StorageWriter(s.folder, s.events).write_now(shot_record(s.allocate_record("shot")))
+    s.close()
+    stale = {
+        "analysis.json.0a1b2c3d.tmp",
+        "analysis_2.json.0a1b2c3d.tmp",
+        "movement.json.0a1b2c3d.tmp",
+    }
+    kept = {
+        "analysis_my_notes.json.old.tmp",
+        "analysis_my_notes.json.0a1b2c3d.tmp",
+        "analysisX.json.a.b.tmp",
+        "analysis_1.json.0a1b2c3d.tmp",  # not a name of a result file: run 1 is analysis.json
+        "analysis.json.old.tmp",
+        "analysis.json.0a1b2c3d4.tmp",
+        "analysis_2.json",
+        "analysis.json.tmp",
+        "analysis_2.json.bak",
+        "movement.json",
+        "movement.json.tmp",
+        "movement.json.old.tmp",
+        "cam_a_0.png.tmp",
+    }
+    for name in stale | kept:
+        (res.path / name).write_text("{", encoding="utf-8")
+    before = {p.name for p in res.path.iterdir()}
+    removed = session_mod.remove_stale_temp_files(s.folder)
+    assert {p.name for p in removed} == stale and len(removed) == len(stale)
+    assert {p.name for p in res.path.iterdir()} == before - stale
+
+
 def test_a_slow_session_json_write_does_not_stop_allocate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

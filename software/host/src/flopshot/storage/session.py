@@ -29,6 +29,7 @@ import dataclasses
 import logging
 import os
 import platform
+import re
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -54,6 +55,7 @@ from flopshot.storage.model import (
     SessionInfo,
     SessionNotes,
 )
+from flopshot.storage.results import parse_analysis_file_name
 
 log = logging.getLogger(__name__)
 
@@ -594,6 +596,19 @@ def _complete_record_verdict(path: Path, number: int, kind: str) -> str | None |
     return verdict if isinstance(verdict, str) else None
 
 
+_TEMP_NAME_RE = re.compile(r"(.+)\.[0-9a-f]{8}\.tmp")
+"""``<final name>.<id>.tmp``: the temporary name of ``write_json_atomic`` and of
+``write_analysis_file``."""
+
+
+def _is_added_file_temp(name: str) -> bool:
+    """True for the temporary name of an analysis result file or of ``movement.json``."""
+    m = _TEMP_NAME_RE.fullmatch(name)
+    if m is None:
+        return False
+    return m.group(1) == "movement.json" or parse_analysis_file_name(m.group(1)) is not None
+
+
 def remove_stale_temp_files(session_folder: Path) -> list[Path]:
     """Remove the temporary files that a stop of the app left (format section 3).
 
@@ -601,21 +616,27 @@ def remove_stale_temp_files(session_folder: Path) -> list[Path]:
     ``annotations.json.<id>.tmp`` (format section 5.9.9), ``analysis.json.<id>.tmp`` and
     ``analysis_<n>.json.<id>.tmp`` (section 12.2, step 4) and ``movement.json.<id>.tmp``
     (section 6.5). For a file that a program changes, the old file is complete. An analysis
-    result or a movement check that a stop interrupted can be made again. Orphan ``.tmp`` files
-    are kept (they can contain the only copy of a frame). Call it only while the session lock
-    is held: a program that writes an analysis result holds it too.
+    result or a movement check that a stop interrupted can be made again. For these two, the
+    function removes only the names that the program writes (``_is_added_file_temp``).
+    Orphan ``.tmp`` files are kept (they can contain the only copy of a frame). Call it only
+    while the session lock is held: a program that writes an analysis result holds it too.
     """
     folder = Path(session_folder)
     removed: list[Path] = []
+    added = (  # a wide pattern: the name of each file is examined
+        f"{names.RECORDS_DIR}/*/analysis*.json.*.tmp",
+        f"{names.RECORDS_DIR}/*/movement.json.*.tmp",
+    )
     patterns = (
         f"{names.SESSION_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.LABELS_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.ANNOTATIONS_JSON}.*.tmp",
-        f"{names.RECORDS_DIR}/*/analysis*.json.*.tmp",
-        f"{names.RECORDS_DIR}/*/movement.json.*.tmp",
+        *added,
     )
     for pattern in patterns:
         for path in folder.glob(pattern):
+            if pattern in added and not _is_added_file_temp(path.name):
+                continue
             try:
                 path.unlink()
             except OSError:
