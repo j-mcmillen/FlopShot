@@ -573,7 +573,8 @@ def fit_overlap(
     r_min: float,
     r_max: float,
     n_max: int,
-    use: np.ndarray | None = None,
+    box: tuple[int, int, int, int] | None = None,
+    use: np.ndarray | shading.UseWindow | None = None,
     background: float = 0.0,
     camera_model: CameraModel | None = None,
     start: list[tuple[float, float, float]] | None = None,
@@ -586,7 +587,11 @@ def fit_overlap(
 
     ``image``: 2-D grey levels (255 is saturated). ``mask``: the pixels of the area (bool, the
     shape of the image). ``r_min``, ``r_max``: the range of the radius. ``n_max``: the most
-    images (the flashes of the frame). ``use``: the pixels that the fit may use (None: all).
+    images (the flashes of the frame). ``box``: the box ``(x0, x1, y0, y1)`` of the area (the
+    first pixel and the end of the columns, then of the rows) if the caller knows it; then
+    ``mask`` has only the pixels of the box, and the area must touch each side of the box (a
+    larger box can change the result). ``use``: the pixels that the fit may use (a bool image,
+    or a function that gives them for a window, ``shading.UseWindow``; None: all).
     ``background``: the first value of the background level. ``camera_model``: the lens (None:
     the nominal lens). ``start``: start circles (x, y, r) instead of stage 1 (tests).
     ``mismatch_max``: stop after stage 1 if its area of disagreement (relative to pi r^2) is
@@ -599,17 +604,28 @@ def fit_overlap(
     small, stage 1 stops, or the fit fails.
     """
     img = np.asarray(image)
-    if img.ndim != 2 or mask.shape != img.shape:
-        raise ValueError("fit_overlap needs a 2-D image and a mask of the same shape")
+    if img.ndim != 2:
+        raise ValueError("fit_overlap needs a 2-D image")
     h, w = img.shape
-    ys, xs = np.nonzero(mask)
-    if xs.size < 50:
+    if box is None:
+        if mask.shape != img.shape:
+            raise ValueError("fit_overlap needs a mask of the shape of the image")
+        ys, xs = np.nonzero(mask)
+        if xs.size < 50:
+            return None
+        box = (int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1)
+        mask = mask[box[2] : box[3], box[0] : box[1]]
+    elif mask.shape != (box[3] - box[2], box[1] - box[0]):
+        raise ValueError("fit_overlap needs a mask of the shape of the box")
+    elif np.count_nonzero(mask) < 50:
         return None
-    pad = int(math.ceil(WINDOW_OUT_PX + 2.0))
-    x0, x1 = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + pad + 1)
-    y0, y1 = max(0, int(ys.min()) - pad), min(h, int(ys.max()) + pad + 1)
     if start is None:
-        got = _outline_start(mask[y0:y1, x0:x1], x0, y0, r_min, r_max, n_max, (h, w))
+        pad = int(math.ceil(WINDOW_OUT_PX + 2.0))
+        x0, x1 = max(0, box[0] - pad), min(w, box[1] + pad)
+        y0, y1 = max(0, box[2] - pad), min(h, box[3] + pad)
+        area = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+        area[box[2] - y0 : box[3] - y0, box[0] - x0 : box[1] - x0] = mask
+        got = _outline_start(area, x0, y0, r_min, r_max, n_max, (h, w))
         if got is None:
             return None
         circles, axis, mismatch = got
@@ -697,7 +713,7 @@ def _with_start(fit: OverlapFit, circles: list[tuple[float, float, float]], mism
 
 def _shading_fit(
     img: np.ndarray,
-    use: np.ndarray | None,
+    use: np.ndarray | shading.UseWindow | None,
     background: float,
     lens: shading._Lens,
     spheres: list[tuple[float, float, float]],
@@ -738,7 +754,7 @@ def _shading_fit(
         np.minimum(outline[ly0:ly1, lx0:lx1], np.abs(dk), out=outline[ly0:ly1, lx0:lx1])
     sel = near <= WINDOW_OUT_PX
     if use is not None:
-        sel &= use[by0:by1, bx0:bx1]
+        sel &= shading.use_pixels(use, bx0, bx1, by0, by1)
     # Far from each outline, one pixel of each DEEP_GRID x DEEP_GRID (the light changes slowly).
     deep = (near < 0.0) & (outline > DEEP_PX)
     gx_skip = (np.arange(bx0, bx1) % DEEP_GRID != 0)[None, :]
