@@ -1382,7 +1382,8 @@ class Core:
             if len(self._shown_warnings) > 1000:
                 self._shown_warnings.clear()
             self._shown_warnings.add(key)
-            where = "" if result.number is None else f"record {result.number}: "
+            what = "calibration" if result.kind == names.CALIBRATION_KIND else "record"
+            where = "" if result.number is None else f"{what} {result.number}: "
             self.warn("storage", where + warning)
 
     def check_disk(self) -> None:
