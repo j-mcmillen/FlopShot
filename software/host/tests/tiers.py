@@ -77,9 +77,10 @@ How ``example_readers`` finds a path (``outside_paths``): it computes the path e
 Python files of ``tests`` that start from ``__file__`` (``Path(__file__).resolve().parents[2] /
 "docs"``), also through a name of the module and a name that comes from another module of
 ``tests``. A test of ``test_tiers.py`` uses the same function: each path out of ``software/host``
-must have an entry in rule 6 or 6a, and a path that the function cannot compute is an error. It
-does not see a path that a module of ``src/flopshot`` makes, a path from the current folder, or
-the name of a file that a function gets as an argument.
+must have an entry in rule 6 or 6a, or select all test files by rule 4 (``ALL_PREFIXES``), and a
+path that the function cannot compute is an error. It does not see a path that a module of
+``src/flopshot`` makes, a path from the current folder, or the name of a file that a function gets
+as an argument.
 
 Limits of the method. It sees an import by name at run time only when the module name is a
 text constant. It does not see a subprocess, and not the packages above an imported module

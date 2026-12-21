@@ -26,6 +26,7 @@ on:
       - "software/firmware/main/main.c"
       - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
+      - ".github/workflows/host-full.yml"
       - ".github/actions/**"
   push:
     branches: [main]
@@ -44,6 +45,7 @@ on:
       - "software/firmware/main/main.c"
       - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
+      - ".github/workflows/host-full.yml"
       - ".github/actions/**"
 
 permissions:

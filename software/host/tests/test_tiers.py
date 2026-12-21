@@ -48,7 +48,15 @@ def test_the_workflow_starts_for_each_file_that_a_test_reads() -> None:
     path = tiers.REPO / ".github" / "workflows" / "host.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     needed = {read + "**" if read.endswith("/") else read for read in tiers.READ_BY_TESTS}
-    needed |= {tiers.EXAMPLES + "**", ".github/actions/**", HOST + "**"}
+    needed |= {tiers.EXAMPLES + "**", HOST + "**"}
+    # The files that select all tests: the workflows of the app (tests read them) and the actions.
+    for prefix in tiers.ALL_PREFIXES:
+        if prefix.endswith("/"):
+            needed.add(prefix + "**")
+        else:
+            found = [p.relative_to(tiers.REPO).as_posix() for p in tiers.REPO.glob(prefix + "*")]
+            assert found, prefix
+            needed |= set(found)
     for event in ("pull_request", "push"):
         paths = workflow[True][event]["paths"]  # "on" is True in YAML 1.1
         assert needed <= set(paths), event
@@ -78,6 +86,8 @@ def _faults_of_the_paths(module: str, users: set[str]) -> list[str]:
             continue
         path = tiers.REPO / use.path
         folder = use.path + "/" if path.is_dir() or not use.complete else use.path
+        if folder.startswith(tiers.ALL_PREFIXES):
+            continue  # a change selects all test files
         if folder.startswith(tiers.EXAMPLES):
             missing = users - {name.removesuffix(".py") for name in tiers.example_readers()}
         else:
@@ -90,9 +100,10 @@ def _faults_of_the_paths(module: str, users: set[str]) -> list[str]:
 
 def test_each_path_out_of_the_app_in_a_test_file_has_an_entry() -> None:
     """Each test file that makes a path to a file out of ``software/host`` is a reader of that
-    path in ``READ_BY_TESTS``, or a reader of the example record. A path in a helper module (a
-    rig) counts for each test file that can load the helper. A folder needs an entry for the
-    folder. The text of ``tiers.py`` tells the limits (``outside_paths``)."""
+    path in ``READ_BY_TESTS``, or a reader of the example record. A path of ``ALL_PREFIXES`` (the
+    workflows of the app, the actions) needs no entry: it selects all test files. A path in a
+    helper module (a rig) counts for each test file that can load the helper. A folder needs an
+    entry for the folder. The text of ``tiers.py`` tells the limits (``outside_paths``)."""
     faults: list[str] = []
     for module in tiers.outside_paths():
         if module.startswith("test_"):
@@ -291,6 +302,7 @@ def test_each_change_of_the_app_selects_the_scans_of_the_sources() -> None:
         HOST + "tests/light_tests.txt",
         "software/docs/examples/a_file_that_is_not_known.json",
         ".github/workflows/host.yml",
+        ".github/workflows/host-full.yml",
         ".github/actions/render-cache/action.yml",
         HOST + "a_new_file_that_is_not_known.cfg",
         HOST + "src/flopshot/__init__.py",

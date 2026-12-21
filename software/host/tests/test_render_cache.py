@@ -1149,6 +1149,9 @@ def test_the_result_of_a_pool_task_is_always_given(
 # --------------------------------------------------------------------------- the workflows
 
 GITHUB = tiers.REPO / ".github"
+#: Complete paths: the check of the paths in test_tiers.py must be able to follow them.
+HOST_YML = GITHUB / "workflows" / "host.yml"
+HOST_FULL_YML = GITHUB / "workflows" / "host-full.yml"
 ACTION = "./.github/actions/render-cache/"
 
 
@@ -1173,12 +1176,14 @@ def test_the_groups_and_the_join_use_the_same_entry_of_the_cache_of_github() -> 
 
 
 @pytest.mark.parametrize(
-    ("workflow", "groups"), [("host.yml", ("light", "changed")), ("host-full.yml", ("full",))]
+    ("workflow", "groups"),
+    [(HOST_YML, ("light", "changed")), (HOST_FULL_YML, ("full",))],
+    ids=["host.yml", "host-full.yml"],
 )
 def test_each_group_of_a_workflow_uses_the_joined_cache(
-    workflow: str, groups: tuple[str, ...]
+    workflow: Path, groups: tuple[str, ...]
 ) -> None:
-    jobs = yaml.safe_load((GITHUB / "workflows" / workflow).read_text(encoding="utf-8"))["jobs"]
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
     names = set()
     for name in groups:
         steps = jobs[name]["steps"]
