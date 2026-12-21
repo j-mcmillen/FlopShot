@@ -1,4 +1,4 @@
-"""The persistent OpenGolfSim worker does not poll (issue #359): the wake sockets.
+"""The persistent OpenGolfSim worker does not poll (issue #359): the wake socket.
 
 The server is a simulated one on a free port of this computer. No test sends data to the port
 of a running OpenGolfSim.
@@ -73,6 +73,7 @@ def selects(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         return real(*args)
 
     monkeypatch.setattr(ogs, "select", SimpleNamespace(select=counted))
+    monkeypatch.setattr(ogs, "IDLE_WAIT_S", 30.0)  # a wake-up in a test comes from the socket
     return calls
 
 
@@ -108,7 +109,7 @@ def test_an_idle_worker_does_not_poll(server: _Server, selects: list[Any]) -> No
 
 
 def test_each_change_wakes_the_idle_worker(server: _Server, selects: list[Any]) -> None:
-    """The idle wait is ``IDLE_WAIT_S`` (10 s). Each change arrives long before its end."""
+    """The idle wait is 30 s here. Each change arrives long before its end."""
     output = _output(server)
     try:
         _idle(output, server, selects)
@@ -127,27 +128,27 @@ def test_each_change_wakes_the_idle_worker(server: _Server, selects: list[Any]) 
         assert time.monotonic() - start < 3.0
 
 
-def test_the_wake_sockets_are_closed_with_the_worker(server: _Server, selects: list[Any]) -> None:
+def test_the_wake_socket_is_closed_with_the_worker(server: _Server, selects: list[Any]) -> None:
     output = _output(server)
     _idle(output, server, selects)
-    wake = output._wake_sockets
+    wake = output._wake_socket
     assert wake is not None
     output.submit(SHOT)
     assert output.close(5.0) is True
-    assert output._wake_sockets is None
-    assert wake._reader.fileno() == wake._writer.fileno() == -1
+    assert output._wake_socket is None
+    assert wake.fileno() == -1
     output.set_device_status("busy")  # after the end: nothing happens
     with pytest.raises(RuntimeError, match="closed"):
         output.submit(SHOT)
 
 
-def test_the_wake_sockets_are_closed_after_an_unexpected_error(
+def test_the_wake_socket_is_closed_after_an_unexpected_error(
     server: _Server, selects: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(threading, "excepthook", lambda args: None)
     output = _output(server)
     _idle(output, server, selects)
-    wake = output._wake_sockets
+    wake = output._wake_socket
     assert wake is not None
 
     def fails(*args: Any) -> None:
@@ -158,41 +159,88 @@ def test_the_wake_sockets_are_closed_after_an_unexpected_error(
     assert output._thread is not None
     output._thread.join(3.0)
     assert not output._thread.is_alive()
-    assert output._wake_sockets is None and wake.fileno() == -1
+    assert output._wake_socket is None and wake.fileno() == -1
     output.close()
 
 
 def test_a_full_wake_socket_does_not_block() -> None:
-    wake = ogs._WakeSockets()
+    wake = ogs._WakeSocket()
     try:
-        full = False
-        for _ in range(1_000_000):  # nobody reads the bytes
-            try:
-                wake._writer.send(b"w" * 1024)
-            except BlockingIOError:
-                full = True
-                break
-        assert full
+        wake._sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
         start = time.monotonic()
-        for _ in range(100):
+        for _ in range(20_000):  # nobody reads the bytes: more than the buffer holds
             wake.wake()
-        assert time.monotonic() - start < 1.0
+        assert time.monotonic() - start < 10.0
         assert ogs.select.select([wake], [], [], 0)[0] == [wake]
-        wake.clear()
+        for _ in range(100):
+            wake.clear()
         assert ogs.select.select([wake], [], [], 0)[0] == []
         wake.wake()
         assert ogs.select.select([wake], [], [], 1.0)[0] == [wake]
     finally:
         wake.close()
+    wake.wake()  # closed: no error
 
 
-def test_without_wake_sockets_the_worker_looks_for_new_work(
+def test_the_worker_connects_only_to_the_server(
+    server: _Server, selects: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wake socket makes no connection on any system. ``socket.socketpair()`` calls
+    ``connect`` on Windows (found by CI): the output does not use it."""
+    ports: list[Any] = []
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def connect(self: socket.socket, address: Any) -> None:
+        ports.append(address)
+        real_connect(self, address)
+
+    def connect_ex(self: socket.socket, address: Any) -> int:
+        ports.append(address)
+        return real_connect_ex(self, address)
+
+    def windows_pair(*args: Any) -> tuple[socket.socket, socket.socket]:
+        """``socketpair`` as the standard library makes it on Windows."""
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            client = socket.create_connection(listener.getsockname())
+            return listener.accept()[0], client
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    monkeypatch.setattr(socket, "socketpair", windows_pair)
+    output = _output(server)
+    _idle(output, server, selects)
+    output.submit(SHOT)
+    assert server.wait_lines(2, 3.0)
+    assert output._wake_socket is not None  # not the slower form without it
+    assert output.close(5.0) is True
+    assert ports == [("127.0.0.1", server.port)]
+
+
+def test_a_byte_of_another_program_has_no_effect(server: _Server, selects: list[Any]) -> None:
+    output = _output(server)
+    try:
+        _idle(output, server, selects)
+        wake = output._wake_socket
+        assert wake is not None
+        before = len(selects)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+            for data in (b"", b"x", b"x" * 5000):
+                other.sendto(data, wake._address)
+        assert _wait_for(lambda: len(selects) > before)
+        output.submit(SHOT)
+        assert server.wait_lines(2, 3.0)
+        assert [b'"device"' in line for line in server.lines] == [True, False]
+    finally:
+        assert output.close(5.0) is True
+
+
+def test_without_a_wake_socket_the_worker_looks_for_new_work(
     server: _Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fails() -> None:
         raise OSError("no sockets")
 
-    monkeypatch.setattr(ogs, "_WakeSockets", fails)
+    monkeypatch.setattr(ogs, "_WakeSocket", fails)
     output = _output(server)
     try:
         output.start()
