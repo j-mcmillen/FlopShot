@@ -36,6 +36,7 @@ import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
+from enum import IntEnum
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -476,13 +477,13 @@ class Core:
         elif isinstance(item, cmd.Command):
             self._on_command(item)
         elif isinstance(item, _OgsStatus):
-            self._emit_ogs_snapshot(item.snapshot)
+            self._on_ogs_status(item)
         elif isinstance(item, _OgsMessage):
-            self.message(item.level, "opengolfsim", item.text)
+            self._on_ogs_message(item)
         elif isinstance(item, LiveMessage):
-            self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
+            self._on_live_message(item)
         elif isinstance(item, LiveFailed):
-            self._live_not_written(item.number, f"no live analysis result: {item.text}")
+            self._on_live_failed(item)
         else:
             log.warning("core: unknown input %r", type(item).__name__)
 
@@ -527,6 +528,12 @@ class Core:
             on_status=lambda snap: self.put(_OgsStatus(snap)),
             on_message=lambda level, text: self.put(_OgsMessage(level, text)),
         )
+
+    def _on_ogs_status(self, item: _OgsStatus) -> None:
+        self._emit_ogs_snapshot(item.snapshot)
+
+    def _on_ogs_message(self, item: _OgsMessage) -> None:
+        self.message(item.level, "opengolfsim", item.text)
 
     def _emit_ogs_snapshot(self, snap: OpenGolfSimSnapshot) -> None:
         self.emit(
@@ -1317,6 +1324,12 @@ class Core:
                 number, f"the live analysis result was not written: {result.error}"
             )
 
+    def _on_live_message(self, item: LiveMessage) -> None:
+        self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
+
+    def _on_live_failed(self, item: LiveFailed) -> None:
+        self._live_not_written(item.number, f"no live analysis result: {item.text}")
+
     def _live_not_written(self, number: int, reason: str) -> None:
         """No live result for record ``number``: tell it, then the outputs get the record (they
         read no live result and tell it)."""
@@ -1886,13 +1899,7 @@ class Core:
             self.dumps.finish("the session ended before the end of the dump")
         # The cameras: the trigger-mode frames that nobody took are orphan frames.
         leftovers = self.frames.stop()
-        for item in self._drain():
-            if isinstance(item, FrameExpired):
-                self._on_expired(item.frame)
-            elif isinstance(item, cmd.EditRecordLabels):
-                self._edit_record_labels(item)  # the writer is still open
-            else:
-                self._end_item(item)
+        self._end_drain(_EndStep.CAPTURE)
         for frame in leftovers:  # the frames that the core took are not in the rings
             if not self.tee.is_watch_frame(frame):
                 self._submit_orphan(frame)
@@ -1903,7 +1910,7 @@ class Core:
         # closes last, also when a step fails (issue #293): a write result that the live
         # analysis handles at the end can submit a check of the free disk space. The close
         # waits at most 5 s for the queued jobs, as before; these jobs now run during the two
-        # steps. Their JobDone results come to the inbox; _end_item drops them.
+        # steps. Their JobDone results come to the inbox; _end_dispatch drops them.
         try:
             if self.analysis is not None:
                 self._finish_live_analysis(self.config.live_analysis_close_s)
@@ -1912,9 +1919,7 @@ class Core:
         finally:
             self._disk_jobs.close(5.0)
         # The changes of the image labels that came during the last steps (issue #339).
-        for item in self._drain():
-            if isinstance(item, cmd.EditRecordAnnotations):
-                self._edit_record_annotations(item)
+        self._end_drain(_EndStep.LAST)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -1930,49 +1935,33 @@ class Core:
         outcome or, if the worker did not end in time, the text that it has no outcome).
         """
         assert self.opengolfsim is not None
-        self._end_ogs_items()
+        self._end_drain(_EndStep.OUTPUT)
         try:
             # The shots of the last results go before the output closes (bounded).
             self.opengolfsim.flush(OGS_END_FLUSH_S)
         except Exception as exc:
             log.exception("core: OpenGolfSim flush failed")
             self.warn("opengolfsim", f"OpenGolfSim output failed at the session end: {exc}")
-        self._end_ogs_items()
+        self._end_drain(_EndStep.OUTPUT)
         try:
             self.opengolfsim.close()
         except Exception as exc:
             log.exception("core: OpenGolfSim close failed")
             self.warn("opengolfsim", f"OpenGolfSim output did not close: {exc}")
-        self._end_ogs_items()
+        self._end_drain(_EndStep.OUTPUT)
 
-    def _end_ogs_items(self) -> None:
-        """Handle the messages and the statuses of the OpenGolfSim output that are in the
-        inbox now (no wait), and the changes of the image labels. The other inputs are
-        dropped: the core ends."""
+    def _end_drain(self, step: _EndStep) -> None:
+        """The inputs that are in the inbox now (no wait)."""
         for item in self._drain():
-            if isinstance(item, _OgsStatus | _OgsMessage | cmd.EditRecordAnnotations):
-                self._end_item(item)
+            self._end_dispatch(item, step)
 
-    def _end_item(self, item: object) -> None:
-        """An input at the session end. The messages and the statuses of the OpenGolfSim
-        output are always handled (issue #243), and the changes of the image labels (issue
-        #339: the writer is still open, and the caller waits for the result). With the live
-        analysis on: also the results of the writer and of the analysis. The other inputs are
-        dropped."""
-        if isinstance(item, _OgsStatus):
-            self._emit_ogs_snapshot(item.snapshot)
-        elif isinstance(item, _OgsMessage):
-            self.message(item.level, "opengolfsim", item.text)
-        elif isinstance(item, cmd.EditRecordAnnotations):
-            self._edit_record_annotations(item)
-        elif self.analysis is None:
+    def _end_dispatch(self, item: object, step: _EndStep) -> None:
+        """An input at the session end. ``_END_INPUTS`` tells which inputs are handled in this
+        step. The other inputs are dropped: the core ends."""
+        rule = _END_INPUTS.get(type(item))
+        if rule is None or step > rule.last_step or (rule.live_only and self.analysis is None):
             return
-        elif isinstance(item, WriteResult):
-            self._on_written(item)
-        elif isinstance(item, LiveMessage):
-            self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
-        elif isinstance(item, LiveFailed):
-            self._live_not_written(item.number, f"no live analysis result: {item.text}")
+        rule.handle(self, item)
 
     def _finish_live_analysis(self, limit_s: float) -> None:
         """The session end with the live analysis on (review R1 and R2 of pull request #203).
@@ -1999,12 +1988,7 @@ class Core:
                 if time.monotonic() >= deadline:
                     break
                 continue
-            if isinstance(item, FrameExpired):
-                self._on_expired(item.frame)
-            elif isinstance(item, cmd.EditRecordLabels):
-                self._edit_record_labels(item)
-            else:
-                self._end_item(item)
+            self._end_dispatch(item, _EndStep.CAPTURE)
             if time.monotonic() >= deadline:
                 break
         self.analysis.close(0.0)
@@ -2242,6 +2226,39 @@ class _OgsMessage:
 def _same_folder(a: Path, b: Path) -> bool:
     """True for two paths of the same folder (Windows: no case)."""
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+class _EndStep(IntEnum):
+    """The steps of the session end that read the inbox, in their order."""
+
+    CAPTURE = 1  # after the stop of the cameras, and the wait for the live analysis
+    OUTPUT = 2  # the end of the OpenGolfSim output
+    LAST = 3  # after the close of the job runners
+
+
+@dataclass(frozen=True, slots=True)
+class _EndInput:
+    handle: Callable[[Core, Any], None]
+    last_step: _EndStep  # the input is handled in this step and in the steps before it
+    live_only: bool = False  # only with the live analysis on
+
+
+#: The inputs that the session end handles (``Core._end_dispatch``). An input that is not here
+#: is dropped. The storage writer is open during all the steps.
+_END_INPUTS: dict[type, _EndInput] = {
+    # The orphan frames, and the label changes of the shot browser.
+    FrameExpired: _EndInput(lambda core, i: core._on_expired(i.frame), _EndStep.CAPTURE),
+    cmd.EditRecordLabels: _EndInput(Core._edit_record_labels, _EndStep.CAPTURE),
+    # The caller waits for the result (issue #339).
+    cmd.EditRecordAnnotations: _EndInput(Core._edit_record_annotations, _EndStep.LAST),
+    # Each shot gets its message and its status of the output (issue #243).
+    _OgsStatus: _EndInput(Core._on_ogs_status, _EndStep.OUTPUT),
+    _OgsMessage: _EndInput(Core._on_ogs_message, _EndStep.OUTPUT),
+    # The results of the last records and of their analysis (issue #90).
+    WriteResult: _EndInput(Core._on_written, _EndStep.CAPTURE, live_only=True),
+    LiveMessage: _EndInput(Core._on_live_message, _EndStep.CAPTURE, live_only=True),
+    LiveFailed: _EndInput(Core._on_live_failed, _EndStep.CAPTURE, live_only=True),
+}
 
 
 def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:
