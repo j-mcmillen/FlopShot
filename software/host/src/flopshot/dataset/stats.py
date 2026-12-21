@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import csv
 import io
-import uuid
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -41,7 +40,7 @@ from flopshot.dataset.analysis_index import ShotDataStats, shot_data_stats
 from flopshot.dataset.index import RecordSummary, folder_key
 from flopshot.dataset.shotdata import KEY_NAMES
 from flopshot.storage import names
-from flopshot.storage.fileio import rename_with_retry, write_bytes_durable
+from flopshot.storage.fileio import write_bytes_atomic
 from flopshot.storage.model import (
     AppInfo,
     ControllerInfo,
@@ -350,7 +349,7 @@ def write_csv(stats: Sequence[SessionStats], path: Path) -> Path:
     writer.writerows({k: csv_cell(v) for k, v in row.items()} for row in csv_rows(stats))
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(path, buffer.getvalue().encode("utf-8-sig"))
+    write_bytes_atomic(path, buffer.getvalue().encode("utf-8-sig"), budget_s=5.0)
     return path
 
 
@@ -394,16 +393,5 @@ def write_report(
     path = Path(path)
     html = build_report(stats, records, title=title)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(path, html.encode("utf-8"))
+    write_bytes_atomic(path, html.encode("utf-8"), budget_s=5.0)
     return path
-
-
-def _write_atomic(path: Path, data: bytes) -> None:
-    """Write a temporary file in the same folder, then replace ``path`` with it."""
-    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        write_bytes_durable(tmp, data)
-        rename_with_retry(tmp, path, replace=True, budget_s=5.0)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise

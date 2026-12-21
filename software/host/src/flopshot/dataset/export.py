@@ -60,7 +60,16 @@ from flopshot.dataset.label_export import (
 from flopshot.storage import names
 from flopshot.storage.disk import WARN_FREE_BYTES
 from flopshot.storage.events import utc_now
-from flopshot.storage.fileio import json_line, json_text, rename_with_retry, write_text_durable
+from flopshot.storage.fileio import (
+    FormatTexts,
+    check_format,
+    json_line,
+    json_text,
+    read_format_json,
+    rename_with_retry,
+    write_text_durable,
+)
+from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, FORMAT_VERSION
 
 EXPORT_FORMAT = "flopshot-export"
 EXPORT_FORMAT_VERSION = 1
@@ -184,11 +193,16 @@ def _copy_list(record: RecordSummary) -> list[Path]:
 # ---------------------------------------------------------------- manifest lines
 
 
+_TEXTS = FormatTexts(
+    not_json=None,  # the reason of the skipped record has the error of the JSON module
+    not_object="{where} is not a JSON object",
+    bad_format="not a record of the shot record format",
+    bad_version="{where}: format_version {found!r} cannot be read",
+)
+
+
 def _load(path: Path) -> dict[str, Any]:
-    data = json.loads(path.read_bytes())
-    if not isinstance(data, dict):
-        raise ValueError(f"{path.name} is not a JSON object")
-    return data
+    return read_format_json(path, None, texts=_TEXTS, where=path.name, detect_encoding=True)
 
 
 def _map(v: Any) -> Mapping[str, Any]:
@@ -214,8 +228,8 @@ def manifest_entry(
     main_name = names.SHOT_JSON if record.kind == names.SHOT else names.MISSED_JSON
     data = _load(folder / main_name)
     labels = _load(folder / names.LABELS_JSON)
-    if labels.get("format") != "flopshot-labels" or data.get("format") != "flopshot-record":
-        raise ValueError("not a record of the shot record format")
+    check_format(data, FORMAT_RECORD, FORMAT_VERSION, texts=_TEXTS, where=main_name)
+    check_format(labels, FORMAT_LABELS, FORMAT_VERSION, texts=_TEXTS, where=names.LABELS_JSON)
     reports = _map(labels.get("reports"))
     radar = _map(data.get("radar"))
 

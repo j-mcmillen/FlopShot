@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from flopshot.storage import names
 from flopshot.storage.fields import FLASH_KEY
-from flopshot.storage.fileio import write_json_atomic
+from flopshot.storage.fileio import FormatTexts, read_format_json, write_json_atomic
 from flopshot.storage.reader import FormatError, frame_file_problem
 
 FILE_NAME = names.ANNOTATIONS_JSON
@@ -290,8 +290,7 @@ def read_annotations(record_dir: Path) -> ReadResult:
     path = record_dir / FILE_NAME
     if not path.exists():
         return ReadResult(Annotations(), ())
-    data = _read_json(path)
-    _check_format(data, path)
+    data = _read_file(path)
     return _parse_file(data, _frame_table(record_dir), path)
 
 
@@ -657,8 +656,7 @@ def write_command(record_dir: Path, command: Command) -> Annotations:
     frames = _frame_table(record_dir)
     path = record_dir / FILE_NAME
     if path.exists():
-        data = _read_json(path)
-        _check_format(data, path)
+        data = _read_file(path)
         current = _parse_file(data, frames, path).annotations
     else:
         current = Annotations()
@@ -712,23 +710,13 @@ def item_to_json(item: Item) -> dict[str, Any]:
 # ---------------------------------------------------------------- private: reading
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    try:
-        text = path.read_text(encoding="utf-8")
-        data = json.loads(text)
-    except ValueError as exc:  # JSONDecodeError, UnicodeDecodeError
-        raise FormatError(f"{path.name}: not valid JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise FormatError(f"{path.name}: not a JSON object")
-    return data
+_TEXTS = FormatTexts(bad_version="{where}: format_version {found!r} cannot be read by this app")
 
 
-def _check_format(data: Mapping[str, Any], path: Path) -> None:
-    if data.get("format") != FORMAT:
-        raise FormatError(f"{path.name}: format is {data.get('format')!r}, not {FORMAT!r}")
-    version = data.get("format_version")
-    if not _is_int(version) or version < 1 or version > FORMAT_VERSION:
-        raise FormatError(f"{path.name}: format_version {version!r} cannot be read by this app")
+def _read_file(path: Path) -> dict[str, Any]:
+    return read_format_json(
+        path, FORMAT, FORMAT_VERSION, error=FormatError, texts=_TEXTS, where=path.name
+    )
 
 
 @dataclass(frozen=True)

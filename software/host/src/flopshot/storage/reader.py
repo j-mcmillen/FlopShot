@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 from flopshot.storage import names
+from flopshot.storage.fileio import check_format, read_format_json
 from flopshot.storage.model import (
     FORMAT_LABELS,
     FORMAT_RECORD,
@@ -70,27 +71,15 @@ class SessionData:
 
 def _read_json(path: Path) -> dict[str, Any]:
     """The JSON object of a file. ``OSError`` if it cannot be read; ``FormatError`` if damaged."""
-    with Path(path).open(encoding="utf-8") as f:
-        try:
-            data = json.load(f)
-        except ValueError as exc:  # JSONDecodeError, UnicodeDecodeError
-            raise FormatError(f"{path}: not valid JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise FormatError(f"{path}: not a JSON object")
-    return data
+    return read_format_json(path, None, error=FormatError)
 
 
 def _check_format(data: dict[str, Any], expected: str, path: Path) -> None:
-    if data.get("format") != expected:
-        raise FormatError(f"{path}: format is {data.get('format')!r}, not {expected!r}")
-    version = data.get("format_version")
-    if (
-        isinstance(version, bool)
-        or not isinstance(version, int)
-        or version < 1
-        or version > FORMAT_VERSION
-    ):
-        raise FormatError(f"{path}: format_version {version!r} cannot be read by this version")
+    check_format(data, expected, FORMAT_VERSION, error=FormatError, where=str(path))
+
+
+def _read_format(path: Path, expected: str) -> dict[str, Any]:
+    return read_format_json(path, expected, FORMAT_VERSION, error=FormatError)
 
 
 def _parse[T](path: Path, build: Callable[[dict[str, Any]], T], data: dict[str, Any]) -> T:
@@ -106,8 +95,7 @@ def _parse[T](path: Path, build: Callable[[dict[str, Any]], T], data: dict[str, 
 
 def read_session_info(folder: Path) -> SessionInfo:
     path = Path(folder) / names.SESSION_JSON
-    data = _read_json(path)
-    _check_format(data, FORMAT_SESSION, path)
+    data = _read_format(path, FORMAT_SESSION)
     return _parse(path, SessionInfo.from_json, data)
 
 
@@ -179,8 +167,7 @@ def read_session(folder: Path) -> SessionData:
 
 def read_labels(record_dir: Path) -> Labels:
     path = Path(record_dir) / names.LABELS_JSON
-    data = _read_json(path)
-    _check_format(data, FORMAT_LABELS, path)
+    data = _read_format(path, FORMAT_LABELS)
     return _parse(path, Labels.from_json, data)
 
 
@@ -283,8 +270,7 @@ def read_shot(record_dir: Path, load_images: bool = False) -> ShotRecord:
     record_dir = Path(record_dir)
     _check_record_dir(record_dir)
     path = record_dir / names.SHOT_JSON
-    data = _read_json(path)
-    _check_format(data, FORMAT_RECORD, path)
+    data = _read_format(path, FORMAT_RECORD)
     if data.get("kind") != names.SHOT:
         raise FormatError(f"{path}: kind is {data.get('kind')!r}")
     record = _parse(path, ShotRecord.from_json, data)
@@ -302,8 +288,7 @@ def read_missed(record_dir: Path) -> MissedRecord:
     record_dir = Path(record_dir)
     _check_record_dir(record_dir)
     path = record_dir / names.MISSED_JSON
-    data = _read_json(path)
-    _check_format(data, FORMAT_RECORD, path)
+    data = _read_format(path, FORMAT_RECORD)
     if data.get("kind") != names.MISSED:
         raise FormatError(f"{path}: kind is {data.get('kind')!r}")
     record = _parse(path, MissedRecord.from_json, data)
