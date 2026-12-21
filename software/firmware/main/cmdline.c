@@ -209,6 +209,7 @@ static void run(uint32_t req, const char *cmd)
 
 /* The refusal texts of line_done() name the limit as a literal number (controller-link.md section 7.1). */
 _Static_assert(CMDREQ_LINE_MAX == 127, "line_done: the texts name 127 characters");
+_Static_assert(CMDREQ_REQ_MIN == 1 && CMDREQ_REQ_MAX == 999999, "line_done: the text names a number from 1 to 999999");
 
 /* A complete line arrived (s_rd: cmdreq_reader_feed() returned CMDREQ_READ_LINE). */
 static void line_done(void)
