@@ -39,12 +39,24 @@ from threadpoolctl import threadpool_limits
 __all__ = ["limit_blas_threads", "one_blas_thread"]
 
 _LOCK = threading.Lock()
-#: The number of threads that are in a ``one_blas_thread`` block now.
-_THREADS_IN = 0
-#: The limit object of the first of these threads. It knows the limit of before all the blocks.
-_FIRST: threadpool_limits | None = None
-#: True after ``limit_blas_threads``: the limit stays until the process ends.
-_FOR_PROCESS = False
+
+
+class _State:
+    """The state of the module, in one object. The module has no number or flag as a module
+    value: the render cache of the tests compares the module values of each module that a
+    render imports, and a value that changes in a block would look like changed code."""
+
+    def __init__(self) -> None:
+        #: The number of threads that are in a ``one_blas_thread`` block now.
+        self.threads_in = 0
+        #: The limit object of the first of these threads. It knows the limit of before all
+        #: the blocks.
+        self.first: threadpool_limits | None = None
+        #: True after ``limit_blas_threads``: the limit stays until the process ends.
+        self.for_process = False
+
+
+_STATE = _State()
 #: ``depth``: the number of blocks of this thread that run now.
 _LOCAL = threading.local()
 
@@ -52,35 +64,33 @@ _LOCAL = threading.local()
 @contextmanager
 def one_blas_thread() -> Iterator[None]:
     """In the ``with`` block, the BLAS library uses one thread for the work of this thread."""
-    global _THREADS_IN, _FIRST
     depth = getattr(_LOCAL, "depth", 0)
     _LOCAL.depth = depth + 1
     first = None
     if depth == 0:
         with _LOCK:
             limit = threadpool_limits(limits=1, user_api="blas")
-            if _THREADS_IN == 0:
-                _FIRST = limit
-            _THREADS_IN += 1
-            first = _FIRST
+            if _STATE.threads_in == 0:
+                _STATE.first = limit
+            _STATE.threads_in += 1
+            first = _STATE.first
     try:
         yield
     finally:
         _LOCAL.depth = depth
         if depth == 0:
             with _LOCK:
-                _THREADS_IN -= 1
-                if _THREADS_IN == 0:
-                    _FIRST = None
-                if not _FOR_PROCESS and first is not None:
+                _STATE.threads_in -= 1
+                if _STATE.threads_in == 0:
+                    _STATE.first = None
+                if not _STATE.for_process and first is not None:
                     first.restore_original_limits()
 
 
 def limit_blas_threads() -> None:
     """The BLAS library of this process uses one thread until the process ends. Call it in the
     thread that calculates (a library with a limit for each thread limits only that thread)."""
-    global _FOR_PROCESS
     with _LOCK:
-        if not _FOR_PROCESS:
-            _FOR_PROCESS = True
+        if not _STATE.for_process:
+            _STATE.for_process = True
             threadpool_limits(limits=1, user_api="blas")
