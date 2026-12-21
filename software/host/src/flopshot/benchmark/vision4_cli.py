@@ -18,7 +18,12 @@ the main process reads and writes the index. ``report`` makes ``cells.csv`` and 
 report again from ``shots.csv`` and ``run.json``. ``check`` is the check of the targets
 (``vision4.check``).
 
-Exit status: 0; 1 when the check fails or a file cannot be written; 2 for a bad argument.
+An error or Ctrl+C stops ``run`` at once: no other session starts, and the sessions that finished
+are in the index and in the tables. The same command continues the run
+(``flopshot.benchmark.sessionrun``).
+
+Exit status: 0; 1 when a session or the check fails or a file cannot be written; 2 for a bad
+argument; 130 after Ctrl+C.
 """
 
 from __future__ import annotations
@@ -32,14 +37,14 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from flopshot.benchmark import vision4
 from flopshot.benchmark.interface import resolve_analysis
-from flopshot.benchmark.runner import BenchmarkError, run_benchmark
+from flopshot.benchmark.runner import run_benchmark
+from flopshot.benchmark.sessionrun import run_sessions
 
 RUN_JSON = "run.json"
 SHOTS_CSV = "shots.csv"
@@ -261,7 +266,7 @@ def _merge_versions(results: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def do_run(args: argparse.Namespace) -> int:
     from flopshot.synth.sets.build import INDEX_FILE
-    from flopshot.synth.sets.manifest import add_to_index, read_json
+    from flopshot.synth.sets.manifest import read_json
     from flopshot.synth.sets.plan import SCALES, SETS
     from flopshot.synth.sets.profiles import PROFILES
 
@@ -350,8 +355,6 @@ def do_run(args: argparse.Namespace) -> int:
         return shots, meta
 
     def done(r: dict[str, Any]) -> None:
-        if r["entry"] is not None:
-            add_to_index(work, r["key"], r["entry"])
         results.append(r)
         # The tables after each session: a stopped run keeps the data of its sessions.
         write_tables(False)
@@ -364,21 +367,19 @@ def do_run(args: argparse.Namespace) -> int:
             flush=True,
         )
 
-    try:
-        if args.jobs == 1:
-            for (s, p, d), old in zip(todo, olds, strict=True):
-                done(one_session(str(work), s, p, d, count, args.size, old))
-        else:
-            with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-                futures = [
-                    pool.submit(one_session, str(work), s, p, d, count, args.size, old)
-                    for (s, p, d), old in zip(todo, olds, strict=True)
-                ]
-                for f in as_completed(futures):
-                    done(f.result())
-    except (BenchmarkError, OSError, ValueError) as exc:
-        print(f"flopshot-benchmark-v4: {exc}", file=sys.stderr)
-        return 1
+    status = run_sessions(
+        "flopshot-benchmark-v4",
+        one_session,
+        [
+            (str(work), s, p, d, count, args.size, old)
+            for (s, p, d), old in zip(todo, olds, strict=True)
+        ],
+        work=work,
+        jobs=args.jobs,
+        done=done,
+    )
+    if status:
+        return status
     try:
         shots, meta = write_tables(True)
         if args.doc is not None:
