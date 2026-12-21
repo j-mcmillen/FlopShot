@@ -10,6 +10,9 @@ from typing import Any
 import pytest
 import tiers
 
+# Hooks of pytest: the setup time of the shared fixtures, for the light list (tests/tiers.py).
+from shared_setup import pytest_fixture_setup, pytest_runtest_setup  # noqa: F401
+
 from flopshot.link.client import LinkClient
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer

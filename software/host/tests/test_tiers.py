@@ -612,7 +612,7 @@ def test_each_test_file_can_load_a_module_of_the_app_or_is_named_here() -> None:
         for name, deps in tiers.dependencies().items()
         if not any(dep.startswith("flopshot") for dep in deps)
     )
-    assert without == ["test_tiers"]
+    assert without == ["test_shared_setup", "test_tiers"]
 
 
 def test_the_groups_contain_each_file_one_time(all_files: list[str]) -> None:
