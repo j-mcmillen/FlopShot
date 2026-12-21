@@ -139,7 +139,7 @@ The command `flopshot-opengolfsim-send` sends the analysis results of a recorded
                               [--timeout 2] [--gap 5] [--analyse] [--dry-run] [--allow-estimated]
                               [--missing-hla-as-zero] [--spin-if-none RPM]
 
-For each shot record, the command reads the best result of the record: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md); the code is `flopshot.storage.results.best_result`). A file that cannot be read, a file of a later `format_version` and a file whose `analysis_version` is not a version number do not count; the line of the record names each of them. The command sends one shot line for each record, on one connection for each shot.
+For each shot record, the command reads the best result of the record: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md); the code is `flopshot.storage.results.best_result`). A file that cannot be read, a file of a later `format_version` and a file whose `analysis_version` is not a version number do not count: the next file then counts, and the line of the record names each file that does not count. A result that the rule of the values refuses (for example `"failed"`) counts: the command does not send an older result in its place. The command sends one shot line for each record, on one connection for each shot.
 
 **Each run sends each selected shot again.** The command keeps no record of what it sent. Two runs on the same records give each shot two times in OpenGolfSim. Use `--records` to send only the shots that are not in OpenGolfSim.
 

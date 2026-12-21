@@ -3,7 +3,7 @@
 The index, the statistics, the export and the shot browser use this module. It reads the
 analysis result files of one shot record (shot record format, sections 12.1 to 12.10):
 
-- ``read_record_analysis``: the best result of the record (section 12.2, the same rule as
+- ``read_record_analysis``: the best result of the record (section 12.2,
   ``flopshot.storage.results.best_result``) as a ``RecordAnalysis``. A record without a result
   file is normal: it gives ``NO_ANALYSIS``. A result file never stops the caller, whatever its
   content is: a file that the program cannot read or cannot use does not count, and ``notes``
@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -46,10 +46,10 @@ from flopshot.dataset.shotdata import (
 )
 from flopshot.storage.results import (
     BestResult,
+    ResultFile,
     analysis_files,
+    best_result,
     parse_analysis_file_name,
-    read_analysis_file,
-    version_key,
 )
 
 KEY_LABELS: dict[str, str] = {k.key: k.label for k in SHOT_KEYS}
@@ -125,16 +125,6 @@ def error_note(name: str, error: BaseException) -> str:
     return f"{Path(name).name} cannot be read ({type(error).__name__})"
 
 
-def unreadable_note(path: Path) -> str:
-    """The note of an analysis result file that cannot be read (``error_note``), for a caller
-    that does not have the error: the function reads the file again to get its type."""
-    try:
-        read_analysis_file(path)
-    except Exception as exc:  # the type of each error that the reader gives
-        return error_note(Path(path).name, exc)
-    return f"{Path(path).name} cannot be read (the file changed during the run)"
-
-
 def later_format_note(name: str) -> str:
     return (
         f"{NOTE_LATER_FORMAT}: {name} has a later format_version; a newer program "
@@ -146,23 +136,27 @@ def no_version_note(name: str, version: Any) -> str:
     return f"{name} does not count: its analysis_version {version!r} is not a version number"
 
 
-def result_notes(best: BestResult) -> list[str]:
+def unusable_note(file: ResultFile) -> str:
+    """``error_note`` of a result file that cannot be read or used."""
+    assert file.error is not None
+    return error_note(file.path.name, file.error)
+
+
+def result_notes(
+    best: BestResult, unusable: Callable[[ResultFile], str] = unusable_note
+) -> list[str]:
     """The notes of the result files that do not count for the best result (section 12.2), for
-    a caller that used ``flopshot.storage.results.best_result`` (the comparison report)."""
+    the index and the comparison report. ``unusable``: the note of a file that the check of the
+    caller refused."""
     return [
-        *(unreadable_note(f.path) for f in best.unreadable),
+        *(unusable_note(f) for f in best.unreadable),
+        *(unusable(f) for f in best.unusable),
         *(later_format_note(f.path.name) for f in best.later_format),
         *(
             no_version_note(f.path.name, (f.data or {}).get("analysis_version"))
             for f in best.no_version
         ),
     ]
-
-
-def _is_later_format(exc: BaseException) -> bool:
-    """True for the error of ``read_analysis_file`` for a later ``format_version`` (the same
-    test as ``flopshot.storage.results.result_files``)."""
-    return isinstance(exc, ValueError) and "cannot be read by this version" in str(exc)
 
 
 def _whole(data: Any, shot_data: ShotData) -> WholeNumbers:
@@ -228,56 +222,28 @@ def read_record_analysis(record_dir: Path, names: Sequence[str] | None = None) -
 
 
 def _read_files(record_dir: Path, names: tuple[str, ...]) -> RecordAnalysis:
-    """The rule of section 12.2 ("Which file to read", as ``storage.results.best_result``): the
-    result with the highest ``analysis_version`` (compared as version numbers), then the
-    highest ``run``. This function reads each file itself, one time, so that it knows the
-    error of a file that cannot be read."""
-    unreadable: list[str] = []
-    later: list[str] = []
-    no_version: list[str] = []
-    unusable: list[str] = []
-    found: list[tuple[tuple[tuple[int, ...], int], str, Any]] = []
-    gone: set[str] = set()
-    transient = False
-    for name in names:
-        try:
-            data = read_analysis_file(record_dir / name)
-        except FileNotFoundError:
-            gone.add(name)  # the file is not there now: the record does not have it
-            continue
-        except Exception as exc:  # also RecursionError: a very deep JSON text
-            if _is_later_format(exc):
-                later.append(later_format_note(name))
-            else:
-                unreadable.append(error_note(name, exc))
-                transient = transient or isinstance(exc, OSError)
-            continue
-        try:
-            text = data.get("analysis_version")
-            version = version_key(text)
-            if version is None:
-                no_version.append(no_version_note(name, text))
-                continue
-        except Exception as exc:  # for example a version number of 5000 digits (ValueError)
-            unusable.append(error_note(name, exc))
-            continue
-        found.append(((version, parse_analysis_file_name(name) or 0), name, data))
-    files = tuple(name for name in names if name not in gone)
+    """The best result (``best_result``, section 12.2) and the notes of the other files. The
+    check of the index: the program can make the shot data of the file."""
+    made: tuple[ShotData, tuple[str, ...], WholeNumbers] | None = None
+
+    def make(file: ResultFile) -> None:  # an error (a bad content) gives the next file
+        nonlocal made
+        shot_data = shot_data_from_result(file.data, file.path.name)
+        flag_texts = _flag_texts(file.data, shot_data.flags)
+        made = (shot_data, flag_texts, _whole(file.data, shot_data))
+
+    best = best_result(record_dir, make, file_names=names)
+    groups = (best.candidates, best.unreadable, best.later_format, best.no_version)
+    there = {f.path.name for group in groups for f in group}
+    files = tuple(name for name in names if name in there)  # not a file that is gone now
     if not files:
         return NO_ANALYSIS
-    found.sort(key=lambda item: item[0], reverse=True)
-    best: tuple[str, ShotData, tuple[str, ...], WholeNumbers] | None = None
-    for _, name, data in found:
-        try:
-            shot_data = shot_data_from_result(data, name)
-            best = (name, shot_data, _flag_texts(data, shot_data.flags), _whole(data, shot_data))
-            break
-        except Exception as exc:  # for example a number of 400 digits (OverflowError)
-            unusable.append(error_note(name, exc))
-    notes = (*unreadable, *unusable, *later, *no_version)
-    if best is None:
+    notes = tuple(result_notes(best))
+    transient = any(isinstance(f.error, OSError) for f in best.unreadable)
+    if made is None:
         return RecordAnalysis(no_shot_data("; ".join(notes)), (), files, notes, transient)
-    return RecordAnalysis(best[1], best[2], files, notes, transient, best[3])
+    shot_data, flag_texts, whole = made
+    return RecordAnalysis(shot_data, flag_texts, files, notes, transient, whole)
 
 
 AnalysisSig = tuple[tuple[str, int, int, int], ...]
@@ -481,5 +447,5 @@ __all__ = [
     "read_record_analysis",
     "result_notes",
     "shot_data_stats",
-    "unreadable_note",
+    "unusable_note",
 ]

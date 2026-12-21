@@ -11,6 +11,7 @@ import pytest
 
 from flopshot.analysis.result import current_versions, failed_json
 from flopshot.storage import names
+from flopshot.storage import results as results_mod
 from flopshot.storage.model import AppInfo
 from flopshot.storage.results import (
     FORCED,
@@ -21,10 +22,13 @@ from flopshot.storage.results import (
     OLDER,
     UP_TO_DATE,
     BestResult,
+    LaterFormatError,
+    ResultFile,
     analysis_files,
     analysis_key,
     best_result,
     decide,
+    read_analysis_file,
     version_key,
     write_analysis_file,
 )
@@ -262,3 +266,79 @@ def test_the_best_result_and_decide_can_name_different_files(record_dir: Path) -
     assert best_result(record_dir).file.run == 2
     d = decide(record_dir, _with(settings_version="0.5.0"))
     assert d.action == OLDER and d.file.run == 1
+
+
+def test_the_candidates_are_in_the_sequence_of_the_rule(record_dir: Path) -> None:
+    for version in ("0.5.0", "0.10.0", "0.9.0", "0.10.0"):  # runs 1 to 4
+        _write(record_dir, _with(analysis_version=version))
+    best = best_result(record_dir)
+    assert [f.run for f in best.candidates] == [4, 2, 3, 1]
+    assert best.file is best.candidates[0] and best.unusable == ()
+
+
+def test_a_file_that_the_caller_cannot_use_gives_the_next_file(record_dir: Path) -> None:
+    """Issue #355: the fallback of section 12.2. The check gets each file until one is good."""
+    for version in ("0.5.0", "0.7.0", "0.6.0"):  # runs 1 to 3
+        _write(record_dir, _with(analysis_version=version))
+    seen: list[int] = []
+
+    def check(file: ResultFile) -> None:
+        seen.append(file.run)
+        if file.run != 1:
+            raise OverflowError(f"run {file.run}")
+
+    best = best_result(record_dir, check)
+    assert best.file is not None and best.file.run == 1 and best.file.error is None
+    assert seen == [2, 3, 1]
+    assert [(f.run, type(f.error), f.problem) for f in best.unusable] == [
+        (2, OverflowError, "run 2"),
+        (3, OverflowError, "run 3"),
+    ]
+
+    def refuse(file: ResultFile) -> None:
+        raise ValueError("no")
+
+    none = best_result(record_dir, refuse)
+    assert none.file is None and [f.run for f in none.unusable] == [2, 3, 1]
+
+
+def test_each_file_that_cannot_be_read_has_its_error(record_dir: Path) -> None:
+    _write(record_dir, MINE)
+    (record_dir / "analysis_2.json").write_text("{not json", encoding="utf-8")
+    (record_dir / "analysis_3.json").write_text("[" * 200_000, encoding="utf-8")
+    text = json.dumps(_obj(4, MINE)).replace('"record": 1', '"record": ' + "9" * 400)
+    assert "9" * 400 in text
+    (record_dir / "analysis_4.json").write_text(text, encoding="utf-8")
+    later = _obj(5, MINE) | {"format_version": 2}
+    (record_dir / "analysis_5.json").write_text(json.dumps(later), encoding="utf-8")
+    best = best_result(record_dir)
+    assert best.file is not None and best.file.run == 1
+    assert [type(f.error) for f in best.unreadable] == [
+        json.JSONDecodeError,
+        RecursionError,
+        OverflowError,
+    ]
+    (file,) = best.later_format
+    assert isinstance(file.error, LaterFormatError) and file.later_format
+    with pytest.raises(LaterFormatError):
+        read_analysis_file(record_dir / "analysis_5.json")
+    # The rule for a newer analysis: the damaged files do not stop it.
+    decision = decide(record_dir, MINE)
+    assert decision.action == LATER_FORMAT and [f.run for f in decision.unreadable] == [2, 3, 4]
+
+
+def test_each_file_is_read_one_time(record_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for _ in range(3):
+        _write(record_dir, MINE)
+    reads: list[str] = []
+    real = results_mod.read_analysis_file
+
+    def read(path: Path) -> dict[str, Any]:
+        reads.append(path.name)
+        return real(path)
+
+    monkeypatch.setattr(results_mod, "read_analysis_file", read)
+    given = ["analysis_3.json", "analysis.json", "analysis_9.json"]
+    best = best_result(record_dir, file_names=given)  # run 2 not listed; run 9 is gone
+    assert reads == ["analysis.json", "analysis_3.json", "analysis_9.json"]
+    assert [f.run for f in best.candidates] == [3, 1] and best.unreadable == ()
