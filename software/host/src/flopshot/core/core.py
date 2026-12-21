@@ -217,6 +217,7 @@ class Core:
         listeners: Sequence[Listener] = (),
         link_jobs: Jobs | None = None,
         disk_jobs: Jobs | None = None,
+        calibration_jobs: Jobs | None = None,
         arm_jobs: Jobs | None = None,
         gate_jobs: Jobs | None = None,
         stop_jobs: Jobs | None = None,
@@ -257,6 +258,11 @@ class Core:
         self._listeners = list(listeners)
         self._link_jobs: Jobs = link_jobs or JobRunner(self.put, "core-link-jobs")
         self._disk_jobs: Jobs = disk_jobs or JobRunner(self.put, "core-disk-jobs")
+        # The jobs of the calibration (core/calibration.py): a fixture solve can take some
+        # seconds, and the check of the free disk space must not wait for it (issue #362).
+        self._calibration_jobs: Jobs = calibration_jobs or JobRunner(
+            self.put, "core-calibration-jobs"
+        )
         self._disk_usage = disk_usage
         self._data_root = Path(data_root) if data_root is not None else session.folder
 
@@ -1900,10 +1906,10 @@ class Core:
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
-        # The disk job runner (the checks of the free disk space and the calibration jobs)
-        # closes last, also when a step fails (issue #293): a write result that the live
-        # analysis handles at the end can submit a check of the free disk space. The close
-        # waits at most 5 s for the queued jobs, as before; these jobs now run during the two
+        # The disk job runner (the checks of the free disk space) and the job runner of the
+        # calibration close last, also when a step fails (issue #293): a write result that the
+        # live analysis handles at the end can submit a check of the free disk space. The two
+        # closes wait at most 5 s together for the queued jobs; these jobs run during the two
         # steps. Their JobDone results come to the inbox; _end_dispatch drops them.
         try:
             if self.analysis is not None:
@@ -1911,7 +1917,11 @@ class Core:
             if self.opengolfsim is not None:
                 self._finish_opengolfsim()
         finally:
-            self._disk_jobs.close(5.0)
+            deadline = time.monotonic() + 5.0
+            try:
+                self._disk_jobs.close(5.0)
+            finally:
+                self._calibration_jobs.close(max(0.0, deadline - time.monotonic()))
         # The changes of the image labels that came during the last steps (issue #339).
         self._end_drain(_EndStep.LAST)
         # The caller closes the storage writer and then ends the Session, outside the core
