@@ -136,7 +136,9 @@ def test_an_error_of_the_tables_does_not_hide_a_finished_session(
 def test_an_error_that_is_not_expected_goes_to_the_caller(tmp_path: Path, jobs: int) -> None:
     with pytest.raises(KeyError, match="an error of the code"):
         _run(tmp_path, second_is_not_expected, jobs)
-    assert set(_index(tmp_path)) <= {"a"}
+    # With 2 processes, the other worker can finish more sessions before the error.
+    index = _index(tmp_path)
+    assert "b" not in index and (jobs == 2 or list(index) == ["a"])
 
 
 # ---------------------------------------------------------------- the two commands
