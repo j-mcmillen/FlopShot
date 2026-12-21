@@ -625,8 +625,62 @@ def test_the_groups_contain_each_file_one_time(all_files: list[str]) -> None:
 
 def test_the_groups_have_approximately_the_same_time(all_files: list[str]) -> None:
     times = tiers.file_times()
-    totals = [sum(times.get(name, 0.0) for name in group) for group in tiers.shards(all_files, 4)]
+    totals = [tiers.group_time(group, times) for group in tiers.shards(all_files, 4)]
     assert max(totals) <= 1.25 * (sum(totals) / len(totals))
+
+
+def test_the_time_of_a_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parallel files share 4 processes, one file stays in one process, and the serial files
+    run one after the other."""
+    monkeypatch.setattr(tiers, "serial_files", lambda: frozenset({"test_s.py", "test_t.py"}))
+    times = {"test_a.py": 8.0, "test_b.py": 4.0, "test_c.py": 60.0, "test_s.py": 5.0}
+    assert tiers.PARALLEL_WORKERS == 4
+    assert tiers.group_time([], times) == 0.0
+    assert tiers.group_time(["test_a.py", "test_b.py"], times) == 8.0  # the longest file
+    assert tiers.group_time([f"test_{i}.py" for i in range(8)], times) == 20.0  # 8 x 10 s / 4
+    assert tiers.group_time(["test_s.py", "test_t.py", "test_a.py"], times) == 5.0 + 10.0 + 8.0
+    # The long parallel file gets its own group; the serial files are not together with it.
+    groups = tiers.shards(["test_a.py", "test_b.py", "test_c.py", "test_s.py"], 2, times)
+    assert groups == [["test_c.py"], ["test_a.py", "test_b.py", "test_s.py"]]
+
+
+def test_the_serial_files_are_the_files_that_can_load_qt(all_files: list[str]) -> None:
+    """Issue #350: the parallel files run in more than one process, the others in one process."""
+    parallel, serial = tiers.by_kind(all_files)
+    assert sorted(parallel + serial) == all_files and parallel and serial
+    for name in all_files:
+        if name == "test_tiers.py":  # it has these texts, and loads no Qt
+            assert name in parallel
+            continue
+        text = (tiers.TESTS / name).read_text(encoding="utf-8")
+        if name.startswith("test_ui_") or "import ui_rig" in text or "from ui_rig" in text:
+            assert name in serial, name
+        # The fixture of conftest.py that loads Qt: conftest.py does not count in serial_files.
+        if "qt_garbage_ends_in_the_ui_thread" in text:
+            assert name in serial, name
+    assert "test_calibration_integration.py" in serial  # Qt only in a part of the tests
+    assert {"test_storage_reader.py", "test_synth_sets.py", "test_sim.py"} <= set(parallel)
+
+
+def test_a_file_that_does_not_parse_makes_all_files_serial(
+    monkeypatch: pytest.MonkeyPatch, all_files: list[str]
+) -> None:
+    def fault(_path: Path) -> bool:
+        raise SyntaxError("not Python")
+
+    monkeypatch.setattr(tiers, "_loads_qt", fault)
+    assert tiers.serial_files.__wrapped__() == frozenset(all_files)
+
+
+def test_the_command_files_prints_one_line_for_each_kind(
+    capsys: pytest.CaptureFixture[str], all_files: list[str]
+) -> None:
+    names: list[str] = []
+    for kind in ("parallel", "serial"):
+        assert tiers.main(["files", "--kind", kind]) == 0
+        (line,) = capsys.readouterr().out.splitlines()
+        names += line.split(" ")
+    assert sorted(names) == [f"tests/{name}" for name in all_files]
 
 
 def test_the_lists_name_only_test_files_that_exist(all_files: list[str]) -> None:
@@ -670,6 +724,90 @@ def test_the_lists_from_a_run(tmp_path: Path) -> None:
     ]
     assert totals == {"test_a.py": 3.0, "test_b.py": 1.8, "test_c.py": 2.0}
     assert json.loads(json.dumps(totals)) == totals
+
+
+def test_the_setup_time_of_a_shared_fixture_counts_for_each_test(tmp_path: Path) -> None:
+    """Issue #351: the first test gets the setup time of the fixture as its own time, each other
+    test has it in the property. The time of the file has it one time."""
+    junit = tmp_path / "run.xml"
+    shared = f'<properties><property name="{tiers.SHARED_SETUP}" value="55.0"/></properties>'
+    other = '<properties><property name="another" value="x"/></properties>'
+    junit.write_text(
+        "<testsuites><testsuite>"
+        '<testcase classname="tests.test_a" name="test_first" time="55.1"/>'
+        f'<testcase classname="tests.test_a" name="test_second" time="0.1">{shared}</testcase>'
+        f'<testcase classname="tests.test_a" name="test_third" time="0.1">{shared}</testcase>'
+        f'<testcase classname="tests.test_a" name="test_alone" time="0.1">{other}</testcase>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    light, totals = tiers.make_lists([junit])
+    assert light == ["tests/test_a.py::test_alone"]
+    assert totals == {"test_a.py": 55.4}
+
+
+def _junit_file(path: Path, times: dict[str, float]) -> Path:
+    cases = "".join(
+        f'<testcase classname="tests.{file.removesuffix(".py")}" name="test_1" time="{seconds}"/>'
+        for file, seconds in times.items()
+    )
+    path.write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("only_times", [True, False])
+def test_the_command_times_writes_the_files(
+    only_times: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    light, times = tmp_path / "light.txt", tmp_path / "times.json"
+    monkeypatch.setattr(tiers, "LIGHT_FILE", light)
+    monkeypatch.setattr(tiers, "TIMES_FILE", times)
+    first = _junit_file(tmp_path / "1.xml", {"test_a.py": 0.1})
+    second = _junit_file(tmp_path / "2.xml", {"test_b.py": 12.0})
+    arguments = ["times", "--junit", str(first), str(second)]
+    if only_times:
+        output = tmp_path / "out.json"
+        arguments += ["--only-times", "--output", str(output)]
+    else:
+        output = times
+    assert tiers.main(arguments) == 0
+    assert json.loads(output.read_text(encoding="utf-8")) == {"test_a.py": 0.1, "test_b.py": 12.0}
+    assert light.is_file() is not only_times
+    assert times.is_file() is not only_times
+
+
+def test_the_comparison_of_the_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tiers, "serial_files", lambda: frozenset())
+    old = {f"test_{i}.py": 20.0 for i in range(40)}
+    lines = tiers.compare_times(old, old)
+    assert lines[0].endswith("not in test_times.json: 0.")
+    assert lines[1].endswith("not in the run: 0.")
+    assert lines[2].endswith("more than 10 s: 0.")
+    assert lines[-1] == "test_times.json must be made again: no."
+    # The limits: a factor of 1.5 and 10 s, the two of them.
+    new = {**old, "test_0.py": 31.0, "test_1.py": 29.0, "test_2.py": 9.0, "test_new.py": 1.0}
+    del new["test_3.py"]
+    lines = tiers.compare_times({**old, "test_4.py": 1.0}, {**new, "test_4.py": 9.0})
+    assert lines[0].endswith(": 1.") and lines[1].endswith(": 1.")
+    assert [line.split()[-1] for line in lines[3:-2]] == ["test_0.py", "test_2.py"]
+    # Many new files.
+    lines = tiers.compare_times({}, old)
+    assert lines[-1] == "test_times.json must be made again: yes (40 test files are new or gone)."
+    # Many changed files: 20 lines at most, and groups that are not balanced.
+    new = {name: 200.0 if i % 4 == 0 else 1.0 for i, name in enumerate(sorted(old))}
+    lines = tiers.compare_times(old, new)
+    assert len(lines) == 3 + tiers.CHANGED_LINES + 2
+    assert lines[-1].endswith("made again: yes (the groups are not balanced).")
+
+
+def test_the_command_stale_ends_with_the_result_of_the_times(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    junit = _junit_file(tmp_path / "run.xml", tiers.file_times())
+    assert tiers.main(["stale", "--junit", str(junit)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("Light tests in the list: ")
+    assert lines[-1] == "test_times.json must be made again: no."
 
 
 def test_a_test_that_measures_a_time_is_not_a_light_test(tmp_path: Path) -> None:
@@ -730,7 +868,11 @@ def test_the_outputs_for_the_workflow(
     matrix = json.loads(values["matrix"])
     assert int(values["count"]) == (len(all_files) if count is None else count)
     assert len(matrix) == groups
-    named = sorted(name for entry in matrix for name in entry["files"].split())
+    for entry in matrix:
+        assert set(entry) == {"name", "files", "serial"} and (entry["files"] or entry["serial"])
+        for kind, names in zip(("files", "serial"), tiers.by_kind(all_files), strict=True):
+            assert {name.removeprefix("tests/") for name in entry[kind].split()} <= set(names)
+    named = [name for entry in matrix for name in f"{entry['files']} {entry['serial']}".split()]
     assert len(named) == int(values["count"])
     assert all(name.startswith("tests/test_") and " " not in name for name in named)
     assert summary.read_text(encoding="utf-8").startswith("Selected: ")

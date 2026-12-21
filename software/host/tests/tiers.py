@@ -14,8 +14,22 @@ Commands (run them in ``software/host``)::
 
     python tests/tiers.py select --base origin/main            the test files of a change
     python tests/tiers.py select --all --shards 4 --github     all test files, in 4 groups
+    python tests/tiers.py files --kind parallel                the test files without Qt
+    python tests/tiers.py files --kind serial                  the test files that can load Qt
     python tests/tiers.py times --junit <file.xml> [...]       makes the lists again
+    python tests/tiers.py times --only-times --output <path> --junit <file.xml> [...]
+                                                               makes only the file of the times
     python tests/tiers.py stale --junit <file.xml> [...]       compares the lists with a run
+
+**Parallel and serial test files** (issue #350). A serial test file can load ``PySide6``, directly
+or through the modules of ``tests`` and of ``src/flopshot`` that it imports. Each other test file
+is a parallel test file: the workflows run these files with ``pytest -n 4 --dist loadfile``
+(pytest-xdist, one file in one worker process), and the serial files after them in one process.
+``select --github`` gives the two lists of each group apart (``files`` and ``serial``).
+
+**The groups** (``shards``) have approximately the same time. The time of a group is the time of its
+serial files, plus the time of its parallel files divided by ``PARALLEL_WORKERS`` (but not less
+than its longest parallel file, because one file stays in one worker process).
 
 How ``select`` finds the test files of a change:
 
@@ -95,14 +109,32 @@ REPO = HOST.parents[1]
 LIGHT_FILE = TESTS / "light_tests.txt"
 TIMES_FILE = TESTS / "test_times.json"
 
-#: A test in the light list took less than this time in the full run that made the list.
+#: A test in the light list took less than this time in the full run that made the list. The time
+#: of a test is here the time that it takes alone: its own time, plus the setup time of each module
+#: or session fixture that it uses and that an earlier test made (issue #351).
 LIGHT_MAX_S = 0.2
+#: The property of the JUnit file with the setup time of these fixtures, in seconds. ``conftest.py``
+#: writes it for each test that uses such a fixture.
+SHARED_SETUP = "shared_setup_s"
 #: Each test file gets at least this number of light tests (its fastest tests), if it has tests
 #: below ``LIGHT_FILE_MAX_S``.
 LIGHT_PER_FILE = 3
 LIGHT_FILE_MAX_S = 1.0
 #: The time of a test file that is not in ``test_times.json`` (a new file), for the groups.
 DEFAULT_FILE_S = 10.0
+#: The number of worker processes of ``pytest -n`` for the parallel test files (the workflows).
+PARALLEL_WORKERS = 4
+#: The top-level names of the Qt modules.
+QT_NAMES = ("PySide6", "shiboken6", "pyqtgraph")
+#: ``stale`` names a file whose time changed by more than this factor and by more than this time.
+CHANGED_FACTOR = 1.5
+CHANGED_S = 10.0
+CHANGED_LINES = 20
+#: ``stale`` asks for a new ``test_times.json`` when more test files than this are new or gone, or
+#: when the slowest group takes this factor longer than with the times of the run.
+STALE_FILES = 10
+STALE_GROUPS_FACTOR = 1.15
+STALE_GROUPS = 4
 
 #: Paths (relative to the repository, POSIX) whose change selects all test files.
 ALL_PREFIXES = (
@@ -485,6 +517,41 @@ def readers_of(path: str) -> set[str] | None:
 # --------------------------------------------------------------------------- the selection
 
 
+def _loads_qt(path: Path) -> bool:
+    """True if the file has an import of a Qt module (also inside a function)."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            names = [node.module or ""]
+        if any(name.partition(".")[0] in QT_NAMES for name in names):
+            return True
+    return False
+
+
+@functools.cache
+def serial_files() -> frozenset[str]:
+    """The test files that can load Qt: they run in one process. ``conftest.py`` does not count:
+    only its fixture ``qt_garbage_ends_in_the_ui_thread`` loads Qt, and a test file that uses it
+    loads Qt itself (a test of test_tiers.py checks this). If a file does not parse, each test
+    file is a serial file: a run in one process is always correct."""
+    try:
+        qt = {name for name, path in _modules().items() if _loads_qt(path)} - {"conftest"}
+        return frozenset(
+            test + ".py" for test, deps in dependencies().items() if test in qt or deps & qt
+        )
+    except (SyntaxError, UnicodeDecodeError):
+        return frozenset(all_test_files())
+
+
+def by_kind(files: Iterable[str]) -> tuple[list[str], list[str]]:
+    """(parallel test files, serial test files), each one sorted."""
+    names = sorted(files)
+    serial = serial_files()
+    return [f for f in names if f not in serial], [f for f in names if f in serial]
+
+
 def all_test_files() -> list[str]:
     return sorted(p.name for p in TESTS.glob("test_*.py"))
 
@@ -618,20 +685,41 @@ def file_times() -> dict[str, float]:
     return {k: float(v) for k, v in json.loads(TIMES_FILE.read_text(encoding="utf-8")).items()}
 
 
-def shards(files: list[str], count: int) -> list[list[str]]:
-    """The files in ``count`` groups (or fewer) with approximately the same time."""
-    times = file_times()
-    groups: list[tuple[float, list[str]]] = [(0.0, []) for _ in range(max(1, count))]
-    for name in sorted(files, key=lambda f: (-times.get(f, DEFAULT_FILE_S), f)):
-        i = min(range(len(groups)), key=lambda k: (groups[k][0], k))
-        total, members = groups[i]
-        groups[i] = (total + times.get(name, DEFAULT_FILE_S), [*members, name])
-    return [sorted(members) for _, members in groups if members]
+def group_time(files: Iterable[str], times: Mapping[str, float]) -> float:
+    """The time of a group: its serial files one after the other, plus its parallel files in
+    ``PARALLEL_WORKERS`` processes (one file stays in one process)."""
+    parallel, serial = by_kind(files)
+    each = [times.get(name, DEFAULT_FILE_S) for name in parallel]
+    together = max(sum(each) / PARALLEL_WORKERS, max(each, default=0.0))
+    return together + sum(times.get(name, DEFAULT_FILE_S) for name in serial)
 
 
-def _junit(path: Path) -> list[tuple[str, float, bool]]:
-    """(node id, seconds, skipped) of each test of a JUnit file of pytest."""
-    out: list[tuple[str, float, bool]] = []
+def shards(
+    files: list[str], count: int, times: Mapping[str, float] | None = None
+) -> list[list[str]]:
+    """The files in ``count`` groups (or fewer) with approximately the same time
+    (``group_time``). The longest file first, each one to the group that is then the shortest."""
+    known = file_times() if times is None else times
+    groups: list[list[str]] = [[] for _ in range(max(1, count))]
+    for name in sorted(files, key=lambda f: (-known.get(f, DEFAULT_FILE_S), f)):
+        min(groups, key=lambda group: group_time([*group, name], known)).append(name)
+    return [sorted(members) for members in groups if members]
+
+
+@dataclass(frozen=True)
+class Case:
+    """One test of a JUnit file of pytest."""
+
+    nodeid: str
+    seconds: float
+    skipped: bool
+    #: The setup time of the module and session fixtures that the test uses and that an earlier
+    #: test made (the property ``SHARED_SETUP`` of ``conftest.py``). 0 without the property.
+    shared: float = 0.0
+
+
+def _junit(path: Path) -> list[Case]:
+    out: list[Case] = []
     for case in ET.parse(path).getroot().iter("testcase"):
         parts = (case.get("classname") or "").split(".")
         idx = next((i for i, part in enumerate(parts) if part.startswith("test_")), None)
@@ -639,8 +727,13 @@ def _junit(path: Path) -> list[tuple[str, float, bool]]:
             continue
         names = [*parts[idx + 1 :], case.get("name") or ""]
         nodeid = f"tests/{parts[idx]}.py::" + "::".join(names)
+        shared = sum(
+            float(prop.get("value") or 0.0)
+            for prop in case.iter("property")
+            if prop.get("name") == SHARED_SETUP
+        )
         skipped = case.find("skipped") is not None
-        out.append((nodeid, float(case.get("time") or 0.0), skipped))
+        out.append(Case(nodeid, float(case.get("time") or 0.0), skipped, shared))
     return out
 
 
@@ -662,18 +755,20 @@ def timed_tests(path: Path) -> frozenset[str]:
 
 
 def make_lists(junit: list[Path]) -> tuple[list[str], dict[str, float]]:
-    """The light list and the time of each file from a full run (one JUnit file or more)."""
+    """The light list and the time of each file from a full run (one JUnit file or more). The
+    setup time of a shared fixture counts for each test that uses it in the rule of the light
+    list, and one time in the time of the file."""
     by_file: dict[str, list[tuple[float, str]]] = defaultdict(list)
     totals: dict[str, float] = defaultdict(float)
     timed: dict[str, frozenset[str]] = {}
-    for nodeid, seconds, skipped in (case for path in junit for case in _junit(path)):
-        file = nodeid.partition("::")[0].removeprefix("tests/")
-        totals[file] += seconds
+    for case in (case for path in junit for case in _junit(path)):
+        file = case.nodeid.partition("::")[0].removeprefix("tests/")
+        totals[file] += case.seconds
         if file not in timed:
             timed[file] = timed_tests(TESTS / file)
-        function = nodeid.rpartition("::")[2].partition("[")[0]
-        if not skipped and function not in timed[file]:
-            by_file[file].append((seconds, nodeid))
+        function = case.nodeid.rpartition("::")[2].partition("[")[0]
+        if not case.skipped and function not in timed[file]:
+            by_file[file].append((case.seconds + case.shared, case.nodeid))
     light: set[str] = set()
     for cases in by_file.values():
         cases.sort()
@@ -696,6 +791,11 @@ def _git_changed(base: str) -> list[str]:
     return [ln.strip() for ln in done.stdout.splitlines() if ln.strip()]
 
 
+def _arguments(files: Iterable[str]) -> str:
+    """The test files as the arguments of pytest, separated by a space."""
+    return " ".join(f"tests/{name}" for name in files)
+
+
 def _cmd_select(args: argparse.Namespace) -> int:
     if args.all:
         files, reason = all_test_files(), "all: asked"
@@ -710,10 +810,16 @@ def _cmd_select(args: argparse.Namespace) -> int:
         else:
             files, reason = select(changed)
     groups = shards(files, args.shards)
-    matrix = [
-        {"name": f"{i + 1} of {len(groups)}", "files": " ".join(f"tests/{f}" for f in group)}
-        for i, group in enumerate(groups)
-    ]
+    matrix = []
+    for i, group in enumerate(groups):
+        parallel, serial = by_kind(group)
+        matrix.append(
+            {
+                "name": f"{i + 1} of {len(groups)}",
+                "files": _arguments(parallel),
+                "serial": _arguments(serial),
+            }
+        )
     summary = f"{len(files)} of {len(all_test_files())} test files ({reason})"
     if args.github:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -722,10 +828,17 @@ def _cmd_select(args: argparse.Namespace) -> int:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
             out.write(f"Selected: {summary}\n\n")
             for entry in matrix:
-                out.write(f"- Group {entry['name']}: {entry['files']}\n")
+                out.write(f"- Group {entry['name']}, parallel: {entry['files'] or 'none'}\n")
+                out.write(f"- Group {entry['name']}, serial: {entry['serial'] or 'none'}\n")
     print(summary, file=sys.stderr)
-    for group in groups:
-        print(" ".join(f"tests/{f}" for f in group))
+    for entry in matrix:
+        print(" ".join(text for text in (entry["files"], entry["serial"]) if text))
+    return 0
+
+
+def _cmd_files(args: argparse.Namespace) -> int:
+    parallel, serial = by_kind(all_test_files())
+    print(_arguments(parallel if args.kind == "parallel" else serial))
     return 0
 
 
@@ -735,27 +848,77 @@ def _cmd_times(args: argparse.Namespace) -> int:
         "# The light tests (tests/tiers.py). Made by: python tests/tiers.py times --junit <file>\n"
         "# from a full run. Do not change this file by hand.\n"
     )
-    LIGHT_FILE.write_text(header + "\n".join(light) + "\n", encoding="utf-8", newline="\n")
-    TIMES_FILE.write_text(json.dumps(totals, indent=1) + "\n", encoding="utf-8", newline="\n")
-    print(f"{len(light)} light tests, {len(totals)} files, {sum(totals.values()):.0f} s")
+    text = json.dumps(totals, indent=1) + "\n"
+    Path(args.output or TIMES_FILE).write_text(text, encoding="utf-8", newline="\n")
+    done = f"{len(totals)} files, {sum(totals.values()):.0f} s"
+    if not args.only_times:
+        LIGHT_FILE.write_text(header + "\n".join(light) + "\n", encoding="utf-8", newline="\n")
+        done = f"{len(light)} light tests, {done}"
+    print(done)
     return 0
+
+
+def compare_times(old: Mapping[str, float], new: Mapping[str, float]) -> list[str]:
+    """The lines of ``stale`` about ``test_times.json`` (``old``) and the times of a full run
+    (``new``). The last line tells if the file must be made again."""
+    missing = sorted(set(new) - set(old))
+    gone = sorted(set(old) - set(new))
+    changed = sorted(
+        (name for name in set(old) & set(new) if _changed(old[name], new[name])),
+        key=lambda name: (-abs(new[name] - old[name]), name),
+    )
+    files = sorted(new)
+    now = max((group_time(g, new) for g in shards(files, STALE_GROUPS, old)), default=0.0)
+    best = max((group_time(g, new) for g in shards(files, STALE_GROUPS, new)), default=0.0)
+    lines = [
+        f"Test files of the run that are not in {TIMES_FILE.name}: {len(missing)}.",
+        f"Test files of {TIMES_FILE.name} that are not in the run: {len(gone)}.",
+        f"Test files whose time changed by more than a factor {CHANGED_FACTOR} and more than "
+        f"{CHANGED_S:.0f} s: {len(changed)}.",
+        *(f"  {old[f]:7.1f} s -> {new[f]:7.1f} s  {f}" for f in changed[:CHANGED_LINES]),
+        f"The slowest of {STALE_GROUPS} groups takes approximately {now:.0f} s; with the times of "
+        f"this run in the file: {best:.0f} s.",
+    ]
+    reasons = []
+    if len(missing) + len(gone) > STALE_FILES:
+        reasons.append(f"{len(missing) + len(gone)} test files are new or gone")
+    if now > STALE_GROUPS_FACTOR * best:
+        reasons.append("the groups are not balanced")
+    again = f"yes ({'; '.join(reasons)})" if reasons else "no"
+    return [*lines, f"{TIMES_FILE.name} must be made again: {again}."]
+
+
+def _changed(old: float, new: float) -> bool:
+    return abs(new - old) > CHANGED_S and max(old, new) > CHANGED_FACTOR * min(old, new)
 
 
 def _cmd_stale(args: argparse.Namespace) -> int:
     """Tells how well the lists agree with a full run. The result is information only."""
     cases = [case for path in args.junit for case in _junit(Path(path))]
     light = light_ids()
-    ran = {n for n, _, _ in cases}
-    slow = sorted((s, n) for n, s, _ in cases if n in light and s >= 5 * LIGHT_MAX_S)
+    ran = {case.nodeid for case in cases}
+    slow = sorted(
+        (case.seconds + case.shared, case.nodeid)
+        for case in cases
+        if case.nodeid in light and case.seconds + case.shared >= 5 * LIGHT_MAX_S
+    )
     files = {n.partition("::")[0].removeprefix("tests/") for n in ran}
     without = sorted(f for f in files if not any(n.startswith(f"tests/{f}::") for n in light))
     print(f"Light tests in the list: {len(light)}; not in this run: {len(light - ran)}.")
-    print(f"Light tests that took {5 * LIGHT_MAX_S:.1f} s or more in this run: {len(slow)}.")
+    print(
+        f"Light tests that took {5 * LIGHT_MAX_S:.1f} s or more in this run (with the setup of "
+        f"their shared fixtures): {len(slow)}."
+    )
     for seconds, name in slow[-20:]:
         print(f"  {seconds:6.2f} s  {name}")
     print(f"Test files without a light test: {len(without)}.")
     for name in without:
         print(f"  {name}")
+    totals: dict[str, float] = defaultdict(float)
+    for case in cases:
+        totals[case.nodeid.partition("::")[0].removeprefix("tests/")] += case.seconds
+    for line in compare_times(file_times(), totals):
+        print(line)
     return 0
 
 
@@ -769,8 +932,13 @@ def main(argv: list[str] | None = None) -> int:
     sel.add_argument("--github", action="store_true", help="write the outputs of a workflow step")
     sel.add_argument("files", nargs="*", help="changed paths (in place of git)")
     sel.set_defaults(run=_cmd_select)
+    fil = sub.add_parser("files", help="the test files with or without the user interface")
+    fil.add_argument("--kind", required=True, choices=("parallel", "serial"))
+    fil.set_defaults(run=_cmd_files)
     tim = sub.add_parser("times", help="make light_tests.txt and test_times.json from a full run")
     tim.add_argument("--junit", required=True, nargs="+")
+    tim.add_argument("--only-times", action="store_true", help="do not write light_tests.txt")
+    tim.add_argument("--output", help="where to write the times (default: tests/test_times.json)")
     tim.set_defaults(run=_cmd_times)
     sta = sub.add_parser("stale", help="compare the lists with a full run")
     sta.add_argument("--junit", required=True, nargs="+")
