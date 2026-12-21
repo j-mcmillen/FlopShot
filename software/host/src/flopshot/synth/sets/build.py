@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.synth.arrangement import common_view_x
 from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.cli import FIRST_SHOT_AFTER_S, unit_notes
 from flopshot.synth.flash import FlashPattern
@@ -57,7 +58,6 @@ from flopshot.synth.sets.profiles import (
     unit,
 )
 from flopshot.synth.shot import shot_truth
-from flopshot.synth.study.arrangement import common_view_x
 
 #: Seconds between two shots of a session.
 INTERVAL_S = 15.0
@@ -177,7 +177,7 @@ def leaves_image(
 def tee_x_in_view(sp: plans.ShotPlan, rig: StereoRig, geometry: SessionGeometry) -> float:
     """The X position of a ball of the tee-offset set: the plan value moved linearly from the
     range ``plan.TEE_X_RANGE_M`` into the part of it where the full ball at rest is in the two
-    images (``flopshot.synth.study.arrangement.common_view_x``). ``rig``: the full-size rig."""
+    images (``flopshot.synth.arrangement.common_view_x``). ``rig``: the full-size rig."""
     x0, x1 = plans.TEE_X_RANGE_M
     a, b = common_view_x(rig, geometry, z_m=BALL_Z_M, y_m=sp.tee_y_m)
     lo, hi = max(x0, a), min(x1, b)

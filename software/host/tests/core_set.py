@@ -339,14 +339,14 @@ def fixture_setup(params: dict[str, Any]) -> FixtureSetup:
     """Parameters of a ``fixture`` scene (one calibration frame pair of the calibration
     fixture) and of a ``room`` scene (the same view without the fixture, with a ball on the
     tee): ``rig`` (``{"profile", "distance_m"}`` of the sets, or ``{"baseline_m", "mode",
-    "distance_m"}`` of ``flopshot.synth.study.arrangement``), ``seed`` (the noise). Optional:
+    "distance_m"}`` of ``flopshot.synth.arrangement``), ``seed`` (the noise). Optional:
     ``background`` (the room behind the mat), ``pose`` (the fixture at a second place:
     ``turn5``, ``shift6`` or ``shift10``, as ``test_calibration_presence_state.py``)."""
+    from flopshot.synth.arrangement import Arrangement, place
     from flopshot.synth.geometry import SessionGeometry
     from flopshot.synth.objects import BackgroundOptions, make_background, make_fixture
     from flopshot.synth.sets import profiles
     from flopshot.synth.sets.build import moved_geometry
-    from flopshot.synth.study.arrangement import Arrangement, place
 
     r = params["rig"]
     if "profile" in r:

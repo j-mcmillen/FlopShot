@@ -1569,7 +1569,7 @@ The test generator. It is independent of the method: for each moving point it ca
 | The antenna centre is at the x of the pins, in the plane of the camera centres, 0.06 m above the mat | Assumption (the offset from the pins to the antenna centre is not documented) |
 | The axis of the beam is horizontal and perpendicular to the front of the enclosure | Assumption |
 | The beam is a Gaussian with the documented half widths and a side-lobe floor of 0.03 | Assumption (the shape of the pattern) |
-| The unit placement of the study (`flopshot.synth.study.arrangement.place`, cameras 0.10 m above the mat) | The placement of the synthetic sets |
+| The unit placement of the study (`flopshot.synth.arrangement.place`, cameras 0.10 m above the mat) | The placement of the synthetic sets |
 
 The found rates depend on these assumptions. The reviewer measured: the found rate of the ball at 0.5 m changes from 71 to 79 of 80 with ±10° of yaw of the beam axis, and the found rate of the club changes with 5 cm of radar position. Measure the position and the direction of the beam on the first board.
 

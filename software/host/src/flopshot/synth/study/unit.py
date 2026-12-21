@@ -55,6 +55,20 @@ from pathlib import Path
 
 import numpy as np
 
+from flopshot.synth import lens_blur
+from flopshot.synth.arrangement import (
+    BALL_HEIGHT_M,
+    HEIGHT_M,
+    TEE_MARGIN_M,
+    Arrangement,
+    Placement,
+    common_view_x,
+    full_ball_in_image,
+    place,
+    place_rig,
+    rig_frame,
+    strobe_position,
+)
 from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.constants import (
     BALL_RADIUS_M,
@@ -68,18 +82,6 @@ from flopshot.synth.scene import Strobe
 from flopshot.synth.study import fixture as fx
 from flopshot.synth.study import optics, rendered
 from flopshot.synth.study import pattern as pt
-from flopshot.synth.study.arrangement import (
-    BALL_HEIGHT_M,
-    HEIGHT_M,
-    TEE_MARGIN_M,
-    Arrangement,
-    Placement,
-    common_view_x,
-    full_ball_in_image,
-    place,
-    place_rig,
-    rig_frame,
-)
 from flopshot.synth.study.montecarlo import (
     SHOT_CLASSES,
     FlashPlan,
@@ -296,15 +298,17 @@ def _edge_angle_deg(rig: StereoRig, cam: str, x: float, y: float) -> float:
 
 
 def unit_psf_px(unit: Unit, distance_m: float, focus_m: float) -> float:
-    """The lens blur (Gaussian sigma, pixels) as ``optics.psf_sigma_px``, with the focal length
+    """The lens blur (Gaussian sigma, pixels) as ``lens_blur.psf_sigma_px``, with the focal length
     of the unit: the mean ``fx_px`` of the two cameras x the pixel pitch (the thin-lens blur
     increases with f^2). The design unit has the nominal 4 mm of ``optics``."""
     if unit.arrangement is not None:
-        return optics.psf_sigma_px(distance_m, focus_m, optics.F_NUMBER_SELLER)
+        return lens_blur.psf_sigma_px(distance_m, focus_m, lens_blur.F_NUMBER_SELLER)
     pitch_um = unit.rig.sensor("a").pixel_pitch_um
     focal_mm = 0.5 * (unit.rig.camera_a.fx_px + unit.rig.camera_b.fx_px) * pitch_um * 1e-3
-    c = optics.blur_diameter_um(distance_m, focus_m, optics.F_NUMBER_SELLER, focal_mm)
-    return math.hypot(c / 4.0, 0.42 * optics.WAVELENGTH_UM * optics.F_NUMBER_SELLER) / pitch_um
+    c = lens_blur.blur_diameter_um(distance_m, focus_m, lens_blur.F_NUMBER_SELLER, focal_mm)
+    return (
+        math.hypot(c / 4.0, 0.42 * lens_blur.WAVELENGTH_UM * lens_blur.F_NUMBER_SELLER) / pitch_um
+    )
 
 
 def _interval(xs: np.ndarray, ok: np.ndarray) -> tuple[float, float]:
@@ -1149,7 +1153,7 @@ def stage_accuracy(
 
 def _strobe(unit: Unit, d: float, mode: str, e_per_us: float) -> Strobe:
     p = unit.placement(d)
-    return Strobe(position_unit_m=rendered.strobe_position(p, mode), e_per_us_at_ref=e_per_us)
+    return Strobe(position_unit_m=strobe_position(p, mode), e_per_us_at_ref=e_per_us)
 
 
 def _sd(v: np.ndarray) -> float:
@@ -1516,7 +1520,7 @@ def stage_fixture_rendered(
             for k, off in enumerate(cfg.fixture_offsets):
                 p = unit.placement(d, shift_m=off)
                 st = Strobe(
-                    position_unit_m=rendered.strobe_position(p, mode),
+                    position_unit_m=strobe_position(p, mode),
                     e_per_us_at_ref=strobe0.e_per_us_at_ref,
                 )
                 one = rendered.fixture_balls(

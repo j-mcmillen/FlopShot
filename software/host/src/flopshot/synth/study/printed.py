@@ -23,9 +23,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from flopshot.analysis import errors as E
+from flopshot.synth.arrangement import Arrangement, _place
 from flopshot.synth.flight import launch_velocity_target
 from flopshot.synth.study import fixture as fx
-from flopshot.synth.study.arrangement import Arrangement, _place
 from flopshot.synth.study.montecarlo import linear_sigmas
 
 VD = "vision-design.md"

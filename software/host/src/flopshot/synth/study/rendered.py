@@ -2,7 +2,7 @@
 
 The renderer of ``flopshot.synth`` makes the frames (motion blur over the flash, Lambert light
 from one strobe at the side of each line of sight, shot noise and read noise, 8 bits). The
-study adds a Gaussian blur of the lens (``optics.psf_sigma_px``) to the signal before the noise.
+study adds a Gaussian blur of the lens (``lens_blur.psf_sigma_px``) to the signal before the noise.
 The REFERENCE estimator of ``estimator`` (not the first detector) measures each ball image.
 
 Truth of a centre: the centre of the ellipse of the outline at the image time of the flash
@@ -21,20 +21,20 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-import cv2
 import numpy as np
 
+from flopshot.synth.arrangement import Placement, strobe_position
 from flopshot.synth.camera import CAMERAS, Cam, CameraModel
 from flopshot.synth.constants import GRAVITY_MPS2, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
+from flopshot.synth.lens_blur import blur_and_expose
 from flopshot.synth.objects import make_fixture, render_calibration_frames
 from flopshot.synth.projection import BallProjection, project_ball
-from flopshot.synth.render import Renderer, RenderSettings, camera_rng, expose
+from flopshot.synth.render import Renderer, RenderSettings
 from flopshot.synth.scene import Strobe
 from flopshot.synth.shot import build_scene, render_frames, shot_truth
 from flopshot.synth.study import stereo
-from flopshot.synth.study.arrangement import Placement
 from flopshot.synth.study.estimator import CentreEstimator, estimate_circle
 from flopshot.synth.study.montecarlo import FlashPlan, ShotClass
 
@@ -42,29 +42,7 @@ from flopshot.synth.study.montecarlo import FlashPlan, ShotClass
 #: saturation of a moving ball image at the near end of the range, vision-design.md 10.1 flag
 #: ``saturated``).
 PEAK_TARGET_DN = 220.0
-#: The strobe between the two cameras, this distance above the optical centres (first value).
-STROBE_ABOVE_M = 0.05
-#: The strobe of the enclosure (camera bar of pull request #183, hardware/enclosure/README.md):
-#: approximately this distance below the centre of the baseline (issue #188).
-STROBE_BELOW_M = 0.10
 LAUNCH_US = 1_000_000.0
-
-
-def strobe_position(placement: Placement, mode: str) -> np.ndarray:
-    """``"centre"``: at the centre of the baseline, ``STROBE_ABOVE_M`` above it. ``"side"``:
-    0.10 m from camera A away from camera B and 0.08 m above it (the default of
-    ``flopshot.synth.scene.Strobe``). ``"enclosure"``: at the centre of the baseline,
-    ``STROBE_BELOW_M`` below it (in the plane of the optical centres)."""
-    # The cameras of an arrangement are level: up is -y of camera A.
-    level = placement.up_unit_m is None
-    up = np.array([0.0, -1.0, 0.0]) if level else placement.up_unit_m
-    if mode == "centre":
-        return 0.5 * placement.rig.t_unit_cam_b + STROBE_ABOVE_M * up
-    if mode == "enclosure":
-        return 0.5 * placement.rig.t_unit_cam_b - STROBE_BELOW_M * up
-    if mode == "side":
-        return np.array([-0.10, -0.08, 0.0])
-    raise ValueError(f"unknown strobe mode {mode!r}")
 
 
 def calibrate_strobe(placement: Placement, mode: str, plan: FlashPlan) -> Strobe:
@@ -82,15 +60,6 @@ def calibrate_strobe(placement: Placement, mode: str, plan: FlashPlan) -> Strobe
     peak = max(float(fr.electrons[c].max()) for c in CAMERAS)
     target_e = PEAK_TARGET_DN / sensor.gain_dn_per_e
     return Strobe(position_unit_m=pos, e_per_us_at_ref=700.0 * target_e / peak)
-
-
-def blur_and_expose(
-    electrons: np.ndarray, sigma_px: float, placement: Placement, cam: Cam, seed: int
-) -> np.ndarray:
-    e = electrons.astype(np.float64)
-    if sigma_px > 0.0:
-        e = cv2.GaussianBlur(e, (0, 0), sigmaX=sigma_px, sigmaY=sigma_px)
-    return expose(e, placement.rig.sensor(cam), camera_rng(seed, cam))
 
 
 @dataclass(frozen=True, slots=True)

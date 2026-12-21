@@ -503,8 +503,8 @@ def test_the_centre_error_of_a_fixture_ball_with_the_decided_arrangement_obeys_f
     # correction of the sphere image against the image of the true centre). This test renders
     # one placement with render_calibration_frames (seed 7, one frame), without the lens blur,
     # and measures the circle against the outline circle. Neither has a sector for the seat.
+    from flopshot.synth.arrangement import Arrangement, place, strobe_position
     from flopshot.synth.study import rendered
-    from flopshot.synth.study.arrangement import Arrangement, place
     from flopshot.synth.study.montecarlo import FlashPlan
 
     arrangement = Arrangement(0.25, "toed")
@@ -512,7 +512,7 @@ def test_the_centre_error_of_a_fixture_ball_with_the_decided_arrangement_obeys_f
     plan = FlashPlan(2, 6, 1750)
     energy = rendered.calibrate_strobe(place(arrangement, 0.5), strobe_mode, plan)
     strobe = Strobe(
-        position_unit_m=rendered.strobe_position(p, strobe_mode),
+        position_unit_m=strobe_position(p, strobe_mode),
         e_per_us_at_ref=energy.e_per_us_at_ref,
     )
     fixture = make_fixture(p.geometry)

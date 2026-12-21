@@ -37,7 +37,7 @@ between the distorted and the pinhole position at the corners of the image). In 
 undistorted radius (``r`` of the normalised coordinates) is 0.71 or less (0.708 camera A,
 0.684 camera B). With k3 = 0 the radial function ``r (1 + k1 r^2 + k2 r^4)`` increases for each
 ``r`` if 9 k1^2 - 20 k2 < 0: -2.26 for camera A, -2.41 for camera B (also tested to ``r`` = 3).
-The session geometry comes from ``flopshot.synth.study.arrangement.place_rig``: the placement
+The session geometry comes from ``flopshot.synth.arrangement.place_rig``: the placement
 of the study for this rig.
 """
 
@@ -47,6 +47,7 @@ import math
 
 import numpy as np
 
+from flopshot.synth.arrangement import place_rig
 from flopshot.synth.camera import (
     CameraModel,
     SensorModel,
@@ -55,7 +56,6 @@ from flopshot.synth.camera import (
     scaled_lens,
 )
 from flopshot.synth.geometry import SessionGeometry
-from flopshot.synth.study.arrangement import place_rig
 
 #: The source of the values (for a report or a debug output).
 MEASURED_SOURCE = (

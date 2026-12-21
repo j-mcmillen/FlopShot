@@ -17,6 +17,7 @@ from flopshot.calibration.movement import (
     evaluate_record_movement,
     reference_geometry,
 )
+from flopshot.synth.arrangement import Arrangement, place
 from flopshot.synth.calibration import (
     synthetic_camera_calibration,
     synthetic_session_calibration,
@@ -33,7 +34,6 @@ from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDe
 from flopshot.synth.objects.player import PlayerOptions, make_player
 from flopshot.synth.sets.build import moved_geometry
 from flopshot.synth.shot import build_scene, render_frames
-from flopshot.synth.study.arrangement import Arrangement, place
 
 #: A turn of 180 degrees about the optical axis of camera A: the unit frame of the turned images.
 _RZ = np.diag([-1.0, -1.0, 1.0])

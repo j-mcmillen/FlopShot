@@ -35,10 +35,12 @@ import numpy as np
 from flopshot.analysis.calibration import CameraCalibration
 from flopshot.calibration.fixture_solver import FixtureSolveResult, solve_fixture
 from flopshot.calibration.movement import check_movement
+from flopshot.synth.arrangement import Arrangement, place, place_rig, strobe_position
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.lens_blur import F_NUMBER_SELLER, blur_and_expose, psf_sigma_px
 from flopshot.synth.objects import (
     BackgroundOptions,
     make_background,
@@ -50,9 +52,6 @@ from flopshot.synth.render import RenderSettings
 from flopshot.synth.scene import Strobe
 from flopshot.synth.sets.build import moved_geometry
 from flopshot.synth.shot import build_scene, render_frames
-from flopshot.synth.study.arrangement import Arrangement, place, place_rig
-from flopshot.synth.study.optics import F_NUMBER_SELLER, psf_sigma_px
-from flopshot.synth.study.rendered import blur_and_expose, strobe_position
 
 #: The limits of issue #82 ("Complete when" of V3-T8, vision-plan.md section 5): aim and level
 #: 0.2 degrees, distance 5 mm. The same limits apply to the +Y axis (a direction) and to the

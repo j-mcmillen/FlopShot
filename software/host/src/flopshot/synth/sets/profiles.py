@@ -8,7 +8,7 @@
 - ``study``: the camera arrangement that the owner decided on 10 December 2026 (baseline
   0.25 m, the cameras turned toward each other: the axes cross 0.60 m in front of the centre of
   the baseline, 11.8 degrees for each camera; camera-geometry-study.md revision 2), the
-  placement of the study (``flopshot.synth.study.arrangement.place``), and the flash pattern
+  placement of the study (``flopshot.synth.arrangement.place``), and the flash pattern
   that the study selects (section 7.4): 8 flashes, 1750 us apart, 2 before the impact and 6
   after it.
 - ``study-7``: the same arrangement and the alternative pattern of the study: 7 flashes,
@@ -17,7 +17,7 @@
   camera with its distortion and the measured position of camera B, from the stereo
   calibration of 12 December 2026 with the 850 nm filters; baseline 245.4 mm, the cameras
   turned 11.7 and 10.7 degrees), the placement of the study for this rig
-  (``flopshot.synth.study.arrangement.place_rig``), and the flash pattern of ``study``. The
+  (``flopshot.synth.arrangement.place_rig``), and the flash pattern of ``study``. The
   images have the distortion of the real lenses. The values are only in
   ``flopshot.synth.measured``: a new measurement changes the images of this profile.
 - ``measured-7``: the measured unit and the flash pattern of ``study-7``.
@@ -43,13 +43,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from flopshot.synth.arrangement import Arrangement, place
 from flopshot.synth.camera import StereoRig, stereo_rig
 from flopshot.synth.cli import scaled_camera
 from flopshot.synth.constants import FLASH_WIDTH_DEFAULT_US
 from flopshot.synth.flash import FlashPattern, pattern_around_launch
 from flopshot.synth.geometry import SessionGeometry, place_unit
 from flopshot.synth.measured import MEASURED_BASELINE_M, MEASURED_SOURCE, measured_unit
-from flopshot.synth.study.arrangement import Arrangement, place
 
 
 @dataclass(frozen=True, slots=True)

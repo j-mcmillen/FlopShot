@@ -8,18 +8,20 @@ calibration-fixture-spec.md sections 5.3 and 5.4 are test vectors.
 
 from __future__ import annotations
 
+import ast
 import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+import flopshot
 from flopshot.analysis import errors as E
 from flopshot.synth import project_ball, stereo_rig
+from flopshot.synth.arrangement import Arrangement, common_view_x, place
 from flopshot.synth.flight import launch_velocity_target
 from flopshot.synth.study import pattern as pt
 from flopshot.synth.study import run, stereo
-from flopshot.synth.study.arrangement import Arrangement, common_view_x, place
 from flopshot.synth.study.estimator import estimate_circle
 from flopshot.synth.study.montecarlo import DRIVER, SHORT_IRON, FlashPlan, linear_sigmas, simulate
 from flopshot.synth.study.printed import printed_checks
@@ -38,6 +40,58 @@ KNOWN_DISAGREE = {
     for b in (0.1, 0.2, 0.3)
     for v in (60, 35)
 }
+
+
+STUDY = "flopshot.synth.study"
+
+
+def _study_imports(source: str, package: str) -> list[int]:
+    """The lines of ``source`` (a module of the package ``package``) that import the study
+    package or a module of it: also a relative import, and an import in a function."""
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            parts = package.split(".")
+            base = parts[: len(parts) - node.level + 1] if node.level else []
+            module = ".".join([*base, *([node.module] if node.module else [])])
+            names = [f"{module}.{a.name}" for a in node.names]
+        else:
+            continue
+        if any(f"{n}.".startswith(f"{STUDY}.") for n in names):
+            lines.append(node.lineno)
+    return lines
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import flopshot.synth.study.stereo",
+        "from flopshot.synth.study.stereo import triangulate",
+        "from flopshot.synth.study import stereo",
+        "from flopshot.synth import study",
+        "from .study import stereo",
+        "from . import study",
+        "def f():\n    from flopshot.synth.study import run",
+    ],
+)
+def test_the_scan_for_study_imports_finds_each_form(line: str) -> None:
+    assert _study_imports(line, "flopshot.synth")
+
+
+def test_no_module_out_of_the_study_imports_the_study() -> None:
+    """The app, the shot sets and the benchmarks do not use the study package (issue #379)."""
+    src = Path(flopshot.__file__).parent
+    study = src / "synth" / "study"
+    files = [p for p in src.rglob("*.py") if not p.is_relative_to(study)]
+    assert len(files) > 100
+    found = []
+    for path in files:
+        package = ".".join(path.relative_to(src.parent).parent.parts)
+        for line in _study_imports(path.read_text(encoding="utf-8"), package):
+            found.append(f"{path.relative_to(src).as_posix()}:{line}")
+    assert found == []
 
 
 def test_printed_numbers_agree_except_the_reported_ones() -> None:

@@ -36,10 +36,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flopshot.synth.arrangement import BALL_HEIGHT_M, Placement, full_ball_in_image
 from flopshot.synth.constants import FLASH_WIDTH_DEFAULT_US, GRAVITY_MPS2
 from flopshot.synth.flight import launch_velocity_target
 from flopshot.synth.study import stereo
-from flopshot.synth.study.arrangement import BALL_HEIGHT_M, Placement, full_ball_in_image
 
 
 @dataclass(frozen=True, slots=True)
