@@ -28,6 +28,15 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def listener() -> tuple[socket.socket, int]:
+    """A socket that listens on a free port, and its port. The test makes it before the thread
+    of the server starts: a client that connects before the first ``accept`` is not refused."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    return sock, int(sock.getsockname()[1])
+
+
 def test_payload_and_units() -> None:
     shot = OpenGolfSimShot(
         ball_speed_mph=150.0,
@@ -89,14 +98,11 @@ def test_invalid_values(values: dict[str, object], message: str) -> None:
 
 
 def test_send_to_local_receiver() -> None:
-    port = free_port()
+    sock, port = listener()
     received: list[dict[str, object]] = []
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             connection, _ = sock.accept()
             with connection:
                 data = b""
@@ -131,13 +137,10 @@ def test_send_to_local_receiver() -> None:
 
 
 def test_refused_acknowledgement_and_error_key() -> None:
-    port = free_port()
+    sock, port = listener()
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             for reply in (
                 b'{"Code":400,"Message":"Bad shot"}\n',
                 b'{"status":400,"error":"Unable to parse payload"}\n',
@@ -249,13 +252,10 @@ def test_submit_status_success_and_failure(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_silent_server_returns_none_and_reports_sent_no_ack() -> None:
-    port = free_port()
+    sock, port = listener()
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             connection, _ = sock.accept()
             with connection:
                 connection.recv(4096)
@@ -277,13 +277,10 @@ def test_silent_server_returns_none_and_reports_sent_no_ack() -> None:
 
 
 def test_fragmented_and_concatenated_responses() -> None:
-    port = free_port()
+    sock, port = listener()
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             # Connection 1: fragmented JSON echo across two chunks.
             conn1, _ = sock.accept()
             with conn1:
@@ -339,13 +336,10 @@ def test_send_now_and_submit_are_refused_after_close() -> None:
 @pytest.mark.parametrize("key", ["Code", "status"])
 @pytest.mark.parametrize("code", [400, 503, 499.0])
 def test_status_at_or_above_400_is_refused(key: str, code: float) -> None:
-    port = free_port()
+    sock, port = listener()
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             connection, _ = sock.accept()
             with connection:
                 connection.recv(4096)
@@ -364,13 +358,10 @@ def test_status_at_or_above_400_is_refused(key: str, code: float) -> None:
 
 
 def test_nonnumeric_status_is_not_refused() -> None:
-    port = free_port()
+    sock, port = listener()
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             connection, _ = sock.accept()
             with connection:
                 connection.recv(4096)
@@ -388,13 +379,10 @@ def test_nonnumeric_status_is_not_refused() -> None:
 
 
 def test_boolean_status_is_not_refused() -> None:
-    port = free_port()
+    sock, port = listener()
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             connection, _ = sock.accept()
             with connection:
                 connection.recv(4096)
@@ -462,13 +450,10 @@ def test_close_emits_closed_after_in_flight_shot_and_drops_pending(
 
 
 def test_oversized_acknowledgement_is_rejected() -> None:
-    port = free_port()
+    sock, port = listener()
 
     def server() -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", port))
-            sock.listen(1)
+        with sock:
             connection, _ = sock.accept()
             with connection:
                 connection.recv(4096)
