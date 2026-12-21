@@ -574,12 +574,15 @@ def _complete_record_verdict(path: Path, number: int, kind: str) -> str | None |
 
 
 def remove_stale_temp_files(session_folder: Path) -> list[Path]:
-    """Remove the temporary files of atomic rewrites that a stop of the app left.
+    """Remove the temporary files that a stop of the app left (format section 3).
 
-    ``session.json.<id>.tmp``, ``records/*/labels.json.<id>.tmp`` and
-    ``records/*/annotations.json.<id>.tmp`` (format section 5.9.9). The old file is complete
-    in that case, so nothing is lost. Orphan ``.tmp`` files are kept (they can contain the only
-    copy of a frame). Call it only while the session lock is held.
+    ``session.json.<id>.tmp``, and in the record folders ``labels.json.<id>.tmp``,
+    ``annotations.json.<id>.tmp`` (format section 5.9.9), ``analysis.json.<id>.tmp`` and
+    ``analysis_<n>.json.<id>.tmp`` (section 12.2, step 4) and ``movement.json.<id>.tmp``
+    (section 6.5). For a file that a program changes, the old file is complete. An analysis
+    result or a movement check that a stop interrupted can be made again. Orphan ``.tmp`` files
+    are kept (they can contain the only copy of a frame). Call it only while the session lock
+    is held: a program that writes an analysis result holds it too.
     """
     folder = Path(session_folder)
     removed: list[Path] = []
@@ -587,6 +590,8 @@ def remove_stale_temp_files(session_folder: Path) -> list[Path]:
         f"{names.SESSION_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.LABELS_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.ANNOTATIONS_JSON}.*.tmp",
+        f"{names.RECORDS_DIR}/*/analysis*.json.*.tmp",
+        f"{names.RECORDS_DIR}/*/movement.json.*.tmp",
     )
     for pattern in patterns:
         for path in folder.glob(pattern):

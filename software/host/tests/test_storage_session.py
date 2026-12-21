@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from datetime import UTC, datetime, timedelta, timezone
@@ -15,9 +16,11 @@ from flopshot.link.clock import AppClock
 from flopshot.link.linklog import read_link_log
 from flopshot.storage import labels as lb
 from flopshot.storage import names
+from flopshot.storage import results as results_mod
 from flopshot.storage import session as session_mod
 from flopshot.storage.model import CameraDevice, SessionCounts, SessionNotes
 from flopshot.storage.reader import read_events, read_session_info
+from flopshot.storage.results import analysis_file_name, write_analysis_file
 from flopshot.storage.session import (
     Session,
     SessionInUseError,
@@ -459,6 +462,37 @@ def test_open_removes_stale_temporary_files(tmp_path: Path) -> None:
     Session.open(s.folder, now=lambda: NOW).close()
     assert not any(p.exists() for p in stale)
     assert orphan_tmp.exists()
+
+
+def test_open_removes_the_temporary_files_of_the_added_files(tmp_path: Path) -> None:
+    """Issue #333: a stop of the app during the write of an analysis result or of movement.json
+    leaves a temporary file. The next open removes it (format sections 3 and 12.2 step 4). The
+    result files and the other files of the record stay."""
+    s = make(tmp_path)
+    res = StorageWriter(s.folder, s.events).write_now(shot_record(s.allocate_record("shot")))
+    s.close()
+    left: list[Path] = []
+
+    def stop(tmp: Path, final: Path, data: bytes) -> bool:
+        left.append(tmp.with_name(tmp.name.replace(".tmp", ".copy")))
+        os.link(tmp, left[-1])  # write_analysis_file removes its own file: keep the content
+        raise KeyboardInterrupt
+
+    # The true name of the temporary file of each run comes from write_analysis_file.
+    for run in (1, 2):
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(results_mod, "_claim", stop)
+            with pytest.raises(KeyboardInterrupt):
+                write_analysis_file(res.path, lambda n: {"run": n})
+        write_analysis_file(res.path, lambda n: {"run": n})
+        assert left[-1].name.startswith(f"{analysis_file_name(run)}.")
+    stale = [p.rename(p.with_name(p.name.replace(".copy", ".tmp"))) for p in left]
+    stale.append(res.path / "movement.json.0badf00d.tmp")
+    stale[-1].write_text("{", encoding="utf-8")
+    kept = {p.name for p in res.path.iterdir()} - {p.name for p in stale}
+    assert {"analysis.json", "analysis_2.json", "shot.json"} <= kept
+    Session.open(s.folder, now=lambda: NOW).close()
+    assert {p.name for p in res.path.iterdir()} == kept
 
 
 def test_a_slow_session_json_write_does_not_stop_allocate(
