@@ -1304,6 +1304,12 @@ static void test_urgent(void)
     memset(bs, 'y', 130);
     memset(bs + 130, 0x7f, 10);
     CHECK(cmdreq_urgent(bs, 140) == CMDREQ_URGENT_NONE);
+    /* The limit of the line: 127 characters that start with 'stop' are a line (urgent); 128 are too long (NONE). */
+    char edge[128];
+    memset(edge, 'x', sizeof(edge));
+    memcpy(edge, "stop ", 5);
+    CHECK(cmdreq_urgent(edge, 127) == CMDREQ_URGENT_STOP);
+    CHECK(cmdreq_urgent(edge, 128) == CMDREQ_URGENT_NONE);
 #undef URG
 }
 
@@ -1410,6 +1416,21 @@ static void test_reader(void)
     /* cmdreq_reader_next() keeps the CR LF state: a line end by CR, then LF in the next read, is one end. */
     CHECK(RUN(&r, "a\r") == 1 && r.prev_cr);
     CHECK(RUN(&r, "\nb\n") == 1); CHECK_STR(s_rlines, "[b]");
+    /* The limit bytes of the printable range: 0x20 and 0x7E are kept and echoed; 0x1F is ignored; 0x7F is a
+     * backspace (it removes the character before it and is not kept). */
+    cmdreq_reader_init(&r);
+    CHECK(RUN(&r, "a\x20~\x1f" "b\n") == 1); CHECK_STR(s_rlines, "[a ~b]"); CHECK_STR(s_wire, "a ~b");
+    CHECK(RUN(&r, "\x20\n") == 1); CHECK_STR(s_rlines, "[ ]"); CHECK_STR(s_wire, " ");
+    CHECK(RUN(&r, "~\x7f~\n") == 1); CHECK_STR(s_rlines, "[~]"); CHECK_STR(s_wire, "~\b \b~");
+    /* cmdreq_reader_next() keeps the escape state: the rest of a sequence after it is skipped. In the console, CR and
+     * LF end a sequence, so the state is NONE at each line end; this checks the contract of cmdreq_reader_next(). */
+    cmdreq_reader_init(&r);
+    CHECK(RUN(&r, "\x1b[\r") == 1 && r.esc.state == CMDREQ_ESC_NONE);   /* CR ends the cut sequence */
+    cmdreq_reader_init(&r);
+    CHECK(RUN(&r, "\x1b[1;") == 0 && r.esc.state == CMDREQ_ESC_SEQ);
+    cmdreq_reader_next(&r);
+    CHECK(r.esc.state == CMDREQ_ESC_SEQ);
+    CHECK(RUN(&r, "5Cx\n") == 1); CHECK_STR(s_rlines, "[x]"); CHECK_STR(s_wire, "x");
 }
 #undef RUN
 
