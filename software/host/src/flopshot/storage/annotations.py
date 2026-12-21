@@ -15,7 +15,7 @@ import dataclasses
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from pathlib import Path
@@ -276,7 +276,12 @@ _HISTORY_KNOWN = frozenset(("utc", "id", "old", "new", "source"))
 # ---------------------------------------------------------------- reading
 
 
-def read_annotations(record_dir: Path) -> ReadResult:
+def read_annotations(
+    record_dir: Path,
+    *,
+    shot: Mapping[str, Any] | None = None,
+    plain_files: Collection[str] | None = None,
+) -> ReadResult:
     """Read the file of a record. An absent file gives empty ``Annotations`` and no problem.
 
     Applies the reader rules of section 5.9.9 (the checks against ``shot.json`` and the image
@@ -285,13 +290,19 @@ def read_annotations(record_dir: Path) -> ReadResult:
     A file that is not JSON, of another format or of a later format version, or with a damaged
     list (``items`` or ``history``), gives ``FormatError``: a write must not replace such a
     file. A bad item gives a problem: the item is ignored and kept for the next write.
+
+    For a caller that reads many records and has this data already (the result is the same):
+    ``shot``: the JSON object of ``shot.json`` of the record; else the function reads the file.
+    ``plain_files``: the names of the files in the record folder that are not links. The
+    function does not test these image files again. It does the full check of the path for each
+    other name. ``write_command`` always does the full check.
     """
     record_dir = Path(record_dir)
     path = record_dir / FILE_NAME
     if not path.exists():
         return ReadResult(Annotations(), ())
     data = _read_file(path)
-    return _parse_file(data, _frame_table(record_dir), path)
+    return _parse_file(data, _frame_table(record_dir, shot, plain_files or ()), path)
 
 
 def frame_state(annotations: Annotations, camera: str, frame: int, kind: Kind) -> FrameState:
@@ -725,15 +736,17 @@ class _Frame:
     height: int | None
 
 
-def _frame_table(record_dir: Path) -> dict[tuple[str, int], _Frame] | None:
-    """The frames of ``shot.json`` that have an image file. None if there is no shot.json."""
-    path = record_dir / names.SHOT_JSON
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        return None
+def _frame_table(
+    record_dir: Path, shot: Mapping[str, Any] | None = None, plain_files: Collection[str] = ()
+) -> dict[tuple[str, int], _Frame] | None:
+    """The frames of ``shot.json`` that have an image file. None if there is no shot.json.
+    ``shot``, ``plain_files``: see ``read_annotations``."""
+    data: Any = shot
+    if data is None:
+        try:
+            data = json.loads((record_dir / names.SHOT_JSON).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
     table: dict[tuple[str, int], _Frame] = {}
     cameras = data.get("cameras") if isinstance(data, dict) else None
     if not isinstance(cameras, dict):
@@ -747,7 +760,12 @@ def _frame_table(record_dir: Path) -> dict[tuple[str, int], _Frame] | None:
             if not isinstance(fr, dict) or not _is_int(fr.get("frame")):
                 continue
             file = fr.get("file")
-            if frame_file_problem(record_dir, file) or not (record_dir / file).is_file():
+            # A name from the list of the folder is a file of this folder. Any other name (no
+            # list, a link, a path, no file) gets the full check.
+            listed = isinstance(file, str) and file in plain_files
+            if not listed and (
+                frame_file_problem(record_dir, file) or not (record_dir / file).is_file()
+            ):
                 continue  # no image file, or a name out of the record folder (ignored)
             width = fr.get("width") if _is_int(fr.get("width")) else None
             height = fr.get("height") if _is_int(fr.get("height")) else None

@@ -44,7 +44,7 @@ from typing import Any
 
 from flopshot import __version__
 from flopshot.dataset.analysis_index import NO_ANALYSIS, manifest_analysis, read_record_analysis
-from flopshot.dataset.annotation_index import read_summary
+from flopshot.dataset.annotation_index import LabelFile, read_label_file
 from flopshot.dataset.index import (
     RecordSummary,
     failed_check_names,
@@ -225,6 +225,14 @@ def manifest_entry(
 ) -> dict[str, Any]:
     """The manifest object of one record. ``folder``: where its files are read (the copy or
     the original). ``path_of``: the text of a path in the manifest."""
+    return _entry_and_labels(record, folder, path_of)[0]
+
+
+def _entry_and_labels(
+    record: RecordSummary, folder: Path, path_of: Callable[[Path], str]
+) -> tuple[dict[str, Any], LabelFile]:
+    """``manifest_entry``, and the read of ``annotations.json`` that it used: the COCO file uses
+    the same read."""
     main_name = names.SHOT_JSON if record.kind == names.SHOT else names.MISSED_JSON
     data = _load(folder / main_name)
     labels = _load(folder / names.LABELS_JSON)
@@ -344,13 +352,14 @@ def manifest_entry(
         )
     entry["radar"] = radar_summary
     entry["analysis"] = shown
+    label_file = LabelFile()
     if record.kind == names.SHOT:
         files["annotations_json"] = file_or_none(names.ANNOTATIONS_JSON)
-        entry["image_labels"] = read_summary(folder).to_json()
+        label_file = read_label_file(folder, data)
     else:
         files["annotations_json"] = None
-        entry["image_labels"] = None
-    return entry
+    entry["image_labels"] = label_file.summary().to_json()
+    return entry, label_file
 
 
 def _camera_frames(data: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
@@ -450,7 +459,9 @@ def export_manifest(
             try:
                 # First from the original files: a record that cannot be read is skipped
                 # before any of its files is copied.
-                entry = manifest_entry(record, record.folder, path_text if not copy_files else str)
+                entry, label_file = _entry_and_labels(
+                    record, record.folder, path_text if not copy_files else str
+                )
             except (OSError, ValueError) as exc:
                 skipped.append(SkippedRecord(record, f"{type(exc).__name__}: {exc}"))
                 entry = None
@@ -464,7 +475,8 @@ def export_manifest(
                     target = dest / record.session_folder.name / names.RECORDS_DIR
                     target = target / record.folder.name
                     try:
-                        entry = manifest_entry(record, target, path_text)  # the copied files
+                        # Again from the copied files, so that the manifest agrees with them.
+                        entry, label_file = _entry_and_labels(record, target, path_text)
                     except (OSError, ValueError) as exc:
                         shutil.rmtree(target, ignore_errors=True)
                         skipped.append(SkippedRecord(record, f"{type(exc).__name__}: {exc}"))
@@ -475,7 +487,7 @@ def export_manifest(
                     source = dest / record.session_folder.name / names.RECORDS_DIR
                     source = source / record.folder.name
                 try:
-                    labels, problems = read_for_export(source)
+                    labels, problems = read_for_export(source, label_file)
                 except OSError as exc:  # cannot be read now: as an analysis file
                     if copy_files:
                         shutil.rmtree(source, ignore_errors=True)

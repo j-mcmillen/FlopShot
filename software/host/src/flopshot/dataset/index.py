@@ -385,7 +385,7 @@ def _summarise(
             status_a=_text(_mapping(cams.get("a")).get("status")),
             status_b=_text(_mapping(cams.get("b")).get("status")),
             analysis=read_record_analysis(folder, result_names),
-            image_labels=read_summary(folder),
+            image_labels=read_summary(folder, data),
         )
     return RecordSummary(
         **common,
