@@ -975,6 +975,70 @@ def test_the_summary_adds_the_counts_of_other_processes(
     assert render_cache.counts()["hits"] == 10  # the counts of this process do not change
 
 
+#: A small test module: its test renders the two frames of a shot, 160 x 100. ``SPEED`` is
+#: different in each file, thus the files have different frames.
+SMALL_TESTS = """
+from flopshot.synth import ShotSpec, render_shot
+from flopshot.synth.sets import profiles
+
+LAUNCH = 1_000_000.0
+
+
+def test_render():
+    prof = profiles.PROFILES["default"]
+    rig, geometry = profiles.unit(prof, 0.6, 0.125)
+    shot = ShotSpec(ball_speed_mps=SPEED, vla_deg=14.0, hla_deg=1.0, launch_us=LAUNCH)
+    pattern = profiles.pattern(prof, LAUNCH, 0.8 * prof.period_us)
+    render_shot(shot, geometry, rig=rig, pattern=pattern, seed=1)
+"""
+
+
+def _summary_of_a_run(folder: Path, cache: Path, *options: str) -> tuple[int, list[str]]:
+    """The exit code and the lines of the cache of a run with the hooks of ``conftest.py``."""
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "conftest", "--rootdir", ".", *options, "."],
+        cwd=folder,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(tiers.TESTS),
+            render_cache.ENV_FOLDER: str(cache),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    lines = [ln for ln in done.stdout.splitlines() if ln.startswith("render cache ")]
+    return done.returncode, lines
+
+
+def test_the_last_line_of_a_run_has_the_sum_of_the_workers(tmp_path: Path) -> None:
+    """``pytest-xdist``: the controller prints one line with the counts of all the workers, as a
+    run in one process does. A worker that crashed does not stop the line."""
+    files = tmp_path / "files"
+    files.mkdir()
+    for n in (1, 2):
+        text = SMALL_TESTS.replace("SPEED", f"{40.0 + n}")
+        (files / f"test_small_{n}.py").write_text(text, encoding="utf-8")
+    cache = tmp_path / "cache"
+    workers = ("-n", "2", "--dist", "loadfile")
+
+    def line(hits: int, rendered: int) -> str:
+        return (
+            f"render cache {cache.resolve()}: {hits} from the cache, {rendered} rendered, "
+            f"{rendered} written, 0 damaged files, 0 renders without the cache"
+        )
+
+    assert _summary_of_a_run(files, cache, *workers) == (0, [line(0, 4)])
+    assert _summary_of_a_run(files, cache, *workers) == (0, [line(4, 0)])
+    assert _summary_of_a_run(files, cache) == (0, [line(4, 0)])
+    (files / "test_crash.py").write_text(
+        "import os\n\n\ndef test_crash():\n    os._exit(3)\n", encoding="utf-8"
+    )
+    code, lines = _summary_of_a_run(files, cache, *workers)
+    assert code == 1 and len(lines) == 1, lines
+
+
 def test_prune_removes_the_folders_of_old_renderer_states(tmp_path: Path) -> None:
     current = render_cache.RenderCache(tmp_path)
     current.save("cd" + "1" * 62, np.zeros((2, 2), np.float32))

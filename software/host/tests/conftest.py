@@ -48,11 +48,35 @@ def render_cache_of_the_module(request: pytest.FixtureRequest) -> Iterator[None]
         yield
 
 
+#: The key of the counts of the render cache in the output of a worker of ``pytest-xdist``.
+RENDER_COUNTS = "flopshot_render_cache"
+#: In the controller of ``pytest-xdist``: the counts of each worker that ended normally.
+_counts_of_workers: list[dict[str, int]] = []
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """A worker of ``pytest-xdist`` gives the counts of its render cache to the controller."""
+    output = getattr(session.config, "workeroutput", None)
+    if output is not None:
+        import render_cache
+
+        output[RENDER_COUNTS] = render_cache.counts()
+
+
+@pytest.hookimpl(optionalhook=True)  # a hook of pytest-xdist
+def pytest_testnodedown(node: Any) -> None:
+    """The controller keeps the counts of a worker. A worker that crashed has no output."""
+    counts = getattr(node, "workeroutput", {}).get(RENDER_COUNTS)
+    if counts:
+        _counts_of_workers.append(counts)
+
+
 def pytest_terminal_summary(terminalreporter: Any) -> None:
-    """One line about the cache of the rendered frames, if a test used it."""
+    """One line about the cache of the rendered frames, if a test used it: the sum of all the
+    processes of the run (a worker that crashed is not in the sum)."""
     import render_cache
 
-    text = render_cache.summary()
+    text = render_cache.summary(_counts_of_workers)
     if text:
         terminalreporter.write_line(text)
 
