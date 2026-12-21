@@ -83,6 +83,7 @@ import numpy as np
 
 from flopshot.benchmark.report import LIMIT_TEXT
 from flopshot.benchmark.targets import TARGETS
+from flopshot.rotation import angle_deg
 from flopshot.storage.fields import FLASH_KEY
 
 #: The set of the targets and the set that is only reported.
@@ -309,11 +310,6 @@ def warm_up() -> None:
     spin_warm_up()
 
 
-def _rotation_angle_deg(a: np.ndarray, b: np.ndarray) -> float:
-    c = (float(np.trace(np.asarray(a) @ np.asarray(b).T)) - 1.0) / 2.0
-    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
-
-
 #: The first marked shot of this process (``analyse_session``), else ``None``: a dictionary
 #: with ``set``, ``distance_m``, ``record``, ``first_s`` (its time as the first shot of the
 #: process, after ``warm_up``) and ``again_s`` (its time when it is analysed again at the end
@@ -377,7 +373,7 @@ def analyse_session(
         for im in m.images if m is not None else ():
             err = None
             if im.R_unit_ball is not None and im.flash in t_ori:
-                err = _rotation_angle_deg(im.R_unit_ball, t_ori[im.flash])
+                err = angle_deg(im.R_unit_ball, t_ori[im.flash])
             reasons[im.reason or "used"] += 1
             images.append(
                 Image(

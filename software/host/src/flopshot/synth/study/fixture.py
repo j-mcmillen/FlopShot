@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from flopshot.rotation import exp_so3
 from flopshot.synth.arrangement import Arrangement, Placement, place
 from flopshot.synth.camera import StereoRig, stereo_rig
 from flopshot.synth.constants import BALL_RADIUS_M, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
@@ -48,21 +49,11 @@ def spec_placement(distance_m: float, baseline_m: float) -> tuple[StereoRig, Ses
     return stereo_rig(baseline_m=baseline_m), geom
 
 
-def _rot(w: np.ndarray) -> np.ndarray:
-    """Rotation of the small turns ``w`` (radians) about X, Y and Z (Rodrigues)."""
-    th = float(np.linalg.norm(w))
-    if th < 1e-15:
-        return np.eye(3)
-    k = w / th
-    kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
-    return np.eye(3) + math.sin(th) * kx + (1.0 - math.cos(th)) * (kx @ kx)
-
-
 def _observations(
     rig: StereoRig, geom: SessionGeometry, balls: dict[str, np.ndarray], params: np.ndarray
 ) -> np.ndarray:
     w, dt, eps = params[:3], params[3:6], params[6]
-    r = geom.R_unit_fixture @ _rot(w)
+    r = geom.R_unit_fixture @ exp_so3(w)
     t = geom.t_unit_fixture + dt
     rig_e = StereoRig(
         camera_a=rig.camera_a,

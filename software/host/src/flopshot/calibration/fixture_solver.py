@@ -36,6 +36,7 @@ from flopshot.analysis.detect.regions import (
 )
 from flopshot.analysis.fit import nominal_r_unit_fixture
 from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
+from flopshot.rotation import exp_so3, rigid_fit
 from flopshot.synth.objects.fixture import (
     BASE_TOP_M,
     SEAT_CONTACT_RADIUS_M,
@@ -524,16 +525,6 @@ def _select_four_disjoint(pairs: Sequence[_MatchedPair]) -> list[list[_MatchedPa
     return combos
 
 
-def _kabsch(src: np.ndarray, dst: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Rigid alignment dst ~ R @ src + t with det(R) = +1."""
-    mu_s = src.mean(axis=0)
-    mu_d = dst.mean(axis=0)
-    u, _, vt = np.linalg.svd((dst - mu_d).T @ (src - mu_s))
-    d = np.sign(np.linalg.det(u @ vt))
-    rot = u @ np.diag([1.0, 1.0, 1.0 if d >= 0 else -1.0]) @ vt
-    return rot, mu_d - rot @ mu_s
-
-
 def _handedness_sign(pts: np.ndarray) -> int:
     v = float(np.dot(np.cross(pts[1] - pts[0], pts[2] - pts[0]), pts[3] - pts[0]))
     return 1 if v >= 0.0 else -1
@@ -606,23 +597,8 @@ def _identify_fixture(
     if _handedness_sign(ordered_pts) != _handedness_sign(fix_pts):
         return best_four, best_perm, "mirror", None, None
 
-    r0, t0 = _kabsch(fix_pts * best_s, ordered_pts)
+    r0, t0 = rigid_fit(fix_pts * best_s, ordered_pts)
     return best_four, best_perm, None, r0, t0
-
-
-def _exp_so3(w: np.ndarray) -> np.ndarray:
-    ang = float(np.linalg.norm(w))
-    if ang < 1e-12:
-        return np.eye(3) + _skew(w)
-    k = _skew(w / ang)
-    return np.eye(3) + math.sin(ang) * k + (1.0 - math.cos(ang)) * (k @ k)
-
-
-def _skew(v: np.ndarray) -> np.ndarray:
-    return np.array(
-        [[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]],
-        dtype=np.float64,
-    )
 
 
 def _fit_pose(
@@ -652,7 +628,7 @@ def _fit_pose(
     r_base = r_init.copy()
 
     def residuals(vec: np.ndarray) -> np.ndarray:
-        r_cur = r_base @ _exp_so3(vec[:3])
+        r_cur = r_base @ exp_so3(vec[:3])
         t_cur = vec[3:6]
         eps = float(vec[6]) if fit_scale else 0.0
         t_cb = t_cam_b_base / (1.0 + eps)
@@ -674,7 +650,7 @@ def _fit_pose(
 
     for _ in range(30):
         # Refresh linearization base so w stays near 0 (exact right-perturbation Jacobian!).
-        r_base = r_base @ _exp_so3(p[:3])
+        r_base = r_base @ exp_so3(p[:3])
         p[:3] = 0.0
         jac = np.empty((obs_all.size, dof), dtype=np.float64)
         for k in range(dof):
@@ -711,7 +687,7 @@ def _fit_pose(
         else:
             lam *= 10.0
 
-    r_fin = r_base @ _exp_so3(p[:3])
+    r_fin = r_base @ exp_so3(p[:3])
     t_fin = p[3:6].copy()
     eps_fin = float(p[6]) if fit_scale else 0.0
     p[:3] = 0.0
