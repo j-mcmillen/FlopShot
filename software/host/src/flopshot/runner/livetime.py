@@ -1699,7 +1699,8 @@ def _endpoint(text: str) -> tuple[str, int]:
         return parse_host_port(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(
-            f"{exc} (no default: OpenGolfSim plays each synthetic shot as a real shot)"
+            "give the host and the port, for example 127.0.0.1:3111 (no default: OpenGolfSim "
+            f"plays each synthetic shot as a real shot): {exc}"
         ) from None
 
 
