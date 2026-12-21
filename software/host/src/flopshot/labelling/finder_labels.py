@@ -46,6 +46,7 @@ from flopshot.analysis.detect.interface import Detector
 from flopshot.analysis.pipeline import detect_frames, record_input
 from flopshot.analysis.types import FrameDetections
 from flopshot.storage import annotations as store
+from flopshot.storage import names
 from flopshot.storage.annotations import Annotations, Command, NewBall, NewClub, NewTag
 from flopshot.storage.events import utc_now
 from flopshot.storage.reader import read_session, read_shot
@@ -183,16 +184,66 @@ def calibration_provider(session: Any) -> Any:
     return None
 
 
+@dataclass(frozen=True)
+class SessionContext:
+    """The data of a session that the detector needs: ``read_session`` and the calibration."""
+
+    session: Any
+    calibration: Any
+
+
+def session_context(session_folder: Path) -> SessionContext:
+    session = read_session(session_folder)
+    return SessionContext(session, calibration_provider(session))
+
+
+class SessionCache:
+    """The ``SessionContext`` of the session folder of the last record, for a batch.
+
+    The cache reads the session again if ``session.json`` or a file of ``calibrations`` changed:
+    a session calibration that arrives during the batch is used from the next record.
+    """
+
+    def __init__(self) -> None:
+        self._key: tuple[Any, ...] | None = None
+        self._context: SessionContext | None = None
+
+    def get(self, session_folder: Path) -> SessionContext:
+        # The signature is made before the read: a later change gives a different signature.
+        key = (Path(session_folder), _signature(session_folder))
+        if self._context is None or key != self._key:
+            self._context = None
+            self._context = session_context(session_folder)
+            self._key = key
+        return self._context
+
+
+def _signature(session_folder: Path) -> tuple[Any, ...]:
+    """The size and the time of the files that ``SessionContext`` depends on."""
+    folder = Path(session_folder)
+    calibrations = folder / names.CALIBRATIONS_DIR
+    out: list[Any] = []
+    for path in (folder / names.SESSION_JSON, *sorted(calibrations.glob("*.json"))):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        out.append((path.name, st.st_mtime_ns, st.st_size, st.st_ino))
+    return tuple(out)
+
+
 def detect_record(
     record_dir: Path,
     record: Any,
     detector: Detector,
     frames: Iterable[FrameKey] | None = None,
     session: Any = None,
+    context: SessionContext | None = None,
 ) -> list[tuple[FrameDetections, tuple[int, int] | None]]:
     """Run the detector on the frames of a shot record (with its images, or it reads them).
-    ``frames``: only these (camera, frame); None: all. Gives each result with the frame
-    size."""
+    ``frames``: only these (camera, frame); None: all. ``session``: the session if the caller
+    has it. ``context``: the session and its calibration if the caller has them. Gives each
+    result with the frame size."""
     record_dir = Path(record_dir)
     wanted = None if frames is None else set(frames)
     if wanted is not None:
@@ -201,9 +252,12 @@ def detect_record(
             kept = [f for f in data.frames if (camera, f.frame) in wanted]
             cameras[camera] = replace(data, frames=kept)
         record = replace(record, cameras=cameras)
-    if session is None:
-        session = read_session(record_dir.parent.parent)
-    inp = record_input(session, record_dir, record, calibration_provider(session))
+    if context is None:
+        if session is None:
+            context = session_context(record_dir.parent.parent)
+        else:
+            context = SessionContext(session, calibration_provider(session))
+    inp = record_input(context.session, record_dir, record, context.calibration)
     counts: dict[int, int] = {}
     for flash in record_flashes(inp.record):
         counts[flash.frame] = counts.get(flash.frame, 0) + 1
@@ -259,13 +313,15 @@ def label_record(
     frames: Iterable[FrameKey] | None = None,
     again: bool = False,
     stop: threading.Event | None = None,
+    sessions: SessionCache | None = None,
 ) -> RecordOutcome:
     """Run the detector on a record and write its items (worker thread).
 
     ``summary``: the record (``folder``, ``session_folder``, ``number``, ``kind``).
     ``record``: the record with its images if the caller has it, else it is read.
     ``frames``: only these frames. ``again``: also the frames that this detector version
-    examined before (else they are skipped). ``stop``: stop between two frames.
+    examined before (else they are skipped). ``stop``: stop between two frames. ``sessions``:
+    the cache of a batch; without it the function reads the session.
     """
     detector = detector or default_detector()
     version = source_version(detector)
@@ -291,7 +347,8 @@ def label_record(
             candidates = [k for k in candidates if k not in done]
         if not candidates:
             return outcome
-        results = detect_record(folder, record, detector, candidates)
+        context = None if sessions is None else sessions.get(folder.parent.parent)
+        results = detect_record(folder, record, detector, candidates, context=context)
         for detections, size in results:
             if stop is not None and stop.is_set():
                 break
@@ -348,8 +405,10 @@ def label_records(
     stop: threading.Event | None = None,
     progress: Callable[[int, int, RecordOutcome], None] | None = None,
 ) -> BatchOutcome:
-    """``label_record`` for each record, in order (worker thread)."""
+    """``label_record`` for each record, in order (worker thread). The session and its
+    calibration are read one time for the records of a session folder (``SessionCache``)."""
     detector = detector or default_detector()
+    sessions = SessionCache()
     batch = BatchOutcome()
     for n, summary in enumerate(summaries):
         if stop is not None and stop.is_set():
@@ -357,7 +416,9 @@ def label_records(
             break
         if getattr(summary, "kind", "shot") != "shot":
             continue
-        outcome = label_record(editor, summary, detector=detector, again=again, stop=stop)
+        outcome = label_record(
+            editor, summary, detector=detector, again=again, stop=stop, sessions=sessions
+        )
         batch.records.append(outcome)
         if progress is not None:
             progress(n + 1, len(summaries), outcome)

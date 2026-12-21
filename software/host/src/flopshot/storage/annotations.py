@@ -18,6 +18,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
@@ -116,6 +117,16 @@ class Annotations:
                 return it
         return None
 
+    @cached_property
+    def _current_by_frame(self) -> dict[tuple[str, int], tuple[Item, ...]]:
+        """The current items of each (camera, frame), in the sequence of ``items``. Made at the
+        first use: the object never changes."""
+        groups: dict[tuple[str, int], list[Item]] = {}
+        for it in self.items:
+            if it.state == "active":
+                groups.setdefault((it.camera, it.frame), []).append(it)
+        return {key: tuple(items) for key, items in groups.items()}
+
     def current_items(
         self,
         *,
@@ -126,9 +137,12 @@ class Annotations:
         source_version: str | None = None,
     ) -> tuple[Item, ...]:
         """The items with the state "active" that match each given filter."""
+        items = self.items
+        if camera is not None and frame is not None:
+            items = self._current_by_frame.get((camera, frame), ())
         return tuple(
             it
-            for it in self.items
+            for it in items
             if it.state == "active"
             and (camera is None or it.camera == camera)
             and (frame is None or it.frame == frame)
