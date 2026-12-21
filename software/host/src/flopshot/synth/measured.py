@@ -4,8 +4,9 @@ Source: the stereo calibration of the unit of the owner of 12 December 2026, WIT
 filters, a continuous infrared lamp, after the owner set the focus. The values (all digits: the
 lenses, R, t) are in issue #219, comment "The full values of the stereo calibration with the
 850 nm filters, 12 December 2026". Issue #75 has the comparison with the calibration in room
-light. The values come from the rough tool ``software/tools/bench/lens_calibrate.py`` (pull
-request #224). They are still first values: the camera calibration of the app will replace them.
+light. The values come from a rough script: ``lens_calibrate.py`` of commit ``9225eff`` (pull
+request #224), now in ``software/tools/bench/archive``. They are still first values: the camera
+calibration of the app will replace them.
 
 A new measurement changes the values of this module, and also the values derived from them:
 the text of ``--unit measured`` in ``software/host/README.md`` (baseline, the turn of each
