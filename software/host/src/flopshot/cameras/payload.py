@@ -91,10 +91,39 @@ class Converted:
     note: str | None = None
 
 
-def _grey(plane: np.ndarray, fmt: str, pixels: str = PIXELS_UNCHANGED) -> Converted:
-    # Always a copy: the frame must own its memory and must not keep a buffer of OpenCV
-    # (a Y plane is a view of a buffer two times larger).
-    image = np.array(plane, dtype=np.uint8, copy=True, order="C")
+def _grey(
+    plane: np.ndarray,
+    fmt: str,
+    pixels: str = PIXELS_UNCHANGED,
+    rotation: int = 0,
+    owned: bool = False,
+) -> Converted:
+    """The grey payload of a plane, turned by `rotation` degrees (0 or 180).
+
+    The rotation and the copy are one operation (issue #368). For a C-contiguous plane,
+    cv2.flip writes the turned image into a new array. For another plane (a channel of a
+    BGR or YUY2 frame), the turn by 180 degrees is a view with negative steps, and the copy
+    of that view makes the turned image. A turn does not change the value of a pixel
+    (rotation.py).
+
+    owned is True only for an array that this module made and that nothing else refers to
+    (the result of cv2.cvtColor). Such an array needs no copy for rotation 0.
+    """
+    if rotation not in (0, 180):
+        raise ValueError(f"rotation must be 0 or 180, not {rotation!r}")
+    if rotation == 180 and plane.dtype == np.uint8 and plane.flags.c_contiguous:
+        # cv2.flip is approximately 10 times faster than the copy of a numpy view with
+        # negative steps (1280 x 800: 0.05 ms against 0.46 ms). Its result is a new array.
+        image = cv2.flip(plane, -1)
+    elif rotation == 180:
+        image = np.array(plane[::-1, ::-1], dtype=np.uint8, copy=True, order="C")
+    elif owned:
+        image = plane
+    else:
+        # A copy: the frame must own its memory and must not keep a buffer of OpenCV or of
+        # the driver (a Y plane is a view of a buffer two times larger; the capture uses
+        # its buffer again for the next frame).
+        image = np.array(plane, dtype=np.uint8, copy=True, order="C")
     height, width = image.shape
     return Converted(image, "png-gray8", width, height, fmt, pixels)
 
@@ -116,21 +145,24 @@ def _jpeg(raw: np.ndarray) -> Converted:
     return Converted(data, "jpeg", info.width, info.height, "MJPG", PIXELS_UNCHANGED, note)
 
 
-def _raw_bytes(raw: np.ndarray, width: int, height: int, native_fourcc: str | None) -> Converted:
+def _raw_bytes(
+    raw: np.ndarray, width: int, height: int, native_fourcc: str | None, rotation: int
+) -> Converted:
     # The native FOURCC first, if known: an uncompressed frame can start with 0xFF 0xD8 too.
     if native_fourcc == "MJPG" or (
         native_fourcc is None and raw.size >= 2 and raw[0] == 0xFF and raw[1] == 0xD8
     ):
-        return _jpeg(raw)
+        return _jpeg(raw)  # not turned: see from_opencv
     if width > 0 and height > 0:
         pixels = width * height
         if raw.size == pixels * 2:
-            return _grey(raw.reshape(height, width, 2)[:, :, 0], "YUY2")
+            plane = raw.reshape(height, width, 2)[:, :, 0]
+            return _grey(plane, "YUY2", rotation=rotation)
         if raw.size == pixels:
             fmt = native_fourcc if native_fourcc in ("GREY", "Y800") else "GREY"
-            return _grey(raw.reshape(height, width), fmt)
+            return _grey(raw.reshape(height, width), fmt, rotation=rotation)
         if raw.size == pixels * 3 // 2:
-            return _grey(raw[:pixels].reshape(height, width), "NV12")
+            return _grey(raw[:pixels].reshape(height, width), "NV12", rotation=rotation)
     raise CameraError(
         f"unknown raw frame layout: {raw.size} bytes for {width}x{height}"
         + (f" ({native_fourcc})" if native_fourcc else "")
@@ -143,8 +175,9 @@ def from_opencv(
     height: int,
     native_fourcc: str | None = None,
     converter: str = "OpenCV",
+    rotation: int = 0,
 ) -> Converted:
-    """The payload of a frame from cv2.VideoCapture.read().
+    """The payload of a cv2.VideoCapture.read() frame: grey turned by `rotation`, JPEG not turned.
 
     width and height are the frame size that the capture reports. They are necessary to
     understand a raw frame (one row of bytes, CAP_PROP_CONVERT_RGB 0). native_fourcc is the
@@ -153,21 +186,29 @@ def from_opencv(
     the pixels of a converted frame: "DirectShow" for CAP_DSHOW (its sample grabber converts
     to RGB24), "OpenCV" for CAP_MSMF. Raises CameraError for a frame that it cannot
     understand.
+
+    rotation (0 or 180, the camera setting, rotation.py) turns a grey payload in the same
+    copy that makes it: one copy for each frame (issue #368). The result is the same as
+    rotate_converted(from_opencv(..., rotation=0), rotation). A JPEG payload (raw MJPG) is
+    NOT turned here: the turn needs a decode, thus the caller gives it to rotate_converted.
+    Raises ValueError for another rotation.
     """
+    if rotation not in (0, 180):
+        raise ValueError(f"rotation must be 0 or 180, not {rotation!r}")
     if frame is None or frame.size == 0:
         raise CameraError("empty frame")
     if frame.dtype != np.uint8:
         raise CameraError(f"frame data type {frame.dtype} is not supported")
     source = native_fourcc or "unknown"
     if frame.ndim == 1 or (frame.ndim == 2 and frame.shape[0] == 1 and height != 1):
-        return _raw_bytes(frame.reshape(-1), width, height, native_fourcc)
+        return _raw_bytes(frame.reshape(-1), width, height, native_fourcc, rotation)
     if frame.ndim == 2:
         # A 2-D frame is the grey plane: CAP_DSHOW gives GREY and Y800 cameras this way.
         pixels = f"decoded from MJPG by {converter}" if source == "MJPG" else PIXELS_UNCHANGED
-        return _grey(frame, source, pixels)
+        return _grey(frame, source, pixels, rotation)
     channels = frame.shape[2]
     if channels == 2:  # packed YUY2: Y in channel 0
-        return _grey(frame[:, :, 0], "YUY2")
+        return _grey(frame[:, :, 0], "YUY2", rotation=rotation)
     how = "decoded from MJPG" if source == "MJPG" else f"converted from {source}"
     if channels == 3:
         small = frame[::8, ::8].astype(np.int16)
@@ -178,10 +219,13 @@ def from_opencv(
             )
         )
         if diff <= GREY_TOLERANCE:
-            return _grey(frame[:, :, 1], source, f"{how} to BGR by {converter}, green channel")
+            green = f"{how} to BGR by {converter}, green channel"
+            return _grey(frame[:, :, 1], source, green, rotation)
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        return _grey(grey, source, f"{how} to BGR by {converter}, then BGR to grey")
+        bgr = f"{how} to BGR by {converter}, then BGR to grey"
+        return _grey(grey, source, bgr, rotation, owned=True)
     if channels == 4:
         grey = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-        return _grey(grey, source, f"{how} to BGRA by {converter}, then BGRA to grey")
+        bgra = f"{how} to BGRA by {converter}, then BGRA to grey"
+        return _grey(grey, source, bgra, rotation, owned=True)
     raise CameraError(f"frame with {channels} channels is not supported")

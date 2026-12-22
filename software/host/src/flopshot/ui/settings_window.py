@@ -6,7 +6,9 @@ A non-modal dialog with six tabs:
   Apply sends ``ChangeSetting`` for each value that the user changed. Each
   ``ControllerSettings`` from the core sets the editors to the controller values again.
 - Cameras: exposure, gain and the other numeric controls of camera A and camera B. Apply
-  sends ``SetCameraControls`` with the changed controls. The image format is read-only.
+  sends ``SetCameraControls`` with the changed controls. A new read of the camera settings
+  (each ``CameraStatus``) keeps an edit that was not sent (issue #366). The image format is
+  read-only.
   The rotation of each camera (0 or 180 degrees, cameras/rotation.py) is stored in the
   preference store at once; it applies when the cameras open at the next session start.
 - Session: the arm time (10 s to 600 s; the value of the core from ``ArmState.arm_time_s``),
@@ -44,9 +46,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 import shiboken6
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -85,6 +88,7 @@ from flopshot.ui import tee_settings as tee
 from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl, OpenGolfSimTab
 from flopshot.ui.status import can_be_armed
+from flopshot.ui.stop_path import StopRoute, is_stop_key, send_stop, stop_route
 
 if TYPE_CHECKING:
     from flopshot.core.outputs import ArmState, CameraStatus, Message
@@ -541,6 +545,13 @@ class CameraBox(QGroupBox):
         self.range_labels: dict[str, QLabel] = {}
         self.info: dict[str, QLabel] = {}
         self.not_read: set[str] = set()
+        #: The controls and values of the last Apply: at the next refresh, a control whose
+        #: field still has the sent value shows the read value (review A4 of #384).
+        self.sent_values: dict[str, float] = {}
+        #: The last known range of each control (a read without a range, for example while
+        #: the camera is disconnected, does not change it): an edit is kept only while the
+        #: range does not change (review A3 of #384, as ``ControllerTab``).
+        self.read_ranges: dict[str, Range] = {}
         self._controller_settings: Mapping[str, object] | None = None
         self._has_camera_settings: bool = False
         self._exposure_base_range: tuple[float, float] = (-CONTROL_LIMIT, CONTROL_LIMIT)
@@ -606,7 +617,18 @@ class CameraBox(QGroupBox):
         )
 
     def refresh(self) -> None:
-        """Read camera_settings() and show the values. The shown values become the baseline."""
+        """Read camera_settings() and show the values. The read values become the baseline.
+        An edit that the user did not send stays (issue #366, as ``ControllerTab``): its field
+        keeps the value of the user, and the read value becomes its new baseline. A control of
+        the last Apply whose field still has the sent value shows the read value; an edit made
+        after the Apply stays (review A4 of #384). An edit is dropped when the range of its
+        control changes (review A3 of #384)."""
+        sent, self.sent_values = self.sent_values, {}
+        kept = {
+            name: spin.value()
+            for name, spin in self.editors.items()
+            if spin.value() != self.baselines.get(name) and sent.get(name) != spin.value()
+        }
         try:
             settings = dict(self.window_.proxy.camera_settings(self.camera) or {})
         except Exception as exc:
@@ -616,13 +638,19 @@ class CameraBox(QGroupBox):
             self.status.setText("" if settings else "The camera settings are not known.")
         self._has_camera_settings = bool(settings)
         self._exposure_unit = settings.get("exposure_unit")
-        self._exposure_user_edited = False
         ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
         # The device controls (DirectShow) are whole numbers (cameras/opencv_layer.py).
         integers = settings.get("controls_source") == "device"
         for name in control_names(settings):
+            rng = parse_range((ranges or {}).get(name), control_value(settings, name))
+            if rng is not None and self.read_ranges.get(name, rng) != rng:
+                kept.pop(name, None)  # a new range: the edit of the user is dropped
+        self._exposure_user_edited = "exposure" in kept
+        for name in control_names(settings):
             value = control_value(settings, name)
             rng = parse_range((ranges or {}).get(name), value)
+            if rng is not None:
+                self.read_ranges[name] = rng
             spin = self.editors.get(name)
             if spin is None:
                 spin = QDoubleSpinBox(self)
@@ -650,6 +678,9 @@ class CameraBox(QGroupBox):
             spin.setSingleStep(1.0 if whole else 0.1)
             spin.setRange(lo, hi)
             spin.setValue(float(value) if finite else max(lo, min(hi, 0.0)))
+            read_value = spin.value()
+            if name in kept:
+                spin.setValue(kept[name])  # the edit of the user stays (in the new range)
             spin.blockSignals(False)
             range_text = rng.text() if rng is not None else RANGE_NOT_KNOWN
             self.range_labels[name].setText(range_text)
@@ -658,7 +689,7 @@ class CameraBox(QGroupBox):
                 self._exposure_base_range = (lo, hi)
                 self._exposure_range_text = range_text
                 self._exposure_readback = float(value) if finite else None
-            self.baselines[name] = spin.value()
+            self.baselines[name] = read_value
             if finite:
                 self.not_read.discard(name)
             else:
@@ -781,6 +812,7 @@ class CameraBox(QGroupBox):
         if not self.window_.send(cmd.SetCameraControls(camera=self.camera, controls=controls)):
             self.status.setText(NOT_SENT_TEXT)
             return
+        self.sent_values.update(controls)
         self.status.setText(f"Sent: {', '.join(controls)}. Waiting for the camera.")
 
 
@@ -1356,6 +1388,10 @@ class SettingsWindow(QDialog):
                 self._connections.append((signal, slot))
         for signal, slot in self._connections:
             signal.connect(slot)
+        # Esc is Stop in each widget of this window (design 11, stop_path.py).
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         last_tee = getattr(proxy, "tee_event", None)
         if last_tee is not None:
             self.session_tab.tee_box.on_tee_event(last_tee)
@@ -1378,16 +1414,9 @@ class SettingsWindow(QDialog):
         return sent
 
     def stop(self) -> None:
-        """Esc and the Stop button: only ``Stop()``. Never raises."""
-        try:
-            sent = self.proxy.command(cmd.Stop())
-        except Exception as exc:
-            self.show_message("error", f"Stop was not sent: {exc}")
-            return
-        if sent is False:  # AppProxy: no session
-            self.show_message("warning", "No session: the app cannot send stop.")
-            return
-        self.show_message("info", "Stop sent.")
+        """Esc and the Stop button: only ``Stop()`` (stop_path.py). Never raises."""
+        result = send_stop(self.proxy)
+        self.show_message(result.level, result.text)
 
     # ----- events ---------------------------------------------------------------------------
 
@@ -1437,10 +1466,22 @@ class SettingsWindow(QDialog):
 
     # ----- keys and close -------------------------------------------------------------------
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
-        if event.key() == Qt.Key.Key_Escape:
-            # Esc is Stop in all windows of the app (design 11). It does not close this window.
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
+        """Esc in this window sends ``Stop()`` (the one Stop path, stop_path.py), also when a
+        widget of the window has the focus. It does not close this window."""
+        if self._closed:
+            return False
+        route = stop_route(self, obj, event)
+        if route is StopRoute.OWN:
             self.stop()
+            return True  # no widget gets the key
+        if route is StopRoute.DIALOG:
+            self.stop()  # a dialog of this window (without a parent window): it gets the key
+        return False
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        if is_stop_key(event):
+            # The event filter sent Stop. Esc does not close this window (no reject).
             event.accept()
             return
         super().keyPressEvent(event)
@@ -1471,6 +1512,9 @@ class SettingsWindow(QDialog):
             with contextlib.suppress(RuntimeError, TypeError):
                 signal.disconnect(slot)
         self._connections.clear()
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         _open_windows.discard(self)
 
     @property
