@@ -18,6 +18,10 @@ Rules for the worker processes (as ``flopshot.synth.parallel``):
   reads it only between two steps of the loop (``_CtrlC``): a ``KeyboardInterrupt`` in the code
   of ``concurrent.futures`` can leave a lock closed, and the process then never ends.
 
+With one process, the session function runs in the main process. Ctrl+C stops it at once. Only
+the record of a finished session (the index, then the tables) holds Ctrl+C back until its end.
+Thus a session that is in the index is also in the tables, for each number of processes.
+
 The stop. After an error, or after Ctrl+C:
 
 1. No other session starts.
@@ -43,6 +47,7 @@ from types import FrameType
 from typing import Any
 
 from flopshot.benchmark.runner import BenchmarkError
+from flopshot.storage.fileio import rename_with_retry, write_text_durable
 
 #: The exit status after Ctrl+C (as ``flopshot-analyse``).
 EXIT_INTERRUPTED = 130
@@ -51,8 +56,22 @@ EXIT_INTERRUPTED = 130
 _WAIT_S = 0.5
 #: The largest time to wait for the end of a stopped worker.
 _STOP_S = 10.0
+#: The largest time to try the rename of a table again (Windows: another program reads the file).
+_RENAME_S = 2.0
 
 Result = dict[str, Any]
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Write a table through a temporary file and a rename: a stop leaves the old file or the
+    new file, not a part of a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        write_text_durable(tmp, text)
+        rename_with_retry(tmp, path, replace=True, budget_s=_RENAME_S)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _init_worker() -> None:
@@ -210,7 +229,10 @@ def run_sessions(
         if jobs == 1:
             try:
                 for call in calls:
-                    recorder.record(session(*call))
+                    r = session(*call)
+                    with _CtrlC() as ctrl_c:
+                        recorder.record(r)
+                    ctrl_c.check()
             except BaseException:
                 recorder.after_stop(prog, [])
                 raise
@@ -229,4 +251,4 @@ def run_sessions(
     return 0
 
 
-__all__ = ["EXIT_INTERRUPTED", "run_sessions"]
+__all__ = ["EXIT_INTERRUPTED", "run_sessions", "write_text_atomic"]

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import queue
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 
 import pytest
 from threadpoolctl import threadpool_info
@@ -41,17 +43,66 @@ def test_the_limit_goes_back_after_an_error(before: list[int]) -> None:
     assert _blas_threads() == before
 
 
-def test_blocks_of_two_threads_that_overlap_give_the_limit_back(before: list[int]) -> None:
+def _in_thread(work: Callable[[], object]) -> object:
+    out: list[object] = []
+    thread = threading.Thread(target=lambda: out.append(work()))
+    thread.start()
+    thread.join(30)
+    assert out, "the thread did not end"
+    return out[0]
+
+
+def _limit_in_a_block() -> list[int]:
+    with one_blas_thread():
+        return _blas_threads()
+
+
+def test_the_limit_works_in_each_thread_one_after_the_other(before: list[int]) -> None:
+    """threadpoolctl lets only one thread at a time change the limit. A block must give that
+    control back, or the block of the next thread sets no limit (review of pull request
+    #381). Two threads stay alive during the test: a thread that ended gives the control
+    back without help."""
+    stop = threading.Event()
+    jobs: list[queue.Queue] = [queue.Queue(), queue.Queue()]
+    results: queue.Queue = queue.Queue()
+
+    def live(n: int) -> None:
+        while not stop.is_set():
+            try:
+                jobs[n].get(timeout=0.05)
+            except queue.Empty:
+                continue
+            results.put(_limit_in_a_block())
+
+    threads = [threading.Thread(target=live, args=(n,)) for n in (0, 1)]
+    for thread in threads:
+        thread.start()
+    try:
+        seen = []
+        for who in (0, "main", 1, 0, "main", 1):
+            if who == "main":
+                seen.append(_limit_in_a_block())
+            else:
+                jobs[who].put(None)
+                seen.append(results.get(timeout=30))
+            assert _blas_threads() == before
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(30)
+    assert [set(s) for s in seen] == [{1}] * 6
+
+
+def test_blocks_of_threads_that_overlap_give_the_limit_back(before: list[int]) -> None:
     """The main thread starts its block first and ends it first; a second thread ends its
-    block last. After the two blocks, the limit is the limit of before. (The test reads the
-    limit only in the main thread: see the module text.)"""
-    b_in, a_end, b_end = (threading.Event() for _ in range(3))
+    block last. Then many threads with blocks that overlap at random. After the blocks, the
+    limit is the limit of before, and a new block has the limit."""
+    b_in, a_end = threading.Event(), threading.Event()
 
     def b() -> None:
         with one_blas_thread():
             b_in.set()
             a_end.wait(10)
-        b_end.set()
 
     with one_blas_thread():
         assert set(_blas_threads()) == {1}
@@ -60,10 +111,38 @@ def test_blocks_of_two_threads_that_overlap_give_the_limit_back(before: list[int
         assert b_in.wait(10)
     a_end.set()
     thread.join(10)
-    assert b_end.is_set()
+    assert not thread.is_alive()
     assert _blas_threads() == before
-    with one_blas_thread():
-        assert set(_blas_threads()) == {1}
+
+    def many() -> None:
+        for _ in range(40):
+            with one_blas_thread(), one_blas_thread():
+                pass
+
+    threads = [threading.Thread(target=many) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert _blas_threads() == before
+    assert set(_in_thread(_limit_in_a_block)) == {1}
+    assert set(_limit_in_a_block()) == {1}
+    assert _blas_threads() == before
+
+
+def test_an_error_of_the_limit_does_not_stop_the_next_block(
+    before: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import flopshot.blasthreads as module
+
+    def fails(**_kwargs: object) -> None:
+        raise OSError("test")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "threadpool_limits", fails)
+        with pytest.raises(OSError), one_blas_thread():
+            pass
+    assert set(_limit_in_a_block()) == {1}
     assert _blas_threads() == before
 
 

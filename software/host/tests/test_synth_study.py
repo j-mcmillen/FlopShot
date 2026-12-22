@@ -47,7 +47,9 @@ STUDY = "flopshot.synth.study"
 
 def _study_imports(source: str, package: str) -> list[int]:
     """The lines of ``source`` (a module of the package ``package``) that import the study
-    package or a module of it: also a relative import, and an import in a function."""
+    package or a module of it: also a relative import, an import in a function, and a call that
+    gets the name of the module as a text (``importlib.import_module``, ``__import__``). A
+    docstring or a comment that names the study is not an import."""
     lines = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
@@ -57,6 +59,11 @@ def _study_imports(source: str, package: str) -> list[int]:
             base = parts[: len(parts) - node.level + 1] if node.level else []
             module = ".".join([*base, *([node.module] if node.module else [])])
             names = [f"{module}.{a.name}" for a in node.names]
+        elif isinstance(node, ast.Call):
+            values = [*node.args, *(k.value for k in node.keywords)]
+            names = [
+                v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str)
+            ]
         else:
             continue
         if any(f"{n}.".startswith(f"{STUDY}.") for n in names):
@@ -74,10 +81,34 @@ def _study_imports(source: str, package: str) -> list[int]:
         "from .study import stereo",
         "from . import study",
         "def f():\n    from flopshot.synth.study import run",
+        'importlib.import_module("flopshot.synth.study")',
+        'importlib.import_module("flopshot.synth.study.run")',
+        'def f():\n    return import_module(name="flopshot.synth.study.run").main()',
+        '__import__("flopshot.synth.study.run")',
     ],
 )
 def test_the_scan_for_study_imports_finds_each_form(line: str) -> None:
-    assert _study_imports(line, "flopshot.synth")
+    assert _study_imports(line, "flopshot.synth") == [line.count("\n") + 1]
+
+
+def test_the_scan_for_study_imports_finds_an_import_from_a_module_below_synth() -> None:
+    assert _study_imports("from ..study import run", "flopshot.synth.sets") == [1]
+    assert _study_imports("from .. import study", "flopshot.synth.sets") == [1]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '"""flopshot.synth.study.run makes the tables."""',
+        'def f():\n    """flopshot.synth.study"""',
+        "x = 1  # as flopshot.synth.study.run",
+        'x = 1\n"""flopshot.synth.study.run"""',
+        "from flopshot.synth import study_other",
+        'importlib.import_module("flopshot.synth.study_other")',
+    ],
+)
+def test_the_scan_for_study_imports_permits_a_name_in_a_text(source: str) -> None:
+    assert _study_imports(source, "flopshot.synth") == []
 
 
 def test_no_module_out_of_the_study_imports_the_study() -> None:
