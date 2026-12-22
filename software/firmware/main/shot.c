@@ -1285,6 +1285,12 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
     return 0;
 }
 
+/* The texts of cmd_ready() name these limits as literal numbers. A change of a limit stops the build here: change
+ * the text with it. */
+_Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600, "cmd_ready: the text names 1 to 600 s");
+_Static_assert(STROBE_BANK_NORMAL_MIN_MV == 13000 && STROBE_BANK_MAX_MV == 15800,
+               "cmd_ready: the text names 13.0 V and 15.8 V");
+
 static int cmd_ready(int argc, char **argv)
 {
     strobe_ready_kind_t kind = STROBE_READY_NORMAL;

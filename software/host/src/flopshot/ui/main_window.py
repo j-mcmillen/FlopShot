@@ -74,6 +74,7 @@ from flopshot.ui.shot_data_row import (
     no_data_entry,
 )
 from flopshot.ui.status import SessionRow, StatusRow, is_arm_not_sent
+from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 from flopshot.ui.tee_settings import load_remembered, save_remembered
 
 log = logging.getLogger(__name__)
@@ -84,7 +85,6 @@ COUNTDOWN_INTERVAL_MS = 250
 #: The size of the window before it is maximised. The window also fits a 1366 x 768 screen.
 DEFAULT_SIZE = (1500, 1000)
 
-NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
@@ -333,26 +333,23 @@ class MainWindow(QMainWindow):
         if event.type() != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
             return False
         assert isinstance(event, QKeyEvent)
+        route = stop_route(self, obj, event)  # the one Stop path of the windows (stop_path.py)
+        if route is StopRoute.OWN:
+            self.send_stop()
+            focus = QApplication.focusWidget()
+            if is_text_field(focus) and focus is not None and focus.window() is self:
+                focus.clearFocus()
+                self.centralWidget().setFocus()
+            return True
+        if route is StopRoute.DIALOG:
+            self.send_stop()  # the dialog gets the key too (for example to close)
+            return False
+        if route is StopRoute.OTHER:
+            return False
         key_action = action_for_key(event.key(), event.modifiers())
         if key_action is None:
             return False
-        window = obj.window()
-        if key_action.action is Action.STOP:
-            if window is self:
-                self.do_action(key_action)
-                focus = QApplication.focusWidget()
-                if is_text_field(focus) and focus is not None and focus.window() is self:
-                    focus.clearFocus()
-                    self.centralWidget().setFocus()
-                return True
-            if (
-                obj is window
-                and self._is_my_window(window)
-                and not getattr(window, "SENDS_STOP_ON_ESC", False)
-            ):
-                self.send_stop()  # the dialog gets the key too (for example to close)
-            return False
-        if window is not self:
+        if obj.window() is not self:
             return False
         # A text field of the main window takes the key. The focus widget of another window
         # (for example the hidden start-session dialog, which the platform can report as
@@ -367,29 +364,19 @@ class MainWindow(QMainWindow):
         self.do_action(key_action)
         return True
 
-    def _is_my_window(self, window: QWidget) -> bool:
-        parent = window.parentWidget()
-        while parent is not None:
-            if parent is self:
-                return True
-            parent = parent.parentWidget()
-        return False
-
     def on_button(self, action: Action) -> None:
         self.do_action(KeyAction(action))
         self.centralWidget().setFocus()
 
     def send_stop(self) -> None:
         """Stop: only ``Stop()``, never an activity before it (keys.py). Never raises: Esc
-        and the Stop button must always operate, also after an error elsewhere."""
-        try:
-            sent = self.proxy.command(cmd.Stop())
-        except Exception as exc:
-            log.exception("Stop")
-            self.messages.add("error", "app", f"Stop was not sent: {exc}")
-            return
-        if not sent:
-            self.messages.add("warning", "", NO_SESSION_STOP_TEXT)
+        and the Stop button must always operate, also after an error elsewhere. The main
+        window shows no text when Stop is sent: the arm state shows it."""
+        result = send_stop(self.proxy)
+        if result.level == "error":
+            self.messages.add("error", "app", result.text)
+        elif not result.sent:
+            self.messages.add(result.level, "", result.text)
 
     def do_action(self, key_action: KeyAction) -> None:
         """The commands of a key or a button (UserActivity first, except Stop)."""
