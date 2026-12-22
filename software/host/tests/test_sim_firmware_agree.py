@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from firmware_source import FirmwareSource, Setting, read_texts
 
+from flopshot.firmware.update import STROBE_FREE, parse_state
 from flopshot.link import protocol
 from flopshot.sim import console, controller, radar, records
 from flopshot.sim import settings as cfg
@@ -88,7 +89,6 @@ TEXT_LITERALS = [
     cfg.BAD_GAP,
     cfg.BAD_LENGTH,
     cfg.BAD_WATCH_RATE,
-    controller.REASON_ARM_TIME.removeprefix("Refused: "),
     controller.REASON_DUMP_TIME + "\n",
     controller.REASON_DUMP_BUSY + "\n",
     "Refused: Use: set <name> <value>.\n",
@@ -101,12 +101,38 @@ TEXT_LITERALS = [
     controller.REASON_STOP_SHOT,
     controller.REASON_GATE.removeprefix("Refused: "),
 ]
-#: The lines of the firmware that the simulator never gives: it has no latched fault and no
-#: refused watch flash.
-NOT_IN_THE_SIMULATOR = {
-    "A fault is latched. Restart the controller before you arm again.",
-    "Watch flash refused  %u times. Last reason: %s",
+#: The line of ``ball`` that the simulator never gives: it has no refused watch flash.
+NOT_IN_THE_SIMULATOR = {"Watch flash refused  %u times. Last reason: %s"}
+
+#: The names of the strobe states (strobe.c ``strobe_get_status``).
+STROBE_STATES = {
+    "NULL": "not started",  # the strobe module did not start
+    "ST_DISARMED": "disarmed",
+    "ST_ARMED": "armed",
+    "ST_SELFTEST": "self test",
+    "default": "fault",
 }
+#: The strobe states in which the firmware update may start (the keys of ``STROBE_STATES``).
+UPDATE_STATES = ("NULL", "ST_DISARMED", "default")
+MODES = {"STROBE_MODE_NORMAL": "normal", "STROBE_MODE_BENCH": "bench", "default": "none"}
+
+#: The lines of ``status`` in the sequence of the firmware: the function that prints, the text
+#: (without the line end) and the value.
+STATUS_ROWS: list[tuple[str, ...]] = [
+    ("cmd_printf", console.STATUS_FORMATS["state"], "st.state"),
+    ("cmd_printf", console.STATUS_FORMATS["mode"], "strobe_mode_name(st.mode)"),
+    ("cmd_printf", console.STATUS_FORMATS["seconds"], "st.seconds_left"),
+    ("cmd_printf", console.STATUS_FORMATS["user"], "st.since_user_s"),
+    ("print_volts", console.STATUS_VOLT_LABELS["bank"], "st.bank_mv"),
+    ("print_volts", console.STATUS_VOLT_LABELS["recorded"], "st.recorded_mv"),
+    ("print_volts", console.STATUS_VOLT_LABELS["low"], "st.low_limit_mv"),
+    ("cmd_printf", console.STATUS_FORMATS["no_low"]),
+    ("cmd_printf", console.STATUS_FORMATS["flashes"], "st.flashes"),
+    ("cmd_printf", console.STATUS_FORMATS["fault"], "st.last_fault"),
+    # The simulator does not give this line: it has no latched fault.
+    ("cmd_printf", "A fault is latched. Restart the controller before you arm again."),
+    ("shot_print_ball",),  # the lines of 'ball' (firmware 0.5.0 and later)
+]
 
 
 def _formats(fw: FirmwareSource, file: str, function: str) -> list[str]:
@@ -155,13 +181,14 @@ def differences(fw: FirmwareSource) -> list[str]:
     )
     literals = fw.all_strings()
     out += [f"not a text of the firmware: {t!r}" for t in TEXT_LITERALS if t not in literals]
-    compare(
-        "lines of 'status'",
-        _formats(fw, "main.c", "int cmd_status"),
-        sorted(console.STATUS_FORMATS.values()),
-    )
-    labels = re.findall(r'print_volts\("([^"]*)"', fw.body("main.c", "static int cmd_status"))
-    compare("labels of 'status'", labels, list(console.STATUS_VOLT_LABELS.values()))
+    refusal = controller.REASON_ARM_TIME.removeprefix("Refused: ")
+    if f'"{refusal}"' not in fw.body("shot.c", "static int cmd_ready"):  # main.c has it also
+        out.append(f"arm time refusal of 'ready': not {refusal!r}")
+    rows = [
+        tuple(part.removesuffix("\n") for part in row)
+        for row in fw.print_calls("main.c", "static int cmd_status")
+    ]
+    compare("lines of 'status'", rows, STATUS_ROWS)
     compare(
         "print_volts",
         _formats(fw, "main.c", "void print_volts"),
@@ -193,7 +220,44 @@ def differences(fw: FirmwareSource) -> list[str]:
     )
     states = re.findall(r'"(\w+)"', fw.body("shot.c", "STATE_NAME[]"))
     compare("names of the sequencer states", states, STATES)
+    strobe = _strobe_states(fw)
+    compare("names of the strobe states", strobe, STROBE_STATES)
+    compare(
+        "names of the arm modes",
+        fw.names_of_switch("strobe.c", "const char *strobe_mode_name"),
+        MODES,
+    )
+    compare(
+        "names of the triggers",
+        fw.names_of_switch("link_fmt.c", "const char *shot_trigger_name"),
+        {"TRIG_RADAR": "radar", "TRIG_MIC": "mic", "TRIG_MANUAL": "manual", "default": "none"},
+    )
+    sources = re.findall(r'(\w+) \? "(\w+)"', fw.body("link_fmt.c", "const char *link_src_name"))
+    compare(
+        "names of the ignored triggers",
+        dict(sources),
+        {"LINK_SRC_RADAR": "radar", "LINK_SRC_MIC": "mic", "LINK_SRC_MANUAL": "manual"},
+    )
+    # The state words with which the firmware update permits a write (update.py).
+    compare(
+        "strobe states of the firmware update",
+        {strobe.get(state) for state in UPDATE_STATES},
+        set(STROBE_FREE),
+    )
+    if "IDLE" not in states:
+        out.append("the firmware update needs the sequencer state IDLE")
     return out
+
+
+def _strobe_states(fw: FirmwareSource) -> dict[str, str]:
+    """The state names that ``strobe_get_status`` gives, by the state of the module."""
+    body = fw.body("strobe.c", "void strobe_get_status")
+    found = re.findall(
+        r'(?:case\s+(\w+)|(default)|if \(s_lock == (NULL)\) \{)\s*:?\s*st->state\s*=\s*"([^"]*)"',
+        body,
+    )
+    assert len(found) == body.count("st->state ="), "a state name that the parser cannot read"
+    return {a or b or c: name for a, b, c, name in found}
 
 
 STATES = ["IDLE", "READY", "TRIGGERED", "WAIT_SHUTTER", "FLASH", "COLLECT", "SEND", "LOCKOUT"]
@@ -229,6 +293,23 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          ".camera_sync = CAMERA_SYNC_DELAY,", "setting camera_sync"),
         ("settings_logic.c", "U32(mic_enable,", "U32(mic_on,", None),
         ("settings_logic.c", "strlen(text) > 12", "strlen(text) > 10", "longest number texts"),
+        ("strobe.c", 'st->state = "armed"', 'st->state = "ARMED"', "names of the strobe states"),
+        ("strobe.c", 'st->state = "not started"', 'st->state = "off"',
+         "strobe states of the firmware update"),
+        ("strobe.c", 'st->state = "fault"', 'st->state = "error"',
+         "strobe states of the firmware update"),
+        ("shot.c", '"IDLE", "READY"', '"REST", "READY"', "the firmware update needs"),
+        ("strobe.c", 'return "normal"', 'return "standard"', "names of the arm modes"),
+        ("link_fmt.c", 'return "manual"', 'return "hand"', "names of the triggers"),
+        ("link_fmt.c", 'LINK_SRC_MANUAL ? "manual"', 'LINK_SRC_MANUAL ? "hand"',
+         "names of the ignored triggers"),
+        ("main.c", '%s\\n", st.state);', '%s\\n", strobe_mode_name(st.mode));',
+         "lines of 'status'"),
+        ("main.c", "    shot_print_ball();   /* 0.5.0", "    /* 0.5.0", "lines of 'status'"),
+        ("main.c", "    shot_print_ball();   /* 0.5.0",
+         '    printf("New\\n"); shot_print_ball();   /* 0.5.0', "lines of 'status'"),
+        ("shot.c", "The arm time must be a whole number", "The time must be a whole number",
+         "arm time refusal of 'ready'"),
         ("main.c", '"State          %s\\n"', '"State:         %s\\n"', "lines of 'status'"),
         ("shot.c", '"Sequencer state      %s\\n"', '"Sequencer            %s\\n"',
          "lines of 'shot'"),
@@ -245,6 +326,37 @@ def test_a_change_of_the_firmware_source_is_found(
         return
     texts = differences(changed)
     assert any(t.startswith(found) for t in texts), texts
+
+
+def test_two_status_lines_that_change_places_are_found() -> None:
+    lines = TEXTS["main.c"].splitlines(keepends=True)
+    k = next(k for k, line in enumerate(lines) if "Flashes sent   %u" in line)
+    assert "Last fault     %s" in lines[k + 1]
+    lines[k], lines[k + 1] = lines[k + 1], lines[k]
+    texts = differences(FirmwareSource(TEXTS | {"main.c": "".join(lines)}))
+    assert len(texts) == 1 and texts[0].startswith("lines of 'status'")
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "#if 0\n{line}\n#endif\n#define DUMP_IGNORED_MAX 29",
+        "#if 0\n{line}\n#else\n# define DUMP_IGNORED_MAX 29\n#endif",
+        "# define DUMP_IGNORED_MAX 29\n#if 0\n{line}\n#endif",
+    ],
+)
+def test_a_name_with_two_values_is_an_error(new: str) -> None:
+    """The parser does not read ``#if``: it does not select a value."""
+    line = next(x for x in TEXTS["link_fmt.h"].splitlines() if "#define DUMP_IGNORED_MAX" in x)
+    with pytest.raises(ValueError, match="DUMP_IGNORED_MAX has different values"):
+        differences(_changed("link_fmt.h", line, new.format(line=line)))
+
+
+def test_a_define_with_a_space_after_the_sign_is_read() -> None:
+    changed = _changed(
+        "link_fmt.h", "#define DUMP_IGNORED_MAX    30", "# define DUMP_IGNORED_MAX 29"
+    )
+    assert any(t.startswith("DUMP_IGNORED_MAX:") for t in differences(changed))
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
@@ -306,8 +418,9 @@ DECIMAL = f"Refused: {cfg.NOT_DECIMAL}"
         ("lockout_ms", "1e2", INT),
         ("lockout_ms", "100.0", INT),
         ("lockout_ms", "0x10", INT),
-        ("lockout_ms", "\u0661", INT),  # a digit that is not ASCII
-        ("lockout_ms", "\u00b2", INT),
+        # No case with a character that is not ASCII: the line reader of the firmware
+        # (cmdline.c ``feed``) removes these bytes before the number rule, so the answer is
+        # "Refused: Use: set <name> <value>.". The simulator has no model of the line reader.
         ("radar_threshold", "7", 7.0),
         ("radar_threshold", "7.5", 7.5),
         ("radar_threshold", "7.", 7.0),
@@ -480,6 +593,64 @@ def test_shot_shows_the_last_shot_record() -> None:
         f"Radar window         {w['n']} samples per channel from {w['first_us']} us, 0 missing",
     ]
     assert "Flashes sent   2" in rig.ask("status")[1]
+
+
+def _status_row(row: tuple[str, ...], values: dict[str, object]) -> str:
+    """The line that the firmware prints for a row of ``STATUS_ROWS``."""
+    if row[0] == "print_volts":
+        mv = values[row[2]]
+        assert isinstance(mv, int)
+        if mv < 0:
+            return console.VOLTS_NONE % row[1]
+        return console.VOLTS % (row[1], mv // 1000, mv % 1000 // 10)
+    return row[1] % tuple(values[name] for name in row[2:])
+
+
+def test_status_prints_the_values_in_the_sequence_of_the_firmware() -> None:
+    seen: set[int] = set()
+    for mode, recorded, low in (
+        (None, -1, -1),
+        ("normal", 14_510, 12_000),
+        ("bench", 8000, 6800),
+        ("bench", 1500, -1),
+    ):
+        state = STROBE_STATES["ST_DISARMED" if mode is None else "ST_ARMED"]
+        values: dict[str, object] = {
+            "st.state": state,
+            "strobe_mode_name(st.mode)": mode or MODES["default"],
+            "st.seconds_left": 41,
+            "st.since_user_s": 17,
+            "st.bank_mv": 14_980,
+            "st.recorded_mv": recorded,
+            "st.low_limit_mv": low,
+            "st.flashes": 23,
+            "st.last_fault": "a fault text",
+        }
+        lines = console.status_lines(
+            console.StrobeStatus(mode, 41, 17, 14_980, recorded, 23, "a fault text")
+        )
+        rows = [_status_row(row, values) for row in STATUS_ROWS[:-1]]
+        places = [rows.index(line) for line in lines]
+        assert places == sorted(set(places))
+        seen |= set(places)
+        # The firmware update reads the state from this text.
+        assert parse_state("\n".join(lines), None)[0] == state
+    assert seen == set(range(len(STATUS_ROWS) - 2))  # not the latched fault, not 'ball'
+    rig = Rig()
+    assert rig.ask("status")[1].endswith("\n" + rig.ask("ball")[1])
+
+
+def test_the_trigger_names_of_the_simulator() -> None:
+    names = []
+    for source in ("radar", "mic", "manual"):
+        rig = Rig()
+        rig.ctl.settings["mic_enable"] = 1
+        rig.ctl.test_ready(60)
+        assert rig.ask("trig")[0] if source == "manual" else rig.ctl.inject_shot(source)
+        assert rig.ctl._shot is not None
+        names.append(rig.ctl._shot.trigger)
+    texts = FirmwareSource(TEXTS).names_of_switch("link_fmt.c", "const char *shot_trigger_name")
+    assert [*names, "none"] == list(texts.values())
 
 
 def test_the_state_names_of_a_shot() -> None:

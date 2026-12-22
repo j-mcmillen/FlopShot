@@ -11,12 +11,13 @@ from pathlib import Path
 FIRMWARE_MAIN = Path(__file__).resolve().parents[2] / "firmware" / "main"
 #: The files that the comparison reads.
 FILES = (
-    "blank_logic.h", "cmdreq.h", "dump.c", "dump.h", "evring.h", "link_fmt.h", "main.c", "radar.h",
-    "radar_dsp.h", "settings.c", "settings_logic.c", "shot.c", "strobe_logic.c",
-    "strobe_logic.h", "watch_logic.c", "watch_logic.h",
+    "blank_logic.h", "cmdreq.h", "dump.c", "dump.h", "evring.h", "link_fmt.c", "link_fmt.h",
+    "main.c", "radar.h", "radar_dsp.h", "settings.c", "settings_logic.c", "shot.c", "strobe.c",
+    "strobe_logic.c", "strobe_logic.h", "watch_logic.c", "watch_logic.h",
 )  # fmt: skip
 
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_CAST = re.compile(r"^\((?:unsigned|int|long long)\)\s*")
 _TOKENS = re.compile(r"/\*.*?\*/|//[^\n]*|(\"(?:[^\"\\]|\\.)*\")", re.S)
 
 
@@ -40,15 +41,28 @@ class FirmwareSource:
             name: _TOKENS.sub(lambda m: m.group(1) or " ", text) for name, text in texts.items()
         }
         self.defines: dict[str, str] = {}
+        #: The names with two different values. The parser does not read ``#if``, so it does not
+        #: know which value the compiler uses.
+        self.ambiguous: dict[str, list[str]] = {}
+        pattern = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+(\S.*?)[ \t]*$", re.M)
         for text in self.texts.values():
-            for m in re.finditer(r"^[ \t]*#define[ \t]+(\w+)[ \t]+(\S.*?)[ \t]*$", text, re.M):
-                self.defines[m.group(1)] = m.group(2)
+            for m in pattern.finditer(text):
+                name, value = m.group(1), " ".join(m.group(2).split())
+                first = self.defines.setdefault(name, value)
+                if value != first:
+                    self.ambiguous.setdefault(name, [first]).append(value)
+
+    def _define_text(self, name: str) -> str:
+        """The text of a ``#define``. ``KeyError``: not known."""
+        if name in self.ambiguous:
+            raise ValueError(f"#define {name} has different values: {self.ambiguous[name]}")
+        return self.defines[name]
 
     def number(self, expression: str) -> float:
         """The value of a constant expression: numbers, ``#define`` names, + - * / ( )."""
 
         def value(m: re.Match[str]) -> str:
-            return f"({self.number(self.defines[m.group(0)])})"  # KeyError: not known
+            return f"({self.number(self._define_text(m.group(0)))})"
 
         text = re.sub(r"\b(\d+(?:\.\d+)?)[uUlLfF]+\b", r"\1", expression.strip())
         text = re.sub(r"\b[A-Za-z_]\w*\b", value, text)
@@ -58,10 +72,10 @@ class FirmwareSource:
         return int(result) if result == int(result) else float(result)
 
     def define(self, name: str) -> float:
-        return self.number(self.defines[name])
+        return self.number(self._define_text(name))
 
     def string_define(self, name: str) -> str:
-        return strings(self.defines[name])
+        return strings(self._define_text(name))
 
     def body(self, file: str, start: str) -> str:
         """The text in the braces after ``start`` (a function or an initializer)."""
@@ -86,6 +100,25 @@ class FirmwareSource:
                 r'cmd_printf\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)', self.body(file, function)
             )
         ]
+
+    def print_calls(self, file: str, function: str) -> list[tuple[str, ...]]:
+        """Each call of a function with ``print`` in its name, in sequence: the name of the
+        function, then the arguments (a string literal: its value; without casts)."""
+        text = self.body(file, function)
+        out: list[tuple[str, ...]] = []
+        for m in re.finditer(r'"(?:[^"\\]|\\.)*"|\b(\w*print\w*)\s*\(', text):
+            if m.group(1) is None:
+                continue
+            args = _split(_in_brackets(text, m.end()))
+            args = [strings(a) if a.startswith('"') else _CAST.sub("", a) for a in args]
+            out.append((m.group(1), *args))
+        return out
+
+    def names_of_switch(self, file: str, function: str) -> dict[str, str]:
+        """The texts that a function gives with ``case X: return "text";``."""
+        pattern = r'(?:case\s+(\w+)|(default))\s*:\s*return\s+"([^"]*)"'
+        found = re.findall(pattern, self.body(file, function))
+        return {case or default: text for case, default, text in found}
 
     def settings(self) -> list[Setting]:
         """The table ``DESC`` of settings_logic.c with the values of ``settings_defaults``."""
@@ -127,6 +160,16 @@ class FirmwareSource:
 def strings(text: str) -> str:
     """The value of one or more adjacent C string literals."""
     return "".join(_STRING.findall(text)).replace("\\n", "\n").replace('\\"', '"')
+
+
+def _in_brackets(text: str, begin: int) -> str:
+    """The text from ``begin`` (after an open bracket) to the bracket that closes it."""
+    depth = 1
+    for m in re.compile(r'"(?:[^"\\]|\\.)*"|[()]').finditer(text, begin):
+        depth += (m.group(0) == "(") - (m.group(0) == ")")
+        if depth == 0:
+            return text[begin : m.start()]
+    raise ValueError("no end of the bracket")
 
 
 def _split(text: str) -> list[str]:
