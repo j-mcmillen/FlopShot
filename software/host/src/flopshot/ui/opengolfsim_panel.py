@@ -52,7 +52,7 @@ log = logging.getLogger(__name__)
 
 #: The colours of the connection badge (ui/style.py).
 BADGE_COLOURS = {"off": style.MUTED, "busy": style.WARNING, "ok": style.OK, "fail": style.FAIL}
-ERROR_COLOUR = "#ff5a52"
+ERROR_COLOUR = style.LEVEL_COLOURS["error"]
 
 
 class OpenGolfSimControl(QObject):
