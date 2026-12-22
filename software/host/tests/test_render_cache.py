@@ -396,6 +396,74 @@ def test_an_object_of_a_test_file_has_the_source_of_that_file_in_its_fingerprint
     assert render_cache.fingerprint(_scene) != render_cache.fingerprint(_one_file)
 
 
+def test_an_object_of_the_app_out_of_the_key_is_rendered_without_the_cache(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A scene object of a module of the app that is not in the key (for example of a study): the
+    module can read a value of a helper, and the key does not see the helper (review of #391)."""
+    import flopshot.synth.study as study
+
+    (tmp_path / "helper_x.py").write_text("ALBEDO = 0.2\n", encoding="utf-8")
+    (tmp_path / "obj_x.py").write_text(
+        "from dataclasses import replace\n"
+        "from flopshot.synth.scene import Ball\n"
+        "from flopshot.synth.study import helper_x\n"
+        "class Painted(Ball):\n"
+        "    def intersect(self, origin, dirs, t_us):\n"
+        "        hit = super().intersect(origin, dirs, t_us)\n"
+        "        return replace(hit, albedo=hit.albedo * 0 + helper_x.ALBEDO)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(study, "__path__", [*study.__path__, str(tmp_path)])
+    try:
+        helper = importlib.import_module("flopshot.synth.study.helper_x")
+        painted = importlib.import_module("flopshot.synth.study.obj_x").Painted
+        rig, scene, flashes = _scene()
+        ball = next(o for o in scene.objects if type(o).__name__ == "Ball")
+        fields = {f.name: getattr(ball, f.name) for f in dataclasses.fields(ball) if f.init}
+        scene = dataclasses.replace(scene, objects=(painted(**fields),))
+        with pytest.raises(TypeError, match="obj_x"):
+            render_cache.electrons_key(rig, RenderSettings(), scene, "a", flashes)
+        dark = Renderer(rig).render_electrons(scene, "a", flashes)
+        helper.ALBEDO = 0.9
+        bright = Renderer(rig).render_electrons(scene, "a", flashes)
+        assert bright.mean() > 2 * dark.mean()
+        assert (cache.counts.hits, cache.counts.renders, cache.counts.not_kept) == (0, 0, 2)
+        # The same in a worker of a pool.
+        with RenderPool(1) as pool:
+            task = camera_tasks(scene, rig, flashes, seed=3, settings=RenderSettings())[0]
+            monkeypatch.setitem(render_cache._ORIGINAL, "submit", lambda *a: Future())
+            assert isinstance(pool.submit(task), Future)
+        assert cache.counts.not_kept == 3
+    finally:
+        for name in ("helper_x", "obj_x"):
+            sys.modules.pop(f"flopshot.synth.study.{name}", None)
+            vars(study).pop(name, None)
+
+
+def test_the_data_files_of_the_sub_folders_are_in_the_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path / "synth"
+    names = ("a.json", "patterns/p.json", "patterns/deep/q.csv")
+    others = (
+        "render.py",
+        "__pycache__/render.pyc",
+        ".hidden/x.json",
+        "patterns/.x.json",
+        "sets/build.py",  # a different package
+        "sets/manifest.json",
+        "sets/data/x.json",
+    )
+    for name in (*names, *others):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("1", encoding="utf-8")
+    monkeypatch.setattr(render_cache, "PIXEL_MODULES", ("render",))
+    monkeypatch.setattr(tiers, "_modules", lambda: {"render": folder / "render.py"})
+    found = {p.relative_to(folder).as_posix() for p in render_cache.data_files()}
+    assert found == set(names)
+
+
 def test_changed_code_of_the_renderer_is_rendered_without_the_cache(
     cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1269,3 +1337,10 @@ def test_each_group_of_a_workflow_uses_the_joined_cache(
     # of the run; the system is a part of the key.
     assert "!cancelled()" in join["if"] and join["continue-on-error"] is True
     assert {join["runs-on"]} == {jobs[name]["runs-on"] for name in groups}
+
+
+def test_the_report_of_the_full_run_does_not_download_the_new_frames() -> None:
+    text = (GITHUB / "workflows" / "host-full.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["report"]["steps"]
+    downloads = [s["with"] for s in steps if "download-artifact@" in s.get("uses", "")]
+    assert [d["pattern"] for d in downloads] == ["junit-*"]

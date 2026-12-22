@@ -117,14 +117,30 @@ jobs:
         run: |
           $files = uv run python tests/tiers.py files --kind parallel
           if ($LASTEXITCODE -ne 0 -or -not $files) { throw "no list of the test files" }
-          uv run pytest -m light -n 4 --dist loadfile ($files -split ' ')
+          uv run pytest -m light -n 4 --dist loadfile ($files -split ' ') --junitxml=junit-light-parallel.xml
       - name: Light tests with the user interface (1 process)
         # Also when the step before it failed.
         if: ${{ !cancelled() && steps.parallel.outcome != 'skipped' }}
         run: |
           $files = uv run python tests/tiers.py files --kind serial
           if ($LASTEXITCODE -ne 0 -or -not $files) { throw "no list of the test files" }
-          uv run pytest -m light ($files -split ' ')
+          uv run pytest -m light ($files -split ' ') --junitxml=junit-light-serial.xml
+      # A light test can be slow here and not in the full run (an earlier test of its file made
+      # a result that it uses). Information only.
+      - name: Light tests that were slow in this run
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          $files = @("junit-light-parallel.xml", "junit-light-serial.xml") | Where-Object { Test-Path $_ }
+          if ($files) { uv run python tests/tiers.py light-check --junit $files >> $env:GITHUB_STEP_SUMMARY }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-light
+          path: software/host/junit-light-*.xml
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
       - name: Render cache (new frames)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         continue-on-error: true

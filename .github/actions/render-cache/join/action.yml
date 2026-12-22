@@ -38,12 +38,16 @@ runs:
           echo "No group rendered a new frame: the joined cache does not change."
           exit 0
         fi
-        states="$(for folder in "${folders[@]}"; do basename "$folder"; done | sort -u)"
-        if [ "$(echo "$states" | wc -l)" -ne 1 ]; then
-          echo "::error::The groups have different states of the renderer sources:" $states
-          exit 1
-        fi
-        echo "state=$states" >> "$GITHUB_OUTPUT"
+        # Normally one state. Two groups can have different ones, for example while GitHub changes
+        # the version of Python on its runners. Then the state with the most new frames is joined.
+        counts="$(for folder in "${folders[@]}"; do
+          echo "$(basename "$folder") $(find "$folder" -name '*.bin' | wc -l)"
+        done | awk '{ n[$1] += $2 } END { for (s in n) print n[s], s }' | sort -k1,1nr -k2,2)"
+        state="$(echo "$counts" | awk 'NR == 1 { print $2 }')"
+        echo "$counts" | awk 'NR > 1' | while read -r count other; do
+          echo "::warning::$count new frames have a different state of the renderer sources ($other, not $state): they are not in the joined cache."
+        done
+        echo "state=$state" >> "$GITHUB_OUTPUT"
     - name: Restore the joined cache
       if: steps.state.outputs.state != ''
       uses: actions/cache/restore@v4
@@ -57,6 +61,7 @@ runs:
       shell: bash
       env:
         LIMIT_MB: ${{ inputs.limit-mb }}
+        STATE: ${{ steps.state.outputs.state }}
       run: |
         cache=software/host/.render-cache
         mkdir -p "$cache"
@@ -67,9 +72,10 @@ runs:
           rm -rf "$cache"
           mkdir -p "$cache"
         fi
-        for group in render-new/*/; do
-          echo "$group: $(find "$group" -name '*.bin' | wc -l) new frames"
-          cp -r "$group." "$cache/"
+        for new in render-new/*/"$STATE"/; do
+          echo "$new: $(find "$new" -name '*.bin' | wc -l) new frames"
+          mkdir -p "$cache/$STATE"
+          cp -r "$new." "$cache/$STATE/"
         done
         echo "After: $(find "$cache" -name '*.bin' | wc -l) frames, $(du -sm "$cache" | cut -f1) MB"
     - name: Save the joined cache

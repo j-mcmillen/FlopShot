@@ -24,8 +24,11 @@ The key of a result is the SHA-256 of:
 - the versions of Python, NumPy and OpenCV and the type of the computer (the last bits of a
   render are not the same on Windows and Linux).
 
-A change of one of these gives a different key, so an old image is never used. The seed of the
-noise is not in the key: the cache keeps the signal before the noise.
+A change of one of these gives a different key. An object of a scene whose code is in a different
+module of the app (``flopshot``) has no key, because the key does not see what that module uses:
+its render runs without the cache. An object of a test file has the source of that file in its key,
+but not the modules that the test file imports. The seed of the noise is not in the key: the cache
+keeps the signal before the noise.
 
 Where the cache is: the folder of the environment variable ``FLOPSHOT_TEST_RENDER_CACHE``, or
 ``<temp folder>/pytest-of-<user>/flopshot-render-cache``. The value ``off`` stops the cache. It
@@ -163,15 +166,27 @@ def pixel_modules() -> frozenset[str]:
 
 def data_files() -> list[Path]:
     """The files that are not Python files in the folders of ``PIXEL_MODULES`` (for example a dot
-    pattern): a module there can read them."""
+    pattern) and in their sub-folders: a module there can read them. A sub-folder with a Python
+    file is a different package (the shot sets, the studies): its data is not a part of a
+    render."""
     known = tiers._modules()
-    folders = {known[name].parent for name in PIXEL_MODULES}
-    return sorted(
-        p
-        for folder in folders
-        for p in folder.iterdir()
-        if p.is_file() and p.suffix not in (".py", ".pyc") and not p.name.startswith(".")
-    )
+    folders = [known[name].parent for name in PIXEL_MODULES]
+    seen: set[Path] = set()
+    out = []
+    while folders:
+        folder = folders.pop()
+        if folder in seen:
+            continue
+        seen.add(folder)
+        for p in folder.iterdir():
+            if p.name.startswith(".") or p.name == "__pycache__":
+                continue
+            if p.is_dir():
+                if not any(p.glob("*.py")):
+                    folders.append(p)
+            elif p.suffix not in (".py", ".pyc"):
+                out.append(p)
+    return sorted(out)
 
 
 def renderer_sources() -> list[Path]:
@@ -197,10 +212,13 @@ def _code_owner(obj: Any) -> bytes:
     """For a class or a function that is not a part of the renderer sources (for example an
     object of a test file): the hash of the source file of its module, because ``source_hash``
     does not read that file. A change of that file then changes the key. Empty for the
-    renderer sources."""
+    renderer sources. ``TypeError`` for a different module of the app: such a module uses other
+    modules (for example a study and its helper), and the key would not see a change of them."""
     name = getattr(obj, "__module__", None)
     if name in source_modules():
         return b""
+    if name and name.partition(".")[0] == "flopshot":
+        raise TypeError(f"{name} is not a part of the renderer sources: no fingerprint")
     file = getattr(sys.modules.get(name or ""), "__file__", None)
     if not file or not Path(file).is_file():
         raise TypeError(f"no source file for {obj!r}: no fingerprint")
@@ -254,8 +272,9 @@ def matrix_products() -> str:
     """A short hash of some small products of matrices: the name of the type of this processor,
     for the log of a workflow. The last bits of such a product are different on processors with and
     without AVX-512 (OpenBLAS has different code for them). The geometry of a scene comes from such
-    products, and it is in the key. Thus a computer can use only the frames of its own type
-    (README, section "The cache of the rendered frames", point "GitHub")."""
+    products, and it is in the key. Thus a frame whose parameters have the same bits on the two
+    types has one key, and the types share it; each other frame has one key for each type (README,
+    section "The cache of the rendered frames", point "GitHub")."""
     rng = np.random.default_rng(1)
     a, b, v = rng.normal(size=(100, 3, 3)), rng.normal(size=(100, 3, 3)), rng.normal(size=(100, 3))
     h = hashlib.sha256()
@@ -301,6 +320,8 @@ def _feed(h: Any, value: Any, stack: tuple[int, ...]) -> None:
     elif isinstance(value, np.generic):
         h.update(f"n:{value.dtype.str};".encode() + value.tobytes())
     elif isinstance(value, enum.Enum):
+        if type(value).__module__.partition(".")[0] == "flopshot":
+            _code_owner(type(value))  # an enum of a different module of the app: TypeError
         h.update(b"e:" + _type_name(type(value)) + f".{value.name};".encode())
     elif isinstance(value, os.PathLike):
         h.update(f"p:{os.fspath(value)};".encode())
@@ -537,8 +558,10 @@ def prune(root: Path, keep: int = KEEP_OLD_STATES) -> list[Path]:
     old = [p for p in state_folders(root) if p.name != current]
     old.sort(key=_mtime, reverse=True)
     removed = []
-    # Also the folders of a process that was stopped before it removed them (not the new ones:
-    # their process removes them now).
+    # Also the folders that a process renamed and did not remove, because it was stopped. The new
+    # name does not change the time of a folder: the folder of an old state counts as old at
+    # once, and two processes can remove it at the same time. This does no damage: the errors of
+    # the removal are ignored. The time limit only makes this less frequent.
     dying = [p for p in _dying(root) if _mtime(p) < time.time() - DYING_OLD_S]
     for p in old[keep:]:
         with contextlib.suppress(OSError):  # a different process removes it or uses it
@@ -961,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "remember":
         print(f"{remember(root)} files in the cache {root}")
         print(f"processor: {platform.processor() or platform.machine()}")
-        print(f"matrix products: {matrix_products()} (the type of the frames for this job)")
+        print(f"matrix products: {matrix_products()} (the type of the processor)")
         return 0
     if args.command == "export":
         new = export_new(root, args.folder)
