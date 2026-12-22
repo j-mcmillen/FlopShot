@@ -72,6 +72,8 @@ IO_SLICE_S = 0.1
 IDLE_WAIT_S = 1.0
 """The longest wait of a connected, idle worker. Data from OpenGolfSim and the wake socket end
 the wait before. The system can drop a datagram: then new work waits for this time at most."""
+WAKE_TEST_S = 0.2
+"""The longest wait for the first byte of a new wake socket (normally some microseconds)."""
 
 #: The ``connect_ex`` results of a non-blocking connect that is in progress.
 _CONNECT_IN_PROGRESS = frozenset(
@@ -236,14 +238,21 @@ class _WakeSocket:
     (``socket.socketpair()`` makes a TCP connection on Windows). ``wake`` never waits: if the
     buffer is full, bytes that end the next ``select`` are there already. A byte from another
     program on this computer only gives one more turn of the loop.
+
+    A new socket sends one byte to itself and waits ``WAKE_TEST_S`` at most for it. If the byte
+    does not arrive (for example, security software blocks UDP), this is an ``OSError``: the
+    worker then looks for new work each ``IO_SLICE_S``.
     """
 
     def __init__(self) -> None:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            self._sock.setblocking(False)
             self._sock.bind(("127.0.0.1", 0))
             self._address = self._sock.getsockname()
+            self._sock.settimeout(WAKE_TEST_S)
+            self._sock.sendto(b"w", self._address)
+            self._sock.recv(64)  # TimeoutError (an OSError): the byte did not arrive
+            self._sock.setblocking(False)
         except OSError:
             self._sock.close()
             raise

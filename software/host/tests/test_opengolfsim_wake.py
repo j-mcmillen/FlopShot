@@ -108,6 +108,73 @@ def test_an_idle_worker_does_not_poll(server: _Server, selects: list[Any]) -> No
         assert output.close()
 
 
+def test_a_worker_that_did_work_does_not_poll(server: _Server, selects: list[Any]) -> None:
+    """The byte of the wake-up is read: a byte that stays ends each next ``select`` at once."""
+    output = _output(server)
+    try:
+        _idle(output, server, selects)
+        output.submit(SHOT)
+        assert server.wait_lines(2, 3.0)
+        assert output.flush(3.0)
+        _idle(output, server, selects)
+        before = len(selects)
+        time.sleep(0.5)
+        assert len(selects) - before <= 2  # without the read: thousands of calls
+    finally:
+        assert output.close(5.0) is True
+
+
+def test_the_wake_socket_is_only_on_this_computer() -> None:
+    wake = ogs._WakeSocket()
+    try:
+        assert wake._sock.getsockname()[0] == "127.0.0.1"
+        assert wake._address == wake._sock.getsockname()
+        # The byte of the self test is read: no extra wake-up.
+        assert ogs.select.select([wake], [], [], 0.05)[0] == []
+    finally:
+        wake.close()
+
+
+def test_a_wake_socket_without_an_arrival_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[socket.socket] = []
+
+    def nothing(self: socket.socket, data: bytes, address: Any) -> int:
+        made.append(self)
+        return len(data)
+
+    monkeypatch.setattr(socket.socket, "sendto", nothing)
+    start = time.monotonic()
+    with pytest.raises(OSError):
+        ogs._WakeSocket()
+    assert time.monotonic() - start < 2.0
+    assert made and made[0].fileno() == -1  # closed
+
+
+def test_a_system_that_drops_the_wake_bytes_gives_the_short_poll(
+    server: _Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For example security software that blocks UDP on this computer. Without the self test of
+    the wake socket, a shot waits for ``IDLE_WAIT_S`` (1 s) at most, 0.5 s in the middle."""
+    monkeypatch.setattr(socket.socket, "sendto", lambda self, data, address: len(data))
+    output = _output(server)
+    delays = []
+    try:
+        output.start()
+        assert server.wait_lines(1, 5.0)
+        assert output._wake_socket is None
+        for k in range(7):
+            time.sleep(0.12 + 0.013 * k)  # the worker is idle, at a different place of its wait
+            start = time.monotonic()
+            output.submit(SHOT)
+            assert server.wait_lines(2 + k, 5.0)
+            delays.append(time.monotonic() - start)
+            assert output.flush(3.0)
+    finally:
+        assert output.close(5.0) is True
+    # The median: one late thread of a busy computer does not make the test fail.
+    assert sorted(delays)[3] < 0.15, delays
+
+
 def test_each_change_wakes_the_idle_worker(server: _Server, selects: list[Any]) -> None:
     """The idle wait is 30 s here. Each change arrives long before its end."""
     output = _output(server)
