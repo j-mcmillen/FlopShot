@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot.ui import style
 from flopshot.ui.browser_api import DatasetApi, description_keyword
 from flopshot.ui.browser_jobs import JobRunner
 
@@ -187,7 +188,7 @@ class ExportDialog(QDialog):
         self.ask_folder(str(current.parent), done)
 
     def show_message(self, text: str, error: bool = False) -> None:
-        self.message.setStyleSheet("color: #ff5a52;" if error else "")
+        self.message.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};" if error else "")
         self.message.setText(text)
 
     def start(self) -> bool:

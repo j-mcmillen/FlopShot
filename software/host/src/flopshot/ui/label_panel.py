@@ -888,7 +888,7 @@ class LabelPanel(QWidget):
     # ================================================================== display
 
     def show_message(self, text: str, error: bool = False) -> None:
-        self.message.setStyleSheet("color: #ff5a52;" if error else "")
+        self.message.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};" if error else "")
         self.message.setText(text)
 
     def _on_list_click(self, entry: QListWidgetItem) -> None:

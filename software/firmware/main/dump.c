@@ -28,6 +28,8 @@ _Static_assert(LINK_LOCK_WAIT_MS >= DUMP_STALL_MS + HOLD_MARGIN_MS,
                "records must wait longer for the link lock than one dump line can hold it");
 /* The reason texts below (and controller-link.md section 7.10) give these values in words. */
 _Static_assert(DUMP_STALL_MS == 500 && DUMP_LOCK_WAIT_MS == 2000, "change the reason texts with the values");
+/* The help of 'dump' (dump_register_command) names these values. */
+_Static_assert(DUMP_SECONDS_MAX == 10 && DUMP_SECONDS_DEFAULT == 10, "change the help of 'dump' with the values");
 #define DET_MAX      (DUMP_SECONDS_MAX * (1000000 / RADAR_BLOCK_US) + 1)
 #define SAMPLES_MAX  ((uint32_t)DUMP_SECONDS_MAX * RADAR_FS_HZ)
 
@@ -223,7 +225,7 @@ static int cmd_dump(int argc, char **argv)
         return 1;
     }
     if (argc == 2 && !settings_parse_u32(argv[1], 1, DUMP_SECONDS_MAX, &seconds)) {
-        cmd_printf("Refused: The time must be a whole number of seconds from 1 to 10.\n");
+        cmd_printf("Refused: The time must be a whole number of seconds from 1 to %u.\n", (unsigned)DUMP_SECONDS_MAX);
         return 1;
     }
     if (s_task == NULL) {
