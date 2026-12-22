@@ -474,7 +474,13 @@ def load_session_calibrations(session_folder: Path) -> list[SessionCalibration]:
             data = json.loads(p.read_text(encoding="utf-8"))
             if "session_calibration_id" in data:
                 out.append(session_calibration_from_json(data))
-        except Exception:
+        except Exception as exc:
+            log.warning(
+                "the session calibration file %s is not used: %s: %s",
+                p.name,
+                type(exc).__name__,
+                exc,
+            )
             continue
     out.sort(key=lambda s: (s.created_utc, s.session_calibration_id))
     return out
@@ -672,7 +678,10 @@ def load_record_movement(record_dir: Path | None) -> MovementStatus | None:
             movement=mv,  # type: ignore[arg-type]
             session_calibration_id=data.get("session_calibration_id"),
         )
-    except Exception:
+    except Exception as exc:
+        log.warning(
+            "%s of %s is not used: %s: %s", path.name, path.parent.name, type(exc).__name__, exc
+        )
         return None
 
 

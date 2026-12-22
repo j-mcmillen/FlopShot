@@ -276,6 +276,13 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         parser.error("--speed must be more than 0")
     if args.play_calibration < 0:
         parser.error("--play-calibration must be 0 or more")
+    if args.tcp is not None:  # an empty text is refused by the rule
+        from flopshot.link.transport import parse_host_port
+
+        try:
+            parse_host_port(args.tcp)
+        except ValueError as exc:
+            parser.error(f"--tcp: {exc}")
     if args.opengolfsim:
         # Standard library only (flopshot.output imports its modules lazily): no cv2 here.
         from flopshot.output.opengolfsim import validate_endpoint
@@ -322,9 +329,8 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         sim = make_sim_setup(seed=args.seed, player=player)
         transport: Any = TcpTransport("127.0.0.1", sim.server.port)
         cameras: dict[str, Any] = sim.cameras
-    elif args.tcp:
-        host, _, port = args.tcp.rpartition(":")
-        transport = TcpTransport(host or "127.0.0.1", int(port))
+    elif args.tcp is not None:
+        transport = TcpTransport(*parse_host_port(args.tcp))
         cameras = _cameras_real(args)
     else:
         transport = SerialTransport(args.port)

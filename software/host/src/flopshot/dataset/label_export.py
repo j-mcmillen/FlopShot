@@ -19,6 +19,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
 
+from flopshot.dataset.annotation_index import LabelFile, read_label_file
 from flopshot.storage import annotations as an
 from flopshot.storage.annotations import Annotations, FrameState, Item
 from flopshot.storage.fields import FLASH_KEY
@@ -284,13 +285,17 @@ def _extra(item: Item) -> dict[str, Any]:
     return out
 
 
-def read_for_export(folder: Path) -> tuple[Annotations, tuple[str, ...]]:
+def read_for_export(
+    folder: Path, file: LabelFile | None = None
+) -> tuple[Annotations, tuple[str, ...]]:
     """The image labels of a record folder for the export. A damaged file gives empty labels
-    and one problem: the record stays in the export."""
-    if not (folder / an.FILE_NAME).exists():
+    and one problem: the record stays in the export. A file that cannot be read now raises its
+    ``OSError``. ``file``: the read of the file, if the caller has it."""
+    file = read_label_file(folder) if file is None else file
+    if isinstance(file.error, OSError):
+        raise file.error
+    if file.error is not None:  # FormatError: the file is damaged
+        return Annotations(), (f"annotations.json is not used: {file.error}",)
+    if file.result is None:
         return Annotations(), ()
-    try:
-        result = an.read_annotations(folder)
-    except ValueError as exc:  # FormatError: the file is damaged
-        return Annotations(), (f"annotations.json is not used: {exc}",)
-    return result.annotations, result.problems
+    return file.result.annotations, file.result.problems

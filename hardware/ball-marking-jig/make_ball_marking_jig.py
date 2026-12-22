@@ -7,12 +7,13 @@ holes. The pattern comes from dot-pattern-a1.json (first candidate A1 for
 issue #102).
 
 Parts: half A, half B and two clips. The two halves meet at the split plane.
-The clips go on the stacked ears and hold the halves together.
+The clips go on the stacked ears and hold the halves together. The clip is
+revision 2: a spring clip with a pull tab. It fits the halves of revision 1.
 
 Run:  python3 make_ball_marking_jig.py            (build, export, check)
       python3 make_ball_marking_jig.py --render   (also write PNG pictures)
-Needs: cadquery, trimesh, numpy, rtree, shapely. VTK (comes with cadquery) and
-matplotlib for --render.
+Needs: cadquery, trimesh, numpy, rtree, shapely, networkx. VTK (comes with
+cadquery) and matplotlib for --render.
 
 All dimensions are in millimetres. Angles are in degrees.
 Ball frame: the origin is the ball centre. +Z is the pole of half A.
@@ -21,6 +22,8 @@ Longitude is the angle about +Z from +X.
 Print frame of half A: the same as the ball frame.
 Print frame of half B: the ball frame turned 180 degrees about the X axis.
 Then the split face of each half is on the bed (Z = 0) and the dome is up.
+Print frame of the clip: X = radial, from the edge of the flange to the outside.
+Y = across the two stacked ears. Z = tangential (the clip is on its side).
 """
 
 from __future__ import annotations
@@ -74,14 +77,29 @@ MARK_EAR_LON = 0.0
 HOLE_HALF_ANGLE = 20.0             # wider to the outside
 HOLE_OUT_EXTRA = 1.0               # the cutting cone goes this far past the outer surface
 
-# Clip (a box with one open face)
-CLIP_FIT_W = 0.30                  # pocket width minus ear width
-CLIP_FIT_H = 0.15                  # pocket height minus two ear thicknesses
-CLIP_POCKET_W = EAR_W + CLIP_FIT_W             # 10.3, tangential
-CLIP_POCKET_H = 2 * EAR_T + CLIP_FIT_H         # 4.15
-CLIP_POCKET_DEPTH = EAR_REACH                  # 8.0
-CLIP_WALL = 2.0
-CLIP_CHAMFER = 0.5                 # at the mouth of the pocket
+# Clip, revision 2 (a spring clip: two arms, a tongue with two ramps, a pull tab).
+# X values are distances from the edge of the flange, to the outside.
+CLIP_W = 13.0                      # tangential width (the height of the print)
+CLIP_ARM_T = 1.4                   # thickness of each spring arm
+CLIP_GAP_EXTRA = 0.6               # gap between the arms minus two ear thicknesses
+CLIP_GRIP = 0.4                    # two ear thicknesses minus the gap at the two ridges
+CLIP_MOUTH = 0.8                   # the arm tips are this far from the flange
+CLIP_RIDGE_X = (1.7, 2.3)          # flat top of the ridge on each arm
+CLIP_RIDGE_END_X = 3.2             # the ridge is back at the arm face here
+CLIP_LEAD_IN = 0.2                 # the mouth is this much wider than the gap, on each side
+CLIP_TONGUE_X = 9.2                # front face of the tongue (the ears stop before it)
+CLIP_TONGUE_T = 3.0                # thickness of the tongue and of the ramps
+CLIP_ARM_ROOT_X = 11.5             # the arms start at the spine here
+CLIP_SLOT_R = 0.3                  # fillet at the closed end of each slot (arm root)
+CLIP_SPINE_X = 13.5                # rear face of the spine
+CLIP_NECK_X = 15.5                 # the neck of the pull tab goes to here
+CLIP_NECK_T = 4.0                  # thickness of the neck
+CLIP_HEAD_X = 18.0                 # rear face of the head of the pull tab
+CLIP_RAMP_START_X = 6.5            # the two ramps start here. They go to the tongue at 45 degrees.
+CLIP_SLOT_MIN = 0.6                # smallest permitted slot between an arm and the tongue
+CLIP_GAP = 2 * EAR_T + CLIP_GAP_EXTRA          # 4.6
+CLIP_JAW = 2 * EAR_T - CLIP_GRIP               # 3.6
+CLIP_OUT_T = CLIP_GAP + 2 * CLIP_ARM_T         # 7.4
 
 # Rules
 FEATURE_GAP_MIN = 1.2              # hole edge to lip, window, pad or other hole, along the surface
@@ -317,26 +335,66 @@ def to_print(shape: cq.Shape, half: str) -> cq.Shape:
     return shape.rotate(cq.Vector(0, 0, 0), cq.Vector(1, 0, 0), 180)
 
 
-def make_clip() -> cq.Shape:
-    """Print orientation: bottom on the bed, pocket mouth up.
-    X = tangential (width), Y = across the two stacked ears, Z = radial depth."""
-    ow, oh = CLIP_POCKET_W + 2 * CLIP_WALL, CLIP_POCKET_H + 2 * CLIP_WALL
-    top = CLIP_POCKET_DEPTH + CLIP_WALL
-    c = cq.Workplane("XY").box(ow, oh, top, centered=(True, True, False))
-    c = c.faces(">Z").workplane().rect(CLIP_POCKET_W, CLIP_POCKET_H).cutBlind(-CLIP_POCKET_DEPTH)
-    sel = cq.selectors.BoxSelector((-CLIP_POCKET_W / 2 - 0.1, -CLIP_POCKET_H / 2 - 0.1, top - 0.1),
-                                   (CLIP_POCKET_W / 2 + 0.1, CLIP_POCKET_H / 2 + 0.1, top + 0.1))
-    c = c.edges(sel).chamfer(CLIP_CHAMFER)
-    return c.val()
+def clip_ramp_half_width(x: float) -> float:
+    """Half of the free tangential width between the two ramps at X = x.
+    It is EAR_W / 2 at X = EAR_REACH: the corners of the ear tips touch the ramps there."""
+    return EAR_W / 2 + (EAR_REACH - x)
+
+
+def make_clip(ridges: bool = True) -> cq.Shape:
+    """Revision 2. Print orientation: on its side, the profile on the bed.
+    X = radial from the edge of the flange, Y = across the two stacked ears, Z = tangential.
+
+    - Two spring arms hold the stacked ears. A ridge near the tip of each arm makes the gap
+      smaller than the stack, thus the arms bend and clamp. The layers follow the arms.
+    - A tongue between the arms has two ramps of 45 degrees. The corners of the ear tips touch
+      the ramps. This centres the two halves on each other, for ears wider or narrower than
+      the design. The tongue is not attached to the arms, thus it does not make them stiff.
+    - A pull tab (neck and head) is behind the spine.
+    ridges=False gives the clip without the two ridges (for the overlap check)."""
+    g, jaw, out = CLIP_GAP / 2, CLIP_JAW / 2, CLIP_OUT_T / 2
+    tt, nk = CLIP_TONGUE_T / 2, CLIP_NECK_T / 2
+    if g - tt < CLIP_SLOT_MIN:
+        sys.exit(f"STOP: the slot between an arm and the tongue is {g - tt:.2f} mm, "
+                 f"less than {CLIP_SLOT_MIN} mm.")
+    inner = [(CLIP_ARM_ROOT_X, g)]
+    if ridges:
+        inner += [(CLIP_RIDGE_END_X, g), (CLIP_RIDGE_X[1], jaw), (CLIP_RIDGE_X[0], jaw)]
+    inner += [(CLIP_MOUTH, g + CLIP_LEAD_IN)]
+    upper = ([(CLIP_TONGUE_X, tt), (CLIP_ARM_ROOT_X, tt)] + inner +
+             [(CLIP_MOUTH, out), (CLIP_SPINE_X, out), (CLIP_SPINE_X, nk), (CLIP_NECK_X, nk),
+              (CLIP_NECK_X, out), (CLIP_HEAD_X, out)])
+    pts = upper + [(x, -y) for x, y in reversed(upper)]
+    c = cq.Workplane("XY").polyline(pts).close().extrude(CLIP_W)
+    # Round the closed end of each slot: less stress at the root of each arm.
+    for s in (1, -1):
+        ym = s * (g + tt) / 2
+        sel = cq.selectors.BoxSelector((CLIP_ARM_ROOT_X - 0.05, ym - (g - tt), -0.1),
+                                       (CLIP_ARM_ROOT_X + 0.05, ym + (g - tt), CLIP_W + 0.1))
+        c = c.edges(sel).edges("|Z").fillet(min(CLIP_SLOT_R, (g - tt) / 2 - 0.05))
+    body = c.val()
+    # Two ramps on the front face of the tongue. Bottom ramp: on the bed. Top ramp: an
+    # overhang of 45 degrees from the tongue.
+    x0, x1 = CLIP_RAMP_START_X, CLIP_TONGUE_X
+    for top in (False, True):
+        z0 = CLIP_W if top else 0.0
+        sgn = -1 if top else 1
+        h0 = CLIP_W / 2 - clip_ramp_half_width(x0)
+        h1 = CLIP_W / 2 - clip_ramp_half_width(x1)
+        tri = [(x0, z0 + sgn * h0), (x1, z0 + sgn * h1), (x1, z0)]
+        if h0 > 1e-9:
+            tri.append((x0, z0))
+        r = (cq.Workplane("XZ").polyline(tri).close().extrude(CLIP_TONGUE_T / 2, both=True))
+        body = body.fuse(r.val())
+    return body.clean()
 
 
 def clip_matrix(lon: float) -> np.ndarray:
-    """Clip print frame -> ball frame (4 x 4). The mouth (print Z = top) is at R_FLANGE,
-    the centre of the pocket is at Z = 0, the clip is on the ear at longitude lon."""
-    top = CLIP_POCKET_DEPTH + CLIP_WALL
-    m = np.array([[0, 0, -1, R_FLANGE + top],
-                  [-1, 0, 0, 0],
-                  [0, 1, 0, 0],
+    """Clip print frame -> ball frame (4 x 4). Print X = 0 is at R_FLANGE, the middle of the
+    gap between the arms is at Z = 0, the clip is on the ear at longitude lon."""
+    m = np.array([[1, 0, 0, R_FLANGE],
+                  [0, 0, 1, -CLIP_W / 2],
+                  [0, -1, 0, 0],
                   [0, 0, 0, 1]], float)
     c, s = math.cos(math.radians(lon)), math.sin(math.radians(lon))
     rz = np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
@@ -364,6 +422,7 @@ def build():
     f["print"] = {h: to_print(f["ball_frame"][h], h) for h in ("A", "B")}
     f["clip"] = make_clip()
     f["clips_ball_frame"] = [place_clip(f["clip"], lon) for lon in EAR_LONS]
+    f["clips_no_ridge_ball_frame"] = [place_clip(make_clip(ridges=False), lon) for lon in EAR_LONS]
     f["ball"] = cq.Solid.makeSphere(R_BALL, angleDegrees1=-90, angleDegrees2=90)
     return f
 
@@ -372,7 +431,7 @@ def build():
 # Export
 # --------------------------------------------------------------------------
 FILES = {"A": "ball-marking-jig-half-a.stl", "B": "ball-marking-jig-half-b.stl",
-         "clip": "ball-marking-jig-clip.stl", "asm": "ball-marking-jig-assembly.step"}
+         "clip": "ball-marking-jig-clip-r2.stl", "asm": "ball-marking-jig-assembly.step"}
 
 
 def export_all(f):
@@ -456,7 +515,8 @@ def check(f) -> list[str]:
              f"half {h}: lowest vertex Z = {zmin:.6f}; area of the face on Z = 0: {area:.1f} mm^2 "
              f"(expected {exp:.1f}); other faces that point down flat: {other:.4f} mm^2")
     cz = m["clip"].vertices[:, 2]
-    c.ok(abs(cz.min()) < 1e-6, f"clip: lowest vertex Z = {cz.min():.6f}, pocket mouth at Z = {cz.max():.2f}")
+    c.ok(abs(cz.min()) < 1e-6 and abs(cz.max() - CLIP_W) < 1e-6,
+         f"clip: lowest vertex Z = {cz.min():.6f}, highest Z = {cz.max():.2f} (on its side)")
 
     print("\n=== 3. Ball fit (ball frame, surface sampled) ===")
     lim = R_CONTACT - BALL_FIT_TOL
@@ -522,7 +582,7 @@ def check(f) -> list[str]:
     hit = both.ray.intersects_any(np.zeros_like(acc), acc)
     c.ok(hit.all(), f"{hit.sum()} of {len(acc)} rays hit the shell")
 
-    print("\n=== 6. Ears stack; clip fits ===")
+    print("\n=== 6. Ears stack; clip (revision 2) fits ===")
     from shapely.geometry import Polygon
     outline, foot = {}, {}
     for h in ("A", "B"):
@@ -550,24 +610,47 @@ def check(f) -> list[str]:
          f"reach {', '.join(f'{r:.3f}' for r in ear_reach)}; ear Z: A {foot['A'][0]:.3f}..{foot['A'][1]:.3f}, "
          f"B {foot['B'][0]:.3f}..{foot['B'][1]:.3f}; stack {stack:.3f}")
     cl = m["clip"]
-    zc = CLIP_WALL + CLIP_POCKET_DEPTH / 2
-    org = np.array([[0, 0, zc]] * 5, float)
-    dirs = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, -1]], float)
-    locs, idx, _ = cl.ray.intersects_location(org, dirs, multiple_hits=False)
-    dist = {int(i): np.linalg.norm(l - org[i]) for l, i in zip(locs, idx)}
-    pw, ph = dist[0] + dist[1], dist[2] + dist[3]
-    pdpt = cl.bounds[1][2] - (zc - dist[4])
     ear_w, ear_reach, st = min(ear_w), max(ear_reach), stack
-    c.ok(abs(pw - ear_w - CLIP_FIT_W) < 0.02 and abs(ph - st - CLIP_FIT_H) < 0.02
-         and abs(pdpt - ear_reach) < 0.02,
-         f"clip pocket {pw:.3f} x {ph:.3f} x {pdpt:.3f} deep; ears {ear_w:.3f} wide, stack {st:.3f}, "
-         f"reach {ear_reach:.3f}; clearance {pw - ear_w:.3f} (width), {ph - st:.3f} (height), "
-         f"{pdpt - ear_reach:.3f} (depth: the mouth stops at the flange)")
-    iv = 0.0
-    for cb in f["clips_ball_frame"]:
+
+    def free(x, axis):
+        """Free distance through the point (x, 0, CLIP_W / 2) of the clip, along Y or Z."""
+        org = np.array([[x, 0, CLIP_W / 2]] * 2, float)
+        d = np.zeros((2, 3))
+        d[0, axis], d[1, axis] = 1, -1
+        locs, idx, _ = cl.ray.intersects_location(org, d, multiple_hits=False)
+        if len(locs) != 2:
+            return float("inf")
+        return float(sum(np.linalg.norm(l - org[i]) for l, i in zip(locs, idx)))
+
+    jaw = free(sum(CLIP_RIDGE_X) / 2, 1)
+    gap = free((CLIP_RIDGE_END_X + CLIP_RAMP_START_X) / 2, 1)
+    c.ok(abs(st - jaw - CLIP_GRIP) < 0.02 and abs(gap - st - CLIP_GAP_EXTRA) < 0.02,
+         f"clip arms: gap at the ridges {jaw:.3f}, gap behind the ridges {gap:.3f}; stack {st:.3f}; "
+         f"each arm bends {(st - jaw) / 2:.3f} on the nominal stack; clearance behind the ridges "
+         f"{(gap - st) / 2:.3f} on each side")
+    w_tip = free(ear_reach, 2)
+    w_tongue = free(CLIP_TONGUE_X - 0.01, 2)
+    mouth = cl.bounds[0][0]
+    c.ok(abs(w_tip - ear_w) < 0.02 and w_tongue < ear_w - 1.0 and mouth >= 0.5
+         and CLIP_TONGUE_X - ear_reach >= 1.0,
+         f"clip ramps: free width {w_tip:.3f} at X = {ear_reach:.3f} (ears {ear_w:.3f} wide: the corners "
+         f"of the ear tips touch the two ramps); free width at the tongue {w_tongue:.3f}; tongue "
+         f"{CLIP_TONGUE_X - ear_reach:.2f} behind the ear tips; arm tips {mouth:.2f} from the flange")
+    ok_w = (ear_w - 2 * (CLIP_TONGUE_X - ear_reach - 0.3), ear_w + 2 * (mouth - 0.2))
+    print(f"      the ramps centre ears from {ok_w[0]:.1f} to {ok_w[1]:.1f} wide "
+          f"(0.3 to the tongue, 0.2 to the flange)")
+    iv = ivr = 0.0
+    for cb, cr in zip(f["clips_no_ridge_ball_frame"], f["clips_ball_frame"]):
         for h in ("A", "B"):
             iv += abs(cb.intersect(f["ball_frame"][h]).Volume())
-    c.ok(iv < 0.01, f"clips in the assembly: overlap with the halves {iv:.4f} mm^3")
+            ivr += abs(cr.intersect(f["ball_frame"][h]).Volume())
+    c.ok(iv < 0.01 and 0.1 < ivr < 12.0,
+         f"clips in the assembly: overlap with the halves {iv:.4f} mm^3 without the ridges; "
+         f"{ivr:.2f} mm^3 with the ridges (the arms are not bent in the model)")
+    lo, hi = cl.bounds
+    c.ok(hi[1] - lo[1] <= CLIP_OUT_T + 1e-6 and abs(lo[1] + hi[1]) < 1e-6,
+         f"clip: {hi[0] - lo[0]:.2f} long (radial), {hi[1] - lo[1]:.2f} across the ears, "
+         f"{hi[2] - lo[2]:.2f} wide (tangential)")
 
     print("\n=== 7. Clearances between features; overhang ===")
     for kind in ("lip", "flange", "window", "pad", "hole"):
@@ -755,7 +838,7 @@ def render(f):
     items = [(bf["A"], A_COLOUR, True), (bf["B"], B_COLOUR, True), (f["ball"], BALL_COLOUR, False)]
     items += [(cb, CLIP_COLOUR, True) for cb in f["clips_ball_frame"]]
     shot("ball-marking-jig-assembly.png", actors_for(items), (1.0, -1.6, 0.9), (0, 0, 1),
-         title="Assembly: half A (blue, top), half B (brown), ball, two clips")
+         title="Assembly: half A (blue, top), half B (brown), ball, two clips (revision 2)")
 
     # Each half from the outside, seen along its pole, with the dot numbers.
     def label_pos(x, flip):
@@ -890,12 +973,64 @@ def render_section(f):
     print(f"wrote {out.name}")
 
 
+def render_clip():
+    """Two sections of the clip on the stacked ears (print frame of the clip)."""
+    import trimesh
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Polygon as Patch, Rectangle
+
+    cl = trimesh.load(str(OUT_DIR / FILES["clip"]), force="mesh")
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4.6))
+    kw = dict(fontsize=8)
+    views = ((axs[0], [0, 0, 1], (0, 1), "Section across the ears (the profile that is on the print bed)"),
+             (axs[1], [0, 1, 0], (0, 2), "Section in the split plane (seen from half A)"))
+    for ax, normal, (i, j), title in views:
+        sec = cl.section(plane_origin=[0, 0, CLIP_W / 2] if normal[2] else [0, 0, 0], plane_normal=normal)
+        for d in sec.discrete:
+            ax.add_patch(Patch(d[:, [i, j]], closed=True, facecolor=CLIP_COLOUR, edgecolor="k", lw=0.6))
+        ax.set_aspect("equal")
+        ax.set_xlim(-6, CLIP_HEAD_X + 2)
+        ax.set_title(title, fontsize=9)
+        ax.set_xlabel("distance from the edge of the flange (mm)", **kw)
+        ax.tick_params(labelsize=7)
+    a, b = axs
+    a.add_patch(Rectangle((-5, 0), 5 + EAR_REACH, EAR_T, facecolor=A_COLOUR, alpha=0.55, edgecolor="k", lw=0.5))
+    a.add_patch(Rectangle((-5, -EAR_T), 5 + EAR_REACH, EAR_T, facecolor=B_COLOUR, alpha=0.55, edgecolor="k", lw=0.5))
+    a.set_ylim(-7.5, 7.5)
+    a.text(-4.6, 0.6, "ear of half A", color="w", **kw)
+    a.text(-4.6, -1.4, "ear of half B", color="w", **kw)
+    a.annotate("ridge: the arms clamp here", (sum(CLIP_RIDGE_X) / 2, CLIP_JAW / 2), (-5.5, 5.8),
+               arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
+    a.annotate("spring arm", (6.0, CLIP_OUT_T / 2), (4.0, 5.8), arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
+    a.annotate("tongue", (CLIP_TONGUE_X + 1.0, 0), (9.0, -6.3), arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
+    a.annotate("pull tab", (CLIP_HEAD_X - 1.2, CLIP_OUT_T / 2), (14.5, 5.8),
+               arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
+    a.text(-5.5, -6.9, "The arms are not bent in the picture: each ridge is 0.2 mm in the ear.", **kw)
+    b.add_patch(Rectangle((-5, CLIP_W / 2 - EAR_W / 2), 5 + EAR_REACH, EAR_W, facecolor=A_COLOUR, alpha=0.55,
+                          edgecolor="k", lw=0.5))
+    b.set_ylim(-1.5, CLIP_W + 1.5)
+    b.text(-4.6, CLIP_W / 2 - 0.3, "ear (10 mm wide)", color="w", **kw)
+    b.annotate("ramps of 45 degrees:\nthe corners of the ear tip\ntouch them", (EAR_REACH, CLIP_W / 2 + EAR_W / 2),
+               (10.0, CLIP_W / 2 - 1.2), color="w", arrowprops=dict(arrowstyle="->", lw=0.5, color="w"), **kw)
+    b.annotate("", (EAR_REACH, CLIP_W / 2 - EAR_W / 2), (11.5, CLIP_W / 2 - 1.4),
+               arrowprops=dict(arrowstyle="->", lw=0.5, color="w"))
+    b.set_ylabel("height on the print bed (mm)", **kw)
+    fig.tight_layout()
+    out = OUT_DIR / "ball-marking-jig-clip-r2.png"
+    fig.savefig(out, dpi=100)
+    plt.close(fig)
+    print(f"wrote {out.name}")
+
+
 def main() -> int:
     f = build()
     print_summary(f)
     export_all(f)
     if "--render" in sys.argv:
         render(f)
+        render_clip()
     fails = check(f)
     return 1 if fails else 0
 

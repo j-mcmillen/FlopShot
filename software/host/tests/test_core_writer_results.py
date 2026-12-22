@@ -51,6 +51,26 @@ def test_rename_pending_then_written(tmp_path: Path) -> None:
     assert rig.core.labels.get(1).state == "written"
 
 
+def test_a_calibration_and_a_record_with_the_same_number_give_two_warnings(
+    tmp_path: Path,
+) -> None:
+    """The numbers of the calibration records and of the shot records are two sequences: the
+    warning of record 1 comes also after the same text for calibration 1."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    shot(rig, 1, 5.0)
+    text = "camera a frame 0: status ok but no image; no image file"
+    calibration = rig.session.folder / "calibration" / "0001_calibration"
+    record = rig.session.records_dir / "0001_shot"
+    for _ in range(2):  # the second time: each one is shown once only
+        rig.core.handle(
+            WriteResult("calibration", 1, True, calibration, None, 0.1, warnings=(text,))
+        )
+        rig.core.handle(WriteResult("shot", 1, True, record, None, 0.1, "pass", warnings=(text,)))
+    shown = [m for m in rig.messages("warning") if text in m]
+    assert shown == [f"calibration 1: {text}", f"record 1: {text}"]
+
+
 def test_rename_pending_then_failed(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     rig.ready()
