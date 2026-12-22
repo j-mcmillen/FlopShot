@@ -388,14 +388,103 @@ def test_camera_apply_sends_the_changed_controls(parent: QWidget, proxy: FakePro
 
 
 def test_camera_status_reads_the_settings_again(parent: QWidget, proxy: FakeProxy) -> None:
+    """A CameraStatus reads the settings again. The controls of the last Apply show the read
+    values (issue #366: an edit that was not sent stays, see the next test)."""
     window = open_window(parent, proxy)
     box = window.cameras_tab.boxes["a"]
     box.editors["exposure"].setValue(-6.0)
+    box.apply()
+    assert sent(proxy, "SetCameraControls") == [
+        commands.SetCameraControls(camera="a", controls={"exposure": -6.0})
+    ]
     proxy.cameras["a"]["exposure"] = -7.0
     proxy.events.camera_status.emit(CameraStatus(3, "a", True, "stream", "Camera A: controls set."))
     assert box.editors["exposure"].value() == -7.0
     assert box.changes() == {}
     assert box.status.text() == "Camera A: controls set."
+
+
+def test_camera_status_keeps_an_edit_that_was_not_sent(parent: QWidget, proxy: FakeProxy) -> None:
+    """Issue #366 (owner decision of 21 December 2026): a CameraStatus (also at each arm and
+    disarm) does not delete an edit that the user did not send, as the controller tab. The
+    read value becomes the baseline of the field; the other fields show the read values."""
+    window = open_window(parent, proxy)
+    box = window.cameras_tab.boxes["a"]
+    box.editors["gain"].setValue(20.0)
+    proxy.cameras["a"]["gain"] = 12.0
+    proxy.cameras["a"]["exposure"] = -7.0
+    for t in (3, 4):  # two status events: the edit stays
+        proxy.events.camera_status.emit(CameraStatus(t, "a", True, "stream", ""))
+    assert box.editors["gain"].value() == 20.0
+    assert box.baselines["gain"] == 12.0
+    assert box.editors["exposure"].value() == -7.0
+    assert box.changes() == {"gain": 20.0}
+    assert box.labels["gain"].font().bold()  # marked as changed
+    assert not box.labels["exposure"].font().bold()
+    # After the Apply, the next read shows the value of the camera.
+    box.apply()
+    proxy.cameras["a"]["gain"] = 19.0
+    proxy.events.camera_status.emit(CameraStatus(5, "a", True, "stream", ""))
+    assert box.editors["gain"].value() == 19.0
+    assert box.changes() == {}
+    # A changed exposure that was not sent stays too (also with the flash minimum).
+    box.editors["exposure"].setValue(-5.0)
+    proxy.cameras["a"]["exposure"] = -8.0
+    proxy.events.camera_status.emit(CameraStatus(6, "a", True, "stream", ""))
+    assert box.editors["exposure"].value() == -5.0
+    assert box.changes() == {"exposure": -5.0}
+
+
+def test_a_kept_camera_edit_is_dropped_when_the_range_changes(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """Review A3 of #384: an edit that was not sent is dropped when the range of its control
+    changes (as the controller tab): the field shows the read value, not the edit cut to the
+    new range. An edit of a control whose range does not change stays."""
+    window = open_window(parent, proxy)
+    box = window.cameras_tab.boxes["a"]
+    box.editors["gain"].setValue(80.0)
+    box.editors["exposure"].setValue(-5.0)
+    proxy.cameras["a"]["ranges"] = {"exposure": [-13, -1], "gain": {"min": 0, "max": 50}}
+    proxy.cameras["a"]["gain"] = 12.0
+    proxy.events.camera_status.emit(CameraStatus(3, "a", True, "stream", ""))
+    assert box.editors["gain"].value() == 12.0
+    assert box.editors["exposure"].value() == -5.0
+    assert box.changes() == {"exposure": -5.0}
+    assert not box.labels["gain"].font().bold()
+    # A read without a range (the camera is disconnected) is not a change of the range.
+    box.editors["gain"].setValue(40.0)
+    saved = proxy.cameras["a"]
+    proxy.cameras["a"] = {}
+    proxy.events.camera_status.emit(CameraStatus(4, "a", False, None, ""))
+    proxy.cameras["a"] = saved
+    proxy.events.camera_status.emit(CameraStatus(5, "a", True, "stream", ""))
+    assert box.changes() == {"exposure": -5.0, "gain": 40.0}
+
+
+def test_an_edit_after_apply_stays_when_the_camera_answers(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """Review A4 of #384: the box keeps the sent values. An edit made after Apply and before
+    the answer of the camera stays when it is different from the sent value; a field that
+    still has the sent value shows the value of the camera."""
+    window = open_window(parent, proxy)
+    box = window.cameras_tab.boxes["a"]
+    box.editors["gain"].setValue(20.0)
+    box.editors["brightness"].setValue(5.0)
+    box.apply()
+    assert sent(proxy, "SetCameraControls") == [
+        commands.SetCameraControls(camera="a", controls={"gain": 20.0, "brightness": 5.0})
+    ]
+    box.editors["gain"].setValue(30.0)  # a new edit before the camera answers
+    proxy.cameras["a"]["gain"] = 20.0
+    proxy.cameras["a"]["brightness"] = 4.0  # the camera took another value
+    proxy.events.camera_status.emit(CameraStatus(3, "a", True, "stream", ""))
+    assert box.editors["gain"].value() == 30.0
+    assert box.baselines["gain"] == 20.0
+    assert box.editors["brightness"].value() == 4.0
+    assert box.changes() == {"gain": 30.0}
+    assert box.labels["gain"].font().bold()
 
 
 def test_camera_settings_error_is_shown(parent: QWidget, proxy: FakeProxy) -> None:
@@ -741,6 +830,56 @@ def test_stop_button_and_esc_send_stop(
     qapp.processEvents()
     assert sent(proxy, "Stop") == [commands.Stop(), commands.Stop()]
     assert window.isVisible()  # Esc stops; it does not close the window
+
+
+def test_esc_in_a_field_of_the_window_sends_one_stop(
+    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+) -> None:
+    """Issue #365: the one Stop path. Esc in a field of the window (also with a modifier)
+    sends one Stop, and the window stays open. After the close, Esc sends nothing."""
+    window = open_window(parent, proxy)
+    proxy.result = True  # as AppProxy with a session (the Stop path reads None as not sent)
+    window.tabs.setCurrentWidget(window.session_tab)
+    field = window.session_tab.arm_time
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    QTest.keyClick(field, Qt.Key.Key_Escape, Qt.KeyboardModifier.ShiftModifier)
+    qapp.processEvents()
+    assert sent(proxy, "Stop") == [commands.Stop(), commands.Stop()]
+    assert window.isVisible()
+    assert window.message_label.text() == "Stop sent."
+    window.close()
+    QTest.keyClick(parent, Qt.Key.Key_Escape)
+    assert sent(proxy, "Stop") == [commands.Stop(), commands.Stop()]
+
+
+def test_esc_in_a_widget_that_accepts_esc_sends_one_stop(
+    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+) -> None:
+    """Review A2 of #384: the event filter of the window sends Stop also when the widget that
+    has the focus accepts Esc itself (the key event did not reach the window before #365)."""
+
+    class EscField(QLineEdit):
+        def __init__(self, owner: QWidget) -> None:
+            super().__init__(owner)
+            self.esc_keys = 0
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
+            if event.key() == Qt.Key.Key_Escape:
+                self.esc_keys += 1
+                event.accept()  # the key does not go to the window
+                return
+            super().keyPressEvent(event)
+
+    window = open_window(parent, proxy)
+    proxy.result = True  # as AppProxy with a session
+    field = EscField(window)
+    field.show()
+    field.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert sent(proxy, "Stop") == [commands.Stop()]
+    assert window.isVisible()
 
 
 def test_warning_text_is_in_the_window(parent: QWidget, proxy: FakeProxy) -> None:
