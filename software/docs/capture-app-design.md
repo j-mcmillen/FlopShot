@@ -31,7 +31,7 @@ The capture app has two jobs at this time:
 
 The capture app calculates the shot data of each shot after the capture (the live analysis, Vision 5, issue #90, section 16.1). The same analysis exists as a separate command (`flopshot-analyse`, Vision 4): it adds the shot data to the records of a recorded session.
 
-The capture app becomes the main FlopShot program later. A later version adds the shot calculation in the app. The link to OpenGolfSim exists (section 10.2); it sends the result of the live analysis of each shot. Section 16 tells how the design lets these functions connect without a rewrite.
+The capture app becomes the main FlopShot program later. The shot calculation in the app exists as the live analysis (section 16.1). The link to OpenGolfSim exists (section 10.2); it sends the result of the live analysis of each shot. Section 16 tells how the design lets these functions connect without a rewrite.
 
 ## 4. Decisions
 
@@ -66,8 +66,8 @@ flowchart LR
     CORE -- events --> UI[User interface<br/>Qt]
     UI -- user commands --> CORE
     CORE -- commands --> LINK
-    CORE -. later .-> ANA[Analysis:<br/>shot calculation]
-    ANA -. later .-> OUT[Outputs:<br/>OpenGolfSim<br/>(exists, section 10.2)]
+    CORE -. written shot records .-> ANA[Live analysis:<br/>shot calculation<br/>(section 16.1)]
+    ANA -. results .-> OUT[Outputs:<br/>OpenGolfSim<br/>(section 10.2)]
 ```
 
 | Part | Function |
@@ -113,6 +113,10 @@ The real cameras (OpenCV camera layer, `flopshot/cameras/opencv_layer.py`; statu
 | Ball gate commands | Section 9.2. Sends `ball present` and `ball absent`, so that `stop` never waits for their acknowledgement. | Send an arm command |
 | Arm commands | Section 9.1. Sends the tee watcher settings before an arm and the arm commands. | Send `stop` |
 | Stop command | Section 9.1. Sends only `stop`, at once. It does not wait for an arm job, for the tee watcher settings or for the acknowledgement of another command. | Send an arm command |
+| Link commands | The other requests to the controller that wait for an acknowledgement (for example `get`, `set`, `dump`). | Send an arm command |
+| Disk jobs | The check of the free disk space and the jobs of the calibration (section 16.1). | Change the state |
+| Live analysis | Section 16.1 (`core-live-analysis`). Analyses each written shot record. The warm-up of the spin step has a thread of its own (`core-spin-warm-up`). | Write files (the storage writer writes `analysis.json`) |
+| OpenGolfSim output | The worker of the OpenGolfSim output ([OpenGolfSim output](opengolfsim-output.md), section 5). All network work of the output. | Block the core |
 | Qt main thread | The windows | Capture work |
 
 The threads exchange data through queues only. The core keeps all the state, so the state needs no locks. The rings of the camera services are the only exception: the camera thread adds frames, and the core finds and takes frames. Each ring has a lock.
@@ -466,7 +470,7 @@ The health check (trigger mode with watch flashes):
 
 ## 10. Screens
 
-The app has a main window and these other windows: the start-session window, the settings window, the setup preview, the fault window and the shot browser. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
+The app has a main window and these other windows: the start-session window, the settings window, the setup preview, the fault window, the shot browser and the calibration window. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
 
 ### 10.1 Main window
 
@@ -484,6 +488,7 @@ The status row gives the connections, the free disk space, the tee indicator and
 | `FAULT - STOP NOT CONFIRMED` | A fault. The controller did not confirm the disarm yet. |
 | `MAYBE ARMED until 14:36:05 (not confirmed)` | The controller did not confirm the arm state (for example no `ack` of an arm command). The time is the end of the arm time. |
 | `FAULT - NOT ARMED` | A fault. The strobe is not armed. The fault window is open. |
+| `NOT ARMED (stopped)` | The state is "stopped", but the strobe is not armed and the arm state is confirmed (`armed` and `unconfirmed` are false). |
 | `NOT ARMED` | The strobe is not armed. |
 | `MAYBE ARMED until 14:36:05 (stop not confirmed)` | No session, or a new session before the controller confirmed the `stop` of the session start (section 9.1). The last session ended while the strobe was armed, and the controller did not confirm a stop. The text stays until 2 s after the end of the arm time, or until the controller confirms the arm state in the new session. |
 | `MAYBE ARMED (stop not confirmed)` | A new session. The controller did not confirm the `stop` of the session start yet (section 9.1). The app does not know the arm state: for example, a crashed app can leave the strobe armed. With a controller that is connected, this text stays for less than 1 s. |
@@ -537,13 +542,13 @@ The session row also gives the time that remains for automatic extensions and th
     |   first-trigger complete sets 38 of 40 (target 95 of 100)                  |
     |   false triggers 2   attempts 41  missed 1   auto 41 min                   |
     +----------------------------------------------------------------------------+
-    |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
+    |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Jordan |
     +----------------------------------------------------------------------------+
     | Shot data:  | BALL  125.3  | VLA 17.8 | HLA 1.6 L | CLUB  85.2   | SPIN    |
     | ok          | mph 56.0 m/s | deg      | deg       | mph 38.1 m/s | 7100 rpm|
     | #0042       | measured     | measured | estimated | measured     | est. low|
     +----------------------------------------------------------------------------+
-    | Club [7i]  Ball [normal]  Player [Justin]  [L Apply]  [note field]         |
+    | Club [7i]  Ball [normal]  Player [Jordan]  [L Apply]  [note field]         |
     +-------------------------------+-------------------------------+------------+
     |                               |                               | Checks     |
     |        Camera A image         |        Camera B image         | ok frame A |
@@ -592,11 +597,12 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
+| Calibration | The menu "Tools", "Calibration...". Two tabs: "Session calibration" and "Camera calibration" (code `ui/calibration_window.py`). [The camera calibration](calibration.md), section 10.1, gives the details. When the window closes (the Close button, the close button of the title bar, or Esc), the app releases it: the window stops getting the events of the core, its job runner stops, and the window is deleted. Esc also sends `Stop()` one time, through the main window. A window that is closed during its camera calculation stays until the calculation ends (the menu item shows it again); then the app releases it, if it is not shown again (issue #345). The window reads the picture folder (`capture.json`) when the user stops typing in the folder field (0.4 s) or leaves the field, not at each key. It reads the calibration store one time for each refresh of the list. |
 
 The tabs of the settings window:
 
 - Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller. New values from the controller do not delete a change that the user did not send yet: the field keeps the value of the user.
-- Cameras: the exposure, the gain and the other controls of camera A and camera B, each with its range or "range not known". When controller flash settings are known, each camera box shows the required minimum exposure for the flash sequence (in microseconds and `log2 s`). When `exposure_unit` is `log2 s` (or when the camera has no settings yet because it is not connected), the box sets this minimum on the `exposure` field and updates it when controller settings change. If the camera reports an exposure below the minimum, the box shows that reported value in its note and keeps the field unchanged until the user edits it. If a connected camera has another `exposure_unit` or no `exposure_unit`, the box tells the user and does not limit the field. The device controls (DirectShow) are whole numbers. The image format is for information only. The rotation of each camera (0 or 180 degrees) is a stored setting of the app: a change is stored at once and applies when the cameras open at the start of the next session (section 5). Without a preference store the rotation control is disabled. The tab also shows the rotation and the stream flag of "Focus" of the open camera.
+- Cameras: the exposure, the gain and the other controls of camera A and camera B, each with its range or "range not known". When controller flash settings are known, each camera box shows the required minimum exposure for the flash sequence (in microseconds and `log2 s`). When `exposure_unit` is `log2 s` (or when the camera has no settings yet because it is not connected), the box sets this minimum on the `exposure` field and updates it when controller settings change. If the camera reports an exposure below the minimum, the box shows that reported value in its note and keeps the field unchanged until the user edits it. If a connected camera has another `exposure_unit` or no `exposure_unit`, the box tells the user and does not limit the field. The device controls (DirectShow) are whole numbers. The image format is for information only. The box reads the camera settings again at each camera status (also at each arm and disarm) and with "Read again". A new read does not delete a change that the user did not send yet (issue #366, owner decision of 21 December 2026, as the Controller tab): the field keeps the value of the user, and the read value becomes the value that Apply compares with. A control of the last Apply whose field still has the sent value shows the value that the camera reports; an edit made after the Apply, with another value, stays. When the range of a control changes, an edit of that control that was not sent is dropped and the field shows the read value (as the Controller tab). A read without a range (for example while the camera is disconnected) does not change the range. Apply sends each value that is marked as changed, also an older edit that was not sent. The rotation of each camera (0 or 180 degrees) is a stored setting of the app: a change is stored at once and applies when the cameras open at the start of the next session (section 5). Without a preference store the rotation control is disabled. The tab also shows the rotation and the stream flag of "Focus" of the open camera.
 - Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window. The tab also has the tee watcher settings (issues #53 and #54): the tee watcher on or off, the watch flashes on or off, and the still time (0.5 s to 3 s, default 1.0 s). Apply sends the settings to the core (command `SetTeeWatch`) with the tee zones of the setup preview. The tee watcher does not go on without a tee zone. The tee watcher does not go on with the zones of an earlier session: check them in the setup preview and push "Save tee zones" first. With such zones and the tee watcher off, Apply sends nothing and keeps the values for the next "Save tee zones". The tab uses the settings that the core reports for the session (`TeeEvent.config`), also for a session that the app opened again. While the strobe is armed, the window tells you that the settings apply at the next arm. The tab also shows the tee watcher state of the core, and the reason when the tee watcher cannot operate.
 - Strobe: the bench arm for the first-power procedure, with the warnings in red (the infrared radiation, "DO NOT LOOK AT THE EMITTERS", 100 mm or more). The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. Its answers are "Yes" and "No" without a key letter. The default answer is "No". Enter, Space and Esc give "No". Only a click on "Yes" sends the bench arm, and only if the button still operates after the answer (the arm state did not change). After the bench arm is sent, the button does not operate until the arm state changes (or for 3 s). The tab also has a Stop button.
 - OpenGolfSim (issue #61): the OpenGolfSim output ([OpenGolfSim shot output](opengolfsim-output.md), section 9). The menu "Connection" also opens it ("OpenGolfSim..."). The tab has:
@@ -638,6 +644,7 @@ The setup preview:
 - The focus value is the mean of the squared gradient (5 x 5 Sobel) in the centre quarter of the image. Turn the lens until the value is at its maximum. The "best" value is the largest median of 5 frames in a row. Thus one noisy frame does not set it.
 - When no new frame arrives for more than 1 s, the view shows "-- fps" and the time without a new image.
 - The app does not decode a JPEG frame when the size in its header is not the size of the frame.
+- The UI thread does not decode the frames (issue #367). One worker thread for each camera decodes the JPEG, calculates the focus value and scales the image to the size of the view. The worker keeps only the newest frame: a frame that waits is replaced by a newer frame. The UI thread reads the frames 15 times each second, counts them (the frames per second and the time without a new image), gives each new frame to the worker and shows the newest result of the worker at the next read. Thus an image shows at least one read (66 ms) later than with a decode in the UI thread, and later again when a decode takes more time than one read. When the camera gives no frame, a result of an older frame is not shown. After an error of a frame read, the error text stays for that read (a result of the worker shows at the next read). When the window closes, it sends `SetPreview(open=False)`, sets the stop mark of each worker, and then waits for the workers 0.25 s at most for all of them together (`WORKER_JOIN_S`). A worker that is still in a decode after this time stores nothing and ends after the decode. A window that is deleted with its parent window also stops its workers.
 - The tee zone tool (issues #53 and #54): each camera image has one tee zone, a circle in image pixels. Click the centre of the tee on the image, and drag to set the radius. A click without a drag sets the centre and keeps the radius (a new zone gets a radius of 60 pixels). You can also type the centre and the radius below the image. Clear removes the zone of that camera.
 - "Save tee zones" sends the zones to the core (command `SetTeeWatch`). For each camera with a zone, it also sends the image size and the radius of the ball image: the median of the last radii of a ball in the zone (the last 3 s, at least 3 values). The detector then accepts only a ball of 0.75 to 1.3 times this radius. If the preview did not measure a ball for a camera, the window says "Put a ball on the tee to measure it". The zone is saved without a ball radius, and the detector uses the radius range of the settings. To measure the ball, the preview detector always uses the radius range of the settings. A zone that is not saved shows as a dashed circle. A saved zone shows as a solid circle. When you save a zone, the tee watcher goes on, except when you set it to off in the settings window in this session. When you save without a zone, the tee watcher goes off. While the strobe is armed, the settings apply at the next arm.
 - A new session starts with the tee watcher off. The app keeps the last saved settings for the next sessions. The setup preview and the settings window start from them, but the app does not send them: check the zones, then push "Save tee zones". The app puts each remembered value in its range (for example the still time 0.5 s to 3 s).
@@ -705,6 +712,7 @@ Rules for Esc (safety):
 - Stop sends no user extension.
 - Without a session, Esc and the Stop button show "No session: the app cannot send stop."
 - While the session ends, only Esc and the Stop button operate. The other keys send nothing.
+- One Stop path (issue #365, `ui/stop_path.py`): the main window, the shot browser and the settings window use the same function to send `Stop()` and the same check of the key and of the window. Esc with any modifier is Stop. Esc in one of these windows sends `Stop()` also when a field or another widget of the window has the focus, and the window keeps the key (the window does not close). The settings window did this before #365 too; its event filter adds the case of a widget that accepts Esc itself (the key then did not get to the window, and no `Stop()` was sent). Esc at a dialog of a window without a parent window (the main window, a shot browser that has no parent) sends `Stop()`, and the dialog then gets the key as usual. A window that sends `Stop()` for Esc itself gets no second one. Each result of the command that is not true counts as "not sent". An error of the command is shown as "Stop was not sent: ..." and does not stop the path.
 
 | Key | Function |
 | --- | --- |
@@ -819,15 +827,26 @@ The check set has a version number. A change of a check increases it (shot recor
         README.md
         src/flopshot/
             link/          serial port, record parser, requests, clock relation
-            cameras/       camera interface, OpenCV camera layer, test camera layer
-            core/          assembler, checks, session, labels, arm manager
+            cameras/       camera interface, OpenCV camera layer, test camera layer, camera probe
+            core/          assembler, checks, session, labels, arm manager, tee watcher flow,
+                           live analysis
             storage/       writer and reader of the shot record format
             ui/            Qt windows
-            sim/           simulated controller
+            sim/           simulated controller, session player
             firmware/      firmware file check and firmware update (esptool)
+            runner/        headless runner flopshot-record, time test of the live analysis
+            teewatch/      tee watcher detector (section 18)
+            output/        OpenGolfSim output and flopshot-opengolfsim-send
+            analysis/      analysis of a shot record (flopshot-analyse)
+            calibration/   camera calibration, calibration store (flopshot-calibrate)
+            dataset/       index of the data root, statistics, export (shot browser)
+            labelling/     finder labels and review queue (no Qt)
+            vlm/           VLM labeller
+            synth/         synthetic frames and sessions (flopshot-synth)
+            benchmark/     benchmark of the analysis (flopshot-benchmark)
         tests/
 
-- The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
+- Only the package `ui` imports Qt. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
 - The firmware update (issue #195): `flopshot.firmware` checks a merged firmware file (`inspect_image`) and loads it (`update_firmware`), with the command `flopshot-firmware-update`. It refuses the update while the strobe is armed or a session runs, and also without a `hello` record, except for a silent USB Serial/JTAG port of the ESP32-S3 (USB 303A:1001: the recovery case). It sends `stop` (only after a `hello` record), releases the port, runs esptool in a separate process, and compares the version of the new `hello` record with the version of the file. It sends only `info`, `clock`, `status`, `shot` and `stop`. The host README (section "Firmware update") has the details. The settings tab of the app uses the same module (issue #195, part 2).
 - The test camera layer gives frames from files. The tests and the simulated controller use it.
 - The session player (`sim/play.py`, task V2-T7, issue #131) plays the records of a synthetic session as live shots: `flopshot-record --sim --play <session folder>` and `flopshot --sim --play <session folder>`. It is a part of the simulated controller and of the test cameras. It is not available without `--sim`: the tools refuse `--play` with `--port` or `--tcp`. The rules of the arm and of the ball gate (sections 7.3 and 9) do not change: the simulated controller starts a played shot only while it is armed, in READY, and with the ball gate open when the gate applies.
@@ -848,7 +867,7 @@ The check set has a version number. A change of a check increases it (shot recor
     - The app records what it gets: the checks of section 13 give the verdict. A shot without a flash fails `flash_count` and `flashes_in_exposure`. A `stop` before the end of the radar window fails `radar_data` (`missing` is more than 0).
     - The order of the `ack` of a `stop` and the shot lines (in the firmware the shot task has a higher priority than the console, so the order can change): `SimController` models both orders (`stop_shot_before_ack`, default `false` for `ack` first; `true` sends the shot lines and `state` `idle` before the `ack`). Not modelled: a microphone edge in the last millisecond before a `stop` (the firmware can lose it).
   - The new session has the synthetic mark of the source with `played`, and each record has `truth.json` with the moved times (shot record format sections 6.1 and 13.5). It does not mix with real sessions in the statistics.
-- GitHub Actions runs ruff and pytest on Windows for each pull request that changes `software/host/`.
+- GitHub Actions runs ruff and pytest on Windows for each pull request that changes `software/host/` (workflow `host.yml`: the tiers "Light" and "Changed"). All tests run each day on `main` (workflow `host-full.yml`, the tier "Full"). The host README, section "The tiers of the tests", gives the tiers.
 
 ## 15. Tests
 

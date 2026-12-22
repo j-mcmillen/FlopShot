@@ -26,7 +26,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 
 ## 2. Status
 
-**Status: draft, revision 3, 11 December 2026.** The code of the tasks V4-T1 to V4-T4, V4-T6, V4-T8 and V6-T1 to V6-T3 is in the package `flopshot.analysis` (section 12.1). Revision 3 is the design revision of issue #168: it puts the decisions of the owner of 10 December 2026 and the results of the camera geometry study, of the club head model and of the simulator into this document.
+**Status: draft, revision 3, 11 December 2026.** The code of the tasks V4-T1 to V4-T6, V4-T8, V6-T1 to V6-T3, V8-T2 and V8-T3, and of a part of task V7-T3 (section 7.3, step 12), is in the package `flopshot.analysis` (section 12.1). The benchmarks of Vision 4 and Vision 8 (tasks V4-T7 and V8-T4) are in `flopshot.benchmark` (sections 12.5.2 and 12.5.3). The live analysis (task V5-T1) is in `flopshot.core.analysis` (section 12.3). Revision 3 is the design revision of issue #168: it puts the decisions of the owner of 10 December 2026 and the results of the camera geometry study, of the club head model and of the simulator into this document.
 
 | Revision | Date | Change |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ The same code operates in three places (vision plan, section 4.1):
 
 | Place | How it gets a record | What it does with the result | Task |
 | --- | --- | --- | --- |
-| The capture app, for each live shot | A record consumer (capture app design, section 16) | The storage writer writes `analysis.json` (section 12.3). Then the core gives the result to the outputs and to the user interface. | V5-T1 |
+| The capture app, for each live shot | Reads the record from the disk when the storage writer finished it (capture app design, section 16.1) | The storage writer writes `analysis.json` (section 12.3). Then the core gives the result to the outputs and to the user interface. | V5-T1 |
 | The command `flopshot-analyse`, for recorded sessions | Reads the records from the disk | Writes `analysis.json` | V4-T6 |
 | The benchmark, for synthetic sessions | Reads the records from the disk | Compares the result with `truth.json` (task V2-T2). Writes the result with the origin `benchmark`. | V2-T5 |
 
@@ -461,6 +461,7 @@ Box convention: the box contains the outer edges of its pixels. A box from the p
 | `clubs` | tuple of `ClubObservation` | - | All the club head images |
 | `background_level` | float | grey level | The background level that the detector used |
 | `detector`, `detector_version` | text | - | The name and the version of the detector |
+| `occluders` | tuple of `ClubObservation` or `None` | - | The boxes that can hide a ball image, for the associate step (section 8.2 step 5). The first detector gives the boxes of the regions without a ball by the rule of detector 1.2.0, independent of its club observations (section 14, item 20). `None`: the detector gives none, and the associate step uses `clubs`. |
 
 ### 7.3 First detector (task V4-T1)
 
@@ -837,7 +838,7 @@ Method (task V4-T2, with the fixes of the review of pull request #174). All thre
    - The brightness of the ball at rest gives the number of flashes at rest: (brightness of the ball at rest) / (brightness of the first moving image) ± 0.5 (a lower limit only if saturated). The number from the launch time is a range. The launch time has an uncertainty (a quarter radius of movement), and a moving image less than one radius from the ball at rest (merged or not), or in a merged region (2.2 radii), adds its flash. If the two ranges do not overlap, each flash of difference adds 3. This is equal to the penalty of a missed image: the two causes are equally probable. Merged circles (detector 1.2.0): if moving images of the line overlap the ball at rest, the detector found them as separate circles. Then the ratio is reduced by their light in the circle of the ball at rest (the part of its area that each covers), and only a flash near the launch, or in the region without an image of the line, can add to the range. The reference brightness is the first moving image that is not merged (an overlap adds light to a merged one). A saturated ball at rest gives a lower limit; if the first moving image is not saturated and the saturated part of the ball at rest minus the overlap is more than 0.05, the lower limit is 2 flashes (one flash does not saturate a moving image).
 
    The step then decides the two cameras together (all combinations of the hypotheses of the two cameras):
-   - The launch window: the launch time of a ball at rest. Without a ball at rest, a window from the hints: the tee zone (the path passes the zone), the session calibration (the height of the path above the mat is 18 mm to 70 mm), the impact time of the microphone (launch = impact + 225 µs, ± 600 µs). With a ball at rest, a launch outside the window of the microphone adds 3.
+   - The launch window: the launch time of a ball at rest. Without a ball at rest, a window from the hints: the tee zone (the path passes the zone), the session calibration (the height of the path above the mat is 18 mm to 70 mm), the impact time of the microphone (launch = impact + `contact_half_us`, 195 µs since settings 0.6.0 (225 µs before, section 8.6 step 7), ± 600 µs). With a ball at rest, a launch outside the window of the microphone adds 3.
    - The launch times of the two cameras differ by more than half the shortest interval: + 3. A first image at or before the launch: + 3. A flash after the launch and before the first image without an image and without an explanation adds 3; the first such flash adds 0.5 (once for the two cameras: the club head or the region of the ball at rest can hide it).
    - Each pair of step 7 that passes gives −1, each pair that fails gives +3 (the balls at rest are a pair too). The movements of the two cameras must agree (chi-square 100 or less of the difference of the two lines, or of a line and one image in the unit frame), else + 6.
 
@@ -1326,7 +1327,7 @@ Modules: `flopshot/analysis/pattern.py` (the pattern as data), `flopshot/analysi
 9. **Uncertainty.** The covariance of `ω` from the fit, multiplied by `max(1, chi2 / dof)`, through the numeric Jacobian of the spin rate and of the spin axis. The uncertainty of the spin axis contains the uncertainty of the level of the session calibration (`hypot`). Thus the flags of the session calibration (section 10.1) apply to the spin axis. The uncertainty of the orientation of each image of the fit (`ImageOrientation.sigma_deg`, each axis, degrees) is `1 degree × sqrt(max(1, chi2 / dof))` of the fit (`spin.image_sigma_deg`): the scatter of the images about the fit, with 1 degree (`orientation_sigma_deg`) as the lowest value. Each image of one shot has the same value. The orientation of a flash in `SpinResult.orientations` (the mean of the cameras) has the same value, not divided by the square root of the number of cameras: the errors of the two cameras at one flash are not independent (the same dots are in view). The value does NOT contain an error that is common to all images of the shot: a turn of the ball frame, as in the near-symmetry below, or the part of the placement error of the dots that all images see. On rendered shots with the dots moved by 1.5 degrees (5 shots, 47 images, `tests/test_analysis_spin_records.py`) the angle error divided by this uncertainty has a median of 1.28 and a largest value of 2.1 (a 3-D Gaussian error of this uncertainty gives a median of 1.54).
 10. **Status** (`quality.with_spin`, section 10). The best status is `measured`. The flags of section 10.1 apply as to the other values (for example `no_session_calibration` gives the spin axis `estimated`), with two rules of issue #307 (owner decision of 18 December 2026): the flag `saturated` of the trajectory fit does not limit a measured spin (the spin step does not use the saturated images: section 10.1 gives the cause), and the flag `spin_few_flashes` gives the two spin values `estimated` at best when the images of the fit of step 6 come from fewer than 3 flashes (`AnalysisSettings.spin_flashes_min`; the number is `SpinResult.flashes_used`). A top spin result (a spin axis of more than 90 degrees from back spin) is not possible for a full swing or a chip: the two spin values then get `estimated` as their best status.
 
-The marking pattern (task V8-T1): [the ball marking pattern study](ball-marking-pattern.md) recommends a pattern from synthetic images. The recommendation is provisional: the owner selects the pattern, and the infrared examination (#134) must confirm it.
+The marking pattern (task V8-T1): [the ball marking pattern study](ball-marking-pattern.md) recommends a pattern from synthetic images. The owner selected `a1` on 17 December 2026 (step 2). The selection is provisional: the infrared examination (#134) must confirm it.
 
 Uncertainty of the first design: with an orientation error `σ_o` (degrees) for each image, `σ_rate ≈ √2 · σ_o / (360 · Δt) × 60` RPM for 2 images. For `σ_o` = 2 degrees and Δt = 1.5 ms, this is 314 RPM. This formula is an UPPER VALUE: the marking pattern study found it high by a factor of approximately 1.6 to 5 ([ball marking pattern](ball-marking-pattern.md), section 5.3). The method uses the uncertainty of the fit of all images (step 9), not this formula.
 
@@ -1481,7 +1482,7 @@ Measured results (the benchmark of section 12.5.2, the run of analysis 0.5.0, 30
 
 - **With detector 1.6.0** (analysis 0.7.0, issue #241; the same Linux sessions, 14 December 2026; section 12.5.2). The failed shots of the two cameras with the cause `few_ball_images` in the 24 cells: 7 (before: 36). `rival` only: 0 in each cell. `unused-on-path`: 1 (`full-driver`, `study-7`, 0.5 m, record 9: a third circle between the ball at rest and the first image, section 7.3 step 10, "Not corrected"; before: 29). `launch-at-flash`: 6 (`study` 0.5 m: `full-woods` 75, `full-irons` 83, `full-wedges` 57 and 61; `study-7` 0.5 m `full-hybrids` 53; `study-7` 0.7 m `tee-offset` 35; before: 7, one of them from a false circle). The cause `radius_contradiction`: 1 shot (`tee-offset`, `study-7`, 0.5 m, record 13, the ball at rest; before: 53 shots, 6 of them with `few_ball_images` too). The largest count of a cell of the two causes together: 2 at 0.5 m and 1 at 0.7 m (before: 8 and 8).
 
-A fit that is not `"ok"` gives the status `none` for BS, VLA and HLA. CS has the status `none` until the club step (task V6-T1) exists. After the status of BS and VLA, `quality.with_spin` adds SR and SA: a measured spin of a marked ball (section 8.7.1, method `"pattern"`) with the best status `measured` (`estimated` for a top spin), else SR from the spin model (section 8.7.2, task V4-T8) with the best status `estimated` and SA `none`. The spin step runs only when the fit is `"ok"`.
+A fit that is not `"ok"` gives the status `none` for BS, VLA and HLA. `quality.with_club` adds CS from the club step (section 8.6, task V6-T2; section 10.1). After the status of BS and VLA, `quality.with_spin` adds SR and SA: a measured spin of a marked ball (section 8.7.1, method `"pattern"`) with the best status `measured` (`estimated` for a top spin), else SR from the spin model (section 8.7.2, task V4-T8) with the best status `estimated` and SA `none`. The spin step runs only when the fit is `"ok"`.
 
 ### 8.9 From the data types to `analysis.json`
 
@@ -1987,7 +1988,7 @@ Thus the shading refinement removes most of the bias on synthetic frames. Its mo
 
 ### 9.13 Acceptance conditions for the detector and the fixture solver
 
-The camera geometry study found the largest risks of the analysis with a reference estimator: the bias of section 9.12, a fixture ball error that does not meet requirement FX-1, and a ball at rest at 0.5 m that it does not find (study sections 9.1, 9.3 and 9.5). The first detector (task V4-T1, issue #83, `flopshot.analysis.detect`) exists. The fixture solver (task V3-T4, issue #78) does not exist. These conditions apply to the two, on the same synthetic images.
+The camera geometry study found the largest risks of the analysis with a reference estimator: the bias of section 9.12, a fixture ball error that does not meet requirement FX-1, and a ball at rest at 0.5 m that it does not find (study sections 9.1, 9.3 and 9.5). The first detector (task V4-T1, issue #83, `flopshot.analysis.detect`) exists. The fixture solver (task V3-T4, issue #78, `flopshot.calibration.fixture_solver`) also exists now, but it is not measured on these images (AC3, the outline fit, and AC4). These conditions apply to the two, on the same synthetic images.
 
 **The images.** The rendered images of the camera geometry study: the command `python -m flopshot.synth.study` with its fixed seeds (study section 18), the decided arrangement (`b250-toed`), the strobe between the cameras, the lens blur and the noise. The steps `step_pattern_rendered` (moving ball images, 16 shots for each distance and shot class, the selected pattern and the alternative), `step_fixture` (the rendered fixture balls, 3 placements at each distance, 1 and 8 frames) and `step_rest` (the ball at rest with the tee and the mat, 4 frames for each case). The study measures them with its reference estimator (`flopshot.synth.study.estimator`). For the conditions, the detector (and the outline fit of the fixture solver) replaces the reference estimator, with the same images and the same comparison. The option `--detector` of the study command does this (issue #188, [camera geometry study](camera-geometry-study.md), section 19), for two strobe positions: the strobe of the study and the strobe of the enclosure (0.10 m below the centre of the baseline). Also: the benchmark check of section 7.3 on the sets of the profiles `study` and `study-7` ([vision plan](vision-plan.md), section 4.8).
 
@@ -2186,7 +2187,8 @@ The analysis uses the default lens of each camera, and the radius method of one 
             shading.py     refine_circle: the shading refinement (section 7.3, step 6a), public
             classic.py     the first detector (section 7.3), edge_points (step 4), the saturated core (step 11)
             club.py        find_clubs: the club head images (section 7.3.2, step 9 of section 7.3, task V6-T1)
-            labels.py      the image label detector (section 7.4)
+            overlap.py     balls_in_chain: the fit of ball images that overlap (section 7.3, step 12, issue #100)
+            labels.py      the image label detector (section 7.4). Not made yet.
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
         default_lens.py    the default lens without a camera calibration (section 11.4)
@@ -2195,14 +2197,18 @@ The analysis uses the default lens of each camera, and the radius method of one 
         reference.py       step 5
         club.py            step 6: club, club_differences (section 8.6, task V6-T2)
         radar.py           radar_input, radar_speeds: the club speed and the ball speed from the radar samples (section 8.10, task V6-T3)
-        spin.py            step 7 (section 8.7.1)
+        pattern.py         the marking pattern as data (section 8.7.1, step 2)
+        patterns/          dot-pattern-a1.json: the copy of the pattern file of the jig (section 8.7.1, step 2)
+        orientation.py     the orientation of one image of a marked ball (section 8.7.1, step 3, task V8-T2)
+        spin.py            step 7 (section 8.7.1, task V8-T3)
         spinmodel.py       the spin from a model (section 8.7.2, task V4-T8)
         quality.py         step 8 and section 10
         errors.py          the formulas of section 9, for the tests and the camera geometry study
         pipeline.py        the sequence of the steps: analyse_record, record_input
         result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
-        consumer.py        the record consumer of the app (section 12.3)
         cli.py             the command flopshot-analyse (section 12.4)
+
+The live analysis of the app (section 12.3) is not in this package: it is `flopshot.core.analysis` (`LiveAnalysis`).
 
 | Module | Responsibility | Must not |
 | --- | --- | --- |
@@ -2211,7 +2217,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
 | `associate`, `geometry`, `position`, `fit`, `reference`, `club`, `radar`, `spin`, `spinmodel`, `quality` | One step each. Pure functions: arguments in, return value out. `radar.radar_input` uses the radar samples of the record in the memory; `pipeline.record_input` calls it (the integration of Vision 6), thus `flopshot-analyse`, the benchmark and the live analysis get the radar values. | Do input or output, use a clock |
 | `pipeline` | Calls the steps in sequence. Catches nothing: an exception goes to the caller. | Write files |
 | `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin, ...)`), and a failed result after an exception (`failed_json(error, run, origin, ...)`). The other arguments are keyword arguments of the caller: the record number, the `session_id`, `created_utc`, `app`, the clock relation, the radar values and `duration_ms` (section 8.9). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
-| `consumer` | Live analysis in the app (section 12.3) | Do work in the core thread |
+| `flopshot.core.analysis` (not in this package) | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 
 The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records. Task V4-T1 moved the shared functions of the first stage into `flopshot.analysis.detect.regions`; `flopshot.core.ballfind` and `flopshot.teewatch.finder` import them from there. The constants of section 6.2 are in `types.py`; `errors.py` and `flopshot.synth.constants` import them. The calibration input for synthetic sessions (values of the types of sections 6.5 and 6.6, from the rig and the geometry of the synthetic session, never from `truth.json`) comes from `flopshot.synth.calibration`. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
@@ -2238,6 +2244,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 | `camera_text` | dict of camera to text | `cameras.<x>.text` of `analysis.json`: why a camera gave no position, and why the fit failed. Empty text if the camera gave positions. |
 | `ambiguous`, `ambiguous_reasons` | bool, tuple of text | Copies of `Association.ambiguous` and `Association.reasons` (section 8.2). The quality step gives the flag `few_ball_images` (task V4-T5). |
 | `rival_check` | `RivalCheck` or `None` | The check of the rival assignments (section 8.8, issue #231): `rivals` (the number fitted), `rejected`, `differences` (BS, VLA, HLA) and `agree`. `None` without a rival or without a fit that is `"ok"`. In the memory only. |
+| `spin_measurement` | `SpinMeasurement` or `None` | The measured spin of a marked ball (section 8.7.1): the orientation of each image with its reason, the reason of a shot without a measured spin, and the selection of the turns. `None` for a ball that is not marked. In the memory only. Added by Vision 8. |
 | `input_problems` | tuple of text | Problems of the input that the analysis found and worked around (review of task V4-T4): `no_record` (the record is not a `ShotRecord`), `no_cameras` (`cameras` is not a mapping), `no_frames_<x>` (`frames` of camera x is not a list), `camera_calibration_not_valid` (a lens value or a pose value that is not a finite number, or a focal length or an image size that is not positive: the analysis uses no camera calibration, section 11.4). |
 
 `analyse_record` does not write files. The caller gives the result to the writer. If a frame has no image in the memory, `analyse_record` reads it from `record_dir` (read only). With `ClassicDetector` and two or more usable frames, `analyse_record` detects frames in parallel (up to 4 threads, deterministic frame order; issue #253); custom or subclassed detectors run sequentially. A frame that is missing, that cannot be read, that is not a 2-D 8-bit image or that is smaller than 16 × 16 pixels gives `FrameDetections` with the status `"no_image"` and the camera note "No usable frame.".
@@ -2248,13 +2255,14 @@ The time of the steps for one full-size shot (task V4-T4, one CPU thread of the 
 
 ### 12.3 Live analysis in the app (task V5-T1)
 
-1. `AnalysisConsumer` is a record consumer (capture app design, section 16). The core calls it in the core thread (`Core._deliver`). It puts the record in its own queue and returns at once.
-2. One worker thread takes the records from the queue and calls `analyse_record`. It uses the images in the memory. It uses the labels of the record as the core delivered them (the ball type and the club). A later change of the labels does not change this result. A replay gives a new result file.
-3. The worker gives the result to the core with `Core.put`. The core is the only part that gives work to the storage writer. This needs a change of the core in task V5-T1.
-4. The core gives the write to the storage writer as a task (`StorageWriter.submit_task`). The storage writer does the task in its queue, after the files of the record and after the rename of the folder. No program writes into a `.partial` folder. If the rename waits, the result waits in the queue. If the app stops first, the record has no result file, and the replay tool does the analysis again.
-5. The file is `analysis.json` with `origin` `"live"` and `run` 1 (shot record format, section 12). After an exception, the worker gives a failed result (`result` `"failed"`, the reason in `error`).
-6. The output (OpenGolfSim) and the user interface get the result only after `analysis.json` is on the disk (owner decision). The core gives them an event. The user interface changes it to a Qt signal in `flopshot.ui`, not in `flopshot.analysis`.
-7. Time target: the shot data less than 2 seconds after the impact (task V5-T4).
+The code is `flopshot.core.analysis` (`LiveAnalysis`). [The capture app design](capture-app-design.md), section 16.1, gives the full rules (the queue limits, the session end, the warm-up of the spin step).
+
+1. The live analysis is not a consumer of the completed record. The core calls `LiveAnalysis.submit` in the core thread when the storage writer finished the shot record on the disk (`WriteResult` `WRITTEN`). `submit` puts the job in a queue and returns at once.
+2. One analysis thread (`core-live-analysis`) takes the jobs from the queue. It reads the record from the disk (`flopshot.storage.reader`) and runs the same steps as `flopshot-analyse` (`record_input`, `analyse_record`, `to_json`). Thus it uses the labels of the record as they are on the disk at that time. A later change of the labels does not change this result. A replay gives a new result file.
+3. The analysis thread gives the write to the storage writer as a task (`submit_task`). The writer writes the file with `flopshot.storage.results.write_analysis_file`. Thus the storage writer, which has the session lock, is the only writer of the session folder. No program writes into a `.partial` folder. If the app stops first, the record has no result file, and the replay tool does the analysis again.
+4. The file is `analysis.json` with `origin` `"live"` (shot record format, section 12). After an exception, or for a record that cannot be read, the analysis gives a failed result (`result` `"failed"`, the reason in `error`).
+5. The output (OpenGolfSim) and the user interface get the result only after `analysis.json` is on the disk (owner decision). The writer gives the result of the task to the core, and the core gives the event `AnalysisWritten`. The user interface changes it to a Qt signal in `flopshot.ui`, not in `flopshot.analysis`.
+6. Time target: the shot data less than 2 seconds after the impact (task V5-T4).
 
 ### 12.4 Command for recorded sessions (task V4-T6)
 
@@ -2350,6 +2358,10 @@ What a small part can show, and what it cannot show:
 - The part `ci` has no rule for the flash count as a cause. A cell of the part has 2 shots: "2 of 100" of 2 shots is 0 shots, thus one shot decides, and one shot is not a rate. Such a shot has an `estimated` value, thus rule 3 of the part `ci` (reading (b), another rule than rule 3 of the part `full`) counts it. The report of the part has the table, and `shots.csv` of the part has the column: the part shows that the reasons are in the data.
 - The 48 shots of part `ci` are the first 2 shots of each set of part `full` (the same seeds): on the branch of task V4-T7 the values of the 48 shots were the same in the two parts.
 - Time of part `ci` on the development PC (8 threads, with much other work at the same time), the sets included, 4 processes: 91 s in the first measurement; 267 s, 301 s and 314 s in three runs after the review of pull request #229 (the computer was more loaded). The time on the GitHub runner was not measured.
+
+#### 12.5.3 Benchmark of Vision 8 (task V8-T4)
+
+The benchmark of the measured spin (section 8.7.1): the module `flopshot.benchmark.vision8` (the plan of the run, the comparison, the tables, the check, the report) and the command `flopshot-benchmark-v8` (`software/host/README.md`; the subcommands `run`, `report` and `check`, the parts `ci`, `full` and `profiles`). The sets are the spin sets of the vision plan, section 4.8.1 (`spin-placed` and `spin-nominal`). The committed report is [the Vision 8 benchmark](vision-benchmark-vision-8.md), with its data tables in `vision-benchmark-vision-8/`. That report and the module text give the rule of the shots that count, the rules of the check (they apply to the set `spin-placed` of the profile `measured`), the share of the status `measured` (issue #307), the other profiles (issue #310) and the time of a marked shot (issue #306; reported, not a rule of the check).
 
 ### 12.6 Tests
 
@@ -2466,5 +2478,5 @@ Status of the assumptions after the camera geometry study, the club head model (
 | A4 | Replaced for the analysis: 7 or 8 flashes, 12 µs, 1750 µs or 2000 µs apart (section 5.1; the choice is open). With 3 flashes the HLA fails at 0.5 m and 0.7 m with each arrangement of the study (study section 16.1). Since 12 December 2026 the default of the firmware is 8 flashes, 1750 µs apart: the owner tests this pattern first (the choice of 7 or 8 flashes stays open). The flash width of 12 µs stays. |
 | A7 | Open (study O16, open item 12 of section 14). The exposure for 7 or 8 flashes is approximately 3.8 to 3.9 times the default exposure (study, table `pattern_candidates`). |
 | A8 | Examined by task V6-T2 and its review with the club truth (120 planned records of `club-cover` and `two-images`, study and study-7, 0.5 m to 0.7 m; 240 club points). The depth of the ball at rest in the camera frame is not a good surface: the face point of the last flash before the impact is 5.5 mm to 20.4 mm nearer to camera A than the ball at rest, and of the flash before it 12.5 mm to 35.1 mm; for the turned camera B the error changes from point to point. The old model (one shared depth in the frame of each camera) gave errors outside its uncertainty: camera B −5.9 % to −10.6 % mean on `club-cover` and −13 % to −14 % on `two-images` (\|z\| up to 5.4), camera A +1.9 % to +2.9 % and +8 %. The model since the review: the vertical plane through the ball at rest along the target line (section 8.6 step 4). The face points are −1.6 mm to +6.7 mm from that plane, the offset divided by the distance from the ball has a standard deviation of 0.063 (largest 0.28). With the truth face points of one camera and the session calibration: camera A −0.8 % to +0.6 % (\|z\| ≤ 0.14), camera B −3.7 % to −0.2 % (\|z\| ≤ 0.40), against an uncertainty of 20 mm (offset) and 0.10 (slope). The uncertainty contains the error; it is larger than the error, because 20 mm stays (the value of A8). A smaller value is a decision for the owner when real data exists. |
-| A9 | Corrected. The contact time is approximately 449 µs (driver at 45 m/s) to 480 µs (pitching wedge at 37 m/s) in the model. The impact is `T · e / (1 + e)` before `launch_us`, not `T / 2` (225 µs) (sections 8.4 step 5 and 8.6 step 5). Task V6-T2 measured the model over the planned shots of `club-cover` and `two-images` (200 shots): 161 µs to 239 µs, mean 195.0 µs and 199.1 µs, standard deviation 14.4 µs and 16.9 µs. It uses 195 µs ± 15 µs (section 8.6 step 7). Task V6-T4 compares it with the microphone. |
+| A9 | Corrected. The contact time is approximately 449 µs (driver at 45 m/s) to 480 µs (pitching wedge at 37 m/s) in the model. The impact is `T · e / (1 + e)` before `launch_us`, not `T / 2` (225 µs) (sections 8.4 step 5 and 8.6 step 5). Task V6-T2 measured the model over the planned shots of `club-cover` and `two-images` (200 shots): 161 µs to 239 µs, mean 195.0 µs and 199.1 µs, standard deviation 14.4 µs and 16.9 µs. It uses 195 µs ± 17 µs (`impact_before_launch_sigma_us`, section 8.6 step 7). Task V6-T4 compares it with the microphone. |
 | A10 | Examined by task V4-T4: the fit adds the bias of the drag to the uncertainty of the speed (section 8.4, step 7). The study Monte Carlo and the synthetic sets have no drag (study assumption S11). A correction of the value is a decision for the owner (section 8.4, step 7). |

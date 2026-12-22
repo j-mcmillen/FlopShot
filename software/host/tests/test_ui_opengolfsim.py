@@ -816,8 +816,8 @@ def real_window(tmp_path: Path, sim_setup: SimSetup) -> Iterator[tuple[MainWindo
     window.confirm = lambda text: True  # type: ignore[method-assign]
     window.show()
     try:
-        params = SessionParams("ogs", tmp_path, players=("Justin",), club="7i", player="Justin")
-        assert window.start_with(params, Preferences(players=["Justin"]))
+        params = SessionParams("ogs", tmp_path, players=("Jordan",), club="7i", player="Jordan")
+        assert window.start_with(params, Preferences(players=["Jordan"]))
         wait_for(proxy, lambda: proxy.running, "session running", 60.0)
         yield window, proxy
     finally:
@@ -886,8 +886,8 @@ def test_connect_test_shot_and_disconnect_with_the_real_core_and_a_fake_server(
     window.confirm = lambda text: True  # type: ignore[method-assign]
     window.show()
     try:
-        params = SessionParams("ogs", tmp_path, players=("Justin",), club="7i", player="Justin")
-        assert window.start_with(params, Preferences(players=["Justin"]))
+        params = SessionParams("ogs", tmp_path, players=("Jordan",), club="7i", player="Jordan")
+        assert window.start_with(params, Preferences(players=["Jordan"]))
         wait_for(proxy, lambda: proxy.running, "session running", 60.0)
         tab = open_tab(window)
         assert server.opened == 0  # nothing connects before Connect

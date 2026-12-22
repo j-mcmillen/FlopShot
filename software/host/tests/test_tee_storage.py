@@ -95,7 +95,7 @@ def test_labels_json_on_disk_keeps_tee(tmp_path: Path) -> None:
 
 
 def test_auto_source_and_undo() -> None:
-    labels = lab.new_labels("7i", "normal", "Justin", UTC)
+    labels = lab.new_labels("7i", "normal", "Jordan", UTC)
     auto = lab.set_field(labels, "reports.false_trigger", True, lab.AUTO, UTC)
     assert auto.false_trigger and auto.history[-1].source == "auto"
     undone = lab.undo(auto, "2026-12-08T20:00:01.000000Z")

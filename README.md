@@ -39,8 +39,8 @@ Each portion has its own folder, its own README file and its own documents.
 | Portion | Status |
 | --- | --- |
 | Full system | The plan and the requirements are written. No system exists at this time. |
-| Hardware | The design of the electronics is complete. The first boards are ordered (6 December 2026). No board exists at this time. See [hardware/](hardware/). |
-| Software | The controller firmware exists at version 0.6.1. No person operated it with the timing and strobe board at this time. The capture app records the shots and has the tee watcher, but it does not calculate the shot data at this time. The vision software (the analysis) is a plan: [software/docs/vision-plan.md](software/docs/vision-plan.md). See [software/](software/). |
+| Hardware | The first boards (revision N) are ordered (6 December 2026). No board exists at this time. Revision O is a new design for assembly by hand (17 December 2026). See [hardware/](hardware/). |
+| Software | The controller firmware exists at version 0.6.1. No person operated it with the timing and strobe board at this time. The capture app records the shots and has the tee watcher. It calculates the shot data of each shot after the capture (the live analysis) and can send it to OpenGolfSim. The analysis was examined only on synthetic images, not on real shots. [software/docs/vision-plan.md](software/docs/vision-plan.md) gives the milestones of the vision software. See [software/](software/). |
 
 ## Documents
 

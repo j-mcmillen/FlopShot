@@ -27,10 +27,11 @@ Revision O is a design (issue #313). No board of revision O exists. No person me
 | B: capacitor bank | Radial through-hole capacitors, 16 mm tall, 16 mm or more from the emitters. |
 | C: emitter strings | No change. |
 | D: strobe switch | The clamp diode D4 and a new 10 uF capacitor C23 are adjacent to the drain of Q1. This keeps the loop of the switch-off current short on a board with two layers. |
-| E: flash limiter | One SN74LV123A (SOIC-16) in place of two 74LVC1G123. R33 4.53 kilohm, R35 34.0 kilohm, C30 and C34 10 nF with 1 % tolerance. Flash limit 40.0 to 50.8 microseconds, hold-off 300 to 382 microseconds (calculated over all tolerances). |
+| E: flash limiter | One SN74LV123A (SOIC-16) in place of two 74LVC1G123. R33 4.53 kilohm, R35 34.0 kilohm, C30 and C34 10 nF with 1 % tolerance. Flash limit 40.0 to 50.8 microseconds, hold-off 300 to 382 microseconds (calculated over all tolerances). R36 (ARMED lamp) 2.2 kilohm: ARM gets to approximately 2.9 V (calculated). |
 | F: controller | The same controller board and the same pins. The outer row of the sockets now has signals. |
 | G and L: cameras | Four camera ports. C and D are an optional section with the same circuit as A and B. Through-hole connectors. |
 | H and J: microphone | Electret capsule (through-hole) in place of the MEMS part. Multi-turn trimmer. |
+| I: mounting | Four M3 holes in new positions. No tooling holes. Three fiducial marks (FID1 to FID3) for the alignment of the stencil. |
 | K: radar | No radar circuit. Two radar expansion ports ([radar-expansion-header.md](radar-expansion-header.md)). |
 | M: safety | No change in the circuit. |
 

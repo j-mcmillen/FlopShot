@@ -290,7 +290,7 @@ This procedure runs the full sequence on a controller board without the timing a
 8. Do the command `trig`.
 9. Read the message "Shot 1". Do the command `shot`.
 
-Result: a complete record goes to the computer. `shutter_a_seen` and `shutter_b_seen` are `false`. `flashes_in_exposure` is `false`. The radar data are zeros or noise. The flash command (GPIO8) gives 3 pulses of 12 us. Examine them with a logic analyser.
+Result: a complete record goes to the computer. `shutter_a_seen` and `shutter_b_seen` are `false`. `flashes_in_exposure` is `false`. The radar data are zeros or noise. The flash command (GPIO8) gives 8 pulses of 12 us, 1750 us apart (the default pattern of 0.6.1; 0.6.0: 3 pulses, 1500 us apart). Examine them with a logic analyser.
 
 The steps 2 to 4 are not in the brief of the lead. The brief gives only GPIO10, `ready bench 60`, `set camera_sync delay` and `trig`. Those four steps also give a record, but false triggers can occur before the `trig` command.
 
@@ -466,7 +466,18 @@ The first CI build of 0.6.1 (ESP-IDF 5.5.6, 12 December 2026): the application i
 
 ## Tests on a computer
 
-The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records. 0.6.0 adds: the per-flash blank of the microphone (single flash, 7 and 8 flashes, the boundaries, the gaps, overlapped intervals, a late start, a refused sequence, large timer values, and a comparison with a simple reference), the split of the event ring, the new setting and the new fields. 0.6.1 adds: the setting `mic_blank` (default, range, position in the JSON) and the new defaults.
+The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records. 0.6.0 adds: the per-flash blank of the microphone (single flash, 7 and 8 flashes, the boundaries, the gaps, overlapped intervals, a late start, a refused sequence, large timer values, and a comparison with a simple reference), the split of the event ring, the new setting and the new fields. 0.6.1 adds: the setting `mic_blank` (default, range, position in the JSON) and the new defaults. Issue #371 adds: the number parser of the settings and of the console arguments, the ranges of `radar_pre_ms` and `radar_post_ms`, each rule of the line reader of the console (CR LF, backspace, Ctrl-C, the escape sequences and their state across lines, the printable limits 0x20 and 0x7E, the echo of a request, the limit of 127 characters), the scan for `stop` and `disarm` during a wait (also at exactly 127 and 128 characters), and the current behaviour of the lines of issue #340 (backspace and Ctrl-C can change a line into another command).
+
+The run of 21 December 2026 (CI, issue #371, after the corrections of the review): 1300 checks pass.
+
+The limit texts of the console name the limits as numbers. In `main.c`, `shot.c`, `strobe.c`, `strobe_logic.c` and `cmdline.c`, and in the help texts of the settings table in `settings_logic.c`, each such number that has a constant is made from the constant, or a `_Static_assert` stops the build if the constant changes and the text does not. The asserts are next to the texts, except for `strobe_logic.c` (the asserts are in `strobe.c`, because `strobe_logic.c` is safety logic and does not change for this check) and for the texts of `hold`, `flashtest` and `selftest` in `main.c` that name values of `strobe.c` (1 ms, 5 ms, +/- 1 us: the asserts are in `strobe.c`, where the constants are), and for the default 30 s in the help of `ready` in `shot.c` (the assert of `STROBE_ARM_DEFAULT_S` is in `main.c`). The exceptions that stay:
+
+- the lower limit 1 of the flash count ("from 1 to 16" in `strobe_logic.c`) has no constant: the code uses the literal 1;
+- the defaults of `flash` and `selftest` in `main.c` ("defaults 1, 12, 1000") are literals in the code, with no constant;
+- "the detector is blanked for 5 s" in `shot.c` (`RADAR_START_BLANK_US`) and "consecutive 5 ms blocks" in the help of `radar_blocks` in `settings_logic.c` (`RADAR_BLOCK_US`) have no assert;
+- the values of the hardware in the texts of `hold` and `flashtest` (47 us, 15 A, 320 mV) are not limits of the firmware.
+
+The other files are not in this check. `watch_logic.c` names 101000 us: the assert in `settings_logic.c` holds the same constant (`WATCH_LIT_SPACING_MIN_US`).
 
 1. Install gcc (and python3 for the JSON check).
 2. Do the command `sh software/firmware/test/run_host_tests.sh`.
@@ -518,8 +529,8 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/watch_logic.h`, `main/watch_logic.c` | 0.5.0. The ball gate (R12), the watch frames (R13): the gate decision, the schedule, `ball present`, the rate rule. These functions do not use the hardware. |
 | `main/blank.h`, `main/blank.c` | The time window around each flash in which the triggers are ignored |
 | `main/blank_logic.h`, `main/blank_logic.c` | 0.6.0. The per-flash blank of the microphone: the intervals and the decision for one edge. These functions do not use the hardware. |
-| `main/settings.h`, `main/settings.c` | Settings of the shot sequence: the store, commands `set` and `get` |
-| `main/settings_logic.c` | The table of the settings, checks, settings and ranges as JSON. These functions do not use the hardware. |
+| `main/settings.h`, `main/settings.c` | Settings of the shot sequence: the store, commands `set` and `get`, the limits `RADAR_PRE_MS_MAX` and `RADAR_POST_MS_MAX` (`radar.h` asserts them against the radar window buffer) |
+| `main/settings_logic.c` | The table of the settings, checks, settings and ranges as JSON, the number parser `settings_parse_u32()` (also for the console arguments). These functions do not use the hardware. |
 | `main/radar.h`, `main/radar.c` | I2S reception from the radar converter, ring buffer, detection, `radar restart` |
 | `main/radar_ring.h`, `main/radar_ring.c` | Readers of the ring buffer for a shot and for a dump, with the overwrite check. These functions do not use the hardware. |
 | `main/radar_dsp.h`, `main/radar_dsp.c` | Radar block calculations (detection version 0) and the detector value. These functions do not use the hardware. |
@@ -532,11 +543,13 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/link.h`, `main/link.c` | Records to the computer ([controller link](../docs/controller-link.md)): the lock and the writes to the USB port |
 | `main/link_fmt.h`, `main/link_fmt.c` | The JSON objects of all records, with the worst-case line lengths. These functions do not use the hardware. |
 | `main/jsonw.h`, `main/jsonw.c` | JSON writer and base64 encoder. These functions do not use the hardware. |
-| `main/cmdline.h`, `main/cmdline.c` | Console: line reader, requests with a number, `ack` records, `cmd_printf()` |
-| `main/cmdreq.h`, `main/cmdreq.c` | Request parser and the text of an `ack` record. These functions do not use the hardware. |
+| `main/cmdline.h`, `main/cmdline.c` | Console: reads the port, writes the echo, runs the lines, requests with a number, `ack` records, `cmd_printf()`, the wait that finds `stop` and `disarm` |
+| `main/cmdreq.h`, `main/cmdreq.c` | Request parser, the text of an `ack` record, the rules of the line reader of the console (`cmdreq_reader_feed()`) and the scan for `stop` and `disarm` during a wait (`cmdreq_scan_byte()`). These functions do not use the hardware. |
 | `main/dump.h`, `main/dump.c` | Command `dump` and the dump task |
-| `main/main.c` | Report, start-up, commands of the strobe, `clock` |
+| `main/main.c` | Report, start-up, commands of the strobe, `clock`; one function for the count, width and period arguments |
 | `test/run_host_tests.sh`, `test/test_host.c` | Unit tests of the functions that do not use the hardware (gcc on a computer) |
+| `test/stubs/hal/rmt_types.h` | Replacement of the ESP-IDF header `hal/rmt_types.h` for the unit tests on a computer |
+| `CMakeLists.txt`, `main/CMakeLists.txt` | Build files of the ESP-IDF project. `CMakeLists.txt` takes the version from `FW_VERSION` (section "Build"). |
 | `sdkconfig.defaults` | Settings of the project |
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE FIRMWARE THAT CONTROLS THE STROBE.**

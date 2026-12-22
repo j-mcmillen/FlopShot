@@ -28,7 +28,7 @@ def test_example_session() -> None:
         "radar",
         "7i",
         "normal",
-        "Justin",
+        "Jordan",
     )
     assert r.real_shot and r.failed_checks == () and (r.status_a, r.status_b) == ("ok", "ok")
     assert not r.false_trigger and not r.bad_capture and r.note == "" and not r.can_undo
@@ -202,7 +202,7 @@ def test_read_threads_give_the_same_records(tmp_path: Path) -> None:
 def filter_records(tmp_path: Path) -> list:
     a = make_session(tmp_path, "a", "2026-12-20_100000", start_utc="2026-12-20T10:00:00.0Z")
     b = make_session(tmp_path, "b", "2026-12-21_100000", start_utc="2026-12-21T10:00:00.0Z")
-    add_shot(a, 1, club="7i", player="Justin", created_utc="2026-12-20T12:00:00.000000Z")
+    add_shot(a, 1, club="7i", player="Jordan", created_utc="2026-12-20T12:00:00.000000Z")
     add_shot(
         a,
         2,

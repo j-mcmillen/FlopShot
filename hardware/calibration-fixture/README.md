@@ -168,7 +168,7 @@ After the adhesive is fully cured:
 16. Write the `fixture_id` on the fixture. The safe method is a label or a marker on the bottom face. The cameras do not see the bottom face.
     Do not write it with a marker in the frame on the top face, or on another face that the cameras see. A marker can be bright at 850 nm.
     Use the frame only if you examined the marker with the 850 nm lamp through the filter (task V3-T11, issue #134) and it is dark.
-17. Give the fixture definition file to the app. Task V3-T5 decides where the app keeps the files.
+17. Give the fixture definition file to the app: in the calibration window, push "Select fixture file...". The app checks the file and copies it into its calibration store as `fixture.json` (section 13.1).
 
 Measure the fixture again, and give it a new `fixture_id`, after one of these events (section 12.1):
 

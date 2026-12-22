@@ -30,10 +30,10 @@ This failure is not probable. But you must include it when you select the positi
 - In normal operation, the flashes are short and the exposure is small at all distances (see section 2.2).
 - In a failure, the emitters can stay on continuously. The resistors R2 and R3 then keep the total current to approximately 0.3 A.
 - These failures can cause this condition: a short circuit in the switch Q1, a gate driver that stays on, a tool that connects the switch node (TP3) to ground, solder or a tool that connects the 12 V supply of the gate driver to its input (revision N: the left pads of C20 and C103 are 0.6 mm apart; revision O: C20 and C103 are 7.9 mm apart, and the nearest 12 V copper to the input is U1 pin 1, 0.96 mm from pin 6), or firmware that gives flashes without a stop at the maximum rate.
-- You cannot see the radiation. Revision N has a red lamp with the text "IR ON" (D8), at the left end of the emitter block. Revision O (second layout) has the same lamp at the right end of the emitter strings, above the test point SW (TP3); revision O mounts the right way up, with the emitters at the top. On camera bar revision 3 of the enclosure the board is upside down: seen from the front, the lamp IR ON is to the right of the emitters and below them, all the silkscreen text is upside down, and the SAFE position (J10 pins 1-2) is the two pins nearer the centre of the board. This lamp gives a continuous light in this condition. The lamp ARMED shows only the ARM signal.
+- You cannot see the radiation. Revision N has a red lamp with the text "IR ON" (D8), at the left end of the emitter block. Revision O (second layout) has the same lamp at the right end of the emitter strings, above the test point SW (TP3); revision O mounts the right way up, with the emitters at the top. On camera bar revision 3 of the enclosure the board (revision N) is upside down: seen from the front, the lamp IR ON is to the right of the emitters and below them, all the silkscreen text is upside down, and the SAFE position (J10 pins 1-2) is the two pins nearer the centre of the board. This lamp gives a continuous light in this condition. The lamp ARMED shows only the ARM signal.
 - If the lamp IR ON gives a continuous light, disconnect the USB-C power supply immediately. Keep your eyes away from the emitters.
 - One flash gives a very short light of this lamp. This is normal.
-- During the watch frames of firmware 0.5.0, the lamp blinks at the rate of the watch flashes (section 2.3). At 10 flashes per second you can see each blink. This is normal. A continuous light is not normal.
+- During the watch frames of firmware 0.5.0 and later, the lamp blinks at the rate of the watch flashes (section 2.3). At 10 flashes per second you can see each blink. This is normal. A continuous light is not normal.
 - The lamp IR ON is an aid. Do not use a dark lamp as proof that the emitters are off.
 - The shunt on J10 pins 1-2 (SAFE) does not prevent this condition if the cause is in the switch or the gate driver.
 - At 100 mm, the exposure of the cornea and the lens is 60 % of the limit for a long exposure. At 77 mm it is 100 % of the limit.
@@ -84,7 +84,7 @@ An independent reviewer did the calculation again on 6 December 2026 and got the
 
 ### 2.3 Watch flashes
 
-Firmware 0.5.0 can give watch flashes while it waits for a ball. A watch flash lets the cameras see the ball through the 850 nm filter ([controller link](../software/docs/controller-link.md), section 8).
+Firmware 0.5.0 and later can give watch flashes while it waits for a ball. A watch flash lets the cameras see the ball through the 850 nm filter ([controller link](../software/docs/controller-link.md), section 8).
 
 **CAUTION: THE WATCH FLASHES OCCUR WHILE A PERSON PUTS THE BALL ON THE TEE. THE HANDS AND POSSIBLY THE HEAD OF THIS PERSON ARE NEAR THE EMITTERS AT THIS TIME. CHILDREN AND ANIMALS CAN ALSO BE NEAR THE TEE.**
 
@@ -171,7 +171,7 @@ The capacitor bank can supply the pattern. The same file gives the calculation.
 - The maximum voltage on the board is 15 V in normal operation.
 - With an incorrect value of R7, the power supply can give 20 V or more. Do not remove R7 and do not change it.
 - The firmware must not arm the strobe if the bank voltage is more than 15.8 V. At 20 V the flash current is more than the maximum of the emitters.
-- The resistors R2, R3 and R98 and the regulator U14 can be hot. If the bank has a short circuit, R2 and R3 get more power than their rating. Do not touch these parts when the board has power.
+- The resistors R2 and R3 and the 5 V regulator of the radar can be hot. Revision N: the resistor R98 and the regulator U14. Revision O: the regulator U1 on the K-LC2 daughterboard (and R14 if it has a 68 ohm resistor). If the bank has a short circuit, R2 and R3 get more power than their rating. Do not touch these parts when the board has power.
 
 ## 4. Static electricity
 

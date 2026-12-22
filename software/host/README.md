@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status (11 December 2026): the code of milestones 1 to 4 and 6 of the capture app is on the main branch; the tests with the board (milestone 5) are not done.** Some issues of milestones 2 to 4 stay open until a test with the hardware. The link to the controller, the simulated controller, the link check tool, the camera probe, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window (with the OpenGolfSim tab), the setup preview, the arm functions, the tee watcher and the shot browser. The vision tools exist too: synthetic sessions and shot sets, the benchmark, the analysis of a recorded session (`flopshot-analyse`) and the send of a session to OpenGolfSim (`flopshot-opengolfsim-send`). The app analyses each shot after the capture and writes `analysis.json` into the record (the live analysis, issue #90). No person operated the app with the board or with the real cameras.
+**Status (11 December 2026): the code of milestones 1 to 4 and 6 of the capture app is on the main branch; the tests with the board (milestone 5) are not done.** Some issues of milestones 2 to 4 stay open until a test with the hardware. The link to the controller, the simulated controller, the link check tool, the camera probe, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window (with the OpenGolfSim tab), the setup preview, the arm functions, the tee watcher and the shot browser. The vision tools exist too: synthetic sessions and shot sets, the benchmark (also the benchmarks of Vision 4 and Vision 8), the analysis of a recorded session (`flopshot-analyse`), the comparison report (`flopshot-compare`) and the send of a session to OpenGolfSim (`flopshot-opengolfsim-send`). The camera calibration (`flopshot-calibrate` and the calibration window of the app), the labelling view of the shot browser and the firmware update (`flopshot-firmware-update` and the tab "Firmware" of the settings window) exist too. The app analyses each shot after the capture and writes `analysis.json` into the record (the live analysis, issue #90). No person operated the app with the board or with the real cameras.
 
 | Document | Contents |
 | --- | --- |
@@ -15,7 +15,7 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 2. Open a terminal in this folder (`software\host`).
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
-4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`), never in a file of the app.
+4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
 
 ## Run the app
 
@@ -55,7 +55,7 @@ With `--sim --play <session folder>`, the simulated controller plays the records
 | History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary and the shot data. |
 | Messages | The warnings and the errors of the app. Errors are red. The large line shows the newest message in one line; a long message ends with "..." (the tooltip and the list give all of it). |
 
-The menu "Tools" opens the settings window, the setup preview and the shot browser. The menu "Connection" connects the controller or a camera again.
+The menu "Tools" opens the settings window, the setup preview, the shot browser and the calibration window (tabs "Session calibration" and "Camera calibration"). The menu "Connection" connects the controller or a camera again.
 
 The arm state shows "ARMED" only when the controller reported the arm. It never shows "NOT ARMED" when the strobe can be armed:
 
@@ -132,6 +132,8 @@ The shot data of the tab "Record" is the best analysis result of the record:
 
 The tab "Statistics" shows the statistics of the selected sessions. The rows "Shot data: ..." count the shot records by the result of the analysis (ok, partial, failed, no result) and the results from one camera. Each of the six values has two rows: the mean and the standard deviation (the sample standard deviation, divisor n - 1) of the measured values, and the number of measured and of estimated values (the row with ": values" in its title). These rows, the CSV file and the report use m/s, degrees and RPM. "Save CSV..." writes a CSV file with one row for each session. "Save report..." writes an HTML page with charts. The default folder is `reports` in the data root.
 
+The tab "Labels" is the labelling view (task V9-T2): mark the ball images and the club head images in the frames of the selected record (`annotations.json`), with the finder labels and the VLM labels. The tab "Review queue" (task V9-T4) lists the frames that a person must look at. The capture app design, sections 10.2 and 11.1, gives the functions and the keys.
+
 "Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result. Each line of the manifest has the shot data of its record (the object `analysis`), and the result line gives the number of records with shot data.
 
 - A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window. If the core refuses the change (for example, the labels changed at the same time), the message line of the browser shows it in red. Do the change again.
@@ -173,13 +175,15 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
+| `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger`: the controller triggers the cameras (the watch frames and the watch flashes of the tee watcher; the stream mode has none). |
 | `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, only for a camera of a model that the app does not know (section "Camera models"). For a camera of a known model (32E4:9281, 0C45:636D) the table applies: the same value is accepted, another value is refused and the camera does not open. |
 | `--opengolfsim` | The OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis"). Without this option each shot record gets its `analysis.json`. |
 | `--env` | Show the versions and the clock resolution, then stop |
+| `--version` | Show the version of the app, then stop |
 
-The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
 
 The app keeps the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
@@ -198,7 +202,7 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 
 `flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data row (section "Main window").
 
-- Calibration: the calibration files do not exist yet. A played synthetic session uses the synthetic calibration. A real session uses the nominal calibration: the values are estimated. The log tells it one time.
+- Calibration: the live analysis does not use the camera calibration and the session calibration yet (`flopshot-analyse` does, after the capture). A played synthetic session uses the synthetic calibration. A real session uses the nominal calibration: the values are estimated. The log tells it one time.
 - Each shot gets its analysis, in sequence. When 5 shots wait, the log gives a warning. When 50 shots wait, the next shot gets no live result (the warning names it): use `flopshot-analyse` on the session later.
 - At the session end the app waits at most 10 s for the shots that wait; the last shots also go to OpenGolfSim. A warning names the shots that the wait did not cover.
 - `--no-live-analysis` switches it off. The shot data row of the main window then shows "No shot data".
@@ -213,11 +217,10 @@ The tool plays synthetic sessions as live shots, as `flopshot-record --sim --pla
 
 1. Open PowerShell in the folder `software\host`. Get the code and the packages:
 
-       git fetch
-       git switch claude/v5-t4-time-test
+       git switch main
+       git pull
        uv sync --locked
 
-   After the merge of the pull request, use `git switch main` and `git pull` instead of the second command.
 2. Prepare the computer:
    - Close the capture app.
    - Start OpenGolfSim and open its practice range.
@@ -596,7 +599,7 @@ The command does the analysis on each shot record of the sessions. It compares e
 | `<session folder>...` | One or more session folders. The command ignores the `.partial` folders and the missed-shot records. A record without `truth.json` is not used: the report tells it. |
 | `--out` | The report folder. Default: `benchmark-report` in the current folder. |
 | `--records` | Only these record numbers, for example `3-10` or `1,4,7-9`. Default: all. |
-| `--analysis` | `auto` (default): `flopshot.analysis.analyse_record` if it exists, else the empty analysis. `empty`: the empty analysis. `<module>:<function>`: a function with the signature of `analyse_record`. The empty analysis gives no values: each value has the status `none`. Until Vision 4, `auto` gives the empty analysis, and the report tells it. |
+| `--analysis` | `auto` (default): `flopshot.analysis.analyse_record` if it exists, else the empty analysis. `empty`: the empty analysis. `<module>:<function>`: a function with the signature of `analyse_record`. The empty analysis gives no values: each value has the status `none`. `flopshot.analysis.analyse_record` exists (Vision 4), thus `auto` gives the real analysis. The report tells which analysis it used. |
 | `--write-results` | Write a result file into each record: `analysis.json`, or `analysis_<n>.json` if the record has a result (shot record format, section 12.2), with the origin `benchmark`. The default is to write with a real analysis and not to write with the empty analysis. |
 | `--no-write-results` | Write no result files. |
 | `--copy-to` | Copy each session into this folder first, and use the copy. The command writes only into synthetic sessions or into copies. A session that is not synthetic needs this option. |
@@ -809,7 +812,7 @@ What occurs:
 
 The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
 
-`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). The app has no session calibration yet (Vision 3).
+`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). This trigger is only an interface: no part of the app calls it yet, thus the session calibration of the app does not get these frames.
 
 ## Make the example session again
 
@@ -830,7 +833,7 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 1. Open a terminal in the folder `software\host`.
 2. Do the command:
 
-        uv run flopshot-record --sim --every 5 --club 7i --ball normal --player Justin
+        uv run flopshot-record --sim --every 5 --club 7i --ball normal --player Jordan
 
 3. Push the keys of the table below. Push `q` to end the session.
 
@@ -840,7 +843,7 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 2. Close all other programs that use the port or the cameras.
 3. Do the command (use your port name):
 
-        uv run flopshot-record --port COM5 --club 7i --ball normal --player Justin
+        uv run flopshot-record --port COM5 --club 7i --ball normal --player Jordan
 
 The tool uses the cameras in stream mode, with the default camera settings: the DirectShow backend (DSHOW), YUY2, 1280 x 800 pixels, 10 fps. DirectShow converts each frame to BGR; the camera layer makes 8-bit grey from it and records this in `pixels` of the camera settings. At 10 fps, the frame of a shot can arrive up to 100 ms after the camera trigger. The setting is a first value: the camera probe (issue #26) and milestone 5 give the final mode. (Before 11 December 2026 the default was the Media Foundation backend, MSMF. It gave no frames from the 0C45:636D cameras; see "Camera models".)
 
@@ -881,6 +884,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--port COM5` | The serial port of the controller |
 | `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
 | `--every 15` | With `--sim`: the time in seconds between two `trig` commands. With `--play`: the time in seconds between two shots. |
+| `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
 | `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
 | `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
@@ -889,7 +893,10 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
+| `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger` needs the hardware trigger of the controller. |
 | `--seconds S` | End the session after S seconds |
+| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. To send recorded shots, use `flopshot-opengolfsim-send`. |
+| `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port. Default: `127.0.0.1` and `3111`. A bad value gives an argument error. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis") |
 
 The end of the session writes `session.json` with the counts. The last line in the terminal gives the counts too.
@@ -1153,7 +1160,7 @@ The command also takes more than one file: the 4 files `junit.xml` of a full run
 
 A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
 
-GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder. The job `checks` is the result of all of them.
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, `software/docs/shot-record-format.md` and the firmware files that tests read), and for each push to `main`. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job `checks` is the result of all of them.
 
 A later push to the same pull request cancels the run of the earlier push (workflow `host.yml`, `concurrency`). A run of a push to `main` is never cancelled, and it does not cancel another run. In a cancelled run the job `checks` fails: a cancelled run never gives a passed `checks`. The check of the newest push is the one that counts. All runs of a pull request share the group: a re-run of an older run cancels the run of the newest push, thus re-run only the newest run. The full run of each day (`host-full.yml`) is not cancelled.
 
@@ -1198,5 +1205,5 @@ The last line of a test run tells what the cache did, for example `render cache 
 ## Rules for the code
 
 - Read the design before you change the code.
-- The parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware` must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.
-- Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.
+- The modules out of `flopshot.ui` (for example the parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware`) must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.
+- Each pull request: Claude reviews it, then the author merges it. A person merges the pull requests that Claude writes.

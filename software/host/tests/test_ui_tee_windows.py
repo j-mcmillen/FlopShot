@@ -24,6 +24,24 @@ from flopshot.ui import tee_settings as tee
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
+
+@pytest.fixture(autouse=True)
+def decode_in_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests run on the path of the product: the decode workers of the preview (issue
+    #367, review B3 of #384). ``tick`` reads the frames and takes the results of the workers."""
+    monkeypatch.setattr(preview_window, "DECODE_IN_WORKER", True)
+
+
+def tick(window: preview_window.PreviewWindow) -> None:
+    """One read of the frames, as the timer does. With the decode workers: wait until each
+    worker has done its frame, then one more read at the same clock takes the results."""
+    window.update_frames()
+    if window.workers:
+        for worker in window.workers.values():
+            assert worker.wait_idle(10.0)
+        window.update_frames()
+
+
 S = 1_000_000_000
 WIDTH, HEIGHT = 1280, 800
 
@@ -77,7 +95,7 @@ def open_preview(
     window.timer.stop()  # the test reads the frames itself
     window.resize(1280, 700)
     process_events()
-    window.update_frames()
+    tick(window)
     process_events()
     return window
 
@@ -228,7 +246,7 @@ def test_the_overlay_shows_the_ball_that_the_detector_finds(
     assert detector.resets >= 1
     window.feeds["a"].sequence = None  # a new frame
     rig.fake_app.frames["a"] = frame("a", 2)
-    window.update_frames()
+    tick(window)
     tee_view = window.views["a"].tee_view
     assert tee_view is not None and tee_view.state == "still" and tee_view.ball is not None
     assert all(lit is None for _, _, lit in detector.fed)  # stream frames: not lit
@@ -267,7 +285,7 @@ def test_without_the_detector_the_preview_shows_only_the_zones(
     window = open_preview(rig, monkeypatch, None)
     assert preview_window.NO_DETECTOR_TEXT in window.tee_label.text()
     window.zone_rows["a"].spins["r"].setValue(70.0)
-    window.update_frames()
+    tick(window)
     assert window.views["a"].tee_view is None
     window.views["a"].grab()
     window.close()

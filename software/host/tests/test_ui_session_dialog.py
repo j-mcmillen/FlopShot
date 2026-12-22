@@ -29,7 +29,7 @@ def test_dialog_builds_session_params(tmp_path: Path) -> None:
     qapp()
     dialog = SessionDialog(Preferences(), tmp_path / "data")
     dialog.name_edit.setText("  driver-tests ")
-    dialog.players_edit.setText("Justin, Pete,, Justin")
+    dialog.players_edit.setText("Jordan, Pete,, Jordan")
     dialog.player_combo.setCurrentText("Pete")
     dialog.clubs_edit.setText("Dr, 7i, PW")
     dialog.club_combo.setCurrentText("7i")
@@ -42,7 +42,7 @@ def test_dialog_builds_session_params(tmp_path: Path) -> None:
     assert isinstance(params, SessionParams)
     assert params.name == "driver-tests"
     assert params.data_root == tmp_path / "data"
-    assert list(params.players) == ["Justin", "Pete"]
+    assert list(params.players) == ["Jordan", "Pete"]
     assert (params.club, params.ball, params.player) == ("7i", "radar", "Pete")
     notes = params.notes
     assert (notes.location, notes.light, notes.setup, notes.text) == (
@@ -53,7 +53,7 @@ def test_dialog_builds_session_params(tmp_path: Path) -> None:
     )
     assert dialog.clubs() == ["Dr", "7i", "PW"]
     prefs = dialog.preferences()
-    assert prefs.clubs == ["Dr", "7i", "PW"] and prefs.players == ["Justin", "Pete"]
+    assert prefs.clubs == ["Dr", "7i", "PW"] and prefs.players == ["Jordan", "Pete"]
 
 
 def test_dialog_without_player_and_club(tmp_path: Path) -> None:

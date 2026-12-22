@@ -170,8 +170,8 @@ class EndToEnd:
                 return
             (dialog,) = dialogs
             dialog.name_edit.setText(name)
-            dialog.players_edit.setText("Justin, Pete")
-            dialog.player_combo.setCurrentText("Justin")
+            dialog.players_edit.setText("Jordan, Pete")
+            dialog.player_combo.setCurrentText("Jordan")
             dialog.club_combo.setCurrentText("7i")
             dialog.location_edit.setText("garage")
             box = dialog.findChild(QDialogButtonBox)
@@ -197,7 +197,7 @@ class EndToEnd:
             failed=lambda: self.proxy.state == "none",
         )
         self.folder = Path(self.proxy.session.folder)
-        assert self.proxy.params.name == name and self.proxy.params.player == "Justin"
+        assert self.proxy.params.name == name and self.proxy.params.player == "Jordan"
         self.wait(
             lambda: self.arm is not None and self.arm.can_arm and self.arm.state == "idle",
             what="the app can arm",

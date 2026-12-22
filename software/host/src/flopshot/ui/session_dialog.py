@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from flopshot.core.app import SessionParams
 from flopshot.storage.model import SessionNotes
+from flopshot.ui import style
 from flopshot.ui.keys import BALL_TYPES
 from flopshot.ui.preferences import Preferences, split_list
 
@@ -71,7 +72,7 @@ class SessionDialog(QDialog):
         root = "default (%USERPROFILE%\\FlopShot\\data)" if data_root is None else str(data_root)
         form.addRow("Data root", QLabel(root))
         self.error_label = QLabel()
-        self.error_label.setStyleSheet("color: #ff5a52;")
+        self.error_label.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};")
         form.addRow(self.error_label)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel

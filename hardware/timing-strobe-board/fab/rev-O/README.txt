@@ -13,7 +13,7 @@ Bare board (no assembly service):
 
 kit-parts-list.csv:
 - One line for each LCSC part number: references, quantity for one board, LCSC number, stock and the price read
-  from LCSC's product data on 17 December 2026, LCSC's minimum order quantity and the cost of the line.
+  from LCSC's product data on 17 and 18 December 2026, LCSC's minimum order quantity and the cost of the line.
 - The column "Optional sections" names the parts that you can leave out (cameras C and D, radar ports 1 and 2,
   sync output).
 - R21 is C25301 (2.2 ohm 5 %, in stock on 18 December 2026; C17521 had no stock). Any 0805 2.2 ohm resistor fits.

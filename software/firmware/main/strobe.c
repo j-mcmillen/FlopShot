@@ -374,6 +374,36 @@ static const char *check_armed_locked(void)
     return NULL;
 }
 
+/* The texts of check_gap_locked(), monitor_step_locked() and strobe_hold_test() name these limits as literal
+ * numbers. A change of a limit stops the build here: change the text with it. */
+_Static_assert(STROBE_GAP_MIN_US == 400, "check_gap_locked: the text names 400 us");
+_Static_assert(STROBE_BANK_MAX_MV == 15800, "monitor_step_locked: the texts name 15.8 V");
+_Static_assert(STROBE_LOW_FAULT_TIME_US == 1000000, "monitor_step_locked: the text names more than 1 s");
+_Static_assert(STROBE_BANK_EMPTY_MV == 2000, "strobe_hold_test: the texts name 2.0 V");
+
+/* The refusal texts of strobe_logic.c name these limits as literal numbers. strobe_logic.c is safety logic and does
+ * not change for this check, thus the asserts are here (this file includes strobe_logic.h and is in each build).
+ * A change of a limit stops the build here: change the text in strobe_logic.c with it. The lower limit 1 of the
+ * count ("from 1 to 16") has no constant: the code uses the literal 1. */
+_Static_assert(STROBE_COUNT_MAX == 16, "strobe_check_sequence: the text names a count from 1 to 16");
+_Static_assert(STROBE_WIDTH_MIN_US == 1 && STROBE_WIDTH_MAX_US == 40,
+               "strobe_check_sequence, strobe_check_watch_flash: the texts name a width from 1 us to 40 us");
+_Static_assert(STROBE_GAP_MIN_US == 400,
+               "strobe_check_sequence, strobe_check_watch_flash: the texts name 400 us");
+_Static_assert(STROBE_PERIOD_MAX_US == 100000, "strobe_check_sequence: the text names 100000 us");
+_Static_assert(STROBE_SEQUENCE_MAX_US == 500000, "strobe_check_sequence: the text names 500 ms and 500000 us");
+_Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600,
+               "strobe_check_arm_time: the text names 1 s to 600 s; strobe_check_extend: the text names 1 s");
+_Static_assert(STROBE_AUTO_LIMIT_MAX_S == 3600, "strobe_check_extend: the text names 3600 s");
+_Static_assert(STROBE_WATCH_PERIOD_MIN_US == 100000, "strobe_check_watch_flash: the text names 100 ms");
+_Static_assert(STROBE_BANK_MAX_MV == 15800 && STROBE_BANK_NORMAL_MIN_MV == 13000,
+               "strobe_check_arm: the texts name 15.8 V and 13.0 V");
+
+/* The texts of cmd_hold(), cmd_flashtest() and cmd_selftest() in main.c name these values of this file. */
+_Static_assert(HOLD_TICKS == 1000u * STROBE_TICKS_PER_US, "main.c: the texts of 'hold' name 1 ms");
+_Static_assert(FLASH_TEST_DELAY_US == 5000, "main.c: the help of 'flashtest' names 5 ms");
+_Static_assert(SELFTEST_TOL_NS == 1000, "main.c: the text of 'selftest' names +/- 1 us");
+
 /* R3: at least 400 us from the end of the last pulse of any kind to the start of the next. */
 static const char *check_gap_locked(void)
 {

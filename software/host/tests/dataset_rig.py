@@ -44,7 +44,7 @@ def make_session(
 def labels_json(
     club: str | None = "7i",
     ball: str | None = "normal",
-    player: str | None = "Justin",
+    player: str | None = "Jordan",
     *,
     note: str = "",
     false_trigger: bool = False,

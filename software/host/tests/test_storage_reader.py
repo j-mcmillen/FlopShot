@@ -32,7 +32,7 @@ def test_read_the_example_session() -> None:
     assert info.end_utc == "2026-12-20T19:32:05.123456Z"
     assert info.controller is not None and info.controller["fw"] == "0.4.0"
     assert info.cameras["a"] is not None and info.cameras["a"].name == "U20CAM-9281M"
-    assert info.players == ["Justin"]
+    assert info.players == ["Jordan"]
     assert info.notes.location == "Garage bay"
     assert info.counts.shots == 1 and info.counts.passed == 1
     assert [e["type"] for e in data.events] == [
@@ -65,7 +65,7 @@ def test_read_the_example_shot() -> None:
         "gain": None,
     }
     assert rec.verdict == "pass"
-    assert rec.labels.club == "7i" and rec.labels.player == "Justin"
+    assert rec.labels.club == "7i" and rec.labels.player == "Jordan"
     # radar: <i4, (n, 2), the n of shot.json
     assert rec.radar.samples is not None
     assert rec.radar.samples.dtype == np.dtype("<i4")

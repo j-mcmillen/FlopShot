@@ -102,7 +102,7 @@ def test_copy_mode(tmp_path: Path, data: tuple[Path, list[RecordSummary]]) -> No
     assert ex["labels"] == {
         "club": "7i",
         "ball": "normal",
-        "player": "Justin",
+        "player": "Jordan",
         "note": "",
         "false_trigger": False,
         "bad_capture": False,

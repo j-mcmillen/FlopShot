@@ -102,7 +102,7 @@ def test_no_warm_up_after_the_close(tmp_path: Path) -> None:
 def _rig(tmp_path: Path, ball: str | None) -> tuple[Rig, CountWarmUp]:
     rig = Rig(tmp_path)
     warm = CountWarmUp()
-    rig.core.current = Current("7i", ball, "Justin")
+    rig.core.current = Current("7i", ball, "Jordan")
     rig.core.analysis = _analysis(rig.session.folder, warm)
     return rig, warm
 

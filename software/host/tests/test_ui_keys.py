@@ -81,7 +81,7 @@ def test_other_keys_do_nothing(key: K, mods: Qt.KeyboardModifier) -> None:
 
 
 def test_mapper_sends_user_activity_first_and_stop_alone() -> None:
-    mapper = ActionMapper(lambda: 77, DEFAULT_CLUBS, ["Justin", "Pete"])
+    mapper = ActionMapper(lambda: 77, DEFAULT_CLUBS, ["Jordan", "Pete"])
     mapper.current = {"club": "7i", "ball": "normal", "player": "Pete"}
     expect = {
         Action.READY: cmd.Ready(),
@@ -94,7 +94,7 @@ def test_mapper_sends_user_activity_first_and_stop_alone() -> None:
         Action.CLUB_NEXT: cmd.SetCurrent("club", "8i"),
         Action.CLUB_PREVIOUS: cmd.SetCurrent("club", "6i"),
         Action.BALL_TOGGLE: cmd.SetCurrent("ball", "radar"),
-        Action.PLAYER_NEXT: cmd.SetCurrent("player", "Justin"),  # wraps to the first
+        Action.PLAYER_NEXT: cmd.SetCurrent("player", "Jordan"),  # wraps to the first
     }
     for action, command in expect.items():
         assert mapper.commands_for(KeyAction(action)) == [cmd.UserActivity(), command]
@@ -271,7 +271,7 @@ def test_keys_follow_the_current_values_of_the_core(rig: UiRig) -> None:
     assert app.commands[1::2] == [
         cmd.SetCurrent("club", "Dr"),
         cmd.SetCurrent("ball", "marked"),  # key T: the next ball type after "radar"
-        cmd.SetCurrent("player", "Justin"),
+        cmd.SetCurrent("player", "Jordan"),
     ]
     assert rig.window.labels_bar.current("club") == "PW"
 
