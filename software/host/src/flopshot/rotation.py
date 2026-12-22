@@ -20,6 +20,11 @@ The generator of the synthetic images does not use this module: ``flopshot.synth
 position of the unit) and ``flopshot.synth.objects.shapes`` (the objects) have their own rotation
 matrices on purpose. The generator is the independent truth for the tests of the analysis
 (``tests/test_rotation.py`` compares them).
+
+``flopshot.synth.study.marking.orient`` also keeps its own helpers (``rotvec_to_matrix``,
+``matrix_to_rotvec``, ``angle_deg``, ``quat_to_matrix``) with a different arithmetic. This module
+does not replace them: issue #375 does not name them, and a study keeps the arithmetic that made
+its results.
 """
 
 from __future__ import annotations
