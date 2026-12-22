@@ -35,7 +35,9 @@ from flopshot.analysis.detect.regions import (
     find_regions,
 )
 from flopshot.analysis.fit import nominal_r_unit_fixture
+from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
 from flopshot.analysis.types import BALL_RADIUS_M, BallObservation
+from flopshot.rotation import exp_so3, rigid_fit
 from flopshot.synth.objects.fixture import (
     BASE_TOP_M,
     SEAT_CONTACT_RADIUS_M,
@@ -524,16 +526,6 @@ def _select_four_disjoint(pairs: Sequence[_MatchedPair]) -> list[list[_MatchedPa
     return combos
 
 
-def _kabsch(src: np.ndarray, dst: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Rigid alignment dst ~ R @ src + t with det(R) = +1."""
-    mu_s = src.mean(axis=0)
-    mu_d = dst.mean(axis=0)
-    u, _, vt = np.linalg.svd((dst - mu_d).T @ (src - mu_s))
-    d = np.sign(np.linalg.det(u @ vt))
-    rot = u @ np.diag([1.0, 1.0, 1.0 if d >= 0 else -1.0]) @ vt
-    return rot, mu_d - rot @ mu_s
-
-
 def _handedness_sign(pts: np.ndarray) -> int:
     v = float(np.dot(np.cross(pts[1] - pts[0], pts[2] - pts[0]), pts[3] - pts[0]))
     return 1 if v >= 0.0 else -1
@@ -606,23 +598,20 @@ def _identify_fixture(
     if _handedness_sign(ordered_pts) != _handedness_sign(fix_pts):
         return best_four, best_perm, "mirror", None, None
 
-    r0, t0 = _kabsch(fix_pts * best_s, ordered_pts)
+    r0, t0 = rigid_fit(fix_pts * best_s, ordered_pts)
     return best_four, best_perm, None, r0, t0
 
 
-def _exp_so3(w: np.ndarray) -> np.ndarray:
-    ang = float(np.linalg.norm(w))
-    if ang < 1e-12:
-        return np.eye(3) + _skew(w)
-    k = _skew(w / ang)
-    return np.eye(3) + math.sin(ang) * k + (1.0 - math.cos(ang)) * (k @ k)
-
-
-def _skew(v: np.ndarray) -> np.ndarray:
-    return np.array(
-        [[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]],
-        dtype=np.float64,
-    )
+#: One trial for each iteration: the limit of the iterations counts each trial.
+_POSE_RULES = Rules(
+    iterations=30,
+    trials=1,
+    lam_start=1e-4,
+    lam_min=1e-9,
+    accept="<=",
+    singular="stop",
+    no_decrease="continue",
+)
 
 
 def _fit_pose(
@@ -652,7 +641,7 @@ def _fit_pose(
     r_base = r_init.copy()
 
     def residuals(vec: np.ndarray) -> np.ndarray:
-        r_cur = r_base @ _exp_so3(vec[:3])
+        r_cur = r_base @ exp_so3(vec[:3])
         t_cur = vec[3:6]
         eps = float(vec[6]) if fit_scale else 0.0
         t_cb = t_cam_b_base / (1.0 + eps)
@@ -667,61 +656,53 @@ def _fit_pose(
             pred_b[i] = cb[:2]
         return obs_all - np.vstack([pred_a, pred_b]).ravel()
 
-    res = residuals(p)
-    cost = float(np.dot(res, res))
-    lam = 1e-4
     diff = 1e-6
 
-    for _ in range(30):
-        # Refresh linearization base so w stays near 0 (exact right-perturbation Jacobian!).
-        r_base = r_base @ _exp_so3(p[:3])
-        p[:3] = 0.0
+    def jacobian(vec: np.ndarray) -> np.ndarray:
         jac = np.empty((obs_all.size, dof), dtype=np.float64)
         for k in range(dof):
             dp = np.zeros(dof, dtype=np.float64)
             dp[k] = diff
-            jac[:, k] = (residuals(p + dp) - residuals(p - dp)) / (2.0 * diff)
-        jtj = jac.T @ jac
-        rhs = -jac.T @ res
-        # residuals = obs - pred, so d(res)/dp = -d(pred)/dp; Gauss-Newton step.
-        try:
-            step = np.linalg.solve(jtj + lam * np.diag(np.diag(jtj) + 1e-12), rhs)
-        except np.linalg.LinAlgError:
-            break
-        q = p + step
-        if fit_scale and (1.0 + q[6]) <= 0.1:
-            lam *= 10.0
-            continue
-        new_res = residuals(q)
-        if not np.all(np.isfinite(new_res)):
-            lam *= 10.0
-            continue
-        new_cost = float(np.dot(new_res, new_res))
-        if new_cost <= cost:
-            p = q
-            res = new_res
-            lam = max(lam / 10.0, 1e-9)
-            if (
-                abs(cost - new_cost) <= 1e-12 * max(1.0, cost)
-                and float(np.max(np.abs(step))) < 1e-7
-            ):
-                cost = new_cost
-                break
-            cost = new_cost
-        else:
-            lam *= 10.0
+            jac[:, k] = (residuals(vec + dp) - residuals(vec - dp)) / (2.0 * diff)
+        return jac
 
-    r_fin = r_base @ _exp_so3(p[:3])
+    # The state of the fit: the residuals and the cost.
+    def linearise(vec: np.ndarray, state: tuple[np.ndarray, float]) -> Normal:
+        nonlocal r_base
+        # Refresh linearization base so w stays near 0 (exact right-perturbation Jacobian!).
+        r_base = r_base @ exp_so3(vec[:3])
+        vec[:3] = 0.0
+        jac = jacobian(vec)
+        jtj = jac.T @ jac
+        # residuals = obs - pred, so d(res)/dp = -d(pred)/dp; Gauss-Newton step.
+        return Normal(jtj, -jac.T @ state[0], np.diag(jtj) + 1e-12, state[1])
+
+    def trial(vec: np.ndarray) -> tuple[float, tuple[np.ndarray, float]] | None:
+        if fit_scale and (1.0 + vec[6]) <= 0.1:
+            return None
+        res = residuals(vec)
+        if not np.all(np.isfinite(res)):
+            return None
+        cost = float(np.dot(res, res))
+        return cost, (res, cost)
+
+    def finished(s: Step) -> str | None:
+        at_minimum = (
+            abs(s.cost_before - s.cost) <= 1e-12 * max(1.0, s.cost_before)
+            and float(np.max(np.abs(s.step))) < 1e-7
+        )
+        return "converged" if at_minimum else None
+
+    res = residuals(p)
+    start = (res, float(np.dot(res, res)))
+    fit = minimise(p, start, linearise, trial, finished, _POSE_RULES)
+    p, res = fit.p, fit.state[0]
+    r_fin = r_base @ exp_so3(p[:3])
     t_fin = p[3:6].copy()
     eps_fin = float(p[6]) if fit_scale else 0.0
     p[:3] = 0.0
     r_base = r_fin
-    jac = np.empty((obs_all.size, dof), dtype=np.float64)
-    for k in range(dof):
-        dp = np.zeros(dof, dtype=np.float64)
-        dp[k] = diff
-        jac[:, k] = (residuals(p + dp) - residuals(p - dp)) / (2.0 * diff)
-    return r_fin, t_fin, eps_fin, res, jac
+    return r_fin, t_fin, eps_fin, res, jacobian(p)
 
 
 def _failed_result(

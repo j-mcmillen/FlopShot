@@ -45,7 +45,7 @@ Stages:
    6a. The
    parameters: the centre of each sphere (2 n), the radius law (2), the light (3), the
    brightness of each image (n), and the background plane (3). The model of one sphere is the
-   model of step 6a (``shading._samples`` and ``shading._shade``).
+   model of step 6a (``shading.make_samples`` and ``shading.shade_samples``).
 3. The result for each image: the circle of the outline of its sphere (as step 6a), the
    uncertainty of its centre from the covariance of the fit (the larger eigenvalue of the
    ``x``, ``y`` part: the direction along the chain is the weak one), the part of its disc that
@@ -69,6 +69,7 @@ import numpy as np
 
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.detect import shading
+from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
 
 # --- First values (vision-design.md section 7.3, step 12) ---------------------------------------
 
@@ -88,6 +89,15 @@ COUNT_MARGIN_FRACTION = 0.03
 #: before it passes the gates, and stage 1 continues (vision-design.md section 7.3, step 12).
 RUNAWAY_FROM = 4
 RUNAWAY_RADIUS_FACTOR = 5.0
+#: The rules of the loop of the start fit (``analysis.levenberg``).
+_OUTLINE_RULES = Rules(
+    iterations=OUTLINE_ITERATIONS,
+    trials=8,
+    lam_start=1e-2,
+    lam_min=1e-9,
+    accept="<=",
+    singular="stop",
+)
 #: Stage 2: the most iterations of the first phase, the step of each centre under which a phase
 #: stops (px), and the relative decrease of the cost under which a phase stops.
 ITERATIONS = 30
@@ -97,6 +107,8 @@ COST_RTOL = 1e-5
 #: outline (faster); the second phase the grid of step 6a, at most FINE_ITERATIONS times.
 COARSE_GRID = 1
 FINE_ITERATIONS = 4
+#: The first damping of each fit of stage 2 (``_shading_rules``).
+_SHADING_LAM_START = 1e-3
 #: Stopping tolerances for the coarse first phase when followed by the fine phase.
 _COARSE_COST_RTOL = 1e-3
 _COARSE_CONVERGED_PX = 0.03
@@ -162,7 +174,7 @@ class OverlapFit:
     outline_mismatch: float
     rms_dn: float
     robust_dn: float
-    #: The pixel noise of the image inside the discs (``shading._noise_dn``).
+    #: The pixel noise of the image inside the discs (``shading.pixel_noise_dn``).
     noise_dn: float
     iterations: int
     converged: bool
@@ -232,7 +244,6 @@ def _union_fit(
     n_pts = len(pts)
     n_par = 2 * n + 2
     p = np.concatenate([centres.ravel(), [a, b]])
-    lam = 1e-2
     px_pts = np.ascontiguousarray(pts[:, 0])
     py_pts = np.ascontiguousarray(pts[:, 1])
     px_col = px_pts[:, None]
@@ -242,7 +253,6 @@ def _union_fit(
     dy_buf = np.empty((n_pts, n), dtype=np.float64)
     d_buf = np.empty((n_pts, n), dtype=np.float64)
     jtj_buf = np.empty((n_par, n_par), dtype=np.float64)
-    a_buf = np.empty((n_par, n_par), dtype=np.float64)
     g_buf = np.empty(n_par, dtype=np.float64)
     mx, my, ux, uy, inv_scale = axis.mx, axis.my, axis.ux, axis.uy, 1.0 / axis.scale
     ux_s = ux * inv_scale
@@ -268,10 +278,15 @@ def _union_fit(
         a_ = np.abs(res)
         return np.where(a_ <= OUTLINE_HUBER_PX, 1.0, OUTLINE_HUBER_PX / np.maximum(a_, 1e-9))
 
-    res, k, d, s = residuals(p)
-    w = weights(res)
-    cost = float(np.sum(w * res * res))
-    for _ in range(OUTLINE_ITERATIONS):
+    # The state of the fit: the residuals, the disc of each point, its distance from the centre
+    # of the disc, ``s`` of each disc, the weights and the cost.
+    def state_at(q: np.ndarray) -> tuple:
+        res, k, d, s = residuals(q)
+        w = weights(res)
+        return res, k, d, s, w, float(np.sum(w * res * res))
+
+    def linearise(p: np.ndarray, state: tuple) -> Normal:
+        res, k, d, s, w, cost = state
         c = p[: 2 * n].reshape(n, 2)
         bb = float(p[2 * n + 1])
         dd = np.maximum(d, 1e-9)
@@ -309,29 +324,17 @@ def _union_fit(
         g_buf[1 : 2 * n : 2] = -np.bincount(k, weights=wjy * res, minlength=n)
         g_buf[2 * n] = float(np.sum(wr))
         g_buf[2 * n + 1] = -float(np.sum(wr * jb))
-        diag_jtj = np.diag(jtj_buf) + 1e-6
-        accepted = False
-        small = False
-        for _ in range(8):
-            np.copyto(a_buf, jtj_buf)
-            a_buf.flat[:: n_par + 1] += lam * diag_jtj
-            try:
-                step = np.linalg.solve(a_buf, g_buf)
-            except np.linalg.LinAlgError:
-                break
-            q = p + step
-            r2, k2, d2, s2 = residuals(q)
-            w2 = weights(r2)
-            c2 = float(np.sum(w2 * r2 * r2))
-            if c2 <= cost:
-                p, res, k, d, s, w, accepted = q, r2, k2, d2, s2, w2, True
-                small = cost - c2 <= 1e-6 * cost
-                cost = c2
-                lam = max(lam / 10.0, 1e-9)
-                break
-            lam *= 10.0
-        if not accepted or small:
-            break
+        return Normal(jtj_buf, g_buf, np.diag(jtj_buf) + 1e-6, cost)
+
+    def trial(q: np.ndarray) -> tuple[float, tuple]:
+        state = state_at(q)
+        return state[-1], state
+
+    def finished(s: Step) -> str | None:
+        return "converged" if s.cost_before - s.cost <= 1e-6 * s.cost_before else None
+
+    fit = minimise(p, state_at(p), linearise, trial, finished, _OUTLINE_RULES)
+    p, res = fit.p, fit.state[0]
     c = p[: 2 * n].reshape(n, 2)
     robust = float(1.4826 * np.median(np.abs(res)))
     return c, float(p[2 * n]), float(p[2 * n + 1]), robust
@@ -492,20 +495,20 @@ class _PackedSamples:
 class _BallSamples:
     """Per-sphere samples for a joint shading fit."""
 
-    samples: tuple[shading._Samples, ...]
+    samples: tuple[shading.Samples, ...]
     pix_indices: tuple[np.ndarray, ...]
     across: float
     packed: _PackedSamples | None = None
 
 
 def _window_frame(
-    lens: shading._Lens, spheres: list[tuple[float, float, float]], shape: tuple[int, int]
+    lens: shading.Lens, spheres: list[tuple[float, float, float]], shape: tuple[int, int]
 ) -> tuple[list[tuple[float, float, float]], int, int, int, int, float, float, float] | None:
     """Window bounds and background-plane coordinates for ``spheres``."""
     h, w = shape
     circles = []
     for xc, yc, rc in spheres:
-        o = shading._outline(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
+        o = shading.outline_circle(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
         circles.append(o if o is not None else (xc, yc, rc))
     reach = max(c[2] for c in circles) + WINDOW_OUT_PX
     bx0 = max(0, math.floor(min(c[0] for c in circles) - reach))
@@ -548,7 +551,7 @@ class _Law:
     of the centre is ``Z |d|`` (``d`` the pinhole ray ``(xn, yn, 1)``) and the angular radius
     in pixels is ``rc = f / sqrt(dist^2 - 1)`` (the parameter of ``shading``)."""
 
-    lens: shading._Lens
+    lens: shading.Lens
     axis: _Axis
 
     def _dn(self, xc: np.ndarray, yc: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -711,8 +714,8 @@ def fit_overlap(
             return None
     if may_fit is not None and not may_fit():
         return None
-    lens = shading._Lens.of(camera_model, img.shape)
-    spheres = [shading._start_centre(lens, cx, cy, r) for cx, cy, r in circles]
+    lens = shading.Lens.of(camera_model, img.shape)
+    spheres = [shading.start_sphere(lens, cx, cy, r) for cx, cy, r in circles]
     coarse = ((COARSE_GRID, ITERATIONS),)
     got2 = None
     p_init: np.ndarray | None = None
@@ -769,11 +772,23 @@ def _with_start(fit: OverlapFit, circles: list[tuple[float, float, float]], mism
     )
 
 
+def _shading_rules(iterations: int, lam_start: float) -> Rules:
+    """The rules of one phase of ``_shading_fit``."""
+    return Rules(
+        iterations=iterations,
+        trials=10,
+        lam_start=lam_start,
+        lam_min=1e-9,
+        accept="<=",
+        singular="fail",
+    )
+
+
 def _shading_fit(
     img: np.ndarray,
     use: np.ndarray | shading.UseWindow | None,
     background: float,
-    lens: shading._Lens,
+    lens: shading.Lens,
     spheres: list[tuple[float, float, float]],
     axis: _Axis,
     phases: tuple[tuple[int, int], ...],
@@ -867,10 +882,10 @@ def _shading_fit(
     def balls_of(
         q: np.ndarray,
         grid: tuple[np.ndarray, np.ndarray],
-        sub_cache: shading._SubRayCache | None = None,
+        sub_cache: shading.SubRayCache | None = None,
     ) -> _BallSamples:
         c, rk = geometry(q)
-        smps: list[shading._Samples] = []
+        smps: list[shading.Samples] = []
         pix_idxs: list[np.ndarray] = []
         total_samp = 0
         for k in range(n):
@@ -878,7 +893,7 @@ def _shading_fit(
             idx = np.flatnonzero((px - c[k, 0]) ** 2 + (py - c[k, 1]) ** 2 <= lim * lim)
             pk = np.array([c[k, 0], c[k, 1], rk[k], 0.0, 0.0, 0.0])
             c_rays = (px_rays[0][idx], px_rays[1][idx], px_rays[2][idx])
-            s = shading._samples(
+            s = shading.make_samples(
                 lens,
                 px[idx],
                 py[idx],
@@ -893,7 +908,7 @@ def _shading_fit(
             pix_idxs.append(idx)
             total_samp += s.owner.size
         packed: _PackedSamples | None = None
-        if 0 < total_samp <= shading._SHADE_CHUNK:
+        if 0 < total_samp <= shading.SHADE_CHUNK:
             dx_l = [s.rays[0] for s in smps]
             dy_l = [s.rays[1] for s in smps]
             dz_l = [s.rays[2] for s in smps]
@@ -964,7 +979,7 @@ def _shading_fit(
         )
 
     jac_buf = np.empty((n_par, m), dtype=np.float64)
-    shade_work = shading._ShadeWork()
+    shade_work = shading.ShadeWork()
 
     def _eval_batch(
         q: np.ndarray, balls: _BallSamples, *, need_jac: bool
@@ -1005,7 +1020,7 @@ def _shading_fit(
         single_sample = balls.across == 1.0
         pkd = balls.packed
         if pkd is not None:
-            lit_idx, val_l, jl_l, jg_l = shading._shade_sparse_chunk(
+            lit_idx, val_l, jl_l, jg_l = shading.shade_samples_chunk(
                 pkd.dx,
                 pkd.dy,
                 pkd.dz,
@@ -1080,7 +1095,7 @@ def _shading_fit(
             sk = balls.samples[k]
             if not sk.n_pixels:
                 continue
-            lit_idx, val_s, jl_s, jg_s = shading._shade_sparse(
+            lit_idx, val_s, jl_s, jg_s = shading.shade_samples(
                 sk.rays[0],
                 sk.rays[1],
                 sk.rays[2],
@@ -1168,97 +1183,84 @@ def _shading_fit(
         assert jac is not None
         return jac, val
 
-    lam = 1e-3
+    lam = _SHADING_LAM_START
     converged = False
     it = 0
     jtj = np.eye(n_par)
     jtw_buf = np.empty((n_par, m), dtype=np.float64)
-    a_mat_buf = np.empty((n_par, n_par), dtype=np.float64)
     balls: _BallSamples
     grid = shading.sub_grid(phases[0][0])
+    # The model at the parameters of the last ``linearise``, and at the end of the last phase.
+    normal_val: np.ndarray | None = None
     last_val: np.ndarray | None = None
     dirty = True
-    sub_cache: shading._SubRayCache | None = (
-        None if phases[0][0] == 1 else shading._SubRayCache(lens, px, py, grid)
+    sub_cache: shading.SubRayCache | None = (
+        None if phases[0][0] == 1 else shading.SubRayCache(lens, px, py, grid)
     )
     at = geometry(p)
     phase_conv_px = CONVERGED_PX if final else _COARSE_CONVERGED_PX
     phase_cost_rtol = COST_RTOL if final else _COARSE_COST_RTOL
+
+    # The state of the fit: the model at the parameters.
+    def linearise(q: np.ndarray, _state: np.ndarray | None) -> Normal:
+        nonlocal normal_val
+        jac, val = jacobian(q, balls)
+        res = residuals(val)
+        wts = shading.huber_weights(res)
+        np.multiply(jac, wts, out=jtw_buf)
+        np.matmul(jtw_buf, jac.T, out=jtj)
+        normal_val = val
+        return Normal(jtj, jtw_buf @ res, np.diag(jtj) + 1e-12, float(np.sum(wts * res * res)))
+
+    def trial(q: np.ndarray) -> tuple[float, np.ndarray] | None:
+        if not np.all(np.isfinite(q)):
+            return None
+        _, rq = geometry(q)
+        if np.any(rq <= 1.0) or not np.all(np.isfinite(rq)):
+            return None
+        vq = model(q, balls)
+        res = residuals(vq)
+        return float(np.sum(shading.huber_weights(res) * res * res)), vq
+
+    def finished(s: Step) -> str | None:
+        nonlocal balls, at
+        # Stop early in prune passes when a sphere has clearly collapsed below the prune
+        # threshold instead of burning all remaining iterations on its ill-conditioned block.
+        if early_prune and it + s.iteration >= 6 and n >= 2:
+            amps_cur = s.p[i_a:i_b]
+            if float(np.min(amps_cur)) < 0.30 * float(np.median(amps_cur)):
+                return "prune"
+            c_cur, r_cur = geometry(s.p)
+            if _early_collapsed(lens, c_cur, r_cur):
+                return "prune"
+        # The samples of the outline band are made again after a large move.
+        cq, rq = geometry(s.p)
+        if max(float(np.max(np.abs(cq - at[0]))), float(np.max(np.abs(rq - at[1])))) > (
+            RESAMPLE_PX
+        ):
+            balls = balls_of(s.p, grid, sub_cache)
+            at = (cq, rq)
+        at_minimum = (
+            float(np.max(np.abs(s.step[:i_ab]))) < phase_conv_px
+            or s.cost_before - s.cost <= phase_cost_rtol * s.cost_before
+        )
+        return "converged" if at_minimum else None
+
     for grid_n, max_it in phases:
         grid = shading.sub_grid(grid_n)
         if grid_n != phases[0][0]:
-            sub_cache = None if grid_n == 1 else shading._SubRayCache(lens, px, py, grid)
+            sub_cache = None if grid_n == 1 else shading.SubRayCache(lens, px, py, grid)
         balls = balls_of(p, grid, sub_cache)
         at = geometry(p)
-        converged = False
-        dirty = True
-        for _ in range(max_it):
-            it += 1
-            jac, val = jacobian(p, balls)
-            res = residuals(val)
-            wts = shading._robust(res)
-            np.multiply(jac, wts, out=jtw_buf)
-            np.matmul(jtw_buf, jac.T, out=jtj)
-            g = jtw_buf @ res
-            cost = float(np.sum(wts * res * res))
-            diag_jtj = np.diag(jtj) + 1e-12
-            accepted = None
-            new_cost = cost
-            next_val: np.ndarray | None = None
-            for _ in range(10):
-                np.copyto(a_mat_buf, jtj)
-                a_mat_buf.flat[:: n_par + 1] += lam * diag_jtj
-                try:
-                    step = np.linalg.solve(a_mat_buf, g)
-                except np.linalg.LinAlgError:
-                    return None
-                q = p + step
-                if not np.all(np.isfinite(q)):
-                    lam *= 10.0
-                    continue
-                cq, rq = geometry(q)
-                if np.any(rq <= 1.0) or not np.all(np.isfinite(rq)):
-                    lam *= 10.0
-                    continue
-                vq = model(q, balls)
-                rq_res = residuals(vq)
-                new_cost = float(np.sum(shading._robust(rq_res) * rq_res * rq_res))
-                if new_cost <= cost:
-                    accepted = step
-                    p = q
-                    next_val = vq
-                    lam = max(lam / 10.0, 1e-9)
-                    break
-                lam *= 10.0
-            if accepted is None:
-                last_val = val
-                dirty = False
-                converged = True
-                break
-            dirty = True
-            last_val = next_val
-            # Stop early in prune passes when a sphere has clearly collapsed below the prune
-            # threshold instead of burning all remaining iterations on its ill-conditioned block.
-            if early_prune and it >= 6 and n >= 2:
-                amps_cur = p[i_a:i_b]
-                if float(np.min(amps_cur)) < 0.30 * float(np.median(amps_cur)):
-                    break
-                c_cur, r_cur = geometry(p)
-                if _early_collapsed(lens, c_cur, r_cur):
-                    break
-            # The samples of the outline band are made again after a large move.
-            cq, rq = geometry(p)
-            if max(float(np.max(np.abs(cq - at[0]))), float(np.max(np.abs(rq - at[1])))) > (
-                RESAMPLE_PX
-            ):
-                balls = balls_of(p, grid, sub_cache)
-                at = (cq, rq)
-            if (
-                float(np.max(np.abs(accepted[:i_ab]))) < phase_conv_px
-                or cost - new_cost <= phase_cost_rtol * cost
-            ):
-                converged = True
-                break
+        # The damping continues from phase to phase.
+        fit = minimise(p, last_val, linearise, trial, finished, _shading_rules(max_it, lam))
+        if fit.reason == "singular":
+            return None
+        p, lam = fit.p, fit.lam
+        it += fit.iterations
+        converged = fit.reason in ("converged", "no_decrease")
+        dirty = fit.reason != "no_decrease"
+        last_val = fit.state if dirty else normal_val
     # The uncertainty with the samples of the last phase (the grid of step 6a in the fine phase).
     if dirty or last_val is None:
         cq, rq = geometry(p)
@@ -1266,7 +1268,7 @@ def _shading_fit(
             balls = balls_of(p, grid, sub_cache)
         jac, val = jacobian(p, balls)
         res = residuals(val)
-        np.multiply(jac, shading._robust(res), out=jtw_buf)
+        np.multiply(jac, shading.huber_weights(res), out=jtw_buf)
         np.matmul(jtw_buf, jac.T, out=jtj)
     else:
         val = last_val
@@ -1285,7 +1287,7 @@ def _shading_fit(
     d_a, d_b, d_x, d_y = law.derivatives(p[i_ab], p[i_ab + 1], c[:, 0], c[:, 1])
     outlines = []
     for k in range(n):
-        o = shading._outline(lens, np.array([c[k, 0], c[k, 1], rk[k], 0.0, 0.0, 0.0]))
+        o = shading.outline_circle(lens, np.array([c[k, 0], c[k, 1], rk[k], 0.0, 0.0, 0.0]))
         if o is None:
             return None
         outlines.append(o)
@@ -1309,7 +1311,7 @@ def _shading_fit(
             hi_r = orr + NOISE_OUTLINE_PX
             near_outline[ly0:ly1, lx0:lx1] |= (d2 >= lo_r * lo_r) & (d2 <= hi_r * hi_r)
         smooth = inside_any & (~near_outline) & (img[by0:by1, bx0:bx1] < 255)
-        noise = shading._noise_dn(win, smooth)
+        noise = shading.pixel_noise_dn(win, smooth)
     out: list[OverlapBall] = []
     for k in range(n):
         ox, oy, orr = outlines[k]
@@ -1367,7 +1369,7 @@ def _shading_fit(
     return fit, keep, p
 
 
-def _early_collapsed(lens: shading._Lens, c_cur: np.ndarray, r_cur: np.ndarray) -> bool:
+def _early_collapsed(lens: shading.Lens, c_cur: np.ndarray, r_cur: np.ndarray) -> bool:
     """True when two spheres are close enough in distorted outline space to trigger pruning."""
     diff = c_cur[:, None, :] - c_cur[None, :, :]
     dist2 = np.sum(diff * diff, axis=2)
@@ -1377,7 +1379,7 @@ def _early_collapsed(lens: shading._Lens, c_cur: np.ndarray, r_cur: np.ndarray) 
         return False
     n = c_cur.shape[0]
     outlines = [
-        shading._outline(
+        shading.outline_circle(
             lens,
             np.array([float(c_cur[k, 0]), float(c_cur[k, 1]), float(r_cur[k]), 0.0, 0.0, 0.0]),
         )

@@ -618,12 +618,12 @@ def test_early_collapsed_uses_distorted_outline_and_handles_none(monkeypatch) ->
         width_px=1280,
         height_px=800,
     )
-    lens = shading._Lens.of(model, (800, 1280))
-    # Spheres far apart: fast pre-check returns False without calling _outline.
+    lens = shading.Lens.of(model, (800, 1280))
+    # Spheres far apart: fast pre-check returns False without calling outline_circle.
     monkeypatch.setattr(
         shading,
-        "_outline",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unexpected _outline call")),
+        "outline_circle",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unexpected outline_circle call")),
     )
     assert not overlap._early_collapsed(
         lens,
@@ -635,8 +635,8 @@ def test_early_collapsed_uses_distorted_outline_and_handles_none(monkeypatch) ->
     monkeypatch.undo()
     c_mid = np.array([[100.0, 100.0], [109.5, 100.0]])
     r_mid = np.array([40.0, 40.0])
-    out0 = shading._outline(lens, np.array([100.0, 100.0, 40.0, 0.0, 0.0, 0.0]))
-    out1 = shading._outline(lens, np.array([109.5, 100.0, 40.0, 0.0, 0.0, 0.0]))
+    out0 = shading.outline_circle(lens, np.array([100.0, 100.0, 40.0, 0.0, 0.0, 0.0]))
+    out1 = shading.outline_circle(lens, np.array([109.5, 100.0, 40.0, 0.0, 0.0, 0.0]))
     assert out0 is not None and out1 is not None
     assert math.hypot(out0[0] - out1[0], out0[1] - out1[1]) > (
         0.95 * overlap.PRUNE_STEP_D * (out0[2] + out1[2])
@@ -648,8 +648,8 @@ def test_early_collapsed_uses_distorted_outline_and_handles_none(monkeypatch) ->
     c_close = np.array([[100.0, 100.0], [108.5, 100.0]])
     assert overlap._early_collapsed(lens, c_close, r_mid)
 
-    # Degenerate _outline returning None does not crash.
-    monkeypatch.setattr(shading, "_outline", lambda *_a, **_kw: None)
+    # Degenerate outline_circle returning None does not crash.
+    monkeypatch.setattr(shading, "outline_circle", lambda *_a, **_kw: None)
     assert not overlap._early_collapsed(lens, c_close, r_mid)
 
 

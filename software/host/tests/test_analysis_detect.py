@@ -509,11 +509,12 @@ def test_a_drawn_disc_that_is_not_a_lit_sphere_keeps_the_circle_of_the_edge_fit(
 def test_the_outline_of_degenerate_sphere_parameters_gives_no_warning() -> None:
     # Review finding F9: the outline of a sphere whose cone is not an ellipse (a sphere very
     # near the camera or far from the axis) took the square root of a negative number.
-    lens = shading._Lens.of(None, (800, 1280))
+    lens = shading.Lens.of(None, (800, 1280))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert shading._outline(lens, np.array([2600.0, 400.0, 6000.0, 0.0, 0.0, 0.0])) is None
-        good = shading._outline(lens, np.array([640.0, 400.0, 50.0, 0.0, 0.0, 0.0]))
+        far = shading.outline_circle(lens, np.array([2600.0, 400.0, 6000.0, 0.0, 0.0, 0.0]))
+        assert far is None
+        good = shading.outline_circle(lens, np.array([640.0, 400.0, 50.0, 0.0, 0.0, 0.0]))
     assert good is not None and good[2] == pytest.approx(50.0, rel=1e-3)
 
 
@@ -584,9 +585,9 @@ def test_analytic_shading_jacobians_match_central_differences(
         width_px=1280,
         height_px=800,
     )
-    lens = shading._Lens.of(model, (800, 1280))
+    lens = shading.Lens.of(model, (800, 1280))
     p = np.array([xc, yc, rc, 0.35, -0.25, -0.8], dtype=np.float64)
-    o = shading._outline(lens, p)
+    o = shading.outline_circle(lens, p)
     assert o is not None
     ox, oy, orr = o
     x0, x1 = max(0, math.floor(ox - orr - 4)), min(1280, math.ceil(ox + orr + 5))
@@ -595,7 +596,7 @@ def test_analytic_shading_jacobians_match_central_differences(
     ys = np.arange(y0, y1, 2, dtype=np.float64)
     gx, gy = np.meshgrid(xs, ys)
     px, py = gx.ravel(), gy.ravel()
-    samples = shading._samples(lens, px, py, p)
+    samples = shading.make_samples(lens, px, py, p)
     val, jl, jg = shading._shade_eval(lens, samples, p, light_jac=True, geom_jac=True)
     assert jl is not None and jg is not None
     assert np.all(np.isfinite(val)) and np.max(val) > 0.1
@@ -621,7 +622,7 @@ def test_analytic_shading_jacobians_match_central_differences(
 
 
 def test_shade_sparse_batched_matches_scalar_calls() -> None:
-    lens = shading._Lens.of(None, (800, 1280))
+    lens = shading.Lens.of(None, (800, 1280))
     px = np.linspace(450.0, 750.0, 900)
     py = np.linspace(300.0, 500.0, 900)
     dx, dy, dz = lens.rays(px, py)
@@ -654,7 +655,7 @@ def test_shade_sparse_batched_matches_scalar_calls() -> None:
     w2 = np.concatenate([w, w])
     bid = np.concatenate([np.zeros(dx.size, dtype=np.intp), np.ones(dx.size, dtype=np.intp)])
 
-    b_idx, b_val, b_jl, b_jg = shading._shade_sparse(
+    b_idx, b_val, b_jl, b_jg = shading.shade_samples(
         dx2,
         dy2,
         dz2,
@@ -688,7 +689,7 @@ def test_shade_sparse_batched_matches_scalar_calls() -> None:
     assert b_jl is not None and b_jg is not None
     # Compare against separate single-sphere calls.
     for k, st in enumerate(states):
-        s_idx, s_val, s_jl, s_jg = shading._shade_sparse(
+        s_idx, s_val, s_jl, s_jg = shading.shade_samples(
             dx,
             dy,
             dz,
@@ -729,20 +730,20 @@ def test_shade_sparse_batched_matches_scalar_calls() -> None:
 
 
 def test_samples_edge_cache_does_not_alias_shifted_sub_indices() -> None:
-    lens = shading._Lens.of(None, (800, 1280))
+    lens = shading.Lens.of(None, (800, 1280))
     xs = np.arange(590.0, 695.0, dtype=np.float64)
     ys = np.arange(350.0, 455.0, dtype=np.float64)
     gx, gy = np.meshgrid(xs, ys)
     px, py = gx.ravel(), gy.ravel()
     sub = shading.sub_grid(4)
-    sub_cache = shading._SubRayCache(lens, px, py, sub)
+    sub_cache = shading.SubRayCache(lens, px, py, sub)
     edge_cache: list = [None, None]
     r = 30.0
     lim = r * 1.02 + shading.EDGE_BAND_PX + 3.0
     for cx in (640.0, 641.0, 643.0):
         p = np.array([cx, 400.0, r, 0.0, 0.0, 0.0])
         idx = np.flatnonzero((px - cx) ** 2 + (py - 400.0) ** 2 <= lim * lim)
-        cached = shading._samples(
+        cached = shading.make_samples(
             lens,
             px[idx],
             py[idx],
@@ -752,7 +753,7 @@ def test_samples_edge_cache_does_not_alias_shifted_sub_indices() -> None:
             sub_indices=idx,
             edge_cache=edge_cache,
         )
-        uncached = shading._samples(lens, px[idx], py[idx], p, sub)
+        uncached = shading.make_samples(lens, px[idx], py[idx], p, sub)
         np.testing.assert_array_equal(cached.owner, uncached.owner)
         np.testing.assert_array_equal(cached.weight, uncached.weight)
         for comp_c, comp_u in zip(cached.rays, uncached.rays, strict=True):
@@ -760,8 +761,8 @@ def test_samples_edge_cache_does_not_alias_shifted_sub_indices() -> None:
 
 
 def test_shade_sparse_chunk_handles_more_than_chunk_size_without_work() -> None:
-    lens = shading._Lens.of(None, (800, 1280))
-    n = shading._SHADE_CHUNK + 232
+    lens = shading.Lens.of(None, (800, 1280))
+    n = shading.SHADE_CHUNK + 232
     xs = np.linspace(570.0, 710.0, n)
     ys = np.linspace(330.0, 470.0, n)
     dx, dy, dz = lens.rays(xs, ys)
@@ -773,7 +774,7 @@ def test_shade_sparse_chunk_handles_more_than_chunk_size_without_work() -> None:
     cos_lo = math.cos(alpha + half_band)
     cos_hi = math.cos(alpha - half_band)
 
-    idx_c, val_c, jl_c, jg_c = shading._shade_sparse_chunk(
+    idx_c, val_c, jl_c, jg_c = shading.shade_samples_chunk(
         dx,
         dy,
         dz,
@@ -803,7 +804,7 @@ def test_shade_sparse_chunk_handles_more_than_chunk_size_without_work() -> None:
         need_geom=True,
         work=None,
     )
-    idx_s, val_s, jl_s, jg_s = shading._shade_sparse(
+    idx_s, val_s, jl_s, jg_s = shading.shade_samples(
         dx,
         dy,
         dz,
