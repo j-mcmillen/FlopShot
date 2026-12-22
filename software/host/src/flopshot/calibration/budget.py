@@ -37,6 +37,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from flopshot.rotation import rigid_fit
+
 #: The distances of the nominal shot (vision-design.md section 6.2: 0.5 m to 0.7 m).
 DISTANCES_M: tuple[float, ...] = (0.5, 0.6, 0.7)
 #: Length of the nominal shot path and its number of ball centres.
@@ -159,16 +161,6 @@ def nominal_fixture(model: StereoModel, distance_m: float) -> tuple[np.ndarray, 
     r = np.stack([u, -w, up], axis=1)
     b1 = nominal_path(model, distance_m)[0]
     return r, b1 - r @ FIXTURE_BALLS_M[0]
-
-
-def rigid_fit(src: np.ndarray, dst: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The rotation and translation that move ``src`` (N, 3) nearest to ``dst`` (Kabsch)."""
-    cs, cd = src.mean(axis=0), dst.mean(axis=0)
-    h = (src - cs).T @ (dst - cd)
-    u, _s, vt = np.linalg.svd(h)
-    d = np.sign(np.linalg.det(vt.T @ u.T))
-    r = vt.T @ np.diag([1.0, 1.0, d]) @ u.T
-    return r, cd - r @ cs
 
 
 def _speed_angles(v: np.ndarray) -> tuple[float, float, float]:

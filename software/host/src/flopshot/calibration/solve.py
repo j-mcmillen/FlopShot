@@ -70,6 +70,7 @@ from flopshot.calibration.result import (
     Reason,
     StereoResult,
 )
+from flopshot.rotation import angle_deg, skew
 
 #: The distortion models: the name and the flags of OpenCV. The analysis takes 5 coefficients
 #: (vision-design.md section 6.5); both models give 5 values.
@@ -446,10 +447,6 @@ def _stereo(
     }
 
 
-def _skew(v: np.ndarray) -> np.ndarray:
-    return np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
-
-
 def _epipolar(st: dict[str, Any], lens_a: _Lens, lens_b: _Lens) -> tuple[float, float]:
     """RMS and largest distance (px) of the corners from their epipolar lines, in the
     undistorted pixel coordinates of each camera (the two directions)."""
@@ -464,7 +461,7 @@ def _epipolar(st: dict[str, Any], lens_a: _Lens, lens_b: _Lens) -> tuple[float, 
     ub = cv2.undistortPoints(pb, lens_b.k, lens_b.dist, R=None, P=lens_b.k, criteria=crit).reshape(
         -1, 2
     )
-    f = np.linalg.inv(lens_b.k).T @ _skew(st["T"]) @ st["R"] @ np.linalg.inv(lens_a.k)
+    f = np.linalg.inv(lens_b.k).T @ skew(st["T"]) @ st["R"] @ np.linalg.inv(lens_a.k)
     ha = np.concatenate([ua, np.ones((ua.shape[0], 1))], axis=1)
     hb = np.concatenate([ub, np.ones((ub.shape[0], 1))], axis=1)
     lb = ha @ f.T  # lines in B
@@ -544,11 +541,6 @@ def _edge_mask(pts: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     c = np.array([(w - 1) / 2, (h - 1) / 2])
     r = np.linalg.norm(pts - c, axis=1) / math.hypot(w / 2, h / 2)
     return r > 0.6
-
-
-def _rotation_angle_deg(r1: np.ndarray, r2: np.ndarray) -> float:
-    c = (np.trace(r1.T @ r2) - 1.0) / 2.0
-    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
 # ---------------------------------------------------------------------------- main
@@ -1288,7 +1280,8 @@ def _jackknife(
                 1000.0 * t[0],
                 1000.0 * t[1],
                 1000.0 * t[2],
-                _rotation_angle_deg(stereo.R_unit_cam_b, st["R_unit_cam_b"]),
+                # The angle of ``R1^T R2`` (the same angle as ``R1 R2^T``).
+                angle_deg(stereo.R_unit_cam_b.T, st["R_unit_cam_b"].T),
                 e.speed_pct,
                 e.vla_deg,
                 e.hla_deg,

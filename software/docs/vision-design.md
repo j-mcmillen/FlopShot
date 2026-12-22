@@ -2204,6 +2204,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
         spinmodel.py       the spin from a model (section 8.7.2, task V4-T8)
         quality.py         step 8 and section 10
         errors.py          the formulas of section 9, for the tests and the camera geometry study
+        levenberg.py       the loop of Levenberg-Marquardt of the fits (shading.py, overlap.py, radar.py, the fixture solver); each fit has its own rules
         pipeline.py        the sequence of the steps: analyse_record, record_input
         result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
         cli.py             the command flopshot-analyse (section 12.4)
@@ -2220,7 +2221,7 @@ The live analysis of the app (section 12.3) is not in this package: it is `flops
 | `flopshot.core.analysis` (not in this package) | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 
-The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records. Task V4-T1 moved the shared functions of the first stage into `flopshot.analysis.detect.regions`; `flopshot.core.ballfind` and `flopshot.teewatch.finder` import them from there. The constants of section 6.2 are in `types.py`; `errors.py` and `flopshot.synth.constants` import them. The calibration input for synthetic sessions (values of the types of sections 6.5 and 6.6, from the rig and the geometry of the synthetic session, never from `truth.json`) comes from `flopshot.synth.calibration`. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
+The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records. Task V4-T1 moved the shared functions of the first stage into `flopshot.analysis.detect.regions`; `flopshot.core.ballfind` and `flopshot.teewatch.finder` import them from there. The constants of section 6.2 are in `types.py`; `errors.py` and `flopshot.synth.constants` import them. The rotation helpers (rotation vector, matrix, quaternion, the angle between two orientations, the rigid fit of points) are in `flopshot.rotation`, which the calibration and the benchmarks also use. The calibration input for synthetic sessions (values of the types of sections 6.5 and 6.6, from the rig and the geometry of the synthetic session, never from `truth.json`) comes from `flopshot.synth.calibration`. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
 
 ### 12.2 Main function
 

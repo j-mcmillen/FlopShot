@@ -51,7 +51,7 @@ product of the half axes) of the ellipse of the fitted sphere, as in the truth o
 ``flopshot.synth`` and the ball circle of ``annotations.json``.
 
 The quality of the fit: ``robust_dn`` (1.4826 x the median absolute grey level residual)
-divided by ``noise_dn``, the pixel noise of the image inside the ball (``_noise_dn``, from the
+divided by ``noise_dn``, the pixel noise of the image inside the ball (``pixel_noise_dn``, from the
 image alone), is ``fit_ratio``. On ``flopshot.synth`` frames it is 0.6 to 1.0 (up to 1.36 for
 a marked ball). A light law that the model does not have gives more: 6 to 9 for a Minnaert
 law with k = 0.7, 1.4 to 3.5 for k = 1.3.
@@ -61,6 +61,18 @@ circle fit removed (a tee, the seat of a fixture ball, a club) do not go into th
 (``use``).
 
 The detector (classic.py, step 6a) decides if it uses the refined circle.
+
+**The public interface of the model.** The fit of images that overlap (``overlap.py``, step 12)
+uses the same model of a sphere for each ball image. It uses only the public names of this
+module (a test makes sure of it):
+
+- ``Lens``: the lens of the frame; ``outline_circle`` and ``start_sphere``: from the parameters of
+  a sphere to the circle of its outline, and back.
+- ``make_samples`` (``Samples``, ``SubRayCache``, ``sub_grid``): the samples of the pixels.
+- ``shade_samples`` and ``shade_samples_chunk`` (``ShadeWork``, ``SHADE_CHUNK``): the light of
+  the samples and its derivatives.
+- ``huber_weights``: the robust weights; ``pixel_noise_dn``: the pixel noise of the image;
+  ``use_pixels`` (``UseWindow``): the pixels that a fit may use.
 
 The model is a first value. It fits the synthetic renderer (Lambert light from one point
 source, a smooth white ball). A real ball (dimples, not exactly Lambert, lens blur) can need a
@@ -77,6 +89,7 @@ import numpy as np
 
 from flopshot.analysis import geometry
 from flopshot.analysis.calibration import CameraModel
+from flopshot.analysis.levenberg import Normal, Rules, Step, minimise
 
 #: The grid of the samples in a pixel near the outline.
 SUPERSAMPLE = 4
@@ -92,6 +105,15 @@ HUBER_DN = 10.0
 ITERATIONS = 25
 CONVERGED_PX = 2e-3
 COST_RTOL = 1e-4
+#: The rules of the loop (``analysis.levenberg``).
+_RULES = Rules(
+    iterations=ITERATIONS,
+    trials=10,
+    lam_start=1e-3,
+    lam_min=1e-9,
+    accept="<=",
+    singular="fail",
+)
 #: The largest distance from the start centre to the refined centre, and the largest change of
 #: the radius, relative to the start radius. The circle of step 5 of a ball with a dark side
 #: can be wrong by 8 % of the radius (an edge of 190 degrees only).
@@ -146,7 +168,7 @@ class ShadedCircle:
     #: The robust standard deviation of the grey level residuals (1.4826 x their median
     #: absolute value): it ignores the marks of a marked ball.
     robust_dn: float = math.nan
-    #: The pixel noise of the ball image from the image alone (``_noise_dn``). The model fits
+    #: The pixel noise of the ball image from the image alone (``pixel_noise_dn``). The model fits
     #: if ``robust_dn`` is near this value (``fit_ratio``).
     noise_dn: float = math.nan
     #: The slopes of the background plane (grey levels for each pixel, x and y).
@@ -163,8 +185,9 @@ class ShadedCircle:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class _Lens:
-    """The lens of the frame. ``xc``, ``yc`` of the sphere are pinhole (undistorted) pixel
+class Lens:
+    """The lens of the frame (``Lens.of``: the lens of the camera, or the nominal lens for the
+    shape of the image). ``xc``, ``yc`` of the sphere are pinhole (undistorted) pixel
     coordinates of this lens."""
 
     model: CameraModel
@@ -174,11 +197,11 @@ class _Lens:
         return self.model.fx_px
 
     @staticmethod
-    def of(camera_model: CameraModel | None, shape: tuple[int, ...]) -> _Lens:
+    def of(camera_model: CameraModel | None, shape: tuple[int, ...]) -> Lens:
         h, w = shape[:2]
         if camera_model is None or (camera_model.width_px, camera_model.height_px) != (w, h):
-            return _Lens(geometry.nominal_camera_model(w, h))
-        return _Lens(camera_model)
+            return Lens(geometry.nominal_camera_model(w, h))
+        return Lens(camera_model)
 
     def rays(self, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The unit rays of the image points (the three components)."""
@@ -192,7 +215,9 @@ class _Lens:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class _Samples:
+class Samples:
+    """The samples of a group of pixels (``make_samples``)."""
+
     rays: tuple[np.ndarray, np.ndarray, np.ndarray]  # the components of the unit rays
     owner: np.ndarray  # pixel index of each sample
     weight: np.ndarray  # 1 / samples of its pixel
@@ -203,7 +228,7 @@ class _Samples:
 
 
 def _sphere_state(
-    lens: _Lens, p: np.ndarray
+    lens: Lens, p: np.ndarray
 ) -> tuple[
     tuple[float, float, float],
     tuple[float, float, float],
@@ -237,7 +262,7 @@ def _sphere_state(
     return c, (c0x, c0y, c0z), dist, sin_a, alpha, inv_r0, dalpha_r, ddist_r
 
 
-def _sphere(lens: _Lens, p: np.ndarray) -> tuple[np.ndarray, float, float]:
+def _sphere(lens: Lens, p: np.ndarray) -> tuple[np.ndarray, float, float]:
     """The centre ``C`` (camera frame, ball radius = 1), its distance and the angular radius."""
     c, _, dist, _, alpha, _, _, _ = _sphere_state(lens, p)
     return np.array(c, dtype=np.float64), dist, alpha
@@ -250,12 +275,13 @@ def sub_grid(n: int) -> tuple[np.ndarray, np.ndarray]:
     return gx.ravel(), gy.ravel()
 
 
-class _SubRayCache:
-    """Memoized sub-pixel unit rays per pixel index inside ``(px, py)``."""
+class SubRayCache:
+    """The unit rays of the samples ``sub`` in the pixels ``(px, py)``, calculated once for each
+    pixel. ``get`` takes the indices of the pixels."""
 
     def __init__(
         self,
-        lens: _Lens,
+        lens: Lens,
         px: np.ndarray,
         py: np.ndarray,
         sub: tuple[np.ndarray, np.ndarray],
@@ -298,25 +324,25 @@ class _SubRayCache:
         return px_a[cur].ravel(), py_a[cur].ravel(), pz_a[cur].ravel()
 
 
-def _samples(
-    lens: _Lens,
+def make_samples(
+    lens: Lens,
     px: np.ndarray,
     py: np.ndarray,
     p: np.ndarray,
     sub: tuple[np.ndarray, np.ndarray] | None = None,
     *,
     center_rays: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
-    sub_cache: _SubRayCache | None = None,
+    sub_cache: SubRayCache | None = None,
     sub_indices: np.ndarray | None = None,
     edge_cache: list | None = None,
-) -> _Samples:
+) -> Samples:
     """The samples of the pixels ``(px, py)`` for the sphere ``p``: a pixel near the outline is
     ``sub`` (default: the grid of ``SUPERSAMPLE`` x ``SUPERSAMPLE``), the others its centre."""
     sub_x, sub_y = (_SUB_X, _SUB_Y) if sub is None else sub
     dx, dy, dz = lens.rays(px, py) if center_rays is None else center_rays
     k = sub_x.size
     if k == 1 and float(sub_x[0]) == 0.0 and float(sub_y[0]) == 0.0:
-        return _Samples(
+        return Samples(
             (dx, dy, dz),
             np.arange(px.size, dtype=np.intp),
             np.ones(px.size, dtype=np.float64),
@@ -356,18 +382,19 @@ def _samples(
         if idx_e.size
         else np.ones(idx_c.size)
     )
-    res = _Samples(rays, owner, weight, px.size, math.sqrt(k))
+    res = Samples(rays, owner, weight, px.size, math.sqrt(k))
     if edge_slot is not None:
         edge_slot[0] = edge
         edge_slot[1] = res
     return res
 
 
-_SHADE_CHUNK = 32768
+#: The most samples of one call of ``shade_samples_chunk`` (they stay in the L2 cache).
+SHADE_CHUNK = 32768
 
 
-class _ShadeWork:
-    """Reusable L2-cache-sized workspace buffers for ``_shade_sparse_chunk``."""
+class ShadeWork:
+    """Reusable L2-cache-sized workspace buffers for ``shade_samples_chunk``."""
 
     __slots__ = (
         "b",
@@ -396,7 +423,7 @@ class _ShadeWork:
         "ndot",
     )
 
-    def __init__(self, size: int = _SHADE_CHUNK) -> None:
+    def __init__(self, size: int = SHADE_CHUNK) -> None:
         n = max(1, size)
         self.b = np.empty(n, dtype=np.float64)
         self.u_c = np.empty(n, dtype=np.float64)
@@ -430,7 +457,7 @@ class _ShadeWork:
             setattr(self, name, np.empty(n, dtype=np.float64))
 
 
-def _shade_sparse_chunk(
+def shade_samples_chunk(
     dx: np.ndarray,
     dy: np.ndarray,
     dz: np.ndarray,
@@ -464,17 +491,24 @@ def _shade_sparse_chunk(
     lrel_y: float = 0.0,
     lrel_z: float = 0.0,
     scale_light_with_dist: bool = True,
-    work: _ShadeWork | None = None,
+    work: ShadeWork | None = None,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
     tuple[np.ndarray, np.ndarray, np.ndarray] | None,
     tuple[np.ndarray, np.ndarray, np.ndarray] | None,
 ]:
-    """Sparse Lambert shading returning only lit sample indices and values/derivatives."""
+    """The light of samples for the brightness ``A = 1``, for one call of ``SHADE_CHUNK``
+    samples or less. Returns only the lit samples: their indices, their values (x the weight of
+    the sample), and the derivatives for the light (``need_light``) and for ``(xc, yc, rc)``
+    (``need_geom``).
+
+    One sphere: its values are numbers. More than one sphere: its values are arrays, and
+    ``ball_id`` gives the sphere of each sample. ``scale_light_with_dist``: the light position is
+    in units of the distance of the ball (step 6a), else in ball radii (step 12)."""
     n = dx.size
     if work is None:
-        work = _ShadeWork(n)
+        work = ShadeWork(n)
     else:
         work.ensure(n)
 
@@ -736,7 +770,7 @@ def _shade_sparse_chunk(
     return lit_idx, val_l, jl, jg
 
 
-def _shade_sparse(
+def shade_samples(
     dx: np.ndarray,
     dy: np.ndarray,
     dz: np.ndarray,
@@ -770,19 +804,19 @@ def _shade_sparse(
     lrel_y: float = 0.0,
     lrel_z: float = 0.0,
     scale_light_with_dist: bool = True,
-    work: _ShadeWork | None = None,
+    work: ShadeWork | None = None,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
     tuple[np.ndarray, np.ndarray, np.ndarray] | None,
     tuple[np.ndarray, np.ndarray, np.ndarray] | None,
 ]:
-    """Chunked sparse Lambert shading keeping working arrays within L2 cache."""
+    """``shade_samples_chunk`` for any number of samples, in parts of ``SHADE_CHUNK``."""
     n = dx.size
     if work is None:
-        work = _ShadeWork(min(n, _SHADE_CHUNK))
-    if n <= _SHADE_CHUNK:
-        return _shade_sparse_chunk(
+        work = ShadeWork(min(n, SHADE_CHUNK))
+    if n <= SHADE_CHUNK:
+        return shade_samples_chunk(
             dx,
             dy,
             dz,
@@ -825,9 +859,9 @@ def _shade_sparse(
     jg0_l: list[np.ndarray] = []
     jg1_l: list[np.ndarray] = []
     jg2_l: list[np.ndarray] = []
-    for s0 in range(0, n, _SHADE_CHUNK):
-        s1 = min(n, s0 + _SHADE_CHUNK)
-        li, vv, jl_c, jg_c = _shade_sparse_chunk(
+    for s0 in range(0, n, SHADE_CHUNK):
+        s1 = min(n, s0 + SHADE_CHUNK)
+        li, vv, jl_c, jg_c = shade_samples_chunk(
             dx[s0:s1],
             dy[s0:s1],
             dz[s0:s1],
@@ -903,13 +937,13 @@ def _shade_sparse(
 
 
 def _shade_eval(
-    lens: _Lens,
-    s: _Samples,
+    lens: Lens,
+    s: Samples,
     p: np.ndarray,
     *,
     light_jac: bool = False,
     geom_jac: bool = False,
-    work: _ShadeWork | None = None,
+    work: ShadeWork | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """The light of each pixel for ``A = 1`` and ``B = 0`` (before the limit of 255), with
     the exact derivatives for the three light parameters and for ``(xc, yc, rc)``."""
@@ -922,7 +956,7 @@ def _shade_eval(
     cos_lo = math.cos(alpha + half_band) if alpha + half_band < math.pi else -2.0
     cos_hi = math.cos(alpha - half_band) if alpha - half_band > 0.0 else 2.0
 
-    lit_idx, val_s, jl_s, jg_s = _shade_sparse(
+    lit_idx, val_s, jl_s, jg_s = shade_samples(
         dx,
         dy,
         dz,
@@ -979,7 +1013,7 @@ def _shade_eval(
 
 
 def _shade(
-    lens: _Lens, s: _Samples, p: np.ndarray, light_jac: bool = False
+    lens: Lens, s: Samples, p: np.ndarray, light_jac: bool = False
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """The light of each pixel for ``A = 1`` and ``B = 0`` (before the limit of 255), and
     (``light_jac``) its derivatives for the three light parameters (n_pixels, 3)."""
@@ -997,7 +1031,7 @@ def _kasa(points: np.ndarray) -> tuple[float, float, float]:
     return mx + cx, my + cy, math.sqrt(sol[2] + cx * cx + cy * cy)
 
 
-def _outline(lens: _Lens, p: np.ndarray) -> tuple[float, float, float] | None:
+def outline_circle(lens: Lens, p: np.ndarray) -> tuple[float, float, float] | None:
     """The circle of the outline of the sphere of ``p``: without distortion the ellipse centre
     and the square root of the product of its half axes; with distortion the least-squares
     circle through 64 points of the distorted outline (the truth of ``flopshot.synth`` uses the
@@ -1033,13 +1067,13 @@ def _outline(lens: _Lens, p: np.ndarray) -> tuple[float, float, float] | None:
     return _kasa(geometry.to_pixels(m_, xn, yn))
 
 
-def _start_centre(lens: _Lens, x: float, y: float, r: float) -> tuple[float, float, float]:
+def start_sphere(lens: Lens, x: float, y: float, r: float) -> tuple[float, float, float]:
     """The sphere parameters whose outline is the circle ``(x, y, r)`` (three steps of a
     fixed-point iteration from the circle itself; the circle itself if an outline is not an
     ellipse)."""
     xc, yc, rc = x, y, r
     for _ in range(3):
-        outline = _outline(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
+        outline = outline_circle(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
         if outline is None:
             return x, y, r
         ox, oy, orr = outline
@@ -1047,7 +1081,8 @@ def _start_centre(lens: _Lens, x: float, y: float, r: float) -> tuple[float, flo
     return xc, yc, rc
 
 
-def _robust(res: np.ndarray) -> np.ndarray:
+def huber_weights(res: np.ndarray) -> np.ndarray:
+    """The robust weights (Huber, ``HUBER_DN``) of the grey level residuals ``res``."""
     a = np.abs(res)
     return np.where(a <= HUBER_DN, 1.0, HUBER_DN / np.maximum(a, 1e-9))
 
@@ -1086,7 +1121,7 @@ def refine_circle(
     if img.ndim != 2:
         raise ValueError("refine_circle needs a 2-D image")
     h, w = img.shape
-    lens = _Lens.of(camera_model, img.shape)
+    lens = Lens.of(camera_model, img.shape)
     reach = r + WINDOW_OUT_PX
     x0, x1 = max(0, math.floor(x - reach)), min(w, math.ceil(x + reach) + 1)
     y0, y1 = max(0, math.floor(y - reach)), min(h, math.ceil(y + reach) + 1)
@@ -1121,7 +1156,7 @@ def refine_circle(
     bu, bv = (px - x) / reach, (py - y) / reach
     p = np.array(
         [
-            *_start_centre(lens, x, y, r),
+            *start_sphere(lens, x, y, r),
             0.0,
             0.0,
             0.0,
@@ -1132,11 +1167,10 @@ def refine_circle(
         ]
     )
     center_rays = lens.rays(px, py)
-    sub_cache = _SubRayCache(lens, px, py, (_SUB_X, _SUB_Y))
-    shade_work = _ShadeWork()
+    sub_cache = SubRayCache(lens, px, py, (_SUB_X, _SUB_Y))
+    shade_work = ShadeWork()
     edge_cache: list = [None, None]
     jtw_buf = np.empty((_N_PARAMS, obs.size), dtype=np.float64)
-    a_mat_buf = np.empty((_N_PARAMS, _N_PARAMS), dtype=np.float64)
 
     def model(q: np.ndarray, shade: np.ndarray) -> np.ndarray:
         return q[7] + q[8] * bu + q[9] * bv + q[6] * shade
@@ -1146,8 +1180,8 @@ def refine_circle(
         res[(val >= 255.0) & sat] = 0.0
         return res
 
-    def eval_trial(q: np.ndarray) -> tuple[float, _Samples, np.ndarray, np.ndarray]:
-        sq = _samples(
+    def samples_of(q: np.ndarray) -> Samples:
+        return make_samples(
             lens,
             px,
             py,
@@ -1156,39 +1190,23 @@ def refine_circle(
             sub_cache=sub_cache,
             edge_cache=edge_cache,
         )
-        vq = model(q, _shade_eval(lens, sq, q, work=shade_work)[0])
-        rq = residuals(vq)
-        return float(np.sum(_robust(rq) * rq * rq)), sq, vq, rq
 
-    lam = 1e-3
-    converged = False
-    it = 0
     jtj = np.eye(_N_PARAMS)
     jac = np.empty((_N_PARAMS, obs.size), dtype=np.float64)
-    jac[7] = 1.0
-    jac[8] = bu
-    jac[9] = bv
-    s_cur: _Samples | None = None
-    val_cur: np.ndarray | None = None
-    res_cur: np.ndarray | None = None
-    for it in range(1, ITERATIONS + 1):  # noqa: B007
-        if s_cur is None:
-            s_cur = _samples(
-                lens,
-                px,
-                py,
-                p,
-                center_rays=center_rays,
-                sub_cache=sub_cache,
-                edge_cache=edge_cache,
-            )
+    # The model and the residuals at the parameters of the last ``linearise``.
+    at_normal: tuple[np.ndarray, np.ndarray] | None = None
+
+    # The state of the fit: the samples, the model and the residuals at the parameters.
+    def linearise(q: np.ndarray, state: tuple[Samples, np.ndarray, np.ndarray] | None) -> Normal:
+        nonlocal at_normal
+        s_cur = samples_of(q) if state is None else state[0]
         shade, jlight, jgeom = _shade_eval(
-            lens, s_cur, p, light_jac=True, geom_jac=True, work=shade_work
+            lens, s_cur, q, light_jac=True, geom_jac=True, work=shade_work
         )
         assert jlight is not None and jgeom is not None
-        val = model(p, shade)
+        val = model(q, shade)
         res = residuals(val)
-        amp = p[6]
+        amp = q[6]
         jac[0:3] = amp * jgeom.T
         jac[3:6] = amp * jlight.T
         jac[6] = shade
@@ -1197,57 +1215,41 @@ def refine_circle(
         jac[9] = bv
         # The model is limited to 255: there its derivatives are 0.
         jac[:, val >= 255.0] = 0.0
-        wts = _robust(res)
+        wts = huber_weights(res)
         np.multiply(jac, wts, out=jtw_buf)
         np.matmul(jtw_buf, jac.T, out=jtj)
-        g = jtw_buf @ res
-        cost = float(np.sum(wts * res * res))
-        diag_jtj = np.diag(jtj) + 1e-12
-        accepted = None
-        new_cost = cost
-        next_s: _Samples | None = None
-        next_val: np.ndarray | None = None
-        next_res: np.ndarray | None = None
-        for _ in range(10):
-            np.copyto(a_mat_buf, jtj)
-            a_mat_buf.flat[:: _N_PARAMS + 1] += lam * diag_jtj
-            try:
-                step = np.linalg.solve(a_mat_buf, g)
-            except np.linalg.LinAlgError:
-                return None
-            q = p + step
-            if not np.all(np.isfinite(q)) or q[2] <= 1.0:
-                lam *= 10.0
-                continue
-            new_cost, sq, vq, rq = eval_trial(q)
-            if new_cost <= cost:
-                accepted = step
-                p = q
-                next_s, next_val, next_res = sq, vq, rq
-                lam = max(lam / 10.0, 1e-9)
-                break
-            lam *= 10.0
-        if accepted is None:
-            val_cur, res_cur = val, res
-            converged = True  # no smaller cost near this point: a minimum
-            break
-        s_cur = next_s
-        val_cur, res_cur = next_val, next_res
+        at_normal = val, res
+        return Normal(jtj, jtw_buf @ res, np.diag(jtj) + 1e-12, float(np.sum(wts * res * res)))
+
+    def trial(q: np.ndarray) -> tuple[float, tuple[Samples, np.ndarray, np.ndarray]] | None:
+        if not np.all(np.isfinite(q)) or q[2] <= 1.0:
+            return None
+        sq = samples_of(q)
+        vq = model(q, _shade_eval(lens, sq, q, work=shade_work)[0])
+        rq = residuals(vq)
+        return float(np.sum(huber_weights(rq) * rq * rq)), (sq, vq, rq)
+
+    def finished(s: Step) -> str | None:
         # Stop at the minimum: the centre does not move any more, or the cost does not
         # decrease any more. (With a saturated ball, the light parameters can drift along a
         # flat valley of the cost; the circle does not change, thus the cost rule stops it.)
-        if (
-            float(np.max(np.abs(accepted[:3]))) < CONVERGED_PX
-            or cost - new_cost <= COST_RTOL * cost
-        ):
-            converged = True
-            break
-    if val_cur is None or res_cur is None:
-        if s_cur is None:
-            s_cur = _samples(lens, px, py, p, center_rays=center_rays, sub_cache=sub_cache)
-        val_cur = model(p, _shade_eval(lens, s_cur, p, work=shade_work)[0])
-        res_cur = residuals(val_cur)
-    val, res = val_cur, res_cur
+        at_minimum = (
+            float(np.max(np.abs(s.step[:3]))) < CONVERGED_PX
+            or s.cost_before - s.cost <= COST_RTOL * s.cost_before
+        )
+        return "converged" if at_minimum else None
+
+    fit = minimise(p, None, linearise, trial, finished, _RULES)
+    if fit.reason == "singular":
+        return None
+    # No smaller cost near this point ("no_decrease") is also a minimum.
+    converged = fit.reason != "limit"
+    p = fit.p
+    if fit.reason == "no_decrease" or fit.state is None:
+        assert at_normal is not None
+        val, res = at_normal
+    else:
+        _, val, res = fit.state
     used = ~((val >= 255.0) & sat)
     n_used = int(used.sum())
     rms = float(np.sqrt(np.mean(res[used] ** 2))) if n_used else math.inf
@@ -1261,11 +1263,11 @@ def refine_circle(
     if not (math.isfinite(c_sig) and math.isfinite(r_sig)):
         c_sig = r_sig = math.inf
     win_img = img[y0:y1, x0:x1]
-    noise = _noise_dn(
+    noise = pixel_noise_dn(
         win_img.astype(np.float64),
         (r2_map < (SMOOTH_FRACTION * r) ** 2) & (win_img < 255),
     )
-    outline = _outline(lens, p)
+    outline = outline_circle(lens, p)
     if outline is None:
         return None
     ox, oy, orr = outline
@@ -1280,7 +1282,7 @@ def refine_circle(
         centre_sigma_px=c_sig,
         r_sigma_px=r_sig,
         pixels=n_used,
-        iterations=it,
+        iterations=fit.iterations,
         converged=converged,
         robust_dn=robust_dn,
         noise_dn=noise,
@@ -1288,7 +1290,7 @@ def refine_circle(
     )
 
 
-def _noise_dn(window: np.ndarray, smooth: np.ndarray) -> float:
+def pixel_noise_dn(window: np.ndarray, smooth: np.ndarray) -> float:
     """The standard deviation of the pixel noise (grey levels) in the pixels ``smooth`` of
     ``window``, from the image alone (after Immerkaer 1996): the response of the 3 x 3 kernel
     ``[[1, -2, 1], [-2, 4, -2], [1, -2, 1]]`` removes a plane and most of a smooth shading; for

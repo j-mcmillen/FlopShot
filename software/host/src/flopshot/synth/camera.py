@@ -1,8 +1,12 @@
 """Lens, sensor and the two cameras (vision-frames.md sections 4 and 5, vision-design.md 6.5).
 
-``CameraModel`` has exactly the fields of ``CameraModel`` in vision-design.md section 6.5.
-Vision 3 (camera calibration, tasks V3-T1 and V3-T2) and Vision 4 (``flopshot.analysis``) own
-the final type. Until then this module defines it with the same field names.
+``CameraModel`` has exactly the fields of ``CameraModel`` in vision-design.md section 6.5. The
+type of the analysis is ``flopshot.analysis.calibration.CameraModel``. There are two copies of the
+lens distortion and of its inverse on purpose: ``CameraModel.distort`` and ``undistort`` here, and
+the functions with the same names in ``flopshot.analysis.geometry`` (a decision of the owner,
+issue #375). The generator of the synthetic images is the independent truth for the tests of the
+analysis, thus neither copy imports the other. ``tests/test_lens_distortion_copies.py`` compares
+the two over the image and over the lenses that the project uses.
 
 Projection (vision-frames.md section 4.3) with the lens distortion of OpenCV, order
 k1, k2, p1, p2, k3. Image coordinates: (0, 0) is the centre of the top-left pixel, x to the
