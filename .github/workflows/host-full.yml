@@ -49,11 +49,6 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       FLOPSHOT_TEST_RENDER_CACHE: ${{ inputs.render_cache == 'off' && 'off' || format('{0}/software/host/.render-cache', github.workspace) }}
-      # The runners have different processors. OpenBLAS has different code for a processor with
-      # AVX-512, and the last bits of a product of matrices are then different. The geometry of a
-      # scene, and thus the key of a frame, has these bits. One code (AVX2, which each runner has)
-      # gives the same keys on each runner.
-      OPENBLAS_CORETYPE: Haswell
       # The tests of the tier "Full" only (the new render of the core set) run here.
       FLOPSHOT_TESTS_TIER: full
     defaults:

@@ -1254,8 +1254,6 @@ def test_each_group_of_a_workflow_uses_the_joined_cache(
     for name in groups:
         steps = jobs[name]["steps"]
         assert "/software/host/.render-cache" in jobs[name]["env"][render_cache.ENV_FOLDER]
-        # The same code for the products of matrices on each processor: else the keys differ.
-        assert jobs[name]["env"]["OPENBLAS_CORETYPE"] == "Haswell"
         uses = [s.get("uses", "") for s in steps]
         runs = [i for i, s in enumerate(steps) if "uv run pytest" in s.get("run", "")]
         assert len(runs) == 2  # the test files without and with the user interface
