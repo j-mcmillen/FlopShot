@@ -1,5 +1,6 @@
-"""Board outline of the current revision (rev O, second layout), shared by pcbgen.py, route.py, finish.py, pcbcheck.py
-and measure.py. All board coordinates in the scripts are millimetres from the board's top-left corner, front view, y down.
+"""Board outline of the current revision (rev O, second layout), shared by pcbgen.py, route.py, finish.py, pcbcheck.py,
+netcheck.py, positions.py, shading.py, twolayer_check.py and fab.sh. All board coordinates in the scripts are
+millimetres from the board's top-left corner, front view, y down.
 
 Second layout (owner's decision of 18 December 2026): the board hangs between the cameras the right way up, so the IR
 emitters are at the TOP edge, camera ports A and C at the RIGHT edge (camera A side), B and D at the LEFT edge, and the
