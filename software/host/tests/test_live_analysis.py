@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import EXAMPLE
 from core_rig import Rig, ball_image
+from helpers import EXAMPLE
 
 from flopshot.analysis import cli as analyse_cli
 from flopshot.core import analysis as live

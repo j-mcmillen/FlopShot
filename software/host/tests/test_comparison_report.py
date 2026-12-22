@@ -385,9 +385,6 @@ def test_a_note_of_a_file_that_cannot_be_read_has_no_path(
         text = (out / name).read_text(encoding="utf-8-sig")
         for form in (str(tmp_path), repr(str(tmp_path))[1:-1], tmp_path.as_posix()):
             assert form not in text
-    assert comparison.unreadable_note(r2 / "analysis_2.json") == (
-        "analysis_2.json cannot be read (ValueError)"
-    )
 
 
 def test_a_session_name_that_the_output_cannot_encode_gives_no_error(

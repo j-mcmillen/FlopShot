@@ -19,8 +19,10 @@ For each shot record of the session (or of ``--records``):
 
 - It reads the best result of the record (``flopshot.storage.results.best_result``, section
   12.2): the result with the highest ``analysis_version`` (compared as version numbers), then
-  the highest ``run``. A file that it cannot read, a file of a later format and a file whose
-  ``analysis_version`` is not a version number do not count; the line of the record tells it.
+  the highest ``run``. A file that it cannot read or use, a file of a later format and a file
+  whose ``analysis_version`` is not a version number do not count: the next file then counts,
+  and the line of the record tells it. A result that the rule of the values refuses (below)
+  counts: an older result does not go in its place.
 - It converts the result with the rule of the values of the OpenGolfSim output
   (``flopshot.output.shotvalues.decide_shot``, with the options of this command:
   ``value_rules``) and sends it with ``OpenGolfSimOutput.send_now`` (one connection for each
@@ -257,12 +259,23 @@ class CurrentResult:
     later_format: bool = False
 
 
+def _check_content(file: ResultFile) -> None:
+    """The check of this command for ``best_result``: the rule of the values can read the
+    content. Only an error counts, not a refusal: a refused result (for example a failed
+    result) stays the current result, and an older result does not go in its place."""
+    rules = SendRules(allow_estimated=True, missing_hla_as_zero=True, spin_if_none_rpm=0.0)
+    decide_shot(file.data or {}, value_rules(rules), analysis_file=file.path.name)
+
+
 def current_result(record_dir: Path) -> CurrentResult:
     """The best result of the record (``flopshot.storage.results.best_result``, section 12.2),
     with a note for each file that does not count."""
-    best = best_result(record_dir)
+    best = best_result(record_dir, _check_content)
     notes = [
-        *(f"{f.path.name} cannot be read ({f.problem})" for f in best.unreadable),
+        *(
+            f"{f.path.name} cannot be read ({f.problem})"
+            for f in (*best.unreadable, *best.unusable)
+        ),
         *(
             f"{f.path.name} is from a newer format that this program cannot read"
             for f in best.later_format

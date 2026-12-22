@@ -13,6 +13,7 @@ Line rules (controller link, sections 2 and 7.1):
 from __future__ import annotations
 
 import contextlib
+import re
 import select
 import socket
 import threading
@@ -33,6 +34,29 @@ SERIAL_TX_BUFFER = 1 << 16
 
 class TransportError(Exception):
     """The port is not open, or it disappeared."""
+
+
+#: An address with ``:`` in brackets or a host without ``:``, then ``:`` and the port.
+_HOST_PORT = re.compile(r"(?:\[([^\s\[\]]*:[^\s\[\]]*)\]|([^\s\[\]:]+)):([0-9]{1,5})")
+
+
+def parse_host_port(text: str) -> tuple[str, int]:
+    """Read ``HOST:PORT``. The one rule for each command and option of the app (issue #361).
+
+    - The host is mandatory. An IPv6 address is in brackets, as in a URL: ``[::1]:7878``.
+    - The port has the digits 0 to 9 only (1 to 5 digits) and is from 1 to 65535.
+    - White space round the text is ignored. White space in the text is refused.
+
+    Returns the host (an IPv6 address without the brackets) and the port. Raises
+    ``ValueError`` with a text for the user.
+    """
+    match = _HOST_PORT.fullmatch(text.strip())
+    if match is None or not 1 <= int(match.group(3)) <= 65535:
+        raise ValueError(
+            "expected HOST:PORT with a port from 1 to 65535, for example 127.0.0.1:7878 or "
+            f"[::1]:7878, got {text!r}"
+        )
+    return match.group(1) or match.group(2), int(match.group(3))
 
 
 class LineSplitter:
@@ -249,11 +273,8 @@ class TcpTransport(Transport):
 
     @classmethod
     def from_spec(cls, spec: str) -> TcpTransport:
-        """Make it from ``host:port``."""
-        host, sep, port = spec.rpartition(":")
-        if not sep or not host or not port.isdigit():
-            raise ValueError(f"expected host:port, got {spec!r}")
-        return cls(host, int(port))
+        """Make it from ``HOST:PORT`` (``parse_host_port``). Raises ``ValueError``."""
+        return cls(*parse_host_port(spec))
 
     @property
     def name(self) -> str:

@@ -118,7 +118,7 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
     ``store``: the preference store. The factory reads the rotation of each camera from it at
     the start of each session (cameras/rotation.py)."""
     from flopshot.core.app import CaptureApp
-    from flopshot.link.transport import SerialTransport, TcpTransport
+    from flopshot.link.transport import SerialTransport, TcpTransport, parse_host_port
 
     if options.play is not None and not options.sim:
         from flopshot.sim.play import PLAY_SIM_ONLY
@@ -167,9 +167,8 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
 
     def factory(params: Any, listeners: Sequence[Listener]) -> Any:
         if options.tcp:
-            host, _, port = options.tcp.rpartition(":")
-            # The entry point checks the port; an error here is shown as a failed start.
-            transport: Any = TcpTransport(host or "127.0.0.1", int(port))
+            # The entry point checks the text; an error here is shown as a failed start.
+            transport: Any = TcpTransport(*parse_host_port(options.tcp))
         else:
             assert options.port is not None
             transport = SerialTransport(options.port)

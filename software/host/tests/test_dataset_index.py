@@ -8,8 +8,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLE
 from dataset_rig import add_missed, add_shot, make_session, snapshot, write_json
+from helpers import EXAMPLE
 
 from flopshot.dataset.index import DataIndex, Filter, apply, local_date
 from flopshot.storage.lock import LOCK_FILE, SessionLock

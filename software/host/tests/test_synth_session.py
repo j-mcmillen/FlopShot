@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import ANALYSIS_FILE_PATTERNS, EXAMPLE
+from helpers import ANALYSIS_FILE_PATTERNS, EXAMPLE
 
 from flopshot.core.checks import run_checks
 from flopshot.dataset import (

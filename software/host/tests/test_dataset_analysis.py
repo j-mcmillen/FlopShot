@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLE
 from dataset_rig import (
     ANALYSIS_JSON,
     add_analysis,
@@ -20,6 +20,7 @@ from dataset_rig import (
     value_object,
     write_json,
 )
+from helpers import EXAMPLE
 
 from flopshot.dataset import analysis_index as ai
 from flopshot.dataset.analysis_index import (
@@ -311,7 +312,7 @@ MANY_DIGITS = "9" * 400
 def _odd_result(folder: Path, case: str) -> None:
     """A result file whose content gave an error that stopped the read of the session."""
     path = folder / "analysis.json"
-    if case == "version":  # a version text that ``int`` refuses (the test gives the error)
+    if case == "version":  # a version text that ``int`` refuses (the test sets its limit)
         write_json(path, analysis_json(2, analysis_version="1" * 5000))
     elif case == "deep":  # the JSON reader gives RecursionError
         path.write_text("[" * 200_000, encoding="utf-8")
@@ -325,27 +326,23 @@ def _odd_result(folder: Path, case: str) -> None:
 @pytest.mark.parametrize("threads", [1, 4])
 @pytest.mark.parametrize("case", ["version", "deep", "value", "confidence"])
 def test_the_content_of_a_result_file_never_stops_the_read_of_a_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, threads: int
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    case: str,
+    threads: int,
 ) -> None:
     """R1: one good record and one record with such a file. Both are in the index."""
     import flopshot.dataset.index as ix
 
     monkeypatch.setattr(ix, "PARALLEL_MIN", 1)  # the read threads also for a small session
     if case == "version":
-        # ``int`` refuses a text of more than 4300 digits (ValueError) only while the limit of
-        # the interpreter is on, and a library can change that limit for the process (seen on
-        # the Windows runner of CI: there the text was read as a number). Thus the test gives
-        # the error itself: the version of the odd file always gives ValueError.
-        import flopshot.dataset.analysis_index as ai
-
-        real_key = ai.version_key
-
-        def key(text: object) -> object:
-            if isinstance(text, str) and len(text) > 4300:
-                raise ValueError("Exceeds the limit (4300 digits) for integer string conversion")
-            return real_key(text)
-
-        monkeypatch.setattr(ai, "version_key", key)
+        # ``int`` refuses a text of more than 4300 digits only while the limit of the
+        # interpreter is on, and a library can change that limit for the process (seen on the
+        # Windows runner of CI: there the text was read as a number). Thus the test sets it.
+        limit = sys.get_int_max_str_digits()
+        request.addfinalizer(lambda: sys.set_int_max_str_digits(limit))
+        sys.set_int_max_str_digits(4300)
     s = make_session(tmp_path)
     add_analysis(add_shot(s, 1))
     bad = add_shot(s, 2)
@@ -359,8 +356,9 @@ def test_the_content_of_a_result_file_never_stops_the_read_of_a_session(
     assert r2.analysis.files == ("analysis.json",) and not r2.analysis.transient
     if case == "version":
         assert r2.shot_data.result is None
-        assert r2.analysis.notes == ("analysis.json cannot be read (ValueError)",)
-        assert r2.shot_data.headline == "No shot data: analysis.json cannot be read (ValueError)"
+        (note,) = r2.analysis.notes
+        assert note.startswith("analysis.json does not count: its analysis_version '111")
+        assert note.endswith("' is not a version number")
     elif case == "deep":
         assert r2.shot_data.result is None
         assert r2.analysis.notes == ("analysis.json cannot be read (RecursionError)",)

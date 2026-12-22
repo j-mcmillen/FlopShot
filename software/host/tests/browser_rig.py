@@ -9,7 +9,7 @@ from typing import Any
 
 import shiboken6
 from browser_fake import FakeData
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 from PySide6.QtCore import QObject, Signal
 from ui_rig import process_events, qapp
 

@@ -735,7 +735,7 @@ class CalibrationManager:
                 log.exception("calibration: the solve job of calibration %s failed", cal_num)
                 return epoch, cal_num, exc
 
-        self.core._disk_jobs.submit(TAG_CAL_SOLVE, job_of_epoch)
+        self.core._calibration_jobs.submit(TAG_CAL_SOLVE, job_of_epoch)
 
     def mark_record(self, record: Any) -> None:
         """Issue #76 (review F12 of #202): a shot or missed-shot record gets the field
@@ -802,7 +802,7 @@ class CalibrationManager:
                 cam_cal = self._state_cam_cal or self._camera_values
                 fdef = self._state_fdef
                 epoch = self._state_epoch
-                self.core._disk_jobs.submit(
+                self.core._calibration_jobs.submit(
                     TAG_CAL_PRESENCE,
                     lambda: (
                         epoch,
@@ -836,7 +836,7 @@ class CalibrationManager:
                 sc_id = self.session_calibration.session_calibration_id
                 cur = {"a": la, "b": lb}
                 kwargs = self._movement_arguments()
-                self.core._disk_jobs.submit(
+                self.core._calibration_jobs.submit(
                     TAG_CAL_MOVE,
                     lambda: check_movement(refs, cur, session_calibration_id=sc_id, **kwargs),
                 )
@@ -878,7 +878,7 @@ class CalibrationManager:
             res = check_movement(refs, cur, session_calibration_id=sc_id, **kwargs)
             return record.number, record.kind, res
 
-        self.core._disk_jobs.submit(TAG_CAL_SHOT_MOVE, job)
+        self.core._calibration_jobs.submit(TAG_CAL_SHOT_MOVE, job)
 
     def _queue_write_movement(
         self,
