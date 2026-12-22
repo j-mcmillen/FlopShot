@@ -12,7 +12,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import EXAMPLE, ClientFactory, drain, record_of, wait_item
+from conftest import ClientFactory
+from helpers import EXAMPLE, drain, record_of, wait_item
 
 from flopshot.link.client import LineReceived, LinkClient
 from flopshot.link.linklog import read_link_log

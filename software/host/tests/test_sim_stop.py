@@ -923,7 +923,7 @@ def test_stop_order_over_tcp_with_delays(
     import queue
     import time
 
-    from conftest import drain
+    from helpers import drain
 
     from flopshot.link.client import LineReceived, LinkClient
     from flopshot.link.protocol import Ack, Shot, ShotEnd, State

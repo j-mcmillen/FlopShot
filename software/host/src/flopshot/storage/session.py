@@ -29,10 +29,13 @@ import dataclasses
 import logging
 import os
 import platform
+import re
 import threading
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +55,7 @@ from flopshot.storage.model import (
     SessionInfo,
     SessionNotes,
 )
+from flopshot.storage.results import parse_analysis_file_name
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +91,20 @@ def _utc_text(dt: datetime) -> str:
         raise ValueError("start must be a time with a time zone")
     delta = dt.astimezone(UTC) - datetime(1970, 1, 1, tzinfo=UTC)
     return format_utc_us((delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds)
+
+
+@dataclass(frozen=True, slots=True)
+class _CompletePartial:
+    """A ``.partial`` folder with a complete record: only the rename did not occur."""
+
+    path: Path
+    final: Path
+    what: str
+    """The record in the messages, for example ``record 1 (shot)``."""
+    event: Callable[[], object]
+    """Adds the event of the completion."""
+    record: int | None = None
+    """The number of a shot or missed-shot record; None for a calibration record."""
 
 
 class Session:
@@ -366,59 +384,64 @@ class Session:
     def complete_partial_records(self) -> list[int]:
         """Rename each ``.partial`` record whose main JSON file exists and is valid.
 
-        The writer writes shot.json or missed.json last, after it wrote and fsynced all other
-        files. Thus such a folder is complete; only its rename did not occur (a stop of the app,
-        or a rename that Windows refused). For each completed record a ``record`` event with
-        ``"recovered": true`` is added. Returns the numbers. Call it only while no storage
-        writer of this session runs (``open`` and ``end`` call it).
+        The writer writes shot.json, missed.json or calibration.json last, after it wrote and
+        fsynced all other files. Thus such a folder is complete; only its rename did not occur
+        (a stop of the app, or a rename that Windows refused). For each completed record a
+        ``record`` event (a calibration record: a ``calibration`` event) with
+        ``"recovered": true`` is added. Returns the numbers of the shot and missed-shot
+        records. Call it only while no storage writer of this session runs (``open`` and
+        ``end`` call it).
         """
+        done: list[int] = []
+        for item in self._complete_partials():
+            if item.final.exists():
+                log.warning("%s: %s exists; the .partial folder stays", item.path, item.final.name)
+                continue
+            try:
+                rename_with_retry(item.path, item.final)
+            except OSError as exc:
+                text = f"{item.what} stays .partial: {exc}"
+                log.warning("%s", text)
+                self._event_error(text)
+                continue
+            fsync_dir(item.final.parent)
+            if item.record is not None:
+                done.append(item.record)
+            try:
+                item.event()
+            except (OSError, ValueError):
+                log.exception("could not write the completion event of %s", item.final.name)
+        return done
+
+    def _complete_partials(self) -> Iterator[_CompletePartial]:
+        """The ``.partial`` folders that are complete: the records, then the calibrations."""
         from flopshot.storage.reader import list_records
 
-        done: list[int] = []
         for ref in list_records(self.folder, partial=True):
             verdict = _complete_record_verdict(ref.path, ref.number, ref.kind)
             if verdict is False:
                 continue
-            final = names.record_path(self.folder, ref.number, ref.kind)
-            if final.exists():
-                log.warning("%s: %s exists; the .partial folder stays", ref.path, final.name)
-                continue
-            try:
-                rename_with_retry(ref.path, final)
-            except OSError as exc:
-                text = f"record {ref.number} ({ref.kind}) stays .partial: {exc}"
-                log.warning("%s", text)
-                self._event_error(text)
-                continue
-            fsync_dir(self.records_dir)
-            done.append(ref.number)
-            try:
-                self.events.record(ref.number, ref.kind, verdict, recovered=True)
-            except (OSError, ValueError):
-                log.exception("could not write the record event of %s", final.name)
+            yield _CompletePartial(
+                ref.path,
+                names.record_path(self.folder, ref.number, ref.kind),
+                f"record {ref.number} ({ref.kind})",
+                partial(self.events.record, ref.number, ref.kind, verdict, recovered=True),
+                record=ref.number,
+            )
         cal_dir = self.folder / names.CALIBRATIONS_DIR
-        if cal_dir.is_dir():
-            for entry in sorted(cal_dir.iterdir()):
-                parsed = names.parse_calibration_folder(entry.name)
-                if parsed is None or not parsed.partial or not entry.is_dir():
-                    continue
-                cal_status = _complete_calibration_status(entry, parsed.number)
-                if cal_status is False:
-                    continue
-                final = names.calibration_path(self.folder, parsed.number)
-                if final.exists():
-                    continue
-                try:
-                    rename_with_retry(entry, final)
-                except OSError as exc:
-                    self._event_error(f"calibration {parsed.number} stays .partial: {exc}")
-                    continue
-                fsync_dir(cal_dir)
-                try:
-                    self.events.calibration(parsed.number, cal_status, recovered=True)
-                except (OSError, ValueError):
-                    log.exception("could not write calibration event of %s", final.name)
-        return done
+        for entry in sorted(cal_dir.iterdir()) if cal_dir.is_dir() else ():
+            parsed = names.parse_calibration_folder(entry.name)
+            if parsed is None or not parsed.partial or not entry.is_dir():
+                continue
+            status = _complete_calibration_status(entry, parsed.number)
+            if status is False:
+                continue
+            yield _CompletePartial(
+                entry,
+                names.calibration_path(self.folder, parsed.number),
+                f"calibration {parsed.number}",
+                partial(self.events.calibration, parsed.number, status, recovered=True),
+            )
 
     def _event_error(self, text: str) -> None:
         try:
@@ -573,23 +596,47 @@ def _complete_record_verdict(path: Path, number: int, kind: str) -> str | None |
     return verdict if isinstance(verdict, str) else None
 
 
-def remove_stale_temp_files(session_folder: Path) -> list[Path]:
-    """Remove the temporary files of atomic rewrites that a stop of the app left.
+_TEMP_NAME_RE = re.compile(r"(.+)\.[0-9a-f]{8}\.tmp")
+"""``<final name>.<id>.tmp``: the temporary name of ``write_json_atomic`` and of
+``write_analysis_file``."""
 
-    ``session.json.<id>.tmp``, ``records/*/labels.json.<id>.tmp`` and
-    ``records/*/annotations.json.<id>.tmp`` (format section 5.9.9). The old file is complete
-    in that case, so nothing is lost. Orphan ``.tmp`` files are kept (they can contain the only
-    copy of a frame). Call it only while the session lock is held.
+
+def _is_added_file_temp(name: str) -> bool:
+    """True for the temporary name of an analysis result file or of ``movement.json``."""
+    m = _TEMP_NAME_RE.fullmatch(name)
+    if m is None:
+        return False
+    return m.group(1) == "movement.json" or parse_analysis_file_name(m.group(1)) is not None
+
+
+def remove_stale_temp_files(session_folder: Path) -> list[Path]:
+    """Remove the temporary files that a stop of the app left (format section 3).
+
+    ``session.json.<id>.tmp``, and in the record folders ``labels.json.<id>.tmp``,
+    ``annotations.json.<id>.tmp`` (format section 5.9.9), ``analysis.json.<id>.tmp`` and
+    ``analysis_<n>.json.<id>.tmp`` (section 12.2, step 4) and ``movement.json.<id>.tmp``
+    (section 6.5). For a file that a program changes, the old file is complete. An analysis
+    result or a movement check that a stop interrupted can be made again. For these two, the
+    function removes only the names that the program writes (``_is_added_file_temp``).
+    Orphan ``.tmp`` files are kept (they can contain the only copy of a frame). Call it only
+    while the session lock is held: a program that writes an analysis result holds it too.
     """
     folder = Path(session_folder)
     removed: list[Path] = []
+    added = (  # a wide pattern: the name of each file is examined
+        f"{names.RECORDS_DIR}/*/analysis*.json.*.tmp",
+        f"{names.RECORDS_DIR}/*/movement.json.*.tmp",
+    )
     patterns = (
         f"{names.SESSION_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.LABELS_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.ANNOTATIONS_JSON}.*.tmp",
+        *added,
     )
     for pattern in patterns:
         for path in folder.glob(pattern):
+            if pattern in added and not _is_added_file_temp(path.name):
+                continue
             try:
                 path.unlink()
             except OSError:

@@ -385,7 +385,7 @@ def test_settings_window_reads_and_changes_the_sim_settings(e2e: EndToEnd) -> No
     assert [line for line in lines if line.startswith("set ")] == ["set flash_count 4"]
 
     window.send(cmd.ChangeSetting("flash_count", 99))  # outside the range: the sim refuses
-    refusal = "Refused: flash_count must be from 1 to 16."
+    refusal = "Refused: The value must be a whole number in the range that 'get' shows."
     e2e.wait(lambda: refusal in window.message_label.text(), what="the refusal text")
     assert refusal in tab.status.text()
     e2e.wait(lambda: "set flash_count 99" in e2e.sent(), what="set flash_count 99")

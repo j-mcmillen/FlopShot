@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import gc
 import os
-import queue
-import time
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
 import tiers
 
-from flopshot.link.client import LineReceived, LinkClient
+# Hooks of pytest: the setup time of the shared fixtures, for the light list (tests/tiers.py).
+from shared_setup import pytest_fixture_setup, pytest_runtest_setup  # noqa: F401
+
+from flopshot.link.client import LinkClient
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer
 
@@ -48,26 +48,37 @@ def render_cache_of_the_module(request: pytest.FixtureRequest) -> Iterator[None]
         yield
 
 
+#: The key of the counts of the render cache in the output of a worker of ``pytest-xdist``.
+RENDER_COUNTS = "flopshot_render_cache"
+#: In the controller of ``pytest-xdist``: the counts of each worker that ended normally.
+_counts_of_workers: list[dict[str, int]] = []
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """A worker of ``pytest-xdist`` gives the counts of its render cache to the controller."""
+    output = getattr(session.config, "workeroutput", None)
+    if output is not None:
+        import render_cache
+
+        output[RENDER_COUNTS] = render_cache.counts()
+
+
+@pytest.hookimpl(optionalhook=True)  # a hook of pytest-xdist
+def pytest_testnodedown(node: Any) -> None:
+    """The controller keeps the counts of a worker. A worker that crashed has no output."""
+    counts = getattr(node, "workeroutput", {}).get(RENDER_COUNTS)
+    if counts:
+        _counts_of_workers.append(counts)
+
+
 def pytest_terminal_summary(terminalreporter: Any) -> None:
-    """One line about the cache of the rendered frames, if a test used it."""
+    """One line about the cache of the rendered frames, if a test used it: the sum of all the
+    processes of the run (a worker that crashed is not in the sum)."""
     import render_cache
 
-    text = render_cache.summary()
+    text = render_cache.summary(_counts_of_workers)
     if text:
         terminalreporter.write_line(text)
-
-
-EXAMPLE = (
-    Path(__file__).resolve().parents[2]
-    / "docs"
-    / "examples"
-    / "shot-record"
-    / "2026-12-20_143005_example"
-)
-
-#: Name patterns of the files that the analysis adds to a complete record (shot record format,
-#: section 12). The storage writer does not write them with the record.
-ANALYSIS_FILE_PATTERNS = ("analysis*.json",)
 
 
 @pytest.fixture
@@ -97,35 +108,6 @@ def make_client() -> Iterator[ClientFactory]:
     yield make
     for c in clients:
         c.stop()
-
-
-def wait_item(q: queue.Queue, pred: Callable[[Any], bool], timeout: float = 5.0) -> Any:
-    """The first item of the queue for which ``pred`` is true. Fails after ``timeout``."""
-    deadline = time.monotonic() + timeout
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            pytest.fail("the expected item did not arrive")
-        try:
-            item = q.get(timeout=remaining)
-        except queue.Empty:
-            continue
-        if pred(item):
-            return item
-
-
-def record_of(kind: type) -> Callable[[Any], bool]:
-    """A predicate for ``wait_item``: a received line with a record of this type."""
-    return lambda it: isinstance(it, LineReceived) and isinstance(it.item, kind)
-
-
-def drain(q: queue.Queue) -> list[Any]:
-    out = []
-    while True:
-        try:
-            out.append(q.get_nowait())
-        except queue.Empty:
-            return out
 
 
 @pytest.fixture

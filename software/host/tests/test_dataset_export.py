@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 from collections import namedtuple
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-from conftest import EXAMPLE
 from dataset_rig import (
     ONE_CAMERA_RESULT,
     add_analysis,
@@ -23,6 +23,7 @@ from dataset_rig import (
     value_object,
     write_json,
 )
+from helpers import EXAMPLE
 
 import flopshot.dataset.export as export_mod
 from flopshot.dataset.export import ExportError, export_manifest, read_manifest
@@ -500,21 +501,14 @@ def test_a_result_file_with_a_content_that_gives_an_error_keeps_the_record(
     tmp_path: Path,
     results: tuple[Path, list[RecordSummary]],
     copy: bool,
-    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     """R1: such a file is as a damaged file. The record stays, and ``analysis`` is null."""
-    import flopshot.dataset.analysis_index as ai
-
-    real_key = ai.version_key
-
-    def key(text: object) -> object:
-        # ``int`` refuses such a text only while the digit limit of the interpreter is on (a
-        # library can change it for the process): the test gives the error itself.
-        if isinstance(text, str) and len(text) > 4300:
-            raise ValueError("Exceeds the limit (4300 digits) for integer string conversion")
-        return real_key(text)
-
-    monkeypatch.setattr(ai, "version_key", key)
+    # ``int`` refuses such a text only while the digit limit of the interpreter is on (a
+    # library can change it for the process): the test sets it.
+    limit = sys.get_int_max_str_digits()
+    request.addfinalizer(lambda: sys.set_int_max_str_digits(limit))
+    sys.set_int_max_str_digits(4300)
     root, records = results
     (session,) = (p for p in root.iterdir() if p.is_dir())
     write_json(

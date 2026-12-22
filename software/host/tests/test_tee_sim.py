@@ -11,12 +11,14 @@ import time
 from collections.abc import Callable
 
 import pytest
-from conftest import ClientFactory, drain, wait_item
+from conftest import ClientFactory
+from helpers import drain, wait_item
 
 from flopshot.link.client import LineReceived, LinkClient
 from flopshot.link.protocol import DumpEnd, DumpGated, Shot, State, Watch
 from flopshot.sim import SimServer
 from flopshot.sim import settings as cfg
+from flopshot.sim.controller import SimController
 
 WATCH_ON = ("watch_flash_div 2", "watch_hz 19", "ball_gate 1")
 PERIOD_US = 1_000_000 // 19
@@ -40,6 +42,24 @@ def _record(c: LinkClient, kind: type, pred: Callable = lambda r: True) -> objec
         c.items,
         lambda it: isinstance(it, LineReceived) and isinstance(it.item, kind) and pred(it.item),
     ).item
+
+
+def _watch_on_schedule(controller: SimController) -> None:
+    """Gives the watch schedule each time in steps of 1 ms, also when the thread of the
+    simulator runs late. The simulator skips a frame that is late by more than a quarter period
+    (13 ms), as the firmware does: on a busy computer a test then does not get each frame. With
+    this, only ``watch_late_us`` makes a frame late."""
+    step = controller._watch_step
+    next_us = 0
+
+    def each_ms(now: int) -> None:
+        nonlocal next_us
+        next_us = max(next_us, controller._watch["start_us"])
+        while next_us <= now:
+            step(next_us)
+            next_us += 1000
+
+    controller._watch_step = each_ms  # type: ignore[method-assign]
 
 
 def test_watch_settings_defaults_ranges_and_rules(
@@ -87,6 +107,7 @@ def test_defaults_behave_as_firmware_0_4_0(sim: SimServer, make_client: ClientFa
 
 def test_watch_frames_gate_and_shot(sim: SimServer, make_client: ClientFactory) -> None:
     frames: list[tuple[int, bool]] = []
+    _watch_on_schedule(sim.controller)
     sim.controller.on_watch_frame = lambda us, lit: frames.append((us, lit))
     c = make_client(sim)
     _set(c, *WATCH_ON)
@@ -128,7 +149,7 @@ def test_watch_frames_gate_and_shot(sim: SimServer, make_client: ClientFactory) 
     assert isinstance(opened, State) and opened.gate == "open" and opened.watch is False
     r = c.request("ball present")
     assert r.ok and r.text == "The ball gate is already open."
-    assert "gate open" in c.request("ball").text
+    assert c.request("ball").text.startswith("Ball gate            open, ")
     # A shot: the gate closes at its start; after the lock-out the watch frames start again.
     assert sim.controller.inject_shot("radar")
     shot = _record(c, Shot)
@@ -223,6 +244,7 @@ def test_protocol_2_switch(make_client: ClientFactory) -> None:
 
 
 def test_record_lines_are_short(sim: SimServer, make_client: ClientFactory) -> None:
+    _watch_on_schedule(sim.controller)
     c = make_client(sim)
     _set(c, *WATCH_ON)
     assert c.request("ready 60").ok
@@ -267,6 +289,7 @@ def test_watch_late_hook_drops_and_delays_frames(
     """The test hook (not a firmware function): frame 0 is late by more than a quarter
     period (skipped, the index counts on); frame 3 is 5 ms late (triggered late)."""
     frames: list[tuple[int, bool]] = []
+    _watch_on_schedule(sim.controller)
     sim.controller.on_watch_frame = lambda us, lit: frames.append((us, lit))
     sim.controller.watch_late_us = lambda i: 10**6 if i == 0 else (5000 if i == 3 else 0)
     c = make_client(sim)

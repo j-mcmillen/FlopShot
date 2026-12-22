@@ -1,0 +1,33 @@
+name: Render cache (restore)
+description: >-
+  Gets the newest joined cache of the rendered frames of the tests (software/host/README.md,
+  section "The cache of the rendered frames") for the state of the renderer sources, and keeps the
+  list of its files for the action "upload". Use it after "uv sync". The environment variable
+  FLOPSHOT_TEST_RENDER_CACHE of the job must be the folder software/host/.render-cache.
+
+# The key: render-<operating system>-<state of the renderer sources>-joined-<run>-<attempt>. An
+# entry of the cache of GitHub cannot be changed, thus each save has a new key, and a restore
+# takes the newest entry with the same start. GitHub looks in the entries of the pull request first
+# (the joined cache of its earlier run), then in those of main. The action "join" has the same key.
+runs:
+  using: composite
+  steps:
+    - name: State of the renderer sources
+      id: state
+      shell: bash
+      working-directory: software/host
+      # "tr": Python on Windows ends the line with CR LF.
+      run: |
+        state="$(uv run python tests/render_cache.py key | tr -d '\r')"
+        echo "state=$state" >> "$GITHUB_OUTPUT"
+    - name: Restore
+      uses: actions/cache/restore@v4
+      with:
+        path: software/host/.render-cache
+        key: render-${{ runner.os }}-${{ steps.state.outputs.state }}-joined-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          render-${{ runner.os }}-${{ steps.state.outputs.state }}-joined-
+    - name: Keep the list of the restored frames
+      shell: bash
+      working-directory: software/host
+      run: uv run python tests/render_cache.py remember

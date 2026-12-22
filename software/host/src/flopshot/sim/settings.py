@@ -1,7 +1,8 @@
 """Settings of the simulated controller.
 
-The names, defaults and ranges are from the firmware README (section "Settings") and
-controller-link.md section 7.4 (``auto_limit_s``). The settings for more than one frame
+The names, defaults, ranges, number rules and refusal texts are those of the firmware source
+(``software/firmware/main/settings_logic.c``). ``tests/test_sim_firmware_agree.py`` compares
+them with that source. The settings for more than one frame
 (section 7.7, issue #42) are not simulated. Protocol 3 (firmware 0.5.0, issues #53 and #54)
 adds the five watch and gate settings (``WATCH_SPECS``); the simulator of protocol 2 does
 not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us``
@@ -13,12 +14,57 @@ firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``).
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
 from typing import Any
 
 MAX_FLASHES = 16
 MAX_SEQUENCE_US = 500_000
 MIN_GAP_US = 400
+#: The longest number texts that the firmware reads (settings_logic.c: 9 and 12 characters).
+MAX_U32_TEXT = 9
+MAX_FLOAT_TEXT = 12
+_DIGITS = frozenset("0123456789")
+
+#: The refusals of ``settings_apply`` and ``settings_check`` (settings_logic.c), of
+#: ``strobe_check_sequence`` (strobe_logic.c) and of ``watch_check_rate`` (watch_logic.c). The
+#: console writes "Refused: " before them.
+NOT_KNOWN = "The setting is not known. Type 'get' for the list."
+NOT_WHOLE = "The value must be a whole number in the range that 'get' shows."
+NOT_DECIMAL = "The value must be a decimal number in the range that 'get' shows."
+NOT_SYNC = "camera_sync must be strobe or delay."
+BAD_COUNT = "The count must be from 1 to 16."
+BAD_GAP = "The period must be at least the width plus 400 us."
+BAD_LENGTH = (
+    "The sequence is longer than 500 ms: (count - 1) x period + width must be 500000 us or less."
+)
+BAD_WATCH_RATE = (
+    "watch_flash_div x 1000000 / watch_hz must be 101000 us or more (rule R11: less than 10 watch "
+    "flashes per second). Lower the rate first."
+)
+
+
+def parse_u32(text: str, low: int, high: int) -> int | None:
+    """A whole number as the firmware reads it (``settings_parse_u32``): the digits 0 to 9
+    only, no sign, 9 characters or less, in the range. Else None."""
+    if not 0 < len(text) <= MAX_U32_TEXT or not _DIGITS.issuperset(text):
+        return None
+    value = int(text)
+    return value if low <= value <= high else None
+
+
+def parse_decimal(text: str, low: float, high: float) -> float | None:
+    """A decimal number as the firmware reads it (``parse_float``): digits and one optional
+    point, no sign, no exponent, 12 characters or less, in the range. Else None.
+
+    The firmware keeps a 32-bit float and sends it with two decimals: this gives that value."""
+    digits = text.replace(".", "", 1)
+    if not digits or len(text) > MAX_FLOAT_TEXT or not _DIGITS.issuperset(digits):
+        return None
+    value = struct.unpack("f", struct.pack("f", float(text)))[0]
+    if not low <= value <= high:
+        return None
+    return int(value * 100.0 + 0.5) / 100  # jsonw_fixed2
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,19 +85,21 @@ class SettingSpec:
         return [lo, hi]
 
     def parse(self, text: str) -> int | float | str:
-        """The value of ``text``. Raises ValueError with a reason in words."""
+        """The value of ``text``. Raises ValueError with the refusal of the firmware."""
         if self.choices is not None:
             if text not in self.choices:
-                raise ValueError(f"{self.name} must be one of {', '.join(self.choices)}")
+                raise ValueError(NOT_SYNC)
             return text
-        try:
-            value: int | float = int(text) if self.kind is int else float(text)
-        except ValueError:
-            raise ValueError(f"{self.name} must be a number") from None
         assert self.limits is not None
         lo, hi = self.limits
-        if not lo <= value <= hi:
-            raise ValueError(f"{self.name} must be from {self.range_text()}")
+        if self.kind is int:
+            whole = parse_u32(text, int(lo), int(hi))
+            if whole is None:
+                raise ValueError(NOT_WHOLE)
+            return whole
+        value = parse_decimal(text, lo, hi)
+        if value is None:
+            raise ValueError(NOT_DECIMAL)
         return value
 
     def range_text(self) -> str:
@@ -131,14 +179,11 @@ def ranges(proto: int = 4) -> dict[str, list[Any]]:
 def check_flash_pattern(count: int, width_us: int, period_us: int) -> None:
     """The strobe rules R2 to R4 for one sequence. Raises ValueError."""
     if count > MAX_FLASHES:
-        raise ValueError(f"more than {MAX_FLASHES} flashes")
+        raise ValueError(BAD_COUNT)
     if period_us < width_us + MIN_GAP_US:
-        raise ValueError(f"flash_period_us must be flash_width_us + {MIN_GAP_US} us or more")
+        raise ValueError(BAD_GAP)
     if (count - 1) * period_us + width_us > MAX_SEQUENCE_US:
-        raise ValueError(
-            f"(flash_count - 1) x flash_period_us + flash_width_us must be {MAX_SEQUENCE_US} us "
-            "or less"
-        )
+        raise ValueError(BAD_LENGTH)
 
 
 def check_watch_rate(watch_hz: int, flash_div: int) -> None:
@@ -149,25 +194,23 @@ def check_watch_rate(watch_hz: int, flash_div: int) -> None:
         and flash_div > 0
         and flash_div * (1_000_000 // watch_hz) < MIN_FLASH_SPACING_US
     ):
-        raise ValueError(
-            f"watch_flash_div x period_us must be {MIN_FLASH_SPACING_US} us or more (lower the "
-            "rate first)"
-        )
+        raise ValueError(BAD_WATCH_RATE)
 
 
 def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float | str:
-    """Change one setting in ``settings``. Raises ValueError with the reason in words.
+    """Change one setting in ``settings``. Raises ValueError with the refusal of the
+    firmware (``settings_apply``).
 
     Only the names that ``settings`` has are known (protocol 2 has no watch settings,
     protocol 3 has no ``mic_blank_after_us``)."""
     spec = SPEC_BY_NAME.get(name)
     if spec is None or name not in settings:
-        raise ValueError(f"unknown setting '{name}'")
+        raise ValueError(NOT_KNOWN)
     value = spec.parse(text)
     trial = dict(settings)
     trial[name] = value
-    check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
     if "watch_hz" in trial:
         check_watch_rate(int(trial["watch_hz"]), int(trial["watch_flash_div"]))
+    check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
     settings[name] = value
     return value

@@ -565,12 +565,59 @@ def test_controls_of_a_disconnected_camera_are_not_overwritten_by_old_settings(
     assert read_session_info(rig.session.folder).camera_settings["b"]["exposure"] == -5.0
 
 
+def _rig_with_a_change_before_and_after_a_disconnect(tmp_path: Path) -> Rig:
+    """The sequence of issue #338: a change that the camera did not apply (camera connected),
+    a disconnect, a change while the camera is disconnected, a connect."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    rig.frames.controls["a"]["exposure"] = -5.0
+    real_set_controls = rig.frames.set_controls
+    rig.frames.set_controls = lambda cam, c: None  # type: ignore[method-assign]
+    rig.core.handle(cmd.SetCameraControls("a", {"gain": 1.0}))  # no "controls" event comes
+    rig.frames.is_connected["a"] = False
+    rig.core.handle(CameraEvent("a", "disconnected", 6, "Camera A is disconnected."))
+    rig.core.handle(cmd.SetCameraControls("a", {"exposure": -4.0}))
+    rig.frames.is_connected["a"] = True
+    rig.frames.controls["a"].update(exposure=-4.0, gain=1.0)  # the service set both changes
+    rig.frames.set_controls = real_set_controls  # type: ignore[method-assign]
+    detail = {"settings": rig.frames.settings("a"), "mode": "trigger"}
+    rig.core.handle(CameraEvent("a", "connected", 7, "Camera A is connected.", detail))
+    return rig
+
+
+def test_a_change_while_disconnected_leaves_no_entry_after_the_connect(tmp_path: Path) -> None:
+    """Issue #338: the queue is empty after the connect, so the next change is matched to its
+    own "controls" event, and an event without a change writes nothing."""
+    rig = _rig_with_a_change_before_and_after_a_disconnect(tmp_path)
+    # The change of the disconnected camera is written at once, the lost one at the connect.
+    events = [(e["name"], e["old"], e["new"]) for e in jsonl(rig, "settings")]
+    assert events == [("exposure", -5.0, -4.0), ("gain", 0.0, 1.0)]
+    before = len(events)
+    rig.core.handle(cmd.SetCameraControls("a", {"gain": 3.0}))
+    rig.core.handle(CameraEvent("a", "controls", 8, "Camera A: controls set."))
+    events = [(e["name"], e["old"], e["new"]) for e in jsonl(rig, "settings")[before:]]
+    assert events == [("gain", 1.0, 3.0)]
+    rig.frames.controls["a"]["gain"] = 4.0
+    rig.core.handle(CameraEvent("a", "controls", 9, "Camera A: controls set."))
+    assert len(jsonl(rig, "settings")) == before + 1
+
+
+def test_a_change_while_disconnected_does_not_stop_the_exposure_tune(tmp_path: Path) -> None:
+    """Issue #338: an old entry with an exposure stopped the automatic exposure tune."""
+    rig = _rig_with_a_change_before_and_after_a_disconnect(tmp_path)
+    rig.frames.control_requests.clear()
+    rig.frames.controls["a"]["exposure"] = -8.0  # too short for the flash sequence (-6)
+    rig.core.handle(cmd.ReadSettings())  # the exposure check runs after the settings
+    rig.run_jobs()
+    assert rig.frames.control_requests == [("a", {"exposure": -6.0})]
+
+
 def test_unknown_control_name_does_not_stop_the_camera_from_opening() -> None:
     """core-controls F5: the layer refuses an unknown name; the service does not keep it."""
     import queue
     import time
 
-    from conftest import wait_item
+    from helpers import wait_item
 
     from flopshot.cameras.service import CameraService, ServiceConfig
     from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer
@@ -607,7 +654,7 @@ def test_unknown_control_name_does_not_stop_the_camera_from_opening() -> None:
 def test_controls_kept_while_closed_that_the_layer_refuses_are_forgotten() -> None:
     import queue
 
-    from conftest import wait_item
+    from helpers import wait_item
 
     from flopshot.cameras.service import CameraService, ServiceConfig
     from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer

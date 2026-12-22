@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 
 from flopshot.storage import annotations as store
 from flopshot.storage.annotations import Annotations, NewBall, NewClub, NewTag
