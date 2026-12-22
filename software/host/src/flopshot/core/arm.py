@@ -719,6 +719,8 @@ class ArmManager:
                 why = self.gate_reason()
                 if not why and arm_no != self._arm_no:
                     why = "The arm session of this request ended."
+                if not why:
+                    why = host.tee_may_open()  # the tee status can change during the wait
                 if why:
                     raise ArmNotSent(why)
 
