@@ -7,7 +7,7 @@ import queue
 import time
 from typing import Any
 
-from conftest import wait_item
+from helpers import wait_item
 
 from flopshot.cameras.service import CameraEvent, CameraService, ServiceConfig
 from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer

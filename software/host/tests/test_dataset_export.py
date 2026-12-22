@@ -12,7 +12,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import EXAMPLE
 from dataset_rig import (
     ONE_CAMERA_RESULT,
     add_analysis,
@@ -24,6 +23,7 @@ from dataset_rig import (
     value_object,
     write_json,
 )
+from helpers import EXAMPLE
 
 import flopshot.dataset.export as export_mod
 from flopshot.dataset.export import ExportError, export_manifest, read_manifest

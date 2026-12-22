@@ -1,0 +1,30 @@
+name: Render cache (new frames)
+description: >-
+  Uploads the frames that this job rendered and that were not in the restored cache, as an artifact
+  for the action "join". Without a new frame it uploads nothing.
+
+inputs:
+  group:
+    description: The name of the group of tests, for the name of the artifact (different in each job)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Copy the new frames
+      id: new
+      shell: bash
+      working-directory: software/host
+      run: |
+        uv run python tests/render_cache.py export ../../render-new
+        if [ -d ../../render-new ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+    - name: Upload the new frames
+      if: steps.new.outputs.found == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: render-new-${{ inputs.group }}-${{ github.run_attempt }}
+        path: render-new
+        if-no-files-found: error
+        # Only the job "join" of this run reads it. The files are already compressed.
+        retention-days: 1
+        compression-level: 0

@@ -12,8 +12,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import EXAMPLE
 from core_rig import Rig, ball_image
+from helpers import EXAMPLE
 from integration_rig import Events, SimSetup, session_folder
 
 from flopshot.core import commands as cmd

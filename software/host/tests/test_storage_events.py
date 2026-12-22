@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 
 from flopshot.link.clock import parse_utc
 from flopshot.storage.events import EventLog, utc_now

@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 
 from flopshot.core.checks import CHECKS, REQUIRED
 

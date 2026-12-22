@@ -8,8 +8,10 @@ These tests use small frames (scale 0.25, 320 x 200) and a cache folder of their
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import importlib.metadata
+import importlib.util
 import json
 import os
 import subprocess
@@ -24,13 +26,23 @@ import numpy as np
 import pytest
 import render_cache
 import tiers
+import yaml
 
 from flopshot.synth import Renderer, RenderSettings, ShotSpec, render_frames, render_shot
 from flopshot.synth.objects import record_objects
 from flopshot.synth.objects.fixture import calibration_scene, make_fixture
-from flopshot.synth.objects.marked import BallPattern
+from flopshot.synth.objects.marked import CANDIDATE_NAMES, BallPattern, candidate_pattern
 from flopshot.synth.objects.player import PlayerOptions, SwayOffset
+from flopshot.synth.objects.target import (
+    Charuco,
+    Chessboard,
+    CircleGrid,
+    make_target,
+    target_pose,
+)
+from flopshot.synth.objects.watch import WatchBall, watch_scene
 from flopshot.synth.parallel import RenderPool, camera_tasks
+from flopshot.synth.scene import Scene, Strobe
 from flopshot.synth.sets import profiles
 from flopshot.synth.sets.build import scene_options
 from flopshot.synth.shot import build_scene
@@ -39,7 +51,12 @@ LAUNCH_US = 1_000_000.0
 SCALE = 0.25
 
 
-def _scene(speed: float = 50.0, objects: str = "none", marked: bool = False, player: bool = False):
+def _scene(
+    speed: float = 50.0,
+    objects: str = "none",
+    marked: bool | BallPattern = False,
+    player: bool = False,
+):
     """A small scene: the rig, the scene and the flashes."""
     prof = profiles.PROFILES["default"]
     rig, geometry = profiles.unit(prof, 0.6, SCALE)
@@ -49,7 +66,9 @@ def _scene(speed: float = 50.0, objects: str = "none", marked: bool = False, pla
     pattern = profiles.pattern(prof, LAUNCH_US, 0.8 * prof.period_us)
     options = scene_options(objects)
     if marked:
-        options = dataclasses.replace(options, marked_ball=BallPattern("dots"))
+        options = dataclasses.replace(
+            options, marked_ball=BallPattern("dots") if marked is True else marked
+        )
     if player:
         options = dataclasses.replace(options, player=PlayerOptions())
     objs = record_objects(options, shot, geometry, rig, pattern, club_label="7i")
@@ -181,13 +200,12 @@ def test_the_source_hash_reads_each_file_of_the_renderer(
 ) -> None:
     files = render_cache.renderer_sources()
     names = {p.relative_to(tiers.SRC).as_posix() for p in files}
-    synth = {
-        p.relative_to(tiers.SRC).as_posix()
-        for p in (tiers.SRC / "flopshot" / "synth").rglob("*.py")
-    }
-    assert synth <= names
-    assert "flopshot/synth/render.py" in names and "flopshot/synth/objects/club.py" in names
-    assert not [n for n in names if n.endswith(".pyc")]
+    pixel = {m.replace(".", "/") + ".py" for m in (*render_cache.PIXEL_MODULES, *IMPORTED_BY_PIXEL)}
+    assert "flopshot/synth/render.py" in pixel and "flopshot/synth/objects/club.py" in pixel
+    # The data files in the folders of the pixel modules are the only other files: a study, a
+    # shot set or a command of ``flopshot.synth`` does not change the state of the sources.
+    assert names - pixel == {"flopshot/synth/objects/dot-pattern-a1.json"}
+    assert pixel <= names
 
     # A change of one byte of one file changes the hash; the line ends do not.
     a = tmp_path / "flopshot" / "synth" / "a.py"
@@ -204,6 +222,124 @@ def test_the_source_hash_reads_each_file_of_the_renderer(
     assert compute() == first
     a.write_bytes(b"x = 1\ny = 3\n")
     assert compute() != first
+
+
+#: The modules that the pixel modules import directly and that are not in ``PIXEL_MODULES``. They
+#: are in the key, but the modules that they import are not.
+IMPORTED_BY_PIXEL = {
+    # The strobe latency: a parameter of the flashes of a watch frame.
+    "flopshot.synth.session",
+    # The truth of an object as JSON, made after the render.
+    "flopshot.synth.truth",
+    # The constants of the ball and of the camera.
+    "flopshot.analysis.types",
+    # The squares of the ChArUco board: its code runs during the render of a target.
+    "flopshot.calibration.board",
+    # Names of fields of the shot record.
+    "flopshot.storage.fields",
+}
+
+
+def test_each_module_that_a_pixel_module_imports_is_in_the_key() -> None:
+    # A pixel module that starts to import one more module (also inside a function, and with a
+    # relative import) needs a decision: does the code of that module run during a render? If
+    # yes, it goes into PIXEL_MODULES, so that its own imports are in the key too. If no, it
+    # goes into IMPORTED_BY_PIXEL. An import from a package (``from flopshot.synth import x``)
+    # is not permitted: it does not show the module that has ``x``.
+    known = tiers._modules()
+    found: dict[str, set[str]] = {}
+    for name in render_cache.PIXEL_MODULES:
+        for module in _imports_of(known[name].read_text(encoding="utf-8"), name, set(known)):
+            if module not in render_cache.PIXEL_MODULES:
+                found.setdefault(module, set()).add(name)
+    assert set(found) == IMPORTED_BY_PIXEL, found
+    assert set(found) | set(render_cache.PIXEL_MODULES) == render_cache.pixel_modules()
+    assert render_cache.source_modules() == render_cache.pixel_modules()
+
+
+def _imports_of(text: str, name: str, known: set[str]) -> set[str]:
+    """The modules of the app that a source text imports, at each place of the text. This is a
+    second method, independent of ``tiers._imports``, which gives the key."""
+    out: set[str] = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            out |= {a.name for a in node.names if a.name.split(".")[0] == "flopshot"}
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                base = importlib.util.resolve_name("." * node.level + base, name.rpartition(".")[0])
+            if base.split(".")[0] == "flopshot":
+                for a in node.names:
+                    full = f"{base}.{a.name}"
+                    out.add(full if full in known else base)
+    return out
+
+
+def test_the_search_for_imports_sees_functions_and_relative_imports() -> None:
+    text = (
+        "from . import measured\n"
+        "def f():\n"
+        "    from ..sets import profiles\n"
+        "    from .measured import X\n"
+        "    import flopshot.synth.cli\n"
+        "    from flopshot.synth import replay, Renderer\n"
+    )
+    known = set(tiers._modules())
+    assert _imports_of(text, "flopshot.synth.objects.club", known | {"flopshot.synth.sets"}) == {
+        "flopshot.synth.objects",  # ``measured`` is not a module of ``objects``
+        "flopshot.synth.objects.measured",
+        "flopshot.synth.sets.profiles",
+        "flopshot.synth.cli",
+        "flopshot.synth.replay",
+        "flopshot.synth",
+    }
+
+
+def test_the_code_that_runs_during_a_render_is_in_the_pixel_modules() -> None:
+    """Record each function of the app that runs in ``Renderer.render_electrons``, for each kind
+    of object: a module that is not in ``PIXEL_MODULES`` could change an image with no change of
+    the key."""
+    scenes = []
+    for objects in ("none", "club", "background", "glare", "round"):
+        rig, scene, flashes = _scene(objects=objects, marked=objects == "club", player=True)
+        scenes.append((rig, scene, flashes))
+    prof = profiles.PROFILES["study"]
+    rig, geometry = profiles.unit(prof, 0.6, SCALE)
+    scenes.append((rig, calibration_scene(make_fixture(geometry)), flashes))
+    for layout in (Charuco(), Chessboard(), CircleGrid()):
+        target = make_target(layout, *target_pose(0.6, layout=layout))
+        scenes.append((rig, Scene((target,), Strobe()), flashes))
+    for name in CANDIDATE_NAMES:
+        rig, scene, flashes = _scene(marked=candidate_pattern(name))
+        scenes.append((rig, scene, flashes))
+    watch = WatchBall()
+    scenes.append((rig, watch_scene(geometry, watch), flashes))
+
+    files: set[str] = set()
+    tool = 4  # a free tool number of ``sys.monitoring``
+    mon = sys.monitoring
+    mon.use_tool_id(tool, "render cache test")
+    try:
+
+        def started(code, offset):  # noqa: ANN001, ANN202
+            files.add(code.co_filename)
+            return mon.DISABLE
+
+        mon.register_callback(tool, mon.events.PY_START, started)
+        for rig, scene, flashes in scenes:
+            mon.set_events(tool, mon.events.PY_START)
+            Renderer(rig, RenderSettings()).render_electrons(scene, "a", flashes)
+            mon.set_events(tool, 0)
+    finally:
+        mon.free_tool_id(tool)
+
+    known = {str(path): name for name, path in tiers._modules().items()}
+    ran = {known[f] for f in files if f in known} - {__name__}
+    # ``board`` gives the squares of the ChArUco board. It is in the key, but not in the list:
+    # its own imports (inside functions that do not run here) are not a part of a render.
+    assert ran <= set(render_cache.PIXEL_MODULES) | {"flopshot.calibration.board"}
+    assert {"flopshot.synth.render", "flopshot.synth.objects.club"} <= ran
+    assert {"flopshot.synth.objects.target", "flopshot.calibration.board"} <= ran
 
 
 def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() -> None:
@@ -231,13 +367,6 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
         and not m.startswith(("flopshot.synth.sets", "flopshot.synth.study"))
     }
     assert modules == set(render_cache.PIXEL_MODULES) | not_pixel
-    # The modules out of the renderer folder that the pixel modules import directly.
-    extra = {m for m in render_cache.source_modules() if not m.startswith("flopshot.synth")}
-    assert extra == {
-        "flopshot.analysis.types",
-        "flopshot.calibration.board",
-        "flopshot.storage.fields",
-    }
 
 
 class _OwnBall:
@@ -265,6 +394,74 @@ def test_an_object_of_a_test_file_has_the_source_of_that_file_in_its_fingerprint
     monkeypatch.undo()
     assert render_cache.fingerprint(_scene) == render_cache.fingerprint(_scene)
     assert render_cache.fingerprint(_scene) != render_cache.fingerprint(_one_file)
+
+
+def test_an_object_of_the_app_out_of_the_key_is_rendered_without_the_cache(
+    cache: render_cache.RenderCache, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A scene object of a module of the app that is not in the key (for example of a study): the
+    module can read a value of a helper, and the key does not see the helper (review of #391)."""
+    import flopshot.synth.study as study
+
+    (tmp_path / "helper_x.py").write_text("ALBEDO = 0.2\n", encoding="utf-8")
+    (tmp_path / "obj_x.py").write_text(
+        "from dataclasses import replace\n"
+        "from flopshot.synth.scene import Ball\n"
+        "from flopshot.synth.study import helper_x\n"
+        "class Painted(Ball):\n"
+        "    def intersect(self, origin, dirs, t_us):\n"
+        "        hit = super().intersect(origin, dirs, t_us)\n"
+        "        return replace(hit, albedo=hit.albedo * 0 + helper_x.ALBEDO)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(study, "__path__", [*study.__path__, str(tmp_path)])
+    try:
+        helper = importlib.import_module("flopshot.synth.study.helper_x")
+        painted = importlib.import_module("flopshot.synth.study.obj_x").Painted
+        rig, scene, flashes = _scene()
+        ball = next(o for o in scene.objects if type(o).__name__ == "Ball")
+        fields = {f.name: getattr(ball, f.name) for f in dataclasses.fields(ball) if f.init}
+        scene = dataclasses.replace(scene, objects=(painted(**fields),))
+        with pytest.raises(TypeError, match="obj_x"):
+            render_cache.electrons_key(rig, RenderSettings(), scene, "a", flashes)
+        dark = Renderer(rig).render_electrons(scene, "a", flashes)
+        helper.ALBEDO = 0.9
+        bright = Renderer(rig).render_electrons(scene, "a", flashes)
+        assert bright.mean() > 2 * dark.mean()
+        assert (cache.counts.hits, cache.counts.renders, cache.counts.not_kept) == (0, 0, 2)
+        # The same in a worker of a pool.
+        with RenderPool(1) as pool:
+            task = camera_tasks(scene, rig, flashes, seed=3, settings=RenderSettings())[0]
+            monkeypatch.setitem(render_cache._ORIGINAL, "submit", lambda *a: Future())
+            assert isinstance(pool.submit(task), Future)
+        assert cache.counts.not_kept == 3
+    finally:
+        for name in ("helper_x", "obj_x"):
+            sys.modules.pop(f"flopshot.synth.study.{name}", None)
+            vars(study).pop(name, None)
+
+
+def test_the_data_files_of_the_sub_folders_are_in_the_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path / "synth"
+    names = ("a.json", "patterns/p.json", "patterns/deep/q.csv")
+    others = (
+        "render.py",
+        "__pycache__/render.pyc",
+        ".hidden/x.json",
+        "patterns/.x.json",
+        "sets/build.py",  # a different package
+        "sets/manifest.json",
+        "sets/data/x.json",
+    )
+    for name in (*names, *others):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("1", encoding="utf-8")
+    monkeypatch.setattr(render_cache, "PIXEL_MODULES", ("render",))
+    monkeypatch.setattr(tiers, "_modules", lambda: {"render": folder / "render.py"})
+    found = {p.relative_to(folder).as_posix() for p in render_cache.data_files()}
+    assert found == set(names)
 
 
 def test_changed_code_of_the_renderer_is_rendered_without_the_cache(
@@ -711,14 +908,205 @@ def test_writers_at_the_same_time_leave_a_good_file(tmp_path: Path) -> None:
     assert 1 <= cache.counts.written <= 40
 
 
-def test_a_run_that_writes_leaves_the_mark_for_the_workflow(
-    cache: render_cache.RenderCache,
+def test_only_the_new_files_go_to_the_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    mark = cache.root / render_cache.WRITTEN_MARK
-    assert not mark.exists()
-    rig, scene, flashes = _scene()
-    Renderer(rig).render_electrons(scene, "a", flashes)
-    assert mark.read_text(encoding="utf-8") == cache.folder.name
+    root, out = tmp_path / "cache", tmp_path / "new"
+    monkeypatch.setenv(render_cache.ENV_FOLDER, str(root))
+    old, damaged, new = ("ab" + str(k) * 62 for k in range(3))
+    first = render_cache.RenderCache(root)
+    first.save(old, np.zeros((2, 2), np.float32))
+    first.save(damaged, np.zeros((2, 2), np.float32))
+    other = render_cache.RenderCache(root, "0" * 20)  # an old state of the sources
+    assert render_cache.main(["remember"]) == 0
+    printed = capsys.readouterr().out
+    assert "2 files in the cache" in printed
+    assert f"matrix products: {render_cache.matrix_products()}" in printed
+
+    # A run that writes no frame makes no folder.
+    assert first.load(old) is not None
+    assert render_cache.main(["export", str(out)]) == 0
+    assert "0 new files" in capsys.readouterr().out and not out.exists()
+
+    # A new frame and a frame that replaced a damaged file; not a frame of a different state.
+    first.path(damaged).write_bytes(b"damaged")
+    assert first.load(damaged) is None
+    first.save(damaged, np.zeros((2, 2), np.float32))
+    first.save(new, np.ones((2, 2), np.float32))
+    other.save(new, np.ones((2, 2), np.float32))
+    assert render_cache.main(["export", str(out)]) == 0
+    assert "2 new files" in capsys.readouterr().out
+    copies = render_cache.RenderCache(out)
+    assert copies.files() == [copies.path(damaged), copies.path(new)]
+    kept = copies.load(new)
+    assert kept is not None and np.array_equal(kept, np.ones((2, 2), np.float32))
+
+    # Without a list, each file of the current state is new.
+    (root / render_cache.LIST_FILE).unlink()
+    assert len(render_cache.export_new(root, tmp_path / "all")) == 3
+
+    # With the value ``off``, the commands do nothing.
+    monkeypatch.setenv(render_cache.ENV_FOLDER, "off")
+    assert render_cache.main(["remember"]) == 0
+    assert render_cache.main(["export", str(tmp_path / "off")]) == 0
+    assert not (tmp_path / "off").exists()
+
+
+def test_four_processes_can_use_one_folder(tmp_path: Path) -> None:
+    """The workers of ``pytest-xdist``: each process removes the old states at its start, and
+    all of them write and read the same frames."""
+    root = tmp_path / "cache"
+    for k in range(40):
+        folder = root / f"{k:020x}" / "ab"
+        folder.mkdir(parents=True)
+        (folder / "x.bin").write_bytes(b"x")
+        os.utime(folder.parent, (1000 + k, 1000 + k))
+    script = (
+        "import json, sys, time\n"
+        f"sys.path.insert(0, {str(tiers.TESTS)!r})\n"
+        "import numpy as np, render_cache\n"
+        "render_cache.source_hash()\n"
+        "print('ready', flush=True)\n"
+        "sys.stdin.readline()\n"  # all the processes start at the same time
+        "cache = render_cache._cache_of(render_cache.cache_root())\n"
+        "for k in range(60):\n"
+        "    key = f'{k % 4:02x}' + f'{k:062x}'\n"
+        "    if cache.load(key) is None:\n"
+        "        cache.rendered()\n"
+        "        cache.save(key, np.full((100, 160), k, np.float32))\n"
+        "print(json.dumps(render_cache.counts()))\n"
+    )
+    env = {**os.environ, render_cache.ENV_FOLDER: str(root)}
+    workers = [
+        subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        for _ in range(4)
+    ]
+    try:
+        for w in workers:
+            assert w.stdout is not None and w.stdout.readline() == "ready\n"
+        done = [w.communicate(timeout=60) for w in _started(workers)]
+    finally:
+        for w in workers:
+            w.kill()
+    assert [err for _, err in done] == [""] * 4
+    counts = [json.loads(out.splitlines()[-1]) for out, _ in done]
+    assert all(c["hits"] + c["renders"] == 60 and c["damaged"] == 0 for c in counts)
+
+    cache = render_cache.RenderCache(root)
+    names = sorted(p.name for p in root.iterdir())
+    assert names == sorted([f"{38:020x}", f"{39:020x}", cache.folder.name])
+    files = [p for p in cache.folder.rglob("*") if p.is_file()]
+    assert len(files) == 60 and all(p.suffix == ".bin" for p in files)  # no temporary file
+    for p in files:
+        kept = cache.load(p.stem)
+        assert kept is not None and np.all(kept == int(p.stem[2:], 16))
+
+
+def _started(workers: list[subprocess.Popen[str]]) -> list[subprocess.Popen[str]]:
+    for w in workers:
+        assert w.stdin is not None
+        w.stdin.write("\n")
+        w.stdin.flush()
+    return workers
+
+
+def test_the_summary_adds_the_counts_of_other_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(render_cache.ENV_FOLDER, str(tmp_path))
+    monkeypatch.setattr(render_cache, "_CACHES", {})
+    # The process that starts the workers rendered nothing.
+    zero = render_cache.counts()
+    assert set(zero.values()) == {0} and json.loads(json.dumps(zero)) == zero
+    assert render_cache.summary() is None
+    assert render_cache.summary([zero, zero]) is None
+    one = {**zero, "hits": 3, "renders": 1, "written": 1}
+    two = {**zero, "hits": 4, "not_kept": 2, "damaged": 1}
+    expected = (
+        f"render cache {tmp_path.resolve()}: 7 from the cache, 1 rendered, 1 written, "
+        "1 damaged files, 2 renders without the cache"
+    )
+    assert render_cache.summary([one, two]) == expected
+
+    # A process with counts of its own.
+    cache = render_cache._cache_of(tmp_path.resolve())
+    cache.counts.hits = 10
+    cache.counts.verified = 5
+    assert render_cache.counts() == {**zero, "hits": 10, "verified": 5}
+    text = render_cache.summary(iter([one, two]))
+    assert text == expected.replace(": 7 from", ": 17 from") + ", 5 compared with a new render"
+    assert render_cache.counts()["hits"] == 10  # the counts of this process do not change
+
+
+#: A small test module: its test renders the two frames of a shot, 160 x 100. ``SPEED`` is
+#: different in each file, thus the files have different frames.
+SMALL_TESTS = """
+from flopshot.synth import ShotSpec, render_shot
+from flopshot.synth.sets import profiles
+
+LAUNCH = 1_000_000.0
+
+
+def test_render():
+    prof = profiles.PROFILES["default"]
+    rig, geometry = profiles.unit(prof, 0.6, 0.125)
+    shot = ShotSpec(ball_speed_mps=SPEED, vla_deg=14.0, hla_deg=1.0, launch_us=LAUNCH)
+    pattern = profiles.pattern(prof, LAUNCH, 0.8 * prof.period_us)
+    render_shot(shot, geometry, rig=rig, pattern=pattern, seed=1)
+"""
+
+
+def _summary_of_a_run(folder: Path, cache: Path, *options: str) -> tuple[int, list[str]]:
+    """The exit code and the lines of the cache of a run with the hooks of ``conftest.py``."""
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "conftest", "--rootdir", ".", *options, "."],
+        cwd=folder,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(tiers.TESTS),
+            render_cache.ENV_FOLDER: str(cache),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    lines = [ln for ln in done.stdout.splitlines() if ln.startswith("render cache ")]
+    return done.returncode, lines
+
+
+def test_the_last_line_of_a_run_has_the_sum_of_the_workers(tmp_path: Path) -> None:
+    """``pytest-xdist``: the controller prints one line with the counts of all the workers, as a
+    run in one process does. A worker that crashed does not stop the line."""
+    files = tmp_path / "files"
+    files.mkdir()
+    for n in (1, 2):
+        text = SMALL_TESTS.replace("SPEED", f"{40.0 + n}")
+        (files / f"test_small_{n}.py").write_text(text, encoding="utf-8")
+    cache = tmp_path / "cache"
+    workers = ("-n", "2", "--dist", "loadfile")
+
+    def line(hits: int, rendered: int) -> str:
+        return (
+            f"render cache {cache.resolve()}: {hits} from the cache, {rendered} rendered, "
+            f"{rendered} written, 0 damaged files, 0 renders without the cache"
+        )
+
+    assert _summary_of_a_run(files, cache, *workers) == (0, [line(0, 4)])
+    assert _summary_of_a_run(files, cache, *workers) == (0, [line(4, 0)])
+    assert _summary_of_a_run(files, cache) == (0, [line(4, 0)])
+    (files / "test_crash.py").write_text(
+        "import os\n\n\ndef test_crash():\n    os._exit(3)\n", encoding="utf-8"
+    )
+    code, lines = _summary_of_a_run(files, cache, *workers)
+    assert code == 1 and len(lines) == 1, lines
 
 
 def test_prune_removes_the_folders_of_old_renderer_states(tmp_path: Path) -> None:
@@ -734,6 +1122,16 @@ def test_prune_removes_the_folders_of_old_renderer_states(tmp_path: Path) -> Non
     assert sorted(p.name for p in tmp_path.iterdir() if p.is_dir()) == sorted(
         [current.folder.name, *names[2:]]
     )
+    # The folder of a process that was stopped during the removal.
+    dying = tmp_path / f"{render_cache.DYING}{names[0]}-{'0' * 32}"
+    other = tmp_path / f"{render_cache.DYING}by hand"
+    now = tmp_path / f"{render_cache.DYING}{names[1]}-{'0' * 32}"  # its process removes it
+    for folder in (dying, other, now):
+        folder.mkdir()
+    for folder in (dying, other):
+        os.utime(folder, (1000, 1000))
+    assert render_cache.prune(tmp_path, keep=2) == []
+    assert not dying.exists() and other.exists() and now.exists()
 
 
 def test_prune_and_clear_remove_only_the_folders_of_the_cache(
@@ -748,6 +1146,7 @@ def test_prune_and_clear_remove_only_the_folders_of_the_cache(
     (tmp_path / "notes.txt").write_text("data", encoding="utf-8")
     cache = render_cache.RenderCache(tmp_path)
     cache.save("cd" + "1" * 62, np.zeros((2, 2), np.float32))
+    render_cache.remember(tmp_path)
     old = tmp_path / ("ab" * 10)
     old.mkdir()
 
@@ -758,7 +1157,7 @@ def test_prune_and_clear_remove_only_the_folders_of_the_cache(
     monkeypatch.setenv(render_cache.ENV_FOLDER, str(tmp_path))
     assert render_cache.main(["clear"]) == 0
     assert "removed 1 state folders" in capsys.readouterr().out
-    assert not cache.folder.exists() and not (tmp_path / render_cache.WRITTEN_MARK).exists()
+    assert not cache.folder.exists() and not (tmp_path / render_cache.LIST_FILE).exists()
     assert all((tmp_path / name / "file.txt").is_file() for name in others)
     assert (tmp_path / "notes.txt").is_file()
 
@@ -879,3 +1278,69 @@ def test_the_result_of_a_pool_task_is_always_given(
             got_image, got_electrons = out.result(timeout=5)
             assert got_image is image and got_electrons is electrons
         assert len(inners) == 4 and not cache.files()
+
+
+# --------------------------------------------------------------------------- the workflows
+
+GITHUB = tiers.REPO / ".github"
+#: Complete paths: the check of the paths in test_tiers.py must be able to follow them.
+HOST_YML = GITHUB / "workflows" / "host.yml"
+HOST_FULL_YML = GITHUB / "workflows" / "host-full.yml"
+ACTION = "./.github/actions/render-cache/"
+
+
+def _action(name: str) -> list[dict]:
+    path = GITHUB / "actions" / "render-cache" / name / "action.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["runs"]["steps"]
+
+
+def test_the_groups_and_the_join_use_the_same_entry_of_the_cache_of_github() -> None:
+    """GitHub gives an entry only for the same path and the same start of the key."""
+    (restore,) = (s["with"] for s in _action("restore") if "cache/restore@" in s.get("uses", ""))
+    (base,) = (s["with"] for s in _action("join") if "cache/restore@" in s.get("uses", ""))
+    (save,) = (s["with"] for s in _action("join") if "cache/save@" in s.get("uses", ""))
+    assert restore == base
+    assert (save["path"], save["key"]) == (restore["path"], restore["key"])
+    prefix = restore["restore-keys"].strip()
+    assert "steps.state.outputs.state" in prefix and prefix.endswith("-joined-")
+    # Each save has a new key: an entry of the cache cannot be changed.
+    assert save["key"] == prefix + "${{ github.run_id }}-${{ github.run_attempt }}"
+    for name in ("restore", "upload", "join"):
+        assert all("shell" in s for s in _action(name) if "run" in s), name
+
+
+@pytest.mark.parametrize(
+    ("workflow", "groups"),
+    [(HOST_YML, ("light", "changed")), (HOST_FULL_YML, ("full",))],
+    ids=["host.yml", "host-full.yml"],
+)
+def test_each_group_of_a_workflow_uses_the_joined_cache(
+    workflow: Path, groups: tuple[str, ...]
+) -> None:
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    names = set()
+    for name in groups:
+        steps = jobs[name]["steps"]
+        assert "/software/host/.render-cache" in jobs[name]["env"][render_cache.ENV_FOLDER]
+        uses = [s.get("uses", "") for s in steps]
+        runs = [i for i, s in enumerate(steps) if "uv run pytest" in s.get("run", "")]
+        assert len(runs) == 2  # the test files without and with the user interface
+        assert uses.index(ACTION + "restore") < runs[0]
+        upload = uses.index(ACTION + "upload")
+        assert upload > runs[1] and "!cancelled()" in steps[upload]["if"]
+        names.add(steps[upload]["with"]["group"])
+    assert len(names) == len(groups)
+    join = jobs["render-cache"]
+    assert set([join["needs"]] if isinstance(join["needs"], str) else join["needs"]) == set(groups)
+    assert join["steps"][-1]["uses"] == ACTION + "join"
+    # The groups also give their frames when a test failed; a fault of the cache is not a fault
+    # of the run; the system is a part of the key.
+    assert "!cancelled()" in join["if"] and join["continue-on-error"] is True
+    assert {join["runs-on"]} == {jobs[name]["runs-on"] for name in groups}
+
+
+def test_the_report_of_the_full_run_does_not_download_the_new_frames() -> None:
+    text = (GITHUB / "workflows" / "host-full.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["report"]["steps"]
+    downloads = [s["with"] for s in steps if "download-artifact@" in s.get("uses", "")]
+    assert [d["pattern"] for d in downloads] == ["junit-*"]

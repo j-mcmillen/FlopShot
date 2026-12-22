@@ -5,6 +5,7 @@ name: Capture app checks
 # - "light": lint, format and the light tests (pytest -m light). Always.
 # - "changed": all tests of the test files that can see a changed file, in up to 4 groups that run
 #   at the same time. tests/tiers.py selects the files from the imports.
+# - "render-cache": joins the new rendered frames of the groups in one cache for the next runs.
 # - "checks": the result of the two. Use this one as the required check of a branch rule.
 # All tests run each day on main: workflow "Capture app full tests" (host-full.yml).
 
@@ -13,21 +14,43 @@ on:
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # The document and the script of the examples: no test reads them.
+      - "!software/docs/examples/*/*.md"
+      - "!software/docs/examples/*/make_example.py"
       # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "hardware/ball-marking-jig/dot-pattern-a1.json"
+      - "software/docs/camera-geometry-study/**"
+      - "software/docs/capture-app-design.md"
       - "software/docs/shot-record-format.md"
+      - "software/docs/vision-flash-pattern-study/contract.md"
+      - "software/docs/vision-marking-pattern-study/ci/**"
       - "software/firmware/main/main.c"
+      - "software/firmware/main/**"
       - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
+      - ".github/workflows/host-full.yml"
+      - ".github/actions/**"
   push:
     branches: [main]
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # The document and the script of the examples: no test reads them.
+      - "!software/docs/examples/*/*.md"
+      - "!software/docs/examples/*/make_example.py"
       # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "hardware/ball-marking-jig/dot-pattern-a1.json"
+      - "software/docs/camera-geometry-study/**"
+      - "software/docs/capture-app-design.md"
       - "software/docs/shot-record-format.md"
+      - "software/docs/vision-flash-pattern-study/contract.md"
+      - "software/docs/vision-marking-pattern-study/ci/**"
       - "software/firmware/main/main.c"
+      - "software/firmware/main/**"
       - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
+      - ".github/workflows/host-full.yml"
+      - ".github/actions/**"
 
 permissions:
   contents: read
@@ -69,6 +92,8 @@ jobs:
     name: Light (lint, format, light tests)
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
     defaults:
       run:
         working-directory: software/host
@@ -76,6 +101,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Install
+        id: install
         run: uv sync --locked
       - name: Lint
         run: uv run ruff check
@@ -83,31 +109,46 @@ jobs:
         run: uv run ruff format --check
       # The cache of the rendered frames of the tests, as in the job "changed" below. Some light
       # tests are fast only with a frame from the cache.
-      - name: Key of the render cache
-        id: render-key
-        run: |
-          $key = uv run python tests/render_cache.py key
-          "key=render-${{ runner.os }}-$key" >> $env:GITHUB_OUTPUT
       - name: Render cache (restore)
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/render-cache/restore
+      # The test files that cannot load the user interface (PySide6) run in 4 processes, each file
+      # in one process. The other test files run in one process (README, "The tiers of the
+      # tests"). An empty list would run all the test files: it stops the step.
+      - name: Light tests without the user interface (4 processes)
+        id: parallel
+        run: |
+          $files = uv run python tests/tiers.py files --kind parallel
+          if ($LASTEXITCODE -ne 0 -or -not $files) { throw "no list of the test files" }
+          uv run pytest -m light -n 4 --dist loadfile ($files -split ' ') --junitxml=junit-light-parallel.xml
+      - name: Light tests with the user interface (1 process)
+        # Also when the step before it failed.
+        if: ${{ !cancelled() && steps.parallel.outcome != 'skipped' }}
+        run: |
+          $files = uv run python tests/tiers.py files --kind serial
+          if ($LASTEXITCODE -ne 0 -or -not $files) { throw "no list of the test files" }
+          uv run pytest -m light ($files -split ' ') --junitxml=junit-light-serial.xml
+      # A light test can be slow here and not in the full run (an earlier test of its file made
+      # a result that it uses). Information only.
+      - name: Light tests that were slow in this run
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          $files = @("junit-light-parallel.xml", "junit-light-serial.xml") | Where-Object { Test-Path $_ }
+          if ($files) { uv run python tests/tiers.py light-check --junit $files >> $env:GITHUB_STEP_SUMMARY }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
-          path: software/host/.render-cache
-          key: ${{ steps.render-key.outputs.key }}-light-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.render-key.outputs.key }}-light-
-            ${{ steps.render-key.outputs.key }}-
-      - name: Render cache (remove the mark of the earlier run)
-        run: Remove-Item -Force -ErrorAction Ignore .render-cache/written.txt
-      - name: Light tests
-        env:
-          FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
-        run: uv run pytest -m light
-      - name: Render cache (save)
-        if: always() && hashFiles('software/host/.render-cache/written.txt') != ''
-        uses: actions/cache/save@v4
+          name: junit-light
+          path: software/host/junit-light-*.xml
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+      - name: Render cache (new frames)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        uses: ./.github/actions/render-cache/upload
         with:
-          path: software/host/.render-cache
-          key: ${{ steps.render-key.outputs.key }}-light-${{ github.run_id }}-${{ github.run_attempt }}
+          group: light
       # The small fixed part of the benchmark of Vision 4 with the check of the targets (task
       # V4-T7, owner decision of 12 December 2026; vision-design.md section 12.5.2). The full
       # run is the workflow vision-benchmark.yml.
@@ -155,6 +196,8 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
     defaults:
       run:
         working-directory: software/host
@@ -162,38 +205,54 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Install
+        id: install
         run: uv sync --locked
       # The cache of the rendered frames of the tests (tests/render_cache.py; README, section "The
-      # cache of the rendered frames"). The key has the state of the renderer sources: a change
-      # of the renderer starts with an empty cache. A new cache is saved only when this run
-      # rendered a frame that was not in the restored cache.
-      - name: Key of the render cache
-        id: render-key
-        run: |
-          $key = uv run python tests/render_cache.py key
-          "key=render-${{ runner.os }}-$key" >> $env:GITHUB_OUTPUT
+      # cache of the rendered frames"): all the groups of all the runs restore the newest joined
+      # cache of the state of the renderer sources. A change of the renderer starts with an empty
+      # cache. Each group uploads only its new frames, and the job "render-cache" joins them.
       - name: Render cache (restore)
-        uses: actions/cache/restore@v4
-        with:
-          path: software/host/.render-cache
-          key: ${{ steps.render-key.outputs.key }}-changed-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.render-key.outputs.key }}-changed-${{ strategy.job-index }}-
-            ${{ steps.render-key.outputs.key }}-
-      - name: Render cache (remove the mark of the earlier run)
-        run: Remove-Item -Force -ErrorAction Ignore .render-cache/written.txt
-      - name: Tests of the selected files
+        uses: ./.github/actions/render-cache/restore
+      # The test files that cannot load the user interface (PySide6) run in 4 processes, each file
+      # in one process. The other test files run in one process (README, "The tiers of the tests").
+      # One of the two lists can be empty: without the condition, pytest would run all the files.
+      # The file names have no spaces: the split gives one argument for each file.
+      - name: Tests without the user interface (4 processes)
+        if: ${{ matrix.files != '' }}
         env:
           FILES: ${{ matrix.files }}
-          FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
-        # The file names have no spaces: the split gives one argument for each file.
-        run: uv run pytest ($env:FILES -split ' ')
-      - name: Render cache (save)
-        if: always() && hashFiles('software/host/.render-cache/written.txt') != ''
-        uses: actions/cache/save@v4
+        run: uv run pytest -n 4 --dist loadfile ($env:FILES -split ' ')
+      - name: Tests with the user interface (1 process)
+        # Also when the step before it failed.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.serial != '' }}
+        env:
+          SERIAL: ${{ matrix.serial }}
+        run: uv run pytest ($env:SERIAL -split ' ')
+      - name: Render cache (new frames)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        uses: ./.github/actions/render-cache/upload
         with:
-          path: software/host/.render-cache
-          key: ${{ steps.render-key.outputs.key }}-changed-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
+          group: changed-${{ strategy.job-index }}
+
+  # One cache of the rendered frames for all the groups. It is not a part of "checks", and a fault
+  # here does not make the run fail: the cache is only a help. It runs also when a test failed (the
+  # frames are good), but not in a cancelled run (the next run of the pull request waits for the
+  # end of this one). The cache of a pull request is visible only to that pull request; the
+  # cache of a run on main is visible to all.
+  render-cache:
+    name: Join the render cache
+    needs: [light, changed]
+    if: ${{ !cancelled() }}
+    continue-on-error: true
+    # The system of the groups: it is a part of the key of the cache.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/render-cache/join
 
   # "always()" and not "!cancelled()": GitHub shows a skipped job as a passed required check. With
   # "always()" this job also runs in a cancelled run and fails there, because a job that it
