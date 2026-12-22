@@ -93,3 +93,30 @@ def test_the_session_end_handles_the_inputs_in_their_order(tmp_path: Path) -> No
         rig.core.put(_OgsMessage("info", text))
     rig.core.end_session()
     assert [m.text for m in rig.of(out.Message) if m.source == "opengolfsim"] == ["1", "2", "3"]
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_the_output_gets_only_a_record_that_was_written(tmp_path: Path, written: bool) -> None:
+    """A fake OpenGolfSim output (no connection)."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    given: list[tuple[int, Path]] = []
+
+    class Output:
+        def __call__(self, record: Any) -> None:
+            pass
+
+        def on_analysis_written(self, record: Any, folder: Path) -> None:
+            given.append((record.number, folder))
+
+    rig.core.opengolfsim = Output()  # type: ignore[assignment]
+    for camera in ("a", "b"):
+        rig.frame(camera, 5.031)  # type: ignore[arg-type]
+    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+    assert [r.number for r in rig.writer.records] == [1]
+    folder = rig.session.records_dir / "0001_shot"
+    error = None if written else "the disk is full (test)"
+    # A record that was not written can have a path: the folder of the part that was written.
+    rig.core.handle(WriteResult("shot", 1, written, folder, error, 0.1))
+    assert given == ([(1, folder)] if written else [])
+    assert len(rig.of(out.RecordWritten)) == 1 and rig.messages("warning") == []

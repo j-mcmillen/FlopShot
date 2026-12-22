@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -17,6 +18,7 @@ from core_rig import FakeFrames, FakeWriter, Rig
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.core import calibration as core_calibration
 from flopshot.core import commands as cmd
+from flopshot.core import core as core_module
 from flopshot.core import outputs as out
 from flopshot.core.clock import AppClock
 from flopshot.core.core import Core
@@ -95,9 +97,14 @@ def test_a_disk_check_is_done_while_a_solve_runs(
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_the_calibration_runner_closes_at_the_session_end(tmp_path: Path, fails: bool) -> None:
-    """After the runner of the disk, in the same 5 s, also when a step of the end fails."""
+def test_the_calibration_runner_closes_at_the_session_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """After the runner of the disk, in the same 5 s, also when a step of the end fails. The
+    close of the disk runner takes 3 s of a clock of the test: 2 s stay for the calibration."""
     rig = Rig(tmp_path)
+    now = [100.0]
+    monkeypatch.setattr(core_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
     closed: list[tuple[str, float | None]] = []
 
     def note(name: str, jobs: Any) -> None:
@@ -105,6 +112,8 @@ def test_the_calibration_runner_closes_at_the_session_end(tmp_path: Path, fails:
 
         def close(timeout: float | None = None) -> None:
             closed.append((name, timeout))
+            if name == "disk":
+                now[0] += 3.0
             real_close(timeout)
 
         jobs.close = close
@@ -122,6 +131,4 @@ def test_the_calibration_runner_closes_at_the_session_end(tmp_path: Path, fails:
             rig.core.end_session()
     else:
         rig.core.end_session()
-    assert [name for name, _ in closed] == ["disk", "calibration"]
-    disk_s, calibration_s = (timeout for _, timeout in closed)
-    assert disk_s == 5.0 and calibration_s is not None and 0.0 <= calibration_s <= 5.0
+    assert closed == [("disk", 5.0), ("calibration", 2.0)]
