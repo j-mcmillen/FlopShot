@@ -1139,7 +1139,7 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 | Tier | Command | What it runs | When |
 | --- | --- | --- | --- |
-| Light | `uv run pytest -m light` | The fast tests: each test that takes less than 0.2 s alone in the full run that made the list, and the 3 fastest tests of each test file if they take less than 1 s alone. The time alone is the own time of the test, plus the setup time of each module or session fixture that it uses, also when an earlier test made the fixture. A test that measures a time (a time limit fails on a busy computer) is not a light test. Approximately 2000 tests. Some test files have only slow tests and thus no light test. Some tests have the mark `light` in their file (for example `test_core_set.py`, `test_no_qt.py`). | During the work, and for each push of a pull request (GitHub, mandatory). |
+| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and the 3 fastest tests of each test file if they took less than 1 s. The time is here the own time of the test, plus the setup time of each module or session fixture that it uses, also when an earlier test made the fixture. A test that measures a time (a time limit fails on a busy computer) is not a light test. A test that is slow in a run of only the light tests is not a light test (see below). `uv run pytest -m light --collect-only -q` prints the tests and their number. Some test files have only slow tests and thus no light test. Some tests have the mark `light` in their file (for example `test_core_set.py`, `test_no_qt.py`). | During the work, and for each push of a pull request (GitHub, mandatory). |
 | Changed | `uv run pytest` with the files that the command below prints | All tests of each test file that can see a changed file. | Before a pull request is ready, and for each push of a pull request (GitHub, in up to 4 groups at the same time). |
 | Full | `uv run pytest` | All tests. | Each day on `main` (GitHub, workflow "Capture app full tests"), and by hand when a change is wide. |
 
@@ -1161,18 +1161,26 @@ A test file is "serial" if it can load `PySide6`, directly or through the module
 
 The groups on GitHub are balanced with the times of the test files. In a group, the time of the parallel files counts divided by 4, but not less than the longest parallel file.
 
-The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests:
+The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests. The two lists come from different runs: the light list from a full run without the cache of the rendered frames (a test is a light test only if it is fast when no frame is in the cache), the times from a full run with the cache (as the normal runs).
 
-    FLOPSHOT_TEST_RENDER_CACHE=off uv run pytest --junitxml=full.xml
-    uv run python tests/tiers.py times --junit full.xml
+**To make the light list again:**
 
-Make the lists from a run without the cache of the rendered frames (the value `off`, see below): a test is a light test only if it is fast when no frame is in the cache. The property `shared_setup_s` in the JUnit file has the setup time of the shared fixtures of a test (`tests/shared_setup.py`); the light list needs it.
+1. Start the workflow "Capture app full tests" by hand on your branch with the input `render_cache` set to `off`. Download the artifacts `junit-0` to `junit-3`. Each one has the files `junit-parallel.xml` and `junit-serial.xml`.
+2. Make the first list and push it:
 
-The command also takes more than one file: the files `junit-parallel.xml` and `junit-serial.xml` of the 4 groups of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests"). Start that workflow by hand with the input `render_cache` set to `off` for this purpose.
+       uv run python tests/tiers.py times --only-light --junit <files of the full run>
 
-A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
+3. The job "Light" of the pull request then runs only the tests of the new list. Its summary names the light tests that took 1 s or more. If there are such tests, download its artifact `junit-light` (the files `junit-light-parallel.xml` and `junit-light-serial.xml`), make the list again without these tests, and push it:
 
-Each full run on GitHub also gives the times of its test files as the artifact `test-times` (the file `test_times.json`). The summary of the job "Report" compares them with `tests/test_times.json`, and its last line of the comparison tells if that file must be made again. Then put the file of the artifact in `tests/test_times.json` with a normal pull request. Do not use it from a run with a failed group. The command for only this file is `uv run python tests/tiers.py times --only-times --output <path> --junit <files>`.
+       uv run python tests/tiers.py times --only-light --junit <files of the full run> --light-junit <files of the light run>
+
+4. Do step 3 again until the summary names no test: when a slow test goes, the next test that uses the same result can become slow. Give the files of all the light runs to `--light-junit`, not only of the newest one: a test that is not in these files stays in the list, thus a test that an earlier step removed would come back.
+
+Step 3 is necessary because of a limit of the rule. A test that uses a result that an earlier test of its module left (for example a function with `lru_cache`) looks fast in the full run. When the earlier test is not a light test, the light test must make the result itself. The setup time of a shared fixture is not a part of this limit: the property `shared_setup_s` in the JUnit file has it for each test (`tests/shared_setup.py`). The limit of the light run is 1 s and not 0.2 s, because the first light test of a file also pays for the imports and for small results that all the tests of the file share.
+
+**To make the times again:** each full run on GitHub gives the times of its test files as the artifact `test-times` (the file `test_times.json`). The summary of the job "Report" compares them with `tests/test_times.json`, and its last line of the comparison tells if that file must be made again. Then put the file of the artifact in `tests/test_times.json` with a normal pull request. Use a run with the cache on (the daily run) and with no failed group. The command for this file is `uv run python tests/tiers.py times --only-times --output <path> --junit <files of the full run>`.
+
+A new test is not a light test until the list is made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow in the full run and the test files without a light test.
 
 GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder (also the example records, the workflow `host-full.yml`, the actions of `.github/actions`, and the files out of this folder that tests read), and for each push to `main`. The job "Light" also runs the small parts of the benchmarks of Vision 4 and Vision 8 with the check of the targets (`--part ci --check`). The job `checks` is the result of all of them.
 

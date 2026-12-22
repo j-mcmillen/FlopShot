@@ -820,6 +820,93 @@ def test_the_command_times_writes_the_files(
     assert times.is_file() is not only_times
 
 
+def _light_case(name: str, seconds: float, shared: float = 0.0) -> str:
+    more = f'<property name="{tiers.SHARED_SETUP}" value="{shared}"/>' if shared else ""
+    return (
+        f'<testcase classname="tests.test_a" name="{name}" time="{seconds}">'
+        f"<properties>{more}</properties></testcase>"
+    )
+
+
+def _junit_of(path: Path, *cases: str) -> Path:
+    path.write_text(f"<testsuites><testsuite>{''.join(cases)}</testsuite></testsuites>", "utf-8")
+    return path
+
+
+def test_a_test_that_is_slow_in_a_light_run_is_not_a_light_test(tmp_path: Path) -> None:
+    """Review of the pull request 391: in the full run an earlier test left a result (for example
+    ``lru_cache``), and the test looks fast. The run of only the light tests shows its time."""
+    names = ("test_cached", "test_at_limit", "test_below", "test_shared", "test_not_in_the_run")
+    full = _junit_of(tmp_path / "full.xml", *(_light_case(name, 0.001) for name in names))
+    first = _junit_of(
+        tmp_path / "light-1.xml",
+        _light_case("test_cached", 12.5),
+        _light_case("test_at_limit", 1.0),
+        _light_case("test_below", 0.99),
+    )
+    second = _junit_of(
+        tmp_path / "light-2.xml",
+        _light_case("test_cached", 0.1),  # the longest time counts
+        _light_case("test_shared", 0.6, shared=0.6),
+    )
+    assert len(tiers.make_lists([full])[0]) == len(names)
+    light, totals = tiers.make_lists([full], [first, second])
+    assert light == ["tests/test_a.py::test_below", "tests/test_a.py::test_not_in_the_run"]
+    assert totals == tiers.make_lists([full])[1]  # the light runs do not change the times
+
+
+def test_the_command_times_writes_only_the_light_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    light, times = tmp_path / "light.txt", tmp_path / "times.json"
+    monkeypatch.setattr(tiers, "LIGHT_FILE", light)
+    monkeypatch.setattr(tiers, "TIMES_FILE", times)
+    full = _junit_of(tmp_path / "f.xml", _light_case("test_1", 0.1), _light_case("test_2", 0.1))
+    slow = _junit_of(tmp_path / "l.xml", _light_case("test_1", 3.0))
+    command = ["times", "--junit", str(full), "--only-light"]
+    assert tiers.main([*command, "--light-junit", str(slow)]) == 0
+    assert tiers.light_ids(light) == {"tests/test_a.py::test_2"}
+    assert not times.exists()
+    assert capsys.readouterr().out == "1 light tests\n"
+    for wrong in (
+        [*command, "--only-times"],
+        [*command, "--output", str(times)],
+        ["times", "--junit", str(full), "--only-times", "--light-junit", str(slow)],
+    ):
+        with pytest.raises(SystemExit) as info:
+            tiers.main(wrong)
+        assert info.value.code == 2
+    assert not times.exists()
+
+
+def test_the_light_check_names_the_slow_light_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The text of the summary of the job "Light". The exit code is always 0."""
+    names = [f"test_{i:02}" for i in range(25)]
+    monkeypatch.setattr(tiers, "light_ids", lambda: {f"tests/test_a.py::{n}" for n in names})
+    fast = _junit_of(tmp_path / "fast.xml", *(_light_case(n, 0.9) for n in names))
+    # A test with the mark "light" in its file is not in the list: the list cannot change it.
+    marked = _junit_of(tmp_path / "marked.xml", _light_case("test_with_the_mark", 9.0))
+    assert tiers.main(["light-check", "--junit", str(fast), str(marked)]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == "Light tests that took 1.0 s or more in this run: none."
+
+    slow = _junit_of(tmp_path / "slow.xml", *(_light_case(n, 1.0 + i) for i, n in enumerate(names)))
+    assert tiers.main(["light-check", "--junit", str(slow)]) == 0
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if line.startswith("- ")]
+    assert "1.0 s or more in this run: 25." in out and "--light-junit" in out
+    assert lines[0] == "- 25.0 s `tests/test_a.py::test_24`"
+    assert len(lines) == tiers.LIGHT_RUN_LINES + 1 and lines[-1] == "- and 5 more"
+
+    bad = tmp_path / "bad.xml"
+    bad.write_text("<testsuites>", encoding="utf-8")
+    assert tiers.main(["light-check", "--junit", str(bad), str(tmp_path / "missing.xml")]) == 0
+    out = capsys.readouterr().out
+    assert out.count("cannot be read") == 2 and out.isascii()
+
+
 def test_the_comparison_of_the_times(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tiers, "serial_files", lambda: frozenset())
     old = {f"test_{i}.py": 20.0 for i in range(40)}
