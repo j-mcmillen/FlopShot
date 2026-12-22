@@ -21,7 +21,7 @@ from flopshot.link.protocol import parse_request
 #: A line may contain only these characters: printable ASCII (0x21 to 0x7E) and the space, but
 #: no double quote and no backslash. The firmware can turn a line with other characters into an
 #: arm word that a guard does not see:
-#: - the line reader (firmware cmdline.c feed()) ignores control bytes and non-ASCII bytes,
+#: - the line reader (firmware cmdreq.c cmdreq_reader_feed()) ignores control and non-ASCII bytes,
 #:   deletes a character for each backspace (0x08, 0x7F), forgets the line at Ctrl-C (0x03)
 #:   and skips escape sequences (ESC, 0x1B);
 #: - the argv split of esp_console removes double quotes and backslashes ("re""ady" and

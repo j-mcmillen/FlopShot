@@ -3,6 +3,7 @@ simulated controller (``test_sim_firmware_agree.py``). It reads only: it compile
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -12,12 +13,13 @@ FIRMWARE_MAIN = Path(__file__).resolve().parents[2] / "firmware" / "main"
 #: The files that the comparison reads.
 FILES = (
     "blank_logic.h", "cmdreq.h", "dump.c", "dump.h", "evring.h", "link_fmt.c", "link_fmt.h",
-    "main.c", "radar.h", "radar_dsp.h", "settings.c", "settings_logic.c", "shot.c", "strobe.c",
-    "strobe_logic.c", "strobe_logic.h", "watch_logic.c", "watch_logic.h",
+    "main.c", "radar.h", "radar_dsp.h", "settings.c", "settings.h", "settings_logic.c", "shot.c",
+    "strobe.c", "strobe_logic.c", "strobe_logic.h", "watch_logic.c", "watch_logic.h",
 )  # fmt: skip
 
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _CAST = re.compile(r"^\((?:unsigned|int|long long)\)\s*")
+_FIELD = re.compile(r"%(?:%|[-+0]*\d*[a-z]+)")
 _TOKENS = re.compile(r"/\*.*?\*/|//[^\n]*|(\"(?:[^\"\\]|\\.)*\")", re.S)
 
 
@@ -53,9 +55,12 @@ class FirmwareSource:
                     self.ambiguous.setdefault(name, [first]).append(value)
 
     def _define_text(self, name: str) -> str:
-        """The text of a ``#define``. ``KeyError``: not known."""
+        """The text of a ``#define``. ``KeyError``: not known (possibly a file that is not in
+        ``FILES``)."""
         if name in self.ambiguous:
             raise ValueError(f"#define {name} has different values: {self.ambiguous[name]}")
+        if name not in self.defines:
+            raise KeyError(f"no #define {name} in the files of FILES (firmware_source.py)")
         return self.defines[name]
 
     def number(self, expression: str) -> float:
@@ -114,6 +119,32 @@ class FirmwareSource:
             out.append((m.group(1), *args))
         return out
 
+    def printed_texts(self, file: str, function: str) -> list[str]:
+        """The texts that the ``cmd_printf`` calls of a function give, in sequence. A format is
+        filled with the values of its arguments if each argument is a constant expression
+        (``#define`` names). A call with a different argument gives the format itself."""
+        out: list[str] = []
+        for name, *args in self.print_calls(file, function):
+            if name != "cmd_printf":
+                continue
+            text, values = args[0], args[1:]
+            fields = [f for f in _FIELD.findall(text) if f != "%%"]
+            if len(fields) != len(values):
+                raise ValueError(f"{file} {function}: {len(values)} values for {text!r}")
+            with contextlib.suppress(KeyError):  # a variable: the format stays
+                text = text % tuple(self.number(v) for v in values)
+            out.append(text)
+        return out
+
+    def number_ranges(self, file: str, function: str) -> list[tuple[float, float]]:
+        """The limits of the ``settings_parse_u32`` calls of a function, in sequence."""
+        body = self.body(file, function)
+        out: list[tuple[float, float]] = []
+        for m in re.finditer(r"\bsettings_parse_u32\s*\(", body):
+            _, low, high, _ = _split(_in_brackets(body, m.end()))
+            out.append((self.number(low), self.number(high)))
+        return out
+
     def names_of_switch(self, file: str, function: str) -> dict[str, str]:
         """The texts that a function gives with ``case X: return "text";``."""
         pattern = r'(?:case\s+(\w+)|(default))\s*:\s*return\s+"([^"]*)"'
@@ -149,10 +180,11 @@ class FirmwareSource:
         return out
 
     def all_strings(self) -> set[str]:
-        """All string literals of the files (adjacent literals are one string)."""
+        """All string literals of the files (adjacent literals are one string), without the
+        messages of ``_Static_assert``: the console never sends them."""
         return {
             strings(m.group(0))
-            for text in self.texts.values()
+            for text in map(_without_asserts, self.texts.values())
             for m in re.finditer(r'"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*', text)
         }
 
@@ -160,6 +192,15 @@ class FirmwareSource:
 def strings(text: str) -> str:
     """The value of one or more adjacent C string literals."""
     return "".join(_STRING.findall(text)).replace("\\n", "\n").replace('\\"', '"')
+
+
+def _without_asserts(text: str) -> str:
+    """``text`` without its ``_Static_assert(...)`` declarations."""
+    out, pos = "", 0
+    for m in re.finditer(r"\b_Static_assert\s*\(", text):
+        out += text[pos : m.start()]
+        pos = m.end() + len(_in_brackets(text, m.end())) + 1
+    return out + text[pos:]
 
 
 def _in_brackets(text: str, begin: int) -> str:

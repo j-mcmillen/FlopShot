@@ -89,10 +89,7 @@ TEXT_LITERALS = [
     cfg.BAD_GAP,
     cfg.BAD_LENGTH,
     cfg.BAD_WATCH_RATE,
-    controller.REASON_DUMP_TIME + "\n",
-    controller.REASON_DUMP_BUSY + "\n",
     "Refused: Use: set <name> <value>.\n",
-    "Refused: Use: dump [seconds].\n",
     "Use: ball, ball present or ball absent.",
     "The command 'status' has no arguments.",
     "The command 'shot' has no arguments.",
@@ -101,6 +98,18 @@ TEXT_LITERALS = [
     controller.REASON_STOP_SHOT,
     controller.REASON_GATE.removeprefix("Refused: "),
 ]
+#: The refusals of ``dump`` that the simulator gives. The firmware makes the limit of the time
+#: from ``DUMP_SECONDS_MAX``: the test compares the text that the console sends.
+DUMP_TEXTS = [
+    "Refused: Use: dump [seconds].\n",
+    controller.REASON_DUMP_TIME + "\n",
+    controller.REASON_DUMP_BUSY + "\n",
+]
+#: The number arguments of the simulator: the function of the firmware and its limits.
+NUMBER_RANGES = {
+    ("shot.c", "static int cmd_ready"): (controller.MIN_ARM_S, controller.MAX_ARM_S),
+    ("dump.c", "static int cmd_dump"): (1, controller.DUMP_MAX_S),
+}
 #: The line of ``ball`` that the simulator never gives: it has no refused watch flash.
 NOT_IN_THE_SIMULATOR = {"Watch flash refused  %u times. Last reason: %s"}
 
@@ -181,8 +190,12 @@ def differences(fw: FirmwareSource) -> list[str]:
     )
     literals = fw.all_strings()
     out += [f"not a text of the firmware: {t!r}" for t in TEXT_LITERALS if t not in literals]
+    dump = fw.printed_texts("dump.c", "static int cmd_dump")
+    out += [f"not a text of 'dump': {t!r}, firmware {dump!r}" for t in DUMP_TEXTS if t not in dump]
+    for (file, function), limits_of in NUMBER_RANGES.items():
+        compare(f"number range of {function}", fw.number_ranges(file, function), [limits_of])
     refusal = controller.REASON_ARM_TIME.removeprefix("Refused: ")
-    if f'"{refusal}"' not in fw.body("shot.c", "static int cmd_ready"):  # main.c has it also
+    if f'"{refusal}"' not in fw.body("shot.c", "static int cmd_ready"):  # not a text of 'arm'
         out.append(f"arm time refusal of 'ready': not {refusal!r}")
     rows = [
         tuple(part.removesuffix("\n") for part in row)
@@ -313,6 +326,25 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("main.c", '"State          %s\\n"', '"State:         %s\\n"', "lines of 'status'"),
         ("shot.c", '"Sequencer state      %s\\n"', '"Sequencer            %s\\n"',
          "lines of 'shot'"),
+        ("settings.h", "RADAR_PRE_MS_MAX          500u", "RADAR_PRE_MS_MAX          400u",
+         "setting radar_pre_ms"),
+        ("settings.h", "RADAR_POST_MS_MAX         1000u", "RADAR_POST_MS_MAX         900u",
+         "setting radar_post_ms"),
+        ("dump.h", "DUMP_SECONDS_MAX       10", "DUMP_SECONDS_MAX       9",
+         "not a text of 'dump': 'Refused: The time"),
+        ("dump.c", "The time must be a whole number of seconds", "The time must be a number",
+         "not a text of 'dump': 'Refused: The time"),
+        ("dump.c", "to %u.\\n\", (unsigned)DUMP_SECONDS_MAX);",
+         "to %u.\\n\", (unsigned)DUMP_SHOTS_MAX);", "not a text of 'dump': 'Refused: The time"),
+        ("dump.c", "to %u.\\n\", (unsigned)DUMP_SECONDS_MAX);",
+         "to %u.\\n\", (unsigned)seconds);", "not a text of 'dump': 'Refused: The time"),
+        ("dump.c", "A dump is in progress. Wait", "A dump runs. Wait",
+         "not a text of 'dump': 'Refused: A dump"),
+        ("dump.c", "argv[1], 1, DUMP_SECONDS_MAX,", "argv[1], 0, DUMP_SECONDS_MAX,",
+         "number range of static int cmd_dump"),
+        ("shot.c", "argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S,",
+         "argv[next], STROBE_ARM_MIN_S, STROBE_AUTO_LIMIT_MAX_S,",
+         "number range of static int cmd_ready"),
         ("main.c", 'FW_VERSION "0.6.1"', 'FW_VERSION "0.6.2"', "FW_VERSION"),
     ],
 )  # fmt: skip
@@ -326,6 +358,29 @@ def test_a_change_of_the_firmware_source_is_found(
         return
     texts = differences(changed)
     assert any(t.startswith(found) for t in texts), texts
+
+
+def test_a_change_of_the_dump_limit_is_found_in_the_text_and_in_the_range() -> None:
+    changed = _changed("dump.h", "DUMP_SECONDS_MAX       10", "DUMP_SECONDS_MAX       9")
+    texts = differences(changed)
+    assert [t.split(":")[0] for t in texts] == [
+        "DUMP_SECONDS_MAX", "not a text of 'dump'", "number range of static int cmd_dump",
+    ]  # fmt: skip
+    assert "from 1 to 9." in texts[1]
+
+
+def test_a_limit_from_a_file_that_is_not_read_is_a_clear_error() -> None:
+    texts = {name: text for name, text in TEXTS.items() if name != "settings.h"}
+    with pytest.raises(KeyError, match="no #define RADAR_PRE_MS_MAX in the files of FILES"):
+        differences(FirmwareSource(texts))
+
+
+def test_the_message_of_a_static_assert_is_not_a_text_of_the_console() -> None:
+    old = "return \"The setting is not known. Type 'get' for the list.\";"
+    changed = _changed("settings_logic.c", old, 'return "?";').texts["settings_logic.c"]
+    changed += f'\n_Static_assert(A(1) == 1 && B == 2, "{cfg.NOT_KNOWN}");\n'
+    texts = differences(FirmwareSource(TEXTS | {"settings_logic.c": changed}))
+    assert texts == [f"not a text of the firmware: {cfg.NOT_KNOWN!r}"]
 
 
 def test_two_status_lines_that_change_places_are_found() -> None:
@@ -380,6 +435,19 @@ def test_the_parser_of_the_firmware_source() -> None:
     assert fw.printed("b.c", "int f(") == ["a } %u\nb\n"]
     with pytest.raises(KeyError):
         fw.number("UNKNOWN + 1")
+    fw = FirmwareSource(
+        {
+            "a.h": "#define MAX_N 5u\n",
+            "b.c": 'int f(void) { cmd_printf("1 to %u, 5%%\\n", (unsigned)MAX_N);\n'
+            ' cmd_printf("%d\\n", x);\n'
+            ' if (!settings_parse_u32(argv[g(1, 2)], 1, MAX_N * 2, &v)) { cmd_printf("a"); } }\n'
+            'int g(void) { cmd_printf("%u %u", MAX_N); }\n',
+        }
+    )
+    assert fw.printed_texts("b.c", "int f(") == ["1 to 5, 5%\n", "%d\n", "a"]
+    assert fw.number_ranges("b.c", "int f(") == [(1, 10)]
+    with pytest.raises(ValueError, match="1 values for"):
+        fw.printed_texts("b.c", "int g(")
 
 
 # --- The behaviour of the simulator ---------------------------------------------------------
@@ -419,7 +487,7 @@ DECIMAL = f"Refused: {cfg.NOT_DECIMAL}"
         ("lockout_ms", "100.0", INT),
         ("lockout_ms", "0x10", INT),
         # No case with a character that is not ASCII: the line reader of the firmware
-        # (cmdline.c ``feed``) removes these bytes before the number rule, so the answer is
+        # (cmdreq.c ``edit``) removes these bytes before the number rule, so the answer is
         # "Refused: Use: set <name> <value>.". The simulator has no model of the line reader.
         ("radar_threshold", "7", 7.0),
         ("radar_threshold", "7.5", 7.5),

@@ -87,9 +87,9 @@ CLIENT = {"LinkClient.request": _request, "LinkClient.send_console": _console}
 GUARDS = LINK_CHECK | UPDATE | CLIENT
 REFUSED = (UnsafeCommand, CommandRefused)
 
-#: Lines whose first word is a safe command. The line reader of the firmware (cmdline.c,
-#: feed) deletes characters (0x08, 0x7F) or forgets the line (0x03): it then sees the text in
-#: the second column.
+#: Lines whose first word is a safe command. The line reader of the firmware (cmdreq.c,
+#: cmdreq_reader_feed) deletes characters (0x08, 0x7F) or forgets the line (0x03): it then sees
+#: the text in the second column.
 CHANGED_BY_THE_FIRMWARE = [
     ("stop " + 5 * "\x08" + "ready 30", "ready 30"),
     ("stop " + 5 * "\x7f" + "ready 30", "ready 30"),
