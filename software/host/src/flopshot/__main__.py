@@ -110,15 +110,6 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def tcp_port(text: str) -> int | None:
-    """The port of HOST:PORT (1 to 65535), or None if the text is not valid."""
-    _host, sep, port = text.rpartition(":")
-    if not sep or not port.isdigit():
-        return None
-    number = int(port)
-    return number if 1 <= number <= 65535 else None
-
-
 def ignored_options(args: argparse.Namespace) -> list[str]:
     """Warnings for the options that the selected mode does not use."""
     out: list[str] = []
@@ -182,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.env:
         print(environment_report())
         return 0
-    if not (args.sim or args.port or args.tcp):
+    if not (args.sim or args.port or args.tcp is not None):
         parser.error("give --sim, --port PORT or --tcp HOST:PORT")
     if args.play is not None and not args.sim:
         from flopshot.sim.play import PLAY_SIM_ONLY
@@ -194,10 +185,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--speed must be more than 0")
     if args.play_calibration < 0:
         parser.error("--play-calibration must be 0 or more")
-    if args.tcp and tcp_port(args.tcp) is None:
-        parser.error(
-            "--tcp needs HOST:PORT with a port from 1 to 65535, for example 127.0.0.1:7878"
-        )
+    if args.tcp is not None:  # an empty text is refused by the rule
+        from flopshot.link.transport import parse_host_port
+
+        try:
+            parse_host_port(args.tcp)
+        except ValueError as exc:
+            parser.error(f"--tcp: {exc}")
     if args.opengolfsim:
         from flopshot.output.opengolfsim import DEFAULT_HOST, DEFAULT_PORT, validate_endpoint
 

@@ -29,6 +29,9 @@ import time
 from dataclasses import dataclass, field
 
 from flopshot.link.clock import AppClock, ClockRelation, ClockSample
+from flopshot.link.guard import GUARD_CHARS as GUARD_CHARS
+from flopshot.link.guard import UnsafeCommand, guard_words
+from flopshot.link.guard import unsafe_chars as unsafe_chars
 from flopshot.link.linklog import RECEIVED, SENT, LinkLog
 from flopshot.link.protocol import (
     REQUEST_MAX,
@@ -121,29 +124,15 @@ GATE_FREE = frozenset({("ball",), ("ball", "absent")})
 #: of the sequencer before its ack (approximately 2.4 s on a slow link; the firmware refuses
 #: after 3 s): controller link 8.6. Its time-out without a margin.
 GATE_OPEN_ACK_S = 4.0
-#: With the arm guard, a line may contain only these characters: printable ASCII (0x21 to
-#: 0x7E) and the space, but no double quote and no backslash. The firmware can turn a line
-#: with other characters into an arm word that the guard does not see:
-#: - the line reader (firmware cmdline.c feed()) ignores control bytes and non-ASCII bytes,
-#:   deletes a character for each backspace (0x08, 0x7F), forgets the line at Ctrl-C (0x03)
-#:   and skips escape sequences (ESC, 0x1B);
-#: - the argv split of esp_console removes double quotes and backslashes ("re""ady" and
-#:   re\ady give the word ready).
-GUARD_CHARS = (frozenset(chr(c) for c in range(0x21, 0x7F)) - {'"', "\\"}) | {" "}
 
 
-def unsafe_chars(line: str) -> str:
-    """The characters of ``line`` that the arm guard does not accept (empty if none)."""
-    return "".join(sorted({c for c in line if c not in GUARD_CHARS}))
-
-
-def _check_guard_chars(line: str) -> None:
-    bad = unsafe_chars(line)
-    if bad:
-        raise CommandRefused(
-            f"the arm guard refused a line with the characters {bad!r}: only printable ASCII "
-            "and the space, without '\"' and '\\', can go to the controller"
-        )
+def _guard_words(line: str) -> tuple[str, ...]:
+    """The words of ``line`` in lower case, after the checks of ``guard.guard_words`` (the
+    characters and the request number). Raises ``CommandRefused``."""
+    try:
+        return tuple(w.lower() for w in guard_words(line))
+    except UnsafeCommand as exc:
+        raise CommandRefused(f"the arm guard {exc}") from None
 
 
 def command_words(command: str) -> tuple[str, ...]:
@@ -496,12 +485,12 @@ class LinkClient:
     def _check_arm_guard(self, command: str, key: object | None) -> None:
         if not self._arm_guard:
             return
-        _check_guard_chars(command)
+        words = _guard_words(command)
         if not needs_arm_key(command):
             return
         if key is None or key is not self._arm_key or not key_may_send(command):
-            word = " ".join(command_words(command)[:2])
-            raise CommandRefused(f"the arm guard refused '{word}': only the arm manager arms")
+            text = " ".join(words[:2])
+            raise CommandRefused(f"the arm guard refused '{text}': only the arm manager arms")
 
     def request(
         self, command: str, timeout: float | None = None, *, arm_key: object | None = None
@@ -554,10 +543,11 @@ class LinkClient:
         if any(c in text for c in "\r\n"):
             raise ValueError("a command must be one line")
         if self._arm_guard:
-            _check_guard_chars(text)
+            words = _guard_words(text)
             if needs_arm_key(text):
-                word = " ".join(command_words(text)[:2])
-                raise CommandRefused(f"the arm guard refused '{word}' on the console")
+                raise CommandRefused(
+                    f"the arm guard refused '{' '.join(words[:2])}' on the console"
+                )
         self._send_line(text)
 
     def _send_line(self, line: str) -> int:

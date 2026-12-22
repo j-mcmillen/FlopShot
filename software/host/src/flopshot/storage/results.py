@@ -43,8 +43,8 @@ import math
 import os
 import re
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -207,9 +207,14 @@ def write_analysis_file(
     raise OSError(f"{folder}: no free name for an analysis result after {MAX_TRIES} tries")
 
 
+class LaterFormatError(ValueError):
+    """The file has a later ``format_version`` than this program can read: a newer program
+    wrote it."""
+
+
 def read_analysis_file(path: Path) -> dict[str, Any]:
-    """The JSON object of a result file. ``ValueError`` for another format or a later
-    ``format_version``."""
+    """The JSON object of a result file. ``ValueError`` for another format,
+    ``LaterFormatError`` (a ``ValueError``) for a later ``format_version``."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("format") != FORMAT_ANALYSIS:
         raise ValueError(f"{path}: not a {FORMAT_ANALYSIS} file")
@@ -217,7 +222,7 @@ def read_analysis_file(path: Path) -> dict[str, Any]:
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise ValueError(f"{path}: bad format_version {version!r}")
     if version > ANALYSIS_FORMAT_VERSION:
-        raise ValueError(f"{path}: format_version {version} cannot be read by this version")
+        raise LaterFormatError(f"{path}: format_version {version} cannot be read by this version")
     return data
 
 
@@ -629,26 +634,42 @@ def analysis_key(versions: Mapping[str, Any]) -> tuple[tuple[int, ...], ...] | N
 
 @dataclass(frozen=True, slots=True)
 class ResultFile:
-    """One analysis result file of a record folder, as the rule for a newer analysis sees it."""
+    """One analysis result file of a record folder, after one read."""
 
     run: int
     path: Path
     data: dict[str, Any] | None
-    #: Why the file cannot be read, else empty.
-    problem: str = ""
-    #: True if the file has a later ``format_version`` than this program can read.
-    later_format: bool = False
+    #: The error of the read, or of the check of the caller of ``best_result``. Else None.
+    error: Exception | None = None
+
+    @property
+    def problem(self) -> str:
+        """Why the file cannot be read or used, else empty."""
+        return "" if self.error is None else str(self.error)
+
+    @property
+    def later_format(self) -> bool:
+        """True if the file has a later ``format_version`` than this program can read."""
+        return isinstance(self.error, LaterFormatError)
 
 
-def result_files(record_dir: Path) -> list[ResultFile]:
-    """The result files of a record folder, read, in the sequence of ``run``."""
+def result_files(record_dir: Path, file_names: Iterable[str] | None = None) -> list[ResultFile]:
+    """The result files of a record folder, each read one time, in the sequence of ``run``.
+
+    The content of a file never raises: the error is in ``ResultFile.error``. ``file_names``:
+    the names of the result files, if the caller listed the folder already."""
+    folder = Path(record_dir)
+    if file_names is None:
+        files = analysis_files(folder)
+    else:
+        runs = ((parse_analysis_file_name(name), folder / name) for name in file_names)
+        files = sorted((run, path) for run, path in runs if run is not None)
     out: list[ResultFile] = []
-    for run, path in analysis_files(record_dir):
+    for run, path in files:
         try:
             out.append(ResultFile(run, path, read_analysis_file(path)))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-            later = isinstance(exc, ValueError) and "cannot be read by this version" in str(exc)
-            out.append(ResultFile(run, path, None, str(exc), later))
+        except Exception as exc:  # also RecursionError: a very deep JSON text
+            out.append(ResultFile(run, path, None, exc))
     return out
 
 
@@ -749,12 +770,16 @@ def decide(record_dir: Path, versions: Mapping[str, Any], *, force: bool = False
 @dataclass(frozen=True, slots=True)
 class BestResult:
     """The best shot data of a record (section 12.2, ``best_result``) and the files that do
-    not count."""
+    not count. Each ``ResultFile`` that cannot be read or used has its ``error``."""
 
-    #: The result with the highest ``analysis_version``, then the highest ``run``. None if no
-    #: file counts.
+    #: The first file of ``candidates`` that the caller can use. None if no file counts.
     file: ResultFile | None
-    #: The files that cannot be read (damaged).
+    #: The files that can be read and compared, the best file first: the highest
+    #: ``analysis_version``, then the highest ``run``.
+    candidates: tuple[ResultFile, ...] = ()
+    #: The candidates that the check of the caller refused, before ``file`` in the sequence.
+    unusable: tuple[ResultFile, ...] = ()
+    #: The files that cannot be read (damaged, or in use by a different program).
     unreadable: tuple[ResultFile, ...] = ()
     #: The files of a later ``format_version`` than this program can read: a newer result
     #: can exist (section 12.2: the reader "tells the user that a newer result exists").
@@ -764,36 +789,62 @@ class BestResult:
     no_version: tuple[ResultFile, ...] = ()
 
 
-def best_result(record_dir: Path) -> BestResult:
+def best_result(
+    record_dir: Path,
+    check: Callable[[ResultFile], object] | None = None,
+    *,
+    file_names: Iterable[str] | None = None,
+) -> BestResult:
     """The best shot data of the record (section 12.2, table "Which file to read"): "the
     analysis result with the highest ``analysis_version`` (compared as version numbers), then
-    the highest ``run``".
+    the highest ``run``". The index, the comparison report and ``flopshot-opengolfsim-send``
+    use this function. It reads each file one time.
 
     - A file that cannot be read, a file of a later ``format_version`` and a file whose
       ``analysis_version`` is not a version number do not count. ``BestResult`` lists them, so
-      that the caller can tell the user.
+      that the caller can tell the user. A file that is not there any more (removed after the
+      folder was listed) is not in the result.
+    - ``check``: the check of the caller. It gets the candidates, the best file first. An
+      exception tells that the caller cannot use the file: then the next candidate counts, and
+      ``unusable`` has the refused file with the exception as its ``error``.
     - Only ``analysis_version`` and ``run`` count, as section 12.2 says. ``decide`` (the rule
       for a newer analysis of the replay tool) compares also ``settings_version`` and
       ``detector_version``; this function does not change it.
+    - ``file_names``: as for ``result_files``.
     """
-    files = result_files(record_dir)
-    best: ResultFile | None = None
-    best_key: tuple[tuple[int, ...], int] | None = None
+    unreadable: list[ResultFile] = []
+    later_format: list[ResultFile] = []
     no_version: list[ResultFile] = []
-    for f in files:
+    ranked: list[tuple[tuple[tuple[int, ...], int], ResultFile]] = []
+    for f in result_files(record_dir, file_names):
         if f.data is None:
+            if not isinstance(f.error, FileNotFoundError):
+                (later_format if f.later_format else unreadable).append(f)
             continue
         version = version_key(f.data.get("analysis_version"))
         if version is None:
             no_version.append(f)
+        else:
+            ranked.append(((version, f.run), f))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    candidates = tuple(f for _, f in ranked)
+    best: ResultFile | None = None
+    unusable: list[ResultFile] = []
+    for f in candidates:
+        try:
+            if check is not None:
+                check(f)
+        except Exception as exc:  # the check of the caller tells: the next file
+            unusable.append(replace(f, error=exc))
             continue
-        key = (version, f.run)
-        if best_key is None or key > best_key:
-            best, best_key = f, key
+        best = f
+        break
     return BestResult(
         best,
-        tuple(f for f in files if f.data is None and not f.later_format),
-        tuple(f for f in files if f.later_format),
+        candidates,
+        tuple(unusable),
+        tuple(unreadable),
+        tuple(later_format),
         tuple(no_version),
     )
 
@@ -821,6 +872,7 @@ __all__ = [
     "VERSION_FIELDS",
     "BestResult",
     "Decision",
+    "LaterFormatError",
     "ResultFile",
     "analysis_key",
     "best_result",

@@ -13,6 +13,8 @@ V9-T5) use it to find the frames that need a person:
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -132,13 +134,48 @@ def summarise(annotations: an.Annotations, problems: int = 0) -> ImageLabelSumma
     return ImageLabelSummary(True, tuple(frames), len(annotations.items), problems)
 
 
-def read_summary(record_dir: Path) -> ImageLabelSummary:
-    """The summary of ``annotations.json`` of a record; ``NO_IMAGE_LABELS`` without the file.
-    Never raises for a damaged file: ``error`` gives the reason."""
-    if not (Path(record_dir) / an.FILE_NAME).exists():
-        return NO_IMAGE_LABELS
+@dataclass(frozen=True, slots=True)
+class LabelFile:
+    """One read of ``annotations.json``, for a caller that needs the summary and the content.
+    ``result`` None: no file (``error`` None), or a file that cannot be read (``error``)."""
+
+    result: an.ReadResult | None = None
+    error: OSError | ValueError | None = None
+
+    def summary(self) -> ImageLabelSummary:
+        if self.error is not None:
+            return ImageLabelSummary(True, error=f"{type(self.error).__name__}: {self.error}")
+        if self.result is None:
+            return NO_IMAGE_LABELS
+        return summarise(self.result.annotations, len(self.result.problems))
+
+
+def read_label_file(record_dir: Path, shot: Mapping[str, Any] | None = None) -> LabelFile:
+    """Read ``annotations.json`` of a record. Never raises for a damaged file. ``shot``: the
+    JSON object of ``shot.json``, if the caller has it: the function does not read it again.
+    None if the file is not plain UTF-8 (``is_plain_utf8``): ``read_annotations`` does not read
+    such a file, and its result must not depend on the caller."""
+    record_dir = Path(record_dir)
+    if not (record_dir / an.FILE_NAME).exists():
+        return LabelFile()
     try:
-        result = an.read_annotations(Path(record_dir))
+        return LabelFile(
+            an.read_annotations(record_dir, shot=shot, plain_files=_plain_files(record_dir))
+        )
     except (OSError, ValueError) as exc:  # FormatError is a ValueError
-        return ImageLabelSummary(True, error=f"{type(exc).__name__}: {exc}")
-    return summarise(result.annotations, len(result.problems))
+        return LabelFile(error=exc)
+
+
+def _plain_files(folder: Path) -> frozenset[str]:
+    """The names of the files of a folder that are not links (empty if it cannot be listed)."""
+    try:
+        with os.scandir(folder) as entries:
+            return frozenset(e.name for e in entries if e.is_file(follow_symlinks=False))
+    except OSError:
+        return frozenset()
+
+
+def read_summary(record_dir: Path, shot: Mapping[str, Any] | None = None) -> ImageLabelSummary:
+    """The summary of ``annotations.json`` of a record; ``NO_IMAGE_LABELS`` without the file.
+    Never raises for a damaged file: ``error`` gives the reason. ``shot``: ``read_label_file``."""
+    return read_label_file(record_dir, shot).summary()

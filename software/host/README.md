@@ -884,7 +884,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | --- | --- |
 | `--sim` | The simulated controller and two test cameras |
 | `--port COM5` | The serial port of the controller |
-| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
+| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal. The text is `HOST:PORT`: the host is mandatory, the port is from 1 to 65535, an IPv6 address is in brackets (`[::1]:7878`). Each command reads `HOST:PORT` with this rule. |
 | `--every 15` | With `--sim`: the time in seconds between two `trig` commands. With `--play`: the time in seconds between two shots. |
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
@@ -906,6 +906,18 @@ The end of the session writes `session.json` with the counts. The last line in t
 ## Simulated controller
 
 **The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+
+The test `tests/test_sim_firmware_agree.py` reads the source of the firmware (`software/firmware/main`) as text and compares it with the simulated controller: the settings (name, range, default), the limits, the constants of the protocol, the refusals of `set`, the names of the states, of the arm modes and of the triggers, and the texts of `status`, `ball` and `shot`. It also compares the state words that the firmware update uses. If you change one of these in the firmware, change the simulated controller also. `set`, `ready` and `dump` accept only the numbers that the firmware accepts: digits only, no sign, no `_` and no exponent. The command `shot` only shows the state of the sequencer and the last shot. It starts no shot. The simulated controller refuses the other commands of the firmware console (for example `pins`, `bank`, `radar` and the test commands of the strobe). The texts of the answers to `ready` and `set` are shorter than those of the firmware. For a request (`@<n> get <name>`), the firmware sends an empty text and the values in the fields `settings` and `ranges`. The simulated controller sends the same fields, but its text has the value of the setting.
+
+The simulated controller does not model these parts of the firmware. A test that needs one of them must use the controller board:
+
+- A fault that stays latched. If the bank voltage is below the limit for more than 1 s during an arm, the firmware refuses each `ready` until a restart, and `status` shows `fault`. The simulated controller accepts `ready` after each fault, and `status` shows `disarmed`.
+- A `ready` directly after `stop`, before the sequencer is IDLE. The firmware refuses it. The simulated controller goes to IDLE at once and arms.
+- A `trig` during a shot or the lock-out. Both refuse it. The firmware also counts it in the ignored triggers. The simulated controller does not count it.
+- The short text of the line `Last fault` of `status`. The simulated controller shows the full text of the `fault` record.
+- The refusal of an argument that is not necessary. The firmware refuses `info x`, `clock 1`, `trig 7` and `get flash_count 2`. The simulated controller accepts them.
+- The text for a command that is not known. The firmware sends "Refused: The command 'x' is not known. Type 'help'." The simulated controller sends "Unknown command 'x'. Type 'help'."
+- The time of the `shot` record with a long flash pattern or a long shutter time-out. The firmware sends the record after the last flash, and after the shutters closed or the time-out passed. The simulated controller sends it `radar_post_ms` + 30 ms after the trigger.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
 
