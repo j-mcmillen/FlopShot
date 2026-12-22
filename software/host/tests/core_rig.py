@@ -280,6 +280,7 @@ class Rig:
         self.writer = FakeWriter(self.session)
         self.link_jobs = ManualJobs()
         self.disk_jobs = ManualJobs()
+        self.calibration_jobs = ManualJobs()
         self.arm_jobs = ManualJobs()
         self.gate_jobs = ManualJobs()
         self.stop_jobs = ManualJobs()
@@ -297,6 +298,7 @@ class Rig:
             listeners=[self.events.append],
             link_jobs=self.link_jobs,
             disk_jobs=self.disk_jobs,
+            calibration_jobs=self.calibration_jobs,
             arm_jobs=self.arm_jobs,
             gate_jobs=self.gate_jobs,
             stop_jobs=self.stop_jobs,
@@ -324,7 +326,7 @@ class Rig:
 
     def run_jobs(self) -> None:
         for _ in range(20):
-            done = self.link_jobs.run() + self.disk_jobs.run()
+            done = self.link_jobs.run() + self.disk_jobs.run() + self.calibration_jobs.run()
             # The stop runner (its own thread in the app): its results before the arm jobs
             # run (an arm job waits for the result of a stop on its way).
             stops = self.stop_jobs.run()

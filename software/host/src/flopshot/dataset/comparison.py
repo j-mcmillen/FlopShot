@@ -65,7 +65,6 @@ import html
 import io
 import math
 import sys
-import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import astuple, dataclass, field, fields
 from datetime import UTC, datetime
@@ -80,7 +79,7 @@ from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.dataset.analysis_index import result_notes, unusable_note
 from flopshot.dataset.stats import csv_cell
 from flopshot.storage import names
-from flopshot.storage.fileio import rename_with_retry, write_bytes_durable
+from flopshot.storage.fileio import write_bytes_atomic
 from flopshot.storage.reader import FormatError, RecordRef, SessionData, read_session, read_shot
 from flopshot.storage.results import (
     ResultFile,
@@ -918,13 +917,7 @@ def report_html(
 
 def _write_atomic(path: Path, data: bytes) -> None:
     """Write a temporary file in the same folder, then replace ``path`` with it."""
-    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        write_bytes_durable(tmp, data)
-        rename_with_retry(tmp, path, replace=True, budget_s=5.0)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    write_bytes_atomic(path, data, budget_s=5.0)
 
 
 def write_report(

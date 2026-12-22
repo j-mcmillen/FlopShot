@@ -54,7 +54,6 @@ annotations.json, so ``refresh`` reads the record again after a change of the im
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
@@ -80,6 +79,7 @@ from flopshot.dataset.annotation_index import (
 )
 from flopshot.dataset.shotdata import ShotData
 from flopshot.storage import names
+from flopshot.storage.fileio import FormatTexts, is_plain_utf8, read_format_json
 from flopshot.storage.labels import CHANGE_SOURCES
 from flopshot.storage.lock import LOCK_FILE, SessionInUseError, SessionLock
 from flopshot.storage.model import (
@@ -219,30 +219,37 @@ class _Transient(_Damaged):
     a backup or antivirus program). Not cached: the index reads the record again."""
 
 
-def _load_json(path: Path) -> dict[str, Any]:
+_TEXTS = FormatTexts(
+    not_json="{where} is not valid JSON",
+    not_object="{where} is not a JSON object",
+    bad_version="{where}: format_version {found!r} cannot be read",
+)
+
+
+def _load_json(path: Path, expected: str) -> dict[str, Any]:
+    """The JSON object of a file of the format ``expected``; ``_Damaged`` if it is not usable."""
+    return _load_with_bytes(path, expected)[0]
+
+
+def _load_with_bytes(path: Path, expected: str) -> tuple[dict[str, Any], bytes]:
+    """``_load_json``, and the bytes of the file."""
     try:
-        data = json.loads(path.read_bytes())
+        raw = path.read_bytes()
+        data = read_format_json(
+            path,
+            expected,
+            FORMAT_VERSION,
+            error=_Damaged,
+            texts=_TEXTS,
+            where=path.name,
+            detect_encoding=True,
+            raw=raw,
+        )
+        return data, raw
     except FileNotFoundError as exc:
         raise _Damaged(f"{path.name} is missing") from exc
     except OSError as exc:
         raise _Transient(f"{path.name} cannot be read now: {exc}") from exc
-    except ValueError as exc:  # JSONDecodeError, UnicodeDecodeError
-        raise _Damaged(f"{path.name} is not valid JSON") from exc
-    if not isinstance(data, dict):
-        raise _Damaged(f"{path.name} is not a JSON object")
-    return data
-
-
-def _check_format(data: Mapping[str, Any], expected: str, path: Path) -> None:
-    if data.get("format") != expected:
-        raise _Damaged(f"{path.name}: format is {data.get('format')!r}, not {expected!r}")
-    version = data.get("format_version")
-    if (
-        isinstance(version, bool)
-        or not isinstance(version, int)
-        or not 1 <= version <= (FORMAT_VERSION)
-    ):
-        raise _Damaged(f"{path.name}: format_version {version!r} cannot be read")
 
 
 def _text(v: Any) -> str | None:
@@ -291,8 +298,7 @@ def _read_session_meta(folder: Path) -> _SessionMeta | None:
     """session.json of a folder; None if the folder is not a session folder."""
     path = folder / names.SESSION_JSON
     try:
-        data = _load_json(path)
-        _check_format(data, FORMAT_SESSION, path)
+        data = _load_json(path, FORMAT_SESSION)
         return _SessionMeta(
             folder,
             str(data.get("name") or ""),
@@ -347,13 +353,11 @@ def _summarise(
     function lists the folder."""
     main_name = names.SHOT_JSON if kind == names.SHOT else names.MISSED_JSON
     main_path = folder / main_name
-    data = _load_json(main_path)
-    _check_format(data, FORMAT_RECORD, main_path)
+    data, raw = _load_with_bytes(main_path, FORMAT_RECORD)
     if data.get("kind") != kind:
         raise _Damaged(f"{main_name}: kind is {data.get('kind')!r}, not {kind!r}")
     labels_path = folder / names.LABELS_JSON
-    labels = _load_json(labels_path)
-    _check_format(labels, FORMAT_LABELS, labels_path)
+    labels = _load_json(labels_path, FORMAT_LABELS)
     reports = _mapping(labels.get("reports"))
     history = labels.get("history")
     can_undo = isinstance(history, list) and any(
@@ -389,7 +393,7 @@ def _summarise(
             status_a=_text(_mapping(cams.get("a")).get("status")),
             status_b=_text(_mapping(cams.get("b")).get("status")),
             analysis=read_record_analysis(folder, result_names),
-            image_labels=read_summary(folder),
+            image_labels=read_summary(folder, data if is_plain_utf8(raw) else None),
         )
     return RecordSummary(
         **common,
