@@ -33,7 +33,10 @@ Stages:
    smallest distance to the edge of a disc, ``min_k(|p - c_k| - r_k)``. The number of images is
    the smallest ``n`` whose area of disagreement (the area pixels outside the discs and the
    disc pixels outside the area) is not more than the best of all ``n`` plus
-   ``COUNT_MARGIN_FRACTION`` x pi r^2.
+   ``COUNT_MARGIN_FRACTION`` x pi r^2. Stage 1 stops early, without a result, for an area that
+   is too narrow for a ball image, and at a candidate of ``RUNAWAY_FROM`` discs or more with a
+   very large disc if no candidate before it passes the gates of the start (detector 1.9.0,
+   issue #370; only with ``radius_margin``).
 2. Fit (``_shading_fit``): Levenberg-Marquardt with the robust weight of step 6a (Huber,
    ``shading.HUBER_DN``) on the grey levels of the pixels of the area and its border. First
    with 2 x 2 samples in each pixel near an outline (``COARSE_GRID``), with the removal of a
@@ -75,11 +78,14 @@ OUTLINE_POINTS_MAX = 720
 OUTLINE_ITERATIONS = 25
 OUTLINE_HUBER_PX = 1.5
 COUNT_MARGIN_FRACTION = 0.03
-#: Stage 1, the early stop (detector 1.9.0, issue #370; only with ``radius_margin``): a candidate
-#: of ``RUNAWAY_FROM`` discs or more with a disc larger than ``RUNAWAY_RADIUS_FACTOR`` x
-#: ``r_max`` shows that the area is not a chain. The straight side of a bar, a tee or a club pulls
-#: the discs to very large radii. One to three discs on a long chain can do the same, thus the
-#: test starts at four (vision-design.md section 7.3, step 12, gives the measurements).
+#: Stage 1, the early stop (detector 1.9.0, issue #370; only with ``radius_margin``): stop at a
+#: candidate of ``RUNAWAY_FROM`` discs or more with a disc larger than ``RUNAWAY_RADIUS_FACTOR``
+#: x ``r_max``, if no candidate before it passes the gates of the start (``_start_passes``). The
+#: straight side of a bar, a tee or a club pulls the discs to very large radii. One to three
+#: discs on a long chain can do the same, thus the test starts at four. A very large disc alone
+#: does not show that the area is not a chain: on 2 or 3 ball images with a tee, a candidate of
+#: 4 discs or more has a spare disc, and this disc can get a very large radius. There a candidate
+#: before it passes the gates, and stage 1 continues (vision-design.md section 7.3, step 12).
 RUNAWAY_FROM = 4
 RUNAWAY_RADIUS_FACTOR = 5.0
 #: Stage 2: the most iterations of the first phase, the step of each centre under which a phase
@@ -354,6 +360,25 @@ def _disc_union(
     return out
 
 
+def _start_passes(
+    circles: list[tuple[float, float, float]],
+    mismatch: float,
+    r_min: float,
+    r_max: float,
+    mismatch_max: float,
+    radius_margin: float | None,
+) -> bool:
+    """The gates of the start circles (``fit_overlap``; also the early stop of
+    ``_outline_start``): the area of disagreement is not more than ``mismatch_max`` (not tested
+    if it is not known, ``nan``), and each radius is in ``r_min`` x (1 - margin) to ``r_max`` x
+    (1 + margin) (``radius_margin`` None: no test of the radii)."""
+    if mismatch > mismatch_max:
+        return False
+    return radius_margin is None or all(
+        r_min * (1.0 - radius_margin) <= c[2] <= r_max * (1.0 + radius_margin) for c in circles
+    )
+
+
 def _outline_start(
     mask: np.ndarray,
     x0: int,
@@ -363,17 +388,25 @@ def _outline_start(
     n_max: int,
     shape: tuple[int, int] | None = None,
     radius_margin: float | None = None,
+    mismatch_max: float = math.inf,
 ) -> tuple[list[tuple[float, float, float]], _Axis, float] | None:
     """Stage 1: the start circles, the axis and the area of disagreement (relative to pi r^2).
     ``mask``: the area (bool) in a window whose top left pixel is ``(x0, y0)``. ``shape``: the
     shape of the image; the outline points on its edge are not used (a chain cut by the edge
-    of the image: the edge is not the outline of a ball image). ``radius_margin``: stop early
-    (None) if the area cannot be a chain (None: no early stop):
+    of the image: the edge is not the outline of a ball image). ``radius_margin`` and
+    ``mismatch_max``: the gates of the caller for the result (``_start_passes``). With a
+    ``radius_margin``, stage 1 stops early (the result is None) in two cases (None: no early
+    stop):
 
     - Before the first fit, if half the width of the area across its axis is less than ``r_min``
-      x (1 - margin): a chain is not narrower than one of its ball images.
+      x (1 - margin): a chain that the edge of the image does not cut along its length is not
+      narrower than one of its ball images. A chain that the edge cuts along its length can be
+      narrower, and it stops here too. This does not change the output of the detector: step 12
+      refuses a fit with a disc that the edge cuts (``classic._cut_by_the_edge``).
     - After the fit of a candidate of ``RUNAWAY_FROM`` discs or more, if the radius of a disc is
-      more than ``RUNAWAY_RADIUS_FACTOR`` x ``r_max``."""
+      more than ``RUNAWAY_RADIUS_FACTOR`` x ``r_max`` and no candidate before it passes the gates.
+      If one passes, the area can be a chain: the loop continues, and the result is the result
+      without the early stop."""
     ys, xs = np.nonzero(mask)
     if xs.size < 50:
         return None
@@ -403,6 +436,7 @@ def _outline_start(
     t_lo, t_hi = float(t.min()) + r0, float(t.max()) - r0
     area = math.pi * r0 * r0
     best: list[tuple[float, list[tuple[float, float, float]]]] = []
+    passed = False  # a candidate passes the gates of the caller
     for n in range(1, max(1, n_max) + 1):
         if n == 1 or t_hi <= t_lo:
             ts = np.full(n, 0.5 * (t_lo + t_hi))
@@ -413,6 +447,7 @@ def _outline_start(
         radii = a + b * axis.s(c[:, 0], c[:, 1])
         if (
             radius_margin is not None
+            and not passed
             and n >= RUNAWAY_FROM
             and not float(np.max(np.abs(radii))) <= RUNAWAY_RADIUS_FACTOR * r_max
         ):
@@ -421,6 +456,9 @@ def _outline_start(
         union = _disc_union(mask.shape, x0, y0, circles)
         mismatch = float(np.count_nonzero(union ^ mask)) / area
         best.append((mismatch, circles))
+        passed = passed or _start_passes(
+            circles, mismatch, r_min, r_max, mismatch_max, radius_margin
+        )
         # Two more discs in sequence that do not fit better than the best: stop (time).
         least_n = min(range(len(best)), key=lambda i: best[i][0])
         if len(best) - 1 - least_n >= 2:
@@ -622,8 +660,8 @@ def fit_overlap(
     its circles than this do not show the shading of a lit sphere (``unshaded``; None: no
     test; the start can have two circles on one image: circles nearer than a radius count as
     one). ``radius_margin``: stop after stage 1 if a radius of its circles is outside
-    ``r_min`` x (1 - margin) to ``r_max`` x (1 + margin), and stop stage 1 early if the area
-    cannot be a chain (``_outline_start``; None: no test). ``may_fit``: called
+    ``r_min`` x (1 - margin) to ``r_max`` x (1 + margin), and stop stage 1 early for an area
+    whose start will not pass these gates (``_outline_start``; None: no test). ``may_fit``: called
     before stage 2 (the slow part); stop if it gives False. Gives ``None`` if the area is too
     small, stage 1 stops, or the fit fails.
     """
@@ -649,12 +687,10 @@ def fit_overlap(
         y0, y1 = max(0, box[2] - pad), min(h, box[3] + pad)
         area = np.zeros((y1 - y0, x1 - x0), dtype=bool)
         area[box[2] - y0 : box[3] - y0, box[0] - x0 : box[1] - x0] = mask
-        got = _outline_start(area, x0, y0, r_min, r_max, n_max, (h, w), radius_margin)
+        got = _outline_start(area, x0, y0, r_min, r_max, n_max, (h, w), radius_margin, mismatch_max)
         if got is None:
             return None
         circles, axis, mismatch = got
-        if mismatch > mismatch_max:
-            return None
     else:
         circles = list(start)
         sx = np.array([c[0] for c in circles])
@@ -662,9 +698,7 @@ def fit_overlap(
         ax = _axis(sx, sy) if len(circles) >= 2 else (float(sx[0]), float(sy[0]), 1.0, 0.0)
         axis = _Axis(ax[0], ax[1], ax[2], ax[3], float(np.mean([c[2] for c in circles])))
         mismatch = math.nan
-    if radius_margin is not None and not all(
-        r_min * (1.0 - radius_margin) <= c[2] <= r_max * (1.0 + radius_margin) for c in circles
-    ):
+    if not _start_passes(circles, mismatch, r_min, r_max, mismatch_max, radius_margin):
         return None
     if unshaded_max is not None:
         # Stage 1 can start two circles on one image: one of each pair nearer than half a

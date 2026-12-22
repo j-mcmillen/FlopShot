@@ -680,7 +680,25 @@ def area_of(shape: str) -> np.ndarray:
     return out
 
 
-def stage_1(monkeypatch, area: np.ndarray, margin: float | None):
+def two_discs_with_a_tee() -> np.ndarray:
+    """An area (bool) of 2 ball images (radius 53 px, 0.46 ball diameters apart) and a tee below
+    the first one. The candidate of 4 discs has a spare disc with a very large radius (the areas
+    of this type are from the review of pull request #393)."""
+    yy, xx = np.mgrid[0:300, 0:260].astype(np.float64)
+    out = (xx - 160) ** 2 + (yy - 100) ** 2 <= 53**2
+    out |= (xx - 113) ** 2 + (yy - 111) ** 2 <= 53**2
+    out |= (np.abs(xx - 160) <= 7) & (yy > 100) & (yy < 215)
+    return out | ((np.abs(xx - 160) <= 15) & (yy > 149) & (yy < 170))
+
+
+def stage_1(
+    monkeypatch,
+    area: np.ndarray,
+    margin: float | None,
+    mismatch_max: float = classic.OVERLAP_MISMATCH_MAX,
+    r_min: float = R_MIN,
+    r_max: float = R_MAX,
+):
     """The result of stage 1 and the number of its fits."""
     from flopshot.analysis.detect import overlap
 
@@ -693,7 +711,7 @@ def stage_1(monkeypatch, area: np.ndarray, margin: float | None):
 
     with monkeypatch.context() as m:
         m.setattr(overlap, "_union_fit", count)
-        got = overlap._outline_start(area, 0, 0, R_MIN, R_MAX, 8, area.shape, margin)
+        got = overlap._outline_start(area, 0, 0, r_min, r_max, 8, area.shape, margin, mismatch_max)
     return got, len(fits)
 
 
@@ -724,6 +742,42 @@ def test_stage_1_of_a_chain_does_not_change_with_the_early_stop(monkeypatch, n: 
     assert got is not None and len(got[0]) == n
     assert got == old
     assert fits == old_fits
+
+
+def test_a_very_large_disc_does_not_stop_two_ball_images_with_a_tee(monkeypatch) -> None:
+    from flopshot.analysis.detect import overlap
+
+    area, margin = two_discs_with_a_tee(), classic.OVERLAP_START_RADIUS_MARGIN
+    gates = (43.0, 74.0, classic.OVERLAP_MISMATCH_MAX, margin)
+    old, old_fits = stage_1(monkeypatch, area, None, r_min=43.0, r_max=74.0)
+    assert old is not None and len(old[0]) == 2
+    assert overlap._start_passes(old[0], old[2], *gates)
+    # The candidate of 2 discs passes the gates: the start of the code without the early stop.
+    got, fits = stage_1(monkeypatch, area, margin, r_min=43.0, r_max=74.0)
+    assert got == old
+    assert fits == old_fits >= overlap.RUNAWAY_FROM
+    # The candidate of 4 discs has a very large disc: if no candidate passes, stage 1 stops there.
+    got, fits = stage_1(monkeypatch, area, margin, mismatch_max=0.0, r_min=43.0, r_max=74.0)
+    assert got is None
+    assert fits == overlap.RUNAWAY_FROM
+
+
+@pytest.mark.parametrize(
+    ("radii", "mismatch", "margin", "passes"),
+    [
+        ((24.0, 63.59), 0.7, 0.2, True),  # at the limits
+        ((23.9, 40.0), 0.1, 0.2, False),
+        ((40.0, 63.7), 0.1, 0.2, False),
+        ((40.0, 40.0), 0.71, 0.2, False),
+        ((40.0, 40.0), math.nan, 0.2, True),  # given start circles: no area of disagreement
+        ((10.0, 900.0), 0.1, None, True),  # no test of the radii
+    ],
+)
+def test_the_gates_of_the_start(radii, mismatch: float, margin, passes: bool) -> None:
+    from flopshot.analysis.detect import overlap
+
+    circles = [(0.0, 0.0, r) for r in radii]
+    assert overlap._start_passes(circles, mismatch, 30.0, 53.0, 0.7, margin) is passes
 
 
 def test_the_width_limit_of_the_early_stop_at_its_value(monkeypatch) -> None:
