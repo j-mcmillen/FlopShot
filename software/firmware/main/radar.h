@@ -28,11 +28,14 @@
 #include "freertos/task.h"
 #include "radar_dsp.h"
 #include "radar_ring.h"
+#include "settings.h"      /* RADAR_PRE_MS_MAX, RADAR_POST_MS_MAX */
 
 #define RADAR_RING_BLOCKS      3200     /* 16 s in PSRAM (controller-link.md section 7.5) */
 #define RADAR_RING_S           16       /* the field ring_s of the hello record */
 #define RADAR_START_BLANK_US   5000000  /* detector blanked for 5 s after the clocks start (first value) */
 #define RADAR_WINDOW_MAX_MS    1500     /* radar_pre_ms (500 max) + radar_post_ms (1000 max) */
+_Static_assert(RADAR_PRE_MS_MAX + RADAR_POST_MS_MAX <= RADAR_WINDOW_MAX_MS,
+               "the radar window buffer must hold radar_pre_ms and radar_post_ms at their maximum (settings.h)");
 #define RADAR_WINDOW_MAX       (RADAR_WINDOW_MAX_MS * (RADAR_FS_HZ / 1000) + 2 * RADAR_BLOCK_FRAMES)
 /* Most detector values of one shot window: the blocks that are fully inside it. */
 #define RADAR_WINDOW_DET_MAX   (RADAR_WINDOW_MAX / RADAR_BLOCK_FRAMES + 1)

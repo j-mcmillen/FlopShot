@@ -323,14 +323,51 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
                         "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
     CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000],\"mic_blank\":[0,1]}") != NULL);   /* 0.6.1 */
+    /* The ranges of radar_pre_ms and radar_post_ms are RADAR_PRE_MS_MAX and RADAR_POST_MS_MAX (radar.h asserts
+     * them against the window buffer). */
+    char range[64];
+    snprintf(range, sizeof(range), "\"radar_pre_ms\":[0,%u],\"radar_post_ms\":[0,%u]", RADAR_PRE_MS_MAX,
+             RADAR_POST_MS_MAX);
+    CHECK(strstr(s_buf, range) != NULL);
     CHECK(strlen(s_buf) <= SETTINGS_RANGES_JSON_MAX);
     printf("settings ranges JSON: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_RANGES_JSON_MAX);
+    settings_defaults(&s);
+    snprintf(range, sizeof(range), "%u", RADAR_PRE_MS_MAX);
+    CHECK(settings_apply(&s, "radar_pre_ms", range) == NULL && s.radar_pre_ms == RADAR_PRE_MS_MAX);
+    snprintf(range, sizeof(range), "%u", RADAR_PRE_MS_MAX + 1);
+    CHECK(settings_apply(&s, "radar_pre_ms", range) != NULL && s.radar_pre_ms == RADAR_PRE_MS_MAX);
+    snprintf(range, sizeof(range), "%u", RADAR_POST_MS_MAX);
+    CHECK(settings_apply(&s, "radar_post_ms", range) == NULL && s.radar_post_ms == RADAR_POST_MS_MAX);
+    snprintf(range, sizeof(range), "%u", RADAR_POST_MS_MAX + 1);
+    CHECK(settings_apply(&s, "radar_post_ms", range) != NULL && s.radar_post_ms == RADAR_POST_MS_MAX);
     /* Worst case of the settings object: every number with 10 digits. */
     memset(&s, 0xff, sizeof(s));
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_json(&w, &s);
     CHECK(!w.overflow && strlen(s_buf) <= SETTINGS_JSON_MAX);
     printf("settings JSON worst case: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_JSON_MAX);
+}
+
+/* The number parser of the settings and of the console arguments (main.c, shot.c, dump.c use it). */
+static void test_parse_u32(void)
+{
+    uint32_t v = 77;
+    CHECK(settings_parse_u32("0", 0, 10, &v) && v == 0);
+    CHECK(settings_parse_u32("10", 0, 10, &v) && v == 10);
+    CHECK(settings_parse_u32("007", 0, 10, &v) && v == 7);                 /* leading zeros are digits */
+    CHECK(settings_parse_u32("999999999", 0, UINT32_MAX, &v) && v == 999999999u);   /* 9 digits */
+    CHECK(settings_parse_u32("000000001", 1, 1, &v) && v == 1);
+    v = 77;
+    CHECK(!settings_parse_u32("0000000001", 0, UINT32_MAX, &v) && v == 77);   /* 10 characters */
+    CHECK(!settings_parse_u32("4294967295", 0, UINT32_MAX, &v) && v == 77);
+    CHECK(!settings_parse_u32("11", 0, 10, &v) && v == 77);                 /* above max */
+    CHECK(!settings_parse_u32("0", 1, 10, &v) && v == 77);                  /* below min */
+    CHECK(!settings_parse_u32("", 0, 10, &v) && v == 77);
+    CHECK(!settings_parse_u32(NULL, 0, 10, &v) && v == 77);
+    CHECK(!settings_parse_u32("+1", 0, 10, &v) && !settings_parse_u32("-1", 0, 10, &v));
+    CHECK(!settings_parse_u32(" 1", 0, 10, &v) && !settings_parse_u32("1 ", 0, 10, &v));
+    CHECK(!settings_parse_u32("1.0", 0, 10, &v) && !settings_parse_u32("0x1", 0, 10, &v));
+    CHECK(!settings_parse_u32("1e1", 0, 100, &v) && v == 77);
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
@@ -1267,8 +1304,177 @@ static void test_urgent(void)
     memset(bs, 'y', 130);
     memset(bs + 130, 0x7f, 10);
     CHECK(cmdreq_urgent(bs, 140) == CMDREQ_URGENT_NONE);
+    /* The limit of the line: 127 characters that start with 'stop' are a line (urgent); 128 are too long (NONE). */
+    char edge[128];
+    memset(edge, 'x', sizeof(edge));
+    memcpy(edge, "stop ", 5);
+    CHECK(cmdreq_urgent(edge, 127) == CMDREQ_URGENT_STOP);
+    CHECK(cmdreq_urgent(edge, 128) == CMDREQ_URGENT_NONE);
 #undef URG
 }
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* The line reader of the console (cmdreq_reader_feed(), used by cmdline.c)                                     */
+
+/*
+ * Feeds n bytes to r as cmdline.c does and writes what the console sends into wire (ECHO: the byte; ERASE: "\b \b";
+ * CANCEL: "^C\n" and the prompt "> "). Each complete line goes into lines as "[<line>]" with the marks
+ * "L" (too long) and "Q" (no echo, a request) after it; then cmdreq_reader_next(), as line_done(). Returns the
+ * number of lines.
+ */
+static char s_wire[2048];
+static char s_rlines[2048];
+static int reader_run(cmdreq_reader_t *r, const char *in, size_t n)
+{
+    int count = 0;
+    s_wire[0] = '\0';
+    s_rlines[0] = '\0';
+    for (size_t k = 0; k < n; k++) {
+        char c = in[k];
+        size_t w = strlen(s_wire);
+        switch (cmdreq_reader_feed(r, c)) {
+        case CMDREQ_READ_ECHO:   s_wire[w] = c; s_wire[w + 1] = '\0'; break;
+        case CMDREQ_READ_ERASE:  strcat(s_wire, "\b \b"); break;
+        case CMDREQ_READ_CANCEL: strcat(s_wire, "^C\n> "); break;
+        case CMDREQ_READ_LINE: {
+            CHECK(strlen(r->line) == r->len);   /* NUL-terminated at the line end */
+            size_t m = strlen(s_rlines);
+            snprintf(s_rlines + m, sizeof(s_rlines) - m, "[%s]%s%s", r->line, r->too_long ? "L" : "",
+                     r->echo ? "" : "Q");
+            cmdreq_reader_next(r);
+            count++;
+            break;
+        }
+        default: break;
+        }
+    }
+    return count;
+}
+#define RUN(r, s) reader_run((r), (s), sizeof(s) - 1)
+
+static void test_reader(void)
+{
+    cmdreq_reader_t r;
+    cmdreq_reader_init(&r);
+    CHECK(r.len == 0 && !r.too_long && r.echo && !r.prev_cr);
+    /* Line ends: CR, LF, CR LF (one end). LF CR, CR CR and LF LF are two ends. */
+    CHECK(RUN(&r, "status\r") == 1); CHECK_STR(s_rlines, "[status]"); CHECK_STR(s_wire, "status");
+    CHECK(RUN(&r, "\n") == 0);                              /* the LF of CR LF, in the next read */
+    CHECK(RUN(&r, "a\nb\r\nc\r") == 3); CHECK_STR(s_rlines, "[a][b][c]");
+    CHECK(RUN(&r, "\n\r") == 1);                            /* LF after CR ignored; then CR: one empty line */
+    CHECK(RUN(&r, "\r\r") == 2);                            /* the CR LF rule needs LF: CR CR are two lines */
+    CHECK(RUN(&r, "\n\n") == 1);                            /* after CR: the first LF is ignored */
+    CHECK(RUN(&r, "\n\n") == 2); CHECK_STR(s_rlines, "[][]");
+    CHECK(RUN(&r, "x\r") == 1);
+    CHECK(RUN(&r, "\x1b[A\ny\n") == 2); CHECK_STR(s_rlines, "[][y]");   /* a skipped byte ends the CR LF rule */
+    /* Backspace (0x08 and 0x7F): removes one character, echo "\b \b"; no effect on an empty line. */
+    cmdreq_reader_init(&r);
+    CHECK(RUN(&r, "abx\bc\n") == 1); CHECK_STR(s_rlines, "[abc]"); CHECK_STR(s_wire, "abx\b \bc");
+    CHECK(RUN(&r, "abx\x7f" "c\n") == 1); CHECK_STR(s_rlines, "[abc]"); CHECK_STR(s_wire, "abx\b \bc");
+    CHECK(RUN(&r, "\b\x7f" "a\n") == 1); CHECK_STR(s_rlines, "[a]"); CHECK_STR(s_wire, "a");
+    /* Ctrl-C: the line is forgotten, "^C\n" and the prompt. */
+    CHECK(RUN(&r, "abc\x03" "d\n") == 1); CHECK_STR(s_rlines, "[d]"); CHECK_STR(s_wire, "abc^C\n> d");
+    CHECK(RUN(&r, "\x03\n") == 1); CHECK_STR(s_rlines, "[]"); CHECK_STR(s_wire, "^C\n> ");
+    /* Other control bytes, tab and bytes above 0x7E: ignored, no echo. */
+    CHECK(RUN(&r, "a\x01\t\x1f\x80\xff" "b\n") == 1); CHECK_STR(s_rlines, "[ab]"); CHECK_STR(s_wire, "ab");
+    /* Escape sequences: skipped (review F7). */
+    CHECK(RUN(&r, "sta\x1b[Dtus\x1b[1;5C\n") == 1); CHECK_STR(s_rlines, "[status]"); CHECK_STR(s_wire, "status");
+    CHECK(RUN(&r, "stop\x1b[\r") == 1); CHECK_STR(s_rlines, "[stop]");   /* CR ends a cut sequence */
+    /* A request ('@' first): no echo, also no echo of backspace; the line ends with echo again. */
+    CHECK(RUN(&r, "@12 stopx\b\r\n") == 1); CHECK_STR(s_rlines, "[@12 stop]Q"); CHECK_STR(s_wire, "");
+    CHECK(r.echo);
+    CHECK(RUN(&r, "a\b@1 x\n") == 1); CHECK_STR(s_rlines, "[@1 x]Q"); CHECK_STR(s_wire, "a\b \b");
+    CHECK(RUN(&r, "x@1\n") == 1); CHECK_STR(s_rlines, "[x@1]"); CHECK_STR(s_wire, "x@1");   /* '@' later: echo */
+    CHECK(RUN(&r, "@5 a\x03" "b\n") == 1); CHECK_STR(s_rlines, "[b]"); CHECK_STR(s_wire, "^C\n> b");
+    /* The limit: 127 characters are a line; 128 make it too long (the first 127 are kept, not echoed further). */
+    static char big[300];
+    memset(big, 'k', 127);
+    big[127] = '\n';
+    CHECK(reader_run(&r, big, 128) == 1 && strlen(s_rlines) == 129 && strlen(s_wire) == 127);
+    memset(big, 'm', 128);
+    big[128] = '\b';                                       /* backspace in a line that is too long: no effect */
+    big[129] = '\n';
+    CHECK(reader_run(&r, big, 130) == 1 && strlen(s_rlines) == 130 && s_rlines[128] == ']' &&
+          s_rlines[129] == 'L' && strlen(s_wire) == 127);
+    memset(big, 'n', 200);
+    memcpy(big + 200, "\x03ok\n", 4);                      /* Ctrl-C clears a line that is too long */
+    CHECK(reader_run(&r, big, 204) == 1); CHECK_STR(s_rlines, "[ok]");
+    memset(big, '@', 1);
+    memset(big + 1, 'q', 199);
+    big[200] = '\r';                                       /* a request that is too long: no echo at all */
+    CHECK(reader_run(&r, big, 201) == 1 && s_rlines[129] == 'L' && s_rlines[130] == 'Q' && s_wire[0] == '\0');
+    /*
+     * Issue #340 (not corrected here, it belongs to another task): the CURRENT behaviour. The reader edits these
+     * lines into 'ready' and 'flash' commands. A guard on the computer that looks only at the first word lets them
+     * pass. If #340 changes the firmware, change these checks with it.
+     */
+    CHECK(RUN(&r, "stop\b\b\b\b\bready 30\n") == 1); CHECK_STR(s_rlines, "[ready 30]");
+    CHECK(RUN(&r, "stop\x7f\x7f\x7f\x7f\x7fready 30\n") == 1); CHECK_STR(s_rlines, "[ready 30]");
+    CHECK(RUN(&r, "get \x03ready\n") == 1); CHECK_STR(s_rlines, "[ready]");
+    CHECK(RUN(&r, "dump \x03" "flash\n") == 1); CHECK_STR(s_rlines, "[flash]");
+    CHECK(RUN(&r, "@3 stop\b\b\b\bready\n") == 1); CHECK_STR(s_rlines, "[@3 ready]Q");
+    /* cmdreq_reader_next() keeps the CR LF state: a line end by CR, then LF in the next read, is one end. */
+    CHECK(RUN(&r, "a\r") == 1 && r.prev_cr);
+    CHECK(RUN(&r, "\nb\n") == 1); CHECK_STR(s_rlines, "[b]");
+    /* The limit bytes of the printable range: 0x20 and 0x7E are kept and echoed; 0x1F is ignored; 0x7F is a
+     * backspace (it removes the character before it and is not kept). */
+    cmdreq_reader_init(&r);
+    CHECK(RUN(&r, "a\x20~\x1f" "b\n") == 1); CHECK_STR(s_rlines, "[a ~b]"); CHECK_STR(s_wire, "a ~b");
+    CHECK(RUN(&r, "\x20\n") == 1); CHECK_STR(s_rlines, "[ ]"); CHECK_STR(s_wire, " ");
+    CHECK(RUN(&r, "~\x7f~\n") == 1); CHECK_STR(s_rlines, "[~]"); CHECK_STR(s_wire, "~\b \b~");
+    /* cmdreq_reader_next() keeps the escape state: the rest of a sequence after it is skipped. In the console, CR and
+     * LF end a sequence, so the state is NONE at each line end; this checks the contract of cmdreq_reader_next(). */
+    cmdreq_reader_init(&r);
+    CHECK(RUN(&r, "\x1b[\r") == 1 && r.esc.state == CMDREQ_ESC_NONE);   /* CR ends the cut sequence */
+    cmdreq_reader_init(&r);
+    CHECK(RUN(&r, "\x1b[1;") == 0 && r.esc.state == CMDREQ_ESC_SEQ);
+    cmdreq_reader_next(&r);
+    CHECK(r.esc.state == CMDREQ_ESC_SEQ);
+    CHECK(RUN(&r, "5Cx\n") == 1); CHECK_STR(s_rlines, "[x]"); CHECK_STR(s_wire, "x");
+}
+#undef RUN
+
+/* The scan for 'stop' and 'disarm' while a command waits (cmdreq_scan_byte(), used by cmd_wait() in cmdline.c). */
+static cmdreq_urgent_t scan_run(cmdreq_scan_t *s, const char *in, size_t n, int *found)
+{
+    cmdreq_urgent_t last = CMDREQ_URGENT_NONE;
+    *found = 0;
+    for (size_t k = 0; k < n; k++) {
+        cmdreq_urgent_t u = cmdreq_scan_byte(s, in[k]);
+        if (u != CMDREQ_URGENT_NONE) {
+            CHECK(in[k] == '\r' || in[k] == '\n');   /* only at a line end */
+            last = u;
+            (*found)++;
+        }
+    }
+    return last;
+}
+#define SCAN(s, str, f) scan_run((s), (str), sizeof(str) - 1, (f))
+
+static void test_urgent_scan(void)
+{
+    cmdreq_scan_t s;
+    int f;
+    cmdreq_scan_reset(&s);
+    CHECK(SCAN(&s, "stop", &f) == CMDREQ_URGENT_NONE && f == 0);     /* no line end yet */
+    CHECK(SCAN(&s, "\r\n", &f) == CMDREQ_URGENT_STOP && f == 1);     /* CR: stop; LF: an empty line */
+    CHECK(SCAN(&s, "get\r\n@7 disarm\n", &f) == CMDREQ_URGENT_DISARM && f == 1);
+    CHECK(SCAN(&s, "stop\ndisarm\r", &f) == CMDREQ_URGENT_DISARM && f == 2);
+    CHECK(SCAN(&s, "sto\x03stop\n", &f) == CMDREQ_URGENT_STOP && f == 1);   /* Ctrl-C forgets 'sto' */
+    CHECK(SCAN(&s, "stop\x03\n", &f) == CMDREQ_URGENT_NONE && f == 0);      /* Ctrl-C forgets 'stop' */
+    CHECK(SCAN(&s, "stopp\b\n", &f) == CMDREQ_URGENT_STOP && f == 1);       /* backspace, as the reader */
+    CHECK(SCAN(&s, "ready 30\n", &f) == CMDREQ_URGENT_NONE && f == 0);
+    /* More than CMDREQ_SCAN_MAX bytes in one line: the rest is not kept, and the line is too long: NONE. */
+    static char big[CMDREQ_SCAN_MAX + 20];
+    memcpy(big, "stop", 4);
+    memset(big + 4, ' ', sizeof(big) - 5);
+    big[sizeof(big) - 1] = '\n';
+    CHECK(scan_run(&s, big, sizeof(big), &f) == CMDREQ_URGENT_NONE && f == 0);
+    CHECK(SCAN(&s, "disarm\n", &f) == CMDREQ_URGENT_DISARM && f == 1);
+    cmdreq_scan_reset(&s);
+    CHECK(SCAN(&s, "\n", &f) == CMDREQ_URGENT_NONE && f == 0);
+}
+#undef SCAN
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* 0.6.0, issue #162: per-flash blank of the microphone (blank_logic.h)                                        */
@@ -1587,6 +1793,7 @@ int main(int argc, char **argv)
     test_evring();
     test_cmdreq();
     test_settings();
+    test_parse_u32();
     test_chunks_det();
     test_ring();
     test_lines();
@@ -1598,6 +1805,8 @@ int main(int argc, char **argv)
     test_watch_settings();
     test_records_exact();
     test_urgent();
+    test_reader();
+    test_urgent_scan();
     test_drift();
     test_sort();
     test_blank_mic();

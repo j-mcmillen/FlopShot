@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot.ui import style
 from flopshot.ui.browser_model import local_text
 
 LAST_ROW = "Synthetic records not counted"
@@ -312,5 +313,5 @@ class StatsPanel(QWidget):
         self.set_buttons_enabled(True)
 
     def show_result(self, text: str, error: bool = False) -> None:
-        self.result.setStyleSheet("color: #ff5a52;" if error else "")
+        self.result.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};" if error else "")
         self.result.setText(text)

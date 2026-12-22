@@ -49,6 +49,11 @@ typedef struct {
     uint32_t mic_blank;
 } settings_t;
 
+/* Upper limits of radar_pre_ms and radar_post_ms in the settings table. radar.h asserts that the radar window
+ * buffer (RADAR_WINDOW_MAX_MS) holds the two together. */
+#define RADAR_PRE_MS_MAX          500u
+#define RADAR_POST_MS_MAX         1000u
+
 /* Pure functions (no hardware, no lock): settings_logic.c. */
 void settings_defaults(settings_t *s);
 /* Checks every value and the combinations. Returns NULL or the reason. */
