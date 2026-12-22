@@ -4,14 +4,17 @@ the shading model (issue #375, item 27 of issue #346)."""
 from __future__ import annotations
 
 import ast
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 import flopshot
+from flopshot.analysis import levenberg, radar
+from flopshot.analysis.detect import overlap, shading
 from flopshot.analysis.levenberg import Minimum, Normal, Rules, Step, minimise
+from flopshot.calibration import fixture_solver
 
 RULES = Rules(iterations=50, trials=10, lam_start=1e-3, lam_min=1e-9, accept="<=", singular="fail")
 T = np.linspace(0.0, 2.0, 21)
@@ -177,6 +180,135 @@ def test_the_callbacks_can_change_their_parameters_in_place() -> None:
 
     fit = minimise(np.zeros(1), None, linearise, trial, lambda _s: None, replace(RULES, trials=1))
     assert base[0] + float(fit.p[0]) == pytest.approx(target, abs=1e-12)
+
+
+# ---------------------------------------------------------------- the rules of each fit
+
+# A CHANGE OF A VALUE BELOW IS A CHANGE OF THE RESULTS. A different rule changes the last bits of
+# the results of its fit, also when all the other tests pass. For the three fits of the detector
+# (step 6a, and the two stages of step 12) it needs a new version of the detector and the results
+# of the benchmark before and after the change (vision-design.md). Thus the values are written
+# here as numbers, and not read from the modules: a person must change this test on purpose.
+RULES_OF_THE_FITS = {
+    "step 6a (shading.refine_circle)": (
+        shading._RULES,
+        {
+            "iterations": 25,
+            "trials": 10,
+            "lam_start": 1e-3,
+            "lam_min": 1e-9,
+            "accept": "<=",
+            "singular": "fail",
+            "no_decrease": "stop",
+        },
+    ),
+    "step 12, stage 1 (overlap._outline_start)": (
+        overlap._OUTLINE_RULES,
+        {
+            "iterations": 25,
+            "trials": 8,
+            "lam_start": 1e-2,
+            "lam_min": 1e-9,
+            "accept": "<=",
+            "singular": "stop",
+            "no_decrease": "stop",
+        },
+    ),
+    # The two phases of stage 2: 30 iterations x 10 trials, then 4 iterations x 10 trials.
+    "step 12, stage 2, first phase (overlap._shading_fit)": (
+        overlap._shading_rules(overlap.ITERATIONS, overlap._SHADING_LAM_START),
+        {
+            "iterations": 30,
+            "trials": 10,
+            "lam_start": 1e-3,
+            "lam_min": 1e-9,
+            "accept": "<=",
+            "singular": "fail",
+            "no_decrease": "stop",
+        },
+    ),
+    "step 12, stage 2, second phase (overlap._shading_fit)": (
+        overlap._shading_rules(overlap.FINE_ITERATIONS, overlap._SHADING_LAM_START),
+        {
+            "iterations": 4,
+            "trials": 10,
+            "lam_start": 1e-3,
+            "lam_min": 1e-9,
+            "accept": "<=",
+            "singular": "fail",
+            "no_decrease": "stop",
+        },
+    ),
+    "radar (radar._levenberg)": (
+        radar._RULES,
+        {
+            "iterations": 100,
+            "trials": 12,
+            "lam_start": 1e-3,
+            "lam_min": 1e-12,
+            "accept": "<",
+            "singular": "damp",
+            "no_decrease": "stop",
+        },
+    ),
+    "pose (fixture_solver._fit_pose)": (
+        fixture_solver._POSE_RULES,
+        {
+            "iterations": 30,
+            "trials": 1,
+            "lam_start": 1e-4,
+            "lam_min": 1e-9,
+            "accept": "<=",
+            "singular": "stop",
+            "no_decrease": "continue",
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("fit", RULES_OF_THE_FITS)
+def test_the_rules_of_each_fit_do_not_change(fit: str) -> None:
+    """Each field, also a field with a default value. Read the comment of
+    ``RULES_OF_THE_FITS`` before you change a value."""
+    rules, expected = RULES_OF_THE_FITS[fit]
+    assert asdict(rules) == expected
+
+
+def test_the_factor_of_the_damping_does_not_change() -> None:
+    """All the fits use it (see the comment of ``RULES_OF_THE_FITS``)."""
+    assert levenberg.LAM_FACTOR == 10.0
+
+
+def test_step_12_gives_the_rules_of_its_phases_to_the_loop(monkeypatch) -> None:
+    """The iterations and the first damping of ``overlap`` are not in a constant ``Rules``: the
+    rules that the loop gets in a fit of two spheres. (The comment of ``RULES_OF_THE_FITS``.)"""
+    seen = []
+
+    def spy(p, state, linearise, trial, finished, rules):
+        seen.append(rules)
+        return minimise(p, state, linearise, trial, finished, rules)
+
+    monkeypatch.setattr(overlap, "minimise", spy)
+    y, x = np.mgrid[0:120, 0:160].astype(np.float64)
+    image = np.full(x.shape, 5.0)
+    circles = [(60.0, 60.0, 25.0), (95.0, 60.0, 25.0)]
+    for cx, cy, r in circles:
+        depth = np.sqrt(np.maximum(1.0 - ((x - cx) ** 2 + (y - cy) ** 2) / r**2, 0.0))
+        image = np.maximum(image, 5.0 + 150.0 * depth)
+    image = np.rint(image).astype(np.uint8)
+    fit = overlap.fit_overlap(image, image > 20, r_min=20.0, r_max=30.0, n_max=2)
+    assert fit is not None and len(fit.balls) == 2
+    # Stage 1 (its rules are in the table above), then the two phases of stage 2.
+    stage_1 = [r for r in seen if r.trials == 8]
+    assert stage_1 and seen[: len(stage_1)] == stage_1
+    phases = [
+        (r.iterations, r.trials, r.lam_start, r.lam_min, r.accept, r.singular, r.no_decrease)
+        for r in seen[len(stage_1) :]
+    ]
+    assert phases == [
+        (30, 10, 1e-3, 1e-9, "<=", "fail", "stop"),
+        (4, 10, 1e-3, 1e-9, "<=", "fail", "stop"),
+    ]
 
 
 # ---------------------------------------------------------------- the public interface

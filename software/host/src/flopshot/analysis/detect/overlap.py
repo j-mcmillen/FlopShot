@@ -94,6 +94,8 @@ COST_RTOL = 1e-5
 #: outline (faster); the second phase the grid of step 6a, at most FINE_ITERATIONS times.
 COARSE_GRID = 1
 FINE_ITERATIONS = 4
+#: The first damping of each fit of stage 2 (``_shading_rules``).
+_SHADING_LAM_START = 1e-3
 #: Stopping tolerances for the coarse first phase when followed by the fine phase.
 _COARSE_COST_RTOL = 1e-3
 _COARSE_CONVERGED_PX = 0.03
@@ -1123,7 +1125,7 @@ def _shading_fit(
         assert jac is not None
         return jac, val
 
-    lam = 1e-3
+    lam = _SHADING_LAM_START
     converged = False
     it = 0
     jtj = np.eye(n_par)
