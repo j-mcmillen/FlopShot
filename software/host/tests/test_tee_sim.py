@@ -128,7 +128,7 @@ def test_watch_frames_gate_and_shot(sim: SimServer, make_client: ClientFactory) 
     assert isinstance(opened, State) and opened.gate == "open" and opened.watch is False
     r = c.request("ball present")
     assert r.ok and r.text == "The ball gate is already open."
-    assert "gate open" in c.request("ball").text
+    assert c.request("ball").text.startswith("Ball gate            open, ")
     # A shot: the gate closes at its start; after the lock-out the watch frames start again.
     assert sim.controller.inject_shot("radar")
     shot = _record(c, Shot)

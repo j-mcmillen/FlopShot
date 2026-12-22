@@ -42,10 +42,12 @@ from flopshot.firmware.update import (
     read_controller,
     update_firmware,
 )
-from flopshot.link.check import UnsafeCommand
+from flopshot.link.guard import UnsafeCommand
 from flopshot.link.protocol import dumps_record
 from flopshot.link.transport import TcpTransport, Transport
-from flopshot.sim import SimServer
+from flopshot.sim import SimFaults, SimServer
+from flopshot.sim.controller import SimController
+from flopshot.sim.output import SimOutput
 
 FAST = UpdateTiming(
     hello_s=3.0,
@@ -513,11 +515,16 @@ def test_the_state_of_the_firmware_texts_and_of_the_simulator() -> None:
         "disarmed",
         "idle",
     )
-    assert parse_state("state idle, arm none, 0 s remain, bank 14980 mV, shots 0", None) == (
-        "disarmed",
-        "idle",
-    )
-    assert parse_state("state ready, arm bench, 59 s remain", None) == ("armed", "ready")
+    ctl = SimController(SimOutput(SimFaults()), seed=1)  # it gives the lines of the firmware
+
+    def answers() -> tuple[str, str]:
+        return ctl._do("status").text, ctl._do("shot").text
+
+    assert parse_state(*answers()) == ("disarmed", "idle")
+    ctl.test_ready(300)
+    assert parse_state(*answers()) == ("armed", "ready")
+    # The old text of the simulator (one line) has no special case any more.
+    assert parse_state("state idle, arm none, 0 s remain", None) == (None, None)
     assert parse_state(None, None) == (None, None)
     assert parse_state("Unknown command 'status'.", None) == (None, None)
 

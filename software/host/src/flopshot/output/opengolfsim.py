@@ -16,9 +16,13 @@ The persistent worker (docs/opengolfsim-output.md, section 5) obeys these rules:
   worker makes one connect attempt at once. If that attempt fails, or the connection is lost
   before the shot line is written, the shot is not sent (``"send failed (not sent): ..."``).
   Thus each shot causes at most one extra attempt, and the loop cannot spin.
-- The socket is non-blocking. Each wait of the worker is at most ``IO_SLICE_S``, and the worker
-  examines ``close()`` after each slice: it ends within about ``IO_SLICE_S`` after ``close()``
-  (a name look-up of a host name can take longer).
+- The socket is non-blocking. A connected, idle worker does not poll: it waits for data from
+  OpenGolfSim and for its wake socket (at most ``IDLE_WAIT_S``). ``submit``,
+  ``set_device_status`` and ``close`` write one byte to the wake socket (``_WakeSocket``), so
+  the worker continues at once.
+- Each wait during a connect, a write or the wait for an answer is at most ``IO_SLICE_S``, and
+  the worker examines ``close()`` after each slice: it ends within about ``IO_SLICE_S`` after
+  ``close()`` (a name look-up of a host name can take longer).
 
 Both modes: the worker examines ``close()`` immediately before it writes a shot (after the
 spacing wait, after the connect). The examination and the start of the write are under the lock
@@ -63,9 +67,13 @@ RECONNECT_MAX_S = 15.0
 STABLE_CONNECTION_S = 5.0
 """A connection that lasted this time or more resets the back-off to ``reconnect_s``."""
 IO_SLICE_S = 0.1
-"""The longest single wait of the persistent worker. ``close()`` takes effect within it."""
-IDLE_POLL_S = 0.05
-"""The wait of a connected, idle worker for data from OpenGolfSim or for a new shot."""
+"""The longest single wait of a persistent worker that connects, writes or waits for an answer.
+``close()`` takes effect within it."""
+IDLE_WAIT_S = 1.0
+"""The longest wait of a connected, idle worker. Data from OpenGolfSim and the wake socket end
+the wait before. The system can drop a datagram: then new work waits for this time at most."""
+WAKE_TEST_S = 0.2
+"""The longest wait for the first byte of a new wake socket (normally some microseconds)."""
 
 #: The ``connect_ex`` results of a non-blocking connect that is in progress.
 _CONNECT_IN_PROGRESS = frozenset(
@@ -222,6 +230,53 @@ def _format_sent_status(response: dict[str, object] | None) -> str:
     return f"sent: {message}"
 
 
+class _WakeSocket:
+    """A UDP socket on this computer that ends the ``select`` of the worker.
+
+    ``select`` on Windows accepts only sockets, so a pipe is not possible. The socket is not
+    connected, and it sends the byte to its own address: no ``connect`` call on any system
+    (``socket.socketpair()`` makes a TCP connection on Windows). ``wake`` never waits: if the
+    buffer is full, bytes that end the next ``select`` are there already. A byte from another
+    program on this computer only gives one more turn of the loop.
+
+    A new socket sends one byte to itself and waits ``WAKE_TEST_S`` at most for it. If the byte
+    does not arrive (for example, security software blocks UDP), this is an ``OSError``: the
+    worker then looks for new work each ``IO_SLICE_S``.
+    """
+
+    def __init__(self) -> None:
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self._sock.bind(("127.0.0.1", 0))
+            self._address = self._sock.getsockname()
+            self._sock.settimeout(WAKE_TEST_S)
+            self._sock.sendto(b"w", self._address)
+            self._sock.recv(64)  # TimeoutError (an OSError): the byte did not arrive
+            self._sock.setblocking(False)
+        except OSError:
+            self._sock.close()
+            raise
+
+    def fileno(self) -> int:
+        """For ``select``."""
+        return self._sock.fileno()
+
+    def wake(self) -> None:
+        with contextlib.suppress(OSError):  # for example BlockingIOError: the buffer is full
+            self._sock.sendto(b"w", self._address)
+
+    def clear(self) -> None:
+        """Read the bytes that wait. Call it before the examination of the work: a change after
+        this writes a new byte. The number of reads has a limit, so that another program cannot
+        keep the worker here; bytes that stay end the next ``select``."""
+        with contextlib.suppress(OSError):  # BlockingIOError: no more bytes
+            for _ in range(1000):
+                self._sock.recv(64)
+
+    def close(self) -> None:
+        self._sock.close()
+
+
 class OpenGolfSimOutput:
     """Asynchronous line-delimited JSON client for OpenGolfSim port 3111.
 
@@ -284,6 +339,9 @@ class OpenGolfSimOutput:
 
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
+        #: The wake socket of the persistent worker, from its start to its end. Use it only
+        #: with the lock held (the worker itself: also without it).
+        self._wake_socket: _WakeSocket | None = None
         #: The queued shots, each with its token.
         self._shots: deque[tuple[object, OpenGolfSimShot]] = deque()
         self._submitted_seq = 0
@@ -313,6 +371,13 @@ class OpenGolfSimOutput:
             )
             self._thread.start()
 
+    def _wake_worker_locked(self) -> None:
+        """Tell the worker that there is new work or that the output is closed (the caller holds
+        the lock). The worker waits on the condition or, with a connection, in ``select``."""
+        self._wake.notify_all()
+        if self._wake_socket is not None:
+            self._wake_socket.wake()
+
     def set_device_status(self, status: DeviceState) -> None:
         """Queue a ``{"type":"device","status":...}`` update (persistent mode)."""
         if status not in (DEVICE_READY, DEVICE_BUSY):
@@ -325,7 +390,7 @@ class OpenGolfSimOutput:
                 self._device_dirty = True
                 if self.persistent:
                     self._ensure_worker()
-                self._wake.notify_all()
+                self._wake_worker_locked()
 
     def submit(self, shot: OpenGolfSimShot, *, token: object = None) -> object:
         """Queue a shot and return its token. This method does not wait for network work.
@@ -347,7 +412,7 @@ class OpenGolfSimOutput:
             if token is None:
                 token = self._submitted_seq
             self._shots.append((token, shot))
-            self._wake.notify_all()
+            self._wake_worker_locked()
         if has_dropped:
             self._shot_status(dropped, "send warning: queue full, dropped oldest queued shot")
         return token
@@ -384,7 +449,7 @@ class OpenGolfSimOutput:
             self._closed = True
             dropped = self._take_all_locked()
             thread = self._thread
-            self._wake.notify_all()
+            self._wake_worker_locked()
         self._report_closed(dropped)
         if thread is None:
             if not already_closed:
@@ -529,6 +594,13 @@ class OpenGolfSimOutput:
         reported_down = False  # "disconnected" was reported since the last "connected"
         head_attempt = False  # the next shot used its one connect attempt
         try:
+            wake = _WakeSocket()
+        except OSError as exc:  # the worker continues, and looks for new work each IO_SLICE_S
+            log.warning("opengolfsim: no wake socket: %s", exc)
+            wake = None
+        with self._lock:  # work that came before this is seen in the first turn of the loop
+            self._wake_socket = wake
+        try:
             while True:
                 with self._lock:
                     if self._closed:
@@ -601,13 +673,16 @@ class OpenGolfSimOutput:
                                 self._wake.notify_all()
                         continue
 
-                    # Idle: wait a short time for data from OpenGolfSim; a new shot is taken
-                    # within IDLE_POLL_S.
+                    # Idle: wait for data from OpenGolfSim or for new work (the wake socket).
+                    waits = [sock] if wake is None else [sock, wake]
+                    longest = IO_SLICE_S if wake is None else IDLE_WAIT_S
                     try:
-                        readable, _, _ = select.select([sock], [], [], IDLE_POLL_S)
+                        readable, _, _ = select.select(waits, [], [], longest)
                     except (OSError, ValueError) as exc:
                         raise _Lost(_reason(exc)) from exc
-                    if readable:
+                    if wake is not None and wake in readable:
+                        wake.clear()  # before the loop examines the work
+                    if sock in readable:
                         self._drain_readable(sock, recv_buf)
                 except _Lost as lost:
                     self._close_socket(sock)
@@ -624,7 +699,10 @@ class OpenGolfSimOutput:
         finally:
             self._close_socket(sock)
             with self._lock:
+                self._wake_socket = None  # no caller uses it after this
                 dropped = self._take_all_locked()
+            if wake is not None:
+                wake.close()
             self._report_closed(dropped)
             self._status("closed")
 
