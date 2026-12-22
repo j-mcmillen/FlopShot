@@ -12,6 +12,16 @@ import yaml
 HOST = "software/host/"
 
 
+@pytest.fixture(scope="module", autouse=True)
+def import_graph() -> None:
+    """Reads all the modules before the first test. Almost each test of this file uses these kept
+    results (``functools.cache``). In a fixture, their time counts for each test in the rule of
+    the light list (``shared_setup.py``), and not only for the test that is the first one."""
+    tiers.dependencies()
+    tiers.serial_files()
+    tiers.outside_paths()
+
+
 @pytest.fixture(scope="module")
 def all_files() -> list[str]:
     return tiers.all_test_files()
