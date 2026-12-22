@@ -165,8 +165,9 @@ No I/O, no state between calls (section 7.1). NumPy and OpenCV only.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 
 import cv2
 import numpy as np
@@ -468,6 +469,7 @@ def edge_points(
     rays: int = EDGE_RAYS,
     min_gradient: float = EDGE_MIN_GRADIENT,
     inside: np.ndarray | None = None,
+    inside_origin: tuple[int, int] = (0, 0),
 ) -> EdgePoints:
     """Step 4: the edge points of a bright disc near ``(x, y)`` with a radius of about ``r``.
 
@@ -477,10 +479,11 @@ def edge_points(
 
     The edge of a line is the maximum of its falling gradient. ``inside`` (version 1.7.0, issue
     #295): ``None`` (the default, which the fixture solver uses) gives the points of version
-    1.6.1 and before, bit for bit. The detector gives a bool image of the shape of ``image``:
-    the pixels of the region and of the holes in it (``filled_region``). Then a maximum that is
-    the near edge of a dark mark is not used: the edge of its line is the outermost other local
-    maximum (``mark_edge_index``).
+    1.6.1 and before, bit for bit. The detector gives a bool image: the pixels of the region
+    and of the holes in it (``filled_region``). Then a maximum that is the near edge of a dark
+    mark is not used: the edge of its line is the outermost other local maximum
+    (``mark_edge_index``). ``inside`` can be only a window of the image that contains the
+    samples of all the lines: ``inside_origin`` is its first pixel ``(x0, y0)``.
     """
     img = np.asarray(image, dtype=np.float32)
     angles = np.linspace(0.0, 2.0 * math.pi, rays, endpoint=False)
@@ -492,10 +495,11 @@ def edge_points(
     i = np.argmax(grad[:, 1:-1], axis=1) + 1
     rows = np.arange(rays)
     if inside is not None:
-        h, w = inside.shape
+        h, w = img.shape
+        x0, y0 = inside_origin
         ix = np.clip(np.rint(px).astype(np.intp), 0, w - 1)
         iy = np.clip(np.rint(py).astype(np.intp), 0, h - 1)
-        i = mark_edge_index(prof, grad, i, r, min_gradient, inside[iy, ix])
+        i = mark_edge_index(prof, grad, i, r, min_gradient, inside[iy - y0, ix - x0])
     g0, g1, g2 = grad[rows, i - 1], grad[rows, i], grad[rows, i + 1]
     den = g0 - 2.0 * g1 + g2
     safe = np.where(den < 0.0, den, -1.0)
@@ -562,25 +566,22 @@ def mark_edge_index(
 
 def filled_region(
     search: RegionSearch, region: Region, x: float, y: float, reach: float
-) -> np.ndarray:
-    """Step 4 (version 1.7.0): the pixels of ``region`` and of the holes in it (bool, the shape
-    of the image), in the square of ``reach`` around ``(x, y)``. A hole: the pixels of other
-    labels that are not connected to the edge of the square (8-connected), for example the
-    dark marks of a marked ball that the close of step 2 does not fill."""
+) -> tuple[int, int, np.ndarray]:
+    """Step 4 (version 1.7.0): the pixels of ``region`` and of the holes in it, in the square of
+    ``reach`` around ``(x, y)`` (a point of the image), as ``(x0, y0, mask)`` (the mask of the
+    window whose first pixel is ``(x0, y0)``). A hole: the pixels of other labels that are not
+    connected to the edge of the square (8-connected), for example the dark marks of a marked
+    ball that the close of step 2 does not fill."""
     labels = search.labels
     assert labels is not None
     h, w = labels.shape
     x0, x1 = max(0, math.floor(x - reach)), min(w, math.ceil(x + reach) + 1)
     y0, y1 = max(0, math.floor(y - reach)), min(h, math.ceil(y + reach) + 1)
-    out = np.zeros(labels.shape, dtype=bool)
-    if x0 >= x1 or y0 >= y1:
-        return out
     own = labels[y0:y1, x0:x1] == region.label
     _, parts = cv2.connectedComponents((~own).astype(np.uint8), connectivity=8)
     border = np.unique(np.concatenate([parts[0, :], parts[-1, :], parts[:, 0], parts[:, -1]]))
     hole = ~own & ~np.isin(parts, border)
-    out[y0:y1, x0:x1] = own | hole
-    return out
+    return x0, y0, own | hole
 
 
 def _disc_stats(image: np.ndarray, x: float, y: float, r: float) -> tuple[float, float]:
@@ -609,22 +610,62 @@ def _accept(fit: CircleFit, context: DetectContext, max_rms_px: float) -> bool:
     )
 
 
-def _fit_mask(
-    search: RegionSearch,
-    region: Region,
-    edges: EdgePoints,
-    fit: CircleFit,
-    image: np.ndarray | None = None,
-) -> np.ndarray:
-    """The pixels that the shading refinement may use: not in another bright region, not in
-    the outer part of a sector around an edge point that the circle fit removed, and (with
-    ``image``, version 1.7.0) not a dark pixel of a mark (``mark_pixels``)."""
-    labels = search.labels
-    assert labels is not None
-    use = (labels == 0) | (labels == region.label)
-    bad = edges.angles[~fit.inliers]
-    if bad.size:
-        h, w = labels.shape
+class _FitMask:
+    """The pixels that the shading refinement of one circle ``fit`` may use (step 6a): not in
+    another bright region, not in the outer part of a sector around an edge point that the
+    circle fit removed, and (version 1.7.0) not a dark pixel of a mark (``mark_pixels``).
+
+    ``window`` makes the mask only for the window that the refinement reads (issue #372). The
+    window is not the same for each refinement of a circle: the second run of step 6b starts
+    from the result of the first one. The sectors and the marks depend only on ``edges`` and
+    ``fit``: they are made one time and kept for each window."""
+
+    def __init__(
+        self,
+        image: np.ndarray,
+        region: Region,
+        search: RegionSearch,
+        edges: EdgePoints,
+        fit: CircleFit,
+    ) -> None:
+        self.fit = fit
+        self._image = image
+        self._region = region
+        self._search = search
+        self._edges = edges
+        self._removed: list[tuple[int, int, np.ndarray]] | None = None
+
+    def window(
+        self, x0: int, x1: int, y0: int, y1: int, exclude: Sequence[CircleFit] = ()
+    ) -> np.ndarray:
+        """The mask of the window (bool, ``(y1 - y0, x1 - x0)``), without the pixels inside the
+        circles ``exclude`` (each ``MERGED_MASK_MARGIN_PX`` larger)."""
+        assert self._search.labels is not None
+        labels = self._search.labels[y0:y1, x0:x1]
+        use = (labels == 0) | (labels == self._region.label)
+        if self._removed is None:
+            parts = (self._sectors(), self._marks())
+            self._removed = [part for part in parts if part is not None]
+        for px, py, part in self._removed:
+            # The common pixels of the window and of the part.
+            cx0, cx1 = max(x0, px), min(x1, px + part.shape[1])
+            cy0, cy1 = max(y0, py), min(y1, py + part.shape[0])
+            if cx0 < cx1 and cy0 < cy1:
+                use[cy0 - y0 : cy1 - y0, cx0 - x0 : cx1 - x0] &= ~part[
+                    cy0 - py : cy1 - py, cx0 - px : cx1 - px
+                ]
+        if exclude:
+            use &= ~_disc_mask((x0, x1, y0, y1), exclude, MERGED_MASK_MARGIN_PX)
+        return use
+
+    def _sectors(self) -> tuple[int, int, np.ndarray] | None:
+        """The outer parts of the sectors around the removed edge points, as ``(x0, y0, mask)``;
+        ``None`` if the circle fit removed no point."""
+        fit = self.fit
+        bad = self._edges.angles[~fit.inliers]
+        if not bad.size:
+            return None
+        h, w = self._image.shape
         reach = fit.r + shading.WINDOW_OUT_PX + 1.0
         x0, x1 = max(0, math.floor(fit.x - reach)), min(w, math.ceil(fit.x + reach) + 1)
         y0, y1 = max(0, math.floor(fit.y - reach)), min(h, math.ceil(fit.y + reach) + 1)
@@ -636,13 +677,11 @@ def _fit_mask(
         near = np.zeros(ang.shape, dtype=bool)
         for a in bad:
             near |= np.abs((ang - a + math.pi) % (2.0 * math.pi) - math.pi) <= half
-        use[y0:y1, x0:x1] &= ~(near & outer)
-    if image is not None:
-        marks = mark_pixels(image, fit.x, fit.y, fit.r, search.background_level)
-        if marks is not None:
-            x0, y0, dark = marks
-            use[y0 : y0 + dark.shape[0], x0 : x0 + dark.shape[1]] &= ~dark
-    return use
+        return x0, y0, near & outer
+
+    def _marks(self) -> tuple[int, int, np.ndarray] | None:
+        fit = self.fit
+        return mark_pixels(self._image, fit.x, fit.y, fit.r, self._search.background_level)
 
 
 def mark_pixels(
@@ -680,13 +719,23 @@ def mark_pixels(
     return x0, y0, dark
 
 
+def _pixel_box(region: Region) -> tuple[int, int, int, int]:
+    """The box of a region as ``(x0, x1, y0, y1)``: the first pixel and the end of the columns,
+    then of the rows."""
+    return (
+        round(region.box_x_min + 0.5),
+        round(region.box_x_max + 0.5),
+        round(region.box_y_min + 0.5),
+        round(region.box_y_max + 0.5),
+    )
+
+
 def region_contrast(image: np.ndarray, region: Region, search: RegionSearch) -> float:
     """The contrast of a region: the 95th percentile of its pixels minus the background
     level (grey levels)."""
     labels = search.labels
     assert labels is not None
-    x0, x1 = round(region.box_x_min + 0.5), round(region.box_x_max + 0.5)
-    y0, y1 = round(region.box_y_min + 0.5), round(region.box_y_max + 0.5)
+    x0, x1, y0, y1 = _pixel_box(region)
     values = image[y0:y1, x0:x1][labels[y0:y1, x0:x1] == region.label]
     if values.size == 0:
         return 0.0
@@ -788,23 +837,23 @@ _NO_OBSERVATION = "no observation"
 
 def _refine(
     image: np.ndarray,
-    region: Region,
     context: DetectContext,
     search: RegionSearch,
-    edges: EdgePoints,
-    fit: CircleFit,
-    exclude: np.ndarray | None = None,
+    mask: _FitMask,
+    exclude: Sequence[CircleFit] = (),
     *,
     saturated_limit: bool = True,
     cache: dict[tuple[float, ...], shading.ShadedCircle | None] | None = None,
 ) -> _Refined | str | None:
-    """Step 6a and its gates: the refined circle; ``None`` if it is not used (then the circle
-    of step 5 with its strict gate); ``_NO_OBSERVATION`` if the circle gives no observation.
+    """Step 6a and its gates for the circle of ``mask`` (of step 5, or of step 10), without the
+    pixels inside the circles ``exclude``: the refined circle; ``None`` if it is not used (then
+    the circle of step 5 with its strict gate); ``_NO_OBSERVATION`` if the circle gives no
+    observation.
     ``saturated_limit`` (version 1.8.0; false only in the first try of ``_observe_step5``): the
     limit of the fit ratio of a saturated disc is ``FIT_RATIO_MAX_SATURATED``, and a saturated
     disc whose refined radius is larger gets the second run of step 6b (else ``FIT_RATIO_MAX``
     for each disc and the rules of 1.7.0). ``cache``: the results of
-    the refinements of earlier calls with the same ``edges``, ``fit`` and ``exclude``.
+    the refinements of earlier calls with the same ``mask`` and ``exclude``.
 
     A circle that the frame cuts (version 1.6.0, issue #241). The circle of step 5 of a cut
     ball image is too small and its centre is inside the frame (6 px to 21 px wrong for a cut of
@@ -818,9 +867,8 @@ def _refine(
     circle with a cut part of more than ``CUT_PART_MAX`` gives no observation, and a cut circle
     without a refinement gives no observation (the circle of step 5 is not given: its error is
     far more than its uncertainty)."""
-    use = _fit_mask(search, region, edges, fit, image)
-    if exclude is not None:
-        use &= ~exclude
+    fit = mask.fit
+    use = partial(mask.window, exclude=exclude)
 
     def run(x: float, y: float, r: float) -> shading.ShadedCircle | None:
         key = (x, y, r)
@@ -908,16 +956,6 @@ def _refine(
     return _Refined(shaded.x, shaded.y, shaded.r, c_sig, r_sig, rms)
 
 
-def ball_in_region(
-    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
-) -> BallObservation | None:
-    """Steps 4 to 8 for one region: the ball observation, or ``None``."""
-    step5 = _edge_circle(image, region, context, search)
-    if step5 is None:
-        return None
-    return _observe_step5(image, region, context, search, step5)[0]
-
-
 @dataclass(frozen=True, slots=True)
 class _Step5:
     """The result of steps 4 to 6 for one region."""
@@ -939,9 +977,16 @@ def _edge_circle(
     ``None``. A ``ValueError`` of the fit of step 5a keeps the circle of step 5."""
     r0 = min(max(region.radius_px, context.ball_r_min_px), context.ball_r_max_px)
     contrast0 = region_contrast(image, region, search)
-    inside = filled_region(search, region, region.x, region.y, EDGE_OUTER_FACTOR * r0 + 2.0)
+    reach = EDGE_OUTER_FACTOR * r0 + 2.0
+    x0, y0, inside = filled_region(search, region, region.x, region.y, reach)
     edges = edge_points(
-        image, region.x, region.y, r0, min_gradient=edge_threshold(contrast0), inside=inside
+        image,
+        region.x,
+        region.y,
+        r0,
+        min_gradient=edge_threshold(contrast0),
+        inside=inside,
+        inside_origin=(x0, y0),
     )
     if edges.points.shape[0] < ACCEPT_MIN_POINTS:
         return None
@@ -997,10 +1042,9 @@ def _observe_step5(
     context: DetectContext,
     search: RegionSearch,
     step5: _Step5,
-    exclude: np.ndarray | None = None,
-) -> tuple[BallObservation | None, tuple[EdgePoints, CircleFit], bool]:
-    """Steps 6a to 8 for the circles of ``step5``: the observation, the edge points and the
-    circle that gave it, and true if the observation comes after step 12 (``balls_in_region``):
+) -> tuple[BallObservation | None, _FitMask, bool]:
+    """Steps 6a to 8 for the circles of ``step5``: the observation, the circle that gave it with
+    its mask of step 6a, and true if the observation comes after step 12 (``balls_in_region``):
     a refinement that passed only with the limit of a saturated disc, or the circle of step 5 of
     a saturated disc. The refinement of the first circle; if it is not used, the refinement of
     the other circle; if it is also not used, the first circle with the strict gate on the RMS
@@ -1012,33 +1056,32 @@ def _observe_step5(
     pairs = [(step5.edges, step5.fit)]
     if step5.other is not None:
         pairs.append(step5.other)
-    caches: list[dict[tuple[float, ...], shading.ShadedCircle | None]] = [{} for _ in pairs]
+    masks = [_FitMask(image, region, search, *p) for p in pairs]
+    caches: list[dict[tuple[float, ...], shading.ShadedCircle | None]] = [{} for _ in masks]
     refined: _Refined | str | None = None
-    pair = pairs[0]
+    used = masks[0]
     relaxed = False
     for saturated_limit in (False, True):
         relaxed = saturated_limit
-        for p, cache in zip(pairs, caches, strict=True):
+        for mask, cache in zip(masks, caches, strict=True):
             refined = _refine(
                 image,
-                region,
                 context,
                 search,
-                *p,
-                exclude,
+                mask,
                 saturated_limit=saturated_limit,
                 cache=cache,
             )
             if refined is not None:
-                pair = p
+                used = mask
                 break
         if refined is not None:
             break
-    obs = _finish(image, region, context, search, pair[1], refined, step5.rms5_px)
+    obs = _finish(image, region, context, search, used.fit, refined, step5.rms5_px)
     if obs is None:
-        return obs, pair, False
+        return obs, used, False
     late = relaxed if obs.refined else obs.saturated_fraction >= SATURATED_FIT_FRACTION
-    return obs, pair, late
+    return obs, used, late
 
 
 def _observe(
@@ -1046,15 +1089,13 @@ def _observe(
     region: Region,
     context: DetectContext,
     search: RegionSearch,
-    edges: EdgePoints,
-    fit: CircleFit,
-    exclude: np.ndarray | None = None,
+    mask: _FitMask,
+    exclude: Sequence[CircleFit] = (),
 ) -> BallObservation | None:
-    """Steps 6a to 8 for the accepted circle ``fit`` of step 5. ``exclude``: pixels that the
-    refinement must not use (bool, the shape of the image; the other ball images of a merged
-    region)."""
-    refined = _refine(image, region, context, search, edges, fit, exclude)
-    return _finish(image, region, context, search, fit, refined, fit.rms_px)
+    """Steps 6a to 8 for the circle of ``mask`` (step 10). ``exclude``: circles whose pixels the
+    refinement must not use (the other ball images of a merged region)."""
+    refined = _refine(image, context, search, mask, exclude)
+    return _finish(image, region, context, search, mask.fit, refined, mask.fit.rms_px)
 
 
 def _finish(
@@ -1136,8 +1177,7 @@ def _outside_pixels(
     ``MERGED_OUTSIDE_PX`` outside each circle ``(x, y, r)``; ``None`` if there is none."""
     labels = search.labels
     assert labels is not None
-    x0, x1 = round(region.box_x_min + 0.5), round(region.box_x_max + 0.5)
-    y0, y1 = round(region.box_y_min + 0.5), round(region.box_y_max + 0.5)
+    x0, x1, y0, y1 = _pixel_box(region)
     out = labels[y0:y1, x0:x1] == region.label
     xs = np.arange(x0, x1, dtype=np.float64)
     ys = np.arange(y0, y1, dtype=np.float64)
@@ -1298,19 +1338,22 @@ def _circle_search(
     return out
 
 
-def _disc_mask(shape: tuple[int, ...], circles: list[CircleFit], margin: float) -> np.ndarray:
-    """The pixels inside the circles, each ``margin`` px larger (bool, ``shape``)."""
-    mask = np.zeros(shape, dtype=bool)
-    h, w = shape
+def _disc_mask(
+    window: tuple[int, int, int, int], circles: Sequence[CircleFit], margin: float
+) -> np.ndarray:
+    """The pixels of the window ``(x0, x1, y0, y1)`` that are inside the circles, each ``margin``
+    px larger (bool, ``(y1 - y0, x1 - x0)``)."""
+    wx0, wx1, wy0, wy1 = window
+    mask = np.zeros((wy1 - wy0, wx1 - wx0), dtype=bool)
     for f in circles:
         r = f.r + margin
-        x0, x1 = max(0, math.floor(f.x - r)), min(w, math.ceil(f.x + r) + 1)
-        y0, y1 = max(0, math.floor(f.y - r)), min(h, math.ceil(f.y + r) + 1)
+        x0, x1 = max(wx0, math.floor(f.x - r)), min(wx1, math.ceil(f.x + r) + 1)
+        y0, y1 = max(wy0, math.floor(f.y - r)), min(wy1, math.ceil(f.y + r) + 1)
         if x0 >= x1 or y0 >= y1:
             continue
         xs = np.arange(x0, x1, dtype=np.float64)[None, :] - f.x
         ys = np.arange(y0, y1, dtype=np.float64)[:, None] - f.y
-        mask[y0:y1, x0:x1] |= xs * xs + ys * ys <= r * r
+        mask[y0 - wy0 : y1 - wy0, x0 - wx0 : x1 - wx0] |= xs * xs + ys * ys <= r * r
     return mask
 
 
@@ -1405,18 +1448,6 @@ def balls_in_region(
     return found if chain is None else chain
 
 
-def _balls_to_step_10(
-    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
-) -> tuple[BallObservation, ...]:
-    """Steps 4 to 8 and step 10 for one region (detector 1.4.0)."""
-    step5, found_raw = _step_10_candidates(image, region, context, search)
-    if found_raw is None:
-        assert step5 is not None
-        single = _observe_step5(image, region, context, search, step5)[0]
-        return () if single is None else (single,)
-    return _finish_step_10(image, region, context, search, step5, found_raw)
-
-
 def _step_10_candidates(
     image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
 ) -> tuple[_Step5 | None, list[tuple[CircleFit, EdgePoints]] | None]:
@@ -1458,7 +1489,7 @@ def _finish_step_10(
     """Steps 4 to 8 and step 10 circle refinement for ``found``."""
     # Step 10: the region can have more than one ball image. The refinement of the circle of
     # step 5 is done only if it is used (it is the slow part).
-    cache: list[tuple[BallObservation | None, tuple[EdgePoints, CircleFit] | None]] = []
+    cache: list[tuple[BallObservation | None, _FitMask | None]] = []
 
     def single_observation() -> BallObservation | None:
         if not cache:
@@ -1477,13 +1508,13 @@ def _finish_step_10(
     )
     if many:
         out: list[BallObservation] = []
-        # The edge points and the circle of step 5 of each observation (for ``_hold_shift``).
-        sources: list[tuple[EdgePoints, CircleFit]] = []
+        # The circle of step 5 of each observation with its mask (for ``_hold_shift``).
+        sources: list[_FitMask] = []
         separation = MERGED_SEPARATION_FRACTION * context.ball_r_min_px
         for k, (fit, edges) in enumerate(found):
             others = [c for j, c in enumerate(circles) if j != k]
-            exclude = _disc_mask(image.shape, others, MERGED_MASK_MARGIN_PX) if others else None
-            obs = _observe(image, region, context, search, edges, fit, exclude)
+            mask = _FitMask(image, region, search, edges, fit)
+            obs = _observe(image, region, context, search, mask, others)
             # Only a refined circle: the fit of the model of a lit sphere confirms that the
             # circle is a ball image and not a circle through the edges of two images.
             if obs is None or not obs.refined:
@@ -1491,7 +1522,7 @@ def _finish_step_10(
             if any(math.hypot(obs.x - o.x, obs.y - o.y) < separation for o in out):
                 continue
             out.append(_merged(obs, MERGED_SIGMA_FRACTION * obs.r))
-            sources.append((edges, fit))
+            sources.append(mask)
         if out:
             # Version 1.8.0 (issue #302): a refined circle of steps 4 to 8 replaces a circle of
             # step 10 that is the same ball image (``_replace_same_image``). Else the circle of
@@ -1500,15 +1531,15 @@ def _finish_step_10(
             # the rule of 1.7.0).
             fit5 = None if step5 is None else step5.fit
             single = None if fit5 is None else single_observation()
-            pair = cache[0][1] if cache else None
+            source5 = cache[0][1] if cache else None
             near5 = fit5 is not None and any(
                 math.hypot(fit5.x - o.x, fit5.y - o.y) < separation for o in out
             )
             if (
                 single is not None
                 and single.refined
-                and pair is not None
-                and _replace_same_image(image, region, context, search, out, sources, single, pair)
+                and source5 is not None
+                and _replace_same_image(image, context, search, out, sources, single, source5)
             ):
                 pass
             elif (
@@ -1517,16 +1548,14 @@ def _finish_step_10(
                 and all(math.hypot(single.x - o.x, single.y - o.y) >= separation for o in out)
             ):
                 out.append(_merged(single, MERGED_SIGMA_FRACTION * single.r))
-                assert pair is not None
-                sources.append(pair)
+                assert source5 is not None
+                sources.append(source5)
 
             def shift(i: int, j: int) -> float:
                 # Observation i with the pixels of i and j: the other observations of the
                 # region are not used (each 2 px larger, as in the refinement above).
-                rest = [sources[k][1] for k in range(len(out)) if k not in (i, j)]
-                exclude = _disc_mask(image.shape, rest, MERGED_MASK_MARGIN_PX) if rest else None
-                edges, fit = sources[i]
-                return _hold_shift(image, region, context, search, edges, fit, out[i], exclude)
+                rest = [sources[k].fit for k in range(len(out)) if k not in (i, j)]
+                return _hold_shift(image, context, search, sources[i], out[i], rest)
 
             return tuple(_without_same_image(out, shift, image.shape))
     single = single_observation()
@@ -1553,18 +1582,16 @@ def own_part(x: float, y: float, r: float, ox: float, oy: float, o_r: float) -> 
 
 def _hold_shift(
     image: np.ndarray,
-    region: Region,
     context: DetectContext,
     search: RegionSearch,
-    edges: EdgePoints,
-    fit: CircleFit,
+    mask: _FitMask,
     obs: BallObservation,
-    exclude: np.ndarray | None,
+    exclude: Sequence[CircleFit],
 ) -> float:
     """Step 10, ``_without_same_image``: the shift (px) of the centre of the refinement of step
-    6a from the circle of ``obs``, with the pixels of the mask of step 6a of ``edges`` and
-    ``fit`` without ``exclude``; ``math.inf`` if the refinement gives no result."""
-    c = _hold_circle(image, region, context, search, edges, fit, obs, exclude)
+    6a from the circle of ``obs``, with the pixels of ``mask`` that are not
+    inside the circles ``exclude``; ``math.inf`` if the refinement gives no result."""
+    c = _hold_circle(image, context, search, mask, obs, exclude)
     if c is None:
         return math.inf
     d = math.hypot(c.x - obs.x, c.y - obs.y)
@@ -1573,13 +1600,12 @@ def _hold_shift(
 
 def _replace_same_image(
     image: np.ndarray,
-    region: Region,
     context: DetectContext,
     search: RegionSearch,
     out: list[BallObservation],
-    sources: list[tuple[EdgePoints, CircleFit]],
+    sources: list[_FitMask],
     single: BallObservation,
-    pair: tuple[EdgePoints, CircleFit],
+    source5: _FitMask,
 ) -> bool:
     """Step 10 (version 1.8.0, issue #302): replace a circle of the search by the refined circle
     of steps 4 to 8 (``single``) if the two are the same ball image. True if a circle is replaced.
@@ -1611,12 +1637,11 @@ def _replace_same_image(
         if d <= MERGED_SIGMA_FRACTION * single.r:
             continue
         tol = max(SAME_IMAGE_MOVE_FRACTION * d, MERGED_SIGMA_FRACTION * single.r)
-        rest = [sources[j][1] for j in range(len(out)) if j != k and j not in drop]
-        exclude = _disc_mask(image.shape, rest, MERGED_MASK_MARGIN_PX) if rest else None
+        rest = [sources[j].fit for j in range(len(out)) if j != k and j not in drop]
         start = out[k]
         stays = True
         for _ in range(SAME_IMAGE_RUNS):
-            end = _hold_circle(image, region, context, search, *sources[k], start, exclude)
+            end = _hold_circle(image, context, search, sources[k], start, rest)
             if end is None or math.hypot(end.x - out[k].x, end.y - out[k].y) > tol:
                 stays = False
                 break
@@ -1625,7 +1650,7 @@ def _replace_same_image(
             continue  # the circle of step 10 stays: another ball image
         if replaced is None:
             out[k] = _merged(single, MERGED_SIGMA_FRACTION * single.r)
-            sources[k] = pair
+            sources[k] = source5
             replaced = k
         else:
             # Review of pull request #312 (the perturbation test): a second circle of the search
@@ -1638,25 +1663,20 @@ def _replace_same_image(
 
 def _hold_circle(
     image: np.ndarray,
-    region: Region,
     context: DetectContext,
     search: RegionSearch,
-    edges: EdgePoints,
-    fit: CircleFit,
+    mask: _FitMask,
     obs: BallObservation,
-    exclude: np.ndarray | None,
+    exclude: Sequence[CircleFit],
 ) -> shading.ShadedCircle | None:
-    """The refinement of ``_hold_shift``: from the circle of ``obs``, with the pixels of the mask
-    of step 6a of ``edges`` and ``fit`` without ``exclude``; ``None`` without a finite result."""
-    use = _fit_mask(search, region, edges, fit, image)
-    if exclude is not None:
-        use &= ~exclude
+    """The refinement of ``_hold_shift``: from the circle of ``obs``, with the pixels of
+    ``mask`` that are not inside the circles ``exclude``; ``None`` without a finite result."""
     c = shading.refine_circle(
         image,
         obs.x,
         obs.y,
         obs.r,
-        use=use,
+        use=partial(mask.window, exclude=exclude),
         background=search.background_level,
         camera_model=context.camera_model,
     )
@@ -1807,12 +1827,17 @@ def balls_in_chain(
     observation has ``merged`` true and ``refined`` true."""
     labels = search.labels
     assert labels is not None
-    mask = labels == region.label
-    use = (labels == 0) | mask
+    x0, x1, y0, y1 = _pixel_box(region)
+
+    def use(ux0: int, ux1: int, uy0: int, uy1: int) -> np.ndarray:
+        part = labels[uy0:uy1, ux0:ux1]
+        return (part == 0) | (part == region.label)
+
     n_max = context.flash_count if context.flash_count > 0 else OVERLAP_N_MAX
     fit = overlap.fit_overlap(
         image,
-        mask,
+        labels[y0:y1, x0:x1] == region.label,
+        box=(x0, x1, y0, y1),
         r_min=context.ball_r_min_px,
         r_max=context.ball_r_max_px,
         n_max=n_max,

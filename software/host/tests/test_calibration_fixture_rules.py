@@ -5,6 +5,8 @@
   (calibration-fixture-spec.md section 14: ``fixture_not_measured``; the design positions are
   not a measurement of the part).
 - m7: the pass rule of the benchmark uses the limits of issue #82 (0.2 degrees, 5 mm).
+
+Also the radius range of the ball images, against the numbers of the specification (issue #330).
 """
 
 from __future__ import annotations
@@ -16,16 +18,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from flopshot.analysis.geometry import FOCAL_NOMINAL_PX
 from flopshot.calibration import benchmark as cal_bench
-from flopshot.calibration.fixture_solver import solve_fixture
+from flopshot.calibration.fixture_solver import ball_radius_range_px, solve_fixture
+from flopshot.synth.arrangement import Arrangement, place, strobe_position
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.lens_blur import F_NUMBER_SELLER, blur_and_expose, psf_sigma_px
 from flopshot.synth.objects import make_fixture, render_calibration_frames
 from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
 from flopshot.synth.scene import Strobe
-from flopshot.synth.study.arrangement import Arrangement, place
-from flopshot.synth.study.optics import F_NUMBER_SELLER, psf_sigma_px
-from flopshot.synth.study.rendered import blur_and_expose, strobe_position
 
 
 @pytest.fixture(scope="module")
@@ -105,3 +107,8 @@ def test_the_pass_rule_uses_the_limits_of_the_issue() -> None:
     assert _row(offset_mm=4.0).passed
     far = _row(offset_mm=6.0)
     assert not far.passed and far.distance_err_mm == pytest.approx(6.0, abs=0.01)
+
+
+def test_the_radius_range_of_the_ball_images_agrees_with_the_specification() -> None:
+    """calibration-fixture-spec.md section 6.2 gives these numbers for the nominal lens."""
+    assert ball_radius_range_px(FOCAL_NOMINAL_PX) == pytest.approx((20.5, 96.0), abs=0.05)

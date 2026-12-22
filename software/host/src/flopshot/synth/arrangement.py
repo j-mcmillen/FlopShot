@@ -1,4 +1,8 @@
-"""Camera arrangements of the study and their placement at a session distance.
+"""Camera arrangements, their placement at a session distance, and the position of the strobe.
+
+The arrangements and the placement come from the camera geometry study
+(camera-geometry-study.md; the study scripts are in ``flopshot.synth.study``). The shot sets,
+the measured unit, the calibration benchmark and the study use this module.
 
 The enclosure is not designed (vision-design.md section 2). An arrangement is what the
 enclosure fixes:
@@ -40,6 +44,11 @@ CONVERGE_M = 0.60
 TEE_MARGIN_M = 0.08
 #: Height of the centre of the ball at rest above the mat (ShotSpec default, on a tee).
 BALL_HEIGHT_M = 0.030
+#: The strobe between the two cameras, this distance above the optical centres (first value).
+STROBE_ABOVE_M = 0.05
+#: The strobe of the enclosure (camera bar of pull request #183, hardware/enclosure/README.md):
+#: approximately this distance below the centre of the baseline (issue #188).
+STROBE_BELOW_M = 0.10
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,3 +328,20 @@ def place_rig(
             tee_margin_m,
         )
     return _place_rig(rig, r_rig_unit, distance_m, view_centre_x_m, height_m)
+
+
+def strobe_position(placement: Placement, mode: str) -> np.ndarray:
+    """``"centre"``: at the centre of the baseline, ``STROBE_ABOVE_M`` above it. ``"side"``:
+    0.10 m from camera A away from camera B and 0.08 m above it (the default of
+    ``flopshot.synth.scene.Strobe``). ``"enclosure"``: at the centre of the baseline,
+    ``STROBE_BELOW_M`` below it (in the plane of the optical centres)."""
+    # The cameras of an arrangement are level: up is -y of camera A.
+    level = placement.up_unit_m is None
+    up = np.array([0.0, -1.0, 0.0]) if level else placement.up_unit_m
+    if mode == "centre":
+        return 0.5 * placement.rig.t_unit_cam_b + STROBE_ABOVE_M * up
+    if mode == "enclosure":
+        return 0.5 * placement.rig.t_unit_cam_b - STROBE_BELOW_M * up
+    if mode == "side":
+        return np.array([-0.10, -0.08, 0.0])
+    raise ValueError(f"unknown strobe mode {mode!r}")

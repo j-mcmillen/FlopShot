@@ -316,6 +316,7 @@ def test_the_core_refuses_a_session_calibration_with_a_calibration_of_another_ro
     from flopshot.cameras.service import CameraEvent
     from flopshot.core import commands as cmd
     from flopshot.core.calibration import CalibrationManager
+    from flopshot.synth.arrangement import Arrangement, place
     from flopshot.synth.objects import (
         BackgroundOptions,
         make_background,
@@ -323,7 +324,6 @@ def test_the_core_refuses_a_session_calibration_with_a_calibration_of_another_ro
         render_calibration_frames,
     )
     from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
-    from flopshot.synth.study.arrangement import Arrangement, place
 
     p = place(Arrangement(0.25, "toed"), 0.60)
     res = exact_result(synthetic_camera_calibration(p.rig, calibration_id="truth"))  # rotation 0

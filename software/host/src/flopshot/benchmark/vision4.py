@@ -39,6 +39,7 @@ from flopshot.benchmark.interface import (
     two_cameras,
 )
 from flopshot.benchmark.report import LIMIT_TEXT
+from flopshot.benchmark.sessionrun import write_text_atomic
 from flopshot.benchmark.targets import TARGETS, Target
 
 #: The three values of Vision 4.
@@ -1665,7 +1666,7 @@ def write_data(folder: Path, shots: Sequence[Shot]) -> list[Path]:
     out = []
     for name, text in (("shots.csv", shots_csv(shots)), ("cells.csv", cells_csv(cell_rows(shots)))):
         p = folder / name
-        p.write_text(text, encoding="utf-8", newline="\n")
+        write_text_atomic(p, text)
         out.append(p)
     return out
 

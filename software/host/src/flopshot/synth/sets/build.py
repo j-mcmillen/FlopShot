@@ -16,6 +16,7 @@ The benchmark (task V2-T5) groups the records by this name.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 from collections.abc import Callable, Sequence
@@ -25,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.blasthreads import one_blas_thread
+from flopshot.synth.arrangement import common_view_x
 from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.cli import FIRST_SHOT_AFTER_S, unit_notes
 from flopshot.synth.flash import FlashPattern
@@ -42,6 +45,7 @@ from flopshot.synth.parallel import RenderPool, check_workers
 from flopshot.synth.projection import BallProjection
 from flopshot.synth.session import (
     DEFAULT_CONTROLLER_START_US,
+    SessionRenders,
     SessionSpec,
     SynthSession,
     write_session,
@@ -57,7 +61,6 @@ from flopshot.synth.sets.profiles import (
     unit,
 )
 from flopshot.synth.shot import shot_truth
-from flopshot.synth.study.arrangement import common_view_x
 
 #: Seconds between two shots of a session.
 INTERVAL_S = 15.0
@@ -177,7 +180,7 @@ def leaves_image(
 def tee_x_in_view(sp: plans.ShotPlan, rig: StereoRig, geometry: SessionGeometry) -> float:
     """The X position of a ball of the tee-offset set: the plan value moved linearly from the
     range ``plan.TEE_X_RANGE_M`` into the part of it where the full ball at rest is in the two
-    images (``flopshot.synth.study.arrangement.common_view_x``). ``rig``: the full-size rig."""
+    images (``flopshot.synth.arrangement.common_view_x``). ``rig``: the full-size rig."""
     x0, x1 = plans.TEE_X_RANGE_M
     a, b = common_view_x(rig, geometry, z_m=BALL_Z_M, y_m=sp.tee_y_m)
     lo, hi = max(x0, a), min(x1, b)
@@ -388,12 +391,33 @@ def jobs(
     return out
 
 
-def write_job(job: Job, out: Path, *, pool: RenderPool | None = None) -> SynthSession:
+def write_job(
+    job: Job, out: Path, *, pool: RenderPool | None = None, renders: SessionRenders | None = None
+) -> SynthSession:
     """Write the session of ``job``. ``pool``: render the records in these worker processes
-    (``flopshot.synth.parallel``; None: in this process). The files are the same."""
+    (``flopshot.synth.parallel``; None: in this process). ``renders``: the renders of the jobs
+    of a run (``render_ahead``); ``job`` must be the next job of it. The files are the same."""
     root = job.folder(out)
     root.mkdir(parents=True, exist_ok=True)
-    return write_session(job.spec(), root, pool=pool)
+    # One BLAS thread also for the specification: the same calculation on each path.
+    with one_blas_thread():
+        if renders is None:
+            return write_session(job.spec(), root, pool=pool)
+        spec, frames = renders.next_session()
+        if spec.seed != job.seed or spec.name != job.name:
+            raise RuntimeError(f"the next session of the renders is {spec.name}, not {job.name}")
+        return write_session(spec, root, frames=frames)
+
+
+def render_ahead(
+    todo: Sequence[Job], pool: RenderPool | None
+) -> contextlib.AbstractContextManager[SessionRenders | None]:
+    """The renders of the jobs of a run for ``write_job(..., renders=...)``: the workers get the
+    tasks of the next sessions while a session is written (``SessionRenders``). ``todo``: the
+    jobs that are written, in their order. None without a pool: no look-ahead."""
+    if pool is None:
+        return contextlib.nullcontext()
+    return SessionRenders(pool, (job.spec for job in todo))
 
 
 def write_sets(
@@ -406,7 +430,9 @@ def write_sets(
 ) -> list[tuple[Job, SynthSession, float]]:
     """Write the sessions of ``todo``. ``on_session`` is called after each session with the
     time in seconds. ``workers``: the number of render processes (1: all in this process; more:
-    one ``RenderPool`` for all the sessions). The files are the same for each number."""
+    one ``RenderPool`` for all the sessions). The files are the same for each number. With
+    workers, a part of the renders of a session is made during the sessions before it
+    (``render_ahead``): the time is then from the end of the session before it."""
     check_workers(workers)
     if workers == 1:
         return _write_all(out, todo, progress, on_session, None)
@@ -423,12 +449,13 @@ def _write_all(
 ) -> list[tuple[Job, SynthSession, float]]:
     say = progress or (lambda _t: None)
     done = []
-    for job in todo:
-        t0 = time.perf_counter()
-        session = write_job(job, out, pool=pool)
-        dt = time.perf_counter() - t0
-        say(f"{job.key}: {len(session.records)} shots, {dt:.1f} s")
-        if on_session is not None:
-            on_session(job, session, dt)
-        done.append((job, session, dt))
+    with render_ahead(todo, pool) as renders:
+        for job in todo:
+            t0 = time.perf_counter()
+            session = write_job(job, out, pool=pool, renders=renders)
+            dt = time.perf_counter() - t0
+            say(f"{job.key}: {len(session.records)} shots, {dt:.1f} s")
+            if on_session is not None:
+                on_session(job, session, dt)
+            done.append((job, session, dt))
     return done

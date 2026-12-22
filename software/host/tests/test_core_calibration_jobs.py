@@ -25,10 +25,10 @@ from flopshot.core.core import Core
 from flopshot.storage.disk import GB, Usage
 from flopshot.storage.session import Session
 from flopshot.storage.writer import WriteResult
+from flopshot.synth.arrangement import Arrangement, place
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION
-from flopshot.synth.study.arrangement import Arrangement, place
 
 
 def _wait(done: Callable[[], bool], timeout: float = 10.0) -> bool:

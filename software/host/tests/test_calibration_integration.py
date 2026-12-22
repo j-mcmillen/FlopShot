@@ -21,6 +21,7 @@ from flopshot.storage.model import CalibrationRecord, CameraDevice, CameraRecord
 from flopshot.storage.reader import read_session
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
+from flopshot.synth.arrangement import Arrangement, place
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.flash import FlashPattern
@@ -34,7 +35,6 @@ from flopshot.synth.objects import (
 from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
 from flopshot.synth.sets.build import moved_geometry
 from flopshot.synth.shot import build_scene, render_frames
-from flopshot.synth.study.arrangement import Arrangement, place
 
 
 def test_calibration_package_does_not_import_qt() -> None:

@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from flopshot.synth.arrangement import common_view_x, full_ball_in_image, place, strobe_position
 from flopshot.synth.camera import CAMERAS
 from flopshot.synth.constants import BALL_RADIUS_M, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.measured import measured_rig, measured_unit
@@ -27,7 +28,6 @@ from flopshot.synth.projection import outline_points, project_ball
 from flopshot.synth.study import fixture as fx
 from flopshot.synth.study import rendered, run, stereo, unit
 from flopshot.synth.study.__main__ import main
-from flopshot.synth.study.arrangement import common_view_x, full_ball_in_image, place
 from flopshot.synth.study.montecarlo import SHOT_CLASSES, simulate
 from flopshot.synth.study.tables import _fmt
 
@@ -247,7 +247,7 @@ def test_the_design_unit_is_the_arrangement_of_the_owner() -> None:
     assert u.placement(0.6).up_unit_m is None
     assert unit.camera_turns_deg(u.rig) == pytest.approx([11.77, 11.77], abs=0.005)
     assert unit.corner_distortion_px(u.rig, "b") == pytest.approx((0.0, 0.0), abs=1e-9)
-    assert unit.unit_psf_px(u, 0.7, 0.58) == unit.optics.psf_sigma_px(0.7, 0.58, 2.0)
+    assert unit.unit_psf_px(u, 0.7, 0.58) == unit.lens_blur.psf_sigma_px(0.7, 0.58, 2.0)
     # The constants of the unit steps are those of the design path.
     for name in (
         "TARGET_SPEED_PCT",
@@ -274,7 +274,7 @@ def test_the_strobe_of_the_measured_unit_is_above_and_below_the_centre_of_the_ba
         assert np.linalg.norm(p.up_unit_m - np.array([0.0, -1.0, 0.0])) > 0.005
         mid = 0.5 * (p.cam_a_fixture_m + p.cam_b_fixture_m)
         for mode, dz in (("centre", 0.05), ("enclosure", -0.10)):
-            pos = p.geometry.unit_to_fixture(rendered.strobe_position(p, mode))
+            pos = p.geometry.unit_to_fixture(strobe_position(p, mode))
             assert pos - mid == pytest.approx([0.0, 0.0, dz], abs=1e-9), mode
 
 

@@ -25,6 +25,13 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from flopshot.synth import lens_blur
+from flopshot.synth.arrangement import (
+    BALL_HEIGHT_M,
+    CONVERGE_M,
+    Placement,
+    full_ball_in_image,
+)
 from flopshot.synth.camera import CAMERAS
 from flopshot.synth.constants import (
     BALL_RADIUS_M,
@@ -37,12 +44,6 @@ from flopshot.synth.render import Renderer
 from flopshot.synth.scene import Strobe
 from flopshot.synth.shot import render_shot
 from flopshot.synth.study import rendered, stereo
-from flopshot.synth.study.arrangement import (
-    BALL_HEIGHT_M,
-    CONVERGE_M,
-    Placement,
-    full_ball_in_image,
-)
 from flopshot.synth.study.estimator import (
     THRESHOLD_ABOVE_BG,
     THRESHOLD_MIN,
@@ -497,7 +498,7 @@ def rest_errors(
     out: list[RestError] = []
     pts: dict[bool, dict[str, tuple[float, float]]] = {False: {}, True: {}}
     for cam in CAMERAS:
-        img = rendered.blur_and_expose(fr.electrons[cam], psf_sigma_px, placement, cam, noise_seed)
+        img = lens_blur.blur_and_expose(fr.electrons[cam], psf_sigma_px, placement, cam, noise_seed)
         pr = truth.at_rest_images[cam]
         e = rendered.true_circle(pr, rig.model(cam))
         r = e.r_px

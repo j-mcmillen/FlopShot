@@ -70,6 +70,7 @@ different model: task V4-T7 and the measurements of real images (Vision 12) deci
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -1051,21 +1052,33 @@ def _robust(res: np.ndarray) -> np.ndarray:
     return np.where(a <= HUBER_DN, 1.0, HUBER_DN / np.maximum(a, 1e-9))
 
 
+#: The pixels that a fit may use, made only for the window that the fit reads: a function of the
+#: window ``(x0, x1, y0, y1)`` (the first pixel and the end of the columns, then of the rows)
+#: that gives a bool array of ``(y1 - y0, x1 - x0)``.
+UseWindow = Callable[[int, int, int, int], np.ndarray]
+
+
+def use_pixels(use: np.ndarray | UseWindow, x0: int, x1: int, y0: int, y1: int) -> np.ndarray:
+    """The pixels of ``use`` (a bool image, or a ``UseWindow``) in a window."""
+    return use(x0, x1, y0, y1) if callable(use) else use[y0:y1, x0:x1]
+
+
 def refine_circle(
     image: np.ndarray,
     x: float,
     y: float,
     r: float,
     *,
-    use: np.ndarray | None = None,
+    use: np.ndarray | UseWindow | None = None,
     background: float | None = None,
     camera_model: CameraModel | None = None,
 ) -> ShadedCircle | None:
     """Fit the model of a lit sphere to the ball image near the circle ``(x, y, r)``.
 
     ``image``: 2-D grey levels (any number type; 255 is saturated). ``use``: a bool image of the
-    pixels that the fit may use (None: all). ``background``: the first value of ``B`` (None:
-    the median of the window outside the circle). ``camera_model``: the lens of the camera
+    pixels that the fit may use, or a function that gives them for the window of the fit
+    (``UseWindow``; None: all). ``background``: the first value of ``B`` (None: the median of
+    the window outside the circle). ``camera_model``: the lens of the camera
     (None, or a lens of a different image size: the nominal lens). Gives ``None`` if the
     window has too few pixels or the normal equations are singular.
     """
@@ -1084,7 +1097,7 @@ def refine_circle(
     r2_map = (ys_w[:, None] - y) ** 2 + (xs_w[None, :] - x) ** 2
     sel = r2_map <= reach * reach
     if use is not None:
-        sel &= use[y0:y1, x0:x1]
+        sel &= use_pixels(use, x0, x1, y0, y1)
     # Far inside the circle, each second pixel (a chess board) is enough for the light.
     deep_r = max(0.0, r - DEEP_PX)
     deep = r2_map < deep_r * deep_r

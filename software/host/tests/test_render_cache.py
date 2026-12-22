@@ -233,6 +233,9 @@ IMPORTED_BY_PIXEL = {
     "flopshot.synth.truth",
     # The constants of the ball and of the camera.
     "flopshot.analysis.types",
+    # The limit of the BLAS threads of a render worker (``flopshot.synth.parallel``, issue #374).
+    # It changes the number of threads, not a value of a render; it imports no module of the app.
+    "flopshot.blasthreads",
     # The squares of the ChArUco board: its code runs during the render of a target.
     "flopshot.calibration.board",
     # Names of fields of the shot record.
@@ -346,11 +349,15 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
     # A new module of the renderer needs a decision: does it run during a render?
     not_pixel = {
         "flopshot.synth",
+        # The placement of the cameras: only the parameters of a scene (the key has them).
+        "flopshot.synth.arrangement",
         "flopshot.synth.calibration",
         # The poses of the calibration board, and a fast board renderer of its own that the
         # cache does not keep (the pictures of the ray tracer go through ``target``).
         "flopshot.synth.camcal",
         "flopshot.synth.cli",
+        # The blur of the lens on a frame that is already rendered: after the cache.
+        "flopshot.synth.lens_blur",
         "flopshot.synth.measured",
         "flopshot.synth.replay",
         "flopshot.synth.session",
@@ -1278,6 +1285,31 @@ def test_the_result_of_a_pool_task_is_always_given(
             got_image, got_electrons = out.result(timeout=5)
             assert got_image is image and got_electrons is electrons
         assert len(inners) == 4 and not cache.files()
+
+
+def test_a_session_that_is_written_two_times_uses_the_cache(tmp_path: Path) -> None:
+    """``write_job`` and ``write_session`` run in a ``one_blas_thread`` block
+    (``flopshot.blasthreads``, a module that the renderer imports). The state of that module
+    must not look like changed code to the cache (review of pull request #381)."""
+    from flopshot.synth.sets import jobs
+    from flopshot.synth.sets.build import write_job
+
+    job = jobs(sets=["full-driver"], profiles=["study"], size="ci", distances=[0.5])[0]
+    with render_cache.active(tmp_path / "cache") as cache:
+        assert cache is not None
+        first = write_job(job, tmp_path / "first")
+        renders = cache.counts.renders
+        assert renders > 0
+        assert (cache.counts.hits, cache.counts.not_kept) == (0, 0)
+        assert render_cache.code_is_changed() is None
+        second = write_job(job, tmp_path / "second")
+        assert (cache.counts.renders, cache.counts.hits) == (renders, renders)
+        assert cache.counts.not_kept == 0
+    names = sorted(p.name for p in first.folder.rglob("*.png"))
+    assert names
+    for name in names:
+        a = next(first.folder.rglob(name)).read_bytes()
+        assert a == next(second.folder.rglob(name)).read_bytes()
 
 
 # --------------------------------------------------------------------------- the workflows

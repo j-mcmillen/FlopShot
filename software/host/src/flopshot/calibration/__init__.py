@@ -17,8 +17,8 @@ store and the core):
   its identifier, and ``active.json``), ``RealCalibrationProvider``.
 - ``cli``: the command ``flopshot-calibrate``.
 
-The other modules: ``fixture_solver`` (session calibration with the fixture), ``movement``
-(the background movement check), ``benchmark``.
+The other modules: ``fixture_solver`` (session calibration with the fixture), ``presence`` (is
+a fixture in the image?), ``movement`` (the background movement check), ``benchmark``.
 
 This module imports nothing at its start (no OpenCV): the command must set the OpenCV
 environment before the first import of cv2 (``flopshot.cameras.prepare_environment``). The
@@ -61,7 +61,7 @@ _EXPORTS = {
     "SOLVER_VERSION": "fixture_solver",
     "FixtureBallObservation": "fixture_solver",
     "FixtureSolveResult": "fixture_solver",
-    "fixture_presence": "fixture_solver",
+    "fixture_presence": "presence",
     "solve_fixture": "fixture_solver",
     # The movement check.
     "MovementCheckResult": "movement",

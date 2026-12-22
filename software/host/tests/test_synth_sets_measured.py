@@ -21,6 +21,7 @@ import pytest
 
 from flopshot.analysis.pipeline import analyse_record, record_input
 from flopshot.storage.reader import read_session, read_shot
+from flopshot.synth.arrangement import TEE_MARGIN_M, common_view_x, place_rig
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.cli import main as synth_main
 from flopshot.synth.measured import (
@@ -49,7 +50,6 @@ from flopshot.synth.sets.profiles import (
     Profile,
     unit,
 )
-from flopshot.synth.study.arrangement import TEE_MARGIN_M, common_view_x, place_rig
 from flopshot.synth.truth import read_truth, rig_from_json
 
 #: The new profiles and the profile with the same flash pattern.

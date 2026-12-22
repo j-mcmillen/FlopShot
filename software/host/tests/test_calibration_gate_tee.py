@@ -16,12 +16,12 @@ import flopshot.core.calibration as core_calibration
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.core import commands as cmd
 from flopshot.link.protocol import dumps_record
+from flopshot.synth.arrangement import Arrangement, place
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.scene import Mat, Scene, Strobe
 from flopshot.synth.shot import render_frames
-from flopshot.synth.study.arrangement import Arrangement, place
 from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
 

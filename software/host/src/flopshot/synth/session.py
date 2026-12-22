@@ -44,7 +44,9 @@ takes a sequence of items, and a later item type joins ``_write_item``.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,6 +55,7 @@ from typing import Any
 import numpy as np
 
 from flopshot import __version__
+from flopshot.blasthreads import one_blas_thread
 from flopshot.cameras.interface import DeviceIdentity, Frame
 from flopshot.core.clock import AppClock
 from flopshot.core.config import MIC_DISTANCE_M
@@ -126,6 +129,9 @@ BANK_MV = 14_980
 _STROBE_LATENCY_US = CAMERA_DELAY_US + max(SHUTTER_OPEN_US) + 37
 
 ProgressHook = Callable[["SynthRecord"], None]
+#: The results of the tasks of one frame (in the order of ``CAMERAS``), and their futures.
+FrameResults = tuple[tuple[np.ndarray, np.ndarray | None], ...]
+_Futures = list[Future[tuple[np.ndarray, np.ndarray | None]]]
 
 
 # ---------------------------------------------------------------- inputs
@@ -446,6 +452,157 @@ def _open_shot(
     return open_shot
 
 
+def render_tasks(spec: SessionSpec) -> Iterator[tuple[CameraTask, ...]]:
+    """The render tasks of each item for the workers (``write_session`` with workers): the
+    scene and the seed of ``render_shot`` in ``_Writer._write_record``. No file is read or
+    written."""
+    settings = spec.settings or RenderSettings()
+    key = rig_key(spec.rig, settings)
+    for position, rec in enumerate(spec.items):
+        if not isinstance(rec, RecordSpec):
+            raise TypeError(f"cannot write a session item of type {type(rec).__name__}")
+        scene = build_scene(
+            rec.shot,
+            rec.geometry or spec.geometry,
+            strobe=rec.strobe,
+            tee=rec.tee,
+            mat=rec.mat,
+            extra=tuple(rec.extra),
+            ball=rec.ball_object,
+        )
+        yield camera_tasks(
+            scene,
+            spec.rig,
+            rec.pattern.flashes(),
+            seed=record_seed(spec, position, rec),
+            settings=settings,
+            key=key,
+        )
+
+
+class SessionRenders:
+    """The renders of many sessions in one pool, with a look-ahead over the end of a session.
+
+    ``RenderPool.frames`` knows only the tasks of one session: while the main process writes
+    the last records of a session, the workers have no task. This class gives them the tasks of
+    the next sessions (issue #380). Use it as a context manager::
+
+        with SessionRenders(pool, [job.spec for job in jobs]) as renders:
+            for _ in jobs:
+                spec, frames = renders.next_session()
+                write_session(spec, root, frames=frames)
+
+    ``specs``: a function for each session that gives its ``SessionSpec``. The functions are
+    called in their order, before the turn of their session: they must not use the disk.
+
+    The memory: at most ``ahead`` frames (None: the number of workers plus 1, as
+    ``RenderPool.frames``) are given to the workers before their turn. The limit counts frames,
+    not sessions: sessions of one shot are not sufficient work for the workers one at a time.
+
+    An error of a session that is made ahead (its function, its tasks, its renders) comes out at
+    the turn of that session, not before: the sessions before it are complete. After an error,
+    and at the end of the ``with`` block, the tasks that did not start are cancelled.
+    """
+
+    def __init__(
+        self,
+        pool: RenderPool,
+        specs: Iterable[Callable[[], SessionSpec]],
+        *,
+        ahead: int | None = None,
+    ) -> None:
+        self._pool = pool
+        self._limit = pool.workers + 1 if ahead is None else max(1, int(ahead))
+        self._source = self._events(specs)
+        # The sessions (a ``SessionSpec``), their frames (a list of futures) and at most one
+        # error (an exception, the last entry), in their order.
+        self._queue: deque[SessionSpec | _Futures | Exception] = deque()
+        self._frames = 0
+
+    def _events(
+        self, specs: Iterable[Callable[[], SessionSpec]]
+    ) -> Iterator[SessionSpec | tuple[CameraTask, ...]]:
+        for make in specs:
+            spec = make()
+            yield spec
+            yield from render_tasks(spec)
+
+    def _fill(self) -> None:
+        """Give tasks to the workers until ``_limit`` frames and one more are in the queue."""
+        while self._frames <= self._limit:
+            futures: _Futures = []
+            try:
+                event = next(self._source, None)
+                if event is None:
+                    return
+                if isinstance(event, SessionSpec):
+                    self._queue.append(event)
+                    continue
+                for task in event:
+                    futures.append(self._pool.submit(task))
+            except Exception as exc:  # it comes out at the turn of its session
+                _cancel(futures)
+                self._queue.append(exc)
+                return
+            except BaseException:
+                _cancel(futures)
+                raise
+            self._queue.append(futures)
+            self._frames += 1
+
+    def _take(self) -> SessionSpec | _Futures:
+        self._fill()
+        if not self._queue:
+            raise RuntimeError("no more sessions to render")
+        entry = self._queue.popleft()
+        if isinstance(entry, Exception):
+            self.close()
+            raise entry
+        return entry
+
+    def next_session(self) -> tuple[SessionSpec, Iterator[FrameResults]]:
+        """The next session, and the results of its frames in the order of its items. Use all
+        the frames of a session before the next call."""
+        spec = self._take()
+        if not isinstance(spec, SessionSpec):
+            raise RuntimeError("the frames of the session before are not used")
+        return spec, self._results(len(spec.items))
+
+    def _results(self, count: int) -> Iterator[FrameResults]:
+        for _ in range(count):
+            futures = self._take()
+            if isinstance(futures, SessionSpec):
+                raise RuntimeError("the session has no more frames")
+            self._frames -= 1
+            try:
+                results = tuple(f.result() for f in futures)
+            except BaseException:
+                _cancel(futures)
+                self.close()
+                raise
+            yield results
+
+    def close(self) -> None:
+        """Cancel the tasks that did not start. The pool stays open."""
+        self._source = iter(())
+        self._frames = 0
+        while self._queue:
+            entry = self._queue.popleft()
+            if isinstance(entry, list):
+                _cancel(entry)
+
+    def __enter__(self) -> SessionRenders:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+
+def _cancel(futures: _Futures) -> None:
+    for f in futures:
+        f.cancel()
+
+
 class _Writer:
     def __init__(
         self,
@@ -453,9 +610,11 @@ class _Writer:
         data_root: Path,
         on_record: ProgressHook | None,
         pool: RenderPool | None = None,
+        frames: Iterator[FrameResults] | None = None,
     ):
         self.spec = spec
         self.pool = pool
+        self.frames = frames
         self.data_root = Path(data_root)
         self.on_record = on_record
         self.times = _Times(spec.start_utc, spec.controller_start_us)
@@ -530,7 +689,12 @@ class _Writer:
             link_log.write(t_hello, RECEIVED, dumps_record(self.hello))
             writer = StorageWriter(session.folder, session.events)
             records = []
-            rendered = None if self.pool is None else self.pool.frames(self._tasks())
+            # ``own``: the frames of this session only. ``self.frames``: from the caller, who
+            # also closes them.
+            own = None
+            if self.frames is None and self.pool is not None:
+                own = self.pool.frames(render_tasks(spec))
+            rendered = own if self.frames is None else self.frames
             try:
                 for position, item in enumerate(spec.items):
                     frames = None
@@ -540,8 +704,8 @@ class _Writer:
                         self._write_item(session, writer, link_log, position, item, frames)
                     )
             finally:
-                if rendered is not None:
-                    rendered.close()
+                if own is not None:
+                    own.close()
             link_log.close()
             link_log = None
             end_ns = self.times.now_ns + END_AFTER_LAST_US * 1000
@@ -576,36 +740,9 @@ class _Writer:
             self.renderers[id(rig)] = r
         return r
 
-    def _tasks(self) -> Iterator[tuple[CameraTask, ...]]:
-        """The render tasks of each item for the workers (``write_session`` with workers): the
-        scene and the seed of ``render_shot`` in ``_write_record``."""
-        spec = self.spec
-        settings = spec.settings or RenderSettings()
-        key = rig_key(spec.rig, settings)
-        for position, rec in enumerate(spec.items):
-            if not isinstance(rec, RecordSpec):
-                raise TypeError(f"cannot write a session item of type {type(rec).__name__}")
-            scene = build_scene(
-                rec.shot,
-                rec.geometry or spec.geometry,
-                strobe=rec.strobe,
-                tee=rec.tee,
-                mat=rec.mat,
-                extra=tuple(rec.extra),
-                ball=rec.ball_object,
-            )
-            yield camera_tasks(
-                scene,
-                spec.rig,
-                rec.pattern.flashes(),
-                seed=record_seed(spec, position, rec),
-                settings=settings,
-                key=key,
-            )
-
     def _pool_frames(
         self,
-        results: tuple[tuple[np.ndarray, np.ndarray | None], ...],
+        results: FrameResults,
         position: int,
         rec: RecordSpec,
     ) -> SynthFrames:
@@ -754,6 +891,7 @@ def write_session(
     on_record: ProgressHook | None = None,
     workers: int = 1,
     pool: RenderPool | None = None,
+    frames: Iterator[FrameResults] | None = None,
 ) -> SynthSession:
     """Write the synthetic session ``spec`` into ``data_root`` (a new session folder).
 
@@ -765,8 +903,12 @@ def write_session(
     ``workers``: the number of processes that render the records (``flopshot.synth.parallel``),
     1 to ``WORKERS_LIMIT``. 1 (the default): all in this process. More: a ``RenderPool`` for
     this session. ``pool``: a pool of the caller (for many sessions; ``workers`` is then not
-    used). The records are written in their order, in this process. The files of a complete
-    session are the same, bit for bit, for each number of workers.
+    used). ``frames``: the results of the renders of this session, from
+    ``SessionRenders.next_session`` (then ``pool`` and ``workers`` are not used). The records
+    are written in their order, in this process. The files of a complete
+    session are the same, bit for bit, for each number of workers. This process uses one BLAS
+    thread while it writes the session, as the workers do (``flopshot.blasthreads``): a matrix
+    product with more threads can be different in the last bits.
 
     After an error (an error of a render, or Ctrl+C) the files on the disk are not the same in
     the two paths. In both paths the records before the error are complete, the session stays
@@ -776,10 +918,11 @@ def write_session(
     error has no lines in ``link.log`` and no folder.
     """
     check_workers(workers)
-    if pool is not None or workers == 1:
-        return _Writer(spec, data_root, on_record, pool).write()
-    with RenderPool(workers) as own:
-        return _Writer(spec, data_root, on_record, own).write()
+    if frames is None and pool is None and workers > 1:
+        with RenderPool(workers) as own:
+            return write_session(spec, data_root, on_record=on_record, pool=own)
+    with one_blas_thread():
+        return _Writer(spec, data_root, on_record, pool, frames).write()
 
 
 __all__ = [
@@ -787,12 +930,14 @@ __all__ = [
     "DEFAULT_START_UTC",
     "RecordSpec",
     "SessionItem",
+    "SessionRenders",
     "SessionSpec",
     "SynthRecord",
     "SynthSession",
     "controller_lines",
     "item_seed",
     "record_seed",
+    "render_tasks",
     "strobe_latency_us",
     "write_session",
 ]

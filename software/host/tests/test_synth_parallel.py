@@ -7,6 +7,7 @@ images and few shots, and at most 2 workers.
 
 from __future__ import annotations
 
+import json
 import multiprocessing
 import pickle
 import time
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import threadpoolctl
 
 from flopshot.synth import cli as synth_cli
 from flopshot.synth import parallel
@@ -29,7 +31,8 @@ from flopshot.synth.objects import (
 )
 from flopshot.synth.parallel import CameraTask, RenderPool, camera_tasks, render_camera
 from flopshot.synth.render import RenderSettings
-from flopshot.synth.session import write_session
+from flopshot.synth.session import SessionRenders, record_seed, write_session
+from flopshot.synth.sets import build
 from flopshot.synth.sets import cli as sets_cli
 from flopshot.synth.shot import build_scene, render_shot
 
@@ -232,6 +235,31 @@ def test_a_broken_worker_gives_a_short_message(
     assert "chips" in err and "a render worker stopped without a result" in err
 
 
+def _blas_threads() -> list[int]:
+    """The thread limit of each BLAS library of this process."""
+    return [
+        lib["num_threads"] for lib in threadpoolctl.threadpool_info() if lib["user_api"] == "blas"
+    ]
+
+
+def test_a_worker_uses_one_blas_thread() -> None:
+    with RenderPool(1) as pool:
+        limits = pool._pool().submit(_blas_threads).result()
+    if not limits:
+        pytest.skip("threadpoolctl finds no BLAS library with a thread limit")
+    assert set(limits) == {1}
+
+
+def test_the_main_process_uses_one_blas_thread_while_it_writes(tmp_path: Path) -> None:
+    before = _blas_threads()
+    if not before:
+        pytest.skip("threadpoolctl finds no BLAS library with a thread limit")
+    seen: list[int] = []
+    write_session(small_spec(shots=1), tmp_path, on_record=lambda _r: seen.extend(_blas_threads()))
+    assert set(seen) == {1}
+    assert _blas_threads() == before
+
+
 def test_ctrl_c_in_the_main_process_stops_the_workers(tmp_path: Path) -> None:
     """A KeyboardInterrupt (Ctrl+C) while the records are written: no worker stays."""
 
@@ -241,3 +269,139 @@ def test_ctrl_c_in_the_main_process_stops_the_workers(tmp_path: Path) -> None:
     with pytest.raises(KeyboardInterrupt):
         write_session(small_spec(), tmp_path / "data", on_record=stop, workers=2)
     assert multiprocessing.active_children() == []
+
+
+# ---------------------------------------------------------------- the look-ahead (issue #380)
+
+
+class _RecordingPool(RenderPool):
+    """A pool with no process: ``submit`` renders at once, or keeps the task as "not started"
+    after ``started`` tasks. ``bad``: the tasks (from 0) that end with an error. ``log``: the
+    sequence of the calls."""
+
+    def __init__(self, workers: int, started: int | None = None, bad: tuple[int, ...] = ()):
+        super().__init__(workers)
+        self.log: list[tuple[str, object]] = []
+        self.futures: list[Future[tuple[np.ndarray, np.ndarray | None]]] = []
+        self.started = started
+        self.bad = bad
+
+    def submit(self, task: CameraTask) -> Future[tuple[np.ndarray, np.ndarray | None]]:
+        self.log.append(("submit", task.seed))
+        future: Future[tuple[np.ndarray, np.ndarray | None]] = Future()
+        self.futures.append(future)
+        if len(self.futures) - 1 in self.bad:
+            future.set_exception(BrokenProcessPool("a test"))
+        elif self.started is None or len(self.futures) <= self.started:
+            future.set_result(render_camera(task))
+        return future
+
+
+def _small_jobs(count: int = 5) -> list[build.Job]:
+    distances = [0.5 + 0.05 * k for k in range(count)]
+    return build.jobs(sets=["chips"], distances=distances, size="ci", count=1, scale=0.1)
+
+
+def _noise_seed(job: build.Job) -> int | None:
+    spec = job.spec()
+    return record_seed(spec, 0, spec.items[0])  # type: ignore[arg-type]
+
+
+def test_the_pool_gets_the_tasks_of_the_next_sessions_before_a_session_is_written(
+    tmp_path: Path,
+) -> None:
+    todo = _small_jobs()
+    pool = _RecordingPool(1)
+    out = tmp_path / "ahead"
+    build._write_all(
+        out, todo, None, lambda job, _s, _dt: pool.log.append(("written", job.index)), pool
+    )
+    # One record for each session. The limit is 1 worker + 1: when a session is written, the
+    # frames of the next two sessions are given to the pool, not the frames of all sessions.
+    seeds = [_noise_seed(job) for job in todo]
+    kinds = [kind for kind, _ in pool.log]
+    before = [kinds[: k + 1].count("submit") for k, kind in enumerate(kinds) if kind == "written"]
+    assert before == [6, 8, 10, 10, 10]  # two cameras for each frame
+    assert [seed for kind, seed in pool.log if kind == "submit"] == [s for s in seeds for _ in "ab"]
+    # The same files as without a pool.
+    build.write_sets(tmp_path / "serial", todo)
+    assert _files(out) == _files(tmp_path / "serial")
+
+
+def test_an_error_of_a_later_session_comes_at_its_turn(tmp_path: Path) -> None:
+    todo = _small_jobs(4)
+    bad = replace(todo[1], session=replace(todo[1].session, objects="unknown"))
+    pool = _RecordingPool(3)
+    written: list[str] = []
+    with pytest.raises(ValueError, match="unknown objects"):
+        build._write_all(
+            tmp_path,
+            [todo[0], bad, *todo[2:]],
+            None,
+            lambda j, _s, _dt: written.append(j.key),
+            pool,
+        )
+    # The first session is complete; the session of the error and the later ones did not start.
+    assert written == [todo[0].key]
+    assert len(list(tmp_path.rglob("session.json"))) == 1
+    assert list(bad.folder(tmp_path).iterdir()) == []
+    assert not todo[2].folder(tmp_path).exists()
+    assert len(pool.futures) == 2
+
+
+def test_an_error_of_a_render_cancels_the_tasks_of_the_later_sessions(tmp_path: Path) -> None:
+    todo = _small_jobs(4)
+    pool = _RecordingPool(2, started=2, bad=(2, 3))
+    written: list[str] = []
+    with pytest.raises(BrokenExecutor):
+        build._write_all(tmp_path, todo, None, lambda j, _s, _dt: written.append(j.key), pool)
+    assert written == [todo[0].key]
+    # As without the look-ahead: the session of the error is open and has no record.
+    folder = next(todo[1].folder(tmp_path).iterdir())
+    assert not list(folder.rglob("shot.json")) and not list(folder.rglob("*.partial"))
+    assert json.loads((folder / "session.json").read_text(encoding="utf-8"))["end_utc"] is None
+    assert not todo[2].folder(tmp_path).exists()
+    # The tasks of the sessions 3 and 4 were given to the pool, and they are cancelled.
+    assert [f.cancelled() for f in pool.futures] == [False] * 4 + [True] * 4
+
+
+def test_ctrl_c_during_a_run_cancels_the_tasks_of_the_later_sessions(tmp_path: Path) -> None:
+    def stop(*_args: object) -> None:
+        raise KeyboardInterrupt
+
+    pool = _RecordingPool(2, started=2)
+    todo = _small_jobs(4)
+    with pytest.raises(KeyboardInterrupt):
+        build._write_all(tmp_path, todo, None, stop, pool)
+    assert [f.cancelled() for f in pool.futures] == [False] * 2 + [True] * 6
+    assert len(list(tmp_path.rglob("session.json"))) == 1
+
+
+def test_the_command_sets_with_workers_has_the_files_of_one_process(tmp_path: Path) -> None:
+    """The look-ahead with a true pool; the first run makes one session, the second run finds
+    it in the index and makes the others."""
+    args = ["--size", "ci", "--set", "chips,full-wedges", "--count", "2", "--scale", "0.1"]
+    for name, workers in (("one", "1"), ("two", "2")):
+        out = str(tmp_path / name)
+        first = ["sets", out, *args, "--workers", workers]
+        assert synth_cli.main([*first, "--set", "chips", "--distance", "0.6"]) == 0
+        assert synth_cli.main(first) == 0
+
+    def files(name: str) -> dict[str, bytes]:
+        found = _files(tmp_path / name)
+        index = json.loads(found.pop("sets.json"))
+        assert len(index["sessions"]) == 6
+        return found
+
+    assert files("two") == files("one")
+
+
+def test_the_frames_of_a_session_must_be_used_before_the_next_session() -> None:
+    specs = [small_spec(shots=1), other_spec()]
+    with SessionRenders(_RecordingPool(1), [lambda s=s: s for s in specs]) as renders:
+        spec, frames = renders.next_session()
+        assert spec is specs[0]
+        assert len(list(frames)) == 1
+        assert renders.next_session()[0] is specs[1]
+        with pytest.raises(RuntimeError, match="not used"):
+            renders.next_session()

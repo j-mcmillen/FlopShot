@@ -21,7 +21,12 @@ for the parts ``ci`` and ``full``, ``vision8.ALL_PROFILES`` for the part ``profi
 #310). The data of a run with each profile has the rows of each profile; the check (rules 1 to
 4) uses the profile ``measured`` only.
 
-Exit status: 0; 1 when the check fails or a file cannot be written; 2 for a bad argument.
+An error or Ctrl+C stops ``run`` at once: no other session starts, and the sessions that finished
+are in the index and in the tables. The same command continues the run
+(``flopshot.benchmark.sessionrun``).
+
+Exit status: 0; 1 when a session or the check fails or a file cannot be written; 2 for a bad
+argument; 130 after Ctrl+C.
 """
 
 from __future__ import annotations
@@ -33,13 +38,13 @@ import shutil
 import sys
 import time
 from collections.abc import Sequence
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from flopshot.benchmark import vision8
+from flopshot.benchmark.sessionrun import run_sessions
 from flopshot.benchmark.vision4_cli import _floats, _names, commit_text, session_base, usable_entry
 
 
@@ -156,7 +161,7 @@ def _set_seed(name: str) -> int:
 
 def do_run(args: argparse.Namespace) -> int:
     from flopshot.synth.sets.build import INDEX_FILE
-    from flopshot.synth.sets.manifest import add_to_index, read_json
+    from flopshot.synth.sets.manifest import read_json
     from flopshot.synth.sets.plan import SPIN_SETS
     from flopshot.synth.sets.profiles import PROFILES
 
@@ -242,8 +247,6 @@ def do_run(args: argparse.Namespace) -> int:
         return shots, images, meta
 
     def done(r: dict[str, Any]) -> None:
-        if r["entry"] is not None:
-            add_to_index(work, r["key"], r["entry"])
         results.append(r)
         tables(False)
         sh = [vision8.Shot(**s) for s in r["shots"]]
@@ -255,21 +258,16 @@ def do_run(args: argparse.Namespace) -> int:
             flush=True,
         )
 
-    try:
-        if args.jobs == 1:
-            for (s, p, d), old in zip(todo, olds, strict=True):
-                done(one_session(str(work), s, p, d, count, old))
-        else:
-            with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-                futures = [
-                    pool.submit(one_session, str(work), s, p, d, count, old)
-                    for (s, p, d), old in zip(todo, olds, strict=True)
-                ]
-                for f in as_completed(futures):
-                    done(f.result())
-    except (OSError, ValueError) as exc:
-        print(f"flopshot-benchmark-v8: {exc}", file=sys.stderr)
-        return 1
+    status = run_sessions(
+        "flopshot-benchmark-v8",
+        one_session,
+        [(str(work), s, p, d, count, old) for (s, p, d), old in zip(todo, olds, strict=True)],
+        work=work,
+        jobs=args.jobs,
+        done=done,
+    )
+    if status:
+        return status
     try:
         shots, images, meta = tables(True)
         if args.doc is not None:

@@ -13,6 +13,10 @@ of one process, for each number of workers and in each order in which the worker
 files of a complete session are the same; after an error the files on the disk can be different
 (``flopshot.synth.session.write_session``).
 
+``RenderPool.frames`` gives the workers the tasks of one session. A run of many sessions (the
+shot sets) uses ``flopshot.synth.session.SessionRenders``: the workers get the tasks of the next
+sessions while the main process writes a session.
+
 Rules:
 
 - ``workers`` 1 (the default of the Python functions) does not make a pool: the old path in one
@@ -22,6 +26,10 @@ Rules:
 - A worker does not make a pool (no nested pools): ``RenderPool`` refuses in a worker.
 - A worker ignores Ctrl+C: the main process gets it, cancels the tasks that did not start and
   stops the workers. After an exception the main process also stops the workers.
+- Each worker uses one BLAS thread (``flopshot.blasthreads``, issue #374): without the limit
+  each worker starts one thread for each processor core, and the workers compete.
+  ``write_session`` uses the same limit in the main process, thus the calculation of the images
+  has one thread on each path.
 - Each worker keeps a ``Renderer`` for each rig (the rays of the pixels; at most
   ``RENDERER_CACHE`` rigs), as the main process does for a session.
 """
@@ -41,6 +49,7 @@ from types import TracebackType
 
 import numpy as np
 
+from flopshot.blasthreads import limit_blas_threads
 from flopshot.synth.camera import CAMERAS, Cam, StereoRig
 from flopshot.synth.flash import Flash
 from flopshot.synth.render import Renderer, RenderSettings, camera_rng, expose
@@ -88,6 +97,7 @@ def _init_worker() -> None:
     _IN_WORKER = True
     # The main process gets Ctrl+C and stops the workers.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    limit_blas_threads()
 
 
 def rig_key(rig: StereoRig, settings: RenderSettings) -> str:

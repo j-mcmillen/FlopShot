@@ -17,6 +17,7 @@ import pytest
 
 from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
 from flopshot.calibration.movement import check_movement
+from flopshot.synth.arrangement import Arrangement, place
 from flopshot.synth.calibration import synthetic_camera_calibration, synthetic_session_calibration
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
@@ -31,7 +32,6 @@ from flopshot.synth.objects.player import PlayerOptions, make_player
 from flopshot.synth.render import Renderer, RenderSettings
 from flopshot.synth.sets.build import moved_geometry
 from flopshot.synth.shot import build_scene, render_frames
-from flopshot.synth.study.arrangement import Arrangement, place
 
 _RZ = np.diag([-1.0, -1.0, 1.0])
 SHOT = ShotSpec(ball_speed_mps=45.0, vla_deg=15.0, hla_deg=0.0, launch_us=1_000_000.0)

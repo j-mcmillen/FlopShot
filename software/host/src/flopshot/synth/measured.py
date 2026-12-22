@@ -4,8 +4,9 @@ Source: the stereo calibration of the unit of the owner of 12 December 2026, WIT
 filters, a continuous infrared lamp, after the owner set the focus. The values (all digits: the
 lenses, R, t) are in issue #219, comment "The full values of the stereo calibration with the
 850 nm filters, 12 December 2026". Issue #75 has the comparison with the calibration in room
-light. The values come from the rough tool ``software/tools/bench/lens_calibrate.py`` (pull
-request #224). They are still first values: the camera calibration of the app will replace them.
+light. The values come from a rough script: ``lens_calibrate.py`` of commit ``9225eff`` (pull
+request #224), now in ``software/tools/bench/archive``. They are still first values: the camera
+calibration of the app will replace them.
 
 A new measurement changes the values of this module, and also the values derived from them:
 the text of ``--unit measured`` in ``software/host/README.md`` (baseline, the turn of each
@@ -37,7 +38,7 @@ between the distorted and the pinhole position at the corners of the image). In 
 undistorted radius (``r`` of the normalised coordinates) is 0.71 or less (0.708 camera A,
 0.684 camera B). With k3 = 0 the radial function ``r (1 + k1 r^2 + k2 r^4)`` increases for each
 ``r`` if 9 k1^2 - 20 k2 < 0: -2.26 for camera A, -2.41 for camera B (also tested to ``r`` = 3).
-The session geometry comes from ``flopshot.synth.study.arrangement.place_rig``: the placement
+The session geometry comes from ``flopshot.synth.arrangement.place_rig``: the placement
 of the study for this rig.
 """
 
@@ -47,6 +48,7 @@ import math
 
 import numpy as np
 
+from flopshot.synth.arrangement import place_rig
 from flopshot.synth.camera import (
     CameraModel,
     SensorModel,
@@ -55,7 +57,6 @@ from flopshot.synth.camera import (
     scaled_lens,
 )
 from flopshot.synth.geometry import SessionGeometry
-from flopshot.synth.study.arrangement import place_rig
 
 #: The source of the values (for a report or a debug output).
 MEASURED_SOURCE = (

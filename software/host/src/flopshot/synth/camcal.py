@@ -32,13 +32,13 @@ import numpy as np
 from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec
 from flopshot.calibration.detect import DEFAULT_DETECT, DetectSettings, from_points
 from flopshot.calibration.solve import Picture
+from flopshot.synth.arrangement import Arrangement, place
 from flopshot.synth.camera import CAMERAS, CameraModel, StereoRig
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.objects.shapes import rotation
 from flopshot.synth.objects.target import Charuco, make_target, render_target_frame
 from flopshot.synth.render import Renderer, RenderSettings
 from flopshot.synth.scene import Strobe
-from flopshot.synth.study.arrangement import Arrangement, place
 
 #: The truth lenses (first values: a wide M12 lens; the real lens is not measured).
 LENS_A = CameraModel(

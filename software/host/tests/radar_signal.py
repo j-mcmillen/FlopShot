@@ -233,14 +233,14 @@ def ball_line(
 def radar_placement(distance_m: float) -> np.ndarray:
     """The radar position (fixture frame) for the study placement at ``distance_m``.
 
-    The unit placement is ``flopshot.synth.study.arrangement.place`` (baseline 0.25 m, cameras
+    The unit placement is ``flopshot.synth.arrangement.place`` (baseline 0.25 m, cameras
     0.10 m above the mat). The radar antenna is assumed 0.036 m from the centre of the baseline
     toward the target (the radar pins in hardware/enclosure/make_enclosure.py are 30.7 mm to
     40.8 mm left of the centre, seen from the front; camera B, the camera toward the target, is
     on the left), in the plane of the camera centres, 0.06 m above the mat (the pins are 80 mm
     above the ground of the enclosure, the cameras 130 mm; the cameras are 0.10 m above the mat).
     """
-    from flopshot.synth.study.arrangement import Arrangement, place
+    from flopshot.synth.arrangement import Arrangement, place
 
     arr = Arrangement(0.25, "toed", height_m=0.10)
     p = place(arr, distance_m)
