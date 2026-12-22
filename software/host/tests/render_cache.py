@@ -250,6 +250,20 @@ def source_hash() -> str:
     return h.hexdigest()
 
 
+def matrix_products() -> str:
+    """A short hash of some small products of matrices, for the log of a workflow. The last bits
+    of such a product are different on processors with and without AVX-512 (OpenBLAS has different
+    code for them). The geometry of a scene comes from such products, and it is in the key: two
+    computers with a different text here give different keys for the same test (README, section
+    "The cache of the rendered frames", point "GitHub")."""
+    rng = np.random.default_rng(1)
+    a, b, v = rng.normal(size=(100, 3, 3)), rng.normal(size=(100, 3, 3)), rng.normal(size=(100, 3))
+    h = hashlib.sha256()
+    for k in range(len(a)):
+        h.update((a[k] @ b[k]).tobytes() + (a[k] @ v[k]).tobytes() + (v[k] @ a[k]).tobytes())
+    return h.hexdigest()[:8]
+
+
 # --------------------------------------------------------------------------- the fingerprint
 
 
@@ -946,6 +960,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "remember":
         print(f"{remember(root)} files in the cache {root}")
+        print(f"processor: {platform.processor() or platform.machine()}")
+        print(f"matrix products: {matrix_products()} (equal in each job that shares the cache)")
         return 0
     if args.command == "export":
         new = export_new(root, args.folder)

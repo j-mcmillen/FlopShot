@@ -90,6 +90,11 @@ jobs:
     timeout-minutes: 20
     env:
       FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
+      # The runners have different processors. OpenBLAS has different code for a processor with
+      # AVX-512, and the last bits of a product of matrices are then different. The geometry of a
+      # scene, and thus the key of a frame, has these bits. One code (AVX2, which each runner has)
+      # gives the same keys on each runner.
+      OPENBLAS_CORETYPE: Haswell
     defaults:
       run:
         working-directory: software/host
@@ -178,6 +183,11 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
+      # The runners have different processors. OpenBLAS has different code for a processor with
+      # AVX-512, and the last bits of a product of matrices are then different. The geometry of a
+      # scene, and thus the key of a frame, has these bits. One code (AVX2, which each runner has)
+      # gives the same keys on each runner.
+      OPENBLAS_CORETYPE: Haswell
     defaults:
       run:
         working-directory: software/host
