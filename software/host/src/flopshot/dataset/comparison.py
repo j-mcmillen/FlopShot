@@ -20,7 +20,7 @@ What it reads (only files on the disk):
 - The best analysis result of each shot record (``flopshot.storage.results.best_result``, shot
   record format section 12.2): the result with the highest ``analysis_version``, then the
   highest ``run``. The command checks it with ``check_analysis_object``: a result that does not
-  agree with the format is not used.
+  agree with the format is not used. The next file then counts, and the note tells it.
 
 It calls no analysis step and reads no ``truth.json``. This module does not import the analysis
 package; the process loads it all the same, through ``flopshot.dataset`` and ``core.checks``
@@ -76,7 +76,7 @@ import numpy as np
 from flopshot import __version__
 from flopshot.core.checks import SPEED_OF_SOUND_M_S
 from flopshot.core.config import MIC_DISTANCE_M
-from flopshot.dataset.analysis_index import result_notes, unreadable_note
+from flopshot.dataset.analysis_index import result_notes, unusable_note
 from flopshot.dataset.stats import csv_cell
 from flopshot.storage import names
 from flopshot.storage.fileio import write_bytes_atomic
@@ -219,21 +219,32 @@ def _text(v: Any) -> str:
     return v if isinstance(v, str) else ""
 
 
+class _NotInFormat(ValueError):
+    """The result does not agree with the format. The text has no path."""
+
+
+def _check_format(file: ResultFile) -> None:
+    """The check of the report for ``best_result``: the full check of the fields."""
+    problems = check_analysis_object(file.data)
+    if problems:
+        more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+        raise _NotInFormat(f"{problems[0]}{more}")
+
+
+def _refused_note(file: ResultFile) -> str:
+    if isinstance(file.error, _NotInFormat):
+        return f"{file.path.name} does not agree with the format: {file.error}"
+    return unusable_note(file)
+
+
 def _best(record_dir: Path) -> tuple[ResultFile | None, list[str]]:
     """The best analysis result of the record (section 12.2) that agrees with the format, and
     the notes of the files that do not count."""
-    best = best_result(record_dir)
-    notes = result_notes(best)
-    chosen = best.file
-    if chosen is not None:
-        problems = check_analysis_object(chosen.data)
-        if problems:
-            more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
-            notes.append(f"{chosen.path.name} does not agree with the format: {problems[0]}{more}")
-            chosen = None
-    if chosen is None:
+    best = best_result(record_dir, _check_format)
+    notes = result_notes(best, _refused_note)
+    if best.file is None:
         notes.insert(0, NOTE_NO_RESULT)
-    return chosen, notes
+    return best.file, notes
 
 
 def _shot_times(ref: RecordRef) -> tuple[float | None, float | None, float | None, str]:
@@ -1102,6 +1113,5 @@ __all__ = [
     "sound_delay_us",
     "summarise",
     "summary_csv",
-    "unreadable_note",
     "write_report",
 ]

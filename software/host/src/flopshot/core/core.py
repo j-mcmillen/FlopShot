@@ -276,7 +276,7 @@ class Core:
         self._camera_devices: dict[str, CameraDevice | None] = {}
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
-        self._shown_warnings: set[tuple[int | None, str]] = set()
+        self._shown_warnings: set[tuple[str, int | None, str]] = set()
         self.current = current or Current()
 
         # Controller state
@@ -1356,13 +1356,14 @@ class Core:
     def _show_warnings(self, result: WriteResult) -> None:
         """The problems of a record that was written all the same (each one once)."""
         for warning in result.warnings:
-            key = (result.number, warning)
+            key = (result.kind, result.number, warning)
             if key in self._shown_warnings:
                 continue
             if len(self._shown_warnings) > 1000:
                 self._shown_warnings.clear()
             self._shown_warnings.add(key)
-            where = "" if result.number is None else f"record {result.number}: "
+            what = "calibration" if result.kind == names.CALIBRATION_KIND else "record"
+            where = "" if result.number is None else f"{what} {result.number}: "
             self.warn("storage", where + warning)
 
     def check_disk(self) -> None:
