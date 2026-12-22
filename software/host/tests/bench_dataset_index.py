@@ -1,6 +1,6 @@
 """Time of the dataset index for a large data root (not a test: run it by hand).
 
-    uv run python tests/bench_dataset_index.py [SESSIONS] [RECORDS] [THREADS] [RESULTS]
+    uv run python tests/bench_dataset_index.py [SESSIONS] [RECORDS] [THREADS] [RESULTS] [LABELS]
 
 Makes SESSIONS x RECORDS records (default 50 x 500) in a temporary folder with the JSON files
 of the example session (no images: the index does not read them), then measures the first
@@ -8,10 +8,13 @@ read of all records, a second call (cache) and one ``refresh`` of one session.
 
 RESULTS (default 1): 1 gives each record the ``analysis.json`` of the example session, so that
 the index reads the shot data of each record (issue #92); 0 gives no analysis result file.
+LABELS (default 0): 1 gives each record 4 frames for each camera (with empty image files) and an
+``annotations.json`` with the items of two sources for each frame (issue #357).
 """
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
@@ -19,14 +22,55 @@ import time
 from pathlib import Path
 
 from flopshot.dataset import DataIndex, Filter, apply, stats_by_session
+from flopshot.storage import annotations as an
 
 EXAMPLE = (
     Path(__file__).resolve().parents[2] / "docs/examples/shot-record/2026-12-20_143005_example"
 )
 
 
-def make_root(root: Path, sessions: int, records: int, results: bool = True) -> None:
+LABEL_FRAMES = 4
+
+
+def label_files(shot: bytes) -> dict[str, bytes]:
+    """The files of a record with image labels: shot.json with ``LABEL_FRAMES`` frames for
+    each camera, the (empty) image files and annotations.json."""
+    data = json.loads(shot)
+    files: dict[str, bytes] = {}
+    labels = an.Annotations()
+    for camera in an.CAMERAS:
+        first = data["cameras"][camera]["frames"][0]
+        frames = [
+            {**first, "frame": n, "file": f"cam_{camera}_{n}.png"} for n in range(LABEL_FRAMES)
+        ]
+        data["cameras"][camera]["frames"] = frames
+        for n, frame in enumerate(frames):
+            files[frame["file"]] = b""
+            for source, version in (("finder", "classic 1.0"), ("vlm", "model-x")):
+                command = an.examine(
+                    labels,
+                    source=source,
+                    source_version=version,
+                    camera=camera,
+                    frame=n,
+                    kinds=("ball", "club"),
+                    items=[
+                        *(an.NewBall(x, 400.0, 45.0, confidence=0.9) for x in (200, 500, 800)),
+                        an.NewClub(100.0, 600.0, 190.0, 700.0, 145.0, 650.0, confidence=0.7),
+                    ],
+                    utc="2026-12-21T09:00:00.000000Z",
+                )
+                labels = an.apply_command(labels, command)
+    files["shot.json"] = json.dumps(data, indent=1).encode()
+    files[an.FILE_NAME] = json.dumps(an.annotations_to_json(labels), indent=1).encode()
+    return files
+
+
+def make_root(
+    root: Path, sessions: int, records: int, results: bool = True, image_labels: bool = False
+) -> None:
     shot = (EXAMPLE / "records/0001_shot/shot.json").read_bytes()
+    more = label_files(shot) if image_labels else {}
     labels = (EXAMPLE / "records/0001_shot/labels.json").read_bytes()
     session = (EXAMPLE / "session.json").read_bytes()
     analysis = (EXAMPLE / "records/0001_shot/analysis.json").read_bytes()
@@ -41,6 +85,8 @@ def make_root(root: Path, sessions: int, records: int, results: bool = True) -> 
             (rec / "labels.json").write_bytes(labels)
             if results:
                 (rec / "analysis.json").write_bytes(analysis)
+            for name, content in more.items():
+                (rec / name).write_bytes(content)
 
 
 def main() -> None:
@@ -48,13 +94,15 @@ def main() -> None:
     records = int(sys.argv[2]) if len(sys.argv) > 2 else 500
     threads = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     results = (int(sys.argv[4]) if len(sys.argv) > 4 else 1) != 0
+    image_labels = (int(sys.argv[5]) if len(sys.argv) > 5 else 0) != 0
     root = Path(tempfile.mkdtemp(prefix="flopshot-bench-"))
     try:
         t0 = time.perf_counter()
-        make_root(root, sessions, records, results)
+        make_root(root, sessions, records, results, image_labels)
         with_results = "with" if results else "without"
         print(
             f"made {sessions} x {records} records {with_results} analysis results "
+            f"{'with' if image_labels else 'without'} image labels "
             f"in {time.perf_counter() - t0:.1f} s"
         )
         index = DataIndex(root, read_threads=threads)

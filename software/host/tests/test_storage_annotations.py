@@ -631,13 +631,13 @@ def test_the_safe_write_uses_a_temporary_file_in_the_record_folder(
     seen: list[Path] = []
     import flopshot.storage.fileio as fileio
 
-    original = fileio.write_text_durable
+    original = fileio.write_bytes_durable
 
-    def spy(path: Path, text: str) -> None:
+    def spy(path: Path, data: bytes) -> None:
         seen.append(Path(path))
-        original(path, text)
+        original(path, data)
 
-    monkeypatch.setattr(fileio, "write_text_durable", spy)
+    monkeypatch.setattr(fileio, "write_bytes_durable", spy)
     build_example(record)
     assert seen
     for path in seen:
