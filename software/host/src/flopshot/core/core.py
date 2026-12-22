@@ -36,11 +36,12 @@ import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
+from enum import IntEnum
 from pathlib import Path
 from typing import Any, Protocol
 
 from flopshot.calibration.store import calibration_root_for
-from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, Frame
+from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import rotations_differ_text
 from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
@@ -65,17 +66,10 @@ from flopshot.core.assembly import ShotAssembly
 from flopshot.core.calibration import CAL_TAGS, CalibrationManager
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
+from flopshot.core.controls import CameraControls
+from flopshot.core.controls import camera_controls as camera_controls  # the tests use it here
 from flopshot.core.counts import SessionCounter
 from flopshot.core.dumping import DumpManager
-from flopshot.core.exposure import (
-    CameraExposureCheck,
-    FlashSequenceKey,
-    assess_camera_exposure,
-    exposure_us_from_log2,
-    flash_sequence,
-    format_us,
-    is_log2_s_unit,
-)
 from flopshot.core.frames import FrameSource
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
@@ -180,6 +174,10 @@ RELEASE_RECORD_TEXT = (
     "A shot record or a missed-shot dump is open. Wait for its end, then start the firmware "
     "update again."
 )
+#: ``EditRecordAnnotations`` after the session end (issue #339): the storage writer is closed.
+ANNOTATIONS_ENDED_TEXT = (
+    "The session ended. The image labels were not changed. Do the change again."
+)
 
 
 class RecordSink(Protocol):
@@ -219,6 +217,7 @@ class Core:
         listeners: Sequence[Listener] = (),
         link_jobs: Jobs | None = None,
         disk_jobs: Jobs | None = None,
+        calibration_jobs: Jobs | None = None,
         arm_jobs: Jobs | None = None,
         gate_jobs: Jobs | None = None,
         stop_jobs: Jobs | None = None,
@@ -242,6 +241,8 @@ class Core:
         self.app = app or session.info.app
         self.inbox: queue.Queue[object] = queue.Queue()
         self.events: queue.Queue[out.CoreEvent] | None = queue.Queue() if keep_events else None
+        self.ended = False  # ``put`` reads it in other threads
+        self._ending = False
         self._link = SafeLink(link) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
         self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
@@ -257,6 +258,11 @@ class Core:
         self._listeners = list(listeners)
         self._link_jobs: Jobs = link_jobs or JobRunner(self.put, "core-link-jobs")
         self._disk_jobs: Jobs = disk_jobs or JobRunner(self.put, "core-disk-jobs")
+        # The jobs of the calibration (core/calibration.py): a fixture solve can take some
+        # seconds, and the check of the free disk space must not wait for it (issue #362).
+        self._calibration_jobs: Jobs = calibration_jobs or JobRunner(
+            self.put, "core-calibration-jobs"
+        )
         self._disk_usage = disk_usage
         self._data_root = Path(data_root) if data_root is not None else session.folder
 
@@ -268,17 +274,8 @@ class Core:
         self.preview_open = False
         self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
         self._camera_devices: dict[str, CameraDevice | None] = {}
-        self._camera_settings: dict[str, dict[str, Any] | None] = {}
-        # Cameras whose settings in session.json wait for the first frame (pixels, format).
-        self._settings_after_frame: set[CameraId] = set()
-        # SetCameraControls: for each camera, in order, the settings before the change and the
-        # wanted controls, until the camera service applies them (one event each).
-        self._controls_wanted: dict[CameraId, list[_ControlChange]] = {}
-        # Cameras that got controls while not connected: session.json again at the connect.
-        self._controls_at_connect: set[CameraId] = set()
-        # Exposure auto-tune and warning guards (issue #222): prevent retry loops and spam.
-        self._exposure_tune_blocked: dict[CameraId, tuple[FlashSequenceKey, int]] = {}
-        self._exposure_unverified_warned: dict[CameraId, tuple[str, object]] = {}
+        # The camera controls and the automatic exposure (core/controls.py).
+        self.controls = CameraControls(self)
         self._shown_warnings: set[tuple[int | None, str]] = set()
         self.current = current or Current()
 
@@ -362,14 +359,14 @@ class Core:
 
         self._thread: threading.Thread | None = None
         self._next_tick_ns = 0
-        self.ended = False
-        self._ending = False
 
     # ================================================================== thread
 
     def put(self, item: object) -> None:
         """Give an input to the core (any thread)."""
         self.inbox.put(item)
+        if self.ended and isinstance(item, cmd.EditRecordAnnotations):
+            self._refuse_late_annotations()  # the core reads the inbox no more
 
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
@@ -436,6 +433,8 @@ class Core:
 
     def _dispatch(self, item: object) -> None:
         if self.ended:
+            if isinstance(item, cmd.EditRecordAnnotations):
+                _refuse_after_end(item)
             return
         if isinstance(item, LineReceived):
             self._on_line(item)
@@ -484,13 +483,13 @@ class Core:
         elif isinstance(item, cmd.Command):
             self._on_command(item)
         elif isinstance(item, _OgsStatus):
-            self._emit_ogs_snapshot(item.snapshot)
+            self._on_ogs_status(item)
         elif isinstance(item, _OgsMessage):
-            self.message(item.level, "opengolfsim", item.text)
+            self._on_ogs_message(item)
         elif isinstance(item, LiveMessage):
-            self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
+            self._on_live_message(item)
         elif isinstance(item, LiveFailed):
-            self._live_not_written(item.number, f"no live analysis result: {item.text}")
+            self._on_live_failed(item)
         else:
             log.warning("core: unknown input %r", type(item).__name__)
 
@@ -506,7 +505,7 @@ class Core:
             self.arm.on_tick(now)
             self.tee.on_tick(now)
             self._preview_mode_after_record()
-            self._camera_settings_after_first_frame()
+            self.controls.on_tick()
             self._check_stale(now)
         except Exception as exc:
             log.exception("core: error in the timer tick")
@@ -535,6 +534,12 @@ class Core:
             on_status=lambda snap: self.put(_OgsStatus(snap)),
             on_message=lambda level, text: self.put(_OgsMessage(level, text)),
         )
+
+    def _on_ogs_status(self, item: _OgsStatus) -> None:
+        self._emit_ogs_snapshot(item.snapshot)
+
+    def _on_ogs_message(self, item: _OgsMessage) -> None:
+        self.message(item.level, "opengolfsim", item.text)
 
     def _emit_ogs_snapshot(self, snap: OpenGolfSimSnapshot) -> None:
         self.emit(
@@ -1064,7 +1069,7 @@ class Core:
         self.controller_settings = dict(settings)
         if self.session_settings is None:
             self.session_settings = dict(settings)
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
         # The tee watcher settings are not restored: the tee watcher sends them in IDLE and
@@ -1103,7 +1108,7 @@ class Core:
                 self.info("controller", f"setting {name}: {old} -> {new} (session value)")
             else:
                 self.error("controller", f"setting {name} not set again to {new}: {text}")
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     # ================================================================== cameras and frames
 
@@ -1142,36 +1147,16 @@ class Core:
             self.camera_modes[camera] = mode
         if ev.kind == "connected":
             self.camera_connected[camera] = True
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
             self.tee.on_camera_connected(camera)
             self._camera_known(camera, ev.detail)
-            # Drain only changes that were queued before a disconnect/stop and applied by
-            # CameraService._wait_and_open; leave newly queued post-connect changes intact.
-            queued = self._controls_wanted.get(camera)
-            while queued:
-                idx = next((i for i, item in enumerate(queued) if item.at_connect), None)
-                if idx is None:
-                    break
-                self._controls_applied(camera, index=idx)
-            if camera in self._controls_at_connect:
-                self._controls_at_connect.discard(camera)
-                self._settings_after_frame.add(camera)  # the settings of the camera again
-            cam_settings = dict(self.frames.settings(camera) or ev.detail.get("settings") or {})
-            self._check_camera_exposure(camera, settings=cam_settings)
+            self.controls.on_connected(camera, ev.detail.get("settings"))
         elif ev.kind in ("disconnected", "stopped"):
             self.camera_connected[camera] = False
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
-            queued = self._controls_wanted.get(camera)
-            if queued:
-                queued[:] = [dataclasses.replace(item, at_connect=True) for item in queued]
+            self.controls.on_disconnected(camera)
         elif ev.kind == "controls":
-            applied = self._controls_applied(camera)
-            self._on_controls_applied_exposure(camera, applied)
+            self.controls.on_applied(camera, ev.detail)
         elif ev.kind == "error" and ev.detail.get("what") == "controls":
-            failed = self._controls_failed(camera)
-            self._on_controls_failed_exposure(camera, failed, ev)
+            self.controls.on_failed(camera, ev.detail, ev.text)
         self.emit(
             out.CameraStatus(
                 ev.t_ns, camera, self.camera_connected[camera], self.camera_modes[camera], ev.text
@@ -1190,9 +1175,7 @@ class Core:
             if isinstance(device, dict)
             else None
         )
-        settings = detail.get("settings")
-        self._camera_settings[camera] = dict(settings) if isinstance(settings, dict) else None
-        self._settings_after_frame.add(camera)
+        self.controls.first_settings(camera, detail.get("settings"))
         self._write_session_cameras()
         self._check_rotations()
 
@@ -1207,25 +1190,22 @@ class Core:
             return
         self.warn("cameras", rotations_differ_text(a, b))
 
+    @property
+    def _camera_settings(self) -> dict[CameraId, dict[str, Any] | None]:
+        """The last known settings of each camera (the manager of the controls keeps them)."""
+        return self.controls.settings
+
+    def jsonl_camera_setting(self, camera: CameraId, name: str, old: object, new: object) -> None:
+        self._jsonl("settings", f"camera_{camera}", name, old, new)
+
+    def write_camera_settings(self) -> None:
+        self._write_session_cameras()
+
     def _write_session_cameras(self) -> None:
         devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
         self.calibration.on_camera_settings()  # the rotation check of the camera calibration
-
-    def _camera_settings_after_first_frame(self) -> None:
-        """session.json ``cameras.<x>.settings`` again after the first frame of the camera:
-        the service knows ``pixels``, ``format`` and ``frame_note`` only then."""
-        if not self._settings_after_frame:
-            return
-        for camera in sorted(self._settings_after_frame):
-            settings = self.frames.settings(camera)
-            if not settings or settings.get("pixels") is None:
-                continue
-            self._settings_after_frame.discard(camera)
-            self._camera_settings[camera] = dict(settings)
-            self._write_session_cameras()
-            self._check_camera_exposure(camera, settings=settings)
 
     # ================================================================== storage results
 
@@ -1288,17 +1268,8 @@ class Core:
             # The outputs get the record when its analysis.json is on the disk.
             self.check_disk()
             return
-        if self.opengolfsim is not None and result.kind == names.SHOT and result.number is not None:
-            rec = self._ogs_pending.pop(result.number, None)
-            if result.ok and result.path is not None and rec is not None:
-                try:
-                    self.opengolfsim.on_analysis_written(rec, result.path)
-                except Exception as exc:
-                    log.exception("core: OpenGolfSim analysis read failed")
-                    self.warn(
-                        "opengolfsim",
-                        f"OpenGolfSim analysis read failed for record {result.number}: {exc}",
-                    )
+        if result.kind == names.SHOT and result.number is not None:
+            self._to_output(result.number, result.path if result.ok else None)
         self.check_disk()
 
     # ------------------------------------------------------------------ live analysis
@@ -1344,11 +1315,18 @@ class Core:
                 )
             )
             self.message("info", "analysis", text)
-            self._live_to_output(number, value.record_dir)
+            self._live_open.discard(number)
+            self._to_output(number, value.record_dir)
         else:
             self._live_not_written(
                 number, f"the live analysis result was not written: {result.error}"
             )
+
+    def _on_live_message(self, item: LiveMessage) -> None:
+        self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
+
+    def _on_live_failed(self, item: LiveFailed) -> None:
+        self._live_not_written(item.number, f"no live analysis result: {item.text}")
 
     def _live_not_written(self, number: int, reason: str) -> None:
         """No live result for record ``number``: tell it, then the outputs get the record (they
@@ -1360,12 +1338,14 @@ class Core:
             )
         )
         self.warn("analysis", text)
-        self._live_to_output(number, names.record_path(self.session.folder, number, names.SHOT))
-
-    def _live_to_output(self, number: int, record_dir: Path) -> None:
         self._live_open.discard(number)
+        self._to_output(number, names.record_path(self.session.folder, number, names.SHOT))
+
+    def _to_output(self, number: int, record_dir: Path | None) -> None:
+        """Give a written shot record to the OpenGolfSim output (one time). ``record_dir``
+        None: the record was not written, and the output does not get it."""
         rec = self._ogs_pending.pop(number, None)
-        if self.opengolfsim is None or rec is None:
+        if self.opengolfsim is None or rec is None or record_dir is None:
             return
         try:
             self.opengolfsim.on_analysis_written(rec, record_dir)
@@ -1496,7 +1476,7 @@ class Core:
         elif isinstance(c, cmd.ChangeSetting):
             self._change_setting(c.name, c.value)
         elif isinstance(c, cmd.SetCameraControls):
-            self._set_camera_controls(c.camera, c.controls)
+            self.controls.request(c.camera, c.controls)
         elif isinstance(c, cmd.Reconnect):
             self._reconnect(c.target)
         elif isinstance(c, cmd.ReleaseController):
@@ -1746,7 +1726,7 @@ class Core:
             self.session_settings = dict(reply.ack.settings)
         self._emit_settings(reply, "")
         self.arm.publish()
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     def _on_setting_changed(self, done: JobDone) -> None:
         name = str(done.data.get("name"))
@@ -1788,11 +1768,11 @@ class Core:
         if get is None or settings is None:
             why = change.get_error or (get.text if get is not None else "no answer")
             self.warn("controller", f"the settings were not read after 'set': {why}")
-            self._check_camera_exposures()
+            self.controls.check_exposures()
             return
         self._emit_settings(get, set_reply.text if set_reply is not None else "")
         self.arm.publish()  # auto_limit_s can change auto_end_ns
-        self._check_camera_exposures()
+        self.controls.check_exposures()
 
     def _session_setting(self, name: str, new: object, old: object) -> None:
         """A controller setting of the session changed: design 7.2 step 4 restores it."""
@@ -1810,268 +1790,6 @@ class Core:
                 text,
             )
         )
-
-    def _effective_camera_settings(self, camera: CameraId) -> dict[str, Any]:
-        settings = dict(self.frames.settings(camera) or {})
-        if not settings and isinstance(self._camera_settings.get(camera), dict):
-            settings = dict(self._camera_settings[camera] or {})
-        return settings
-
-    def _check_camera_exposures(self) -> None:
-        """Verify exposure on connected cameras against the controller flash sequence."""
-        for camera in CAMERA_IDS:
-            if self.frames.connected(camera):
-                self._check_camera_exposure(camera)
-
-    def _check_camera_exposure(
-        self, camera: CameraId, *, settings: dict[str, Any] | None = None
-    ) -> None:
-        """Raise camera exposure if shorter than required or if auto exposure is active."""
-        cam_settings = (
-            dict(settings) if settings is not None else self._effective_camera_settings(camera)
-        )
-        check = assess_camera_exposure(self.controller_settings, cam_settings)
-        seq = check.sequence
-        if seq is None or check.state == "unknown_flash":
-            return
-        if check.state == "ok":
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
-            return
-        if check.state in ("unsupported_unit", "unreadable"):
-            key: tuple[str, object] = (
-                check.state,
-                check.exposure_unit if check.state == "unsupported_unit" else None,
-            )
-            if self._exposure_unverified_warned.get(camera) == key:
-                return
-            self._exposure_unverified_warned[camera] = key
-            min_us_text = format_us(seq.min_exposure_us)
-            if check.state == "unsupported_unit":
-                unit_text = (
-                    repr(check.exposure_unit) if check.exposure_unit is not None else "missing"
-                )
-                self.warn(
-                    f"camera_{camera}",
-                    f"Camera {camera.upper()}: cannot check or adjust exposure because its "
-                    f"exposure unit ({unit_text}) is not supported (requires log2 s). Minimum "
-                    f"for the controller flash sequence: {min_us_text} "
-                    f"(exposure >= {seq.min_log2}).",
-                )
-            else:
-                self.warn(
-                    f"camera_{camera}",
-                    f"Camera {camera.upper()}: could not read current exposure; cannot verify "
-                    f"the {min_us_text} minimum (exposure >= {seq.min_log2}) for the "
-                    "controller flash sequence.",
-                )
-            return
-        # state == "needs_tune"
-        for pending in self._controls_wanted.get(camera, ()):
-            if "exposure" in pending.wanted and (
-                pending.auto_target == seq.min_log2 or pending.wanted["exposure"] >= seq.min_log2
-            ):
-                return
-        if self._exposure_tune_blocked.get(camera) == (seq.key, seq.min_log2):
-            return
-        controls = {"exposure": float(seq.min_log2)}
-        before = dict(self.frames.settings(camera) or cam_settings)
-        queued = self._controls_wanted.setdefault(camera, [])
-        for earlier in queued:
-            before.update(earlier.wanted)
-        min_us_text = format_us(seq.min_exposure_us)
-        target_us_text = format_us(exposure_us_from_log2(seq.min_log2))
-        try:
-            self.frames.set_controls(camera, controls)
-        except Exception as exc:
-            self._exposure_tune_blocked[camera] = (seq.key, seq.min_log2)
-            self.warn(
-                f"camera_{camera}",
-                f"Camera {camera.upper()}: could not raise exposure to {seq.min_log2} "
-                f"({target_us_text}) for the controller flash sequence ({min_us_text}): {exc}",
-            )
-            return
-        queued.append(
-            _ControlChange(
-                before,
-                controls,
-                auto_target=seq.min_log2,
-                auto_seq_key=seq.key,
-            )
-        )
-        reason = _exposure_tune_reason(check, min_us_text)
-        self.info(
-            f"camera_{camera}",
-            f"Camera {camera.upper()}: set exposure to {seq.min_log2} ({target_us_text}) "
-            f"because {reason}; controller flash sequence requires at least {min_us_text} "
-            f"(exposure >= {seq.min_log2}).",
-        )
-        if not self.frames.connected(camera):
-            self._controls_applied(camera)
-
-    def _on_controls_applied_exposure(self, camera: CameraId, applied: _ControlChange) -> None:
-        """Verify exposure readback after controls apply; warn once without retrying on failure."""
-        if not self.frames.connected(camera):
-            return
-        if any("exposure" in item.wanted for item in self._controls_wanted.get(camera, ())):
-            return
-        seq = flash_sequence(self.controller_settings)
-        if seq is None:
-            return
-        check = assess_camera_exposure(
-            self.controller_settings, self._effective_camera_settings(camera)
-        )
-        if check.state == "ok":
-            self._exposure_tune_blocked.pop(camera, None)
-            self._exposure_unverified_warned.pop(camera, None)
-            return
-        if applied.auto_target is not None and applied.auto_seq_key == seq.key:
-            self._exposure_tune_blocked[camera] = (seq.key, seq.min_log2)
-            if check.state in ("unreadable", "unsupported_unit"):
-                unit = check.exposure_unit if check.state == "unsupported_unit" else None
-                self._exposure_unverified_warned[camera] = (check.state, unit)
-            reason = _exposure_readback_reason(check, seq.min_log2)
-            self.warn(
-                f"camera_{camera}",
-                f"Camera {camera.upper()}: automatic exposure adjustment to {seq.min_log2} "
-                f"({format_us(exposure_us_from_log2(seq.min_log2))}) was not confirmed "
-                f"({reason}); controller flash sequence requires "
-                f"{format_us(seq.min_exposure_us)}.",
-            )
-            return
-        self._check_camera_exposure(camera)
-
-    def _on_controls_failed_exposure(
-        self, camera: CameraId, failed: _ControlChange | None, ev: CameraEvent
-    ) -> None:
-        if not self.frames.connected(camera):
-            return
-        if any("exposure" in item.wanted for item in self._controls_wanted.get(camera, ())):
-            return
-        seq = flash_sequence(self.controller_settings)
-        if (
-            failed is not None
-            and failed.auto_target is not None
-            and seq is not None
-            and failed.auto_seq_key == seq.key
-        ):
-            self._exposure_tune_blocked[camera] = (seq.key, seq.min_log2)
-            err = ev.detail.get("error") or ev.text
-            self.warn(
-                f"camera_{camera}",
-                f"Camera {camera.upper()}: automatic exposure adjustment to {seq.min_log2} "
-                f"({format_us(exposure_us_from_log2(seq.min_log2))}) failed ({err}); "
-                f"controller flash sequence requires {format_us(seq.min_exposure_us)}.",
-            )
-            return
-        self._check_camera_exposure(camera)
-
-    def _set_camera_controls(self, camera: str, controls: object) -> None:
-        if camera not in ("a", "b"):
-            self.message("error", "camera", f"unknown camera {camera!r}")
-            return
-        clean = camera_controls(controls)
-        if clean is None:
-            self.message("error", f"camera_{camera}", f"camera controls not valid: {controls!r}")
-            return
-        cam: CameraId = "a" if camera == "a" else "b"
-        seq = flash_sequence(self.controller_settings)
-        if "exposure" in clean and seq is not None:
-            current = self._effective_camera_settings(cam)
-            unit = current.get("exposure_unit")
-            check_log2 = is_log2_s_unit(unit) or (not self.frames.connected(cam) and unit is None)
-            if check_log2 and clean["exposure"] < seq.min_log2:
-                min_us_text = format_us(seq.min_exposure_us)
-                target_us_text = format_us(exposure_us_from_log2(seq.min_log2))
-                # Atomic refusal: keep camera settings consistent when a request asks for an
-                # exposure shorter than the controller flash sequence (for example with gain).
-                text = (
-                    f"Camera {cam.upper()}: exposure {clean['exposure']:g} is below the "
-                    f"{min_us_text} minimum for the controller flash settings (requires "
-                    f"exposure >= {seq.min_log2}, at least {target_us_text}). Nothing was set."
-                )
-                self.message("error", f"camera_{cam}", text)
-                mode = self.frames.mode(cam)
-                self.emit(
-                    out.CameraStatus(
-                        self.clock.now_ns(),
-                        cam,
-                        self.frames.connected(cam),
-                        mode if mode in ("stream", "trigger") else self.camera_modes.get(cam),
-                        text,
-                    )
-                )
-                return
-        before = dict(self.frames.settings(cam) or {})
-        queued = self._controls_wanted.setdefault(cam, [])
-        for earlier in queued:  # the changes that the service did not apply yet
-            before.update(earlier.wanted)
-        try:
-            self.frames.set_controls(cam, clean)
-        except Exception as exc:
-            self.message("error", f"camera_{camera}", f"camera controls not set: {exc}")
-            return
-        queued.append(_ControlChange(before, clean))
-        if not self.frames.connected(cam):
-            # The service keeps the controls and sets them when the camera connects.
-            self._controls_applied(cam)
-            self.emit(
-                out.CameraStatus(
-                    self.clock.now_ns(),
-                    cam,
-                    False,
-                    self.camera_modes.get(cam),
-                    f"Camera {cam.upper()} is not connected. The app sets the controls when "
-                    "it connects.",
-                )
-            )
-
-    def _controls_applied(self, camera: CameraId, *, index: int = 0) -> _ControlChange:
-        """events.jsonl ``settings`` events and session.json ``cameras.<x>.settings``.
-
-        A connected camera: the settings that the camera service read back. A camera that is
-        not connected: the last settings with the wanted controls (set at the connect).
-        """
-        queued = self._controls_wanted.get(camera)
-        item = queued.pop(index) if queued and 0 <= index < len(queued) else _ControlChange({}, {})
-        before, wanted = item.before, item.wanted
-        settings = dict(self.frames.settings(camera) or {})
-        connected = self.frames.connected(camera)
-        if not connected:
-            settings.update(wanted)
-        for name, value in wanted.items():
-            new = value if not connected else settings.get(name, value)
-            if before.get(name) != new:
-                self._jsonl("settings", f"camera_{camera}", name, before.get(name), new)
-        if (
-            "exposure" in wanted
-            and connected
-            and before.get("exposure_auto") is not None
-            and settings.get("exposure_auto") is not None
-            and before.get("exposure_auto") != settings.get("exposure_auto")
-        ):
-            self._jsonl(
-                "settings",
-                f"camera_{camera}",
-                "exposure_auto",
-                before.get("exposure_auto"),
-                settings.get("exposure_auto"),
-            )
-        self._camera_settings[camera] = settings
-        self._write_session_cameras()
-        if connected:
-            self._settings_after_frame.add(camera)  # again with the next frame (pixels)
-        else:
-            # The service of a camera that is not connected has old settings: no rewrite
-            # from them. The settings are read again after the next connect.
-            self._settings_after_frame.discard(camera)
-            self._controls_at_connect.add(camera)
-        return item
-
-    def _controls_failed(self, camera: CameraId) -> _ControlChange | None:
-        """The camera service could not set the oldest change: no settings event for it."""
-        queued = self._controls_wanted.get(camera)
-        return queued.pop(0) if queued else None
 
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""
@@ -2141,6 +1859,18 @@ class Core:
             self._end_capture()
         finally:
             self.ended = True
+            self._refuse_late_annotations()
+
+    def _refuse_late_annotations(self) -> None:
+        """After the end (any thread): the changes of the image labels in the inbox fail at once
+        (issue #339). The caller of such a command waits for its result.
+
+        The core calls it after it sets ``ended``, and ``put`` calls it after it puts a command
+        in the inbox and reads ``ended``. Thus one of the two finds each command.
+        """
+        for item in self._drain():
+            if isinstance(item, cmd.EditRecordAnnotations):
+                _refuse_after_end(item)
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
@@ -2169,31 +1899,31 @@ class Core:
             self.dumps.finish("the session ended before the end of the dump")
         # The cameras: the trigger-mode frames that nobody took are orphan frames.
         leftovers = self.frames.stop()
-        for item in self._drain():
-            if isinstance(item, FrameExpired):
-                self._on_expired(item.frame)
-            elif isinstance(item, cmd.EditRecordLabels):
-                self._edit_record_labels(item)  # the writer is still open
-            else:
-                self._end_item(item)
+        self._end_drain(_EndStep.CAPTURE)
         for frame in leftovers:  # the frames that the core took are not in the rings
             if not self.tee.is_watch_frame(frame):
                 self._submit_orphan(frame)
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
-        # The disk job runner (the checks of the free disk space and the calibration jobs)
-        # closes last, also when a step fails (issue #293): a write result that the live
-        # analysis handles at the end can submit a check of the free disk space. The close
-        # waits at most 5 s for the queued jobs, as before; these jobs now run during the two
-        # steps. Their JobDone results come to the inbox; _end_item drops them.
+        # The disk job runner (the checks of the free disk space) and the job runner of the
+        # calibration close last, also when a step fails (issue #293): a write result that the
+        # live analysis handles at the end can submit a check of the free disk space. The two
+        # closes wait at most 5 s together for the queued jobs; these jobs run during the two
+        # steps. Their JobDone results come to the inbox; _end_dispatch drops them.
         try:
             if self.analysis is not None:
                 self._finish_live_analysis(self.config.live_analysis_close_s)
             if self.opengolfsim is not None:
                 self._finish_opengolfsim()
         finally:
-            self._disk_jobs.close(5.0)
+            deadline = time.monotonic() + 5.0
+            try:
+                self._disk_jobs.close(5.0)
+            finally:
+                self._calibration_jobs.close(max(0.0, deadline - time.monotonic()))
+        # The changes of the image labels that came during the last steps (issue #339).
+        self._end_drain(_EndStep.LAST)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -2209,44 +1939,33 @@ class Core:
         outcome or, if the worker did not end in time, the text that it has no outcome).
         """
         assert self.opengolfsim is not None
-        self._end_ogs_items()
+        self._end_drain(_EndStep.OUTPUT)
         try:
             # The shots of the last results go before the output closes (bounded).
             self.opengolfsim.flush(OGS_END_FLUSH_S)
         except Exception as exc:
             log.exception("core: OpenGolfSim flush failed")
             self.warn("opengolfsim", f"OpenGolfSim output failed at the session end: {exc}")
-        self._end_ogs_items()
+        self._end_drain(_EndStep.OUTPUT)
         try:
             self.opengolfsim.close()
         except Exception as exc:
             log.exception("core: OpenGolfSim close failed")
             self.warn("opengolfsim", f"OpenGolfSim output did not close: {exc}")
-        self._end_ogs_items()
+        self._end_drain(_EndStep.OUTPUT)
 
-    def _end_ogs_items(self) -> None:
-        """Handle the messages and the statuses of the OpenGolfSim output that are in the
-        inbox now (no wait). The other inputs are dropped: the core ends."""
+    def _end_drain(self, step: _EndStep) -> None:
+        """The inputs that are in the inbox now (no wait)."""
         for item in self._drain():
-            if isinstance(item, (_OgsStatus, _OgsMessage)):
-                self._end_item(item)
+            self._end_dispatch(item, step)
 
-    def _end_item(self, item: object) -> None:
-        """An input at the session end. The messages and the statuses of the OpenGolfSim
-        output are always handled (issue #243). With the live analysis on: also the results of
-        the writer and of the analysis. The other inputs are dropped."""
-        if isinstance(item, _OgsStatus):
-            self._emit_ogs_snapshot(item.snapshot)
-        elif isinstance(item, _OgsMessage):
-            self.message(item.level, "opengolfsim", item.text)
-        elif self.analysis is None:
+    def _end_dispatch(self, item: object, step: _EndStep) -> None:
+        """An input at the session end. ``_END_INPUTS`` tells which inputs are handled in this
+        step. The other inputs are dropped: the core ends."""
+        rule = _END_INPUTS.get(type(item))
+        if rule is None or step > rule.last_step or (rule.live_only and self.analysis is None):
             return
-        elif isinstance(item, WriteResult):
-            self._on_written(item)
-        elif isinstance(item, LiveMessage):
-            self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
-        elif isinstance(item, LiveFailed):
-            self._live_not_written(item.number, f"no live analysis result: {item.text}")
+        rule.handle(self, item)
 
     def _finish_live_analysis(self, limit_s: float) -> None:
         """The session end with the live analysis on (review R1 and R2 of pull request #203).
@@ -2273,12 +1992,7 @@ class Core:
                 if time.monotonic() >= deadline:
                     break
                 continue
-            if isinstance(item, FrameExpired):
-                self._on_expired(item.frame)
-            elif isinstance(item, cmd.EditRecordLabels):
-                self._edit_record_labels(item)
-            else:
-                self._end_item(item)
+            self._end_dispatch(item, _EndStep.CAPTURE)
             if time.monotonic() >= deadline:
                 break
         self.analysis.close(0.0)
@@ -2451,22 +2165,6 @@ def setting_ranges(ranges: dict[str, Any] | None) -> dict[str, dict]:
     return result
 
 
-def camera_controls(controls: object) -> dict[str, float] | None:
-    """The camera controls as names and finite numbers, or None if they are not valid."""
-    if not isinstance(controls, dict) or not controls:
-        return None
-    clean: dict[str, float] = {}
-    for name, value in controls.items():
-        if not isinstance(name, str) or not name:
-            return None
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            return None
-        if not math.isfinite(value):
-            return None
-        clean[name] = float(value)
-    return clean
-
-
 def _stored_arm_time(session: Session) -> int | None:
     """``settings.arm_time_s`` of session.json if it is valid (a session opened again)."""
     settings = session.info.extra.get("settings")
@@ -2519,41 +2217,6 @@ def finish_session(
 
 
 @dataclass(frozen=True, slots=True)
-class _ControlChange:
-    before: dict[str, Any]
-    wanted: dict[str, float]
-    auto_target: int | None = None
-    auto_seq_key: FlashSequenceKey | None = None
-    at_connect: bool = False
-
-
-def _exposure_tune_reason(check: CameraExposureCheck, min_us_text: str) -> str:
-    parts: list[str] = []
-    if check.exposure_auto is True:
-        parts.append("auto exposure was on")
-    if (
-        check.exposure is not None
-        and check.sequence is not None
-        and check.exposure < check.sequence.min_log2
-    ):
-        parts.append(
-            f"exposure {check.exposure:g} ({format_us(exposure_us_from_log2(check.exposure))}) "
-            f"was below {min_us_text}"
-        )
-    return " and ".join(parts) if parts else f"exposure was below {min_us_text}"
-
-
-def _exposure_readback_reason(check: CameraExposureCheck, target_log2: int) -> str:
-    if check.state == "unsupported_unit":
-        return f"unsupported exposure unit {check.exposure_unit!r}"
-    if check.state == "unreadable" or check.exposure is None:
-        return "exposure readback is not available"
-    if check.exposure_auto is True:
-        return f"exposure_auto stayed True (exposure {check.exposure:g})"
-    return f"readback is {check.exposure:g} (requires >= {target_log2})"
-
-
-@dataclass(frozen=True, slots=True)
 class _OgsStatus:
     snapshot: OpenGolfSimSnapshot
 
@@ -2567,6 +2230,46 @@ class _OgsMessage:
 def _same_folder(a: Path, b: Path) -> bool:
     """True for two paths of the same folder (Windows: no case)."""
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+class _EndStep(IntEnum):
+    """The steps of the session end that read the inbox, in their order."""
+
+    CAPTURE = 1  # after the stop of the cameras, and the wait for the live analysis
+    OUTPUT = 2  # the end of the OpenGolfSim output
+    LAST = 3  # after the close of the job runners
+
+
+@dataclass(frozen=True, slots=True)
+class _EndInput:
+    handle: Callable[[Core, Any], None]
+    last_step: _EndStep  # the input is handled in this step and in the steps before it
+    live_only: bool = False  # only with the live analysis on
+
+
+#: The inputs that the session end handles (``Core._end_dispatch``). An input that is not here
+#: is dropped. The storage writer is open during all the steps.
+_END_INPUTS: dict[type, _EndInput] = {
+    # The orphan frames, and the label changes of the shot browser.
+    FrameExpired: _EndInput(lambda core, i: core._on_expired(i.frame), _EndStep.CAPTURE),
+    cmd.EditRecordLabels: _EndInput(Core._edit_record_labels, _EndStep.CAPTURE),
+    # The caller waits for the result (issue #339).
+    cmd.EditRecordAnnotations: _EndInput(Core._edit_record_annotations, _EndStep.LAST),
+    # Each shot gets its message and its status of the output (issue #243).
+    _OgsStatus: _EndInput(Core._on_ogs_status, _EndStep.OUTPUT),
+    _OgsMessage: _EndInput(Core._on_ogs_message, _EndStep.OUTPUT),
+    # The results of the last records and of their analysis (issue #90).
+    WriteResult: _EndInput(Core._on_written, _EndStep.CAPTURE, live_only=True),
+    LiveMessage: _EndInput(Core._on_live_message, _EndStep.CAPTURE, live_only=True),
+    LiveFailed: _EndInput(Core._on_live_failed, _EndStep.CAPTURE, live_only=True),
+}
+
+
+def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:
+    """The result of a change of the image labels that came after the session end."""
+    log.warning("core: image labels of record %s not written: the session ended", c.number)
+    if c.done.set_running_or_notify_cancel():
+        c.done.set_exception(RuntimeError(ANNOTATIONS_ENDED_TEXT))
 
 
 def _copy_future(source: Future[Any], target: Future[Any]) -> None:
