@@ -37,10 +37,13 @@ How ``select`` finds the test files of a change:
    inside a function). This gives, for each test file, all the modules that it can load.
 2. A changed module selects each test file that can load it. A changed test file selects itself
    and each test file that imports it. A changed helper module of ``tests`` selects each test
-   file that imports it (also ``helpers.py``). A module of ``tests`` that ``conftest.py`` imports
-   counts for each test file. The modules of the app that ``conftest.py`` imports count for no
-   test file, also not for a test file that imports a name from ``conftest.py``: a test file that
-   uses a fixture of ``conftest.py`` loads the part of the app itself (``dependencies``).
+   file that imports it (also ``helpers.py``). A module of ``tests`` that ``conftest.py`` can load,
+   directly or through other modules of ``tests``, counts for each test file. The modules of the
+   app that ``conftest.py`` imports count for no test file, also not for a test file that imports
+   a name from ``conftest.py``: a test file that uses a fixture of ``conftest.py`` loads the part
+   of the app itself (``dependencies``).
+   Each change of a Python file of ``tests`` also selects ``PATH_CHECK`` (``test_tiers.py``): its
+   check of the paths reads all of these files (rule 6).
 2a. A changed module of ``src/flopshot`` that no test file can load (for example a new module
    that only a command runs) selects the test files of its nearest package: the module itself if
    it is a package, then each package above it, down to the package below ``flopshot``. A test
@@ -77,10 +80,21 @@ How ``example_readers`` finds a path (``outside_paths``): it computes the path e
 Python files of ``tests`` that start from ``__file__`` (``Path(__file__).resolve().parents[2] /
 "docs"``), also through a name of the module and a name that comes from another module of
 ``tests``. A test of ``test_tiers.py`` uses the same function: each path out of ``software/host``
-must have an entry in rule 6 or 6a, or select all test files by rule 4 (``ALL_PREFIXES``), and a
-path that the function cannot compute is an error. It does not see a path that a module of
-``src/flopshot`` makes, a path from the current folder, or the name of a file that a function gets
-as an argument.
+must have an entry in rule 6 or 6a, or select all test files by rule 4 (``ALL_PREFIXES``). The
+test also fails for a path that starts from ``__file__`` or from a computed folder out of
+``software/host`` and goes on with a part that the function cannot compute, and for
+``parents[...]`` with an index that is not a number.
+
+The function does not see these paths. The test then does NOT fail, thus add the entry by hand:
+
+- a path that a module of ``src/flopshot`` makes (``default_root()``, ``flopshot.__file__``);
+- a path from the current folder, or the name of a file that a function gets as an argument;
+- a path that leaves ``software/host`` in a part that is not computed: ``HOST / name`` with ``..``
+  in ``name``, a text (``f"{HOST}/../docs"``, ``str(HOST) + "/../docs"``) or a pattern
+  (``HOST.glob("../docs/*.md")``);
+- a path from pytest (``request.path``, ``rootpath``) or from ``__spec__``;
+- a name from ``import *`` or from ``globals()``, and the earlier value of a name of the module that
+  is defined two times.
 
 Limits of the method. It sees an import by name at run time only when the module name is a
 text constant. It does not see a subprocess, and not the packages above an imported module
@@ -160,6 +174,8 @@ READ_BY_TESTS = {
     ),
     # The path comes from the command of the study (``default_out``), not from the test file.
     "software/docs/vision-flash-pattern-study/contract.md": ("test_flashpattern_study.py",),
+    # The same: ``default_root`` of the tables of the study.
+    "software/docs/vision-marking-pattern-study/ci/": ("test_study_marking_tables.py",),
 }
 #: The examples of the documents, and the example record in them that many tests read.
 EXAMPLES = "software/docs/examples/"
@@ -172,6 +188,9 @@ EXAMPLE_MAKER = "make_example.py"
 DATA_FOLDERS = {
     "flopshot/analysis/patterns": "flopshot/analysis/pattern.py",
 }
+#: The test file whose check of the paths reads each Python file of ``tests``. Each change of such a
+#: file selects it.
+PATH_CHECK = "test_tiers.py"
 #: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
 #: A changed data file selects each test file that imports this module.
 DATA_READER = "core_set"
@@ -311,13 +330,18 @@ def dependencies() -> dict[str, frozenset[str]]:
     direct = {name: _imports(path, name, known) for name, path in known.items()}
 
     # Each test file can use the fixtures of conftest.py. The modules of tests/ that conftest.py
-    # imports (also inside a fixture: the arm command check of test_core_safety) thus count for
-    # each test file. The modules of the app that conftest.py imports do not: a test file that
-    # uses such a fixture imports the simulated controller and the link itself (review of the
-    # tiers, 12 December 2026), and with them each change of those parts would select all files.
-    # For the same reason the imports of conftest.py are not followed for a test file that
-    # imports a name from it (``ClientFactory``). A test of test_tiers.py checks these files.
-    shared = {dep for dep in direct.get("conftest", ()) if not dep.startswith("flopshot")}
+    # can load through modules of tests/ (also inside a fixture: the arm command check of
+    # test_core_safety, which imports core_rig) thus count for each test file. The modules of the
+    # app that conftest.py imports do not: a test file that uses such a fixture imports the
+    # simulated controller and the link itself (review of the tiers, 12 December 2026), and with
+    # them each change of those parts would select all files. For the same reason the imports of
+    # conftest.py are not followed for a test file that imports a name from it
+    # (``ClientFactory``). A test of test_tiers.py checks these files.
+    of_tests = {
+        name: {dep for dep in deps if not dep.startswith(TOP_PACKAGE)}
+        for name, deps in direct.items()
+    }
+    shared = closure("conftest", of_tests)
     out: dict[str, frozenset[str]] = {}
     for name in known:
         if name.startswith("test_"):
@@ -399,10 +423,12 @@ class _Paths:
             of, index = node.value, node.slice
             if isinstance(of, ast.Attribute) and of.attr == "parents":
                 base = self.value(of.value)
-                if isinstance(base, Path) and isinstance(index, ast.Constant):
-                    parents = base.parents
-                    if isinstance(index.value, int) and index.value < len(parents):
-                        return parents[index.value]
+                number = index.value if isinstance(index, ast.Constant) else None
+                if isinstance(base, Path) and base.is_absolute():
+                    if not isinstance(number, int):
+                        return _Partial(REPO)  # the check then cannot follow the path
+                    if number < len(base.parents):
+                        return base.parents[number]
             return None
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id == "Path" and node.args:
@@ -607,8 +633,7 @@ def select(changed: list[str]) -> tuple[list[str], str]:
         elif rel.parts[:1] == ("tests",) and len(rel.parts) == 2 and p.suffix == ".py":
             # A test file runs itself. Other test files and conftest.py can import it, as they
             # import a helper module.
-            if p.name in tests:
-                chosen.add(p.name)
+            chosen |= {p.name, PATH_CHECK} & set(tests)
             changed_modules.add(p.stem)
         elif rel.parts[:2] == ("tests", "data"):
             # A data file of the tests (the core set of frames) counts as its reader.

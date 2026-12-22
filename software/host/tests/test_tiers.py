@@ -159,7 +159,9 @@ def test_the_paths_of_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         "    Path('relative') / 'g'\n"
         "    ROOT / name\n"
         "    rig.DOCS / f'{name}.csv' / 'h'\n"
-        "    os.path.dirname(__file__)\n",
+        "    os.path.dirname(__file__)\n"
+        "    HERE.parents[name] / 'docs'\n"
+        "    HERE.parents[1]\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(tiers, "REPO", tmp_path)
@@ -176,6 +178,8 @@ def test_the_paths_of_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         (15, "", False),
         (16, "software/docs", False),
         (17, "", False),
+        (18, "", False),
+        (19, "", True),
     ]
 
 
@@ -316,8 +320,35 @@ def test_a_change_that_the_imports_do_not_show_selects_all_tests(
 
 
 def test_a_changed_test_file_selects_itself() -> None:
-    files, _ = tiers.select([HOST + "tests/test_tiers.py"])
-    assert files == ["test_tiers.py"]
+    files, _ = tiers.select([HOST + "tests/test_checks.py"])
+    assert files == ["test_checks.py", tiers.PATH_CHECK]
+
+
+def test_each_python_file_of_the_tests_selects_the_check_of_the_paths(all_files: list[str]) -> None:
+    """The check of the paths (issue #343) reads each Python file of ``tests``: it must run in the
+    pull request that adds a path. The file of this test is ``PATH_CHECK``."""
+    assert Path(__file__).name == tiers.PATH_CHECK
+    assert callable(test_each_path_out_of_the_app_in_a_test_file_has_an_entry)
+    names = [path.name for path in tiers.TESTS.glob("*.py")]
+    assert len(names) > len(all_files)
+    for name in names:
+        files, reason = tiers.select([HOST + "tests/" + name])
+        assert tiers.PATH_CHECK in files, (name, reason)
+    # Also a file that is new or gone.
+    assert tiers.PATH_CHECK in tiers.select([HOST + "tests/test_that_is_gone.py"])[0]
+
+
+def test_a_module_that_conftest_loads_through_a_test_module_selects_all_tests(
+    all_files: list[str],
+) -> None:
+    """The fixture ``sim_setup`` imports ``test_core_safety``, which imports ``core_rig``."""
+    known = tiers._modules()
+    assert "core_rig" not in tiers._imports(known["conftest"], "conftest", known)
+    assert "core_rig" in tiers._imports(known["test_core_safety"], "test_core_safety", known)
+    files, reason = tiers.select([HOST + "tests/core_rig.py"])
+    assert files == all_files, reason
+    # The modules of the app that these modules import do not count for each test file.
+    assert f"{tiers.TOP_PACKAGE}.core.core" not in tiers.dependencies()["test_storage_reader"]
 
 
 def test_a_changed_test_file_selects_the_test_files_that_import_it() -> None:
@@ -582,7 +613,8 @@ def test_a_data_file_of_the_tests_selects_the_test_files_of_its_reader() -> None
     assert "test_core_set.py" in files and "test_analysis_detect_synth.py" in files
     assert "test_teewatch_watcher.py" in files
     assert "test_link_protocol.py" not in files and not reason.startswith("all")
-    assert files == tiers.select(["software/host/tests/core_set.py"])[0]
+    module = tiers.select(["software/host/tests/core_set.py"])[0]
+    assert sorted({*files, tiers.PATH_CHECK}) == module
 
 
 def test_a_changed_data_file_of_a_package_counts_as_its_modules(all_files: list[str]) -> None:
