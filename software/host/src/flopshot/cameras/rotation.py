@@ -10,6 +10,11 @@ A turn by 180 degrees is the same as a flip of both axes. For a grey frame it is
 each pixel keeps its value. A JPEG frame (CAP_MSMF raw MJPG only) cannot be turned without
 a decode: the layer then decodes it to 8-bit grey and records that in "pixels".
 
+For a grey frame the layer gives the rotation to from_opencv (payload.py): the turn and the
+copy that makes the frame are one operation (one copy for each frame, issue #368). The result
+is the same as rotate_converted of the frame without rotation. The layer uses rotate_converted
+only for a JPEG frame.
+
 The capture app keeps the setting of each camera in its preference store (QSettings, key
 `cameras/<camera>/rotation`). It applies when the cameras open, at the start of a session.
 """
