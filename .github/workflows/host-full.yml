@@ -127,6 +127,8 @@ jobs:
         # Without an artifact (the groups did not start) the issue step must still run.
         continue-on-error: true
         with:
+          # Not the new frames of the render cache, which are also artifacts of this run.
+          pattern: junit-*
           path: junit
       # The version of the app (pyproject.toml, requires-python): tiers.py parses the test files.
       - uses: actions/setup-python@v5
@@ -161,6 +163,7 @@ jobs:
           name: test-times
           path: test_times.json
           retention-days: 14
+          overwrite: true  # a second attempt of the run replaces the file of the first
       - name: Issue for a failed run
         if: ${{ !cancelled() && needs.full.result != 'success' }}
         env:
