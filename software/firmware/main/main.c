@@ -119,25 +119,40 @@ static int cmd_pins(int argc, char **argv)
     return 0;
 }
 
-/* ---- Argument parsing: digits only, no sign, no spaces, no other characters. Garbage is rejected. ---- */
+/*
+ * ---- Argument parsing: settings_parse_u32() (settings_logic.c): digits only, no sign, no spaces, at most 9
+ * digits, min <= value <= max. Garbage is rejected. ----
+ */
 
-static bool parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *out)
+/*
+ * Argument k of argv, if it is there (argc > k): a whole number from min to max into *out. If the argument is not
+ * correct, the console gets "Refused: <what> must be a whole number<unit> from <min> to <max>." and the result is
+ * false. The text is made from min and max, so it always agrees with the limits. unit: "" or for example
+ * " of microseconds".
+ */
+static bool arg_u32(int argc, char **argv, int k, uint32_t min, uint32_t max, const char *what, const char *unit,
+                    uint32_t *out)
 {
-    if (text == NULL || text[0] == '\0' || strlen(text) > 9) {
+    if (argc <= k || settings_parse_u32(argv[k], min, max, out)) {
+        return true;
+    }
+    cmd_printf("Refused: %s must be a whole number%s from %u to %u.\n", what, unit, (unsigned)min, (unsigned)max);
+    return false;
+}
+
+/*
+ * The arguments [count] [width_us] [period_us] of 'flash' and 'selftest' (name). An argument that is not there
+ * keeps the value of the caller. Returns false after the refusal text.
+ */
+static bool pulse_args(int argc, char **argv, const char *name, uint32_t *count, uint32_t *width, uint32_t *period)
+{
+    if (argc > 4) {
+        cmd_printf("Refused: Too many arguments. Use: %s [count] [width_us] [period_us].\n", name);
         return false;
     }
-    uint32_t v = 0;
-    for (const char *p = text; *p != '\0'; p++) {
-        if (*p < '0' || *p > '9') {
-            return false;
-        }
-        v = v * 10 + (uint32_t)(*p - '0');
-    }
-    if (v < min || v > max) {
-        return false;
-    }
-    *out = v;
-    return true;
+    return arg_u32(argc, argv, 1, 1, STROBE_COUNT_MAX, "The count", "", count)
+        && arg_u32(argc, argv, 2, STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, "The width", " of microseconds", width)
+        && arg_u32(argc, argv, 3, 1, STROBE_PERIOD_MAX_US, "The period", " of microseconds", period);
 }
 
 static void print_volts(const char *label, int mv)
@@ -170,6 +185,21 @@ static int cmd_bank(int argc, char **argv)
     return 0;
 }
 
+/* The texts of cmd_arm() and of the command list name these limits as literal numbers. A change of a limit
+ * stops the build here: change the text with it. */
+_Static_assert(STROBE_BANK_NORMAL_MIN_MV == 13000, "cmd_arm: the text names 13.0 V");
+_Static_assert(STROBE_BANK_MAX_MV == 15800, "cmd_arm: the text names 15.8 V");
+_Static_assert(STROBE_BANK_EMPTY_MV == 2000, "cmd_arm: the text names 2.0 V");
+_Static_assert(STROBE_BENCH_DROP_MIN_MV == 1000 && STROBE_BENCH_DROP_PERCENT == 15,
+               "cmd_arm: the text names 1.0 V or 15 %");
+_Static_assert(STROBE_BANK_LOW_FAULT_MV == 12000 && STROBE_LOW_FAULT_TIME_US == 1000000,
+               "cmd_arm: the text names 12.00 V for more than 1 s");
+_Static_assert(STROBE_ARM_DEFAULT_S == 30 && STROBE_ARM_MAX_S == 600,
+               "register_commands: the help of 'arm' names 30 s and 600 s");
+_Static_assert(STROBE_SEQUENCE_MAX_US == 500000,
+               "register_commands: the help of 'flash' and 'selftest' names 500000 us");
+_Static_assert(STROBE_WIDTH_MAX_US == 40, "register_commands: the help of 'flashtest' names the default 40");
+
 static int cmd_arm(int argc, char **argv)
 {
     strobe_mode_t mode = STROBE_MODE_NORMAL;
@@ -180,8 +210,8 @@ static int cmd_arm(int argc, char **argv)
     }
     if (argc > next + 1) return refused("Too many arguments. Use: arm [seconds] or arm bench [seconds].");
     uint32_t seconds = STROBE_ARM_DEFAULT_S;
-    if (argc == next + 1 && !parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, &seconds)) {
-        return refused("The arm time must be a whole number of seconds from 1 to 600.");
+    if (!arg_u32(argc, argv, next, STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, "The arm time", " of seconds", &seconds)) {
+        return 1;
     }
     if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     strobe_arm_info_t info;
@@ -215,16 +245,7 @@ static int cmd_disarm(int argc, char **argv)
 static int cmd_flash(int argc, char **argv)
 {
     uint32_t count = 1, width = 12, period = 1000;
-    if (argc > 4) return refused("Too many arguments. Use: flash [count] [width_us] [period_us].");
-    if (argc > 1 && !parse_u32(argv[1], 1, STROBE_COUNT_MAX, &count)) {
-        return refused("The count must be a whole number from 1 to 16.");
-    }
-    if (argc > 2 && !parse_u32(argv[2], STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, &width)) {
-        return refused("The width must be a whole number of microseconds from 1 to 40.");
-    }
-    if (argc > 3 && !parse_u32(argv[3], 1, STROBE_PERIOD_MAX_US, &period)) {
-        return refused("The period must be a whole number of microseconds from 1 to 100000.");
-    }
+    if (!pulse_args(argc, argv, "flash", &count, &width, &period)) return 1;
     if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     static strobe_record_t rec;
     settings_t s;
@@ -259,8 +280,8 @@ static int cmd_flashtest(int argc, char **argv)
 {
     uint32_t width = STROBE_WIDTH_MAX_US;
     if (argc > 2) return refused("Too many arguments. Use: flashtest [width_us].");
-    if (argc == 2 && !parse_u32(argv[1], STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, &width)) {
-        return refused("The width must be a whole number of microseconds from 1 to 40.");
+    if (!arg_u32(argc, argv, 1, STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, "The width", " of microseconds", &width)) {
+        return 1;
     }
     if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     strobe_flash_test_t res;
@@ -284,16 +305,7 @@ static int cmd_flashtest(int argc, char **argv)
 static int cmd_selftest(int argc, char **argv)
 {
     uint32_t count = 4, width = 12, period = 1000;
-    if (argc > 4) return refused("Too many arguments. Use: selftest [count] [width_us] [period_us].");
-    if (argc > 1 && !parse_u32(argv[1], 1, STROBE_COUNT_MAX, &count)) {
-        return refused("The count must be a whole number from 1 to 16.");
-    }
-    if (argc > 2 && !parse_u32(argv[2], STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, &width)) {
-        return refused("The width must be a whole number of microseconds from 1 to 40.");
-    }
-    if (argc > 3 && !parse_u32(argv[3], 1, STROBE_PERIOD_MAX_US, &period)) {
-        return refused("The period must be a whole number of microseconds from 1 to 100000.");
-    }
+    if (!pulse_args(argc, argv, "selftest", &count, &width, &period)) return 1;
     if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     static strobe_selftest_t res;
     const char *why = strobe_selftest(count, width, period, &res);

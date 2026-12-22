@@ -27,6 +27,12 @@ typedef struct {
 
 #define U32(n, lo, hi, unit, help)  { #n, T_U32, offsetof(settings_t, n), lo, hi, 0, 0, unit, help }
 
+/* The help texts of flash_period_us and watch_flash_div in DESC name these limits as literal numbers. A change of a
+ * limit stops the build here: change the text with it. */
+_Static_assert(STROBE_GAP_MIN_US == 400, "DESC flash_period_us: the help names width + 400 us");
+_Static_assert(STROBE_SEQUENCE_MAX_US == 500000, "DESC flash_period_us: the help names 500000 us");
+_Static_assert(WATCH_LIT_SPACING_MIN_US == 101000, "DESC watch_flash_div: the help names 101000 us");
+
 /*
  * Ranges. The strobe values agree with strobe_logic.h (R2 to R4); settings_check() also calls
  * strobe_check_sequence(), so the settings never accept a sequence that the strobe module refuses.
@@ -51,8 +57,8 @@ static const sdesc_t DESC[] = {
     U32(radar_blocks, 1, 40, "", "consecutive 5 ms blocks above the threshold (first value)"),
     U32(mic_enable, 0, 1, "", "1: the microphone starts a shot"),
     U32(mic_wait_ms, 0, 1000, "ms", "after a radar start: longest wait for the microphone"),
-    U32(radar_pre_ms, 0, 500, "ms", "radar samples before the trigger"),
-    U32(radar_post_ms, 0, 1000, "ms", "radar samples after the trigger"),
+    U32(radar_pre_ms, 0, RADAR_PRE_MS_MAX, "ms", "radar samples before the trigger"),
+    U32(radar_post_ms, 0, RADAR_POST_MS_MAX, "ms", "radar samples after the trigger"),
     U32(lockout_ms, 0, 5000, "ms", "after a shot, triggers are ignored"),   /* ARM stays high in the lock-out: keep it short (R5) */
     /* 0.4.0, controller-link.md section 7.4 (R5): 'ready auto' is refused if the last user extension is older. */
     U32(auto_limit_s, 0, STROBE_AUTO_LIMIT_MAX_S, "s", "ready auto: refused after this time from the last user key; "
