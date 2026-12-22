@@ -441,6 +441,12 @@ OVERLAP_UNSHADED_MAX = 1
 #: one frame get stage 2 (in the order of the regions; the others keep the observations of
 #: step 10): a slow shot has one chain in a frame.
 OVERLAP_START_RADIUS_MARGIN = 0.2
+#: Step 12 runs before the refinements of step 10 (version 1.9.0, issue #370; ``_step_12_first``)
+#: if the circles of step 10 leave more than this x pi r^2 of the region outside before their
+#: refinement. Larger than ``MERGED_OUTSIDE_MAX``, because the refinement can make a circle
+#: larger: a region that step 10 explains after it had up to 0.098 before it (vision-design.md,
+#: section 7.3, step 12). Step 12 must not replace the observations of such a region.
+STEP_12_FIRST_OUTSIDE = 0.12
 OVERLAP_FITS_MAX = 3
 #: The boxes for the associate step (``occluder``): the rule of the club head of detector
 #: 1.2.0, 2 ball images or more, confidence 0.5.
@@ -1398,11 +1404,11 @@ def _step_12_first(
 ) -> bool:
     """True if step 12 runs before the refinements of step 10 (version 1.9.0, issue #370). The
     rule of ``_needs_overlap_fit`` with the circles before their refinement (the circles of the
-    search and the circle of step 5; r: the largest radius of the circles): they leave more than
-    ``MERGED_OUTSIDE_MAX`` x pi r^2 of the region pixels outside. The refinement moves a circle
-    of a ball image only a little, thus step 10 almost never explains such a region, and step 12
-    then replaces its observations. A circle that the edge of the frame cuts: false (step 12
-    refuses a cut disc)."""
+    search and the circle of step 5; r: the largest radius of the circles) and a larger limit:
+    they leave more than ``STEP_12_FIRST_OUTSIDE`` x pi r^2 of the region pixels outside. The
+    refinement moves a circle of a ball image only a little, thus step 10 does not explain such a
+    region, and step 12 can replace its observations. A circle that the edge of the frame cuts:
+    false (step 12 refuses a cut disc)."""
     if region.area_px < OVERLAP_MIN_AREA_FACTOR * math.pi * context.ball_r_min_px**2:
         return False
     circles = [(f.x, f.y, f.r) for f, _ in found]
@@ -1416,7 +1422,7 @@ def _step_12_first(
     if rest is None:
         return False
     r_ref = max(r for _, _, r in circles)
-    return rest[2] > MERGED_OUTSIDE_MAX * math.pi * r_ref * r_ref
+    return rest[2] > STEP_12_FIRST_OUTSIDE * math.pi * r_ref * r_ref
 
 
 def balls_in_region(

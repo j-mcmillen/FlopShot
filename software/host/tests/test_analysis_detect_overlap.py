@@ -774,3 +774,15 @@ def test_step_12_runs_first_only_if_the_circles_do_not_explain_the_region() -> N
     _, y, r, _ = f.truth[0]
     # A circle that the edge of the frame cuts: step 12 refuses a cut disc, step 10 comes first.
     assert not first([*circles[:2], (fit_at(5.0, y, r), None)])
+
+
+def test_the_limit_of_step_12_first_at_its_value(monkeypatch) -> None:
+    f = frame(0.9)
+    search, region = chain_of(f)
+    x, y, r, _ = f.truth[0]
+    limit = classic.STEP_12_FIRST_OUTSIDE * math.pi * r * r
+    assert classic.STEP_12_FIRST_OUTSIDE > classic.MERGED_OUTSIDE_MAX
+    for pixels, first in ((math.floor(limit), False), (math.floor(limit) + 1, True)):
+        monkeypatch.setattr(classic, "_outside_pixels", lambda *a, n=pixels: (0.0, 0.0, n))
+        found = [(fit_at(x, y, r), None)]
+        assert classic._step_12_first(f.image, region, f.context, search, None, found) is first
