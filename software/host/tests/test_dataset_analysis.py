@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLE
 from dataset_rig import (
     ANALYSIS_JSON,
     add_analysis,
@@ -21,6 +20,7 @@ from dataset_rig import (
     value_object,
     write_json,
 )
+from helpers import EXAMPLE
 
 from flopshot.dataset import analysis_index as ai
 from flopshot.dataset.analysis_index import (

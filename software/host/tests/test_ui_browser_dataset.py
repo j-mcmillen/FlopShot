@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLE
+from helpers import EXAMPLE
 from ui_rig import process_events, qapp
 
 pytest.importorskip("flopshot.dataset")

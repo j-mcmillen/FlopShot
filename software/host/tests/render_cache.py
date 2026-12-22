@@ -17,13 +17,18 @@ The key of a result is the SHA-256 of:
 
 - the scene, the rig, the render settings, the camera and the flashes: all their fields, also the
   arrays and the fields of each object of the scene (``fingerprint``);
-- the source files of the renderer (``source_hash``): each file of ``src/flopshot/synth`` and
-  each module of the app that the modules of the image use;
+- the source files of the renderer (``source_hash``): the modules that run during a render
+  (``PIXEL_MODULES``), the modules of the app that they import directly, and the data files in
+  their folders. The other files of ``src/flopshot/synth`` (studies, sets, commands) give only
+  the parameters of a scene: a change of them does not change the state of the sources;
 - the versions of Python, NumPy and OpenCV and the type of the computer (the last bits of a
   render are not the same on Windows and Linux).
 
-A change of one of these gives a different key, so an old image is never used. The seed of the
-noise is not in the key: the cache keeps the signal before the noise.
+A change of one of these gives a different key. An object of a scene whose code is in a different
+module of the app (``flopshot``) has no key, because the key does not see what that module uses:
+its render runs without the cache. An object of a test file has the source of that file in its key,
+but not the modules that the test file imports. The seed of the noise is not in the key: the cache
+keeps the signal before the noise.
 
 Where the cache is: the folder of the environment variable ``FLOPSHOT_TEST_RENDER_CACHE``, or
 ``<temp folder>/pytest-of-<user>/flopshot-render-cache``. The value ``off`` stops the cache. It
@@ -42,6 +47,15 @@ Commands (run them in ``software/host``)::
     python tests/render_cache.py info     the folder, the number of files and their size
     python tests/render_cache.py clear    removes all files of the cache
     python tests/render_cache.py key      the key part of the renderer sources (for a workflow)
+    python tests/render_cache.py remember          keeps the list of the files of the cache
+    python tests/render_cache.py export <folder>   copies the files that are new since then
+
+The workflows of GitHub use the last two (``.github/actions/render-cache``): a group of tests gives
+only its new frames to the job that joins the frames of all the groups.
+
+More than one process can use one folder at the same time (the workers of ``pytest-xdist``, or
+two test runs): a file is complete when it gets its name, and there is no file that all the
+processes write. ``counts`` gives the counts of one process, ``summary`` adds the counts of others.
 """
 
 from __future__ import annotations
@@ -58,14 +72,16 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import shutil
 import sys
 import tempfile
 import threading
+import time
 import types
 import uuid
 import zlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import Future, InvalidStateError
 from pathlib import Path
 from typing import Any
@@ -80,9 +96,11 @@ FORMAT = 2
 #: The tests of the renderer itself always render: the test modules with these prefixes.
 ALWAYS_RENDER = ("test_synth_", "test_render_cache")
 #: The modules that run during a render (the renderer, the camera model, the objects of a
-#: scene). ``source_hash`` reads each file of ``src/flopshot/synth``, and also each module out
-#: of that folder that one of these modules imports directly (their constants). The other
-#: modules of the app give only the parameters of a scene, and the key has the parameters.
+#: scene). ``source_hash`` reads these files and each module of the app that one of them
+#: imports directly (their constants). The other modules of the app, also the other modules of
+#: ``src/flopshot/synth``, give only the parameters of a scene, and the key has the parameters.
+#: Two tests examine that the list is complete: one reads the imports of these modules, one
+#: records the modules whose code runs during a render.
 PIXEL_MODULES = (
     "flopshot.synth.render",
     "flopshot.synth.scene",
@@ -120,11 +138,14 @@ RUN_TIME_STATE = frozenset(
 #: The number of folders of old renderer states that ``prune`` keeps (the newest).
 KEEP_OLD_STATES = 2
 
-#: A file of the cache root that tells that a run wrote a new file (for the workflows: they
-#: save the cache of GitHub Actions only then).
-WRITTEN_MARK = "written.txt"
-
-SYNTH = tiers.SRC / "flopshot" / "synth"
+#: ``prune`` gives this name to the folder of an old state before it removes the folder.
+DYING = "removed-"
+DYING_NAME = re.compile(DYING + "[0-9a-f]{20}-[0-9a-f]{32}")
+DYING_OLD_S = 3600.0
+#: A file of the cache root: the files that the cache had when ``remember`` made the list.
+LIST_FILE = "files-before.json"
+#: A file of earlier versions of this module (the mark of a write). ``clear`` removes it.
+OLD_MARK = "written.txt"
 
 
 # --------------------------------------------------------------------------- the sources
@@ -143,18 +164,36 @@ def pixel_modules() -> frozenset[str]:
     return frozenset(names)
 
 
-def renderer_sources() -> list[Path]:
-    """The files whose change makes each cached image invalid: each file of
-    ``src/flopshot/synth`` (not the compiled files), and the modules out of that folder that
-    the modules of ``PIXEL_MODULES`` import directly (``pixel_modules``)."""
-    files = {
-        p
-        for p in SYNTH.rglob("*")
-        if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
-    }
+def data_files() -> list[Path]:
+    """The files that are not Python files in the folders of ``PIXEL_MODULES`` (for example a dot
+    pattern) and in their sub-folders: a module there can read them. A sub-folder with a Python
+    file is a different package (the shot sets, the studies): its data is not a part of a
+    render."""
     known = tiers._modules()
-    files.update(known[name] for name in pixel_modules())
-    return sorted(files)
+    folders = [known[name].parent for name in PIXEL_MODULES]
+    seen: set[Path] = set()
+    out = []
+    while folders:
+        folder = folders.pop()
+        if folder in seen:
+            continue
+        seen.add(folder)
+        for p in folder.iterdir():
+            if p.name.startswith(".") or p.name == "__pycache__":
+                continue
+            if p.is_dir():
+                if not any(p.glob("*.py")):
+                    folders.append(p)
+            elif p.suffix not in (".py", ".pyc"):
+                out.append(p)
+    return sorted(out)
+
+
+def renderer_sources() -> list[Path]:
+    """The files whose change makes each cached image invalid: the modules of ``pixel_modules``
+    and the data files in the folders of ``PIXEL_MODULES`` (``data_files``)."""
+    known = tiers._modules()
+    return sorted({*(known[name] for name in pixel_modules()), *data_files()})
 
 
 @functools.cache
@@ -173,10 +212,13 @@ def _code_owner(obj: Any) -> bytes:
     """For a class or a function that is not a part of the renderer sources (for example an
     object of a test file): the hash of the source file of its module, because ``source_hash``
     does not read that file. A change of that file then changes the key. Empty for the
-    renderer sources."""
+    renderer sources. ``TypeError`` for a different module of the app: such a module uses other
+    modules (for example a study and its helper), and the key would not see a change of them."""
     name = getattr(obj, "__module__", None)
     if name in source_modules():
         return b""
+    if name and name.partition(".")[0] == "flopshot":
+        raise TypeError(f"{name} is not a part of the renderer sources: no fingerprint")
     file = getattr(sys.modules.get(name or ""), "__file__", None)
     if not file or not Path(file).is_file():
         raise TypeError(f"no source file for {obj!r}: no fingerprint")
@@ -226,6 +268,21 @@ def source_hash() -> str:
     return h.hexdigest()
 
 
+def matrix_products() -> str:
+    """A short hash of some small products of matrices: the name of the type of this processor,
+    for the log of a workflow. The last bits of such a product are different on processors with and
+    without AVX-512 (OpenBLAS has different code for them). The geometry of a scene comes from such
+    products, and it is in the key. Thus a frame whose parameters have the same bits on the two
+    types has one key, and the types share it; each other frame has one key for each type (README,
+    section "The cache of the rendered frames", point "GitHub")."""
+    rng = np.random.default_rng(1)
+    a, b, v = rng.normal(size=(100, 3, 3)), rng.normal(size=(100, 3, 3)), rng.normal(size=(100, 3))
+    h = hashlib.sha256()
+    for k in range(len(a)):
+        h.update((a[k] @ b[k]).tobytes() + (a[k] @ v[k]).tobytes() + (v[k] @ a[k]).tobytes())
+    return h.hexdigest()[:8]
+
+
 # --------------------------------------------------------------------------- the fingerprint
 
 
@@ -263,6 +320,8 @@ def _feed(h: Any, value: Any, stack: tuple[int, ...]) -> None:
     elif isinstance(value, np.generic):
         h.update(f"n:{value.dtype.str};".encode() + value.tobytes())
     elif isinstance(value, enum.Enum):
+        if type(value).__module__.partition(".")[0] == "flopshot":
+            _code_owner(type(value))  # an enum of a different module of the app: TypeError
         h.update(b"e:" + _type_name(type(value)) + f".{value.name};".encode())
     elif isinstance(value, os.PathLike):
         h.update(f"p:{os.fspath(value)};".encode())
@@ -456,8 +515,6 @@ class RenderCache:
             return
         with self._lock:
             self.counts.written += 1
-        with contextlib.suppress(OSError):
-            (self.root / WRITTEN_MARK).write_text(self.folder.name, encoding="utf-8")
 
     def rendered(self) -> None:
         with self._lock:
@@ -478,12 +535,13 @@ def state_folders(root: Path) -> list[Path]:
 
 
 def clear(root: Path) -> list[Path]:
-    """Remove the cache in ``root``: the state folders and the mark of a write. The folder
+    """Remove the cache in ``root``: the state folders and the list of ``remember``. The folder
     itself is removed only when it is then empty. It gives the removed folders."""
     removed = state_folders(root)
-    for p in removed:
+    for p in (*removed, *_dying(root)):
         shutil.rmtree(p, ignore_errors=True)
-    (root / WRITTEN_MARK).unlink(missing_ok=True)
+    for name in (LIST_FILE, OLD_MARK):
+        (root / name).unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         root.rmdir()
     return removed
@@ -491,16 +549,79 @@ def clear(root: Path) -> list[Path]:
 
 def prune(root: Path, keep: int = KEEP_OLD_STATES) -> list[Path]:
     """Remove the folders of old renderer states, but not the newest ``keep`` of them and not
-    the folder of the current state. It gives the removed folders."""
-    if not root.is_dir():
-        return []
+    the folder of the current state. It gives the removed folders.
+
+    A different process can do the same at the same time. Thus a folder first gets a different
+    name: the removal of its files changes its time to now, and the other process would then
+    take it as the newest old state and remove a state that must stay."""
     current = source_hash()[:20]
     old = [p for p in state_folders(root) if p.name != current]
-    old.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    removed = old[keep:]
-    for p in removed:
+    old.sort(key=_mtime, reverse=True)
+    removed = []
+    # Also the folders that a process renamed and did not remove, because it was stopped. The new
+    # name does not change the time of a folder: the folder of an old state counts as old at
+    # once, and two processes can remove it at the same time. This does no damage: the errors of
+    # the removal are ignored. The time limit only makes this less frequent.
+    dying = [p for p in _dying(root) if _mtime(p) < time.time() - DYING_OLD_S]
+    for p in old[keep:]:
+        with contextlib.suppress(OSError):  # a different process removes it or uses it
+            dying.append(p.rename(p.with_name(f"{DYING}{p.name}-{uuid.uuid4().hex}")))
+            removed.append(p)
+    for p in dying:
         shutil.rmtree(p, ignore_errors=True)
     return removed
+
+
+def _dying(root: Path) -> list[Path]:
+    """The folders that ``prune`` renamed and that are not removed yet."""
+    return [p for p in root.glob(f"{DYING}*") if DYING_NAME.fullmatch(p.name) and p.is_dir()]
+
+
+def _mtime(path: Path) -> float:
+    """The time of the last change, or 0 for a path that a different process removed."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+# --------------------------------------------------------------------------- the new files
+
+
+def _states_of_files(root: Path) -> dict[str, list[int]]:
+    """The files of the current state of the sources: the path below ``root`` -> [size, time of
+    the last change]. A damaged file that a run replaced thus counts as a new file."""
+    folder = root / source_hash()[:20]
+    out = {}
+    for path in sorted(folder.glob("*/*.bin")):
+        stat = path.stat()
+        out[path.relative_to(root).as_posix()] = [stat.st_size, stat.st_mtime_ns]
+    return out
+
+
+def remember(root: Path) -> int:
+    """Keep the list of the files that the cache has now (``LIST_FILE``). It gives their number."""
+    files = _states_of_files(root)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / LIST_FILE).write_text(json.dumps(files), encoding="utf-8")
+    return len(files)
+
+
+def export_new(root: Path, target: Path) -> list[Path]:
+    """Copy the files that are not in the list of ``remember`` (without a list: all files) to
+    ``target``, with the same path below the root. It gives the copies. Call it when no test
+    runs. With no new file it does not make ``target``."""
+    before: dict[str, list[int]] = {}
+    with contextlib.suppress(FileNotFoundError):
+        before = json.loads((root / LIST_FILE).read_text(encoding="utf-8"))
+    out = []
+    for name, state in _states_of_files(root).items():
+        if before.get(name) != state:
+            copy = target / name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, copy)
+            out.append(copy)
+    return out
 
 
 # --------------------------------------------------------------------------- the patch
@@ -805,11 +926,30 @@ def _cache_of(root: Path) -> RenderCache:
     return cache
 
 
-def summary() -> str | None:
-    """One line for the end of a test run, or None if no render used the cache."""
+def _add(total: Counts, more: Mapping[str, int]) -> None:
+    for f in dataclasses.fields(Counts):
+        setattr(total, f.name, getattr(total, f.name) + int(more.get(f.name, 0)))
+
+
+def counts() -> dict[str, int]:
+    """The counts of this process, for ``summary`` of a different process (JSON can hold them)."""
+    total = Counts()
+    for cache in _CACHES.values():
+        _add(total, dataclasses.asdict(cache.counts))
+    return dataclasses.asdict(total)
+
+
+def summary(extra: Iterable[Mapping[str, int]] = ()) -> str | None:
+    """One line for the end of a test run, or None if no render used the cache. ``extra``: the
+    ``counts`` of other processes that used the same folder (the workers of ``pytest-xdist``).
+    They are added to the counts of this process."""
+    totals = {root: dataclasses.replace(cache.counts) for root, cache in _CACHES.items()}
+    folder = cache_root()
+    if folder is not None:
+        for more in extra:
+            _add(totals.setdefault(folder, Counts()), more)
     lines = []
-    for root, cache in _CACHES.items():
-        c = cache.counts
+    for root, c in totals.items():
         if c.hits or c.renders or c.damaged or c.not_kept:
             lines.append(
                 f"render cache {root}: {c.hits} from the cache, {c.renders} rendered, "
@@ -825,8 +965,11 @@ def summary() -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("command", choices=("info", "clear", "key"))
+    parser.add_argument("command", choices=("info", "clear", "key", "remember", "export"))
+    parser.add_argument("folder", nargs="?", type=Path, help="export: where the new files go")
     args = parser.parse_args(argv)
+    if (args.command == "export") != (args.folder is not None):
+        parser.error("export needs a folder, and only export has one")
     if args.command == "key":
         print(source_hash()[:20])
         return 0
@@ -837,6 +980,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "clear":
         removed = clear(root)
         print(f"removed {len(removed)} state folders of {root}")
+        return 0
+    if args.command == "remember":
+        print(f"{remember(root)} files in the cache {root}")
+        print(f"processor: {platform.processor() or platform.machine()}")
+        print(f"matrix products: {matrix_products()} (the type of the processor)")
+        return 0
+    if args.command == "export":
+        new = export_new(root, args.folder)
+        size = sum(p.stat().st_size for p in new)
+        print(f"{len(new)} new files ({size / 1e6:.1f} MB) copied to {args.folder}")
         return 0
     files = RenderCache(root).files()
     here = [p for p in files if p.parts[-3] == source_hash()[:20]]

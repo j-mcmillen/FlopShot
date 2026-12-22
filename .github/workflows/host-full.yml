@@ -47,6 +47,10 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      FLOPSHOT_TEST_RENDER_CACHE: ${{ inputs.render_cache == 'off' && 'off' || format('{0}/software/host/.render-cache', github.workspace) }}
+      # The tests of the tier "Full" only (the new render of the core set) run here.
+      FLOPSHOT_TESTS_TIER: full
     defaults:
       run:
         working-directory: software/host
@@ -54,46 +58,59 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Install
+        id: install
         run: uv sync --locked
       # The cache of the rendered frames of the tests (tests/render_cache.py; README, section "The
-      # cache of the rendered frames"). The key has the state of the renderer sources: a change
-      # of the renderer starts with an empty cache. A new cache is saved only when this run
-      # rendered a frame that was not in the restored cache.
-      - name: Key of the render cache
-        id: render-key
-        run: |
-          $key = uv run python tests/render_cache.py key
-          "key=render-${{ runner.os }}-$key" >> $env:GITHUB_OUTPUT
+      # cache of the rendered frames"): all the groups of all the runs restore the newest joined
+      # cache of the state of the renderer sources. A change of the renderer starts with an empty
+      # cache. Each group uploads only its new frames, and the job "render-cache" joins them.
       - name: Render cache (restore)
-        uses: actions/cache/restore@v4
-        with:
-          path: software/host/.render-cache
-          key: ${{ steps.render-key.outputs.key }}-full-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.render-key.outputs.key }}-full-${{ strategy.job-index }}-
-            ${{ steps.render-key.outputs.key }}-
-      - name: Render cache (remove the mark of the earlier run)
-        run: Remove-Item -Force -ErrorAction Ignore .render-cache/written.txt
-      - name: Tests
+        if: ${{ inputs.render_cache != 'off' }}
+        uses: ./.github/actions/render-cache/restore
+      # The test files that cannot load the user interface (PySide6) run in 4 processes, each file
+      # in one process. The other test files run in one process (README, "The tiers of the tests").
+      # One of the two lists can be empty: without the condition, pytest would run all the files.
+      # The file names have no spaces: the split gives one argument for each file.
+      - name: Tests without the user interface (4 processes)
+        if: ${{ matrix.files != '' }}
         env:
           FILES: ${{ matrix.files }}
-          FLOPSHOT_TEST_RENDER_CACHE: ${{ inputs.render_cache == 'off' && 'off' || format('{0}/software/host/.render-cache', github.workspace) }}
-          # The tests of the tier "Full" only (the new render of the core set) run here.
-          FLOPSHOT_TESTS_TIER: full
-        run: uv run pytest ($env:FILES -split ' ') --junitxml=junit.xml
-      - name: Render cache (save)
-        if: always() && hashFiles('software/host/.render-cache/written.txt') != ''
-        uses: actions/cache/save@v4
+        run: uv run pytest -n 4 --dist loadfile ($env:FILES -split ' ') --junitxml=junit-parallel.xml
+      - name: Tests with the user interface (1 process)
+        # Also when the step before it failed.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.serial != '' }}
+        env:
+          SERIAL: ${{ matrix.serial }}
+        run: uv run pytest ($env:SERIAL -split ' ') --junitxml=junit-serial.xml
+      - name: Render cache (new frames)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && inputs.render_cache != 'off' }}
+        continue-on-error: true
+        uses: ./.github/actions/render-cache/upload
         with:
-          path: software/host/.render-cache
-          key: ${{ steps.render-key.outputs.key }}-full-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
+          group: full-${{ strategy.job-index }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: junit-${{ strategy.job-index }}
-          path: software/host/junit.xml
+          path: software/host/junit-*.xml
           if-no-files-found: warn
           retention-days: 14
+
+  # One cache of the rendered frames for all the groups, as in host.yml. The entry of this run is
+  # visible to each pull request.
+  render-cache:
+    name: Join the render cache
+    needs: full
+    if: ${{ !cancelled() && inputs.render_cache != 'off' }}
+    continue-on-error: true
+    # The system of the groups: it is a part of the key of the cache.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/render-cache/join
 
   report:
     name: Report
@@ -110,12 +127,45 @@ jobs:
         # Without an artifact (the groups did not start) the issue step must still run.
         continue-on-error: true
         with:
+          # Not the new frames of the render cache, which are also artifacts of this run.
+          pattern: junit-*
           path: junit
+      # The version of the app (pyproject.toml, requires-python): tiers.py parses the test files.
+      - uses: actions/setup-python@v5
+        continue-on-error: true
+        with:
+          python-version: "3.13"
       - name: The lists of tests/tiers.py against this run
-        # Information only: light tests that became slow, test files without a light test.
-        run: python3 software/host/tests/tiers.py stale --junit junit/*/junit.xml >> "$GITHUB_STEP_SUMMARY" || true
+        # Information only: light tests that became slow, test files without a light test, and how
+        # different the times of this run are from tests/test_times.json.
+        run: python software/host/tests/tiers.py stale --junit junit/*/junit-*.xml >> "$GITHUB_STEP_SUMMARY" || true
+      # A person or a session puts this file in the repository as software/host/tests/test_times.json
+      # with a normal pull request, when the summary tells that the file must be made again.
+      - name: The times of the test files of this run
+        id: times
+        continue-on-error: true
+        env:
+          RESULT: ${{ needs.full.result }}
+          RENDER_CACHE: ${{ inputs.render_cache || 'on' }}
+        run: |
+          python software/host/tests/tiers.py times --junit junit/*/junit-*.xml --only-times --output test_times.json
+          {
+            echo
+            echo "The artifact test-times has the times of this run as test_times.json (render cache: $RENDER_CACHE)."
+            if [ "$RESULT" != "success" ]; then
+              echo "The result of the groups is '$RESULT': the file is possibly not complete. Do not use it."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.times.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: test-times
+          path: test_times.json
+          retention-days: 14
+          overwrite: true  # a second attempt of the run replaces the file of the first
       - name: Issue for a failed run
-        if: needs.full.result != 'success'
+        if: ${{ !cancelled() && needs.full.result != 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

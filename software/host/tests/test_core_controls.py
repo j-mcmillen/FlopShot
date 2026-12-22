@@ -617,7 +617,7 @@ def test_unknown_control_name_does_not_stop_the_camera_from_opening() -> None:
     import queue
     import time
 
-    from conftest import wait_item
+    from helpers import wait_item
 
     from flopshot.cameras.service import CameraService, ServiceConfig
     from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer
@@ -654,7 +654,7 @@ def test_unknown_control_name_does_not_stop_the_camera_from_opening() -> None:
 def test_controls_kept_while_closed_that_the_layer_refuses_are_forgotten() -> None:
     import queue
 
-    from conftest import wait_item
+    from helpers import wait_item
 
     from flopshot.cameras.service import CameraService, ServiceConfig
     from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer
