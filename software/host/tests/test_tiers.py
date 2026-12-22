@@ -29,7 +29,7 @@ def all_files() -> list[str]:
 
 def test_a_document_or_the_firmware_selects_no_test() -> None:
     files, reason = tiers.select(
-        ["software/docs/vision-design.md", "software/firmware/main/strobe.c", "README.md"]
+        ["software/docs/vision-design.md", "software/firmware/sdkconfig.defaults", "README.md"]
     )
     assert files == []
     assert reason == "0 changed modules"
@@ -50,8 +50,10 @@ def test_a_file_out_of_the_app_that_a_test_reads_selects_that_test(
     for name in tests:
         assert name in all_files
         assert Path(path).name in (tiers.TESTS / name).read_text(encoding="utf-8")
+    # A file can have its own entry and the entry of its folder: it selects the tests of both.
     files, _ = tiers.select([changed])
-    assert files == sorted(tests)
+    assert set(tests) <= set(files)
+    assert files == sorted(tiers.readers_of(changed) or ())
 
 
 def test_the_workflow_starts_for_each_file_that_a_test_reads() -> None:

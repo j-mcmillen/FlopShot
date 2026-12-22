@@ -181,6 +181,9 @@ READ_BY_TESTS = {
     "software/docs/camera-geometry-study/": ("test_synth_study_unit.py",),
     "software/docs/capture-app-design.md": ("test_runner_livetime.py",),
     "software/firmware/main/main.c": ("test_firmware_image.py",),
+    # The comparison of the simulator with the firmware reads the sources of the folder
+    # (``FILES`` of ``tests/firmware_source.py``).
+    "software/firmware/main/": ("test_sim_firmware_agree.py",),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
     "software/docs/shot-record-format.md": (
         "test_analysis_result.py",
