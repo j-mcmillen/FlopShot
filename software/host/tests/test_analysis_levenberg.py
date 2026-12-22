@@ -189,8 +189,9 @@ def test_the_callbacks_can_change_their_parameters_in_place() -> None:
 # A CHANGE OF A VALUE BELOW IS A CHANGE OF THE RESULTS. A different rule changes the last bits of
 # the results of its fit, also when all the other tests pass. For the three fits of the detector
 # (step 6a, and the two stages of step 12) it needs a new version of the detector and the results
-# of the benchmark before and after the change (vision-design.md). Thus the values are written
-# here as numbers, and not read from the modules: a person must change this test on purpose.
+# of the benchmark before and after the change (issue #346, section 3). Thus the values are
+# written here as numbers, and not read from the modules: a person must change this test on
+# purpose.
 RULES_OF_THE_FITS = {
     "step 6a (shading.refine_circle)": (
         shading._RULES,
