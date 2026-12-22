@@ -4,6 +4,8 @@ the shading model (issue #375, item 27 of issue #346)."""
 from __future__ import annotations
 
 import ast
+import importlib.util
+from collections.abc import Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -313,56 +315,184 @@ def test_step_12_gives_the_rules_of_its_phases_to_the_loop(monkeypatch) -> None:
 
 # ---------------------------------------------------------------- the public interface
 
+SHADING = "flopshot.analysis.detect.shading"
 
-def _private_names(path: Path, module: str) -> list[str]:
-    """The private names (they start with ``_``) of ``module`` that the source file uses: in an
-    import, or as an attribute of a name that the file binds to the module."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    package, _, leaf = module.rpartition(".")
-    aliases = set()
-    found = []
+
+def _is_private(name: str) -> bool:
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
+def _bindings(tree: ast.AST, package: str) -> dict[str, set[str]]:
+    """The names that the imports of a file of ``package`` bind, with their full names."""
+    bound: dict[str, set[str]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            source = node.module or ""
-            if source == package or (node.level and not source):
-                aliases |= {a.asname or a.name for a in node.names if a.name == leaf}
-            if source == module or (node.level and source == leaf):
-                found += [a.name for a in node.names if a.name.startswith("_")]
+            source = _source(node, package)
+            for a in node.names:
+                bound.setdefault(a.asname or a.name, set()).add(f"{source}.{a.name}")
         elif isinstance(node, ast.Import):
-            aliases |= {a.asname or a.name for a in node.names if a.name == module}
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr.startswith("_")
-            and not node.attr.startswith("__")
-            and ast.unparse(node.value) in aliases
-        ):
-            found.append(node.attr)
+            for a in node.names:
+                # ``import a.b`` binds ``a``; ``import a.b as c`` binds ``c`` to ``a.b``.
+                first = a.name.partition(".")[0]
+                bound.setdefault(a.asname or first, set()).add(a.name if a.asname else first)
+    return bound
+
+
+def _source(node: ast.ImportFrom, package: str) -> str:
+    """The full name of the module of ``from ... import``."""
+    name = "." * node.level + (node.module or "")
+    return importlib.util.resolve_name(name, package)
+
+
+def _private_names(sources: Mapping[Path, str], module: str) -> dict[Path, list[str]]:
+    """For each source file that uses private names (they start with ``_``) of ``module``: these
+    names, in an import or as an attribute of an expression that is the module. ``sources``: the
+    path of each file from the source folder, and its text. The file of ``module`` itself can
+    use its names.
+
+    A relative import is resolved with the package of its file. A module that another module
+    imported is also found (``classic.shading._x``). Not found: a module in a variable
+    (``s = shading``) and ``getattr``."""
+    trees, packages, bound = {}, {}, {}
+    names = {}
+    for path, text in sources.items():
+        parts = path.with_suffix("").parts
+        is_package = parts[-1] == "__init__"
+        names[path] = ".".join(parts[:-1] if is_package else parts)
+        packages[path] = ".".join(parts[:-1])
+        trees[path] = ast.parse(text)
+        bound[names[path]] = _bindings(trees[path], packages[path])
+
+    def is_module(name: str, seen: frozenset[str] = frozenset()) -> bool:
+        """True if the full name is ``module``, also through the imports of other modules."""
+        if name == module:
+            return True
+        if name in seen:
+            return False
+        parts = name.split(".")
+        for i in range(len(parts) - 1, 0, -1):
+            owner, rest = ".".join(parts[:i]), parts[i + 1 :]
+            for target in bound.get(owner, {}).get(parts[i], ()):
+                if is_module(".".join([target, *rest]), seen | {name}):
+                    return True
+        return False
+
+    found: dict[Path, list[str]] = {}
+    for path, tree in trees.items():
+        if names[path] == module:
+            continue
+        used = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                if is_module(_source(node, packages[path])):
+                    used += [a.name for a in node.names if _is_private(a.name)]
+            elif isinstance(node, ast.Attribute) and _is_private(node.attr):
+                root, _, rest = ast.unparse(node.value).partition(".")
+                for target in bound[names[path]].get(root, ()):
+                    if is_module(f"{target}.{rest}" if rest else target):
+                        used.append(node.attr)
+        if used:
+            found[path] = used
     return found
 
 
 def test_no_module_uses_a_private_name_of_the_shading_model() -> None:
     src = Path(flopshot.__file__).parent
-    module = "flopshot.analysis.detect.shading"
-    detect = src / "analysis" / "detect"
-    assert "shading" in (detect / "overlap.py").read_text(encoding="utf-8")
-    for path in sorted(src.rglob("*.py")):
-        if path != detect / "shading.py":
-            assert _private_names(path, module) == [], path.relative_to(src)
+    sources = {
+        path.relative_to(src.parent): path.read_text(encoding="utf-8")
+        for path in sorted(src.rglob("*.py"))
+    }
+    detect = Path("flopshot", "analysis", "detect")
+    assert "shading" in sources[detect / "overlap.py"] and detect / "shading.py" in sources
+    assert _private_names(sources, SHADING) == {}
+
+
+def _scan(file: str, text: str) -> list[str]:
+    """The names that the scan finds in one file, with a small package around it."""
+    sources = {
+        Path("flopshot/analysis/__init__.py"): "",
+        Path("flopshot/analysis/detect/__init__.py"): "from .shading import refine_circle",
+        Path("flopshot/analysis/detect/shading.py"): "def _x(): ...\ndef refine_circle(): _x()",
+        Path("flopshot/analysis/detect/overlap.py"): "from flopshot.analysis.detect import shading",
+        Path("flopshot/analysis/detect/classic.py"): "from . import overlap, shading",
+        Path(file): text,
+    }
+    found = _private_names(sources, SHADING)
+    assert set(found) <= {Path(file)}
+    return found.get(Path(file), [])
+
+
+IN_DETECT = "flopshot/analysis/detect/module.py"
+IN_ANALYSIS = "flopshot/analysis/module.py"
+IN_CALIBRATION = "flopshot/calibration/module.py"
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("file", "text"),
     [
-        "from flopshot.analysis.detect import shading\nx = shading._Lens",
-        "from flopshot.analysis.detect import shading as sh\ndef f(a: sh._Lens): ...",
-        "from flopshot.analysis.detect.shading import HUBER_DN, _robust as weights",
-        "import flopshot.analysis.detect.shading\nflopshot.analysis.detect.shading._x()",
-        "from . import shading\nshading._x()",
-        "from .shading import _x",
+        # Full names.
+        (IN_CALIBRATION, "from flopshot.analysis.detect import shading\nx = shading._x"),
+        (
+            IN_CALIBRATION,
+            "from flopshot.analysis.detect import shading as sh\ndef f(a: sh._x): ...",
+        ),
+        (IN_CALIBRATION, "from flopshot.analysis.detect.shading import HUBER_DN, _x as weights"),
+        (IN_CALIBRATION, "import flopshot.analysis.detect.shading\n" + SHADING + "._x()"),
+        (IN_CALIBRATION, "import flopshot.analysis.detect.shading as s\ns._x()"),
+        (IN_CALIBRATION, "from flopshot.analysis import detect\ndetect.shading._x()"),
+        (IN_CALIBRATION, "from flopshot import analysis\nanalysis.detect.shading._x()"),
+        (IN_CALIBRATION, "def f():\n    from flopshot.analysis.detect.shading import _x"),
+        # Relative names.
+        (IN_DETECT, "from . import shading\nshading._x()"),
+        (IN_DETECT, "from . import shading as s\ns._x()"),
+        (IN_DETECT, "from .shading import _x"),
+        (IN_DETECT, "from .shading import _x as y"),
+        (IN_DETECT, "from ..detect import shading\nshading._x()"),
+        (IN_DETECT, "from ..detect.shading import _x"),
+        (IN_DETECT, "from .. import detect\ndetect.shading._x()"),
+        (IN_ANALYSIS, "from .detect import shading\nshading._x()"),
+        (IN_ANALYSIS, "from .detect.shading import _x"),
+        (IN_ANALYSIS, "from . import detect\ndetect.shading._x()"),
+        (IN_CALIBRATION, "from ..analysis.detect import shading\nshading._x()"),
+        # The package of ``__init__.py`` is its own folder.
+        ("flopshot/analysis/detect/__init__.py", "from .shading import _x"),
+        ("flopshot/analysis/__init__.py", "from .detect import shading\nshading._x()"),
+        # The module as a name of another module.
+        (IN_DETECT, "from . import classic\nclassic.shading._x()"),
+        (IN_CALIBRATION, "from flopshot.analysis.detect import classic\nclassic.shading._x()"),
+        (
+            IN_CALIBRATION,
+            "from flopshot.analysis.detect import classic\nclassic.overlap.shading._x",
+        ),
+        (IN_CALIBRATION, "from flopshot.analysis.detect.classic import shading as s\ns._x()"),
     ],
 )
-def test_the_scan_finds_a_private_name(tmp_path: Path, text: str) -> None:
-    file = tmp_path / "module.py"
-    file.write_text(text, encoding="utf-8")
-    assert len(_private_names(file, "flopshot.analysis.detect.shading")) == 1
+def test_the_scan_finds_a_private_name(file: str, text: str) -> None:
+    assert _scan(file, text) == ["_x"]
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        # A public name, and a name of Python.
+        (IN_DETECT, "from . import shading\nshading.refine_circle()"),
+        (IN_DETECT, "from .shading import refine_circle as _refine\n_refine()"),
+        (IN_CALIBRATION, "from flopshot.analysis import detect\ndetect.shading.HUBER_DN"),
+        (IN_DETECT, "from . import shading\nshading.__name__"),
+        # A private name of another module, of an object, and of the file itself.
+        (IN_DETECT, "from . import overlap, shading\noverlap._x(shading.Lens)"),
+        (IN_DETECT, "from .overlap import _x"),
+        (IN_CALIBRATION, "from flopshot.analysis.detect import classic\nclassic._x()"),
+        (IN_DETECT, "from . import shading\ndef _x(): ...\n_x()"),
+        (IN_DETECT, "from . import shading\nshading.Lens._x()"),
+        # Another module with the name ``shading``.
+        (IN_CALIBRATION, "from . import shading\nshading._x()"),
+        (IN_CALIBRATION, "from .shading import _x"),
+        (IN_CALIBRATION, "from flopshot.synth import shading\nshading._x()"),
+        # ``shading.py`` uses its own names.
+        ("flopshot/analysis/detect/shading.py", "def _x(): ...\n_x()"),
+        ("flopshot/analysis/detect/shading.py", "from . import shading\nshading._x()"),
+    ],
+)
+def test_the_scan_permits_other_names(file: str, text: str) -> None:
+    assert _scan(file, text) == []
