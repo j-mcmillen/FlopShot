@@ -9,7 +9,14 @@ inputs:
     description: >-
       Frames that no test uses now stay in the joined cache while the renderer sources do not
       change. Above this size, the cache starts again with only the new frames of this run.
-    default: "800"
+    # The runners have processors of different types, and the frames of each type have their own
+    # keys (render_cache.py, matrix_products). Measured on 21 December 2026: 1034 frames, 265 MB
+    # after the first run of all the test files; 1672 frames, 401 MB after the second run. Thus
+    # one complete type is 265 MB or less, and two types are approximately 530 MB or less. The limit
+    # leaves space for a third type or for frames that no test uses now. A restore of 259 MB
+    # took 5 to 9 s: at the limit it is approximately 25 to 40 s in each job. All the caches of
+    # the repository have a limit of 10 GB, and each save is a new entry: 8 entries of this size.
+    default: "1200"
 
 runs:
   using: composite
