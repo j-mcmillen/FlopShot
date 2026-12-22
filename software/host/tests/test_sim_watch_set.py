@@ -3,7 +3,9 @@
 Firmware settings.c ``settings_set``: with the strobe disarmed and the sequencer not IDLE yet,
 the console waits for IDLE (at most 2.5 s) and then does the ``set``. The simulator refused it
 when the line came from the console queue: the thread of the sequencer ran the line, so the
-sequencer could not go to IDLE during the wait.
+sequencer could not go to IDLE during the wait. The wait does not need a ``stop``: a
+``disarm``, a fault or the end of the arm time during a shot also disarms the strobe before the
+sequencer is IDLE.
 """
 
 from __future__ import annotations
@@ -56,3 +58,56 @@ def test_a_watch_set_is_refused_while_armed_and_after_the_longest_wait(
     acks = [i for i in items if isinstance(i, Ack)]
     assert [(a.req, a.ok) for a in acks] == [(1, False), (2, True), (3, False)]
     assert acks[0].text == acks[2].text == cfg.WATCH_IDLE_ONLY
+
+
+def _disarm_in_a_shot(ctl: SimController, cause: str) -> None:
+    ctl.handle_line("@1 trig")
+    time.sleep(0.03)
+    ctl._step()
+    if cause == "disarm":
+        ctl.handle_line("@2 disarm")
+    elif cause == "fault":
+        ctl.inject_fault()
+    else:
+        ctl._arm_end_us = ctl.clock.now_us()
+    ctl._step()
+    assert ctl.seq == "shot" and not ctl.armed
+
+
+@pytest.mark.parametrize("queued", [True, False])
+@pytest.mark.parametrize("cause", ["disarm", "fault", "arm time"])
+def test_a_watch_set_waits_for_the_end_of_a_shot(cause: str, queued: bool) -> None:
+    ctl, items = _controller(0.05)
+    _disarm_in_a_shot(ctl, cause)
+    if queued:
+        ctl._console_until_us = ctl.clock.now_us() + 1000
+    ctl.handle_line("@3 set watch_hz 5")
+    deadline = time.monotonic() + 5
+    while ctl._console and time.monotonic() < deadline:
+        time.sleep(0.002)
+        ctl._step()
+    ack = next(i for i in items if isinstance(i, Ack) and i.req == 3)
+    assert ack.ok and ctl.settings["watch_hz"] == 5
+    idle = next(k for k, i in enumerate(items) if isinstance(i, State) and i.state == "idle")
+    assert idle < items.index(ack)
+
+
+def test_other_settings_do_not_wait_for_the_end_of_a_shot() -> None:
+    ctl, items = _controller(0.05)
+    _disarm_in_a_shot(ctl, "disarm")
+    ctl.handle_line("@3 set lockout_ms 700")
+    assert ctl.seq == "shot" and ctl.settings["lockout_ms"] == 700
+    assert isinstance(items[-1], Ack) and items[-1].ok
+
+
+def test_a_watch_set_in_a_shot_is_refused_after_the_longest_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("flopshot.sim.controller.SET_IDLE_WAIT_S", 0.02)
+    ctl, items = _controller(0.05)
+    ctl.settings["radar_post_ms"] = 5000  # a long shot
+    _disarm_in_a_shot(ctl, "disarm")
+    ctl.handle_line("@3 set watch_hz 5")
+    ack = items[-1]
+    assert isinstance(ack, Ack) and not ack.ok and ack.text == cfg.WATCH_IDLE_ONLY
+    assert ctl.seq == "shot" and ctl.settings["watch_hz"] == 0

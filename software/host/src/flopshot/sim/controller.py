@@ -119,7 +119,8 @@ WATCH_START_DELAY_US = 5000
 #: Firmware 0.5.0: the radar detector listens again 250 ms after a gated detection (only
 #: while the gate is closed).
 RADAR_GATED_HOLDOFF_US = 250_000
-#: Controller link 8.1: a watch ``set`` just after ``stop`` waits up to 2.5 s for IDLE.
+#: Controller link 8.1: the longest wait (s) of a watch ``set`` for IDLE while the strobe is
+#: disarmed (after ``stop``, ``disarm``, a fault or the end of the arm time).
 SET_IDLE_WAIT_S = 2.5
 #: The time from the ack of ``stop`` (or ``disarm``) to the last records of the sequencer.
 STOP_RECORDS_DELAY_S = 0.005
@@ -195,6 +196,8 @@ class _Result:
     #: lock) ``then`` gives the result. The lines that arrive meanwhile wait (one console).
     then: Callable[[], _Result] | None = None
     wait_s: float = 0.0
+    #: The wait ends before ``wait_s`` when the sequencer is IDLE (a watch ``set``).
+    until_idle: bool = False
     #: With ``stop_shot_before_ack``: wait until the shot lines and ``state`` ``idle`` went.
     wait_idle: bool = False
 
@@ -673,8 +676,12 @@ class SimController:
                 return
         if result.then is not None:
             # ball present: the ack comes after the gate opened (a test delay is part of
-            # the wait).
-            time.sleep(result.wait_s + delay)
+            # the wait). A watch 'set' waits for IDLE.
+            if result.until_idle:
+                time.sleep(delay)
+                self._wait_for_idle(gen, result.wait_s)
+            else:
+                time.sleep(result.wait_s + delay)
             with self._lock:
                 if gen != self._boot_gen:
                     return
@@ -685,6 +692,22 @@ class SimController:
             time.sleep(delay)
         with self._lock:
             self._finish_handle(gen, req, word, result)
+
+    def _wait_for_idle(self, gen: int, longest_s: float) -> None:
+        """Wait (without the lock) until the sequencer is IDLE, ``longest_s`` at most. The
+        thread of the sequencer possibly runs this line (``_run_console``), so the steps of the
+        sequencer are done here also."""
+        end = time.monotonic() + longest_s
+        while True:
+            with self._lock:
+                if gen != self._boot_gen:
+                    return
+                self._tick()
+                if self.seq == "idle":
+                    return
+            if time.monotonic() >= end:
+                return
+            time.sleep(self._tick_s)
 
     def _finish_handle(self, gen: int, req: int | None, word: str, result: _Result) -> None:
         """Send the ack now or queue it behind the flash sequence or shot idle (under lock)."""
@@ -1018,21 +1041,15 @@ class SimController:
         watch = args[0] in cfg.WATCH_NAMES and args[0] in self.settings
         if watch and self.armed:
             return _Result(False, cfg.WATCH_IDLE_ONLY)
-        if watch and self._idle_due_us is not None:
-            # Controller link 8.1: after stop, the set waits up to 2.5 s for IDLE.
-            wait = max(0.0, (self._idle_due_us - self.clock.now_us()) / 1e6) + 0.01
-
+        if watch and self.seq != "idle":
+            # Firmware settings.c settings_set: the strobe is disarmed (stop, disarm, a fault or
+            # the end of the arm time) and the sequencer is not IDLE yet: wait for IDLE.
             def later() -> _Result:
-                due = self._idle_due_us
-                if due is not None and self.clock.now_us() >= due:
-                    # The time of IDLE came during the wait. The thread of the sequencer did not
-                    # do it yet (it possibly runs this line: _run_console).
-                    self._idle_now()
-                if self._idle_due_us is not None or self.armed:
+                if self.seq != "idle" or self.armed:
                     return _Result(False, cfg.WATCH_IDLE_ONLY)
                 return self._apply_set(args)
 
-            return _Result(True, "", then=later, wait_s=min(SET_IDLE_WAIT_S, wait))
+            return _Result(True, "", then=later, wait_s=SET_IDLE_WAIT_S, until_idle=True)
         return self._apply_set(args)
 
     def _apply_set(self, args: list[str]) -> _Result:
