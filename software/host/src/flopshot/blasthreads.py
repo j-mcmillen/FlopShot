@@ -11,17 +11,21 @@ Two functions:
   process uses one thread. After the block, the limit is the limit of before. Use it around a
   calculation in a process that also does other work (the camera calibration).
 - ``limit_blas_threads()``: the BLAS library of this process uses one thread until the process
-  ends. Use it at the start of a worker process (the render workers).
+  ends. Use it at the start of a worker process (the render workers), after the import of
+  numpy.
 
-``one_blas_thread()`` can be used in more than one thread at the same time, and a block can be
-in a block. Some builds of the library keep the limit for each thread (OpenBLAS 0.3.34, for a
-thread that is not the main thread), and other builds keep one limit for the full process.
-Thus the outer block of each thread sets the limit in its own thread. When it ends, it sets,
-in its own thread, the limit of before the first block of all the threads. With a library that
-has one limit for the process, a block of another thread that still runs then loses the limit
-until its end: that changes only the speed. The limit cannot stay at one thread after the last
-block. ``threadpoolctl.threadpool_info()`` does not always show a limit of a thread that is
-not the main thread.
+The limit of OpenBLAS is one value for the full process: while a block runs, each thread of the
+process has the limit. ``one_blas_thread()`` can be used in more than one thread at the same
+time, and a block can be in a block. The rules for blocks of more than one thread:
+
+- ``threadpoolctl`` lets only one thread at a time change the limit (its "controlling
+  thread"). A thread gives the control back at the end of its ``threadpool_limits`` context.
+  Thus each outer block enters such a context and leaves one, also when it changed nothing.
+- Each block that ends sets the limit of before the first block of all the threads. A block
+  never sets the limit that it found at its own start: that can be the limit of another block,
+  and it would stay after the last block.
+- Thus, when the blocks of two threads overlap, the block that still runs can lose the limit
+  until its end. That changes only the speed.
 
 The limit changes only the number of threads. A matrix product of one thread and a matrix
 product of more threads can be different in the last bits, thus code whose output is compared
@@ -39,48 +43,67 @@ from threadpoolctl import threadpool_limits
 __all__ = ["limit_blas_threads", "one_blas_thread"]
 
 _LOCK = threading.Lock()
-#: The number of threads that are in a ``one_blas_thread`` block now.
-_THREADS_IN = 0
-#: The limit object of the first of these threads. It knows the limit of before all the blocks.
-_FIRST: threadpool_limits | None = None
-#: True after ``limit_blas_threads``: the limit stays until the process ends.
-_FOR_PROCESS = False
+
+
+class _State:
+    """The state of the module, in one object. The module has no number or flag as a module
+    value: the render cache of the tests compares the module values of each module that a
+    render imports, and a value that changes in a block would look like changed code."""
+
+    def __init__(self) -> None:
+        #: The number of threads that are in a ``one_blas_thread`` block now.
+        self.threads_in = 0
+        #: The limit object of the first of these threads. It knows the limit of before all
+        #: the blocks.
+        self.first: threadpool_limits | None = None
+        #: True after ``limit_blas_threads``: the limit stays until the process ends.
+        self.for_process = False
+
+
+_STATE = _State()
 #: ``depth``: the number of blocks of this thread that run now.
 _LOCAL = threading.local()
 
 
 @contextmanager
 def one_blas_thread() -> Iterator[None]:
-    """In the ``with`` block, the BLAS library uses one thread for the work of this thread."""
-    global _THREADS_IN, _FIRST
+    """In the ``with`` block, the BLAS library of this process uses one thread."""
     depth = getattr(_LOCAL, "depth", 0)
-    _LOCAL.depth = depth + 1
-    first = None
-    if depth == 0:
-        with _LOCK:
-            limit = threadpool_limits(limits=1, user_api="blas")
-            if _THREADS_IN == 0:
-                _FIRST = limit
-            _THREADS_IN += 1
-            first = _FIRST
+    if depth or _STATE.for_process:
+        # A block in a block, or a process with the limit until its end: nothing to set.
+        _LOCAL.depth = depth + 1
+        try:
+            yield
+        finally:
+            _LOCAL.depth = depth
+        return
+    with _LOCK:
+        limit = threadpool_limits(limits=1, user_api="blas")
+        # The start of the context of threadpoolctl: this thread counts as an owner.
+        limit.__enter__()
+        if _STATE.threads_in == 0:
+            _STATE.first = limit
+        _STATE.threads_in += 1
+        first = _STATE.first
+    _LOCAL.depth = 1
     try:
         yield
     finally:
-        _LOCAL.depth = depth
-        if depth == 0:
-            with _LOCK:
-                _THREADS_IN -= 1
-                if _THREADS_IN == 0:
-                    _FIRST = None
-                if not _FOR_PROCESS and first is not None:
-                    first.restore_original_limits()
+        _LOCAL.depth = 0
+        with _LOCK:
+            _STATE.threads_in -= 1
+            if _STATE.threads_in == 0:
+                _STATE.first = None
+            if first is not None and not _STATE.for_process:
+                # The limit of before the first block, and the end of the context of
+                # threadpoolctl for this thread (it gives the control back).
+                first.__exit__(None, None, None)
 
 
 def limit_blas_threads() -> None:
-    """The BLAS library of this process uses one thread until the process ends. Call it in the
-    thread that calculates (a library with a limit for each thread limits only that thread)."""
-    global _FOR_PROCESS
+    """The BLAS library of this process uses one thread until the process ends. Call it after
+    the import of numpy (a library that is loaded later does not get the limit; a second call
+    sets the limit again)."""
     with _LOCK:
-        if not _FOR_PROCESS:
-            _FOR_PROCESS = True
-            threadpool_limits(limits=1, user_api="blas")
+        _STATE.for_process = True
+        threadpool_limits(limits=1, user_api="blas")

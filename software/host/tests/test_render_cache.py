@@ -885,3 +885,28 @@ def test_the_result_of_a_pool_task_is_always_given(
             got_image, got_electrons = out.result(timeout=5)
             assert got_image is image and got_electrons is electrons
         assert len(inners) == 4 and not cache.files()
+
+
+def test_a_session_that_is_written_two_times_uses_the_cache(tmp_path: Path) -> None:
+    """``write_job`` and ``write_session`` run in a ``one_blas_thread`` block
+    (``flopshot.blasthreads``, a module that the renderer imports). The state of that module
+    must not look like changed code to the cache (review of pull request #381)."""
+    from flopshot.synth.sets import jobs
+    from flopshot.synth.sets.build import write_job
+
+    job = jobs(sets=["full-driver"], profiles=["study"], size="ci", distances=[0.5])[0]
+    with render_cache.active(tmp_path / "cache") as cache:
+        assert cache is not None
+        first = write_job(job, tmp_path / "first")
+        renders = cache.counts.renders
+        assert renders > 0
+        assert (cache.counts.hits, cache.counts.not_kept) == (0, 0)
+        assert render_cache.code_is_changed() is None
+        second = write_job(job, tmp_path / "second")
+        assert (cache.counts.renders, cache.counts.hits) == (renders, renders)
+        assert cache.counts.not_kept == 0
+    names = sorted(p.name for p in first.folder.rglob("*.png"))
+    assert names
+    for name in names:
+        a = next(first.folder.rglob(name)).read_bytes()
+        assert a == next(second.folder.rglob(name)).read_bytes()

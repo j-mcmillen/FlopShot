@@ -82,6 +82,7 @@ from typing import Any
 import numpy as np
 
 from flopshot.benchmark.report import LIMIT_TEXT
+from flopshot.benchmark.sessionrun import write_text_atomic
 from flopshot.benchmark.targets import TARGETS
 from flopshot.rotation import angle_deg
 from flopshot.storage.fields import FLASH_KEY
@@ -1349,7 +1350,7 @@ def write_data(
         ("cells.csv", cells_csv(cell_rows(shots))),
         ("run.json", json.dumps(dict(meta), indent=1, sort_keys=True) + "\n"),
     ):
-        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+        write_text_atomic(folder / name, text)
 
 
 def read_data(folder: Path) -> tuple[list[Shot], list[Image], dict[str, Any]]:

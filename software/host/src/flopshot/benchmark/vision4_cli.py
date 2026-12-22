@@ -44,7 +44,7 @@ from typing import Any
 from flopshot.benchmark import vision4
 from flopshot.benchmark.interface import resolve_analysis
 from flopshot.benchmark.runner import run_benchmark
-from flopshot.benchmark.sessionrun import run_sessions
+from flopshot.benchmark.sessionrun import run_sessions, write_text_atomic
 
 RUN_JSON = "run.json"
 SHOTS_CSV = "shots.csv"
@@ -349,9 +349,7 @@ def do_run(args: argparse.Namespace) -> int:
         shots = sorted((s for r in results for s in r["shots"]), key=vision4.sort_key)
         meta = meta_of(complete)
         vision4.write_data(args.data, shots)
-        (args.data / RUN_JSON).write_text(
-            json.dumps(meta, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
-        )
+        write_text_atomic(args.data / RUN_JSON, json.dumps(meta, indent=1, sort_keys=True) + "\n")
         return shots, meta
 
     def done(r: dict[str, Any]) -> None:

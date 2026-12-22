@@ -378,7 +378,7 @@ With b = 150 mm, the two cameras together need 870 pixels at 0.5 m. With b = 60 
 
 The session calibration in the app (task V3-T5) can show the outline of the fixture in the setup preview. If a ball is not fully in the image of each camera, the fixture solver stops with the reason `ball_missing` (section 14.4).
 
-The ball images of the near row have a radius of approximately 58 pixels at 0.5 m. The far row at 0.7 m is at a depth of approximately 0.78 m: its ball images have a radius of approximately 36 pixels. The two values are inside the radius range of the fixture solver.
+The ball images of the near row have a radius of approximately 57 pixels at 0.5 m. The far row at 0.7 m is at a depth of approximately 0.78 m: its ball images have a radius of approximately 36 pixels. The two values are inside the radius range of the fixture solver.
 
 **Radius range of the ball images** (first values; decided by the owner, 21 December 2026, issue #330). The range comes from the depth limits of a ball, 0.40 m (`PAIR_DEPTH_MIN_M`) and 0.90 m (`PAIR_DEPTH_MAX_M`), with a margin:
 
