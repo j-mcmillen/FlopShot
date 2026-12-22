@@ -417,7 +417,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _factory(args: argparse.Namespace) -> TransportFactory:
     """Transports for the target. Each one is wrapped in ``SafeTransport``."""
-    if args.tcp:
+    if args.tcp is not None:  # an empty text is refused by the rule
         spec = args.tcp
         TcpTransport.from_spec(spec)  # check the text now
         return lambda: SafeTransport(TcpTransport.from_spec(spec))

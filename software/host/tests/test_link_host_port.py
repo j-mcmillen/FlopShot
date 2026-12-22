@@ -95,13 +95,33 @@ COMMANDS: dict[str, tuple[Callable[[list[str]], int], str]] = {
 
 @pytest.mark.parametrize("command", COMMANDS)
 @pytest.mark.parametrize(
-    "text", ["localhost", ":7878", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:\u00b2", "::1:7878"]
+    "text",
+    [
+        "",  # given, but empty: not the same as "not given"
+        " ",
+        "localhost",
+        ":7878",
+        "127.0.0.1:0",
+        "127.0.0.1:65536",
+        "127.0.0.1:\u00b2",
+        "::1:7878",
+    ],
 )
 def test_each_command_refuses_the_text_before_it_starts(
-    command: str, text: str, capsys: pytest.CaptureFixture[str]
+    command: str,
+    text: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    def no_serial_port(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the command went to the serial path")
+
+    monkeypatch.setattr("flopshot.link.transport.SerialTransport", no_serial_port)
+    monkeypatch.setattr(check, "SerialTransport", no_serial_port)
     main, option = COMMANDS[command]
     with pytest.raises(SystemExit) as stop:
         main([option, text])
     assert stop.value.code == 2
-    assert "HOST:PORT" in capsys.readouterr().err
+    with pytest.raises(ValueError) as error:
+        parse_host_port(text)
+    assert str(error.value) in capsys.readouterr().err  # the error of this option

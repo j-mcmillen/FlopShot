@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.env:
         print(environment_report())
         return 0
-    if not (args.sim or args.port or args.tcp):
+    if not (args.sim or args.port or args.tcp is not None):
         parser.error("give --sim, --port PORT or --tcp HOST:PORT")
     if args.play is not None and not args.sim:
         from flopshot.sim.play import PLAY_SIM_ONLY
@@ -185,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--speed must be more than 0")
     if args.play_calibration < 0:
         parser.error("--play-calibration must be 0 or more")
-    if args.tcp:
+    if args.tcp is not None:  # an empty text is refused by the rule
         from flopshot.link.transport import parse_host_port
 
         try:
