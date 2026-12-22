@@ -271,6 +271,7 @@ def test_a_request_of_a_disconnected_camera_is_done_at_once(
     host: Host, controls: CameraControls
 ) -> None:
     """Issue #338: only this request. The older one waits for the connect."""
+    controls.first_settings("a", {"gain": 0.0})  # the camera waits for its first frame
     controls.request("a", {"gain": 1.0})
     host.frames.is_connected["a"] = False
     controls.on_disconnected("a")
@@ -290,6 +291,26 @@ def test_a_request_of_a_disconnected_camera_is_done_at_once(
     controls.on_connected("a", None)
     assert _wanted(controls) == [{"gain": 7.0}]
     assert host.jsonl[1:] == [("a", "gain", 0.0, 1.0)]
+
+
+def test_the_settings_are_read_again_after_a_connect(host: Host, controls: CameraControls) -> None:
+    """A change of a camera that is not connected: the first settings are the wanted ones. After
+    the connect and the first frame, they are the ones that the camera has (here: a limit)."""
+    host.frames.is_connected["a"] = False
+    controls.request("a", {"gain": 50.0})
+    settings = controls.settings["a"]
+    assert settings is not None and settings["gain"] == 50.0 and host.writes == 1
+    host.frames.is_connected["a"] = True
+    host.frames.apply("a", {"gain": 10.0})
+    host.frames.pixels["a"] = None
+    controls.on_connected("a", None)
+    controls.on_tick()
+    assert host.writes == 1  # no frame yet
+    host.frames.pixels["a"] = "8-bit grey"
+    controls.on_tick()
+    controls.on_tick()
+    settings = controls.settings["a"]
+    assert settings is not None and settings["gain"] == 10.0 and host.writes == 2
 
 
 @pytest.mark.parametrize(
@@ -366,6 +387,33 @@ def test_a_failed_tune_is_not_repeated_until_the_camera_connects_again(
     controls.on_disconnected("a")
     controls.on_connected("a", None)
     assert host.frames.control_requests == [("a", {"exposure": -6.0})]
+
+
+def test_a_tune_of_a_disconnected_camera_ends_only_its_own_request(
+    host: Host, controls: CameraControls
+) -> None:
+    """The second place of issue #338: the check after the first frame runs when the camera is
+    lost already. The older request waits for the connect."""
+    controls.first_settings("a", {"gain": 0.0})
+    host.frames.controls["a"]["exposure"] = -8.0
+    controls.request("a", {"gain": 1.0})
+    host.frames.is_connected["a"] = False
+    controls.on_disconnected("a")
+    controls.on_tick()
+    assert host.frames.control_requests == [("a", {"gain": 1.0}), ("a", {"exposure": -6.0})]
+    assert _wanted(controls) == [{"gain": 1.0}]
+    assert host.jsonl == [("a", "exposure", -8.0, -6.0)]
+
+
+def test_a_failed_readback_gives_one_warning(host: Host, controls: CameraControls) -> None:
+    """The warning of the tune tells already that the exposure cannot be read."""
+    host.frames.controls["a"]["exposure"] = -8.0
+    controls.check_exposures()
+    host.frames.controls["a"]["exposure"] = None
+    controls.on_applied("a", {"controls": {"exposure": -6.0}})
+    controls.check_exposures()
+    (warning,) = host.texts("warning")
+    assert "was not confirmed (exposure readback is not available)" in warning
 
 
 def test_a_user_exposure_below_the_minimum_sets_nothing(
