@@ -853,13 +853,13 @@ def test_a_test_that_is_slow_in_a_light_run_is_not_a_light_test(tmp_path: Path) 
     first = _junit_of(
         tmp_path / "light-1.xml",
         _light_case("test_cached", 12.5),
-        _light_case("test_at_limit", 1.0),
-        _light_case("test_below", 0.99),
+        _light_case("test_at_limit", tiers.LIGHT_RUN_MAX_S),
+        _light_case("test_below", tiers.LIGHT_RUN_MAX_S - 0.01),
     )
     second = _junit_of(
         tmp_path / "light-2.xml",
         _light_case("test_cached", 0.1),  # the longest time counts
-        _light_case("test_shared", 0.6, shared=0.6),
+        _light_case("test_shared", 0.6, shared=tiers.LIGHT_RUN_MAX_S - 0.6),
     )
     assert len(tiers.make_lists([full])[0]) == len(names)
     light, totals = tiers.make_lists([full], [first, second])
@@ -874,7 +874,7 @@ def test_the_command_times_writes_only_the_light_list(
     monkeypatch.setattr(tiers, "LIGHT_FILE", light)
     monkeypatch.setattr(tiers, "TIMES_FILE", times)
     full = _junit_of(tmp_path / "f.xml", _light_case("test_1", 0.1), _light_case("test_2", 0.1))
-    slow = _junit_of(tmp_path / "l.xml", _light_case("test_1", 3.0))
+    slow = _junit_of(tmp_path / "l.xml", _light_case("test_1", tiers.LIGHT_RUN_MAX_S))
     command = ["times", "--junit", str(full), "--only-light"]
     assert tiers.main([*command, "--light-junit", str(slow)]) == 0
     assert tiers.light_ids(light) == {"tests/test_a.py::test_2"}
@@ -902,14 +902,22 @@ def test_the_light_check_names_the_slow_light_tests(
     marked = _junit_of(tmp_path / "marked.xml", _light_case("test_with_the_mark", 9.0))
     assert tiers.main(["light-check", "--junit", str(fast), str(marked)]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[-1] == "Light tests that took 1.0 s or more in this run: none."
+    assert (
+        out.splitlines()[-1]
+        == f"Light tests that took {tiers.LIGHT_RUN_MAX_S:.1f} s or more in this run: none."
+    )
 
-    slow = _junit_of(tmp_path / "slow.xml", *(_light_case(n, 1.0 + i) for i, n in enumerate(names)))
+    slow = _junit_of(
+        tmp_path / "slow.xml",
+        *(_light_case(n, tiers.LIGHT_RUN_MAX_S + i) for i, n in enumerate(names)),
+    )
     assert tiers.main(["light-check", "--junit", str(slow)]) == 0
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if line.startswith("- ")]
-    assert "1.0 s or more in this run: 25." in out and "--light-junit" in out
-    assert lines[0] == "- 25.0 s `tests/test_a.py::test_24`"
+    assert (
+        f"{tiers.LIGHT_RUN_MAX_S:.1f} s or more in this run: 25." in out and "--light-junit" in out
+    )
+    assert lines[0] == f"- {tiers.LIGHT_RUN_MAX_S + 24:.1f} s `tests/test_a.py::test_24`"
     assert len(lines) == tiers.LIGHT_RUN_LINES + 1 and lines[-1] == "- and 5 more"
 
     bad = tmp_path / "bad.xml"

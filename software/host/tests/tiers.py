@@ -143,11 +143,14 @@ LIGHT_FILE_MAX_S = 1.0
 #: ``times --light-junit`` removes a test from the light list, and ``light-check`` names it, when it
 #: took this time or more in a run of only the light tests. In the full run a test looks fast when
 #: an earlier test of its module, which is not a light test, left a result for it (for example
-#: ``functools.cache``). The limit is not ``LIGHT_MAX_S``: in a light run the first test of a file
-#: also pays for the imports and for each small result that all the tests of the file share, in 4
-#: processes at the same time. With 0.2 s the next test would then be the first one, and so on. 1 s
-#: is the largest time that the rule for the fastest tests of a file permits.
-LIGHT_RUN_MAX_S = LIGHT_FILE_MAX_S
+#: ``functools.cache``). The limit is not ``LIGHT_MAX_S`` and not ``LIGHT_FILE_MAX_S``: in a light
+#: run the first test of a file also pays for the imports and for each small result that all the
+#: tests of the file share (a user interface file: the start of Qt), in 4 processes at the same
+#: time, and the speed of the runners of GitHub is different from run to run. In the light run
+#: 50953296109, 119 tests took 1 s or more, 3 took 2 s or more and none took 3 s or more; with a
+#: limit of 1 s each round would remove the first test of many files, and the next test would then
+#: be the first one. Thus the limit is for a result of some seconds that tests share.
+LIGHT_RUN_MAX_S = 3.0
 LIGHT_RUN_LINES = 20
 #: The time of a test file that is not in ``test_times.json`` (a new file), for the groups.
 DEFAULT_FILE_S = 10.0

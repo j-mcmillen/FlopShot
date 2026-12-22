@@ -1182,7 +1182,7 @@ The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/
 
        uv run python tests/tiers.py times --only-light --junit <files of the full run>
 
-3. The job "Light" of the pull request then runs only the tests of the new list. Its summary names the light tests that took 1 s or more. If there are such tests, download its artifact `junit-light` (the files `junit-light-parallel.xml` and `junit-light-serial.xml`), make the list again without these tests, and push it:
+3. The job "Light" of the pull request then runs only the tests of the new list. Its summary names the light tests that took 3 s or more (the first test of a file also pays for the start of the file, and the runners have different speeds, so the limit is above the limit of the list). If there are such tests, download its artifact `junit-light` (the files `junit-light-parallel.xml` and `junit-light-serial.xml`), make the list again without these tests, and push it:
 
        uv run python tests/tiers.py times --only-light --junit <files of the full run> --light-junit <files of the light run>
 
