@@ -75,14 +75,16 @@ from pathlib import Path
 from flopshot.firmware.esptool_flasher import EsptoolFlasher
 from flopshot.firmware.flasher import BOOT_BUTTON_STEPS, Flasher, FlashError, FlashFailure
 from flopshot.firmware.image import FirmwareImage
-from flopshot.link.check import SafeTransport, UnsafeCommand
+from flopshot.link.check import SafeTransport
 from flopshot.link.client import HELLO_TRIES, LineReceived, LinkClient, LinkConnected, LinkError
-from flopshot.link.protocol import KNOWN_PROTOCOLS, ConsoleText, Hello, parse_request
+from flopshot.link.guard import check_permitted
+from flopshot.link.protocol import KNOWN_PROTOCOLS, ConsoleText, Hello
 from flopshot.link.transport import SerialTransport, Transport
 
 #: The only commands that the update sends. They do not arm and do not flash. ``clock`` is a
 #: part of the handshake of the link client (protocol 2 and later).
 UPDATE_COMMANDS = frozenset({"info", "clock", "status", "shot", "stop"})
+_SENDER = "the firmware update"  # for the messages of the guard
 #: The lowest protocol version that the app accepts (``LinkClient`` default).
 APP_MIN_PROTO = 2
 #: The protocol versions that this app supports.
@@ -361,53 +363,31 @@ class UpdateResult:
 def check_update_line(line: str) -> str:
     """Check a line before it goes to the port: one word of ``UPDATE_COMMANDS``, as a console
     line or as a request ``@<n> <command>``. Raises ``UnsafeCommand``."""
-    if "\r" in line or "\n" in line:
-        raise UnsafeCommand("the firmware update sends one line at a time")
-    command = line
-    if line.startswith("@"):
-        parsed = parse_request(line)
-        if parsed is None:
-            raise UnsafeCommand(f"the firmware update does not send '{line}'")
-        command = parsed[1]
-    words = command.split()
-    if len(words) != 1 or words[0] not in UPDATE_COMMANDS:
-        raise UnsafeCommand(f"the firmware update does not send '{command}'")
-    return line
+    return check_permitted(line, UPDATE_COMMANDS, sender=_SENDER, max_words=1)
 
 
 class UpdateTransport(SafeTransport):
-    """A transport that refuses each line that ``check_update_line`` does not accept."""
+    """A ``SafeTransport`` with the rule of ``check_update_line``."""
 
-    def write_line(self, line: str) -> None:
-        self.inner.write_line(check_update_line(line))
-
-    def _write_bytes(self, data: bytes) -> None:
-        for line in data.decode("utf-8").split("\n"):
-            if line:
-                check_update_line(line)
-        self.inner._write_bytes(data)
+    def __init__(self, inner: Transport) -> None:
+        super().__init__(inner, UPDATE_COMMANDS, sender=_SENDER, max_words=1)
 
 
 # --- The state of the controller ----------------------------------------------------------------
 
 _FW_STROBE = re.compile(r"^State\s+(\S.*?)\s*$", re.M)  # firmware 'status'
 _FW_SEQUENCER = re.compile(r"^Sequencer state\s+(\S+)", re.M)  # firmware 'shot'
-_SIM_STATE = re.compile(r"^state (\w+), arm (\w+)")  # simulated controller 'status'
 
 
 def parse_state(status_text: str | None, shot_text: str | None) -> tuple[str | None, str | None]:
     """The strobe state and the sequencer state (lower case) from the answers of ``status``
     and ``shot``. Firmware (main.c ``cmd_status``, shot.c ``cmd_shot``): "State  armed",
-    "Sequencer state  IDLE". The simulated controller: "state idle, arm none, ..."."""
+    "Sequencer state  IDLE". The simulated controller gives the same lines."""
     strobe = sequencer = None
     if status_text:
         m = _FW_STROBE.search(status_text)
         if m:
             strobe = m.group(1).lower()
-        m = _SIM_STATE.search(status_text)
-        if m:
-            sequencer = m.group(1).lower()
-            strobe = "disarmed" if m.group(2) == "none" else "armed"
     if shot_text:
         m = _FW_SEQUENCER.search(shot_text)
         if m:
