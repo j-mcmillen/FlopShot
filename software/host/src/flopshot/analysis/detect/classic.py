@@ -151,10 +151,10 @@ Steps (all thresholds are first values):
    most one place of the start does not show the shading of a lit sphere (``overlap.unshaded``),
    for at most ``OVERLAP_FITS_MAX`` (3) regions of a frame.
    Version 1.9.0 (issue #370): the start (stage 1) stops early for an area that is not a chain
-   (too narrow for a ball image, or discs with a very large radius: ``overlap._outline_start``).
-   If the circles of step 10 do not explain the region before their refinement
-   (``_step_12_first``), step 12 runs first, and the refinements run only if step 12 gives no
-   result.
+   (too narrow for a ball image, or discs with a very large radius and no start before them that
+   passes the gates: ``overlap._outline_start``). If the circles of step 10 do not explain the
+   region before their refinement, or if there is no circle (``_step_12_first``), step 12 runs
+   first, and the refinements run only if step 12 gives no result.
 
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
@@ -441,13 +441,18 @@ OVERLAP_UNSHADED_MAX = 1
 #: one frame get stage 2 (in the order of the regions; the others keep the observations of
 #: step 10): a slow shot has one chain in a frame.
 OVERLAP_START_RADIUS_MARGIN = 0.2
+OVERLAP_FITS_MAX = 3
 #: Step 12 runs before the refinements of step 10 (version 1.9.0, issue #370; ``_step_12_first``)
 #: if the circles of step 10 leave more than this x pi r^2 of the region outside before their
 #: refinement. Larger than ``MERGED_OUTSIDE_MAX``, because the refinement can make a circle
-#: larger: a region that step 10 explains after it had up to 0.098 before it (vision-design.md,
-#: section 7.3, step 12). Step 12 must not replace the observations of such a region.
+#: larger. The margin of the limit is small: regions that step 10 explains after the refinement,
+#: and for which step 12 also has a result, had up to 0.117 before it, and two had more than the
+#: limit (0.156 and 0.166; the review of pull request #393, 4140 frames). For such a region step
+#: 12 replaces the result of step 10. This is rare. It occurs for the ball at rest with a first
+#: moving image approximately 0.1 to 0.4 ball diameters from it, and it is the case in which the
+#: output of version 1.9.0 can be different from version 1.8.0. In the frames that were compared
+#: the ball at rest of step 12 was usually better (vision-design.md, section 7.3, step 12).
 STEP_12_FIRST_OUTSIDE = 0.12
-OVERLAP_FITS_MAX = 3
 #: The boxes for the associate step (``occluder``): the rule of the club head of detector
 #: 1.2.0, 2 ball images or more, confidence 0.5.
 OCCLUDER_MIN_BALL_AREAS = 2.0
@@ -1406,8 +1411,9 @@ def _step_12_first(
     rule of ``_needs_overlap_fit`` with the circles before their refinement (the circles of the
     search and the circle of step 5; r: the largest radius of the circles) and a larger limit:
     they leave more than ``STEP_12_FIRST_OUTSIDE`` x pi r^2 of the region pixels outside. The
-    refinement moves a circle of a ball image only a little, thus step 10 does not explain such a
-    region, and step 12 can replace its observations. A circle that the edge of the frame cuts:
+    refinement moves a circle of a ball image only a little, thus step 10 usually does not explain
+    such a region, and step 12 can replace its observations (the rare other case: see the
+    limit). True also if steps 5 and 10 found no circle. A circle that the edge of the frame cuts:
     false (step 12 refuses a cut disc)."""
     if region.area_px < OVERLAP_MIN_AREA_FACTOR * math.pi * context.ball_r_min_px**2:
         return False
