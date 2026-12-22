@@ -12,14 +12,28 @@
 **The identity of a request.** Each request (``ControlRequest``) has its own ``number``, and the
 manager removes a request only by this number, never by a position in the list. The camera
 service does not know the number. It gives one ``controls`` event (or one ``error`` event) for
-each request, with the controls of the request in ``detail["controls"]``. The manager finds the
-oldest request with these controls. An event with controls that no request has belongs to no
-request: the settings are read again, and no request is removed. An event without the controls
-(the camera refused the kept controls at the open) belongs to the oldest request.
+each change that it does on an open camera, with the controls in ``detail["controls"]``. The
+manager finds the oldest request with these controls. An event with controls that no request has
+belongs to no request: the settings are read again, and no request is removed. An event without
+the controls (the camera refused the kept controls at the open) belongs to the oldest request.
+
+**The older requests.** The camera service does the changes of one camera in the order in which
+it got them, in one thread. Thus, after the event of a request, an older request of the same
+camera can get no event any more. The manager ends it then, before the request of the event, with
+the settings that the service read back. A request that stays would stop the automatic exposure.
+
+**The limit.** The service can give an event for a request that is done already: the camera was
+not connected at the request, but it opened before the service read the change. If a later
+request has equal controls, the manager gives the event to that request, because the event has no
+number. That request, and the older ones, then end too early, with the settings of that moment:
+a change can get a wrong old value or no ``settings`` event, and an automatic exposure can give a
+false warning. The later event belongs to no request, and the settings are read again. Thus the
+last settings in session.json are correct, and the exposure is checked again.
 
 A request ends in one of these ways:
 
-- the camera is connected: the ``controls`` event or the ``error`` event of the service;
+- the camera is connected: the ``controls`` event or the ``error`` event of the service, or the
+  event of a later request of the camera;
 - the camera is not connected at the request: at once (the service keeps the controls and sets
   them when it opens the camera);
 - the camera disconnected before the event: at the next ``connected`` event.
@@ -134,12 +148,14 @@ class CameraControls:
     def on_applied(self, camera: CameraId, detail: Mapping[str, Any]) -> None:
         """The ``controls`` event of the camera service."""
         request = self._request_of(camera, detail)
+        self._end_older(camera, request)
         self._done(camera, request)
         self._check_after_apply(camera, request)
 
     def on_failed(self, camera: CameraId, detail: Mapping[str, Any], text: str) -> None:
         """The ``error`` event of the camera service for controls: no settings event."""
         request = self._request_of(camera, detail)
+        self._end_older(camera, request)
         if request is not None:
             self._remove(camera, request)
         self._check_after_failure(camera, request, detail.get("error") or text)
@@ -252,15 +268,29 @@ class CameraControls:
             return requests[0] if requests else None
         return next((r for r in requests if r.wanted == controls), None)
 
+    def _end_older(self, camera: CameraId, request: ControlRequest | None) -> None:
+        """End the requests before ``request`` that can get no event any more, the oldest first
+        (see the module text). ``request`` None: an event of no request ends nothing."""
+        if request is None:
+            return
+        for older in self.pending(camera):
+            if older.number < request.number and not older.at_connect:
+                self._done(camera, older, no_event=True)
+                self._check_after_apply(camera, older)
+
     def _remove(self, camera: CameraId, request: ControlRequest) -> None:
         self._requests[camera] = [r for r in self._requests[camera] if r.number != request.number]
 
-    def _done(self, camera: CameraId, request: ControlRequest | None) -> None:
+    def _done(
+        self, camera: CameraId, request: ControlRequest | None, *, no_event: bool = False
+    ) -> None:
         """events.jsonl ``settings`` events and session.json ``cameras.<x>.settings``.
 
         A connected camera: the settings that the camera service read back. A camera that is
         not connected: the last settings with the wanted controls (set at the connect).
         ``request`` None: an event without a request. Only session.json is written.
+        ``no_event``: a request of a connected camera that got no event. It is not known if the
+        camera took it: a control that the service did not read back gives no settings event.
         """
         host = self._host
         if request is not None:
@@ -272,6 +302,8 @@ class CameraControls:
         if not connected:
             settings.update(wanted)
         for name, value in wanted.items():
+            if no_event and name not in settings:
+                continue
             new = value if not connected else settings.get(name, value)
             if before.get(name) != new:
                 host.jsonl_camera_setting(camera, name, before.get(name), new)

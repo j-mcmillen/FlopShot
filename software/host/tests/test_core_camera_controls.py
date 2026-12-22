@@ -3,12 +3,16 @@ that keeps the outputs, and the fake cameras of the core rig."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
-from core_rig import FakeFrames
+from core_rig import FakeFrames, Rig
 
 from flopshot.cameras.interface import CameraId, CameraMode
+from flopshot.cameras.service import CameraEvent
+from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.controls import CameraControls
 from flopshot.sim import settings as sim_settings
@@ -111,14 +115,118 @@ def test_each_request_has_its_own_number(controls: CameraControls) -> None:
 
 
 def test_an_event_ends_the_request_with_its_controls(host: Host, controls: CameraControls) -> None:
-    """Not the oldest request: the event names the controls."""
+    """The camera service gives the events in the order of the requests: a refused change and
+    then a change that the camera took."""
+    controls.request("a", {"gain": 1.0})
+    controls.request("a", {"brightness": 2.0})
+    controls.on_failed("a", {"what": "controls", "controls": {"gain": 1.0}}, "not set")
+    assert _wanted(controls) == [{"brightness": 2.0}] and host.jsonl == []
+    host.frames.apply("a", {"brightness": 2.0})
+    controls.on_applied("a", {"controls": {"brightness": 2.0}})
+    assert controls.pending("a") == () and host.jsonl == [("a", "brightness", None, 2.0)]
+
+
+@pytest.mark.parametrize("result", ["controls", "error"])
+def test_an_event_ends_the_older_requests_without_an_event(
+    host: Host, controls: CameraControls, result: str
+) -> None:
+    """The service does the commands in their order: after the event of a request, an older
+    request can get no event. It ends with the settings that the service read back, before the
+    request of the event. A later request waits, and the other camera does not change."""
+    controls.request("b", {"gain": 1.0})
+    controls.request("a", {"exposure": -5.0})
+    controls.request("a", {"brightness": 3.0})
     controls.request("a", {"gain": 1.0})
     controls.request("a", {"gain": 2.0})
-    controls.on_failed("a", {"what": "controls", "controls": {"gain": 2.0}}, "not set")
-    assert _wanted(controls) == [{"gain": 1.0}]
-    host.frames.apply("a", {"gain": 1.0})
+    host.frames.apply("a", {"exposure": -5.0, "brightness": 2.0})  # the camera has a limit
+    if result == "controls":
+        host.frames.apply("a", {"gain": 1.0})
+        controls.on_applied("a", {"controls": {"gain": 1.0}})
+    else:
+        controls.on_failed("a", {"what": "controls", "controls": {"gain": 1.0}}, "not set")
+    assert _wanted(controls) == [{"gain": 2.0}]
+    assert _wanted(controls, "b") == [{"gain": 1.0}]
+    older = [("a", "exposure", -6.0, -5.0), ("a", "brightness", None, 2.0)]
+    assert host.jsonl == older + ([("a", "gain", 0.0, 1.0)] if result == "controls" else [])
+    settings = controls.settings["a"]
+    assert settings is not None and settings["exposure"] == -5.0 and settings["brightness"] == 2.0
+
+
+def test_an_older_request_with_an_unknown_control_gives_no_settings_event(
+    host: Host, controls: CameraControls
+) -> None:
+    """The camera possibly refused it: only the settings that the service read back count."""
+    controls.request("a", {"exposure": -5.0, "unknown": 1.0})
+    controls.request("a", {"gain": 1.0})
+    host.frames.apply("a", {"exposure": -5.0, "gain": 1.0})
     controls.on_applied("a", {"controls": {"gain": 1.0}})
-    assert controls.pending("a") == () and host.jsonl == [("a", "gain", 0.0, 1.0)]
+    assert controls.pending("a") == ()
+    assert host.jsonl == [("a", "exposure", -6.0, -5.0), ("a", "gain", 0.0, 1.0)]
+
+
+def test_a_lost_event_does_not_stop_the_exposure_tune(host: Host, controls: CameraControls) -> None:
+    """The effect of issue #338 with another cause: the event of an exposure never comes."""
+    controls.request("a", {"exposure": -5.0})
+    host.frames.apply("a", {"exposure": -5.0})  # its event is lost
+    for gain in (1.0, 2.0, 3.0):
+        controls.request("a", {"gain": gain})
+        host.frames.apply("a", {"gain": gain})
+        controls.on_applied("a", {"controls": {"gain": gain}})
+        assert controls.pending("a") == ()
+    assert host.jsonl == [
+        ("a", "exposure", -6.0, -5.0),
+        ("a", "gain", 0.0, 1.0),
+        ("a", "gain", 1.0, 2.0),
+        ("a", "gain", 2.0, 3.0),
+    ]
+    host.frames.control_requests.clear()
+    host.frames.controls["a"]["exposure"] = -8.0
+    controls.check_exposures()
+    assert host.frames.control_requests == [("a", {"exposure": -6.0})]
+
+
+def test_a_tune_with_a_lost_event_gets_its_readback_check(
+    host: Host, controls: CameraControls
+) -> None:
+    """The later event ends the tune as its own event does: one warning and no retry if the
+    readback is too short."""
+    host.frames.controls["a"]["exposure"] = -8.0
+    controls.check_exposures()
+    controls.request("a", {"gain": 1.0})
+    host.frames.apply("a", {"gain": 1.0})  # the camera did not take the exposure
+    controls.on_applied("a", {"controls": {"gain": 1.0}})
+    controls.check_exposures()
+    assert controls.pending("a") == ()
+    (warning,) = host.texts("warning")
+    assert "was not confirmed" in warning
+    assert host.frames.control_requests == [("a", {"exposure": -6.0}), ("a", {"gain": 1.0})]
+
+
+def test_the_last_gain_is_correct_after_a_change_during_the_open(tmp_path: Path) -> None:
+    """The camera opens during the request of gain 1: this request is done at once, and its
+    event comes later, with the same controls as the last request. The manager cannot know
+    that (see the module text), but the values that are written last are correct."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    waiting: list[dict[str, float]] = []
+    rig.frames.set_controls = lambda _camera, c: waiting.append(dict(c))  # type: ignore[method-assign]
+    rig.frames.is_connected["a"] = False
+    rig.core.handle(CameraEvent("a", "disconnected", 1, "Camera A is disconnected."))
+    rig.core.handle(cmd.SetCameraControls("a", {"gain": 1.0}))
+    rig.frames.is_connected["a"] = True
+    detail = {"settings": rig.frames.settings("a"), "mode": "trigger"}
+    rig.core.handle(CameraEvent("a", "connected", 2, "Camera A is connected.", detail))
+    for gain in (2.0, 1.0):
+        rig.core.handle(cmd.SetCameraControls("a", {"gain": gain}))
+    assert [c["gain"] for c in waiting] == [1.0, 2.0, 1.0]
+    for wanted in waiting:  # the camera thread: each change, then its event
+        rig.frames.controls["a"].update(wanted)
+        rig.core.handle(CameraEvent("a", "controls", 3, "controls set", {"controls": dict(wanted)}))
+    assert rig.core.controls.pending("a") == ()
+    gains = [e for e in rig.jsonl() if e["type"] == "settings" and e["name"] == "gain"]
+    assert gains[-1]["new"] == 1.0
+    info = json.loads((rig.session.folder / "session.json").read_text(encoding="utf-8"))
+    assert info["cameras"]["a"]["settings"]["gain"] == 1.0
 
 
 def test_an_event_of_no_request_removes_no_request(host: Host, controls: CameraControls) -> None:
