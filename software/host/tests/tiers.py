@@ -19,6 +19,11 @@ Commands (run them in ``software/host``)::
     python tests/tiers.py times --junit <file.xml> [...]       makes the lists again
     python tests/tiers.py times --only-times --output <path> --junit <file.xml> [...]
                                                                makes only the file of the times
+    python tests/tiers.py times --only-light --junit <file.xml> [...] --light-junit <file.xml> [...]
+                                                               makes only the light list, without
+                                                               the tests that are slow in runs of
+                                                               only the light tests
+    python tests/tiers.py light-check --junit <file.xml> [...] the slow tests of a light run
     python tests/tiers.py stale --junit <file.xml> [...]       compares the lists with a run
 
 **Parallel and serial test files** (issue #350). A serial test file can load ``PySide6``, directly
@@ -37,10 +42,13 @@ How ``select`` finds the test files of a change:
    inside a function). This gives, for each test file, all the modules that it can load.
 2. A changed module selects each test file that can load it. A changed test file selects itself
    and each test file that imports it. A changed helper module of ``tests`` selects each test
-   file that imports it (also ``helpers.py``). A module of ``tests`` that ``conftest.py`` imports
-   counts for each test file. The modules of the app that ``conftest.py`` imports count for no
-   test file, also not for a test file that imports a name from ``conftest.py``: a test file that
-   uses a fixture of ``conftest.py`` loads the part of the app itself (``dependencies``).
+   file that imports it (also ``helpers.py``). A module of ``tests`` that ``conftest.py`` can load,
+   directly or through other modules of ``tests``, counts for each test file. The modules of the
+   app that ``conftest.py`` imports count for no test file, also not for a test file that imports
+   a name from ``conftest.py``: a test file that uses a fixture of ``conftest.py`` loads the part
+   of the app itself (``dependencies``).
+   Each change of a Python file of ``tests`` also selects ``PATH_CHECK`` (``test_tiers.py``): its
+   check of the paths reads all of these files (rule 6).
 2a. A changed module of ``src/flopshot`` that no test file can load (for example a new module
    that only a command runs) selects the test files of its nearest package: the module itself if
    it is a package, then each package above it, down to the package below ``flopshot``. A test
@@ -77,10 +85,21 @@ How ``example_readers`` finds a path (``outside_paths``): it computes the path e
 Python files of ``tests`` that start from ``__file__`` (``Path(__file__).resolve().parents[2] /
 "docs"``), also through a name of the module and a name that comes from another module of
 ``tests``. A test of ``test_tiers.py`` uses the same function: each path out of ``software/host``
-must have an entry in rule 6 or 6a, or select all test files by rule 4 (``ALL_PREFIXES``), and a
-path that the function cannot compute is an error. It does not see a path that a module of
-``src/flopshot`` makes, a path from the current folder, or the name of a file that a function gets
-as an argument.
+must have an entry in rule 6 or 6a, or select all test files by rule 4 (``ALL_PREFIXES``). The
+test also fails for a path that starts from ``__file__`` or from a computed folder out of
+``software/host`` and goes on with a part that the function cannot compute, and for
+``parents[...]`` with an index that is not a number.
+
+The function does not see these paths. The test then does NOT fail, thus add the entry by hand:
+
+- a path that a module of ``src/flopshot`` makes (``default_root()``, ``flopshot.__file__``);
+- a path from the current folder, or the name of a file that a function gets as an argument;
+- a path that leaves ``software/host`` in a part that is not computed: ``HOST / name`` with ``..``
+  in ``name``, a text (``f"{HOST}/../docs"``, ``str(HOST) + "/../docs"``) or a pattern
+  (``HOST.glob("../docs/*.md")``);
+- a path from pytest (``request.path``, ``rootpath``) or from ``__spec__``;
+- a name from ``import *`` or from ``globals()``, and the earlier value of a name of the module that
+  is defined two times.
 
 Limits of the method. It sees an import by name at run time only when the module name is a
 text constant. It does not see a subprocess, and not the packages above an imported module
@@ -121,6 +140,15 @@ SHARED_SETUP = "shared_setup_s"
 #: below ``LIGHT_FILE_MAX_S``.
 LIGHT_PER_FILE = 3
 LIGHT_FILE_MAX_S = 1.0
+#: ``times --light-junit`` removes a test from the light list, and ``light-check`` names it, when it
+#: took this time or more in a run of only the light tests. In the full run a test looks fast when
+#: an earlier test of its module, which is not a light test, left a result for it (for example
+#: ``functools.cache``). The limit is not ``LIGHT_MAX_S``: in a light run the first test of a file
+#: also pays for the imports and for each small result that all the tests of the file share, in 4
+#: processes at the same time. With 0.2 s the next test would then be the first one, and so on. 1 s
+#: is the largest time that the rule for the fastest tests of a file permits.
+LIGHT_RUN_MAX_S = LIGHT_FILE_MAX_S
+LIGHT_RUN_LINES = 20
 #: The time of a test file that is not in ``test_times.json`` (a new file), for the groups.
 DEFAULT_FILE_S = 10.0
 #: The number of worker processes of ``pytest -n`` for the parallel test files (the workflows).
@@ -160,6 +188,8 @@ READ_BY_TESTS = {
     ),
     # The path comes from the command of the study (``default_out``), not from the test file.
     "software/docs/vision-flash-pattern-study/contract.md": ("test_flashpattern_study.py",),
+    # The same: ``default_root`` of the tables of the study.
+    "software/docs/vision-marking-pattern-study/ci/": ("test_study_marking_tables.py",),
 }
 #: The examples of the documents, and the example record in them that many tests read.
 EXAMPLES = "software/docs/examples/"
@@ -172,6 +202,9 @@ EXAMPLE_MAKER = "make_example.py"
 DATA_FOLDERS = {
     "flopshot/analysis/patterns": "flopshot/analysis/pattern.py",
 }
+#: The test file whose check of the paths reads each Python file of ``tests``. Each change of such a
+#: file selects it.
+PATH_CHECK = "test_tiers.py"
 #: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
 #: A changed data file selects each test file that imports this module.
 DATA_READER = "core_set"
@@ -311,13 +344,18 @@ def dependencies() -> dict[str, frozenset[str]]:
     direct = {name: _imports(path, name, known) for name, path in known.items()}
 
     # Each test file can use the fixtures of conftest.py. The modules of tests/ that conftest.py
-    # imports (also inside a fixture: the arm command check of test_core_safety) thus count for
-    # each test file. The modules of the app that conftest.py imports do not: a test file that
-    # uses such a fixture imports the simulated controller and the link itself (review of the
-    # tiers, 12 December 2026), and with them each change of those parts would select all files.
-    # For the same reason the imports of conftest.py are not followed for a test file that
-    # imports a name from it (``ClientFactory``). A test of test_tiers.py checks these files.
-    shared = {dep for dep in direct.get("conftest", ()) if not dep.startswith("flopshot")}
+    # can load through modules of tests/ (also inside a fixture: the arm command check of
+    # test_core_safety, which imports core_rig) thus count for each test file. The modules of the
+    # app that conftest.py imports do not: a test file that uses such a fixture imports the
+    # simulated controller and the link itself (review of the tiers, 12 December 2026), and with
+    # them each change of those parts would select all files. For the same reason the imports of
+    # conftest.py are not followed for a test file that imports a name from it
+    # (``ClientFactory``). A test of test_tiers.py checks these files.
+    of_tests = {
+        name: {dep for dep in deps if not dep.startswith(TOP_PACKAGE)}
+        for name, deps in direct.items()
+    }
+    shared = closure("conftest", of_tests)
     out: dict[str, frozenset[str]] = {}
     for name in known:
         if name.startswith("test_"):
@@ -399,10 +437,12 @@ class _Paths:
             of, index = node.value, node.slice
             if isinstance(of, ast.Attribute) and of.attr == "parents":
                 base = self.value(of.value)
-                if isinstance(base, Path) and isinstance(index, ast.Constant):
-                    parents = base.parents
-                    if isinstance(index.value, int) and index.value < len(parents):
-                        return parents[index.value]
+                number = index.value if isinstance(index, ast.Constant) else None
+                if isinstance(base, Path) and base.is_absolute():
+                    if not isinstance(number, int):
+                        return _Partial(REPO)  # the check then cannot follow the path
+                    if number < len(base.parents):
+                        return base.parents[number]
             return None
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id == "Path" and node.args:
@@ -607,8 +647,7 @@ def select(changed: list[str]) -> tuple[list[str], str]:
         elif rel.parts[:1] == ("tests",) and len(rel.parts) == 2 and p.suffix == ".py":
             # A test file runs itself. Other test files and conftest.py can import it, as they
             # import a helper module.
-            if p.name in tests:
-                chosen.add(p.name)
+            chosen |= {p.name, PATH_CHECK} & set(tests)
             changed_modules.add(p.stem)
         elif rel.parts[:2] == ("tests", "data"):
             # A data file of the tests (the core set of frames) counts as its reader.
@@ -718,6 +757,11 @@ class Case:
     #: test made (the property ``SHARED_SETUP`` of ``conftest.py``). 0 without the property.
     shared: float = 0.0
 
+    @property
+    def alone(self) -> float:
+        """The time that the test takes alone, as far as the run shows it."""
+        return self.seconds + self.shared
+
 
 def _junit(path: Path) -> list[Case]:
     out: list[Case] = []
@@ -755,10 +799,24 @@ def timed_tests(path: Path) -> frozenset[str]:
     return frozenset(out)
 
 
-def make_lists(junit: list[Path]) -> tuple[list[str], dict[str, float]]:
+def slow_light_tests(cases: Iterable[Case]) -> dict[str, float]:
+    """The tests of a run of only the light tests that took ``LIGHT_RUN_MAX_S`` or more, with their
+    time, the slowest first. With more than one run, the longest time of a test counts."""
+    slow: dict[str, float] = {}
+    for case in cases:
+        if case.alone >= LIGHT_RUN_MAX_S:
+            slow[case.nodeid] = max(case.alone, slow.get(case.nodeid, 0.0))
+    return dict(sorted(slow.items(), key=lambda item: (-item[1], item[0])))
+
+
+def make_lists(
+    junit: list[Path], light_junit: Iterable[Path] = ()
+) -> tuple[list[str], dict[str, float]]:
     """The light list and the time of each file from a full run (one JUnit file or more). The
     setup time of a shared fixture counts for each test that uses it in the rule of the light
-    list, and one time in the time of the file."""
+    list, and one time in the time of the file. ``light_junit``: the files of runs of only the
+    light tests. A test that is slow there (``slow_light_tests``) is not in the list; a test that
+    is not in these runs stays."""
     by_file: dict[str, list[tuple[float, str]]] = defaultdict(list)
     totals: dict[str, float] = defaultdict(float)
     timed: dict[str, frozenset[str]] = {}
@@ -769,12 +827,13 @@ def make_lists(junit: list[Path]) -> tuple[list[str], dict[str, float]]:
             timed[file] = timed_tests(TESTS / file)
         function = case.nodeid.rpartition("::")[2].partition("[")[0]
         if not case.skipped and function not in timed[file]:
-            by_file[file].append((case.seconds + case.shared, case.nodeid))
+            by_file[file].append((case.alone, case.nodeid))
     light: set[str] = set()
     for cases in by_file.values():
         cases.sort()
         light |= {n for s, n in cases if s < LIGHT_MAX_S}
         light |= {n for s, n in cases[:LIGHT_PER_FILE] if s < LIGHT_FILE_MAX_S}
+    light -= set(slow_light_tests(case for path in light_junit for case in _junit(path)))
     return sorted(light), {f: round(t, 1) for f, t in sorted(totals.items())}
 
 
@@ -844,18 +903,56 @@ def _cmd_files(args: argparse.Namespace) -> int:
 
 
 def _cmd_times(args: argparse.Namespace) -> int:
-    light, totals = make_lists([Path(path) for path in args.junit])
+    light, totals = make_lists(
+        [Path(path) for path in args.junit], [Path(path) for path in args.light_junit]
+    )
     header = (
         "# The light tests (tests/tiers.py). Made by: python tests/tiers.py times --junit <file>\n"
         "# from a full run. Do not change this file by hand.\n"
     )
-    text = json.dumps(totals, indent=1) + "\n"
-    Path(args.output or TIMES_FILE).write_text(text, encoding="utf-8", newline="\n")
-    done = f"{len(totals)} files, {sum(totals.values()):.0f} s"
+    done = []
     if not args.only_times:
         LIGHT_FILE.write_text(header + "\n".join(light) + "\n", encoding="utf-8", newline="\n")
-        done = f"{len(light)} light tests, {done}"
-    print(done)
+        done.append(f"{len(light)} light tests")
+    if not args.only_light:
+        text = json.dumps(totals, indent=1) + "\n"
+        Path(args.output or TIMES_FILE).write_text(text, encoding="utf-8", newline="\n")
+        done.append(f"{len(totals)} files, {sum(totals.values()):.0f} s")
+    print(", ".join(done))
+    return 0
+
+
+def _cmd_light_check(args: argparse.Namespace) -> int:
+    """The slow light tests of a run of only the light tests, as Markdown for the summary of a job.
+    Information only: also a file that cannot be read is no error. A test with the mark ``light``
+    in its file is not in the light list, thus it is not named."""
+    cases: list[Case] = []
+    print("### Slow light tests")
+    print()
+    for path in args.junit:
+        try:
+            cases += _junit(Path(path))
+        except (OSError, ET.ParseError):
+            print(f"The file `{path}` cannot be read: its tests were not examined.")
+            print()
+    light = light_ids()
+    slow = {n: s for n, s in slow_light_tests(cases).items() if n in light}
+    limit = f"{LIGHT_RUN_MAX_S:.1f} s"
+    if not slow:
+        print(f"Light tests that took {limit} or more in this run: none.")
+        return 0
+    print(f"Light tests that took {limit} or more in this run: {len(slow)}.")
+    print()
+    for nodeid, seconds in list(slow.items())[:LIGHT_RUN_LINES]:
+        print(f"- {seconds:.1f} s `{nodeid}`")
+    if len(slow) > LIGHT_RUN_LINES:
+        print(f"- and {len(slow) - LIGHT_RUN_LINES} more")
+    print()
+    print(
+        "Make the light list again without them: `python tests/tiers.py times --only-light --junit "
+        "<files of the full run> --light-junit <files of the light runs>` "
+        '(software/host/README.md, "The tiers of the tests").'
+    )
     return 0
 
 
@@ -899,9 +996,9 @@ def _cmd_stale(args: argparse.Namespace) -> int:
     light = light_ids()
     ran = {case.nodeid for case in cases}
     slow = sorted(
-        (case.seconds + case.shared, case.nodeid)
+        (case.alone, case.nodeid)
         for case in cases
-        if case.nodeid in light and case.seconds + case.shared >= 5 * LIGHT_MAX_S
+        if case.nodeid in light and case.alone >= 5 * LIGHT_MAX_S
     )
     files = {n.partition("::")[0].removeprefix("tests/") for n in ran}
     without = sorted(f for f in files if not any(n.startswith(f"tests/{f}::") for n in light))
@@ -938,13 +1035,28 @@ def main(argv: list[str] | None = None) -> int:
     fil.set_defaults(run=_cmd_files)
     tim = sub.add_parser("times", help="make light_tests.txt and test_times.json from a full run")
     tim.add_argument("--junit", required=True, nargs="+")
-    tim.add_argument("--only-times", action="store_true", help="do not write light_tests.txt")
+    only = tim.add_mutually_exclusive_group()
+    only.add_argument("--only-times", action="store_true", help="do not write light_tests.txt")
+    only.add_argument("--only-light", action="store_true", help="do not write test_times.json")
     tim.add_argument("--output", help="where to write the times (default: tests/test_times.json)")
+    tim.add_argument(
+        "--light-junit",
+        nargs="+",
+        default=[],
+        help="runs of only the light tests: a test that is slow there is not a light test",
+    )
     tim.set_defaults(run=_cmd_times)
+    che = sub.add_parser("light-check", help="the slow tests of a run of only the light tests")
+    che.add_argument("--junit", required=True, nargs="+")
+    che.set_defaults(run=_cmd_light_check)
     sta = sub.add_parser("stale", help="compare the lists with a full run")
     sta.add_argument("--junit", required=True, nargs="+")
     sta.set_defaults(run=_cmd_stale)
     args = parser.parse_args(argv)
+    if args.command == "times" and args.only_light and args.output:
+        parser.error("--output is the file of the times: --only-light does not write it")
+    if args.command == "times" and args.only_times and args.light_junit:
+        parser.error("--light-junit is for the light list: --only-times does not write it")
     return int(args.run(args))
 
 

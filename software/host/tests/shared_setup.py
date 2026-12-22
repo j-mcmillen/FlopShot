@@ -13,7 +13,8 @@ fixtures, and the property goes to the JUnit file with the report of the test.
 
 Limits. A fixture that a test asks for with ``request.getfixturevalue`` counts only in the test that
 makes it. The setup time of a value that is not a fixture (for example a ``functools.cache`` of the
-test module) does not count.
+test module) does not count here: a run of only the light tests finds such a test
+(``tiers.py light-check`` and ``tiers.py times --light-junit``).
 """
 
 from __future__ import annotations

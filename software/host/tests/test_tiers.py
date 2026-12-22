@@ -12,6 +12,16 @@ import yaml
 HOST = "software/host/"
 
 
+@pytest.fixture(scope="module", autouse=True)
+def import_graph() -> None:
+    """Reads all the modules before the first test. Almost each test of this file uses these kept
+    results (``functools.cache``). In a fixture, their time counts for each test in the rule of
+    the light list (``shared_setup.py``), and not only for the test that is the first one."""
+    tiers.dependencies()
+    tiers.serial_files()
+    tiers.outside_paths()
+
+
 @pytest.fixture(scope="module")
 def all_files() -> list[str]:
     return tiers.all_test_files()
@@ -159,7 +169,9 @@ def test_the_paths_of_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         "    Path('relative') / 'g'\n"
         "    ROOT / name\n"
         "    rig.DOCS / f'{name}.csv' / 'h'\n"
-        "    os.path.dirname(__file__)\n",
+        "    os.path.dirname(__file__)\n"
+        "    HERE.parents[name] / 'docs'\n"
+        "    HERE.parents[1]\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(tiers, "REPO", tmp_path)
@@ -176,6 +188,8 @@ def test_the_paths_of_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         (15, "", False),
         (16, "software/docs", False),
         (17, "", False),
+        (18, "", False),
+        (19, "", True),
     ]
 
 
@@ -316,8 +330,35 @@ def test_a_change_that_the_imports_do_not_show_selects_all_tests(
 
 
 def test_a_changed_test_file_selects_itself() -> None:
-    files, _ = tiers.select([HOST + "tests/test_tiers.py"])
-    assert files == ["test_tiers.py"]
+    files, _ = tiers.select([HOST + "tests/test_checks.py"])
+    assert files == ["test_checks.py", tiers.PATH_CHECK]
+
+
+def test_each_python_file_of_the_tests_selects_the_check_of_the_paths(all_files: list[str]) -> None:
+    """The check of the paths (issue #343) reads each Python file of ``tests``: it must run in the
+    pull request that adds a path. The file of this test is ``PATH_CHECK``."""
+    assert Path(__file__).name == tiers.PATH_CHECK
+    assert callable(test_each_path_out_of_the_app_in_a_test_file_has_an_entry)
+    names = [path.name for path in tiers.TESTS.glob("*.py")]
+    assert len(names) > len(all_files)
+    for name in names:
+        files, reason = tiers.select([HOST + "tests/" + name])
+        assert tiers.PATH_CHECK in files, (name, reason)
+    # Also a file that is new or gone.
+    assert tiers.PATH_CHECK in tiers.select([HOST + "tests/test_that_is_gone.py"])[0]
+
+
+def test_a_module_that_conftest_loads_through_a_test_module_selects_all_tests(
+    all_files: list[str],
+) -> None:
+    """The fixture ``sim_setup`` imports ``test_core_safety``, which imports ``core_rig``."""
+    known = tiers._modules()
+    assert "core_rig" not in tiers._imports(known["conftest"], "conftest", known)
+    assert "core_rig" in tiers._imports(known["test_core_safety"], "test_core_safety", known)
+    files, reason = tiers.select([HOST + "tests/core_rig.py"])
+    assert files == all_files, reason
+    # The modules of the app that these modules import do not count for each test file.
+    assert f"{tiers.TOP_PACKAGE}.core.core" not in tiers.dependencies()["test_storage_reader"]
 
 
 def test_a_changed_test_file_selects_the_test_files_that_import_it() -> None:
@@ -582,7 +623,8 @@ def test_a_data_file_of_the_tests_selects_the_test_files_of_its_reader() -> None
     assert "test_core_set.py" in files and "test_analysis_detect_synth.py" in files
     assert "test_teewatch_watcher.py" in files
     assert "test_link_protocol.py" not in files and not reason.startswith("all")
-    assert files == tiers.select(["software/host/tests/core_set.py"])[0]
+    module = tiers.select(["software/host/tests/core_set.py"])[0]
+    assert sorted({*files, tiers.PATH_CHECK}) == module
 
 
 def test_a_changed_data_file_of_a_package_counts_as_its_modules(all_files: list[str]) -> None:
@@ -786,6 +828,93 @@ def test_the_command_times_writes_the_files(
     assert json.loads(output.read_text(encoding="utf-8")) == {"test_a.py": 0.1, "test_b.py": 12.0}
     assert light.is_file() is not only_times
     assert times.is_file() is not only_times
+
+
+def _light_case(name: str, seconds: float, shared: float = 0.0) -> str:
+    more = f'<property name="{tiers.SHARED_SETUP}" value="{shared}"/>' if shared else ""
+    return (
+        f'<testcase classname="tests.test_a" name="{name}" time="{seconds}">'
+        f"<properties>{more}</properties></testcase>"
+    )
+
+
+def _junit_of(path: Path, *cases: str) -> Path:
+    path.write_text(f"<testsuites><testsuite>{''.join(cases)}</testsuite></testsuites>", "utf-8")
+    return path
+
+
+def test_a_test_that_is_slow_in_a_light_run_is_not_a_light_test(tmp_path: Path) -> None:
+    """Review of the pull request 391: in the full run an earlier test left a result (for example
+    ``lru_cache``), and the test looks fast. The run of only the light tests shows its time."""
+    names = ("test_cached", "test_at_limit", "test_below", "test_shared", "test_not_in_the_run")
+    full = _junit_of(tmp_path / "full.xml", *(_light_case(name, 0.001) for name in names))
+    first = _junit_of(
+        tmp_path / "light-1.xml",
+        _light_case("test_cached", 12.5),
+        _light_case("test_at_limit", 1.0),
+        _light_case("test_below", 0.99),
+    )
+    second = _junit_of(
+        tmp_path / "light-2.xml",
+        _light_case("test_cached", 0.1),  # the longest time counts
+        _light_case("test_shared", 0.6, shared=0.6),
+    )
+    assert len(tiers.make_lists([full])[0]) == len(names)
+    light, totals = tiers.make_lists([full], [first, second])
+    assert light == ["tests/test_a.py::test_below", "tests/test_a.py::test_not_in_the_run"]
+    assert totals == tiers.make_lists([full])[1]  # the light runs do not change the times
+
+
+def test_the_command_times_writes_only_the_light_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    light, times = tmp_path / "light.txt", tmp_path / "times.json"
+    monkeypatch.setattr(tiers, "LIGHT_FILE", light)
+    monkeypatch.setattr(tiers, "TIMES_FILE", times)
+    full = _junit_of(tmp_path / "f.xml", _light_case("test_1", 0.1), _light_case("test_2", 0.1))
+    slow = _junit_of(tmp_path / "l.xml", _light_case("test_1", 3.0))
+    command = ["times", "--junit", str(full), "--only-light"]
+    assert tiers.main([*command, "--light-junit", str(slow)]) == 0
+    assert tiers.light_ids(light) == {"tests/test_a.py::test_2"}
+    assert not times.exists()
+    assert capsys.readouterr().out == "1 light tests\n"
+    for wrong in (
+        [*command, "--only-times"],
+        [*command, "--output", str(times)],
+        ["times", "--junit", str(full), "--only-times", "--light-junit", str(slow)],
+    ):
+        with pytest.raises(SystemExit) as info:
+            tiers.main(wrong)
+        assert info.value.code == 2
+    assert not times.exists()
+
+
+def test_the_light_check_names_the_slow_light_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The text of the summary of the job "Light". The exit code is always 0."""
+    names = [f"test_{i:02}" for i in range(25)]
+    monkeypatch.setattr(tiers, "light_ids", lambda: {f"tests/test_a.py::{n}" for n in names})
+    fast = _junit_of(tmp_path / "fast.xml", *(_light_case(n, 0.9) for n in names))
+    # A test with the mark "light" in its file is not in the list: the list cannot change it.
+    marked = _junit_of(tmp_path / "marked.xml", _light_case("test_with_the_mark", 9.0))
+    assert tiers.main(["light-check", "--junit", str(fast), str(marked)]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == "Light tests that took 1.0 s or more in this run: none."
+
+    slow = _junit_of(tmp_path / "slow.xml", *(_light_case(n, 1.0 + i) for i, n in enumerate(names)))
+    assert tiers.main(["light-check", "--junit", str(slow)]) == 0
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if line.startswith("- ")]
+    assert "1.0 s or more in this run: 25." in out and "--light-junit" in out
+    assert lines[0] == "- 25.0 s `tests/test_a.py::test_24`"
+    assert len(lines) == tiers.LIGHT_RUN_LINES + 1 and lines[-1] == "- and 5 more"
+
+    bad = tmp_path / "bad.xml"
+    bad.write_text("<testsuites>", encoding="utf-8")
+    assert tiers.main(["light-check", "--junit", str(bad), str(tmp_path / "missing.xml")]) == 0
+    out = capsys.readouterr().out
+    assert out.count("cannot be read") == 2 and out.isascii()
 
 
 def test_the_comparison_of_the_times(monkeypatch: pytest.MonkeyPatch) -> None:
