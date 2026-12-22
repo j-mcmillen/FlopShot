@@ -13,16 +13,24 @@ main window). The user must confirm values
 that do not come from ``capture.json``. Only one camera calculation runs at a time in the app:
 a window that is closed during a calculation is shown again by ``open_calibration``, and a
 second window does not start a second calculation.
+
+A closed window is released (issue #345): it is disconnected from the events of the core, its
+job runner is closed and the window is deleted. A window that is closed during its camera
+calculation is released when the calculation ends, if it is not shown again before. The folder
+field is read when the user stops typing, not at each key.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtGui import QFontDatabase
+import shiboken6
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QCloseEvent, QFontDatabase, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -45,9 +53,10 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.calibration.store import (
+    active_camera_calibration_id,
     default_calibration_root,
     default_fixture_file,
-    get_active_calibration_result,
+    load_calibration_result,
     load_fixture_definition,
     save_camera_calibration,
     save_fixture_definition,
@@ -68,6 +77,8 @@ CAMERA_LANE = "files"
 #: The file name of the result in the picture folder (the identifier is in the name, so a
 #: second calculation does not replace the first file).
 RESULT_FILE = "camera_calibration_{calibration_id}.json"
+#: The folder field is read this time after the last key (issue #345).
+FOLDER_CHECK_DELAY_MS = 400
 
 
 #: What the state "session calibration" waits for, and how to leave it (review F6 of #202,
@@ -93,10 +104,13 @@ LEAVE_CONFIRM_TEXT = (
 
 def _camera_job_owner() -> CalibrationWindow | None:
     """The window whose camera calculation runs, or None. A window whose job runner was closed
-    keeps the calculation only while its worker still runs."""
+    keeps the calculation only while its worker still runs. A window that Qt deleted (for
+    example with its parent) has no calculation."""
     global _CAMERA_JOB_OWNER
     owner = _CAMERA_JOB_OWNER
-    if owner is not None and owner.jobs.closed and not owner.jobs.busy():
+    if owner is not None and (
+        not shiboken6.isValid(owner) or (owner.jobs.closed and not owner.jobs.busy())
+    ):
         _CAMERA_JOB_OWNER = owner = None
     return owner
 
@@ -215,6 +229,20 @@ def solve_picture_folder(
     return FolderSolve(result, file, stored)
 
 
+def active_from_scan(results: list[Any], root: Path) -> Any:
+    """The active camera calibration, with the result of ``scan_camera_calibrations`` (newest
+    first): the same choice as ``get_active_calibration_result``, without a second scan. The
+    calibration that ``active.json`` names is read again only if it is not in ``results`` (a
+    file that is not valid: the error of the store goes to the caller)."""
+    cid = active_camera_calibration_id(root)
+    if cid is None:
+        return results[0] if results else None
+    for result in results:
+        if result.calibration_id == cid:
+            return result
+    return load_calibration_result(cid, root)
+
+
 def calibration_line(result: Any, active_id: str | None) -> str:
     """One line of the list of the stored camera calibrations."""
     st = result.stereo
@@ -249,6 +277,18 @@ class CalibrationWindow(QDialog):
         #: The preference store of the main window (the stored rotation of the cameras).
         self.store = store
         self.jobs = JobRunner(self)
+        # A closed window is released (issue #345), except while its camera calculation runs:
+        # ``_closed`` then keeps it, and ``open_calibration`` shows it again. Each way to close
+        # (the Close button, ``close()``, Esc, ``reject()``, ``accept()``, ``done()``) goes to
+        # ``_closed``. No ``WA_DeleteOnClose``: ``QDialog.done`` would delete the window with
+        # no close event (review B1 of #384).
+        #: True if the window was closed while its camera calculation ran: the window is
+        #: released when the calculation ends, if it is not shown again before.
+        self._release_after_job = False
+        #: True after ``_release``: the window is deleted.
+        self._released = False
+        #: True while the window is connected to ``calibration_status``.
+        self._connected = False
         self.setWindowTitle("FlopShot Calibration")
         self.resize(640, 520)
 
@@ -269,9 +309,65 @@ class CalibrationWindow(QDialog):
         root_layout.addLayout(close_row)
 
         self.proxy.events.calibration_status.connect(self.on_calibration_status)
+        self._connected = True
         self.refresh_camera_list()
         self.refresh_fixture_state()
         self.on_calibration_status(self.proxy.calibration_status)
+
+    # ------------------------------------------------------------------ close and release
+
+    def done(self, result: int) -> None:
+        """Esc, ``reject()``, ``accept()`` and ``done()``: hide the window, then ``_closed``.
+        (``close()`` and the close button come here too, through ``QDialog.closeEvent``.)"""
+        super().done(result)
+        self._closed()
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+        # ``QDialog.closeEvent`` calls ``reject()`` for a shown window. ``_closed`` again covers
+        # a window that is already hidden (it does nothing the second time).
+        super().closeEvent(event)
+        if event.isAccepted():
+            self._closed()
+
+    def _closed(self) -> None:
+        """Release the closed window (issue #345): disconnect it from the proxy, close its job
+        runner and delete it. While its camera calculation runs, the window is only hidden: it
+        keeps the calculation, ``open_calibration`` shows it again, and it is released when the
+        calculation ends (if it is not shown again before)."""
+        if self._released:
+            return
+        if self.camera_job_running:
+            self._release_after_job = True
+            return
+        self._release()
+        self.deleteLater()
+
+    def _release_if_closed(self) -> None:
+        """After the calculation of a window that was closed during it: release the window if
+        it was not shown again. (Qt sends no second close event to the hidden window.)"""
+        if self._release_after_job and not self.isVisible() and not self.camera_job_running:
+            self._release()
+            self.deleteLater()
+
+    def _release(self) -> None:
+        """Disconnect the window from the proxy and close its job runner (the window is
+        deleted after this)."""
+        global _DIALOG
+        self._release_after_job = False
+        self._released = True
+        if self._connected:
+            self._connected = False
+            with contextlib.suppress(RuntimeError, TypeError):  # already disconnected
+                self.proxy.events.calibration_status.disconnect(self.on_calibration_status)
+        self._folder_timer.stop()
+        self.jobs.close()
+        if _DIALOG is self:
+            _DIALOG = None
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 (Qt name)
+        # Shown again during its calculation: the window stays after the calculation.
+        self._release_after_job = False
+        super().showEvent(event)
 
     # ------------------------------------------------------------------ tabs
 
@@ -352,7 +448,16 @@ class CalibrationWindow(QDialog):
         #: The rotation of capture.json of the folder, or None.
         self.folder_rotation: dict[str, int] | None = None
         self._setting_rotation = False
-        self.pair_dir_edit.textChanged.connect(self._folder_changed)
+        # The folder is read when the user stops typing, not at each key (issue #345): a
+        # short timer, or at once when the field loses the focus or a value of the rotation
+        # is read (``_check_folder_now``).
+        self._folder_pending = False
+        self._folder_timer = QTimer(self)
+        self._folder_timer.setSingleShot(True)
+        self._folder_timer.setInterval(FOLDER_CHECK_DELAY_MS)
+        self._folder_timer.timeout.connect(self._check_folder_now)
+        self.pair_dir_edit.textChanged.connect(self._folder_text_changed)
+        self.pair_dir_edit.editingFinished.connect(self._check_folder_now)
 
         self.optics_combo = QComboBox()
         self.optics_combo.addItem("Provisional (no IR filters or focus not locked)", "provisional")
@@ -462,9 +567,12 @@ class CalibrationWindow(QDialog):
 
     def refresh_camera_list(self) -> None:
         self.cam_list.clear()
+        # One scan of the store (issue #345): the active calibration comes from its result,
+        # as ``get_active_calibration_result`` selects it (the file that ``active.json`` names,
+        # else the newest one).
         results, skipped = scan_camera_calibrations(self.calibration_root)
         try:
-            active = get_active_calibration_result(self.calibration_root)
+            active = active_from_scan(results, self.calibration_root)
         except (OSError, ValueError) as exc:
             active = None
             self.cam_active_label.setText(f"The active camera calibration cannot be read: {exc}")
@@ -569,8 +677,29 @@ class CalibrationWindow(QDialog):
     # ------------------------------------------------------------------ the rotation input
 
     def rotations(self) -> dict[str, int]:
-        """The rotation of each camera in the tab."""
+        """The rotation of each camera in the tab (after the check of a changed folder)."""
+        self._check_folder_now()
+        return self._combo_rotations()
+
+    def _combo_rotations(self) -> dict[str, int]:
         return {cam: int(combo.currentData()) for cam, combo in self.rotation_combos.items()}
+
+    def _folder_text_changed(self, _text: str) -> None:
+        """A key in the folder field: the folder is read later (no file work at each key).
+        A text that the program sets (``setText``, the "Browse..." button) is read at once."""
+        self._folder_pending = True
+        if self.pair_dir_edit.isModified():
+            self._folder_timer.start()
+        else:
+            self._check_folder_now()
+
+    def _check_folder_now(self) -> None:
+        """Read the changed folder now, if a change waits."""
+        if not self._folder_pending:
+            return
+        self._folder_pending = False
+        self._folder_timer.stop()
+        self._folder_changed(self.pair_dir_edit.text())
 
     def _set_rotations(self, values: Mapping[str, int]) -> None:
         self._setting_rotation = True
@@ -582,7 +711,11 @@ class CalibrationWindow(QDialog):
 
     def rotation_needs_confirmation(self) -> bool:
         """True if the values do not come from ``capture.json`` of the folder."""
-        return self.folder_rotation is None or self.rotations() != self.folder_rotation
+        self._check_folder_now()
+        return self._needs_confirmation()
+
+    def _needs_confirmation(self) -> bool:
+        return self.folder_rotation is None or self._combo_rotations() != self.folder_rotation
 
     def _folder_changed(self, text: str) -> None:
         """A new folder: the rotation of ``capture.json``, else the stored rotation."""
@@ -607,7 +740,7 @@ class CalibrationWindow(QDialog):
             return
         self.rotation_confirm_check.setChecked(False)
         folder_rot = self.folder_rotation
-        if folder_rot is not None and self.rotations() == folder_rot:
+        if folder_rot is not None and self._combo_rotations() == folder_rot:
             text = "From capture.json of the folder."
         elif folder_rot is not None:
             text = (
@@ -620,7 +753,7 @@ class CalibrationWindow(QDialog):
                 "stored rotation of the cameras of the app. Check them and confirm below."
             )
         self.rotation_source_label.setText(text)
-        self.rotation_confirm_check.setVisible(self.rotation_needs_confirmation())
+        self.rotation_confirm_check.setVisible(self._needs_confirmation())
 
     # ------------------------------------------------------------------ the calculation
 
@@ -695,6 +828,10 @@ class CalibrationWindow(QDialog):
         if _CAMERA_JOB_OWNER is self:
             _CAMERA_JOB_OWNER = None
         self.run_cam_btn.setEnabled(True)
+        if self._release_after_job and not self.isVisible():
+            # Closed during the calculation and not shown again: release the window now
+            # (after the result slot, not inside the drain of its job runner).
+            QTimer.singleShot(0, self, self._release_if_closed)
 
     def _camera_calibration_done(self, done: FolderSolve) -> None:
         from flopshot.calibration.cli import report_text
@@ -840,6 +977,8 @@ def open_calibration(
     calculation still runs, is shown again: never a second calculation (review I6 of #201).
     ``calibration_root``: the calibration store of the data root of the app."""
     global _DIALOG
+    if _DIALOG is not None and not shiboken6.isValid(_DIALOG):
+        _DIALOG = None  # deleted by Qt (for example with its parent)
     keep = _DIALOG is not None and (_DIALOG.isVisible() or _DIALOG.camera_job_running)
     if not keep:
         _DIALOG = CalibrationWindow(

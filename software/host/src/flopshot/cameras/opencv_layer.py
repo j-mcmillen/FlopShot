@@ -659,11 +659,17 @@ class OpenCvCameraLayer:
         assert event.frame is not None
         width, height = self._size()
         converter = "DirectShow" if self.config.backend == "DSHOW" else "OpenCV"
-        converted = from_opencv(event.frame, width, height, self._native_fourcc(), converter)
+        # The one place of the rotation: directly after the frame is made. from_opencv turns a
+        # grey frame in the copy that makes it (one copy for each frame, issue #368); a JPEG
+        # frame (raw MJPG) is turned by rotate_converted, which decodes it first.
+        rotation = self.config.rotation
+        converted = from_opencv(
+            event.frame, width, height, self._native_fourcc(), converter, rotation
+        )
         if self._last is None:
             self._check_output(converted)
-        # The one place of the rotation: directly after the frame is made.
-        converted = rotate_converted(converted, self.config.rotation)
+        if converted.encoding != "png-gray8":
+            converted = rotate_converted(converted, rotation)
         self._last = converted
         return RawFrame(
             event.t_ns,
