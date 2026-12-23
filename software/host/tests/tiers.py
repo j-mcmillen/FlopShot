@@ -27,7 +27,9 @@ Commands (run them in ``software/host``)::
     python tests/tiers.py stale --junit <file.xml> [...]       compares the lists with a run
 
 **Parallel and serial test files** (issue #350). A serial test file can load ``PySide6``, directly
-or through the modules of ``tests`` and of ``src/flopshot`` that it imports. Each other test file
+or through the modules of ``tests`` and of ``src/flopshot`` that it imports, or it is in
+``TIME_LIMIT_FILES`` (a test of the file compares the time of a calculation with a limit: it must
+not run while other tests use all the processors, issue #402). Each other test file
 is a parallel test file: the workflows run these files with ``pytest -n 4 --dist loadfile``
 (pytest-xdist, one file in one worker process), and the serial files after them in one process.
 ``select --github`` gives the two lists of each group apart (``files`` and ``serial``).
@@ -577,17 +579,32 @@ def _loads_qt(path: Path) -> bool:
     return False
 
 
+#: Test files with a test that compares the time of a calculation with a limit (for example
+#: "find_balls in less than 0.1 s"). In the parallel run, the 4 worker processes use all the
+#: processors of a runner for the full run, and such a test then fails at random (issue #402:
+#: 102 ms against a limit of 100 ms, two times on ``main``). Thus these files are serial files:
+#: they run in one process, after the parallel files. A test file that can load Qt is a serial
+#: file already and is not in this list.
+TIME_LIMIT_FILES = frozenset(
+    {
+        "test_checks_ballfind.py",
+        "test_teewatch_robust.py",
+    }
+)
+
+
 @functools.cache
 def serial_files() -> frozenset[str]:
-    """The test files that can load Qt: they run in one process. ``conftest.py`` does not count:
-    only its fixture ``qt_garbage_ends_in_the_ui_thread`` loads Qt, and a test file that uses it
-    loads Qt itself (a test of test_tiers.py checks this). If a file does not parse, each test
-    file is a serial file: a run in one process is always correct."""
+    """The test files that run in one process: the files that can load Qt, and the files of
+    ``TIME_LIMIT_FILES``. ``conftest.py`` does not count for Qt: only its fixture
+    ``qt_garbage_ends_in_the_ui_thread`` loads Qt, and a test file that uses it loads Qt itself
+    (a test of test_tiers.py checks this). If a file does not parse, each test file is a serial
+    file: a run in one process is always correct."""
     try:
         qt = {name for name, path in _modules().items() if _loads_qt(path)} - {"conftest"}
         return frozenset(
             test + ".py" for test, deps in dependencies().items() if test in qt or deps & qt
-        )
+        ) | (TIME_LIMIT_FILES & frozenset(all_test_files()))
     except (SyntaxError, UnicodeDecodeError):
         return frozenset(all_test_files())
 

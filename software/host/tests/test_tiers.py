@@ -718,6 +718,29 @@ def test_the_serial_files_are_the_files_that_can_load_qt(all_files: list[str]) -
     assert {"test_storage_reader.py", "test_synth_sets.py", "test_sim.py"} <= set(parallel)
 
 
+def test_the_files_with_a_time_limit_are_serial_files(
+    monkeypatch: pytest.MonkeyPatch, all_files: list[str]
+) -> None:
+    """Issue #402: a test that compares the time of a calculation with a limit must not run
+    while the worker processes of the parallel run use all the processors."""
+    assert set(all_files) >= tiers.TIME_LIMIT_FILES  # no name of a file that is gone
+    assert tiers.serial_files() >= tiers.TIME_LIMIT_FILES
+    for name in sorted(tiers.TIME_LIMIT_FILES):
+        text = (tiers.TESTS / name).read_text(encoding="utf-8")
+        assert "time.perf_counter()" in text and "took" in text, name
+    # The two tests that failed on ``main`` in the parallel run.
+    ballfind = (tiers.TESTS / "test_checks_ballfind.py").read_text(encoding="utf-8")
+    assert "def test_time_with_very_many_blobs_that_fail_the_moment_test" in ballfind
+    assert "def test_time_for_one_1280x800_image" in ballfind
+    # Without the list, these files are parallel files: no entry is for a file that is a
+    # serial file already because it can load Qt.
+    with_the_list = tiers.serial_files()
+    monkeypatch.setattr(tiers, "TIME_LIMIT_FILES", frozenset())
+    because_of_qt = tiers.serial_files.__wrapped__()
+    assert with_the_list - because_of_qt == {"test_checks_ballfind.py", "test_teewatch_robust.py"}
+    assert because_of_qt < with_the_list < frozenset(all_files)
+
+
 def test_a_file_that_does_not_parse_makes_all_files_serial(
     monkeypatch: pytest.MonkeyPatch, all_files: list[str]
 ) -> None:
