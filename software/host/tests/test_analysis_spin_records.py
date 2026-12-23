@@ -294,7 +294,7 @@ def test_the_result_file_has_the_method_pattern(marked) -> None:
         app=AppInfo("0.1.0", None),
     )
     shot = obj["shot"]
-    assert obj["analysis_version"] == pipeline.ANALYSIS_VERSION == "0.10.0"
+    assert obj["analysis_version"] == pipeline.ANALYSIS_VERSION == "0.10.1"
     assert shot["spin_rate_rpm"]["method"] == "pattern"
     assert shot["spin_axis_deg"]["method"] == "pattern"
     assert shot["spin_axis_deg"]["status"] in ("measured", "estimated")

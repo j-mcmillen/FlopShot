@@ -150,6 +150,9 @@ Steps (all thresholds are first values):
    radii of the start are in the range of the context (``OVERLAP_START_RADIUS_MARGIN``) and at
    most one place of the start does not show the shading of a lit sphere (``overlap.unshaded``),
    for at most ``OVERLAP_FITS_MAX`` (3) regions of a frame.
+   Version 1.9.0 (issue #370): the start (stage 1) stops early for an area that is not a chain
+   (too narrow for a ball image, or discs with a very large radius and no start before them that
+   passes the gates: ``overlap._outline_start``).
 
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
@@ -207,8 +210,9 @@ DETECTOR_NAME = "classic"
 #: ``FIT_RATIO_MAX_SATURATED``, and the circle of step 5 without the refinement has the larger
 #: bias ``EDGE_BIAS_FRACTION_SATURATED`` in its uncertainty; in step 10 the refined circle of
 #: steps 4 to 8 replaces a circle of the search if a refinement from that circle does not stay
-#: there (the same ball image, ``_replace_same_image``).
-DETECTOR_VERSION = "1.8.0"
+#: there (the same ball image, ``_replace_same_image``). 1.9.0 (issue #370): less time in step 12:
+#: the start stops early for an area that is not a chain (``overlap._outline_start``).
+DETECTOR_VERSION = "1.9.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 

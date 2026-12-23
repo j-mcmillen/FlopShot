@@ -285,7 +285,7 @@ def not_selected(c, ball, size: tuple[int, int]) -> bool:
 def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
     for f in frames:
         d = f["detections"]
-        assert d.status == "ok" and d.detector_version == DETECTOR_VERSION == "1.8.0"
+        assert d.status == "ok" and d.detector_version == DETECTOR_VERSION == "1.9.0"
         h, w = f["image"].shape
         for c in d.clubs:
             assert c.confidence in CONFIDENCES
