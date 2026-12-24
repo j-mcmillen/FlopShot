@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3, 4 and 5
+# FlopShot controller link, protocol versions 1, 2, 3, 4, 5 and 6
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1) and controller firmware 0.7.0 (protocol version 5, sections 2 to 10).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10) and controller firmware 0.8.0 (protocol version 6, sections 2 to 11).
 
 ## 1. About this document
 
@@ -8,9 +8,9 @@ This document gives the records that the controller firmware sends to the comput
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
 
-**The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Nobody has run the other records on hardware: `state`, `shot`, `radar` of a shot, `shot_end`, `fault` and the records of sections 8 and 9. The firmware build has no errors and no warnings.
+**The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Nobody has run the other records on hardware: `state`, `shot`, `radar` of a shot, `shot_end`, `fault` and the records of sections 8, 9 and 11. The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5.
 
 ## 2. Connection
 
@@ -563,7 +563,7 @@ The capture app uses version 3 for the tee watcher: it finds the ball on the tee
 
 ### 8.2 New strobe rules
 
-These rules are also in the firmware README, section "Strobe rules in the firmware". The hardware limits do not change. Rules R1 to R10 do not change.
+These rules are also in the firmware README, section "Strobe rules in the firmware". The hardware limits do not change. Rules R1 to R10 do not change. Rule R14 (calibration frames, protocol version 6) is in section 11.2.
 
 - **R11. Watch flash.** One watch flash for one watch frame. The width is 1 us to 40 us. Only in a normal arm: never in bench arm, never in IDLE. The start of one watch flash to the start of the next is a minimum of 100 ms (10 watch flashes per second at most). R3 (400 us to any flash) also applies. The strobe module enforces R11 itself, with a new function. The settings alone are not the protection.
 - **R12. Ball gate.** With `ball_gate` 1, in a normal arm, a radar trigger, a microphone trigger or `trig` starts a shot only while the gate is open. A trigger while the gate is closed does not start a shot: the firmware counts it as gated (section 8.5). The gate opens only with `ball present`. The gate closes at: the start of a shot, `ball absent`, `ball_hold_s`, the end of the arm, `stop`, `disarm`, a fault, a restart. Bench arm has no gate (`ball_gate` does not apply).
@@ -876,3 +876,169 @@ Firmware 0.4.0 to 0.6.1 does not have the form. It refuses the text and does not
 
 - Nobody ran firmware 0.7.0 on a board. The firmware README has the bench test (section "Bench test of protocol version 5").
 - The host tests examine the decision (`strobe_ready_decide()`) and the check of the extension (`strobe_check_extend()`). No host test compiles `shot.c`, which reads the arguments and sends the records: it needs ESP-IDF. It is examined only by reading the code.
+
+## 11. Protocol version 6
+
+**Status: implemented in firmware 0.8.0, not run on hardware.** Issue #132 is the source. The owner made the decisions on 24 December 2026. The host tests of the pure functions pass.
+
+The session calibration of the app needs pictures of a fixture on the mat. The watch flashes and the flashes of a shot give too little light in one exposure, or need a trigger that starts a shot. Version 6 adds a command for calibration frames: camera triggers with a sequence of calibration flashes each. One longer flash is not possible: the flash limiter of the board stops each flash after 40 us to 52 us, and the firmware limit of 40 us does not change.
+
+Version 6 keeps everything of version 5. It adds three settings, one strobe rule, one command and two records.
+
+- `hello`: `fw` `"0.8.0"`, `proto` `6`.
+- Without the new command, firmware 0.8.0 operates as firmware 0.7.0.
+
+| Change | Why the capture app needs it |
+| --- | --- |
+| 11.1 New settings | The app sets the light of a calibration frame. |
+| 11.2 New strobe rule R14 | The firmware enforces the limits of the calibration flashes itself. |
+| 11.3 Command `calframes` | The app gets calibration frames while the user has the strobe armed and the ball gate is closed. No shot starts. |
+| 11.4 Records | The app knows the time of each frame, and if each frame got its flashes. |
+
+### 11.1 New settings
+
+`set`, `get` and the `get` ack record (section 7.3) have three more settings. They come after `mic_blank` in each list:
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `cal_flash_count` | 8 | 1 to 16 | - | Calibration flashes in one calibration frame |
+| `cal_flash_width_us` | 40 | 1 to 40 | us | Time of one calibration flash |
+| `cal_flash_period_us` | 1500 | 401 to 100000 | us | Start of one calibration flash to the start of the next |
+
+- The limits are the limits of `flash_count`, `flash_width_us` and `flash_period_us`.
+- The three values together must be correct, as the flash settings of a shot: the period must be the width plus 400 us or more, and (count - 1) x period + width must be 500000 us or less. The firmware refuses a `set` that breaks this rule with the current values of the other two settings.
+- The settings change at any time. The firmware reads the three values one time at the command `calframes`. All the frames of that command use them.
+
+### 11.2 New strobe rule R14
+
+This rule is also in the firmware README, section "Strobe rules in the firmware". Rules R1 to R13 do not change.
+
+- **R14. Calibration frames.** A calibration frame is one camera trigger with one sequence of calibration flashes. Only in a normal arm: never in bench arm, never when the strobe is not armed. The sequence obeys R2, R3 and R4 (1 to 16 flashes, 1 us to 40 us, 400 us or more from the end of one flash to the start of the next, 500 ms or less in total), and R3 to the last flash of any kind before it.
+  - R14 (a): the start of one calibration sequence to the start of the next is a minimum of 250 ms.
+  - R14 (b): a maximum of 16 calibration sequences start in each 60 s.
+
+The strobe module enforces R14 itself, with the new function `const char *strobe_cal_flash(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_record_t *rec)`. The decision is the pure function `strobe_check_cal_flash()` in `main/strobe_logic.c` (host tests). The settings, the command and the sequencer are not the protection.
+
+- The strobe module keeps the start times of the last 16 calibration sequences. They stay through `stop`, `disarm`, a fault, the end of the arm time and a new arm. Only a restart of the controller clears them. Thus `stop` and `ready` do not give a new limit.
+- A time that goes back is refused.
+- A calibration sequence never arms, never extends an arm and never changes the arm time.
+
+### 11.3 Command `calframes`
+
+`calframes [frames]`. `frames` is a whole number from 1 to 8. With no `frames`, the value is 1.
+
+The firmware accepts the command only in a normal arm, in READY (not a shot, not the lock-out), with `ball_gate` 1 and the gate closed, if no other `calframes` runs, and if R14 (b) has room for all the frames of the command. It answers at once and does not wait for the frames: `Calibration frames: <frames>, <count> flashes of <width> us, <period> us apart.`
+
+If more than one condition is not correct, the text is the first one of this table:
+
+| Condition | Text |
+| --- | --- |
+| Too many arguments | `Refused: Too many arguments. Use: calframes [frames].` |
+| `frames` is not a whole number from 1 to 8 | `Refused: The number of calibration frames must be a whole number from 1 to 8.` |
+| IDLE | `Refused: The sequencer is IDLE. A calibration frame is only in a normal arm.` |
+| Bench arm | `Refused: A bench arm has no calibration frames.` |
+| The session mode is not known | `Refused: The arm mode of the session is not known.` |
+| `ball_gate` 0 | `Refused: The ball gate is off (ball_gate 0). A calibration frame needs the closed ball gate.` |
+| The gate is open | `Refused: The ball gate is open. A calibration frame needs the closed ball gate.` |
+| A shot or the lock-out | `Refused: A shot or the lock-out is in progress.` |
+| The gate of the new arm is not closed yet (a short time after `ready`) | `Refused: The sequencer was not in READY with the closed ball gate.` |
+| The frames of a command run or wait | `Refused: Calibration frames are in progress.` |
+| R14 (b), no frame is permitted | `Refused: No more calibration frames are permitted in this 60 s (16 in each 60 s).` |
+| R14 (b), fewer frames are permitted | `Refused: Only <n> more calibration frames are permitted in this 60 s (16 in each 60 s).` |
+| The three settings are not correct (this does not occur: `set` refuses them) | `Refused: The calibration flash settings are not correct: ` and the reason |
+
+What the sequencer does:
+
+1. It stops the watch frames, if they run: a `watch` stop record with `"why":"calibration"`, then a `state` record with `"gate":"closed","watch":false`.
+2. It sends the `cal` start record.
+3. It makes the frames. Frame k has its camera trigger at `start_us` + k x 255000 us. The camera trigger is that of a shot. The time of the flashes follows the rules of a shot: `camera_sync strobe`: `flash_delay_us` after both shutters are open, and no flash if they do not open in `shutter_timeout_us`; `camera_sync delay`: `camera_delay_us` after the camera trigger. The microphone and the radar ignore the flashes as those of a shot. After the end of each frame it sends the `calframe` record.
+4. It sends the `cal` end record. Then the watch frames start again, as after `ball absent`: a `state` record, then a `watch` start record with new counts and a new frame index.
+
+The schedule:
+
+- `start_us` is 5 ms after the firmware makes the start record, or 255000 us after the camera trigger of the last calibration frame of any earlier command, the later one. Thus the firmware accepts a second command directly after the first, and its first frame waits. This time stays through `stop` and a new arm.
+- The frames are 255000 us apart, not 250000 us. The flashes follow the shutter signals, and the firmware knows the start of a sequence only as an estimate that is never early. With exactly 250000 us, a shutter that opens some microseconds earlier than in the frame before gives a sequence that R14 (a) refuses. The 5000 us are the margin.
+- **Use `camera_us` of the `calframe` record for the time of a frame**, not the planned time.
+
+The end before the last frame:
+
+- `stop`, `disarm`, a fault and the end of the arm time end the frames. No camera trigger comes after the firmware found one of them. The `cal` end record has `complete` `false` and the reason. Then the firmware goes to IDLE as usual (`state` `"idle"`). A flash sequence that runs ends as the sequence of a shot.
+- If the strobe module refuses the flashes of a frame, that frame has no flash, and the frames end after its record.
+- If a frame is late by more than 62500 us, the firmware does not trigger it, and the frames end. A smaller delay can also end the frames: if one frame is triggered late and the next one is on time, their sequences can be less than 250 ms apart, and R14 (a) refuses the second one. A slow link (a dump) or a long sequence can cause this. Do not send `dump` during the frames.
+- If the shutters of a frame do not open in time, the frame has no flash, but the next frames come. The `cal` end record then has `complete` `false` and `reason` `null`.
+- If the state changed after the console accepted the command and before the first frame (for example `stop`), the firmware sends only the `cal` end record, with `frames` 0 and the reason. A command that waits never runs in a new arm.
+
+During the frames:
+
+- The ball gate stays closed. A radar trigger, a microphone trigger or `trig` does not start a shot. The firmware counts it as gated. It counts a trigger of the radar or the microphone after the frames.
+- `ball present` is refused: `Refused: Calibration frames are in progress.` `ball absent` has no effect, as with each closed gate.
+- `ready`, `ready auto` and `ready extend` act as in READY. Only they change the end of the arm time. `calframes` never arms, never extends the arm time and never opens the gate. The frames do not start `ball_hold_s` and no lock-out.
+- A changed setting of the camera timing applies from the next frame. A changed setting of the radar or the microphone applies after the frames.
+
+### 11.4 Records
+
+New record `cal`, at the start and at the end of one command:
+
+    @{"t":"cal","ev":"start","cal":1,"frames":8,"start_us":123456789,"period_us":255000,"flash":{"count":8,"width_us":40,"period_us":1500},"used":0,"max":16,"window_s":60}
+    @{"t":"cal","ev":"end","cal":1,"frames":8,"flashes":64,"complete":true,"reason":null}
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `ev` | - | `"start"` or `"end"` |
+| `cal` | - | Number of the command. It starts at 1 after each start-up. A refused command has no number. |
+| `frames` | - | `start`: the frames that the command asked for. `end`: the frames that the firmware triggered. |
+| `start_us` | us | `start` only. The planned camera trigger of frame 0. Frame k is planned at `start_us` + k x `period_us`. |
+| `period_us` | us | `start` only. 255000 |
+| `flash` | - | `start` only. `count`, `width_us`, `period_us`: the three settings that all the frames of the command use |
+| `used` | - | `start` only. Calibration sequences in the last 60 s before this command |
+| `max`, `window_s` | - | `start` only. 16 and 60 (rule R14) |
+| `flashes` | - | `end` only. The calibration flashes that the firmware gave in this command |
+| `complete` | - | `end` only. `true` if the firmware triggered all the frames and each frame got its flashes |
+| `reason` | - | `end` only. `null`, or why the frames stopped, in words |
+
+The reasons of the `end` record:
+
+- `The command 'stop' was given.`
+- `The strobe is disarmed (the arm time ended, or a disarm occurred).`
+- For a fault: the text of the fault, as in the `state` `"idle"` record that follows.
+- `A calibration frame was more than 62500 us late.`
+- `The strobe module refused the calibration flashes.` The `calframe` record before it has the reason in `flash_error`.
+- `The sequencer was not in READY with the closed ball gate.`
+
+New record `calframe`, one for each calibration frame that the firmware triggered, after the end of the frame:
+
+    @{"t":"calframe","cal":1,"frame":0,"of":8,"camera_us":123456790,"shutter_a":{"open_us":123458790,"close_us":123471290,"edges":2,"edge_us":[123458790,123471290],"edge_level":[0,1]},"shutter_b":{"open_us":123458791,"close_us":123471291,"edges":2,"edge_us":[123458791,123471291],"edge_level":[0,1]},"flash_us":[123459010,123460510,123462010,123463510,123465010,123466510,123468010,123469510],"flash_error":null,"flash":{"count":8,"width_us":40,"period_us":1500,"delay_us":200},"camera_sync":"strobe","flags":{"flashes_in_exposure":true,"shutter_timeout":false,"shutter_a_seen":true,"shutter_b_seen":true},"bank_mv":14480,"bank_t_us":123400000}
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `cal` | - | Number of the command |
+| `frame`, `of` | - | Index of the frame, from 0, and the frames that the command asked for |
+| `camera_us` | us | Camera trigger, as in the `shot` record |
+| `shutter_a`, `shutter_b` | - | As in the `shot` record (section 4.3) |
+| `flash_us` | us | Start of each calibration flash. Empty if the firmware gave no flash. |
+| `flash_error` | - | Why the firmware gave no flash, in words. `null` if the flashes occurred. |
+| `flash` | - | `count`, `width_us`, `period_us` (the three calibration settings) and `delay_us` (`flash_delay_us`) |
+| `camera_sync` | - | As in the `shot` record |
+| `flags` | - | `flashes_in_exposure`, `shutter_timeout`, `shutter_a_seen`, `shutter_b_seen`, as in the `shot` record |
+| `bank_mv`, `bank_t_us` | mV, us | The last bank measurement before the frame, as in the `shot` record |
+
+Changes of other records:
+
+- `watch` stop record: `why` has one more value, `"calibration"`.
+- The `settings` objects (the `get` ack record, the `shot` record and the `dump` record) have the three new settings at the end.
+- The list `ignored` of the `dump` record has a maximum of 28 entries (0.7.0: 30), so that the line has less than 4000 characters.
+- Worst lines with the line end (host test): `dump` 3978 characters, `shot` 3568, `calframe` 1933, `cal` start 232, `cal` end 2114.
+
+Sequence of one command: the `ack`; `watch` stop and `state` (only if the watch frames ran); `cal` start; the `calframe` records; `cal` end; `state` and `watch` start (only if the watch frames run again). The `ack` can come before or after the first records: use the `cal` records, not the place of the `ack`. When the app has the `cal` end record, the firmware accepts the next `calframes`.
+
+### 11.5 Old firmware
+
+Firmware 0.7.0 and earlier (`proto` 5 or less) does not have the command. It gives `ok` `false`: "Refused: The command 'calframes' is not known. Type 'help'."
+
+### 11.6 Items that are open
+
+- Nobody ran the calibration frames on a board. The firmware README has the bench test (section "Bench test of protocol version 6").
+- The light that the fixture needs is not known. The default pattern (8 flashes of 40 us, 1500 us apart) is a first value.
+- The time of frame 0 after the start record (5 ms), the 255 ms between the frames and the limit for a late frame (62500 us) are first values. Nobody measured the jitter of the shutter signals.
+- No host test compiles `strobe.c` and `shot.c`: they need ESP-IDF. The host tests examine the decisions (`strobe_check_cal_flash()`, `cal_check_request()`), the schedule and the records.
+- [The safety document](../../docs/safety.md), section 2.5, gives the exposure of the calibration flashes. It is a calculation, not a measurement.
