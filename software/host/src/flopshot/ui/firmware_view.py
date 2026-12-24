@@ -131,10 +131,11 @@ WRITE_STAGES = frozenset({Stage.WRITE, Stage.RECONNECT, Stage.CONFIRM})
 class ControllerNow:
     """What the tab shows in "Controller now".
 
-    ``state``: NO SESSION, NOT CONNECTED, PORT OPEN (no ``hello`` yet), CONNECTED, RELEASED.
+    ``state``: NO SESSION, NOT CONNECTED, PORT OPEN (no ``hello`` yet), NO ANSWER
+    (the port opens, but the controller is silent), CONNECTED, RELEASED.
     ``port``: the port of the link, or None. ``serial``: the port is a serial port (not the
     TCP link of the simulated controller). ``identity``: the USB identity of the port of a
-    PORT OPEN state (``lookup_port_identity``), or None if it is not known."""
+    PORT OPEN or NO ANSWER state (``lookup_port_identity``), or None if it is not known."""
 
     state: str
     firmware: str
@@ -156,9 +157,13 @@ class ControllerNow:
         return f"{self.fw} (protocol {self.proto})" if self.proto is not None else self.fw
 
 
+#: The states of a port without a controller that answers: the USB identity counts.
+NO_HELLO_STATES = ("PORT OPEN", "NO ANSWER")
+
+
 def port_open(running: bool, status: Any) -> bool:
-    """The state PORT OPEN: the port is open and no ``hello`` record arrived."""
-    return controller_now(running, status).state == "PORT OPEN"
+    """The state PORT OPEN (the port is open and no ``hello`` record arrived) or NO ANSWER."""
+    return controller_now(running, status).state in NO_HELLO_STATES
 
 
 def identity_text(identity: PortIdentity | None) -> str:
@@ -172,11 +177,18 @@ def identity_text(identity: PortIdentity | None) -> str:
     return f"The port is USB {identity.usb_id}{name}."
 
 
-PORT_OPEN_TEXT = (
-    "The port is open, but the controller sent no hello record (an empty board, a damaged "
-    "firmware, an old firmware or the ROM download mode). Without a hello record the update "
+NO_HELLO_RULE = (
+    "Without a hello record the update "
     "loads a file only if the port is the USB connector of the controller (USB Serial/JTAG, "
     f"USB {ESPRESSIF_USB_JTAG_ID}) and the port sends nothing. Else it refuses the update."
+)
+PORT_OPEN_TEXT = (
+    "The port is open, but the controller sent no hello record (an empty board, a damaged "
+    f"firmware, an old firmware or the ROM download mode). {NO_HELLO_RULE}"
+)
+NO_ANSWER_TEXT = (
+    "The controller does not answer. The app closes the port and opens it again each 2 s. "
+    f"{NO_HELLO_RULE}"
 )
 
 
@@ -184,7 +196,8 @@ def controller_now(
     running: bool, status: Any, identity: PortIdentity | None = None
 ) -> ControllerNow:
     """The controller from the last ``LinkStatus`` of the session (None: none yet).
-    ``identity``: the USB identity of the port, for the state PORT OPEN (None: not known)."""
+    ``identity``: the USB identity of the port, for the states of
+    ``NO_HELLO_STATES`` (None: not known)."""
     if not running:
         return ControllerNow(
             "NO SESSION",
@@ -215,6 +228,9 @@ def controller_now(
             f"{PORT_OPEN_TEXT} {identity_text(identity)}",
             identity=identity,
         )
+    if getattr(status, "no_answer", False):
+        detail = f"{NO_ANSWER_TEXT} {identity_text(identity)}"
+        return ControllerNow("NO ANSWER", "not known", port, detail, identity=identity)
     return ControllerNow("NOT CONNECTED", "not known", port, getattr(status, "text", "") or "")
 
 
@@ -266,7 +282,7 @@ def block_reasons(
         reasons.append("The port of the controller is not known: connect the controller.")
     elif not controller.serial:
         reasons.append(f"The link {controller.port} is not a serial port.")
-    elif controller.state == "PORT OPEN" and controller.identity is not None:
+    elif controller.state in NO_HELLO_STATES and controller.identity is not None:
         usb = controller.identity.usb_id
         if usb != ESPRESSIF_USB_JTAG_ID:  # the update would refuse it (no hello record)
             reasons.append(NOT_USB_TEXT.format(usb=usb or "numbers not known"))
