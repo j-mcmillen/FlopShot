@@ -696,6 +696,142 @@ def _c38(sessions: Sequence[SessionTriage]) -> _Outcome:
     return _Outcome(state, f"{n} of {SAVED_SHOTS_MIN}", _join(texts))
 
 
+# ---------------------------------------------------------------- stage 4
+
+
+def _has_value(a: AnalysisFacts, key: str, *, measured: bool = False) -> bool:
+    v = a.shot.get(key)
+    if v is None or v.value is None or not math.isfinite(v.value):
+        return False
+    return v.status == "measured" if measured else v.status in ("measured", "estimated")
+
+
+def _shot_data_ok(r: RecordTriage) -> Judgement:
+    a = r.analysis
+    if a is None:
+        return None
+    return all(_has_value(a, k, measured=True) for k in BALL_KEYS) and _has_value(a, CLUB_KEY)
+
+
+def _c41(sessions: Sequence[SessionTriage]) -> _Outcome:
+    items = _judged(_recorded(sessions), _shot_data_ok)
+    if not items:
+        return _Outcome(NOT_KNOWN, "", "The data has no recorded shot.")
+    state, window = _window(items, WINDOW, SHOT_DATA_TARGET)
+    good = sum(i.ok is True for i in window)
+    texts = [
+        f"{good} of {len(window)} recorded shots have a measured ball speed, two measured launch "
+        f"angles and a club speed (target {SHOT_DATA_TARGET} of {WINDOW}).",
+        _range_text(window, "recorded shots"),
+        _few_text(len(items), WINDOW, "recorded shots"),
+        _unknown_text(window, "no analysis result"),
+    ]
+    return _Outcome(state, f"{good} of {len(window)}", _join(texts), _bad(window), good)
+
+
+def _times_ok(r: RecordTriage) -> Judgement:
+    a = r.analysis
+    if a is None:
+        return None
+    detection = _detection_ok(r)
+    if detection is False or any(f in a.flags for f in TIME_FLAGS):
+        return False
+    # The analysis can examine the flag ``mic_disagrees`` without a microphone time: then the
+    # flag does not apply, but the times were not compared.
+    compared = a.mic_difference_us is not None and all(f in a.examined for f in TIME_FLAGS)
+    return True if compared and detection else None
+
+
+def _c42(sessions: Sequence[SessionTriage]) -> _Outcome:
+    pairs = [
+        (s, r)
+        for s, r in _recorded(sessions)
+        if r.analysis is not None and _has_value(r.analysis, BALL_KEYS[0])
+    ]
+    items = _judged(pairs, _times_ok)
+    differences = [
+        abs(r.analysis.mic_difference_us)
+        for _, r in pairs
+        if r.analysis is not None and r.analysis.mic_difference_us is not None
+    ]
+    return _each(
+        items,
+        what="shots with a ball speed",
+        nothing="No recorded shot has an analysis result with a ball speed.",
+        unknown="a time of the detection, of the microphone or of the images is missing",
+        good_text="the detection is before the impact, and the times of the images agree with the "
+        "microphone and with the flashes",
+        bad_text="the detection is not before the impact, or the analysis found times that do not "
+        "agree (mic_disagrees, launch_outside_window)",
+        detail=f"(largest microphone difference {max(differences):.0f} us)" if differences else "",
+    )
+
+
+def _radar(
+    sessions: Sequence[SessionTriage], what: str, get: Callable[[AnalysisFacts], float | None]
+) -> _Outcome:
+    values: list[tuple[SessionTriage, RecordTriage, float]] = []
+    recorded = _recorded(sessions)
+    for s, r in recorded:
+        v = None if r.analysis is None else get(r.analysis)
+        if v is not None and math.isfinite(v):
+            values.append((s, r, abs(v)))
+    missing = len(recorded) - len(values)
+    return _each(
+        [_Item(s, r, v <= RADAR_DIFFERENCE_MAX) for s, r, v in values],
+        what=f"shots with the {what} speed of the images and of the radar",
+        nothing=f"No recorded shot has the {what} speed of the images and of the side radar. The "
+        "simulated radar gives no speed.",
+        unknown="",
+        good_text="the difference is 10 percent or less",
+        bad_text="the difference is more than 10 percent",
+        limit=f"{_n(missing, 'recorded shot')} without the two values did not count."
+        if values and missing
+        else "",
+        detail=f"(largest difference {max(v for *_, v in values) * 100:.2f} %)" if values else "",
+    )
+
+
+def _c43(sessions: Sequence[SessionTriage]) -> _Outcome:
+    return _radar(sessions, "club", lambda a: a.radar_club_difference)
+
+
+def _c44(sessions: Sequence[SessionTriage]) -> _Outcome:
+    return _radar(sessions, "ball", lambda a: a.radar_ball_difference)
+
+
+def _c45(_sessions: Sequence[SessionTriage]) -> _Outcome:
+    return _Outcome(
+        NOT_KNOWN,
+        "",
+        "The launch angles have no second source, thus the tool cannot examine them. A person "
+        "examines two things: the scale check of the session calibration, and the flight that "
+        "OpenGolfSim shows (its direction and its height must agree with the real shot).",
+    )
+
+
+def _c46(sessions: Sequence[SessionTriage]) -> _Outcome:
+    times: list[tuple[SessionTriage, RecordTriage, float]] = []
+    for s, r in _recorded(sessions):
+        a = r.analysis
+        if a is None or a.origin != "live" or a.result == "failed" or a.duration_ms is None:
+            continue
+        if math.isfinite(a.duration_ms):
+            times.append((s, r, a.duration_ms))
+    return _each(
+        [_Item(s, r, v < LIVE_TIME_MAX_MS) for s, r, v in times],
+        what="live results",
+        nothing="No recorded shot has a live analysis result with shot data and a time (a newer "
+        "result of the replay tool hides the live result).",
+        unknown="",
+        good_text="the analysis took less than 2 seconds",
+        bad_text="the analysis took 2 seconds or more",
+        limit="Limit: this is the time of the analysis only, not the time from the shot to the "
+        "output.",
+        detail=f"(longest {max(v for *_, v in times):.0f} ms)" if times else "",
+    )
+
+
 # ---------------------------------------------------------------- the table
 
 
@@ -708,6 +844,12 @@ _RULES: dict[str, Callable[[Sequence[SessionTriage]], _Outcome]] = {
     "3.6": _c36,
     "3.7": _c37,
     "3.8": _c38,
+    "4.1": _c41,
+    "4.2": _c42,
+    "4.3": _c43,
+    "4.4": _c44,
+    "4.5": _c45,
+    "4.6": _c46,
 }
 #: The lines about shots in a row or about one test: a set uses its best session.
 _ONE_SESSION = frozenset({"3.1", "3.2", "3.7", "5.1", "5.2"})

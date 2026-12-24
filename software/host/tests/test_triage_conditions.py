@@ -483,3 +483,129 @@ def test_38_what_does_not_count() -> None:
     }
     assert one("3.8", session(shots(203, others))).value == "199 of 200"
     assert one("3.8", session(shots(200, {1: unreadable(1)}))).state == NOT_KNOWN
+
+
+# ---------------------------------------------------------------- 4.1
+
+NO_CLUB = analysis(shot=values(club_speed_mps="none"))
+
+
+def without_data(count: int, a: AnalysisFacts | None = NO_CLUB) -> dict[int, RecordTriage]:
+    return {n: shot(n, analysis=a) for n in range(1, count + 1)}
+
+
+def test_41_95_and_94() -> None:
+    c = one("4.1", session(shots(100, without_data(5))))
+    assert (c.state, c.value) == (PASS, "95 of 100")
+    c = one("4.1", session(shots(100, without_data(6))))
+    assert (c.state, c.value, c.records) == (FAIL, "94 of 100", (1, 2, 3, 4, 5, 6))
+
+
+def test_41_fewer_than_100() -> None:
+    assert one("4.1", session(shots(99))).state == NOT_KNOWN
+    assert one("4.1", session(shots(30, without_data(6)))).state == FAIL
+
+
+def test_41_records_without_a_result_are_not_judged() -> None:
+    assert one("4.1", session(shots(100, without_data(5, None)))).state == PASS
+    c = one("4.1", session(shots(100, without_data(6, None))))
+    assert (c.state, c.records) == (NOT_KNOWN, ())
+    assert "6 records not known: no analysis result" in c.text
+
+
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        ({"ball_speed_mps": "estimated"}, FAIL),
+        ({"vla_deg": "estimated"}, FAIL),
+        ({"hla_deg": "none"}, FAIL),
+        ({"club_speed_mps": "none"}, FAIL),
+        ({"club_speed_mps": "estimated"}, PASS),
+        ({"spin_rate_rpm": "none"}, PASS),
+    ],
+)
+def test_41_the_status_of_the_values(status: dict[str, str], state: str) -> None:
+    a = analysis(shot=values(**status))
+    assert one("4.1", session(shots(100, without_data(6, a)))).state == state
+
+
+def test_41_missed_and_bad_captures_are_not_recorded_shots() -> None:
+    others = {n: missed(n) for n in range(1, 10)} | {10: shot(10, bad_capture=True, analysis=None)}
+    assert one("4.1", session(shots(110, others))).state == PASS
+
+
+# ---------------------------------------------------------------- 4.2
+
+
+@pytest.mark.parametrize(
+    ("changes", "state"),
+    [
+        ({}, PASS),
+        # The flags change the ball speed to "estimated": the shot must still count here.
+        ({"flags": ("mic_disagrees",), "shot": values(ball_speed_mps="estimated")}, FAIL),
+        ({"flags": ("launch_outside_window",)}, FAIL),
+        ({"flags": ("saturated",)}, PASS),
+        ({"mic_difference_us": None}, NOT_KNOWN),
+        ({"examined": ()}, NOT_KNOWN),
+        ({"shot": values(ball_speed_mps="none")}, PASS),  # not one of "these shots"
+    ],
+)
+def test_42(changes: dict[str, Any], state: str) -> None:
+    c = one("4.2", session([shot(1), shot(2, analysis=analysis(**changes))]))
+    assert c.state == state
+    assert c.records == ((2,) if state == FAIL else ())
+
+
+def test_42_the_detection() -> None:
+    late = shot(2, times=Times(detection_lead_us=-5.0), checks={})
+    assert one("4.2", session([shot(1), late])).state == FAIL
+    mic = shot(2, trigger="mic", times=Times(mic_us=5), checks={})
+    assert one("4.2", session([shot(1), mic])).state == NOT_KNOWN
+
+
+def test_42_without_results() -> None:
+    assert one("4.2", session([shot(1, analysis=None)])).state == NOT_KNOWN
+
+
+# ---------------------------------------------------------------- 4.3 to 4.6
+
+
+@pytest.mark.parametrize(
+    ("cid", "key"), [("4.3", "radar_club_difference"), ("4.4", "radar_ball_difference")]
+)
+def test_43_44(cid: str, key: str) -> None:
+    def state(*differences: float | None) -> Condition:
+        records = [shot(n, analysis=analysis(**{key: d})) for n, d in enumerate(differences, 1)]
+        return one(cid, session(records))
+
+    c = state(0.02, -0.10, 0.10)
+    assert (c.state, c.value) == (PASS, "3 of 3 (largest difference 10.00 %)")
+    c = state(0.02, -0.1001)
+    assert (c.state, c.records) == (FAIL, (2,))
+    assert "10.01 %" in c.value
+    c = state(0.02, None)
+    assert c.state == PASS
+    assert "1 recorded shot without the two values" in c.text
+    assert state(None, float("nan")).state == NOT_KNOWN
+
+
+def test_45_is_never_known() -> None:
+    c = one("4.5", session(shots(100)))
+    assert c.state == NOT_KNOWN
+    assert "scale check" in c.text
+
+
+def test_46() -> None:
+    def state(**changes: Any) -> Condition:
+        return one("4.6", session([shot(1), shot(2, analysis=analysis(**changes))]))
+
+    c = state(duration_ms=1999.0)
+    assert (c.state, c.value) == (PASS, "2 of 2 (longest 1999 ms)")
+    assert "time of the analysis only" in c.text
+    c = state(duration_ms=2000.0)
+    assert (c.state, c.records) == (FAIL, (2,))
+    # A replay is not a live shot, and a failed result gives no shot data.
+    assert state(duration_ms=9000.0, origin="replay").value.startswith("1 of 1")
+    assert state(duration_ms=9000.0, result="failed").value.startswith("1 of 1")
+    replay = shot(1, analysis=analysis(origin="replay"))
+    assert one("4.6", session([replay])).state == NOT_KNOWN
