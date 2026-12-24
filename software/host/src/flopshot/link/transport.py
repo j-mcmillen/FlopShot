@@ -36,6 +36,11 @@ class TransportError(Exception):
     """The port is not open, or it disappeared."""
 
 
+class WriteTimeout(TransportError):
+    """The port is open, but the write did not complete in its time-out: the other side does
+    not read (a controller that hangs, issue #426)."""
+
+
 #: An address with ``:`` in brackets or a host without ``:``, then ``:`` and the port.
 _HOST_PORT = re.compile(r"(?:\[([^\s\[\]]*:[^\s\[\]]*)\]|([^\s\[\]:]+)):([0-9]{1,5})")
 
@@ -256,6 +261,8 @@ class SerialTransport(Transport):
             raise TransportError("the port is not open")
         try:
             ser.write(data)
+        except serial.SerialTimeoutException as exc:
+            raise WriteTimeout(f"{self._port}: {exc}") from exc
         except (serial.SerialException, OSError, TypeError, AttributeError) as exc:
             raise TransportError(f"{self._port}: {exc}") from exc
 
@@ -326,5 +333,7 @@ class TcpTransport(Transport):
             raise TransportError("the connection is not open")
         try:
             sock.sendall(data)
+        except TimeoutError as exc:
+            raise WriteTimeout(f"{self.name}: {exc}") from exc
         except OSError as exc:
             raise TransportError(f"{self.name}: {exc}") from exc
