@@ -11,7 +11,9 @@ A run writes the sessions into ``<output>/<profile>/<set>/<distance>/`` and adds
 to the index ``<output>/sets.json`` with its hashes. A session that the index has is not
 written again (a stopped run continues). A session folder of the set that the index does not
 have (a run that stopped during a session) stops the run with the exit status 1: remove the
-folder that the message names, then start again. ``--verify`` checks the sessions of the index
+folder that the message names, then start again. If the folder of a session that the run
+writes is not on the disk, the run removes its old entry from the index before it writes the
+session. ``--verify`` checks the sessions of the index
 against the files, the code and the manifest. ``--write-manifest`` puts the hashes of the run
 into the manifest (for the owner of the sets, after a change of the generator).
 
@@ -50,6 +52,7 @@ from flopshot.synth.sets.manifest import (
     read_json,
     update_manifest,
     verify,
+    write_json,
 )
 from flopshot.synth.sets.profiles import DEFAULT_PROFILE, PROFILES
 
@@ -191,6 +194,29 @@ def _existing(job: Job, out: Path) -> list[Path]:
     )
 
 
+def _remove_dead_entries(job: Job, out: Path) -> None:
+    """Remove from the index each entry that can have the folder of ``job`` and whose session
+    folder is not on the disk (a person removed it). Do this before the session is written: the
+    start time of a synthetic session is fixed, thus the new folder can get the same name. If
+    the run then stops, the old entry would point to a folder with a part of a session, and the
+    next run would not find it. The entry can have another key (another size or count). The
+    entries of the other sessions stay, thus ``--verify`` continues to report them. The file is
+    not written if there is no such entry."""
+    path = out / INDEX_FILE
+    index = read_json(path)
+    sessions = index.get("sessions") or {}
+    root = job.folder(out)
+    dead = []
+    for key, entry in sessions.items():
+        folder = out / str(entry.get("folder", ""))
+        if folder.parent == root and _is_folder_of(folder.name, job.name) and not folder.is_dir():
+            dead.append(key)
+    if dead:
+        write_json(
+            path, {**index, "sessions": {k: v for k, v in sessions.items() if k not in dead}}
+        )
+
+
 def _write_jobs(
     todo: Sequence[Job],
     out: Path,
@@ -242,6 +268,7 @@ def _write_missing(
             return 1, written
         t0 = time.perf_counter()
         try:
+            _remove_dead_entries(job, out)
             session = write_job(job, out, pool=pool, renders=renders)
             dt = time.perf_counter() - t0
             add_to_index(out, job.key, index_entry(job, out, session.folder, dt))

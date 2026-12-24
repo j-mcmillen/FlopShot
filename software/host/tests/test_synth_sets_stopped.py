@@ -64,6 +64,18 @@ def no_write(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "write_job", fail)
 
 
+def _run_and_stop(out: Path, *args: str) -> None:
+    """A run with Ctrl+C at the start of the first record: the writer leaves an open session."""
+
+    def stop(*_a: object, **_k: object) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(synth_session._Writer, "_write_record", stop)
+        with pytest.raises(KeyboardInterrupt):
+            _run(out, *args)
+
+
 # ---------------------------------------------------------------- with the command
 
 
@@ -94,18 +106,10 @@ def test_a_session_that_is_not_in_the_index_stops_the_next_run(
 
 
 def test_a_run_that_stopped_during_a_session_stops_the_next_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Ctrl+C at the start of the first record: the writer leaves an open session. After the
-    removal of the folder that the message names, the command makes the session."""
-
-    def stop(*_a: object, **_k: object) -> None:
-        raise KeyboardInterrupt
-
-    with monkeypatch.context() as m:
-        m.setattr(synth_session._Writer, "_write_record", stop)
-        with pytest.raises(KeyboardInterrupt):
-            _run(tmp_path, *ONE_SHOT)
+    """After the removal of the folder that the message names, the command makes the session."""
+    _run_and_stop(tmp_path, *ONE_SHOT)
     (left,) = tmp_path.glob("*/*/*/*")
     assert json.loads((left / "session.json").read_text(encoding="utf-8"))["end_utc"] is None
     assert not (tmp_path / INDEX_FILE).exists()
@@ -115,6 +119,81 @@ def test_a_run_that_stopped_during_a_session_stops_the_next_run(
     left.rename(tmp_path / "removed")
     assert _run(tmp_path, *ONE_SHOT) == 0
     assert _folders(tmp_path) == [left.name]
+
+
+def test_a_stopped_run_after_the_removal_of_the_folder_stops_the_next_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The index has the session, a person removed its folder, and the run that makes it again
+    stops: the old entry must not point to the folder with a part of the session."""
+    assert _run(tmp_path, *ONE_SHOT) == 0
+    (first,) = tmp_path.glob("*/*/*/*")
+    first.rename(tmp_path / "removed")
+    _run_and_stop(tmp_path, *ONE_SHOT)
+    assert _folders(tmp_path) == [first.name]  # the same name: the start time is fixed
+    assert _index(tmp_path)["sessions"] == {}
+    capsys.readouterr()
+    assert _run(tmp_path, *ONE_SHOT) == 1
+    assert first.name in capsys.readouterr().err
+    assert _folders(tmp_path) == [first.name]
+
+
+def test_a_stopped_run_of_another_count_after_the_removal_stops_the_next_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The same, but the old entry has another key (another count, the same session name)."""
+    other = [*ONE_SHOT, "--count", "2"]
+    assert _run(tmp_path, *ONE_SHOT) == 0
+    (first,) = tmp_path.glob("*/*/*/*")
+    first.rename(tmp_path / "removed")
+    _run_and_stop(tmp_path, *other)
+    assert _index(tmp_path)["sessions"] == {}
+    # No second folder, and the first size does not take the folder as its session.
+    for args in (other, ONE_SHOT):
+        capsys.readouterr()
+        assert _run(tmp_path, *args) == 1
+        assert first.name in capsys.readouterr().err
+        assert _folders(tmp_path) == [first.name]
+
+
+def test_only_the_dead_entries_of_the_session_are_removed(tmp_path: Path) -> None:
+    """An entry whose folder is there, and the entry of another session, stay in the index."""
+    job, other = jobs(size="ci", sets=["chips"], distances=[0.5, 0.6])
+    there, dead, dead_other = (
+        _make(job, tmp_path),
+        _make(job, tmp_path, 2),
+        _make(other, tmp_path),
+    )
+    dead.rmdir()
+    dead_other.rmdir()
+    entries = {
+        key: {"folder": folder.relative_to(tmp_path).as_posix()}
+        for key, folder in (("a", there), ("b", dead), ("c", dead_other))
+    }
+    path = tmp_path / INDEX_FILE
+    path.write_text(json.dumps({"format": "x", "sessions": entries}), encoding="utf-8")
+    cli._remove_dead_entries(job, tmp_path)
+    kept = {k: entries[k] for k in ("a", "c")}
+    assert _index(tmp_path) == {"format": "x", "sessions": kept}
+    # Nothing to remove: the file is not written again.
+    text = json.dumps({"sessions": kept})
+    path.write_text(text, encoding="utf-8")
+    cli._remove_dead_entries(job, tmp_path)
+    assert path.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.usefixtures("no_write")
+def test_a_run_that_writes_nothing_does_not_change_the_index(tmp_path: Path) -> None:
+    """The sessions of the run are in the index; an entry with another key has the
+    same session name and no folder on the disk."""
+    job = _job(sets=["chips"], distances=[0.5])
+    folder = _make(job, tmp_path).relative_to(tmp_path).as_posix()
+    entries = {job.key: {"folder": folder}, "another key": {"folder": folder + "-2"}}
+    text = json.dumps({"sessions": entries})
+    (tmp_path / INDEX_FILE).write_text(text, encoding="utf-8")
+    args = ["--size", "ci", "--set", "chips", "--distance", "0.5", "--workers", "1"]
+    assert _run(tmp_path, *args) == 0
+    assert (tmp_path / INDEX_FILE).read_text(encoding="utf-8") == text
 
 
 def test_another_count_in_the_same_output_folder_does_not_stop_the_run(tmp_path: Path) -> None:

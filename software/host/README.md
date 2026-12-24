@@ -515,6 +515,8 @@ The command makes the fixed shot sets of the benchmark (task V2-T4). The vision 
 
 The file `<output>/sets.json` (the index) lists each session that the command wrote, with its hashes and the time to make it. A session that the index has is not written again. Thus a run that stopped continues when you do the same command again. If the command finds a session folder of the set, the profile and the distance that is not in the index (a run that stopped during a session, or a complete session that the index does not have), it stops with the exit status 1 and makes no second folder: remove the folder that the message names, then start again. A session of another size or count in the same output folder is in the index with its own key, thus it does not stop the command: the new session gets a folder with a number at the end (for example `-2`).
 
+If you remove a session folder by hand (for example after `--verify` shows a failure), the same command makes the session again. The command first removes the old entry of that folder from the index, also if the entry is for another size or count. Thus the next run also finds this session if the command stops before the session is complete. The entries of the other sessions stay in the index: `--verify` reports each entry that has no session folder.
+
 **Hashes.** The command keeps three hashes for each session:
 
 - `spec`: the specification of the session (the set, the profile, the distance, the scale, the seed and all the shot data). It is the same on each computer.
