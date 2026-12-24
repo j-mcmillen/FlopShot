@@ -1,0 +1,360 @@
+"""The identity of each camera in the camera calibration (issue #422; calibration.md section
+10.1): the result file, capture.json, the three rules of the check, the core and the analysis.
+No hardware: test cameras and synthetic values."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from flopshot.calibration import cli
+from flopshot.calibration.board import DEFAULT_BOARD
+from flopshot.calibration.capture import (
+    PictureFolder,
+    capture_devices,
+    capture_info,
+    read_capture_info,
+)
+from flopshot.calibration.devices import compare_devices
+from flopshot.calibration.result import (
+    CalibrationFileError,
+    CalibrationMismatch,
+    CalibrationResult,
+    Optics,
+    identifier,
+    read_calibration,
+    write_calibration,
+)
+from flopshot.calibration.solve import calibrate
+from flopshot.calibration.store import (
+    RealCalibrationProvider,
+    calibration_root_for,
+    record_devices,
+    save_camera_calibration,
+)
+from flopshot.cameras.identity import CameraIdentity
+from flopshot.cameras.interface import DeviceIdentity
+from flopshot.cameras.test_layer import TestCameraLayer
+from flopshot.storage.model import CameraDevice
+from flopshot.synth.calibration import synthetic_camera_calibration
+from flopshot.synth.camcal import exact_result
+from flopshot.synth.camera import stereo_rig
+
+
+def serial(value: str) -> CameraIdentity:
+    return CameraIdentity("usb-serial", value, "USB Camera")
+
+
+def port(value: str) -> CameraIdentity:
+    return CameraIdentity("usb-path", value, "USB Camera")
+
+
+SERIALS = {"a": serial("SN-A"), "b": serial("SN-B")}
+PORTS = {"a": port("USB(1)"), "b": port("USB(2)")}
+
+
+def exchanged(devices):
+    return {"a": devices["b"], "b": devices["a"]}
+
+
+def exact(devices=None) -> CalibrationResult:
+    return exact_result(
+        synthetic_camera_calibration(stereo_rig(0.25), calibration_id="truth"), devices=devices
+    )
+
+
+def codes(check) -> list[tuple[str, str | None]]:
+    return [(w.code, w.camera) for w in check.warnings]
+
+
+# ---------------------------------------------------------------------------- the file
+
+
+@pytest.mark.parametrize("devices", [SERIALS, PORTS, {"a": SERIALS["a"], "b": None}])
+def test_the_file_keeps_the_identity_of_each_camera(tmp_path: Path, devices) -> None:
+    res = exact(devices)
+    path = write_calibration(res, tmp_path / "cal.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["format_version"] == 1
+    assert data["devices"]["a"] == devices["a"].json()
+    back = read_calibration(path)
+    assert back.devices == devices
+    assert back.with_identifier().calibration_id == res.calibration_id
+    # The identity is a part of the content: other cameras give another identifier.
+    assert exact(exchanged(devices)).calibration_id != res.calibration_id
+
+
+def test_an_old_file_is_read_verifies_and_gives_a_warning(tmp_path: Path) -> None:
+    doc = exact().document()
+    assert "devices" not in doc  # the content of a file from before issue #422
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps({"calibration_id": identifier(doc), **doc}), encoding="utf-8")
+    old = read_calibration(path)
+    assert old.devices is None
+    # The store writes it again: the same identifier.
+    kept = save_camera_calibration(old, tmp_path / "store")
+    assert kept.stem == old.calibration_id == identifier(doc)
+    assert "devices" not in json.loads(kept.read_text(encoding="utf-8"))
+    check = old.check_devices(SERIALS)
+    assert check.problem is None
+    assert codes(check) == [("no_identity_in_calibration", None)]
+    assert "camera A and camera B" in check.warnings[0].text
+    assert old.camera_calibration(devices=SERIALS).calibration_id == old.calibration_id
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        [],
+        {"a": None},
+        {"a": None, "b": None, "c": None},
+        {"a": {"kind": "other", "value": "x", "name": ""}, "b": None},
+        {"a": "SN-A", "b": None},
+    ],
+)
+def test_a_file_with_a_bad_identity_is_refused(devices) -> None:
+    doc = {**exact(SERIALS).document(), "devices": devices}
+    with pytest.raises(CalibrationFileError, match="devices"):
+        CalibrationResult.from_json({"calibration_id": identifier(doc), **doc})
+
+
+# ---------------------------------------------------------------------------- the rules
+
+
+def test_the_same_cameras_give_no_warning() -> None:
+    for devices in (SERIALS, PORTS):
+        check = compare_devices(devices, devices)
+        assert check.problem is None and check.warnings == ()
+    # The case of the letters and the name do not count.
+    assert compare_devices(SERIALS, {"a": CameraIdentity("usb-serial", "sn-a")}).warnings == ()
+
+
+@pytest.mark.parametrize("devices", [SERIALS, PORTS])
+def test_exchanged_cameras_are_a_mismatch_that_names_the_cause(devices) -> None:
+    """The case of issue #422: camera A and camera B changed places."""
+    res = exact(devices)
+    with pytest.raises(CalibrationMismatch, match="camera A and camera B are exchanged") as exc:
+        res.camera_calibration({"a": 0, "b": 0}, devices=exchanged(devices))
+    assert "--camera-a" in str(exc.value) and "calibration again" in str(exc.value)
+
+
+def test_another_serial_number_is_a_mismatch() -> None:
+    check = compare_devices(SERIALS, {"a": SERIALS["a"], "b": serial("SN-C")})
+    assert check.problem is not None
+    assert "camera B is another device" in check.problem
+    assert "SN-B" in check.problem and "SN-C" in check.problem
+    # Only one camera connected, and it was the other camera: the message names it.
+    check = compare_devices(SERIALS, {"a": SERIALS["b"]})
+    assert check.problem is not None
+    assert "camera A is the device that was camera B" in check.problem
+
+
+def test_another_usb_path_is_a_warning_with_the_two_possibilities() -> None:
+    check = compare_devices(PORTS, {"a": PORTS["a"], "b": port("USB(3)")})
+    assert check.problem is None
+    assert codes(check) == [("other_usb_port", "b")]
+    text = check.warnings[0].text
+    assert "same camera on another USB port" in text and "another camera" in text
+    # Camera A is on the port of camera B, and camera B is on a new port: not exchanged.
+    check = compare_devices(PORTS, {"a": PORTS["b"], "b": port("USB(3)")})
+    assert check.problem is None
+    assert codes(check) == [("usb_port_of_other_camera", "a"), ("other_usb_port", "b")]
+
+
+def test_an_identity_that_cannot_be_checked_is_a_warning() -> None:
+    check = compare_devices(SERIALS, {"a": None, "b": SERIALS["b"]})
+    assert check.problem is None and codes(check) == [("no_identity_of_camera", "a")]
+    # A serial number and a path: not known if it is another device.
+    check = compare_devices(SERIALS, {"a": PORTS["a"], "b": SERIALS["b"]})
+    assert check.problem is None and codes(check) == [("identity_not_comparable", "a")]
+    # Camera B has an identity in the file, camera A has none.
+    check = compare_devices({"a": None, "b": SERIALS["b"]}, SERIALS)
+    assert check.problem is None and codes(check) == [("no_identity_in_calibration", "a")]
+
+
+def test_equal_identities_of_the_two_cameras_are_not_exchanged() -> None:
+    layers = {c: TestCameraLayer() for c in ("a", "b")}
+    from flopshot.cameras.identity import camera_identity
+
+    same = {c: camera_identity(layer.identity()) for c, layer in layers.items()}
+    assert same["a"] is not None and same["a"] == same["b"]
+    check = compare_devices(same, same)
+    assert check.problem is None and check.warnings == ()
+    # Two real cameras with one serial number: accepted, but the app tells the limit.
+    twins = {"a": serial("0001"), "b": serial("0001")}
+    check = compare_devices(twins, twins)
+    assert check.problem is None and codes(check) == [("same_serial", None)]
+
+
+# ---------------------------------------------------------------------------- capture and solve
+
+
+def test_capture_json_keeps_the_identity(tmp_path: Path) -> None:
+    info = capture_info(DEFAULT_BOARD, {"a": 0, "b": 0}, Optics(), devices=PORTS)
+    PictureFolder(tmp_path / "new", info)
+    assert capture_devices(read_capture_info(tmp_path / "new")) == PORTS
+    # An old capture.json and a folder without it: not known.
+    PictureFolder(tmp_path / "old", capture_info(DEFAULT_BOARD, {"a": 0, "b": 0}, Optics()))
+    for folder in (tmp_path / "old", tmp_path):
+        assert capture_devices(read_capture_info(folder)) == {"a": None, "b": None}
+    path = tmp_path / "new" / "capture.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["devices"]["b"] = {"kind": "x"}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="devices, camera B"):
+        read_capture_info(tmp_path / "new")
+
+
+def test_the_calculation_warns_about_a_missing_identity() -> None:
+    def reasons(devices):
+        res = calibrate([], DEFAULT_BOARD, devices=devices)
+        return res, [r for r in res.reasons if r.code == "no_camera_identity"]
+
+    res, found = reasons(SERIALS)
+    assert res.devices == SERIALS and found == []
+    res, (reason,) = reasons({"a": None, "b": None})
+    assert res.devices == {"a": None, "b": None}
+    assert reason.level == "warning" and reason.camera is None
+    res, (reason,) = reasons({"a": SERIALS["a"], "b": None})
+    assert reason.camera == "b" and "camera B" in reason.text
+
+
+class _Grey:
+    description = "grey"
+
+    def image(self, index, t_ns=0):
+        img = np.full((80, 128), 90 + index % 5, np.uint8)
+        return img, "png-gray8", 128, 80
+
+
+def test_the_capture_command_records_the_identity(tmp_path: Path, capsys) -> None:
+    layers = {
+        "a": TestCameraLayer(_Grey(), identity=DeviceIdentity("Cam", "USB(1)", "SN-A")),
+        "b": TestCameraLayer(_Grey(), identity=DeviceIdentity("Cam", "USB(2)", None)),
+    }
+    folder = tmp_path / "pics"
+    args = ["capture", str(folder), "--rotation-a", "0", "--rotation-b", "0"]
+    cli.main([*args, "--seconds", "1", "--no-solve"], layers=layers)
+    capsys.readouterr()
+    assert json.loads((folder / "capture.json").read_text(encoding="utf-8"))["devices"] == {
+        "a": {"kind": "usb-serial", "value": "SN-A", "name": "Cam"},
+        "b": {"kind": "usb-path", "value": "USB(2)", "name": "Cam"},
+    }
+
+
+def test_the_report_shows_the_identity() -> None:
+    text = cli.report_text(exact({"a": SERIALS["a"], "b": None}))
+    assert "camera A: serial number SN-A" in text and "camera B: no identity" in text
+
+
+# ---------------------------------------------------------------------------- the analysis
+
+
+def _record(devices):
+    settings = {c: {"rotation": 0} for c in ("a", "b")}
+    cams = {c: SimpleNamespace(device=d, frames=[]) for c, d in devices.items()}
+    return SimpleNamespace(camera_settings=settings, cameras=cams)
+
+
+def test_the_analysis_refuses_a_record_of_exchanged_cameras(tmp_path: Path, caplog) -> None:
+    res = exact(SERIALS)
+    save_camera_calibration(res, tmp_path)
+    provider = RealCalibrationProvider(tmp_path)
+    good = {c: CameraDevice("Cam", "USB(1)", f"SN-{c.upper()}") for c in ("a", "b")}
+    assert record_devices(_record(good)) == {
+        c: CameraIdentity("usb-serial", f"SN-{c.upper()}", "Cam") for c in ("a", "b")
+    }
+    assert provider._camera_calibration(res.calibration_id, _record(good)) is not None
+    assert not caplog.records
+    with pytest.raises(CalibrationMismatch, match="are exchanged"):
+        provider._camera_calibration(res.calibration_id, _record(exchanged(good)))
+    # A record without the identity: used, with one warning in the log for each camera.
+    empty = _record({c: CameraDevice(None, None, None) for c in ("a", "b")})
+    for _ in range(2):
+        assert provider._camera_calibration(res.calibration_id, empty) is not None
+    assert len([r for r in caplog.records if "cannot check" in r.getMessage()]) == 2
+
+
+# ---------------------------------------------------------------------------- the core
+
+
+def _connect(rig, camera: str, identity: CameraIdentity | None) -> None:
+    from flopshot.cameras.service import CameraEvent
+
+    is_serial = identity is not None and identity.kind == "usb-serial"
+    value = None if identity is None else identity.value
+    device = {"name": "Cam", "path": None if is_serial else value}
+    device["serial"] = value if is_serial else None
+    detail = {"device": device, "settings": {"rotation": 0}}
+    rig.core.handle(CameraEvent(camera, "connected", 5, f"Camera {camera} is connected.", detail))
+
+
+def _rig(tmp_path: Path, res: CalibrationResult):
+    import core_rig
+
+    save_camera_calibration(res, calibration_root_for(tmp_path / "rig"))
+    return core_rig.Rig(tmp_path / "rig")
+
+
+def _session_json(rig) -> dict:
+    rig.writer.flush()
+    return json.loads((rig.session.folder / "session.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("devices", [SERIALS, PORTS])
+def test_the_core_does_not_use_the_calibration_of_exchanged_cameras(
+    tmp_path: Path, devices
+) -> None:
+    from flopshot.core import outputs as out
+    from flopshot.ui.status import calibration_text
+
+    rig = _rig(tmp_path, exact(devices))
+    _connect(rig, "a", devices["b"])
+    _connect(rig, "b", devices["a"])
+    manager = rig.core.calibration
+    assert manager.camera_calibration is None
+    assert "camera A and camera B are exchanged" in manager.camera_problem
+    assert any("are exchanged" in m for m in rig.messages("warning"))
+    event = rig.of(out.CalibrationStatusEvent)[-1]
+    assert calibration_text(event)[0] == "Cam cal problem"
+    assert "are exchanged" in calibration_text(event)[2]
+    # Not linked, also not after the connect of the first camera only.
+    assert "calibration_id" not in _session_json(rig)
+
+
+def test_the_core_uses_the_calibration_with_a_warning_for_another_port(tmp_path: Path) -> None:
+    res = exact(PORTS)
+    rig = _rig(tmp_path, res)
+    _connect(rig, "a", PORTS["a"])
+    _connect(rig, "b", port("USB(3)"))
+    rig.core._write_session_cameras()  # the same cameras again: no second warning
+    assert rig.core.calibration.camera_problem is None
+    assert _session_json(rig)["calibration_id"] == res.calibration_id
+    (warning,) = [m for m in rig.messages("warning") if "camera calibration" in m]
+    assert "another USB port" in warning
+
+
+def test_the_core_links_after_the_second_camera_when_the_first_is_on_the_other_port(
+    tmp_path: Path,
+) -> None:
+    res = exact(PORTS)
+    rig = _rig(tmp_path, res)
+    _connect(rig, "a", PORTS["b"])
+    assert "calibration_id" not in _session_json(rig)
+    _connect(rig, "b", port("USB(3)"))
+    assert _session_json(rig)["calibration_id"] == res.calibration_id
+
+
+def test_the_core_accepts_an_old_calibration_with_one_warning(tmp_path: Path) -> None:
+    res = exact()
+    rig = _rig(tmp_path, res)
+    rig.core.calibration.warn_at_start()
+    for c in ("a", "b"):
+        _connect(rig, c, SERIALS[c])
+    assert _session_json(rig)["calibration_id"] == res.calibration_id
+    (warning,) = [m for m in rig.messages("warning") if "camera calibration" in m]
+    assert "has no identity of camera A and camera B" in warning
