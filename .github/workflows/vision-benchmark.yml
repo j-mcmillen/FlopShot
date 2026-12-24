@@ -1,16 +1,26 @@
 name: Vision 4 benchmark (full run)
 
-# The full run of the benchmark of Vision 4: 100 shots of each set of full swings and 50 of each
-# difficult set, profiles study and study-7, at 0.5 m and 0.7 m (task V4-T7, issue #89; owner
-# decision of 12 December 2026; vision-design.md section 12.5.2). It does not run on a push or
-# on a pull request, and it has no schedule: start it by hand (Actions, "Run workflow").
-# The weekly schedule was removed in the review of pull request #229: the check of the full
-# part fails until the "Complete when" is met, and the time on a GitHub runner is not known.
-# The owner can put a schedule back.
-# A run started by hand pushes the report to a new branch benchmark/vision-4-<run number>. A
-# person opens the pull request and merges it.
+# The full run of the benchmark of Vision 4 and its comparison with the committed report, the
+# baseline (task V4-T7, issues #89 and #416; owner decision of 12 December 2026; vision-design.md
+# section 12.5.2). It does not run on a push or on a pull request.
+#
+# - The schedule runs on main and compares the run with software/docs/vision-benchmark-vision-4.
+#   It changes nothing in the repository. The run fails only for a regression against the baseline
+#   (flopshot-benchmark-v4 compare) or for an error. The check of the targets is information
+#   there: it fails until the "Complete when" is met, thus a red check shows nothing new. For this
+#   reason the first schedule was removed in the review of pull request #229.
+# - A run started by hand (Actions, "Run workflow") does the same, fails also when the check of the
+#   targets fails, and pushes the report to a new branch benchmark/vision-4-<run number>. A person
+#   opens the pull request and merges it: that report is then the new baseline.
+#
+# The platform is Linux x86_64, as the baseline: the render differs between the platforms in some
+# pixels, and the comparison must show the changes of the code.
 
 on:
+  schedule:
+    # Tuesday and Friday. GitHub removes a cache that no run used for 7 days: with one run each week
+    # the sessions would sometimes be there and sometimes not.
+    - cron: "23 3 * * 2,5"
   workflow_dispatch:
     inputs:
       push_report:
@@ -32,47 +42,116 @@ concurrency:
 
 jobs:
   full-run:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 360
     defaults:
       run:
+        shell: bash
         working-directory: software/host
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Install
         run: uv sync --locked
-      - name: Full run
-        # Less than the time of the job: the upload step runs after a stop. The command writes
-        # the data tables after each session, thus a stopped run keeps its data.
-        timeout-minutes: 340
-        env:
-          JOBS: ${{ inputs.jobs }}
-          WORK: ${{ runner.temp }}/v4-sets
+      # The sessions of the last run. The command makes a session again only if the plan of the
+      # set changes (the spec hash in the index of the folder), and it does not see a change of
+      # the renderer. Thus the key has the state of the renderer sources with the versions of
+      # Python, NumPy and OpenCV (as the cache of the tests, .github/actions/render-cache) and all
+      # the code of the synthetic sessions: after a change of one of them, all the sessions are
+      # made again. An entry of the cache cannot be changed, thus each save has a new key, and a
+      # restore takes the newest entry with the same start.
+      - name: State of the renderer sources
+        id: state
         run: |
-          if ($env:JOBS -notmatch '^[1-9][0-9]?$') { throw "jobs must be a number from 1 to 99" }
-          uv run flopshot-benchmark-v4 run --part full --jobs $env:JOBS --work $env:WORK `
-            --data ../docs/vision-benchmark-vision-4 --doc ../docs/vision-benchmark-vision-4.md
-      - name: Upload the report
+          state="$(uv run python tests/render_cache.py key)"
+          echo "key=v4-sets-$RUNNER_OS-$state-$SYNTH-" >> "$GITHUB_OUTPUT"
+        env:
+          SYNTH: ${{ hashFiles('software/host/src/flopshot/synth/**/*.py') }}
+      - name: Restore the sessions
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/v4-sets
+          key: ${{ steps.state.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.state.outputs.key }}
+      - name: Full run
+        id: run
+        # Less than the time of the job: the steps after it run also after a stop. The command
+        # writes the index and the data tables after each session, thus a stopped run keeps its
+        # sessions and its data, and the next run continues.
+        timeout-minutes: 320
+        env:
+          JOBS: ${{ inputs.jobs || '4' }}
+        # The report goes into a folder of its own: the committed report is the baseline.
+        run: |
+          [[ "$JOBS" =~ ^[1-9][0-9]?$ ]] || { echo "jobs must be a number from 1 to 99"; exit 1; }
+          uv run flopshot-benchmark-v4 run --part full --jobs "$JOBS" \
+            --work "$RUNNER_TEMP/v4-sets" \
+            --data "$RUNNER_TEMP/v4-report/vision-benchmark-vision-4" \
+            --doc "$RUNNER_TEMP/v4-report/vision-benchmark-vision-4.md" \
+            --note "GitHub runner, $JOBS processes. The sessions are possibly from the cache of an earlier run."
+      - name: New sessions
+        id: new
+        if: ${{ !cancelled() && steps.run.outcome != 'skipped' }}
+        run: |
+          meta="$RUNNER_TEMP/v4-report/vision-benchmark-vision-4/run.json"
+          du -sm "$RUNNER_TEMP/v4-sets" || true
+          if [ -f "$meta" ] && jq -e '.time_s.render_in_run > 0' "$meta"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the sessions
+        if: ${{ !cancelled() && steps.new.outputs.found == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/v4-sets
+          key: ${{ steps.state.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Comparison with the baseline
+        run: |
+          status=0
+          uv run flopshot-benchmark-v4 compare --complete \
+            --baseline ../docs/vision-benchmark-vision-4 \
+            --data "$RUNNER_TEMP/v4-report/vision-benchmark-vision-4" \
+            --doc "$RUNNER_TEMP/v4-report/comparison.md" \
+            --json "$RUNNER_TEMP/v4-report/comparison.json" || status=$?
+          if [ -f "$RUNNER_TEMP/v4-report/comparison.md" ]; then
+            cat "$RUNNER_TEMP/v4-report/comparison.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - name: Upload the report and the comparison
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: vision-4-benchmark-full-run
-          path: |
-            software/docs/vision-benchmark-vision-4.md
-            software/docs/vision-benchmark-vision-4/
+          path: ${{ runner.temp }}/v4-report
           if-no-files-found: ignore
+          overwrite: true  # a second attempt of the run replaces the files of the first
       - name: Push the report to a new branch
-        if: inputs.push_report
+        # Also after a regression: the person who opens the pull request decides.
+        if: ${{ !cancelled() && steps.run.outcome == 'success' && inputs.push_report }}
         env:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
+          cp "$RUNNER_TEMP"/v4-report/vision-benchmark-vision-4/* ../docs/vision-benchmark-vision-4/
+          cp "$RUNNER_TEMP/v4-report/vision-benchmark-vision-4.md" ../docs/vision-benchmark-vision-4.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          $branch = "benchmark/vision-4-$env:RUN_NUMBER"
-          git switch -c $branch
+          branch="benchmark/vision-4-$RUN_NUMBER"
+          git switch -c "$branch"
           git add ../docs/vision-benchmark-vision-4.md ../docs/vision-benchmark-vision-4
-          git commit -m "Benchmark of Vision 4: full run $env:RUN_NUMBER (#89)"
-          git push origin $branch
+          git commit -m "Benchmark of Vision 4: full run $RUN_NUMBER (#89)"
+          git push origin "$branch"
       - name: Check of the targets
-        run: uv run flopshot-benchmark-v4 check --part full --data ../docs/vision-benchmark-vision-4
+        if: ${{ !cancelled() && steps.run.outcome == 'success' }}
+        # Information in a scheduled run (see the text at the top).
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        run: |
+          {
+            echo "## Check of the targets"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          uv run flopshot-benchmark-v4 check --part full \
+            --data "$RUNNER_TEMP/v4-report/vision-benchmark-vision-4" \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
