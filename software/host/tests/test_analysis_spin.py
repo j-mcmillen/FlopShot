@@ -215,6 +215,47 @@ def test_the_lookup_block_does_not_change_a_score(npx: int, monkeypatch) -> None
             assert np.array_equal(ori.scores(level, rs), ref)
 
 
+@pytest.mark.parametrize("dist_m, stride", [(0.9, 1), (0.7, 2), (0.5, 2), (0.33, 3)])
+def test_each_level_has_its_target_number_of_pixels(dist_m: float, stride: int) -> None:
+    """Issue #324: the selection of a level is on the pixel grid of ``image_pixels`` (its step
+    can be 2 or 3). One of ``every`` pixels is used, with the whole number ``every`` that gives
+    the nearest count: the count is within a factor of ``sqrt(2)`` of the target (``every`` 1
+    or 2), nearer for a larger ``every``. An image with fewer pixels gives all its pixels."""
+    img, circle = render(np.eye(3), dist_m=dist_m)
+    px = ori.image_pixels(img, circle, MODEL, np.eye(3))
+    assert px.stride == stride
+    n = px.n_unit.shape[0]
+    levels = ori.Levels(px, load_pattern())
+    targets = {8.0: 250.0, 4.0: 750.0, 2.0: 1500.0, 0.6: 2500.0}
+    assert tuple(targets) == ori.SIGMAS_DEG
+    counts = {sigma: levels.get(sigma).n_unit.shape[0] for sigma in targets}
+    for sigma, target in targets.items():
+        if n <= target:
+            assert counts[sigma] == n
+        else:
+            assert target / 1.45 <= counts[sigma] <= 1.45 * target
+    assert n > 3 * targets[8.0]
+    assert counts[8.0] == pytest.approx(targets[8.0], rel=0.2)
+    assert counts[8.0] < counts[4.0] <= counts[2.0] <= counts[0.6]
+
+
+@pytest.mark.parametrize("stride", [1, 2, 3])
+def test_the_pixels_of_a_level_are_a_regular_selection(stride: int) -> None:
+    """On a full square of the grid: the share is 1 / ``every``, the selection is the same for
+    each step of the grid, and it is even (no two pixels nearer than a square lattice allows)."""
+    rows, cols = (v.ravel() * stride for v in np.mgrid[0:60, 0:60])
+    one = np.ones(rows.size)
+    px = ori.Pixels(np.zeros((rows.size, 3)), one, one, rows, cols, 50.0, 0.0, 0.0, stride)
+    for every in range(1, 13):
+        sel = ori._level_pixels(px, rows.size / every)
+        assert np.sum(sel) == pytest.approx(rows.size / every, rel=0.03)
+        i, j = rows[sel] // stride, cols[sel] // stride
+        d2 = (i - i[:, None]) ** 2 + (j - j[:, None]) ** 2
+        # A regular lattice of this density has a smallest distance of sqrt(every) (square) to
+        # 1.07 sqrt(every) (hexagonal); whole coordinates give a little less.
+        assert np.min(d2[d2 > 0]) >= 0.6 * every
+
+
 def test_the_local_search_from_a_start_8_degrees_away() -> None:
     rng = np.random.default_rng(5)
     r = random_rotation(rng)
