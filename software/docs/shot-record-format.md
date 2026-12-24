@@ -19,16 +19,16 @@ The app writes the calibration records of section 6.5 and the session calibratio
 ## 3. Rules
 
 - **Keep all records.** The app does not delete a record. A failed shot, a false trigger and a missed shot are data. The labels mark them (section 5.2).
-- **The raw data does not change.** The app writes the raw files of a record one time: the main JSON file, the images, `radar.npy` and `link.txt`. Later, a program can add a file to a complete record. The section of each added file tells if the file can change. At this time, only `labels.json` (section 5.2) and `annotations.json` (section 5.9) can change. The files of section 12 do not change after the program writes them.
+- **The raw data does not change.** The app writes the raw files of a record one time: the main JSON file, the images, `radar.npy` and `link.txt`. Later, a program can add a file to a complete record. The section of each added file tells if the file can change. At this time, only `labels.json` (section 5.2), `annotations.json` (section 5.9) and `reference.json` (section 5.10) can change. The files of section 12 do not change after the program writes them.
 - **A record is complete or it is not there.** The app writes a new record into a folder with the extension `.partial`. When all files are complete, the app renames the folder. A program that reads the data ignores the folders with the extension `.partial`.
   - The app writes the main JSON file (`shot.json` or `missed.json`) last, after all the other files are on the disk. Thus a `.partial` folder with a valid main JSON file is complete.
   - Windows can refuse the rename for a short time, for example while an antivirus program examines a new file. The app tries the rename again for approximately 20 s. If the rename is still refused, the app keeps the record in a list and tries again before each new record, and at the end of the session.
   - When the app opens a session again, or at the end of a session, it renames each `.partial` folder that has a valid main JSON file. The `record` event of this rename has the field `"recovered": true` (section 6.2). The app does not change other `.partial` folders.
 - **Keep the recorded data.** The app does not discard a shot because of a problem in its data. If an image size, the number of radar rows or the number of detector values is not the value that the app expected, the app writes the data as it is. The JSON fields (`width`, `height`, `n`) then give the size of the data in the file. If the app cannot write an image in the format of section 5.4, it does not write that file. The frame then has `status` `"error"`, `file` `null` and the reason in `error`. The app writes the other files of the record. Each such problem gives an `error` event with the source `"storage"` (section 6.2).
-- **Safe change of a file.** To change `labels.json`, `annotations.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. To add a file to a complete record, a program writes it with a temporary name in the same folder, then renames it. The rename does not replace a file. Thus a stop or a power failure does not leave a damaged file. When the app opens a session again, it removes the temporary files that a stop left.
+- **Safe change of a file.** To change `labels.json`, `annotations.json`, `reference.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. To add a file to a complete record, a program writes it with a temporary name in the same folder, then renames it. The rename does not replace a file. Thus a stop or a power failure does not leave a damaged file. When the app opens a session again, it removes the temporary files that a stop left.
 - **Keep the controller data as received.** Each record contains the controller lines (`link.txt`). The app keeps the text of each line without change. It removes only the line end (CR LF) and the empty lines that the firmware sends between the records. The storage writer of the app removes them when it writes `link.txt`. If a line contains a line end, the storage writer writes the parts as separate lines. If a reader has an error, a new reader can read the lines again.
 - **Numbers in JSON.** JSON has no value for a number that is not finite (NaN or infinity). The app writes such a number as `null`.
-- **Ignore unknown fields.** A reader ignores the JSON fields that it does not know. A later version can add fields. When the app writes `labels.json`, `annotations.json` or `session.json` again, it keeps the fields that it does not know, also in the objects in these files.
+- **Ignore unknown fields.** A reader ignores the JSON fields that it does not know. A later version can add fields. When the app writes `labels.json`, `annotations.json`, `reference.json` or `session.json` again, it keeps the fields that it does not know, also in the objects in these files.
 
 ## 4. Folders
 
@@ -71,6 +71,7 @@ The data root is a folder on the local disk of the capture computer. The default
 | `shot.json` | The record: times, settings, the controller record, camera data, checks | No |
 | `labels.json` | Club, ball, player, reports, note, and the history of the changes | Yes |
 | `annotations.json` | The image labels: ball circles, club heads, image tags, the examinations of the images, and the history of the changes (section 5.9). Only in a record where a source labelled or examined an image. | Yes |
+| `reference.json` | The reference data: the shot data of a second launch monitor for this shot, and the history of the changes (section 5.10). Only in a record that got reference data. | Yes |
 | `cam_a_0.png`, `cam_b_0.png`, ... | The images of camera A and camera B, one file for each frame (section 5.4) | No |
 | `radar.npy` | The radar data of the shot (section 5.5) | No |
 | `link.txt` | The controller lines of this shot (section 3): the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record | No |
@@ -607,6 +608,174 @@ What the example shows:
 - The finder and the VLM items stay in the file, with the state `"replaced"`. Thus the accuracy of each source can be measured against items 14, 16, 17 and 18.
 - An undo after the completion restores the state `"active"` of items 2, 3, 10 and 12. It sets `"removed"` for items 17, 18 and 19.
 
+### 5.10 reference.json (reference data of a second launch monitor)
+
+This file contains the shot data that a second launch monitor gave for the shot of this record. This data is the reference data. The first reference device is the Rapsodo MLM2PRO, a launch monitor behind the ball. Issue #138 is the record of this section.
+
+The file is optional. A shot record and a missed-shot record (section 8) can have it: the reference device can read a shot that FlopShot missed. The code is `flopshot.storage.reference`. No other code writes the file.
+
+- **The file keeps what the screen of the device shows.** Each value has the number that the screen shows, with its unit and with its sign or its side letter. The file contains no unit and no sign that FlopShot calculated. One function changes a value to the units and the signs of FlopShot (section 5.10.6).
+- **The reference data is not a true value.** The device has its own errors ([vision plan](vision-plan.md), section 3).
+- **The analysis does not read `reference.json`.** This is a second source for a comparison, as `truth.json` is for a synthetic record (section 13.1). Only the tools that show, export or compare the data read it. This rule is a proposal for the owner.
+
+#### 5.10.1 The file
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format` | text | `"flopshot-reference"` |
+| `format_version` | number | `1`. This is the version of this file. Section 10 gives the rules for a change. |
+| `reading` | text | `"values"`, `"no_reading"` or `"none"` (section 5.10.2) |
+| `source` | text | How the data came: `"manual"` (a person typed it), `"import"` (from an export file of the device) or `"live"` (from the device during the session). `null` if `reading` is `"none"`. |
+| `entry_utc` | time | When the data of this reading came into the record. `null` if `reading` is `"none"`. An undo gives the time of the old reading back. |
+| `device` | object | `model`, `serial`, `app_version`, `firmware_version`: text, or `null` if not known. A copy of the session settings (section 6.1) at the time of the entry. All `null` if `reading` is `"none"`. |
+| `ball` | text | The ball type as the device needs it: `"rpt"` is a ball with the RPT marks of Rapsodo. `null` if not known. A copy of the session settings at the time of the entry. A reader keeps a value that it does not know. This is not `ball` of `labels.json`. |
+| `match` | object | Only for the source `"import"`: how the program found the record for the data. `confidence` (number, 0 to 1), and other fields of the import. Else `null`. |
+| `values` | object | The values of the device: one value object for each field key (sections 5.10.3 and 5.10.4). A field without a value is not in the object. |
+| `history` | list | Each change (section 5.10.5) |
+
+#### 5.10.2 The reading
+
+| `reading` | Meaning | `values` |
+| --- | --- | --- |
+| `"values"` | The device gave one value or more. | One field or more |
+| `"no_reading"` | The device did not read the shot. | Empty |
+| `"none"` | No reference data: the user removed it, or undid the first entry. The file stays, because its history stays. | Empty |
+
+A record without the file has no reference data. This is the same as `"none"`.
+
+#### 5.10.3 The fields
+
+The sequence of this table is the default sequence of the fields in the app.
+
+| Field key | Value of the device | Units | Side letter | Number less than 0 | Kind |
+| --- | --- | --- | --- | --- | --- |
+| `ball_speed` | Ball speed | `"mph"`, `"km/h"`, `"m/s"` | No | No | measured |
+| `club_speed` | Club speed | `"mph"`, `"km/h"`, `"m/s"` | No | No | measured |
+| `launch_angle` | Launch angle | `"deg"` | No | Yes | measured |
+| `launch_direction` | Launch direction | `"deg"` | Yes | Yes | measured |
+| `spin_rate` | Spin rate | `"rpm"` | No | No | measured only with `ball` `"rpt"`, else calculated |
+| `spin_axis` | Spin axis | `"deg"` | Yes | Yes | measured only with `ball` `"rpt"`, else calculated |
+| `carry` | Carry distance | `"yd"`, `"m"`, `"ft"` | No | No | calculated |
+| `total` | Total distance | `"yd"`, `"m"`, `"ft"` | No | No | calculated |
+| `side_carry` | Side carry | `"yd"`, `"m"`, `"ft"` | Yes | Yes | calculated |
+| `apex` | Apex | `"yd"`, `"ft"`, `"m"` | No | No | calculated |
+| `descent_angle` | Descent angle | `"deg"` | No | Yes | calculated |
+| `smash_factor` | Smash factor | `null` | No | No | calculated |
+| `club_path` | Club path | `"deg"` | Yes | Yes | measured |
+| `attack_angle` | Angle of attack | `"deg"` | No | Yes | measured |
+| `shot_type` | Shot type (text) | `null` | No | - | calculated |
+
+- **Units.** The app offers mph, km/h or m/s for a speed, yd or m for a distance, and yd, ft or m for the apex. The first unit is the default. The units that the screen of the MLM2PRO shows are **not confirmed on the device**. Pages of other persons give yards, mph, rpm and degrees ([source](https://flushlabgolf.com/blog/blog-rapsodo.html)). The unit of the apex was not found.
+- **Kind.** The split comes from the [FAQ of Rapsodo](https://www.rapsodo.com/faq). The FAQ marks 8 of the 15 values "(measured)". It gives no mark for the 7 other values. The word "calculated" for these 7 values is the word of this document, not of Rapsodo.
+- **Spin.** The FAQ tells that a Titleist or Callaway RPT ball is necessary to show the spin. Whether the MLM2PRO shows a spin without an RPT ball is **not confirmed on the device**. If the user types such a spin, its kind is `"calculated"`.
+- The app sets the kind (`default_kind`). The user does not type it.
+
+#### 5.10.4 Value object
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `value` | number or text | The number as the screen shows it. Text for `shot_type`. |
+| `unit` | text | The unit of the number (section 5.10.3). `null` for a value without a unit. |
+| `side` | text | Optional: `"L"` or `"R"`, if the screen shows a letter and not a sign. The number is then 0 or more. Only for the fields with a side letter in section 5.10.3. |
+| `kind` | text | `"measured"` or `"calculated"`: the split of the manufacturer |
+
+It is not known if the screen of the MLM2PRO shows a sign or a letter. Thus the file can keep the two forms.
+
+#### 5.10.5 Changes, history and write rules
+
+Each entry of `history`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `utc` | time | When the change occurred |
+| `source` | text | `"manual"` (the main window), `"browser"` (the shot browser), `"import"` or `"live"` |
+| `old` | object | The state before the change. `null` for the first entry. |
+| `new` | object | The state after the change |
+
+A state is an object with the fields `reading`, `source`, `entry_utc`, `device`, `ball`, `match` and `values` of section 5.10.1.
+
+- **One change, one entry.** The changes are: set the values, set "no reading", clear, and undo. A change replaces the full state. If the new data is the same as the data in the file, there is no change: no entry and no write. The time of the entry alone is not a difference.
+- **Undo** uses the method of section 5.2. It sets the state `old` of the last entry again (`null` gives `"none"`) and adds one entry. It does not remove an entry. A second undo sets the state back ("redo"). Undo applies to an entry of each source, also to an import.
+- **The history and the data agree.** The state `new` of the last entry is equal to the data of the file, without the unknown fields. If they do not agree, a reader uses the data and tells the problem, and undo is not available until the next change.
+- **When.** The file changes after the record is complete. The storage writer does not write it when it writes the record. The first change makes the file. A clear of a record without the file makes no file. No program writes the file in a `.partial` folder.
+- **A session that the app records now.** The change goes through the queue of the storage writer (`StorageWriter.submit_reference_command`), as a command for `annotations.json` does (section 5.9.9). If the rename of the record folder waits (section 3), the change waits too. If the folder stays `.partial` when the writer stops, the change is not written, and the caller gets an error.
+- **A different session.** The program takes the session lock (section 6.1) for the time of the write.
+- **Conflict.** The caller reads the file and makes a command. The command contains the state and the number of history entries that the caller read. The write reads the file again and compares them. If they are different, a different program changed the file. The write then refuses the command (`ConflictError`), and the file does not change.
+- **Safe write.** The method of section 3, also for the first write: a temporary file `reference.json.<id>.tmp` in the record folder, then the replacement. When the app opens a session again, it removes these temporary files.
+- **Values.** A command refuses a bad value (`ValueError`): a number that is not finite, a number less than 0 where section 5.10.3 does not permit it, a side letter for a field without a side, a number less than 0 with a side letter, a unit that is not in section 5.10.3, or "values" without a value. A value that did not change is always accepted. A sensible range is not a rule of this file.
+- **Bad fields.** A reader ignores a field with a bad value and tells the problem. It keeps the field when it writes the file. A file that is not JSON, that has a different `format` or a later `format_version`, an unknown `reading`, or a `values` or `history` that is damaged cannot be used: the reader gives an error, and no program replaces the file.
+- **Unknown fields.** The rule of section 3 applies, also in the objects of this file. A reader keeps a field key and a unit that it does not know. The conversion of section 5.10.6 gives no value for them.
+
+#### 5.10.6 Conversion to the units and the signs of FlopShot
+
+**No rule of this table is confirmed on the device.** The function is `to_flopshot`, the table of the signs is `SIGN_RULES`, and each rule has the mark `confirmed` (`false` at this time). If a check with the device finds that a rule is wrong, only this table and the table of the code change. The stored files do not change.
+
+| Field key | FlopShot key | Unit | Number with a sign | Side letter | Source of the sign rule |
+| --- | --- | --- | --- | --- | --- |
+| `ball_speed` | `ball_speed_mps` | m/s | - | - | - |
+| `club_speed` | `club_speed_mps` | m/s | - | - | - |
+| `launch_angle` | `vla_deg` | degrees | Same sign (positive up) | - | Assumption |
+| `launch_direction` | `hla_deg` | degrees | Same sign (positive right) | R positive, L negative | Assumption. The [user manual](https://cdn.shopify.com/s/files/1/0628/8710/0602/files/Rapsodo_MLM2PRO_User_Manual.pdf) tells only that the target line in the app is a launch direction of 0 degrees. |
+| `spin_rate` | `spin_rate_rpm` | RPM | - | - | - |
+| `spin_axis` | `spin_axis_deg` | degrees | **Opposite sign** (FlopShot: positive when the ball curves left) | L positive, R negative | A [page of another person](https://flushlabgolf.com/blog/blog-rapsodo.html): a positive value is a fade for a right-handed player |
+| `carry` | `carry_m` | m | - | - | - |
+| `total` | `total_m` | m | - | - | - |
+| `side_carry` | `side_carry_m` | m | Same sign (positive right) | R positive, L negative | The [converter of another person](https://gist.github.com/pblittle/1dcaa232b7beb1f2b6baa1ccf1ed3eba): a positive value is to the right |
+| `apex` | `apex_m` | m | - | - | - |
+| `descent_angle` | `descent_angle_deg` | degrees below the horizontal | The number without its sign | - | Assumption |
+| `smash_factor` | `smash_factor` | - | - | - | - |
+| `club_path` | `club_path_deg` | degrees | Same sign (positive in-to-out, right-handed player) | R positive, L negative (assumption: in-to-out goes to the right) | An [article of Rapsodo](https://rapsodo.com/blogs/golf/understanding-club-path-and-attack-angle-for-your-golf-launch-monitor): positive is in-to-out |
+| `attack_angle` | `attack_angle_deg` | degrees | Same sign (positive up) | - | The same article, and a [second article](https://rapsodo.com/blogs/golf/mlm2pro-vs-foresight-gcquad-clubdata): a downward strike is negative |
+| `shot_type` | `shot_type` | Text, no change | - | - | - |
+
+The factors: 1 mph = 0.44704 m/s, 1 m/s = 3.6 km/h, 1 yd = 0.9144 m, 1 ft = 0.3048 m.
+
+The articles of Rapsodo explain the words. They do not prove how the screen shows the number. [The vision frames](vision-frames.md), section 10.3, compare the frame of the device with the frames of FlopShot. The keys that are in section 12.5 have the definitions of that section. The other keys are only in the reference data.
+
+#### 5.10.7 Example
+
+The values are invented. They are not from a device. The user typed three values.
+
+```json
+{
+ "format": "flopshot-reference",
+ "format_version": 1,
+ "reading": "values",
+ "source": "manual",
+ "entry_utc": "2026-12-27T15:04:05.123456Z",
+ "device": {"model": "Rapsodo MLM2PRO", "serial": null, "app_version": null, "firmware_version": null},
+ "ball": "rpt",
+ "match": null,
+ "values": {
+  "ball_speed": {"value": 100.0, "unit": "mph", "kind": "measured"},
+  "launch_direction": {"value": 1.5, "unit": "deg", "side": "R", "kind": "measured"},
+  "carry": {"value": 140.0, "unit": "yd", "kind": "calculated"}
+ },
+ "history": [
+  {
+   "utc": "2026-12-27T15:04:05.123456Z",
+   "source": "manual",
+   "old": null,
+   "new": {
+    "reading": "values",
+    "source": "manual",
+    "entry_utc": "2026-12-27T15:04:05.123456Z",
+    "device": {"model": "Rapsodo MLM2PRO", "serial": null, "app_version": null, "firmware_version": null},
+    "ball": "rpt",
+    "match": null,
+    "values": {
+     "ball_speed": {"value": 100.0, "unit": "mph", "kind": "measured"},
+     "launch_direction": {"value": 1.5, "unit": "deg", "side": "R", "kind": "measured"},
+     "carry": {"value": 140.0, "unit": "yd", "kind": "calculated"}
+    }
+   }
+  }
+ ]
+}
+```
+
+The conversion of these values gives `ball_speed_mps` 44.704, `hla_deg` 1.5 and `carry_m` 128.016.
+
 ## 6. Files of a session
 
 ### 6.1 session.json
@@ -632,7 +801,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (a value of `ball` of `labels.json`, section 5.2). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
 | `synthetic` | object | Optional. The synthetic mark: a program calculated the images and the data of this session from known shot data (section 13). Only a synthetic session has this field. `generator` (text, the program, for example `"flopshot-synth"`), `version` (text, the version of the program), `seed` (number, the seed of the random values). Optional: `set` (text, the name of the shot set of the session, task V2-T4; for a set of a profile that is not `default`, the name has `-<profile>` at the end, for example `chips-study`: [vision plan](vision-plan.md), section 4.8.1). The benchmark (task V2-T5) groups the records by `set`. Without `set`, it uses `name`. A session without this field, or with a value that is not an object, is a session of real shots. |
-| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. `tee_watch_camera_delay_ms` and `tee_watch_camera_delay_source`: the camera delay of the watch frames and its source (below). |
+| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. `tee_watch_camera_delay_ms` and `tee_watch_camera_delay_source`: the camera delay of the watch frames and its source (below). `mode` and `reference`: the mode of the session and the settings of the reference data (below). |
 | `calibration_id` | text | Optional. The camera calibration of the session (section 6.6, issue #76): the identifier of the active camera calibration of the calibration store. The app writes it when at least one camera reported its rotation and the calibration applies to it ([camera calibration](calibration.md), section 10.1), and after each session calibration (the camera calibration that it used). A session without it has no camera calibration. |
 | `calibration_ids` | list of text | Optional. Each `calibration_id` that the session used, in order |
 | `session_calibration_ids` | list of text | Optional. The `session_calibration_id` of each session calibration of the session, in order (section 6.5) |
@@ -696,6 +865,32 @@ The object `settings.tee_watch_camera_delay_source` (optional): the source of th
                                       "b": {"mode": "trigger", "camera": "SN0002"}}
 
 The app writes the delay only in a trigger-mode session with the tee watcher on, and not with the simulated controller. A session uses a delay of the same session or of the newest earlier session in the same data root, but only for the same camera in trigger mode (`mode` and `camera` agree). The app does not examine synthetic sessions for a delay. A delay without a source is not used in another session. When a camera connects again during the session, the app does not use the delay of the file for that camera.
+
+The value `settings.mode` (optional, issue #138): the mode of the session, `"capture"` (capture mode) or `"opengolfsim"` (OpenGolfSim mode). The capture app design, section 10.3, gives the modes. If the field is not there, or if its value is not one of the two values, the mode is `"capture"`. The app tells the user about a value that is not correct. A session of an app before the modes has no `mode`: it can contain shots that went to OpenGolfSim.
+
+The object `settings.reference` (optional, issue #138): the settings of the reference data (section 5.10).
+
+    "mode": "capture",
+    "reference": {"device": {"model": "Rapsodo MLM2PRO", "serial": null, "app_version": null,
+                             "firmware_version": null},
+                  "ball": "rpt",
+                  "position": {"behind_ball_m": 2.3, "offset_right_m": 0.0},
+                  "units": {"speed": "mph", "distance": "yd", "apex": "yd"},
+                  "fields": ["ball_speed", "launch_angle", "launch_direction", "carry"],
+                  "auto_open": false}
+
+| Field | Type | Meaning | Default |
+| --- | --- | --- | --- |
+| `device` | object | The reference device: `model`, `serial`, `app_version`, `firmware_version` (text, or `null` if not known). Each entry of reference data gets a copy. | `model` `"Rapsodo MLM2PRO"`, the others `null` |
+| `ball` | text | The ball type as the device needs it (section 5.10.1), for example `"rpt"`. Each entry of reference data gets a copy. | `null` (not known) |
+| `position` | object | The position of the device. `behind_ball_m`: the distance behind the ball in metres, 0 or more. `offset_right_m`: the distance from the target line in metres, positive to the right, seen from behind the ball. | `null` for each (not known) |
+| `units` | object | The unit that the user types: `speed` (`"mph"`, `"km/h"` or `"m/s"`), `distance` (`"yd"` or `"m"`), `apex` (`"yd"`, `"ft"` or `"m"`) | `"mph"`, `"yd"`, `"yd"` |
+| `fields` | list of text | The field keys of section 5.10.3 that the user types, in the sequence of the screen of the device | All the fields, in the sequence of section 5.10.3 |
+| `auto_open` | true or false | The app opens the reference panel after each record in capture mode | `false` |
+
+A field that is not there, or that has a value that is not correct, gets its default value. The app tells the user about a value that is not correct. A field key in `fields` that is not known, or that is there two times, is left out; the other keys stay. An empty text in `device` is the same as `null`. The app keeps the unknown fields of these objects when it writes the file.
+
+At this time the storage part of these settings exists (`flopshot.storage.reference`). The app writes them with issue #140.
 
 ### 6.2 events.jsonl
 
@@ -909,7 +1104,7 @@ Fields of `missed.json`: `format`, `format_version`, `record`, `session_id`, `cr
 | `status` | text | `"ok"`, `"incomplete"` (the dump stopped, or records are lost) or `"failed"` (no data) |
 | `calibration_id` | text | Optional. As in `shot.json` (section 5.1) |
 
-A missed-shot record can also get the file `movement.json` (section 6.5).
+A missed-shot record can also get the file `movement.json` (section 6.5) and the file `reference.json` (section 5.10).
 
 ## 9. Disk space
 
@@ -960,6 +1155,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Join step of pull request #202. New optional field `reference_geometry` of the session calibration result; new optional fields `reasons` and `region_by_cam` of `movement.json` (section 6.5). Without a fixture definition the app writes a calibration record and a failed result (`no_fixture_definition`, section 6.5). A value of `session_calibration_state` that is not valid starts the state (section 6.1). A movement check of an earlier reference writes no `movement.json` (section 6.5). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarification, no change of the data (issue #252): the check of the fields refuses a `"measured"` ball speed, VLA or HLA of a result from one camera for `analysis_version` 0.4.0 or later; for an older version it refuses only the HLA, as before (section 12.8). No change of `format_version` (section 10) or of the `format_version` of the analysis result. |
 | 1 | 2026-12 | Marked balls (issue #135). New values `"marked"` and `"radar-marked"` of `ball` in `labels.json` (section 5.2) and of the optional `notes.ball` in `session.json` (section 6.1). The rule for a new value of a field with a list of values (section 10). No change of `format_version` (section 10): an app before this change reads the new values as text and keeps them on the disk, but its shot browser shows a wrong ball type for such a record: the value of the record that it showed before (or `-`). |
+| 1 | 2026-12 | Reference data (issue #138). New optional file in the record folder of a shot and of a missed shot: `reference.json` (section 5.10), with its own `format_version`. It can change (section 3). New optional fields: `settings.mode` and `settings.reference` in `session.json` (section 6.1). No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 
