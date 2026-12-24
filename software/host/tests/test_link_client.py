@@ -75,23 +75,67 @@ def test_handshake_hello_and_clock_relation(sim: SimServer, make_client: ClientF
     assert sim.controller.lines_received[0] == "info"  # plain console command: works in proto 1
 
 
+#: The limit of a wait that protects the test against a block. It is not a limit for the speed:
+#: a test that passes does not wait for it.
+BLOCK_S = 30.0
+
+
 def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: ClientFactory) -> None:
+    """12 threads wait for their acks at the same time. Each one gets the ack of its own request,
+    also when the acks come late and in the opposite sequence.
+
+    The simulated controller keeps the acks until all 12 requests are there, thus the test does
+    not depend on the speed of the computer. The time-out of a request in normal use is
+    examined in ``test_ack_timeouts_follow_section_7_1`` and ``test_request_timeout_and_late_ack``.
+    (With that time-out of 0.5 s, this test failed when the test process got no processor time
+    for longer than 0.5 s during the requests: issue #293.)"""
     client = make_client(sim)
-    results: dict[int, tuple[str, int]] = {}
+    names = list(sim.controller.settings)[:12]
+    assert len(names) == 12
+    values = {name: sim.controller.settings[name] for name in names}
+    first_line = len(sim.controller.lines_received)
+    held: list[str] = []
+    all_held = threading.Event()
 
-    def worker(k: int) -> None:
-        reply = client.request(f"get {['flash_count', 'lockout_ms', 'mic_wait_ms'][k % 3]}")
-        results[k] = (reply.text, reply.ack.req)
+    def hold(kind: str, line: str) -> bool:
+        """Keep the ack of each ``get`` (the simulated controller does not send it now)."""
+        if kind != "ack" or '"cmd":"get"' not in line:
+            return False
+        held.append(line)
+        if len(held) == len(names):
+            all_held.set()
+        return True
 
-    threads = [threading.Thread(target=worker, args=(k,)) for k in range(12)]
+    results: dict[str, tuple[str, int]] = {}
+    errors: list[str] = []
+
+    def worker(name: str) -> None:
+        try:
+            reply = client.request(f"get {name}", timeout=BLOCK_S)
+            results[name] = (reply.text, reply.ack.req)
+        except Exception as exc:
+            errors.append(f"get {name}: {type(exc).__name__}: {exc}")
+
+    sim.faults.drop_filter = hold
+    threads = [threading.Thread(target=worker, args=(name,), daemon=True) for name in names]
     for t in threads:
         t.start()
+    assert all_held.wait(BLOCK_S), f"{len(held)} of 12 requests arrived; errors: {errors}"
+    assert results == {} and errors == []  # all 12 requests wait for their acks now
+    sim.faults.drop_filter = None
+    for line in reversed(held):
+        sim.output.send(line, "ack")
     for t in threads:
-        t.join()
-    assert len(results) == 12
-    assert len({req for _, req in results.values()}) == 12  # all request numbers differ
-    for k, (text, _) in results.items():
-        assert text.startswith(["flash_count = 8", "lockout_ms = 500", "mic_wait_ms = 50"][k % 3])
+        t.join(BLOCK_S)
+    assert errors == []
+    assert sorted(results) == sorted(names)
+    # The number of each request, from the line that the controller received: "@<n> get <name>".
+    lines = [line.split() for line in sim.controller.lines_received[first_line:]]
+    numbers = {w[2]: int(w[0].removeprefix("@")) for w in lines if w[1:2] == ["get"]}
+    assert len(set(numbers.values())) == 12  # all request numbers differ
+    for name, (text, req) in results.items():
+        assert text.startswith(f"{name} = {values[name]} (")
+        assert req == numbers[name]
 
 
 def test_refused_command_returns_ok_false(sim: SimServer, make_client: ClientFactory) -> None:
