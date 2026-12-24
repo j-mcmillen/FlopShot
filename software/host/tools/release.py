@@ -4,9 +4,9 @@
     python tools/release.py notes --version 0.1.0 --commit <commit> --output notes.md
 
 ``check`` reads the version from ``src/flopshot/__init__.py`` (the one source) and compares it
-with the tag. A release version is ``X.Y.Z``, or ``X.Y.ZrcN`` for a prerelease. A development
-version (``X.Y.Z.devN``) is an error, but not without ``--tag`` (the dry run of the workflow). The
-output has the lines ``version=...`` and ``prerelease=true|false`` for ``GITHUB_OUTPUT``.
+with the tag. A release version is ``X.Y.Z``. A development version (``X.Y.Z.devN``) is an error,
+but not without ``--tag`` (the dry run of the workflow). The output is the line ``version=...``
+for ``GITHUB_OUTPUT``.
 
 ``notes`` writes the text of the release: the part of ``CHANGELOG.md`` for the version (the
 heading ``## [X.Y.Z] - YYYY-MM-DD``), the steps of the installation and the link to the
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -28,7 +29,7 @@ CHANGELOG = HOST / "CHANGELOG.md"
 COMPATIBILITY = "software/docs/compatibility.md"
 TAG_PREFIX = "app-v"
 _NUMBER = r"(?:0|[1-9][0-9]*)"
-RELEASE = re.compile(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(rc{_NUMBER})?")
+RELEASE = re.compile(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}")
 
 INSTALL = """\
 ## Install (Windows)
@@ -71,21 +72,20 @@ def app_version(text: str) -> str:
     return found[0]
 
 
-def check(version: str, tag: str | None) -> bool:
-    """True if the version is a prerelease. An error if the tag cannot make a release of it."""
-    match = RELEASE.fullmatch(version)
+def check(version: str, tag: str | None) -> None:
+    """An error if the tag cannot make a release of the version."""
+    is_release = RELEASE.fullmatch(version) is not None
     if tag is None:
-        if match is None:
+        if not is_release:
             notice(f"The version {version} is not a release version (dry run without a tag).")
-        return match is None or match[1] is not None
-    if match is None:
+        return
+    if not is_release:
         raise ReleaseError(
-            f"__version__ is {version}. A release needs the form X.Y.Z or X.Y.ZrcN: "
-            "set the version in its own pull request first."
+            f"__version__ is {version}. A release needs the form X.Y.Z: set the version in its "
+            "own pull request first."
         )
     if tag != TAG_PREFIX + version:
         raise ReleaseError(f"the tag {tag} does not agree with __version__ {version}")
-    return match[1] is not None
 
 
 def changelog_part(text: str, name: str) -> str | None:
@@ -102,11 +102,20 @@ def changelog_part(text: str, name: str) -> str | None:
     return None if out is None else "\n".join(out).strip()
 
 
+def absolute_links(text: str, blob: str) -> str:
+    """The links to files of the checkout (relative to ``CHANGELOG.md``) as links to GitHub."""
+
+    def link(match: re.Match[str]) -> str:
+        return f"]({blob}/{posixpath.normpath(posixpath.join('software/host', match[1]))})"
+
+    return re.sub(r"\]\((?![a-z]+:|#|/)([^)\s]+)\)", link, text)
+
+
 def changes(version: str, changelog: Path, required: bool) -> str:
     """The part of the changelog for the version, or "" with a notice.
 
-    A release version with no part (or an empty part) in the changelog is an error. A prerelease
-    and a development version can use the part "Unreleased"."""
+    A release version must have a part with a text, and the date in its heading: without them it
+    is an error. A development version uses the part "Unreleased"."""
     if not changelog.is_file():
         text = f"{changelog.name} is not there: the text of the release has no list of changes."
         if required:
@@ -114,16 +123,18 @@ def changes(version: str, changelog: Path, required: bool) -> str:
         notice(text)
         return ""
     text = changelog.read_text(encoding="utf-8")
-    match = RELEASE.fullmatch(version)
-    names = [version] if match and not match[1] else [version, "Unreleased"]
-    for name in names:
-        part = changelog_part(text, name)
-        if part:
-            return part
-    if match:
-        raise ReleaseError(f"{changelog.name} has no text below the heading ## [{version}]")
-    notice(f"{changelog.name} has no part for the version {version}.")
-    return ""
+    if RELEASE.fullmatch(version):
+        heading = rf"^## \[{re.escape(version)}\] - [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}\s*$"
+        if not re.search(heading, text, re.MULTILINE):
+            raise ReleaseError(f"{changelog.name} has no heading ## [{version}] - YYYY-MM-DD")
+        part = changelog_part(text, version)
+        if not part:
+            raise ReleaseError(f"{changelog.name} has no text below the heading ## [{version}]")
+        return part
+    part = changelog_part(text, "Unreleased")
+    if not part:
+        notice(f'{changelog.name} has no text in the part "Unreleased".')
+    return part or ""
 
 
 def release_text(version: str, commit: str, url: str, part: str) -> str:
@@ -131,7 +142,7 @@ def release_text(version: str, commit: str, url: str, part: str) -> str:
     blob = f"{url}/blob/{commit}"
     parts = [f"The FlopShot capture app {version}, built by CI from commit {commit}."]
     if part:
-        parts.append(f"## Changes\n\n{part}")
+        parts.append(f"## Changes\n\n{absolute_links(part, blob)}")
     parts.append(INSTALL.format(blob=blob, name=f"flopshot-{version}").rstrip())
     if (CHECKOUT / COMPATIBILITY).is_file():
         parts.append(
@@ -159,8 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             version = app_version(VERSION_FILE.read_text(encoding="utf-8"))
-            prerelease = check(version, args.tag or None)
-            print(f"version={version}\nprerelease={str(prerelease).lower()}")
+            check(version, args.tag or None)
+            print(f"version={version}")
         else:
             part = changes(args.version, args.changelog, args.require_changelog)
             text = release_text(args.version, args.commit, args.url, part)

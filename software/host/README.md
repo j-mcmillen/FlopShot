@@ -17,6 +17,49 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
 
+### Install from a release
+
+A release has the built app for a computer without the source code. The steps above are for the work on the code. **No release exists yet.**
+
+A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releases) has the tag `app-v<version>` and these files:
+
+| File | Contents |
+| --- | --- |
+| `flopshot-<version>-py3-none-any.whl` | The app (the wheel) |
+| `flopshot-<version>-requirements.txt` | The exact versions and the hashes of the packages that the app needs, from `uv.lock` |
+| `flopshot-<version>-SHA256SUMS.txt` | The SHA-256 checksums of the other files |
+| `flopshot-<version>.tar.gz` | The source distribution. It is not necessary for the installation. |
+
+1. Download the first three files into one folder. Open PowerShell in that folder. The example is version 0.1.0.
+2. Compare the checksums of the two files that you install. Each command must show `True`. Do not install a file if the result is `False`.
+
+    ```powershell
+    foreach ($f in "flopshot-0.1.0-py3-none-any.whl", "flopshot-0.1.0-requirements.txt") {
+        (Select-String -SimpleMatch $f .\flopshot-0.1.0-SHA256SUMS.txt).Line.Split(' ')[0] -eq (Get-FileHash $f).Hash
+    }
+    ```
+
+3. Install the packages, then the app, in a new environment. The folder `flopshot-app` is an example: select a folder that stays there. With [Python 3.13](https://www.python.org/downloads/) (64-bit):
+
+    ```powershell
+    py -3.13 -m venv flopshot-app
+    .\flopshot-app\Scripts\python -m pip install --require-hashes -r flopshot-0.1.0-requirements.txt
+    .\flopshot-app\Scripts\python -m pip install --no-deps flopshot-0.1.0-py3-none-any.whl
+    ```
+
+    Or with uv, which also installs Python 3.13:
+
+    ```powershell
+    uv venv --python 3.13 flopshot-app
+    uv pip install --python flopshot-app --require-hashes -r flopshot-0.1.0-requirements.txt
+    uv pip install --python flopshot-app --no-deps flopshot-0.1.0-py3-none-any.whl
+    ```
+
+4. Do the command `.\flopshot-app\Scripts\flopshot --version`. It must show the version of the release.
+5. Start the app without hardware: `.\flopshot-app\Scripts\flopshot --sim`. All the commands of this document are in the folder `flopshot-app\Scripts`: use `.\flopshot-app\Scripts\flopshot-record` in place of `uv run flopshot-record`.
+
+For a new version, make a new environment with the same steps. The sessions and the settings are not in the environment: they stay.
+
 ## Run the app
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
@@ -1241,6 +1284,26 @@ The last line of a test run tells what the cache did (with `pytest -n`, the sum 
       uv run python tests/core_set.py make
 
   The command reads the parameters of each scene from the manifest, renders it, and writes the files, the truth and the hashes. To add a scene, add its name, kind and parameters to the manifest and run `uv run python tests/core_set.py make <name>`. Make the set again only when the renderer changed on purpose: each file changes then. The last bits of a render are not the same on Windows and Linux, thus the comparison of the full tier is not bit for bit.
+
+## The check of the wheel in CI
+
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package: a file that is not in the wheel, or a package that is not in the dependencies, makes it fail. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
+
+The script `tools/wheel_smoke.py` does the check:
+
+1. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
+2. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
+3. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
+4. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
+5. It compares the commit in the wheel and in the records with the commit of the build (`--expect-commit`). If there is no commit, it shows a notice; with `--require-commit`, this is an error.
+
+The script uses only the simulated controller. The commands get a home folder in the work folder, and none of them reads the settings of the app. To run the check by hand, in this folder (Windows PowerShell; the work folder must be new or empty):
+
+    uv build --out-dir dist
+    uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt --output-file dist\requirements.txt
+    uv run --no-project --python 3.13 python tools\wheel_smoke.py (Get-Item dist\*.whl) --requirements dist\requirements.txt --work $env:TEMP\wheel-smoke
+
+Delete the folders `dist` and `wheel-smoke` after the check.
 
 ## Rules for the code
 

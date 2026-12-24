@@ -3,7 +3,7 @@ name: Capture app release
 # A tag app-v<version> on a commit of main makes a GitHub release of the capture app: the wheel, the
 # source distribution, the locked dependencies with their hashes, and the SHA-256 sums (issue #430).
 # The version in the tag must be __version__ in software/host/src/flopshot/__init__.py. A release
-# version is X.Y.Z; X.Y.ZrcN makes a prerelease. There is no publication to PyPI.
+# version is X.Y.Z: a development version makes no release. There is no publication to PyPI.
 #
 # A run by hand (Actions, "Run workflow") is a dry run: it does all the steps but not the release.
 # The files are then an artifact of the run. The README of the capture app, section "Install from a
@@ -37,7 +37,6 @@ jobs:
         working-directory: software/host
     outputs:
       version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
       commit: ${{ steps.commit.outputs.commit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -176,10 +175,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           (cd dist && sha256sum -c "flopshot-$VERSION-SHA256SUMS.txt")
-          options=()
-          if [ "$PRERELEASE" = "true" ]; then options+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag "${options[@]}" \
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --title "Capture app $VERSION" --notes-file release-notes.md
