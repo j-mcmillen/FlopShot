@@ -40,9 +40,19 @@ strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_m
                                           const char **why)
 {
     *why = NULL;
+    /* 0.7.0: only the known forms go on. A form that this function does not know never arms and never extends. */
+    if (kind != STROBE_READY_NORMAL && kind != STROBE_READY_BENCH && kind != STROBE_READY_AUTO &&
+        kind != STROBE_READY_EXTEND) {
+        *why = "The form of the command 'ready' is not known.";
+        return STROBE_READY_DO_REFUSE;
+    }
     if (seq_idle) {
         if (kind == STROBE_READY_AUTO) {
             *why = "An automatic extension cannot start an arm. Use 'ready [seconds]'.";
+            return STROBE_READY_DO_REFUSE;
+        }
+        if (kind == STROBE_READY_EXTEND) {   /* 0.7.0, issue #50: also after a fault, 'stop' or the end of the arm */
+            *why = "An extend-only command cannot start an arm. Use 'ready [seconds]'.";
             return STROBE_READY_DO_REFUSE;
         }
         return STROBE_READY_DO_ARM;   /* normal arm or bench arm: a new arm session */

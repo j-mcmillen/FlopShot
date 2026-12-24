@@ -1254,7 +1254,7 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
 {
     settings_t s;
     settings_get(&s);
-    bool user = (kind != STROBE_READY_AUTO);
+    bool user = (kind != STROBE_READY_AUTO);   /* 'ready' and 'ready extend' (0.7.0) are user extensions */
     xSemaphoreTake(s_rec_mx, portMAX_DELAY);
     uint32_t granted = 0;
     const char *why = strobe_extend(seconds, user, s.auto_limit_s, &granted);
@@ -1301,9 +1301,13 @@ static int cmd_ready(int argc, char **argv)
     } else if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
         kind = STROBE_READY_AUTO;
         next = 2;
+    } else if (argc >= 2 && strcmp(argv[1], "extend") == 0) {
+        kind = STROBE_READY_EXTEND;   /* 0.7.0, issue #50: extends a normal arm, never arms (strobe_ready_decide) */
+        next = 2;
     }
     if (argc > next + 1) {
-        return refused("Too many arguments. Use: ready [seconds], ready bench [seconds] or ready auto [seconds].");
+        return refused("Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto [seconds] "
+                       "or ready extend [seconds].");
     }
     uint32_t seconds = STROBE_ARM_DEFAULT_S;
     if (argc == next + 1 && !settings_parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, &seconds)) {
@@ -1624,8 +1628,9 @@ void shot_register_commands(void)
 {
     const esp_console_cmd_t commands[] = {
         { .command = "ready", .help = "ready [seconds] | ready bench [seconds]: arm and wait for shots (default 30 s, "
-                                      "maximum 600 s); while armed: ready [seconds] | ready auto [seconds] gives a "
-                                      "new arm time from now", .func = &cmd_ready },
+                                      "maximum 600 s); while armed: ready [seconds] | ready auto [seconds] | "
+                                      "ready extend [seconds] gives a new arm time from now (auto and extend never "
+                                      "arm)", .func = &cmd_ready },
         { .command = "stop", .help = "Disarm and stop the sequencer (always operates)", .func = &cmd_stop },
         { .command = "trig", .help = "Manual trigger (only in READY)", .func = &cmd_trig },
         { .command = "ball", .help = "ball | ball present | ball absent: the ball gate and the watch frames (0.5.0)",

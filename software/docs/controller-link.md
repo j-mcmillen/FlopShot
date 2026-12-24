@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3 and 4
+# FlopShot controller link, protocol versions 1, 2, 3, 4 and 5
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8) and controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1) and controller firmware 0.7.0 (protocol version 5, sections 2 to 10).
 
 ## 1. About this document
 
@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 
 **The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Nobody has run the other records on hardware: `state`, `shot`, `radar` of a shot, `shot_end`, `fault` and the records of sections 8 and 9. The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`.
 
 ## 2. Connection
 
@@ -299,9 +299,12 @@ Version 2 adds these rules. The firmware enforces them. They do not depend on th
 | `ready [seconds]` | Normal arm (READY, a shot, or the lock-out) | User extension: a new arm time from now. |
 | `ready auto [seconds]` | Normal arm (READY, a shot, or the lock-out) | Automatic extension: a new arm time from now, but not later than `auto_limit_s` after the last user extension (or the start of the arm session). Refused if that time has passed. |
 | `ready auto [seconds]` | IDLE | Refused. An automatic extension cannot start an arm. |
-| `ready ...` (any) | Bench arm | Refused. A bench arm cannot be extended. |
+| `ready extend [seconds]` (version 5) | Normal arm (READY, a shot, or the lock-out) | User extension: a new arm time from now, the same as `ready [seconds]` in this state. |
+| `ready extend [seconds]` (version 5) | IDLE | Refused. An extend-only command cannot start an arm. |
+| `ready ...` (any, also `ready extend`) | Bench arm | Refused. A bench arm cannot be extended. |
 | `ready bench ...` | Normal arm | Refused. The mode cannot change. |
 
+- The two rows of `ready extend` are protocol version 5 (firmware 0.7.0). Section 10 gives the details. The firmware of versions 2 to 4 refuses this form in each state.
 - The maximum arm time is 600 s, as in version 1.
 - The firmware applies an extension immediately, also during a shot or the lock-out. The extension only sets a new end time for the arm. It does not change the other strobe rules. The bank monitor continues.
 - New setting `auto_limit_s`: default 3600, range 0 to 3600. 0 disables the automatic extension.
@@ -818,3 +821,58 @@ Firmware 0.6.1 keeps protocol version 4: `hello` has `fw` `"0.6.1"` and `proto` 
 - The radar detector does not change: it ignores the radar data during the flashes as in section 8 and section 9. The firmware records the radar samples of all of the shot in each version.
 - The `settings` objects have the new setting, after `mic_blank_after_us`. The list `ignored` of the `dump` record has a maximum of 30 entries (0.6.0: 31), so that the line has less than 4000 characters. The worst line of the `dump` record is 3968 characters with the line end (host test).
 - The simulated controller of the app has the same settings and defaults (`fw` `"0.6.1-sim"`). It has no microphone blank. It has the number rules, the limits of the `dump` lists and the texts of `status`, `ball` and `shot` of the firmware. The host test `test_sim_firmware_agree.py` reads the firmware source and compares it with the simulated controller.
+
+## 10. Protocol version 5
+
+**Status: implemented in firmware 0.7.0, not run on hardware.** Issue #50 is the source. The host tests of the pure functions pass.
+
+In version 2, a user extension is the same command as an arm: `ready [seconds]`. The app sends a user extension when the user pushes a key. If the strobe disarms after the app sends the command and before the firmware reads it (a fault, `stop`, or the end of the arm time), the firmware gets `ready` in IDLE. Then it arms again, and the user did not ask for an arm. For this reason, only the key R could extend the arm in the app.
+
+Version 5 keeps everything of version 4. It adds one form of the command `ready`, which extends an arm and never starts an arm.
+
+- `hello`: `fw` `"0.7.0"`, `proto` `5`.
+- No record, no field and no setting changes.
+
+Why a new version number: the app must know before it sends the command if the firmware has it.
+
+### 10.1 The command `ready extend`
+
+`ready extend [seconds]`. `seconds` is a whole number from 1 to 600. With no `seconds`, the value is 30, as in the other forms.
+
+The command is a user extension (section 7.4) and nothing else. It never starts an arm.
+
+| Sequencer state | Result | Text |
+| --- | --- | --- |
+| IDLE (also after a fault, after `stop`, and after the end of the arm time) | Refused | `Refused: An extend-only command cannot start an arm. Use 'ready [seconds]'.` |
+| Bench arm | Refused | `Refused: A bench arm cannot be extended.` |
+| The session mode is not known | Refused | `Refused: The arm mode of the session is not known.` |
+| Normal arm (READY, a shot, or the lock-out), the strobe is armed | User extension, the same as `ready [seconds]` in this state: a new arm time from now, and the time of the last user extension is now. The firmware sends the `state` record, then the `ack`. | `User extension: the strobe stays armed for <n> s from now.`, then the line about the automatic extension, as for `ready [seconds]` |
+| Normal arm session, but the strobe is not armed (a fault or the end of the arm time, and the sequencer is not IDLE yet) | Refused | `Refused: The strobe is not armed.` |
+
+- The `ack` record has `cmd` `"ready"`. `ok` is `false` for each refusal. A refusal does not change the arm time, and no `state` record comes from it.
+- Too many arguments: `Refused: Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto [seconds] or ready extend [seconds].` This text is also for the other forms of `ready`.
+- A wrong `seconds`: `Refused: The arm time must be a whole number of seconds from 1 to 600.`
+- The new arm time replaces the old end time, also if it is shorter, as for `ready [seconds]`.
+- As for each user extension, `auto_limit_s` does not limit the command, and the time of `auto_limit_s` starts again.
+
+### 10.2 What the app does
+
+- With `proto` 5 or more in the `hello` record, each key and each button of the main window other than Ready sends `ready extend <arm seconds>`. `<arm seconds>` is the arm time setting that the Ready key uses. The app sends it only while its own normal arm runs.
+- With `proto` 4 or less, or with no `hello` record, these keys have no effect on the arm. Only Ready extends it.
+- Ready does not change: `ready <seconds>`. The Stop key sends no extension.
+- A refusal of `ready extend` is information, not a fault. The app does not arm and does not send `ready` in its place.
+- If a new arm comes after `ready extend` all the same (this must not occur with firmware 0.7.0), the app sends `stop` immediately.
+
+Section 9 of [the capture app design](capture-app-design.md) gives the rules of the app.
+
+### 10.3 Old firmware
+
+Firmware 0.4.0 to 0.6.1 does not have the form. It refuses the text and does not arm:
+
+- `ready extend <seconds>`: "Too many arguments. Use: ready [seconds], ready bench [seconds] or ready auto [seconds]."
+- `ready extend`: "The arm time must be a whole number of seconds from 1 to 600."
+
+### 10.4 Items that are open
+
+- Nobody ran firmware 0.7.0 on a board. The firmware README has the bench test (section "Bench test of protocol version 5").
+- The host tests examine the decision (`strobe_ready_decide()`) and the check of the extension (`strobe_check_extend()`). No host test compiles `shot.c`, which reads the arguments and sends the records: it needs ESP-IDF. It is examined only by reading the code.
