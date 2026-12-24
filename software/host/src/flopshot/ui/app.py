@@ -10,6 +10,9 @@
   (as ``flopshot-record``), or no cameras with ``--no-cameras``. ``--camera-mode trigger``
   opens them in trigger mode (the cameras need the hardware trigger, camera probe #26): only
   trigger mode gives the watch frames and the watch flashes of the tee watcher.
+- Without ``--sim``, ``--port`` and ``--tcp`` (issue #422): the connection page asks for the
+  controller and the cameras, with the stored connection selected (ui/connection.py). The
+  result is stored. The start never arms the strobe.
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
   (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
@@ -35,6 +38,13 @@ from PySide6.QtWidgets import QApplication
 from flopshot.core import commands as cmd
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
+from flopshot.ui.connection import (
+    CAMERA_MODES,
+    Connection,
+    apply_connection,
+    load_connection,
+    save_connection,
+)
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences, settings_store
 from flopshot.ui.style import apply_dark_style
@@ -59,6 +69,8 @@ class AppOptions:
     start_dialog: bool = True
     #: The mode of the real cameras: "stream" (default) or "trigger" (watch frames).
     camera_mode: str = "stream"
+    #: ``--camera-mode`` is on the command line: it has priority over the stored connection.
+    camera_mode_given: bool = False
     #: ``--camera-stream-focus``: "auto" or "manual" for a camera of an unknown model only (the
     #: flag of the UVC control Focus that gives the stream mode), else None. A camera of a known
     #: model uses the table; another value is refused (cameras/models.py).
@@ -77,10 +89,6 @@ class AppOptions:
     #: ``--no-live-analysis`` gives False: no analysis of the shots during the session. Default:
     #: each shot record that is written gets its ``analysis.json`` (issue #90).
     live_analysis: bool = True
-
-
-#: The modes of the real cameras (``--camera-mode``).
-CAMERA_MODES = ("stream", "trigger")
 
 
 def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
@@ -208,8 +216,34 @@ def watch_play_end(factory: Any, window: MainWindow, interval_ms: int = 500) -> 
     return timer
 
 
-def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
-    """Start the window and the Qt event loop. Returns the exit code."""
+#: Shows the connection page with the stored connection selected. Returns the connection that
+#: the user selected, or None: the user closed the page.
+AskConnection = Callable[[Connection | None], Connection | None]
+
+
+def ask_on_page(stored: Connection | None) -> Connection | None:
+    """The default ``ask`` of ``run_app``: the connection page (``ui/connection_page.py``)."""
+    try:
+        from flopshot.ui.connection_page import ask_connection
+    except ModuleNotFoundError as exc:
+        if exc.name != "flopshot.ui.connection_page":
+            raise
+        raise SystemExit(
+            "ERROR   This version has no connection page. Give --sim, --port PORT or "
+            "--tcp HOST:PORT."
+        ) from None
+    return ask_connection(stored)
+
+
+def run_app(
+    options: AppOptions,
+    qt_args: Sequence[str] | None = None,
+    ask: AskConnection = ask_on_page,
+) -> int:
+    """Start the window and the Qt event loop. Returns the exit code.
+
+    ``ask`` is called only if the options give no controller. If it gives None, the app ends
+    with 0 and nothing starts."""
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
@@ -218,6 +252,12 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
     app.setApplicationName("FlopShot capture")
     apply_dark_style(app)
     store = settings_store()
+    if not options.sim and options.port is None and options.tcp is None:
+        connection = ask(load_connection(store))
+        if connection is None:
+            return 0
+        save_connection(store, connection)
+        options = apply_connection(options, connection)
     factory, cleanup = make_factory(options, store)
     proxy = AppProxy(factory)
     window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
