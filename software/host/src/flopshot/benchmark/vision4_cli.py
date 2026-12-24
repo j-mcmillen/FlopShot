@@ -478,6 +478,8 @@ def _print_check(shots: Sequence[vision4.Shot], part: str) -> int:
     lines = vision4.check(shots, part)
     for line in lines:
         print(f"{'PASS' if line.ok else 'FAIL'} rule {line.rule}: {line.text}")
+    for text in vision4.scene_lines(shots):
+        print(f"INFO (no rule) {text}")
     ok = all(line.ok for line in lines)
     print(f"Check of the targets ({part}): {'pass' if ok else 'fail'}")
     return 0 if ok else 1

@@ -799,6 +799,110 @@ def test_the_markdown_report_has_the_run_and_the_tables() -> None:
         assert part in text, part
 
 
+def _sections(text: str) -> dict[str, str]:
+    """The text of each section of a report, by its number ("0": the part before section 1)."""
+    head, *rest = text.split("\n## ")
+    return {"0": head, **{part.split(".", 1)[0]: part for part in rest}}
+
+
+def test_the_report_gives_the_scene_sets_in_their_own_section() -> None:
+    # Issue #416: bad numbers of the scene sets are named and do not change the other sections.
+    good = [replace(s, analysis_ms=1000) for s in _ci_shots() if s.set_name not in SCENE_SETS]
+    bad = _scene_shots(errors=(2.5, 0.1, -0.75), ms=2600, flags="club_overlap")
+    bad[0] = _shot(set_name="club-cover", two=False, cameras="", ms=2000)
+    bad[1] = _shot(set_name="club-cover", record=2, status="estimated", causes="one", ms=None)
+    version = {
+        "analysis_version": "9.9.9",
+        "settings_version": "8.8.8",
+        "detector": "classic",
+        "detector_version": "1.0",
+        "shots": 64,
+    }
+    meta = {
+        "part": "ci",
+        "versions": [version],
+        "profiles": ["study", "study-7"],
+        "sets": {"club-cover": {"seed": 72108, "session_seeds": [1], "profiles": ["measured"]}},
+        "computer": {"cpu_count": 4, "processor": "A processor"},
+        "jobs": 2,
+    }
+    text = markdown([*good, *bad], meta, data_folder="data")
+    parts = _sections(text)
+    assert list(parts) == [str(i) for i in range(9)]
+    # The versions are above the first section, and the computer is in the table of the run.
+    assert "analysis 9.9.9, settings 8.8.8, detector classic 1.0 (64 shots)" in parts["0"]
+    assert "| Computer | A processor, 4 logical processors |" in parts["1"]
+    assert "`club-cover` 72108 (profiles `measured`; sessions 1)" in parts["1"]
+    # Sections 2 to 6 are those of a report without the scene sets, but for one line of text.
+    other = _sections(markdown(good, meta, data_folder="data"))
+    line = (
+        "**The sets with the objects of a real swing** (section 7; not in the result above): 16 "
+        "shots, reading (a) 1, reading (b) 0. Shots with a `measured` value outside its limit: "
+        "14.\n\n"
+    )
+    assert line in parts["2"] and parts["2"].replace(line, "") == other["2"]
+    assert all(parts[n] == other[n] for n in "3456")
+    assert "value outside its limit: 0." in parts["2"]
+    # Section 7: the result, the status, the causes, and each measured value outside its limit.
+    s7 = parts["7"]
+    assert "- `club-cover`: The club head; camera A 0.20 m behind the reference point" in s7
+    assert "| `study` | 0.5 m | `club-cover` | 2 | 1 | 0 | 1 | 1 | 0 | 0 / 0 / 0 | 0 |" in s7
+    assert "| `study` | 0.7 m | `club-cover` | 2 | 2 | 0 | 0 | 0 | 0 | 0 / 2 / 0 | 2 |" in s7
+    assert "| `study` | 0.7 m | `club-cover` | HLA | 2 | 0 | 0 | 0 | 0.750 |" in s7
+    assert "| `study` | 0.5 m | `club-cover` | no result | 1 |" in s7
+    assert "| `study` | 0.7 m | `club-cover` | outside the limit | 2 |" in s7
+    assert "28 values of 14 shots" in s7
+    assert (
+        "| `study` | 0.7 m | `club-cover` | 1 | DR | HLA | 1.000° | 1.000° | 0.010° | -0.750° | "
+        "0.5° | club_overlap |"
+    ) in s7
+    assert s7.count("| club_overlap |") == 28
+    # Section 8: the time of each set, also of the sets without objects.
+    s8 = parts["8"]
+    assert "with 2 processes" in s8
+    assert "| `study` | 0.5 m | `full-driver` | 2 | 2 | 1.00 | 1.00 | 1.00 | 0 |" in s8
+    assert "| `study` | 0.5 m | **all full swings** | 12 | 12 | 1.00 | 1.00 | 1.00 | 0 |" in s8
+    assert "| `study` | 0.5 m | `club-cover` | 2 | 1 | 2.00 | 2.00 | 2.00 | 0 |" in s8
+    assert "| `study-7` | 0.7 m | `two-images` | 2 | 2 | 2.60 | 2.60 | 2.60 | 2 |" in s8
+    # The lines of the command.
+    assert vision4.scene_lines([*good, *bad])[1] == (
+        "study 0.50 m two-images: reading (a) 0, reading (b) 0 of 2; one camera 0, no result 0; "
+        "shots with a measured value outside its limit 2"
+    )
+
+
+def test_the_median_and_the_percentile_of_the_times() -> None:
+    shots = [_shot(record=i + 1, ms=100 * (i + 1)) for i in range(21)]
+    shots += [_shot(record=30, ms=9000, set_name="difficult-out")]
+    rows = {r.group: r for r in vision4.time_rows(shots)}
+    assert list(rows) == ["full-driver", "difficult-out", ALL_FULL]
+    r = rows[ALL_FULL]
+    assert (r.shots, r.known, r.median_ms, r.above_budget) == (21, 21, 1100.0, 1)
+    assert r.p95_ms == pytest.approx(2000.0) and r.max_ms == 2100.0
+
+
+def test_the_report_of_a_table_of_before_the_scene_sets_and_the_times() -> None:
+    # Issue #416: a file of before has no scene sets, no time, no computer.
+    shots = [s for s in _full_shots() if s.set_name not in SCENE_SETS]
+    back = read_shots_csv(shots_csv(shots))
+    sets = {s.set_name: {"seed": 1, "session_seeds": [1]} for s in shots}
+    text = markdown(back, {"part": "full", "sets": sets}, data_folder="data")
+    parts = _sections(text)
+    assert "The run has no shot of these sets." in parts["7"]
+    assert "Not known: the data table has no column `analysis_ms`." in parts["8"]
+    assert "| Computer | not known |" in parts["1"]
+    assert "This run does not have the sets `club-cover`, `two-images`. |" in parts["1"]
+    assert "**The sets with the objects" not in parts["2"]
+
+
+def test_the_result_line_counts_each_shot_outside_one_time() -> None:
+    shots = _ci_shots()
+    shots[0] = replace(shots[0], values=_shot(errors=(2.0, 0.0, 0.0)).values)
+    text = markdown(shots, {"part": "ci"}, data_folder="data")
+    # The row "all full swings" has the same shot again.
+    assert "Shots with a `measured` value outside its limit: 1. `measured` ball" in text
+
+
 # ---------------------------------------------------------------- shot_of
 
 
