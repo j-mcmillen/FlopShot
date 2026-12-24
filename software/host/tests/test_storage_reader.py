@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from pathlib import Path
 
@@ -237,3 +238,60 @@ def test_detector_npy_must_agree_with_the_record(tmp_path: Path) -> None:
     (res.path / "detector.npy").write_bytes(b"not npy")
     with pytest.raises(FormatError):
         read_record(res.path)
+
+
+# ------------------------------------------------------------ missing .npy files (issue #244)
+
+READER_LOG = "flopshot.storage.reader"
+
+
+def warnings_of(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == READER_LOG and r.levelno >= logging.WARNING
+    ]
+
+
+def test_a_shot_record_without_its_radar_npy_is_read_with_a_warning(
+    example_copy: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    whole = read_shot(example_copy)
+    assert whole.radar.samples is not None and warnings_of(caplog) == []
+    (example_copy / "radar.npy").unlink()
+    record = read_shot(example_copy, load_images=True)
+    assert warnings_of(caplog) == ["0001_shot: the file radar.npy is missing; ignored"]
+    assert record.radar.samples is None
+    # The rest of the record is there. shot.json still names the file that is missing.
+    assert record.radar.file == "radar.npy" and record.radar.n == 7200
+    assert record.to_json() == whole.to_json()
+    assert record.labels == whole.labels and record.link_lines == whole.link_lines
+    assert all(f.image is not None for cam in record.cameras.values() for f in cam.frames)
+
+
+@pytest.mark.parametrize("content", [b"", b"not npy"], ids=["empty", "not_npy"])
+def test_a_damaged_radar_npy_still_gives_a_format_error(example_copy: Path, content: bytes) -> None:
+    (example_copy / "radar.npy").write_bytes(content)
+    with pytest.raises(FormatError, match="radar.npy"):
+        read_shot(example_copy)
+
+
+@pytest.mark.parametrize("missing", ["radar.npy", "detector.npy"])
+def test_a_missed_shot_record_without_one_npy_file_keeps_the_other(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, missing: str
+) -> None:
+    from test_storage_factory import missed_record
+
+    from flopshot.storage.writer import StorageWriter
+
+    s = Session.create(tmp_path, "gone", computer="PC")
+    res = StorageWriter(s.folder, s.events).write_now(missed_record(s.allocate_record("missed")))
+    s.close()
+    whole = read_record(res.path)
+    assert whole.radar.samples is not None and whole.detector.values is not None
+    assert warnings_of(caplog) == []
+    (res.path / missing).unlink()
+    record = read_record(res.path)
+    assert warnings_of(caplog) == [f"{res.path.name}: the file {missing} is missing; ignored"]
+    assert (record.radar.samples is None) == (missing == "radar.npy")
+    assert (record.detector.values is None) == (missing == "detector.npy")

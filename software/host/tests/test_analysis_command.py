@@ -25,11 +25,14 @@ import pytest
 
 from flopshot.analysis import cli
 from flopshot.analysis import pipeline as pipeline_module
+from flopshot.analysis.pipeline import record_input
 from flopshot.analysis.result import current_versions
 from flopshot.analysis.types import SHOT_KEYS
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE, SessionLock
+from flopshot.storage.reader import read_session, read_shot
 from flopshot.storage.results import analysis_files, check_analysis_object, read_analysis_file
+from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.cli import full_swing_session
 from flopshot.synth.session import write_session
 
@@ -415,6 +418,26 @@ def test_a_zero_byte_png_loses_only_that_camera(
     assert data["result"] in ("ok", "partial")
     assert data["cameras_used"] == ["a"]
     assert data["cameras"]["b"]["frames"] == []
+
+
+def test_a_missing_radar_npy_loses_only_the_radar_values(
+    session: Path, analysed: Analysed, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #244, item 5: the result was "failed" (the record could not be read).
+    folder = _records(session)[0]
+    (folder / names.RADAR_NPY).unlink()
+    record = read_shot(folder)
+    inp = record_input(read_session(session), folder, record, SyntheticCalibrationProvider())
+    assert inp.radar is None
+    assert _run(session, "--records", "1") == cli.EXIT_OK
+    data = read_analysis_file(folder / "analysis.json")
+    assert check_analysis_object(data) == []
+    whole = read_analysis_file(_records(analysed.folder)[0] / "analysis.json")
+    assert data["result"] == whole["result"] and data["result"] in ("ok", "partial")
+    assert data["shot"] == whole["shot"]
+    assert data["shot"]["ball_speed_mps"]["value"] is not None
+    assert {value["status"] for value in data["radar"].values()} == {"none"}
+    assert data["comparison"] == {"radar_ball_difference": None, "radar_club_difference": None}
 
 
 def test_a_missed_shot_record_and_a_partial_folder_get_no_result(
