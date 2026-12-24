@@ -24,7 +24,7 @@ import contextlib
 import logging
 import signal
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,11 +32,14 @@ from typing import Any
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from flopshot import applog
 from flopshot.core import commands as cmd
+from flopshot.sim.play import PlayError
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences, settings_store
+from flopshot.ui.qtlog import install_qt_message_handler
 from flopshot.ui.style import apply_dark_style
 
 log = logging.getLogger(__name__)
@@ -77,6 +80,10 @@ class AppOptions:
     #: ``--no-live-analysis`` gives False: no analysis of the shots during the session. Default:
     #: each shot record that is written gets its ``analysis.json`` (issue #90).
     live_analysis: bool = True
+    #: ``--log-level`` and ``--log-dir``: the log file of the app (applog.py, issue #423).
+    #: ``log_dir`` None: the folder ``FlopShot/logs`` of the user.
+    log_level: str = applog.DEFAULT_LEVEL
+    log_dir: Path | None = None
 
 
 #: The modes of the real cameras (``--camera-mode``).
@@ -208,11 +215,34 @@ def watch_play_end(factory: Any, window: MainWindow, interval_ms: int = 500) -> 
     return timer
 
 
+@contextlib.contextmanager
+def app_log(options: AppOptions) -> Iterator[applog.AppLog]:
+    """The log of the app while the app operates (design 12.1). An error that stops the app is in
+    the log file too: here the hook of ``applog`` does not see it."""
+    store = settings_store()
+    header = {"options": vars(options), "settings": {k: store.value(k) for k in store.allKeys()}}
+    run = applog.setup(options.log_dir, options.log_level, header=header)
+    restore_qt = install_qt_message_handler()
+    try:
+        yield run
+    except PlayError as exc:
+        log.error("The session cannot be played: %s", exc)  # __main__ tells it on the console
+        raise
+    except Exception:
+        logging.getLogger(applog.UNEXPECTED).critical("The app stops", exc_info=True)
+        raise
+    finally:
+        restore_qt()
+        run.close()
+
+
 def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
-    """Start the window and the Qt event loop. Returns the exit code."""
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    """Start the log, the window and the Qt event loop. Returns the exit code."""
+    with app_log(options):
+        return _run_window(options, qt_args)
+
+
+def _run_window(options: AppOptions, qt_args: Sequence[str] | None) -> int:
     app = QApplication.instance() or QApplication([sys.argv[0], *(qt_args or [])])
     assert isinstance(app, QApplication)
     app.setApplicationName("FlopShot capture")
