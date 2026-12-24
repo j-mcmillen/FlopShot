@@ -832,6 +832,79 @@ def _c46(sessions: Sequence[SessionTriage]) -> _Outcome:
     )
 
 
+# ---------------------------------------------------------------- stage 5
+
+
+NO_SEND_RECORD = "No file tells what was sent to OpenGolfSim or what it showed (issue #425)."
+
+
+def _accepted(r: RecordTriage) -> bool:
+    """The record has a live result that the OpenGolfSim output accepts."""
+    a = r.analysis
+    return (
+        a is not None
+        and a.origin == "live"
+        and a.result != "failed"
+        and a.output_known
+        and a.output_error is None
+    )
+
+
+def _not_shown(r: RecordTriage) -> Judgement:
+    """Bad: the shot certainly did not show in OpenGolfSim. It is never good: see the module
+    text."""
+    if r.kind == "missed":
+        return False
+    a = r.analysis
+    return False if a is not None and a.origin == "live" and a.result == "failed" else None
+
+
+def _c51(sessions: Sequence[SessionTriage]) -> _Outcome:
+    attempts = [r for _, r in _attempts(sessions)]
+    if not attempts:
+        return _Outcome(NOT_KNOWN, "", _join([NO_SEND_RECORD, "The data has no attempt."]))
+    n = sum(_accepted(r) for r in attempts)
+    text = (
+        f"{n} of {len(attempts)} attempts have a live analysis result that the output accepts. "
+        "A person must see that a shot shows in OpenGolfSim with no manual step."
+    )
+    value = f"{n} of {len(attempts)} accepted by the output"
+    return _Outcome(NOT_KNOWN, value, _join([NO_SEND_RECORD, text]), score=n)
+
+
+def _c52(sessions: Sequence[SessionTriage]) -> _Outcome:
+    items = _judged(_attempts(sessions), _not_shown)
+    if not items:
+        return _Outcome(NOT_KNOWN, "", _join([NO_SEND_RECORD, "The data has no attempt."]))
+    state, window = _window(items, OUTPUT_ROW, OUTPUT_ROW)
+    row = _longest_row(_accepted(i.record) for i in items)
+    bad = _bad(window)
+    texts = [
+        NO_SEND_RECORD,
+        f"The longest row of attempts with a live analysis result that the output accepts: {row} "
+        f"of {len(items)} attempts.",
+    ]
+    if state == FAIL:
+        texts.append(
+            f"No {OUTPUT_ROW} attempts in a row are possible: {_n(len(bad), 'attempt')} certainly "
+            "did not show (a missed shot, or a live analysis that failed)."
+        )
+    texts.append(_few_text(len(items), OUTPUT_ROW, "attempts in a row"))
+    refused = sum(
+        r.analysis is not None
+        and r.analysis.origin == "live"
+        and r.analysis.output_error is not None
+        for r in (i.record for i in items)
+    )
+    if refused:
+        texts.append(
+            f"The output refuses {_n(refused, 'live result')} with the rule of this report; the "
+            "settings of the app can be different."
+        )
+    value = f"{min(row, OUTPUT_ROW)} of {OUTPUT_ROW} accepted by the output"
+    return _Outcome(state, value, _join(texts), bad, row)
+
+
 # ---------------------------------------------------------------- the table
 
 
@@ -850,11 +923,12 @@ _RULES: dict[str, Callable[[Sequence[SessionTriage]], _Outcome]] = {
     "4.4": _c44,
     "4.5": _c45,
     "4.6": _c46,
+    "5.1": _c51,
+    "5.2": _c52,
 }
 #: The lines about shots in a row or about one test: a set uses its best session.
 _ONE_SESSION = frozenset({"3.1", "3.2", "3.7", "5.1", "5.2"})
 
 
 def _outcome(cid: str, sessions: Sequence[SessionTriage]) -> _Outcome:
-    rule = _RULES.get(cid)
-    return _Outcome(NOT_KNOWN, "", "Not examined.") if rule is None else rule(sessions)
+    return _RULES[cid](sessions)

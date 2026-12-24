@@ -609,3 +609,110 @@ def test_46() -> None:
     assert state(duration_ms=9000.0, result="failed").value.startswith("1 of 1")
     replay = shot(1, analysis=analysis(origin="replay"))
     assert one("4.6", session([replay])).state == NOT_KNOWN
+
+
+# ---------------------------------------------------------------- 5.1, 5.2
+
+
+def test_51_is_never_a_pass() -> None:
+    refused = shot(2, analysis=analysis(output_error="no spin: select a club"))
+    replay = shot(3, analysis=analysis(origin="replay"))
+    not_applied = shot(4, analysis=analysis(output_known=False))
+    c = one("5.1", session([shot(1), refused, replay, not_applied, shot(5, analysis=None)]))
+    assert (c.state, c.value) == (NOT_KNOWN, "1 of 5 accepted by the output")
+    assert "No file tells" in c.text
+
+
+def test_52_is_never_a_pass() -> None:
+    c = one("5.2", session(shots(60)))
+    assert (c.state, c.value) == (NOT_KNOWN, "50 of 50 accepted by the output")
+
+
+@pytest.mark.parametrize("bad", [missed(30), shot(30, analysis=analysis(result="failed"))])
+def test_52_a_shot_that_did_not_show(bad: RecordTriage) -> None:
+    c = one("5.2", session(shots(60, {30: bad})))
+    assert (c.state, c.records) == (FAIL, (30,))
+    assert c.value.startswith("30 of 50")
+    assert one("5.2", session(shots(10, {5: replace(bad, number=5)}))).state == FAIL
+    # 50 attempts after it.
+    assert one("5.2", session(shots(80, {30: bad}))).state == NOT_KNOWN
+    assert one("5.2", session(shots(79, {30: bad}))).state == FAIL
+
+
+def test_52_a_refused_result_is_not_a_fail() -> None:
+    refused = shot(30, analysis=analysis(output_error="no spin: select a club"))
+    c = one("5.2", session(shots(60, {30: refused})))
+    assert (c.state, c.value) == (NOT_KNOWN, "30 of 50 accepted by the output")
+    assert "refuses 1 live result" in c.text
+
+
+# ---------------------------------------------------------------- the records, synthetic
+
+
+def test_the_limit_of_the_records() -> None:
+    n = cond.RECORDS_LIMIT + 5
+    s = session([shot(k, times=Times(detection_lead_us=-1.0)) for k in range(1, n + 1)])
+    c = one("3.3", s)
+    assert c.records == tuple(range(1, cond.RECORDS_LIMIT + 1))
+    assert f"the first {cond.RECORDS_LIMIT} of {n} records" in c.text
+
+
+def test_a_synthetic_session_says_so() -> None:
+    real = cond.evaluate(session(shots(100)))
+    synthetic = cond.evaluate(session(shots(100), synthetic=True))
+    for r, s in zip(real, synthetic, strict=True):
+        assert s.state == r.state
+        assert s.text == f"{cond.SYNTHETIC_TEXT} {r.text}"
+        assert s.value == (f"{r.value} (synthetic)" if r.value else "")
+
+
+# ---------------------------------------------------------------- a set
+
+
+def test_set_counts_all_the_sessions() -> None:
+    a, b = session(shots(120), name="a"), session(shots(80), name="b", start_utc=utc(9000))
+    assert one("3.8", a).state == FAIL
+    assert one_set("3.8", a, b).state == PASS
+    # 60 and 60 recorded shots: together more than 100.
+    a, b = session(shots(60), name="a"), session(shots(60), name="b", start_utc=utc(9000))
+    assert one("4.1", a).state == NOT_KNOWN
+    c = one_set("4.1", b, a)
+    assert (c.state, c.value) == (PASS, "100 of 100")
+    assert "from a record 21 to b record 60" in c.text
+
+
+def test_set_uses_the_best_session_for_a_row() -> None:
+    a, b = session(shots(60), name="a"), session(shots(70), name="b")
+    c = one_set("3.1", a, b)
+    assert (c.state, c.value) == (NOT_KNOWN, "70 of 100")
+    assert "best session of 2: b" in c.text
+    broken = session(shots(50, {9: missed(9)}), name="c")
+    assert one_set("3.1", broken, session(shots(100), name="d")).state == PASS
+
+
+def test_set_uses_the_best_session_for_the_quiet_time() -> None:
+    a, b = session(events=armed(20), name="a"), session(events=armed(20), name="b")
+    assert one_set("3.7", a, b).state == NOT_KNOWN
+    bad = session([false_trigger(1, 60)], armed(50), name="c")
+    assert one_set("3.7", a, bad).state == FAIL
+    assert one_set("3.7", bad, session(events=armed(31), name="d")).state == PASS
+
+
+def test_set_names_the_session_of_a_bad_record() -> None:
+    late = Times(detection_lead_us=-1.0)
+    a = session(shots(3), name="a")
+    b = session(shots(3, {2: shot(2, times=late), 3: shot(3, times=late)}), name="b")
+    c = one_set("3.3", a, b)
+    assert (c.state, c.records) == (FAIL, ())
+    assert "Records: b: 2, 3." in c.text
+
+
+def test_set_does_not_mix_synthetic_and_real_shots() -> None:
+    real = session(shots(50), name="a")
+    synthetic = session(shots(200), name="b", synthetic=True)
+    c = one_set("3.8", real, synthetic)
+    assert (c.state, c.value) == (FAIL, "50 of 200")
+    assert "1 synthetic session of the set did not count" in c.text
+    c = one_set("3.8", synthetic, synthetic)
+    assert (c.state, c.value) == (PASS, "400 of 200 (synthetic)")
+    assert c.text.startswith(cond.SYNTHETIC_TEXT)
