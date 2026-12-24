@@ -1,0 +1,39 @@
+# Changelog of the controller firmware
+
+This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0 or 0.6.1 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
+
+Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
+
+## [0.6.1] - 2026-12-12
+
+- Protocol version 4 (no change).
+- New setting `mic_blank`. Its default is 0: the firmware does not ignore the microphone near a flash (#215).
+- New defaults: `flash_count` 8, `flash_period_us` 1750, `mic_blank_after_us` 0.
+
+## [0.6.0] - 2026-12-10
+
+- Protocol version 4.
+- The firmware ignores the microphone only near each flash, and the shot record shows the first ignored edge. New setting `mic_blank_after_us` (#162).
+
+## [0.5.0] - 2026-12-09
+
+- Protocol version 3.
+- Watch frames and watch flashes while the controller waits for a ball, and the ball gate (`ball present`, `ball absent`) (#55).
+
+## [0.4.0] - 2026-12-08
+
+- Protocol version 2.
+- Requests with a number and their `ack` records, the extension of the arm time (`ready auto`), and the `dump` of the last seconds (#27).
+
+## [0.3.0] - 2026-12-07
+
+- Protocol version 1: the first machine records.
+- The capture sequence for one shot: trigger, cameras, flashes, record (#18).
+
+## [0.2.0] - 2026-12-07
+
+- The strobe control: arm, flashes, monitor of the bank voltage, hold test and flash test (#17).
+
+## [0.1.0] - 2026-12-07
+
+- The bring-up build: the start with safe pins, the report of the chip and the console (#16).

@@ -1,0 +1,32 @@
+# Changelog of the capture app
+
+This file gives the changes of the capture app that a user can see. The form is similar to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The controller firmware has [its own changelog](../firmware/CHANGELOG.md). [The compatibility table](../docs/compatibility.md) gives the firmware and the formats of each app version.
+
+Rules:
+
+- Each pull request that changes the behaviour for a user adds a line to the part "Unreleased". A change of only the tests, the code structure or the documents needs no line.
+- A line tells what changed for the user and gives the number of the issue or of the pull request. Use the parts `### Added`, `### Changed`, `### Fixed` and `### Removed`.
+- The heading of a version has a fixed form, because a program reads it: `## [X.Y.Z] - YYYY-MM-DD`. The newest version is the first one. A version that is not released has the text `not released yet` in place of the date.
+- [The README](README.md), section "How to make a release", tells what to do with this file at a release.
+
+## [Unreleased]
+
+### Added
+
+- A built package of the app (wheel and sdist) contains the git commit of the build (#430).
+
+## [0.1.0] - not released yet
+
+The first version. Nobody has operated the app with the timing and strobe board or recorded a real shot with it. All numbers of the analysis come from synthetic images.
+
+### Added
+
+- **The capture app** (`flopshot`): the main window with the verdict, the images, the checks and the radar data of each shot, the arm functions, the settings window, the setup preview, and the detection of missed shots. It operates with the controller board, or without hardware with a simulated controller (`--sim`).
+- **The sessions**: each shot is a record on the disk, in the shot record format. The command `flopshot-record` records a session without windows.
+- **The tee watcher**: it finds the ball on the tee before the shot, then opens the ball gate of the firmware (firmware 0.5.0 or later).
+- **The shot browser**: filters, statistics, corrections of the labels and the data set export. It also has the labelling view for the images, with the export in the COCO format and an optional VLM labeller.
+- **The analysis**: the ball speed, the launch angles, the club speed and the spin rate (estimated from a model, or measured on a marked ball). The app analyses each shot after the capture. The command `flopshot-analyse` analyses a recorded session, and `flopshot-compare` compares the images with the radar.
+- **The calibration**: the camera calibration (`flopshot-calibrate` and the calibration window) and the session calibration with the calibration fixture.
+- **The OpenGolfSim output**: the app sends the shot data of each shot, and `flopshot-opengolfsim-send` sends a recorded session. `flopshot-opengolfsim-test` sends a test shot.
+- **The firmware update**: the tab "Firmware" of the settings window and the command `flopshot-firmware-update`.
+- **The tools**: the camera probe, the link check, the simulated controller, the synthetic sessions and the benchmarks. [The README](README.md) gives the commands.

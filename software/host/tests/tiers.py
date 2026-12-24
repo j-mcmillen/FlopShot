@@ -81,6 +81,8 @@ How ``select`` finds the test files of a change:
    other file of ``software/docs/examples`` (for example a new record) selects ALL test files.
 7. A data file of ``tests/data`` (the core set of frames) counts as a change of the module
    that reads it (``core_set.py``).
+7a. ``CHANGELOG.md`` selects the test file that reads it (``CHANGELOG_CHECK``). ``README.md``
+   selects no test.
 8. Other files out of these folders (documents, firmware, hardware) select no test.
 
 How ``example_readers`` finds a path (``outside_paths``): it computes the path expressions of the
@@ -185,10 +187,11 @@ READ_BY_TESTS = {
     ),
     "software/docs/camera-geometry-study/": ("test_synth_study_unit.py",),
     "software/docs/capture-app-design.md": ("test_runner_livetime.py",),
+    "software/docs/compatibility.md": ("test_release.py",),
     "software/firmware/main/main.c": ("test_firmware_image.py",),
     # The comparison of the simulator with the firmware reads the sources of the folder
     # (``FILES`` of ``tests/firmware_source.py``).
-    "software/firmware/main/": ("test_sim_firmware_agree.py",),
+    "software/firmware/main/": ("test_release.py", "test_sim_firmware_agree.py"),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
     "software/docs/shot-record-format.md": (
         "test_analysis_result.py",
@@ -213,6 +216,9 @@ DATA_FOLDERS = {
 #: The test file whose check of the paths reads each Python file of ``tests``. Each change of such a
 #: file selects it.
 PATH_CHECK = "test_tiers.py"
+#: The test file that reads ``CHANGELOG.md``. Most pull requests change that file: it must not
+#: select all test files.
+CHANGELOG_CHECK = "test_release.py"
 #: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
 #: A changed data file selects each test file that imports this module.
 DATA_READER = "core_set"
@@ -677,6 +683,8 @@ def select(changed: list[str]) -> tuple[list[str], str]:
             changed_modules.add(DATA_READER)
         elif rel.as_posix() == "README.md":
             continue
+        elif rel.as_posix() == "CHANGELOG.md":
+            chosen |= {CHANGELOG_CHECK} & set(tests)
         else:
             return tests, f"all: {s} is not a known file of the capture app"
     if changed_modules:

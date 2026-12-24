@@ -1,0 +1,67 @@
+name: Bug
+description: The capture app or the controller firmware does something wrong.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public. Do not write or attach personal data**: no e-mail address, no names of players, no paths of a user folder, no pictures of persons.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Copy the text of an error message in full.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The steps that show the bug again. Tell if you used the simulated controller (--sim) or the hardware.
+      placeholder: |
+        1. Start the app with ...
+        2. Push ...
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App version and commit
+      description: The command "flopshot --version" gives the version. In a clone, "git rev-parse HEAD" gives the commit.
+      placeholder: 0.1.0, commit ...
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      description: The status row of the app shows it. Write "simulated" if you used --sim, or "not known".
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Problem report
+      description: >-
+        If your version of the app has the menu "Help > Save a problem report...", save the report
+        and drag the zip file here. Examine the content first: it can contain your notes and the
+        camera images, and the images can show persons. Remove what you do not want to publish.
+  - type: checkboxes
+    id: personal
+    attributes:
+      label: Personal data
+      options:
+        - label: I examined the text and the files. They contain no personal data.
+          required: true

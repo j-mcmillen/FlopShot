@@ -331,6 +331,12 @@ def test_a_change_that_the_imports_do_not_show_selects_all_tests(
     assert files == all_files, reason
 
 
+def test_the_changelog_selects_only_the_test_that_reads_it() -> None:
+    files, _ = tiers.select([HOST + "CHANGELOG.md"])
+    assert files == [tiers.CHANGELOG_CHECK]
+    assert "CHANGELOG.md" in (tiers.TESTS / tiers.CHANGELOG_CHECK).read_text(encoding="utf-8")
+
+
 def test_a_changed_test_file_selects_itself() -> None:
     files, _ = tiers.select([HOST + "tests/test_checks.py"])
     assert files == ["test_checks.py", tiers.PATH_CHECK]
@@ -662,13 +668,14 @@ def test_a_data_file_in_the_fake_app_selects_the_test_files_of_its_package(
 
 def test_each_test_file_can_load_a_module_of_the_app_or_is_named_here() -> None:
     """A test file with no import of the app is never selected by a change of the app. The
-    files of this list test only the tools of the tests."""
+    files of this list test only the tools of the tests, or the build of the package (a change of
+    ``pyproject.toml`` or ``hatch_build.py`` selects all test files)."""
     without = sorted(
         name
         for name, deps in tiers.dependencies().items()
         if not any(dep.startswith("flopshot") for dep in deps)
     )
-    assert without == ["test_shared_setup", "test_tiers"]
+    assert without == ["test_build_commit", "test_shared_setup", "test_tiers"]
 
 
 def test_the_groups_contain_each_file_one_time(all_files: list[str]) -> None:

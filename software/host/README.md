@@ -9,6 +9,8 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 | [Capture app design](../docs/capture-app-design.md) | The design |
 | [Shot record format](../docs/shot-record-format.md) | How the app stores the shots |
 | [Controller link](../docs/controller-link.md) | The records from the controller |
+| [Compatibility table](../docs/compatibility.md) | The app, firmware, protocol and format versions that operate together |
+| [Changelog](CHANGELOG.md) | The changes of each version |
 
 ## Install (Windows)
 
@@ -1165,7 +1167,7 @@ The test files of the changes of your branch against `main`:
 
 The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. A changed module of `src/flopshot` that no test file can load (for example a new module that only a command runs) selects the test files of its nearest package: the module itself if it is a package, then each package above it, down to the package below `flopshot`. A test file of a package can load the package or a module in it, also in a sub-package (a test file that loads `flopshot.synth.objects` is a test file of `flopshot.synth`). If no such package has a test file, the change selects all test files. The reason in the summary of the job names the module and the package, for example `no test file imports flopshot.synth.study.flashpattern.heldout: the test files of flopshot.synth.study.flashpattern`. The helpers that many test files use (`EXAMPLE`, `wait_item`, `drain`, `record_of`) are in `tests/helpers.py`, not in `conftest.py`: a change of `conftest.py` selects all test files. A module of `tests` that `conftest.py` can load, also through other modules of `tests` (for example `core_rig.py`), selects all test files. Each change of a Python file of `tests` also selects `test_tiers.py`, because it examines the paths in all of them (see below). A changed helper of `tests` that no test file imports (for example a helper that runs only as a subprocess) selects all test files. A changed data file of a package (not a Python file) counts as a change of each module of its folder, with the same rule of the nearest package. A data file in a folder with no Python module counts as a change of the module that reads the folder (`DATA_FOLDERS`); a folder that is not in that list selects all test files. A Python module of `src/flopshot` that is gone selects all test files: a test file that still imports it must run. Each change of `src/flopshot` also selects `test_core_safety.py` and `test_core_set.py`, which read all the sources as text (the scans of the safety rules, and the check that no source file names the core set of frames). A change that it cannot follow selects all test files (for example `conftest.py`, `pyproject.toml`, `uv.lock`, the workflows `host.yml` and `host-full.yml`, the actions of `.github/actions`). A data file of `tests/data` (the core set of frames) selects the test files that import `core_set.py`. The top of `tests/tiers.py` gives the complete rules.
 
-A file out of this folder that a test reads selects its test files (`READ_BY_TESTS` in `tests/tiers.py`): `software/docs/shot-record-format.md`, `software/docs/capture-app-design.md`, the folder `software/docs/camera-geometry-study`, `software/docs/vision-flash-pattern-study/contract.md`, the folder `software/docs/vision-marking-pattern-study/ci`, `hardware/ball-marking-jig/dot-pattern-a1.json`, `CMakeLists.txt` of the firmware, and the sources in the folder `main` of the firmware (the comparison of the simulator with the firmware reads them; `main/main.c` also selects the test of the firmware image). A file of the example record selects the test files that make a path to the record. The README and `make_example.py` of the examples select no test; each other file of `software/docs/examples` selects all test files. Other documents select no test. When a test reads a new file out of this folder, add the file to `READ_BY_TESTS` and to the two path lists of `host.yml`: a test of `test_tiers.py`, which runs in each pull request that changes a Python file of `tests`, fails without the entry when the test file makes the path from `__file__`. It does not see a path that a module of `src/flopshot` makes, a path from the current folder or from pytest, and some paths with a hidden part `..`: add the entry by hand for these (the top of `tests/tiers.py` gives the list).
+A file out of this folder that a test reads selects its test files (`READ_BY_TESTS` in `tests/tiers.py`): `software/docs/shot-record-format.md`, `software/docs/capture-app-design.md`, `software/docs/compatibility.md`, the folder `software/docs/camera-geometry-study`, `software/docs/vision-flash-pattern-study/contract.md`, the folder `software/docs/vision-marking-pattern-study/ci`, `hardware/ball-marking-jig/dot-pattern-a1.json`, `CMakeLists.txt` of the firmware, and the sources in the folder `main` of the firmware (the comparison of the simulator with the firmware reads them; `main/main.c` also selects the test of the firmware image). A file of the example record selects the test files that make a path to the record. The README and `make_example.py` of the examples select no test; each other file of `software/docs/examples` selects all test files. `CHANGELOG.md` selects `test_release.py`. Other documents select no test. When a test reads a new file out of this folder, add the file to `READ_BY_TESTS` and to the two path lists of `host.yml`: a test of `test_tiers.py`, which runs in each pull request that changes a Python file of `tests`, fails without the entry when the test file makes the path from `__file__`. It does not see a path that a module of `src/flopshot` makes, a path from the current folder or from pytest, and some paths with a hidden part `..`: add the entry by hand for these (the top of `tests/tiers.py` gives the list).
 
 The selection does not see a subprocess, and it sees an import by name at run time only when the module name is a text constant. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
 
@@ -1242,7 +1244,31 @@ The last line of a test run tells what the cache did (with `pytest -n`, the sum 
 
   The command reads the parameters of each scene from the manifest, renders it, and writes the files, the truth and the hashes. To add a scene, add its name, kind and parameters to the manifest and run `uv run python tests/core_set.py make <name>`. Make the set again only when the renderer changed on purpose: each file changes then. The last bits of a render are not the same on Windows and Linux, thus the comparison of the full tier is not bit for bit.
 
+## How to make a release
+
+The version of the app is `X.Y.Z`. Its one source is `__version__` in `src/flopshot/__init__.py`: `pyproject.toml` and the metadata of the package read it from there. Between two releases, `main` has a development version `X.Y.Z.devN` (for example `0.1.0.dev0`): the next release is `X.Y.Z`. The tag of a release is `app-v<version>`. The firmware has its own version and its own tag (`firmware-v<version>`, [the firmware README](../firmware/README.md), section "Builds from CI").
+
+The owner makes a release. The example is version 0.1.0.
+
+1. Make a branch from the current `main`. Set `__version__ = "0.1.0"`.
+2. In [CHANGELOG.md](CHANGELOG.md), move the lines of "Unreleased" into the part of the version. Keep the heading "Unreleased". Give the version its date: `## [0.1.0] - 2027-01-15`.
+3. In [the compatibility table](../docs/compatibility.md), remove the text `(not released yet)` from the first row.
+4. Run `uv run pytest tests/test_release.py`. It compares the version, the changelog and the table. Then open the pull request.
+5. After the merge, start the workflow "Capture app full tests" by hand on `main` and wait for a good result.
+6. Put the tag on the merge commit on `main`, and push only this tag:
+
+       git fetch origin
+       git tag app-v0.1.0 <merge commit>
+       git push origin app-v0.1.0
+
+7. The release workflow starts with the tag. <!-- A5 --> It refuses a tag that differs from `__version__`, a development version, and a commit that is not on `main`. <!-- A5 --> It builds the package and makes the GitHub release with the wheel, the locked dependencies and the part of the version in `CHANGELOG.md`. <!-- A5 --> Examine the release on GitHub.
+8. Make a second pull request: set `__version__` to the next development version (for example `0.2.0.dev0`), add the heading `## [0.2.0] - not released yet` below "Unreleased", and add a new first row `0.2.0 (not released yet)` to the compatibility table.
+
+A built package contains the git commit of the build (`flopshot/_build_commit.txt`, written by `hatch_build.py`). The environment variable `FLOPSHOT_BUILD_COMMIT` gives the commit for a build without git. A commit that ends with `-dirty` tells that tracked files had changes: do not publish such a package. `uv build` makes the package in the folder `dist`.
+
 ## Rules for the code
+
+- Each pull request that changes the behaviour for a user adds a line to [CHANGELOG.md](CHANGELOG.md).
 
 - Read the design before you change the code.
 - The modules out of `flopshot.ui` (for example the parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware`) must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.

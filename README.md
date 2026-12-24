@@ -51,6 +51,7 @@ Each portion has its own folder, its own README file and its own documents.
 | Full system | [docs/safety.md](docs/safety.md) | Hazards |
 | Full system | [docs/glossary.md](docs/glossary.md) | Technical names |
 | Hardware | [hardware/README.md](hardware/README.md) | Contents and status of the hardware portion |
+| Full system | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute: set-up, tests, issues, safety rules |
 | Software | [software/README.md](software/README.md) | Contents and status of the software portion |
 | Software | [software/docs/vision-plan.md](software/docs/vision-plan.md) | Plan for the vision software and the OpenGolfSim output: milestones Vision 1 to Vision 12 |
 

@@ -16,6 +16,7 @@ The documents give the functions that the software must have and the rules from 
 | [docs/software-overview.md](docs/software-overview.md) | Parts of the software, necessary functions, open decisions |
 | [docs/hardware-interface.md](docs/hardware-interface.md) | Controller pins and the rules that the firmware must obey |
 | [docs/controller-link.md](docs/controller-link.md) | Records and commands between the controller and the computer. Section 7 gives protocol version 2. Section 8 gives protocol version 3 (watch frames and ball gate). Section 9 gives protocol version 4 (firmware 0.6.0 and later). |
+| [docs/compatibility.md](docs/compatibility.md) | The versions of the app, the firmware, the protocol and the file formats that operate together |
 | [docs/opengolfsim-output.md](docs/opengolfsim-output.md) | The OpenGolfSim output: the protocol, the rule of the values, the command `flopshot-opengolfsim-send` and the control in the capture app |
 | [docs/capture-app-design.md](docs/capture-app-design.md) | Design of the capture app (draft) |
 | [docs/shot-record-format.md](docs/shot-record-format.md) | How the capture app stores each shot (draft), with an example session. Section 5.9: the image labels (`annotations.json`). Section 12: the analysis result (`analysis.json`). |
