@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from flopshot.output.integration import OpenGolfSimShotOutcome
+from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
 from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
@@ -373,6 +374,15 @@ class OpenGolfSimStatus:
     last_sent_shot: OpenGolfSimShotOutcome | None = None
     #: The outcome of the last test shot (sent or not): the result of "Send test shot".
     last_test_shot: OpenGolfSimShotOutcome | None = None
+    #: Issue #425: the same fields as ``OpenGolfSimSnapshot`` (``flopshot.output.sendstate``).
+    #: ``link``: the connection state for the badge. ``sends``: the send state of the newest
+    #: shot records, the oldest first. ``device_status``, ``device_reason``: the device status
+    #: for OpenGolfSim. ``played_held``: the records of a played session are held back.
+    link: LinkState = LinkState.OFF
+    sends: tuple[RecordSend, ...] = ()
+    device_status: str | None = None
+    device_reason: str = ""
+    played_held: bool = False
 
 
 @dataclass(frozen=True, slots=True)

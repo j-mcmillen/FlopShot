@@ -205,3 +205,25 @@ The capture app (`flopshot`) has the tab "OpenGolfSim" in its settings window. T
 - **The last sent shot** is `OpenGolfSimSnapshot.last_sent_shot` (and `OpenGolfSimStatus.last_sent_shot`), an `OpenGolfSimShotOutcome` of `flopshot.output.integration`: `shot` (the `OpenGolfSimShot` that the bridge gave to the output, in the units of the payload: mph, degrees, rpm, after the rule of the values, for example HLA 0 or the default spin), `ball_speed_mps`, `record` (None for the test shot, `is_test_shot`), `notes` (the notes of that shot), `result` (the `SendResult` of section 5), and from it `sent` and `outcome` (its text, for example "sent: shot echoed"). The bridge keeps the shot in the pending entry of its token and sets the field when the outcome of the shot comes. The tab shows only this field: the values and the notes always belong to the same shot, and a later change of a switch or of `analysis.json` does not change them. `last_test_shot` is the outcome of the last test shot, sent or not (`test_number` counts the test shots of the bridge).
 - **Test shot**: the button "Send test shot" sends `TestOpenGolfSim` with 150 mph, VLA 12.5 degrees, HLA 0, spin 2500 rpm, spin axis 0 (the example of section 2). It operates only while connected. It is a real shot for OpenGolfSim (section 4). The click says "Test shot queued"; `last_test_shot` then gives "Test shot sent" with the answer, or "Test shot not sent" with the reason.
 - **Start**: the output is off at each start of the app. Only the option `--opengolfsim` of `flopshot` (with `--opengolfsim-host` and `--opengolfsim-port`) turns it on at the start. The output belongs to the session; the app turns it on again for each next session of the same run. The preference store keeps the host, the port and the switches that the user sets in the tab, never the values of `--opengolfsim-host` and `--opengolfsim-port`, and never "on". Issue #61 asks to save the settings; "on" is not saved for safety: the app never connects to OpenGolfSim without an action of the user in this run (Connect or `--opengolfsim`). With `--opengolfsim` and a host that is not this computer, the main window gives a warning.
+
+## 10. The device status (issue #425)
+
+Not written yet (part 2 of issue #425).
+
+## 11. The state in the main window (issue #425)
+
+Not written yet (part 1 of issue #425).
+
+## 12. The record of a send, and "send the last shot again" (issue #425)
+
+### 12.1 The event of a send
+
+Not written yet (part 3 of issue #425).
+
+### 12.2 Send the last shot again
+
+Not written yet (part 4 of issue #425).
+
+## 13. A played session (issue #425)
+
+Not written yet (part 5 of issue #425).

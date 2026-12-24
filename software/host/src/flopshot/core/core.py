@@ -558,6 +558,11 @@ class Core:
                 snap.last_refusal,
                 snap.last_sent_shot,
                 snap.last_test_shot,
+                snap.link,
+                snap.sends,
+                snap.device_status,
+                snap.device_reason,
+                snap.played_held,
             )
         )
 

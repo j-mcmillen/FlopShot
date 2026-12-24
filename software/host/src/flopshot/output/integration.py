@@ -34,6 +34,7 @@ from flopshot.output.opengolfsim import (
     SendResult,
     validate_endpoint,
 )
+from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.output.shotvalues import (
     DEFAULT_SPIN_IF_NONE,
     DEFAULT_SPIN_RPM,
@@ -209,6 +210,9 @@ class OpenGolfSimConfig:
     hla_if_none: str = HLA_IF_NONE_ZERO
     spin_if_none: str = DEFAULT_SPIN_IF_NONE
     spin_default_rpm: float = DEFAULT_SPIN_RPM
+    #: The user permits the send of the shots of a played (synthetic) session (issue #425,
+    #: docs/opengolfsim-output.md, section 13). Off: the output holds these records back.
+    send_played: bool = False
 
     def __post_init__(self) -> None:
         clean_host, clean_port = validate_endpoint(self.host, self.port)
@@ -307,6 +311,18 @@ class OpenGolfSimSnapshot:
     last_refusal: str | None = None
     last_sent_shot: OpenGolfSimShotOutcome | None = None
     last_test_shot: OpenGolfSimShotOutcome | None = None
+    #: Issue #425 (``flopshot.output.sendstate``). ``link``: the state of the connection, for
+    #: the badge of the main window. ``sends``: the send state of the newest shot records (at
+    #: most ``MAX_RECORD_SENDS``, the oldest first; one entry for each record: its last
+    #: attempt). ``device_status``: the device status that OpenGolfSim has or gets at the next
+    #: connect ("ready", "busy"; None: no device message), with ``device_reason`` in words.
+    #: ``played_held``: the session is a played session and the output holds its records back
+    #: (``OpenGolfSimConfig.send_played`` is off).
+    link: LinkState = LinkState.OFF
+    sends: tuple[RecordSend, ...] = ()
+    device_status: str | None = None
+    device_reason: str = ""
+    played_held: bool = False
 
 
 def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[bool, str]:
