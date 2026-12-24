@@ -81,6 +81,26 @@ flowchart LR
 
 The real cameras operate in stream mode by default. The option `--camera-mode trigger` of `flopshot` and `flopshot-record` opens them in trigger mode: then the controller triggers each frame. Use it only with cameras that have the hardware trigger (camera probe, issue #26). Only trigger mode gives the watch frames and the watch flashes of the tee watcher (section 7.3). Stream mode has no watch frames and no watch flashes. The simulator (`--sim`) always uses its test cameras in trigger mode.
 
+The start of `flopshot` (issue #422, `flopshot/ui/connection.py`, `run_app` in `flopshot/ui/app.py`):
+
+- With `--sim`, `--port` or `--tcp`, the app uses that controller. It shows no connection page and does not change the stored connection.
+- Without these options, the app shows the connection page (section 10.2) with the stored connection selected. The app stores the selection of the user, then opens the main window. If the user closes the page, the app ends with exit status 0: no window opens and no session starts. If the stored connection is damaged, the app writes a warning in the log and shows the page without a stored connection.
+- `--camera-a`, `--camera-b`, `--camera-mode` and `--no-cameras` have priority over the selection of the page, for this run only. The app stores the selection of the page, not these options.
+- The lists of the serial ports and of the cameras come from the system. To make them, the app opens no port and no camera.
+- The app does not arm at the start (section 9): the page sends nothing to the controller, and the start of a session sends no arm command.
+
+The stored connection is in the preference store (on Windows the file `%APPDATA%\FlopShot\capture.ini`):
+
+| Key | Value |
+| --- | --- |
+| `connection/controller` | `sim`, `serial` or `tcp`. No key: nothing is stored. |
+| `connection/port` | The name of the serial port, for example `COM5` |
+| `connection/port_usb_id` | The USB numbers of that port at the time of the save, for example `303A:1001`, or empty. If the port has other USB numbers later, the page can give a warning: possibly a different device has the name of the port. |
+| `connection/tcp` | `HOST:PORT` |
+| `connection/camera_a`, `connection/camera_b` | The serial number or the path of the camera (a valid text for `--camera-a`), or empty: the camera comes from the order of the list |
+| `connection/camera_a_kind`, `connection/camera_b_kind` | `usb-serial` or `usb-path`, or empty |
+| `connection/camera_mode` | `stream` or `trigger` |
+
 The real cameras (OpenCV camera layer, `flopshot/cameras/opencv_layer.py`; status 11 December 2026):
 
 - Camera models. The camera selects the stream mode or the trigger mode with the flag (Auto or Manual) of the UVC control "Focus". The meaning of the flag is a property of the camera model. One table (`flopshot/cameras/models.py`) gives it by the USB VID:PID: 32E4:9281 (U20CAM-9281M), stream mode = Focus Auto (datasheet); 0C45:636D (the cameras of the owner, name "USB Camera"), stream mode = Focus Manual (measured on 11 December 2026; that Focus Auto is the trigger mode is not proven with a trigger signal). Each part of the layer that sets or checks the mode uses this table: the mode change, the check of the trigger mode, the liveness check, the close and the restore at the end of the program (atexit). The layer refuses a camera of an unknown model: its message names the VID:PID. The option `--camera-stream-focus auto|manual` gives the meaning for such a camera only. For a camera of a known model the table applies: the same value as the table is accepted, another value is refused before the layer opens the camera (the message gives the model, the value of the table and the given value). The camera probe can measure the meaning (host README, "Camera models"). Without the device enumeration (DirectShow on Windows) the layer does not know the VID:PID: then each camera is of an unknown model and needs the option.
@@ -597,6 +617,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 
 | Window | Contents |
 | --- | --- |
+| Connection | Only at the start of the app without `--sim`, `--port` and `--tcp` (section 5): the controller (simulated, serial port or TCP), camera A, camera B and the camera mode. The stored connection is selected. |
 | Start session | Name, players, current club, ball type, notes (location, light, setup) |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
