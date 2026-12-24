@@ -1,0 +1,485 @@
+"""The "complete when" lines of the critical path (flopshot.triage.conditions, issue #420).
+
+The sessions are model objects made by hand: no file of a session is read.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from flopshot.link.clock import format_utc_us, parse_utc
+from flopshot.triage import conditions as cond
+from flopshot.triage.model import (
+    CONDITION_IDS,
+    FAIL,
+    NOT_KNOWN,
+    PASS,
+    AnalysisFacts,
+    CameraFacts,
+    Condition,
+    RecordTriage,
+    SessionTriage,
+    Times,
+    ValueFacts,
+)
+
+pytestmark = pytest.mark.light
+
+DOCUMENT = Path(__file__).resolve().parents[3] / "docs" / "critical-path.md"
+T0 = parse_utc("2026-12-20T19:00:00.000000Z")
+
+# ---------------------------------------------------------------- the factories
+
+
+def utc(seconds: float) -> str:
+    return format_utc_us(T0 + round(seconds * 1_000_000))
+
+
+def analysis(**changes: Any) -> AnalysisFacts:
+    """A live result with all the values."""
+    data: dict[str, Any] = {
+        "file": "analysis.json",
+        "run": 1,
+        "origin": "live",
+        "analysis_version": "0.10.0",
+        "result": "ok",
+        "cameras_used": ("a", "b"),
+        "shot": {
+            k: ValueFacts(v, 0.1, "measured", "stereo")
+            for k, v in (
+                ("ball_speed_mps", 60.0),
+                ("vla_deg", 14.0),
+                ("hla_deg", 1.0),
+                ("club_speed_mps", 42.0),
+            )
+        },
+        "radar_ball_difference": 0.02,
+        "radar_club_difference": -0.03,
+        "mic_difference_us": 120.0,
+        "duration_ms": 800.0,
+        "examined": ("mic_disagrees", "launch_outside_window"),
+        "output_known": True,
+    }
+    return AnalysisFacts(**(data | changes))
+
+
+def values(**status: str) -> dict[str, ValueFacts]:
+    """The shot data of ``analysis()`` with another status for some keys."""
+    shot = dict(analysis().shot)
+    for key, s in status.items():
+        shot[key] = ValueFacts() if s == "none" else replace(shot[key], status=s)
+    return shot
+
+
+def camera(name: str, ball: int | None = 4, club: int | None = 3, rest: bool = True) -> CameraFacts:
+    circle = (300.0, 400.0, 40.0) if rest else None
+    return CameraFacts(name, "ok", ball_images=ball, club_images=club, rest_circle=circle)
+
+
+def shot(number: int, **changes: Any) -> RecordTriage:
+    """A good shot: a complete set with a good live result."""
+    data: dict[str, Any] = {
+        "number": number,
+        "kind": "shot",
+        "folder": f"{number:04d}_shot",
+        "created_utc": utc(20 * number),
+        "trigger": "radar",
+        "verdict": "pass",
+        "attempt": True,
+        "real_shot": True,
+        "controller_record": True,
+        "radar_status": "ok",
+        "checks": {"detection_before_impact": True},
+        "cameras": {"a": camera("a"), "b": camera("b")},
+        "times": Times(radar_us=1000, mic_us=6000, mic_impact_us=5000.0, detection_lead_us=4000.0),
+        "analysis": analysis(),
+    }
+    return RecordTriage(**(data | changes))
+
+
+def missed(number: int) -> RecordTriage:
+    return RecordTriage(number, "missed", f"{number:04d}_missed", utc(20 * number), attempt=True)
+
+
+def unreadable(number: int) -> RecordTriage:
+    return RecordTriage(number, "shot", f"{number:04d}_shot", readable=False, read_error="bad")
+
+
+def false_trigger(number: int, seconds: float | None, trigger: str = "mic") -> RecordTriage:
+    created = None if seconds is None else utc(seconds)
+    return shot(
+        number,
+        trigger=trigger,
+        attempt=False,
+        false_trigger=True,
+        real_shot=False,
+        created_utc=created,
+        analysis=None,
+    )
+
+
+def shots(count: int, bad: dict[int, RecordTriage] | None = None) -> list[RecordTriage]:
+    """The records 1 to ``count``: good shots, with the records of ``bad`` in their place."""
+    return [(bad or {}).get(n, shot(n)) for n in range(1, count + 1)]
+
+
+def session(
+    records: Sequence[RecordTriage] = (),
+    events: Sequence[dict[str, Any]] = (),
+    name: str = "s1",
+    **changes: Any,
+) -> SessionTriage:
+    data = {"start_utc": utc(0), "records": tuple(records), "events": tuple(events)}
+    return SessionTriage(name, name, f"id-{name}", **(data | changes))
+
+
+def one(cid: str, s: SessionTriage) -> Condition:
+    return dict(zip(CONDITION_IDS, cond.evaluate(s), strict=True))[cid]
+
+
+def one_set(cid: str, *sessions: SessionTriage) -> Condition:
+    return dict(zip(CONDITION_IDS, cond.evaluate_set(sessions), strict=True))[cid]
+
+
+def state_event(seconds: float, state: str = "ready", **record: Any) -> dict[str, Any]:
+    fields = {"mode": "normal", "seconds": 600} if state == "ready" else {"reason": "stop"}
+    return {
+        "utc": utc(seconds),
+        "type": "state",
+        "record": {"t": "state", "state": state} | fields | record,
+    }
+
+
+def armed(minutes: float, start: float = 0.0, **record: Any) -> list[dict[str, Any]]:
+    """The events of an armed time with an extension each 5 minutes, then ``idle``."""
+    end = start + minutes * 60
+    out = []
+    t = start
+    while t < end:
+        out.append(state_event(t, **record))
+        t += 300
+    return [*out, state_event(end, "idle")]
+
+
+# ---------------------------------------------------------------- the document
+
+
+def document_bullets() -> dict[int, list[str]]:
+    """The "complete when" bullets of the stages 3, 4 and 5."""
+    text = DOCUMENT.read_text(encoding="utf-8")
+    out: dict[int, list[str]] = {}
+    for stage in (3, 4, 5):
+        section = re.search(rf"^## \d+\. Stage {stage}:.*?(?=^## )", text, re.M | re.S)
+        assert section, f"no section of stage {stage}"
+        part = re.search(r"^### Complete when\n(.*?)(?=^#|\Z)", section[0], re.M | re.S)
+        assert part, f"no 'Complete when' in stage {stage}"
+        lines = [ln for ln in part[1].splitlines() if ln.strip()]
+        assert all(ln.startswith("- ") for ln in lines), "a line that is not a bullet"
+        out[stage] = [ln[2:] for ln in lines]
+    return out
+
+
+def test_lines_are_the_document() -> None:
+    copies: dict[int, list[str]] = {3: [], 4: [], 5: []}
+    for cid in CONDITION_IDS:
+        copies[int(cid[0])].append(cond.LINES[cid])
+    assert copies == document_bullets()
+    assert tuple(cond.LINES) == CONDITION_IDS
+
+
+@pytest.mark.parametrize("s", [session(), session(shots(3)), session(shots(3), synthetic=True)])
+def test_one_condition_for_each_id(s: SessionTriage) -> None:
+    for result in (cond.evaluate(s), cond.evaluate_set([s]), cond.evaluate_set([s, s])):
+        assert tuple(c.id for c in result) == CONDITION_IDS
+        for c in result:
+            assert c.stage == int(c.id[0])
+            assert c.line == cond.LINES[c.id]
+            assert c.state in (PASS, FAIL, NOT_KNOWN)
+            assert c.text
+
+
+def test_an_empty_session_and_an_empty_set() -> None:
+    states = {c.id: c.state for c in cond.evaluate(session())}
+    assert states.pop("3.8") == FAIL  # the count is known: 0 of 200
+    assert set(states.values()) == {NOT_KNOWN}
+    assert {c.state for c in cond.evaluate_set([])} == {NOT_KNOWN}
+
+
+# ---------------------------------------------------------------- 3.1
+
+
+def test_31_100_in_a_row() -> None:
+    c = one("3.1", session(shots(100)))
+    assert (c.state, c.value, c.records) == (PASS, "100 of 100", ())
+
+
+def test_31_99_are_not_sufficient_and_not_a_fail() -> None:
+    c = one("3.1", session(shots(99)))
+    assert (c.state, c.value) == (NOT_KNOWN, "99 of 100")
+    assert "the data has 99" in c.text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        missed(40),
+        shot(40, real_shot=False),
+        shot(40, bad_capture=True),
+    ],
+)
+def test_31_a_broken_row(bad: RecordTriage) -> None:
+    c = one("3.1", session(shots(100, {40: bad})))
+    assert (c.state, c.value, c.records) == (FAIL, "60 of 100", (40,))
+    # Fewer than 100 attempts: the row is broken too.
+    assert one("3.1", session(shots(50, {40: bad}))).state == FAIL
+
+
+def test_31_a_good_row_anywhere_in_the_session() -> None:
+    assert one("3.1", session(shots(130, {110: missed(110)}))).state == PASS
+    assert one("3.1", session(shots(130, {30: missed(30)}))).state == PASS
+    assert one("3.1", session(shots(130, {31: missed(31)}))).state == FAIL
+
+
+def test_31_the_microphone_can_start_the_shot() -> None:
+    assert one("3.1", session(shots(100, {5: shot(5, trigger="mic")}))).state == PASS
+
+
+def test_31_a_record_that_is_not_an_attempt_does_not_end_the_row() -> None:
+    manual = shot(7, trigger="manual", attempt=False, real_shot=False)
+    records = shots(102, {7: manual, 9: false_trigger(9, 180)})
+    assert one("3.1", session(records)).state == PASS
+
+
+def test_31_an_unreadable_record_is_not_known() -> None:
+    c = one("3.1", session(shots(100, {50: unreadable(50)})))
+    assert c.state == NOT_KNOWN
+    assert "1 record not known" in c.text
+    assert one("3.1", session(shots(100, {50: unreadable(50), 60: missed(60)}))).state == FAIL
+
+
+# ---------------------------------------------------------------- 3.2
+
+
+def incomplete(numbers: Sequence[int]) -> dict[int, RecordTriage]:
+    """Alternately the second trigger and a failed verdict: 3.1 stays good."""
+    return {
+        n: shot(n, trigger="mic") if k % 2 else shot(n, verdict="fail")
+        for k, n in enumerate(numbers)
+    }
+
+
+def test_32_95_and_94() -> None:
+    c = one("3.2", session(shots(100, incomplete(range(1, 6)))))
+    assert (c.state, c.value, c.records) == (PASS, "95 of 100", ())
+    c = one("3.2", session(shots(100, incomplete(range(1, 7)))))
+    assert (c.state, c.value, c.records) == (FAIL, "94 of 100", (1, 2, 3, 4, 5, 6))
+
+
+def test_32_fewer_than_100() -> None:
+    c = one("3.2", session(shots(20, incomplete(range(1, 6)))))
+    assert (c.state, c.value) == (NOT_KNOWN, "15 of 20")
+    assert one("3.2", session(shots(20, incomplete(range(1, 7))))).state == FAIL
+
+
+def test_32_uses_the_100_shots_of_31() -> None:
+    # 1 to 100: a row of 3.1 with 90 complete sets. 101: missed. 102 to 200: all complete.
+    records = shots(200, incomplete(range(1, 11)) | {101: missed(101)})
+    s = session(records)
+    assert one("3.1", s).state == PASS
+    c = one("3.2", s)
+    assert (c.state, c.value) == (FAIL, "90 of 100")
+    # Without a row of 3.1, the best window counts, and the text tells it.
+    c = one("3.2", session(shots(100, {50: missed(50)})))
+    assert (c.state, c.value) == (PASS, "99 of 100")
+    assert "do not satisfy line 3.1" in c.text
+
+
+def test_32_tells_the_sets_without_an_impact_time() -> None:
+    c = one("3.2", session(shots(100, {3: shot(3, times=Times(radar_us=1))})))
+    assert "1 complete set without a known impact time" in c.text
+
+
+# ---------------------------------------------------------------- 3.3
+
+
+def test_33_pass_fail_and_not_known() -> None:
+    assert one("3.3", session(shots(5))).state == PASS
+    late = shot(2, times=Times(detection_lead_us=0.0), checks={"detection_before_impact": False})
+    c = one("3.3", session(shots(5, {2: late})))
+    assert (c.state, c.records) == (FAIL, (2,))
+    # The check fails without a microphone time: this is not a late detection.
+    no_mic = shot(2, times=Times(), checks={"detection_before_impact": False})
+    c = one("3.3", session(shots(5, {2: no_mic})))
+    assert (c.state, c.records) == (NOT_KNOWN, ())
+    assert c.value.startswith("4 of 5")
+
+
+def test_33_examines_complete_sets_only() -> None:
+    late = Times(detection_lead_us=-10.0)
+    records = shots(3, {1: shot(1, verdict="fail", times=late)})
+    assert one("3.3", session(records)).state == PASS
+    assert one("3.3", session([shot(1, trigger="mic")])).state == NOT_KNOWN
+
+
+# ---------------------------------------------------------------- 3.4, 3.5, 3.6
+
+
+def cameras(a: CameraFacts, b: CameraFacts) -> dict[str, CameraFacts]:
+    return {"a": a, "b": b}
+
+
+def test_34() -> None:
+    assert (
+        one("3.4", session([shot(1, cameras=cameras(camera("a", 4, 2), camera("b")))])).state
+        == PASS
+    )
+    bad = shot(2, cameras=cameras(camera("a"), camera("b", 4, 1)))
+    c = one("3.4", session([shot(1), bad]))
+    assert (c.state, c.records) == (FAIL, (2,))
+    assert "before the impact" in c.text
+    assert one("3.4", session([shot(1), shot(2, analysis=None)])).state == NOT_KNOWN
+
+
+@pytest.mark.parametrize(
+    ("ball", "rest", "state"),
+    [
+        (3, True, PASS),
+        (2, True, FAIL),  # the ball at rest and one image after the impact
+        (3, False, PASS),
+        (2, False, NOT_KNOWN),  # one of them is possibly the ball at rest
+        (1, False, FAIL),
+        (None, False, NOT_KNOWN),
+    ],
+)
+def test_35(ball: int | None, rest: bool, state: str) -> None:
+    cams = cameras(camera("a", ball, rest=rest), camera("b", 5, rest=rest))
+    assert one("3.5", session([shot(1, cameras=cams)])).state == state
+
+
+def test_35_one_camera_does_not_show_the_ball_at_rest() -> None:
+    # The analysis found the ball at rest in camera B: the 2 images of camera A are after it.
+    cams = cameras(camera("a", 2, rest=False), camera("b", 5))
+    assert one("3.5", session([shot(1, cameras=cams)])).state == PASS
+
+
+def test_34_35_an_analysis_that_stopped_gives_no_counts() -> None:
+    stopped = analysis(result="failed", error="ValueError", examined=(), shot={})
+    cams = cameras(camera("a", 0, 0, rest=False), camera("b", 0, 0, rest=False))
+    r = shot(1, analysis=stopped, cameras=cams)
+    assert one("3.4", session([r])).state == NOT_KNOWN
+    assert one("3.5", session([r])).state == NOT_KNOWN
+    # A failed result that examined its flags has true counts.
+    r = replace(r, analysis=analysis(result="failed", shot={}))
+    assert one("3.4", session([r])).state == FAIL
+    assert one("3.5", session([r])).state == FAIL
+
+
+def test_36_is_never_known() -> None:
+    assert one("3.6", session(shots(100))).state == NOT_KNOWN
+
+
+# ---------------------------------------------------------------- 3.7
+
+
+def test_37_29_and_30_minutes() -> None:
+    c = one("3.7", session(events=armed(30)))
+    assert (c.state, c.value) == (PASS, "30.0 min, 0 false triggers")
+    c = one("3.7", session(events=armed(29)))
+    assert (c.state, c.value) == (NOT_KNOWN, "29.0 min, 0 false triggers")
+    c = one("3.7", session(events=armed(29.999)))
+    assert (c.state, c.value) == (NOT_KNOWN, "29.9 min, 0 false triggers")
+
+
+def test_37_two_armed_times_are_added() -> None:
+    assert one("3.7", session(events=[*armed(15), *armed(15, 2000)])).state == PASS
+
+
+def test_37_a_false_trigger_in_the_armed_time() -> None:
+    c = one("3.7", session([false_trigger(1, 60)], armed(40)))
+    assert (c.state, c.records) == (FAIL, (1,))
+    assert one("3.7", session([false_trigger(1, 60)], armed(5))).state == FAIL
+
+
+def test_37_a_false_trigger_outside_the_armed_time() -> None:
+    c = one("3.7", session([false_trigger(1, 40 * 60 + 60)], armed(40)))
+    assert c.state == PASS
+    assert "1 false trigger outside this time" in c.text
+
+
+def test_37_the_record_is_complete_after_the_trigger() -> None:
+    # The shot closes the ball gate; the record is complete 2 s later.
+    events = [state_event(0, gate="open"), state_event(100, gate="closed")]
+    assert one("3.7", session([false_trigger(1, 102)], events)).state == FAIL
+    assert one("3.7", session([false_trigger(1, 110)], events)).state == NOT_KNOWN
+
+
+def test_37_a_manual_trigger_is_not_a_false_trigger() -> None:
+    assert one("3.7", session([false_trigger(1, 60, "manual")], armed(40))).state == PASS
+
+
+def test_37_a_false_trigger_without_a_time_is_not_known() -> None:
+    assert one("3.7", session([false_trigger(1, None)], armed(40))).state == NOT_KNOWN
+    assert one("3.7", session([unreadable(1)], armed(40))).state == NOT_KNOWN
+
+
+@pytest.mark.parametrize("record", [{"gate": "closed"}, {"mode": "bench"}])
+def test_37_no_trigger_can_start_a_shot(record: dict[str, Any]) -> None:
+    c = one("3.7", session(events=armed(40, **record)))
+    assert (c.state, c.value) == (NOT_KNOWN, "0.0 min, 0 false triggers")
+
+
+def test_37_the_ready_time_ends_without_an_idle_event() -> None:
+    # The arm time ends after `seconds`, also if the idle record was lost.
+    late = {"utc": utc(7200), "type": "session_end"}
+    assert one("3.7", session(events=[state_event(0), late])).value.startswith("10.0 min")
+    for end in (
+        {"utc": utc(120), "type": "fault", "record": {}},
+        {"utc": utc(120), "type": "controller", "event": "disconnect"},
+        {"utc": utc(120), "type": "session_start", "resume": True},
+    ):
+        c = one("3.7", session(events=[state_event(0), end, late]))
+        assert c.value.startswith("2.0 min")
+    # The file stops (the app stopped): up to the last event.
+    record = {"utc": utc(60), "type": "record", "record": 1}
+    assert one("3.7", session(events=[state_event(0), record])).value.startswith("1.0 min")
+
+
+def test_37_without_state_events() -> None:
+    c = one("3.7", session([false_trigger(1, 60)], [{"utc": utc(0), "type": "session_start"}]))
+    assert c.state == NOT_KNOWN
+    assert "no state events" in c.text
+
+
+def test_37_damaged_events() -> None:
+    events = [
+        {"type": "state"},
+        {"utc": "x", "type": "state", "record": {"state": "ready"}},
+        {"utc": utc(0), "type": "state", "record": None},
+    ]
+    assert one("3.7", session(events=events)).state == NOT_KNOWN
+
+
+# ---------------------------------------------------------------- 3.8
+
+
+def test_38_199_and_200() -> None:
+    assert one("3.8", session(shots(200))).state == PASS
+    c = one("3.8", session(shots(199)))
+    assert (c.state, c.value) == (FAIL, "199 of 200")
+
+
+def test_38_what_does_not_count() -> None:
+    others = {
+        1: missed(1),
+        2: false_trigger(2, 40),
+        3: shot(3, trigger="manual", attempt=False),
+        4: shot(4, bad_capture=True),
+    }
+    assert one("3.8", session(shots(203, others))).value == "199 of 200"
+    assert one("3.8", session(shots(200, {1: unreadable(1)}))).state == NOT_KNOWN
