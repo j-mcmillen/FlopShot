@@ -138,7 +138,7 @@ The same flash lights the ball for the two cameras. Thus the two images of one f
 ### 5.3 The unit frame and the physical unit
 
 The unit frame is fixed to the enclosure. It does not change when the unit moves. The aim and the level (section 6) change when the unit moves.
-The enclosure has a design, version 1 ([enclosure README](../../hardware/enclosure/README.md)): an open frame that holds the two cameras and the timing and strobe board. The newest parts are camera bar revision 3 and tower revision 2. No person printed them: the unit of the owner has camera bar revision 2 and tower revision 1. Section 12 gives the orientation of the cameras that this document assumes.
+The enclosure has a design, version 1, for revision N of the timing and strobe board. The [enclosure README](../../hardware/enclosure/README.md) gives the revisions and the status. Section 12 gives the orientation of the cameras that this document assumes.
 
 ## 6. Fixture frame and session calibration
 

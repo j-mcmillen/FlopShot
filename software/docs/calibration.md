@@ -120,7 +120,7 @@ The pictures must have:
 
 ### 4.3 Guidance
 
-`flopshot.calibration.guidance` has two pure functions (no camera, no window). The capture command and the calibration window of task V3-T2 use them.
+`flopshot.calibration.guidance` has two pure functions (no camera, no window). At this time only the capture command uses them. The calibration window of the app does not use them yet (section 10.1).
 
 - `guidance(pictures, board)` gives `ready`, `enough`, the state of each camera (pictures, coverage, tilted pictures, distance range) and the list `missing` of instructions, the most important first.
   - `ready`: the rules of the calculation for the number of pictures and pairs, the coverage and the tilt do not refuse the pictures. This is necessary, not sufficient: the result can still be refused, for example by its uncertainty (section 6.1).
