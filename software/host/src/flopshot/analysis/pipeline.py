@@ -62,6 +62,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from flopshot.acoustics import SPEED_OF_SOUND_M_S
 from flopshot.analysis.associate import _club_images as club_images
 from flopshot.analysis.associate import associate, impact_from_microphone, record_flashes
 from flopshot.analysis.calibration import (
@@ -135,7 +136,9 @@ log = logging.getLogger(__name__)
 #: spin of the method ``pattern``; the flag ``spin_few_flashes`` (spin step 1.1.0, settings
 #: 0.9.0). A ball that is not marked gives the results of 0.9.1.
 #: 0.10.1: detector 1.9.0, less time in step 12 (issue #370).
-ANALYSIS_VERSION = "0.10.1"
+#: 0.11.0: ``record_input`` gives the sound delay of the microphone from the session calibration
+#: (issue #335). A record without a session calibration gives the results of 0.10.1.
+ANALYSIS_VERSION = "0.11.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -182,6 +185,27 @@ def _circle(c: object) -> Circle | None:
     return c if all(math.isfinite(v) for v in values) and values[2] > 0.0 else None
 
 
+def sound_delay_us(
+    camera_calibration: CameraCalibration | None,
+    session_calibration: SessionCalibration | None,
+) -> float | None:
+    """The sound delay from the ball to the microphone (us): ``distance_m`` of the session
+    calibration divided by the speed of sound (issue #335). ``None`` if no session calibration
+    applies (``applicable_session_calibration``: for example none, or the status ``"fail"``).
+
+    An approximation. ``distance_m`` is the distance from the optical centre of camera A to the
+    reference point of the fixture (vision-frames.md section 6.3), not from the microphone to the
+    ball. The microphone is on the board, 0.08 m from camera A, and the ball is above the
+    reference point. The calculated error is approximately 0.05 ms or less for the usual
+    placement and 0.11 ms or less in the full placement range (vision-design.md section 6.4).
+    This is less than ``AnalysisSettings.impact_sigma_us`` (0.3 ms).
+    """
+    session_cal = applicable_session_calibration(camera_calibration, session_calibration)
+    if session_cal is None:
+        return None
+    return session_cal.distance_m / SPEED_OF_SOUND_M_S * 1e6
+
+
 def record_input(
     session: SessionData,
     record_dir: Path | None,
@@ -200,7 +224,8 @@ def record_input(
     task V6-T3): ``None`` if the record has no usable radar data (status not ``"ok"``, missing
     rows, no samples), else a ``RadarValues`` whose rejected values are ``None``. The toy
     signal of the simulated controller gives ``RadarValues()`` (all ``None``). The sound delay
-    is not known yet (task V5-T1): ``None``.
+    comes from the distance of the session calibration (``sound_delay_us``, issue #335):
+    ``None`` without a session calibration that applies.
     """
     cal = RecordCalibration()
     if calibration is not None and record_dir is not None:
@@ -215,6 +240,7 @@ def record_input(
         tee_zones=_tee_zones(session),
         settings=settings or AnalysisSettings(),
         radar=radar_input(record),
+        sound_delay_us=sound_delay_us(cal.camera_calibration, cal.session_calibration),
     )
 
 

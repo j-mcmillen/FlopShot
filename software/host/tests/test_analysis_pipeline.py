@@ -21,8 +21,9 @@ import numpy as np
 import pytest
 
 import flopshot.analysis.pipeline as pipeline
+from flopshot.acoustics import SPEED_OF_SOUND_M_S
 from flopshot.analysis import ANALYSIS_VERSION, AnalysisResult, analyse_record, record_input
-from flopshot.analysis.calibration import CalibrationProvider
+from flopshot.analysis.calibration import CalibrationProvider, RecordCalibration
 from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.settings import SETTINGS_VERSION, AnalysisSettings
 from flopshot.analysis.types import (
@@ -93,7 +94,8 @@ def test_the_provider_satisfies_the_interface_and_gives_the_calibrations(results
     assert inp.movement.movement == "not_run"
     # The toy radar signal of the simulated controller gives no value (section 8.10): a
     # RadarValues with every value None, not None.
-    assert inp.radar == RadarValues() and inp.sound_delay_us is None
+    assert inp.radar == RadarValues()
+    assert inp.sound_delay_us == pytest.approx(0.7 / SPEED_OF_SOUND_M_S * 1e6)
     # The synthetic sessions have no settings.tee_watch (no tee zones).
     assert inp.tee_zones == {}
 
@@ -553,9 +555,10 @@ def test_without_a_session_calibration_the_hla_is_none_and_the_vla_is_honest(res
 
 
 def test_the_radar_and_the_microphone_seam_carries_injected_values(results):
-    """``record_input`` gives no radar and no sound delay yet (tasks V6-T3, V5-T1). The input
-    fields are the seam: injected values reach ``FitChecks`` and the status."""
-    _, inp, first, truth = results[0]
+    """The input fields of the radar and of the sound delay are the seam: injected values reach
+    ``FitChecks`` and the status. Without them, the checks have no value."""
+    _, inp, _, truth = results[0]
+    first = analyse_record(replace(inp, sound_delay_us=None))
     assert first.fit.checks.mic_launch_z is None and first.fit.checks.radar_ball_z is None
     launch = truth["times"]["launch_us"]
     speed = truth["shot"]["ball_speed_mps"]
@@ -588,6 +591,81 @@ def test_the_radar_and_the_microphone_seam_carries_injected_values(results):
     assert "mic_disagrees" in names and "radar_disagrees" in names
     assert res.quality.values["ball_speed_mps"].status == "estimated"
     assert res.quality.launch_status == "estimated"
+
+
+class _FixedProvider:
+    """A ``CalibrationProvider`` that gives the same values for each record."""
+
+    def __init__(self, cal: RecordCalibration) -> None:
+        self._cal = cal
+
+    def calibration(self, session, record_dir, record) -> RecordCalibration:
+        return self._cal
+
+
+@pytest.mark.parametrize(
+    ("change", "distance_m", "delay_us"),
+    [
+        ({"status": "ok"}, 0.5, 1457.73),
+        ({"status": "warn"}, 0.6, 1749.27),
+        ({"status": "fail"}, 0.6, None),
+        # The session calibration used another camera calibration: it does not apply.
+        ({"calibration_id": "other"}, 0.6, None),
+    ],
+)
+def test_record_input_gives_the_sound_delay_of_the_session_calibration(
+    results, made, change, distance_m, delay_us
+):
+    """Issue #335: the sound delay is ``distance_m`` / 343 m/s, only with a session calibration
+    that applies (the rule of ``analyse_record``)."""
+    path, inp, _, _ = results[0]
+    session_cal = replace(inp.session_calibration, distance_m=distance_m, **change)
+    provider = _FixedProvider(RecordCalibration(inp.camera_calibration, session_cal))
+    got = record_input(read_session(made[0]), path, inp.record, provider)
+    assert got.session_calibration is session_cal
+    if delay_us is None:
+        assert got.sound_delay_us is None
+    else:
+        assert got.sound_delay_us == pytest.approx(delay_us, abs=0.01)
+
+
+def test_record_input_gives_no_sound_delay_without_a_session_calibration(results, made):
+    path, inp, _, _ = results[0]
+    session = read_session(made[0])
+    camera_only = _FixedProvider(RecordCalibration(inp.camera_calibration, None))
+    assert record_input(session, path, inp.record, camera_only).sound_delay_us is None
+    assert record_input(session, path, inp.record).sound_delay_us is None
+
+
+def test_the_sound_delay_of_record_input_gives_the_launch_time_check(results, made, monkeypatch):
+    """Issue #335: with a microphone at the distance of the session calibration, the impact time
+    reaches the associate step, and the launch time of the fit agrees with it. Without a session
+    calibration, no step gets an impact time."""
+    path, inp, _, truth = results[0]
+    session = read_session(made[0])
+    impact = truth["times"]["launch_us"] - AnalysisSettings().contact_half_us
+    mic_us = impact + inp.session_calibration.distance_m / SPEED_OF_SOUND_M_S * 1e6
+    record = replace(
+        inp.record, controller_record={**inp.record.controller_record, "mic_us": mic_us}
+    )
+    seen = []
+    real = pipeline.associate
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs["impact_us"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "associate", spy)
+    cal = RecordCalibration(inp.camera_calibration, inp.session_calibration)
+    res = analyse_record(record_input(session, path, record, _FixedProvider(cal)))
+    assert seen == [pytest.approx(impact, abs=0.01)]
+    c = res.fit.checks
+    assert abs(c.mic_launch_difference_us) < 100.0 and c.mic_contradiction is False
+    assert "hint-conflict" not in res.association.reasons
+    failed = replace(cal, session_calibration=replace(inp.session_calibration, status="fail"))
+    res = analyse_record(record_input(session, path, record, _FixedProvider(failed)))
+    assert seen[1:] == [None]
+    assert res.fit is None or res.fit.checks.mic_launch_z is None
 
 
 def test_record_input_without_a_provider_and_with_bad_tee_zones(results, made):

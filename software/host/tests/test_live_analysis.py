@@ -686,6 +686,34 @@ def _played(tmp_path: Path) -> Path:
     return folder
 
 
+def test_the_live_analysis_uses_the_sound_delay_of_the_session_calibration(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #335: the associate step of the live analysis gets ``mic_us`` minus the sound delay
+    of the distance of the session calibration (0.6 m)."""
+    from flopshot.analysis import pipeline
+
+    seen: list[float | None] = []
+    real = pipeline.associate
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["impact_us"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "associate", spy)
+    data_root = tmp_path / "data"
+    args = ["--sim", "--play", str(source), "--every", "1", "--data-root", str(data_root)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    shots = [ref for ref in read_session(_played(data_root)).records if ref.kind == "shot"]
+    assert len(shots) == 2
+    mics = [
+        json.loads((ref.path / "shot.json").read_text("utf-8"))["controller_record"]["mic_us"]
+        for ref in shots
+    ]
+    delay_us = 0.6 / 343.0 * 1e6
+    assert sorted(seen) == [pytest.approx(m - delay_us, abs=0.01) for m in sorted(mics)]
+
+
 def test_a_played_shot_gets_the_live_result_of_the_replay_tool(
     source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

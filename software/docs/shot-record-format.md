@@ -1367,7 +1367,7 @@ The field `_example` is only in the example. Notes on the values:
 - `hla_deg` has an uncertainty of 0.62 degrees. This is more than the limit for a measured value (0.25 degrees), thus the status is `"estimated"`.
 - The fixture was on the mat as it is (`level_reference` `"mat"`), thus the flag `level_not_confirmed` applies. The frames show no background, thus the flag `movement_not_known` applies. Each flag multiplies the confidence of `vla_deg`, `hla_deg` and `spin_axis_deg` by 0.95 (first value). They do not change the status.
 - The spin rate is from the spin model. Its uncertainty is 30 % of the value (`MODEL_SIGMA_RATIO`, vision design section 8.7.2), thus its confidence is 0.72: a spin rate from the model never has a good confidence (vision design, section 10.4). The spin axis has no value.
-- `times.mic_difference_us` is `null`: the sound delay from the ball to the microphone is not known at this time (capture app design, section 17).
+- `times.mic_difference_us` is `null`: this invented result has no sound delay from the ball to the microphone. Since analysis version 0.11.0, the session calibration gives the sound delay (vision design, section 6.4).
 - The radar values show the fields after task V6-T3.
 
 #### Result from one camera only
