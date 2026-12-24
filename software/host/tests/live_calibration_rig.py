@@ -29,6 +29,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import shutil
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +44,7 @@ from flopshot.analysis import cli as analyse_cli
 from flopshot.calibration.result import CalibrationResult
 from flopshot.calibration.store import calibration_root_for, save_camera_calibration
 from flopshot.core import analysis as live_module
+from flopshot.core import calibration as core_calibration
 from flopshot.core import commands as cmd
 from flopshot.core import core as core_module
 from flopshot.core import outputs as out
@@ -54,14 +56,26 @@ from flopshot.sim.play import SessionPlayer, load_source
 from flopshot.storage.model import AppInfo
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
+from flopshot.synth.cli import full_swing_session
 from flopshot.synth.cli import main as synth_main
+from flopshot.synth.objects import (
+    BackgroundOptions,
+    SceneOptions,
+    make_background,
+    make_fixture,
+    record_spec,
+    render_calibration_frames,
+)
 from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION
 from flopshot.synth.replay import calibration_frames, replay_scene
+from flopshot.synth.session import write_session
 from flopshot.synth.sets.build import moved_geometry
 from flopshot.synth.truth import read_truth
 
 #: The longest wait for one step (a loaded computer).
 WAIT_S = 60.0
+#: The turn of the unit between the two shots of ``make_moved_source``.
+MOVED_DEG = 1.0
 
 
 def live_accepts_real() -> bool:
@@ -88,6 +102,24 @@ def make_source(folder: Path) -> Path:
     assert synth_main([*args, "--profile", "study"]) == 0
     (session,) = (folder / "study" / "full-driver" / "0.60m").iterdir()
     return session
+
+
+def make_moved_source(folder: Path) -> Path:
+    """Two shots with a background (640 x 400: the movement check finds no background region in
+    320 x 200). The unit turns by ``MOVED_DEG`` between them."""
+    options = SceneOptions(background=BackgroundOptions())
+    spec = full_swing_session(seed=7, shots=2, scale=0.5, objects=options, unit="study")
+    second = spec.items[1]
+    moved = record_spec(
+        second.shot,
+        second.pattern,
+        options,
+        rig=spec.rig,
+        geometry=moved_geometry(spec.geometry, "turn", MOVED_DEG),
+        club=second.club,
+        player=second.player,
+    )
+    return write_session(dataclasses.replace(spec, items=(spec.items[0], moved)), folder).folder
 
 
 def _first_truth(source: Path) -> dict[str, Any]:
@@ -123,6 +155,23 @@ def turned_calibration_images(source: Path, turn_deg: float) -> dict[str, np.nda
     return dict(frame.images)
 
 
+def background_calibration_images(source: Path) -> dict[str, np.ndarray]:
+    """One pair of calibration frames with the background of ``make_moved_source`` (the frames
+    of the player have none): the reference images of the movement check."""
+    scene = replay_scene(_first_truth(source))
+    (frame,) = render_calibration_frames(
+        make_fixture(scene.geometry),
+        scene.rig,
+        first_us=0,
+        frames=1,
+        seed=scene.seed,
+        mat=scene.mat,
+        strobe=scene.strobe,
+        extra=(make_background(scene.geometry, BackgroundOptions()),),
+    )
+    return dict(frame.images)
+
+
 # ---------------------------------------------------------------- the steps of a play
 
 
@@ -135,10 +184,17 @@ class Shot:
 class Calibrate:
     """Do a session calibration with the flow of the app. ``turn_deg``: the frames show a unit
     that is turned by this angle (0: the calibration frames of the player). ``fail``: without a
-    fixture definition, thus the result has the status ``fail``."""
+    fixture definition, thus the result has the status ``fail``. ``background``: the frames of
+    ``background_calibration_images``."""
 
     turn_deg: float = 0.0
     fail: bool = False
+    background: bool = False
+
+    @property
+    def of_the_player(self) -> bool:
+        """The step uses the calibration frames of the player."""
+        return not self.turn_deg and not self.background
 
 
 @dataclass(frozen=True)
@@ -206,11 +262,14 @@ def play(
     *,
     calibration: str,
     linked_id: str | None = None,
+    movement_delay_s: float = 0.0,
 ) -> Played:
     """Play ``source`` into a new session in ``data_root``. ``calibration``: the choice of the
     live analysis. ``linked_id``: the session names this camera calibration from its start
-    (``calibration_id`` of ``session.json``), as a session that the app linked before."""
-    need_frames = any(isinstance(s, Calibrate) and not s.turn_deg for s in steps)
+    (``calibration_id`` of ``session.json``), as a session that the app linked before.
+    ``movement_delay_s``: each movement check of the core takes at least this time, thus an
+    analysis that does not wait for it always comes before ``movement.json``."""
+    need_frames = any(isinstance(s, Calibrate) and s.of_the_player for s in steps)
     player = SessionPlayer(
         load_source(source), every_s=3600.0, watch=False, calibration_frames=int(need_frames)
     )
@@ -232,13 +291,19 @@ def play(
         live_analysis=True,
     )
     truth_writer.bind(app)
+    real_check = core_calibration.check_movement
+
+    def slow_check(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(movement_delay_s)
+        return real_check(*args, **kwargs)
+
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(core_module, "LiveAnalysis", _live_class(calibration, played))
+            patch.setattr(core_calibration, "check_movement", slow_check)
             app.start()
-        assert app.session is not None
-        played.folder = app.session.folder
-        try:
+            assert app.session is not None
+            played.folder = app.session.folder
             events.wait(out.LinkStatus, pred=lambda e: e.ready, timeout=WAIT_S)
             events.wait(
                 out.ArmState,
@@ -249,9 +314,8 @@ def play(
             sim.server.controller.test_ready()
             for step in steps:
                 _do(step, source, app, player, sim, played)
-        finally:
-            app.end()
     finally:
+        app.end()
         sim.close()
     played.end_errors = list(app.end_errors)
     assert not [ln for ln in sim.server.controller.lines_received if is_arm_command(ln)]
@@ -280,11 +344,12 @@ def _do(
         )
         assert app.writer is not None and app.writer.wait_idle(WAIT_S)  # session.json
     else:
-        images = (
-            turned_calibration_images(source, step.turn_deg)
-            if step.turn_deg
-            else player.calibration[0]
-        )
+        if step.of_the_player:
+            images = player.calibration[0]
+        elif step.background:
+            images = background_calibration_images(source)
+        else:
+            images = turned_calibration_images(source, step.turn_deg)
         before = set(played.session_calibrations)
         app.command(
             cmd.RunSessionCalibration(
