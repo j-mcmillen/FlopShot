@@ -346,6 +346,8 @@ Tasks V3-T6 and V3-T7 give the movement check and the flag in each record. The a
 | `movement` | text | `"not_moved"`: the check found no turn and no tilt after the session calibration. `"moved"`: the check found a turn or a tilt. `"not_known"`: the frames did not show a background. `"not_run"`: no check was done for this record. |
 | `session_calibration_id` | text or `None` | The session calibration that the check used as its reference |
 
+In the app, the movement check of a record and the live analysis of that record run in different threads. The live analysis of a record starts after its movement check is settled, with a time limit (owner decision of 25 December 2026, issue #411; [capture app design](capture-app-design.md), section 16.1). Thus the first record after a movement has `"moved"`. After the time limit the live analysis uses `"not_run"`. A later replay reads the `movement.json` that came after the limit, and its result can be different.
+
 ### 6.8 Movement check method
 
 Task V3-T6 (issue #80), `flopshot.calibration.movement`. The check compares the background of a frame with light (a watch frame or the first frame of a shot) with the reference frames of the session calibration.
@@ -2137,6 +2139,8 @@ A spin rate from the model has more than 3 targets (30 %) in 27 of 48 values of 
 
 The analysis result records `calibration_id`, `session_calibration_id`, `level_reference` and `pointing_sigma_deg` (section 8.9).
 
+The live analysis (section 12.3) and `flopshot-analyse` (section 12.4) use these rules for each record. They are different when the camera calibration cannot be used for the record (another rotation or image size, a refused calibration, or a damaged file). `flopshot-analyse` gives a failed result with the message. The live analysis uses no calibration for that record (section 11.4), and the app shows a warning (owner decision of 25 December 2026, issue #411).
+
 ### 11.2 What the analysis uses from the session calibration
 
 | Value | Use |
@@ -2266,8 +2270,8 @@ The time of the steps for one full-size shot (task V4-T4, one CPU thread of the 
 
 The code is `flopshot.core.analysis` (`LiveAnalysis`). [The capture app design](capture-app-design.md), section 16.1, gives the full rules (the queue limits, the session end, the warm-up of the spin step).
 
-1. The live analysis is not a consumer of the completed record. The core calls `LiveAnalysis.submit` in the core thread when the storage writer finished the shot record on the disk (`WriteResult` `WRITTEN`). `submit` puts the job in a queue and returns at once.
-2. One analysis thread (`core-live-analysis`) takes the jobs from the queue. It reads the record from the disk (`flopshot.storage.reader`) and runs the same steps as `flopshot-analyse` (`record_input`, `analyse_record`, `to_json`). Thus it uses the labels of the record as they are on the disk at that time. A later change of the labels does not change this result. A replay gives a new result file.
+1. The live analysis is not a consumer of the completed record. The core calls `LiveAnalysis.submit` in the core thread when the storage writer finished the shot record on the disk (`WriteResult` `WRITTEN`) and the movement check of the record is settled (section 6.7). `submit` puts the job in a queue and returns at once.
+2. One analysis thread (`core-live-analysis`) takes the jobs from the queue. It selects the calibration of the record (section 11.1; a session with the synthetic mark uses the synthetic calibration). A calibration that is made during the session is used from the next shot. It reads the record from the disk (`flopshot.storage.reader`) and runs the same steps as `flopshot-analyse` (`record_input`, `analyse_record`, `to_json`). Thus it uses the labels of the record as they are on the disk at that time. A later change of the labels does not change this result. A replay gives a new result file.
 3. The analysis thread gives the write to the storage writer as a task (`submit_task`). The writer writes the file with `flopshot.storage.results.write_analysis_file`. Thus the storage writer, which has the session lock, is the only writer of the session folder. No program writes into a `.partial` folder. If the app stops first, the record has no result file, and the replay tool does the analysis again.
 4. The file is `analysis.json` with `origin` `"live"` (shot record format, section 12). After an exception, or for a record that cannot be read, the analysis gives a failed result (`result` `"failed"`, the reason in `error`).
 5. The output (OpenGolfSim) and the user interface get the result only after `analysis.json` is on the disk (owner decision). The writer gives the result of the task to the core, and the core gives the event `AnalysisWritten`. The user interface changes it to a Qt signal in `flopshot.ui`, not in `flopshot.analysis`.
