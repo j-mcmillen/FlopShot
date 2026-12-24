@@ -69,7 +69,8 @@ How ``select`` finds the test files of a change:
    (``DATA_FOLDERS``); a folder that is not in this list selects ALL test files.
 4. A change that this method cannot follow selects ALL test files: ``flopshot/__init__.py``,
    ``conftest.py``, this module and its lists, ``pyproject.toml``, ``uv.lock``, the workflows
-   ``host.yml`` and ``host-full.yml``, the actions of ``.github/actions``, and each file of ``software/host`` that is not known.
+   ``host.yml`` and ``host-full.yml``, the actions of ``.github/actions``, and each file of
+   ``software/host`` that is not known.
 5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
    sources as text (the scans of the safety rules in ``test_core_safety.py``, and the check of
    ``test_core_set.py`` that no source file names the core set of frames).

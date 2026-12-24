@@ -1186,6 +1186,26 @@ Exit status: 0 when each selected shot record was sent (or, with `--dry-run`, wo
 
 With small images (`--scale 0.25`) the analysis gives most values with the status `estimated`, and the HLA of some shots has no value: thus the example needs `--allow-estimated` and `--missing-hla-as-zero`. Without them the command prints the reason for each record and sends nothing. `--analyse` in step 3 does step 2 in the same command.
 
+## The check of the wheel in CI
+
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package: a file that is not in the wheel, or a package that is not in the dependencies, makes it fail. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
+
+The script `tools/wheel_smoke.py` does the check:
+
+1. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
+2. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
+3. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
+4. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
+5. It compares the commit in the wheel and in the records with the commit of the build (`--expect-commit`). If there is no commit, it shows a notice; with `--require-commit`, this is an error.
+
+The script uses only the simulated controller. The commands get a home folder in the work folder, and none of them reads the settings of the app. To run the check by hand, in this folder (Windows PowerShell; the work folder must be new or empty):
+
+    uv build --out-dir dist
+    uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt --output-file dist\requirements.txt
+    uv run --no-project --python 3.13 python tools\wheel_smoke.py (Get-Item dist\*.whl) --requirements dist\requirements.txt --work $env:TEMP\wheel-smoke
+
+Delete the folders `dist` and `wheel-smoke` after the check.
+
 ## Tests and checks
 
     uv run pytest
@@ -1284,26 +1304,6 @@ The last line of a test run tells what the cache did (with `pytest -n`, the sum 
       uv run python tests/core_set.py make
 
   The command reads the parameters of each scene from the manifest, renders it, and writes the files, the truth and the hashes. To add a scene, add its name, kind and parameters to the manifest and run `uv run python tests/core_set.py make <name>`. Make the set again only when the renderer changed on purpose: each file changes then. The last bits of a render are not the same on Windows and Linux, thus the comparison of the full tier is not bit for bit.
-
-## The check of the wheel in CI
-
-The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package: a file that is not in the wheel, or a package that is not in the dependencies, makes it fail. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
-
-The script `tools/wheel_smoke.py` does the check:
-
-1. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
-2. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
-3. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
-4. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
-5. It compares the commit in the wheel and in the records with the commit of the build (`--expect-commit`). If there is no commit, it shows a notice; with `--require-commit`, this is an error.
-
-The script uses only the simulated controller. The commands get a home folder in the work folder, and none of them reads the settings of the app. To run the check by hand, in this folder (Windows PowerShell; the work folder must be new or empty):
-
-    uv build --out-dir dist
-    uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt --output-file dist\requirements.txt
-    uv run --no-project --python 3.13 python tools\wheel_smoke.py (Get-Item dist\*.whl) --requirements dist\requirements.txt --work $env:TEMP\wheel-smoke
-
-Delete the folders `dist` and `wheel-smoke` after the check.
 
 ## Rules for the code
 
