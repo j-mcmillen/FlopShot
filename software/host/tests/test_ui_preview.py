@@ -641,10 +641,12 @@ def test_a_worker_keeps_only_the_newest_frame_and_the_counter_counts_each_frame(
     parent: QWidget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     go = threading.Event()
+    started = threading.Event()
     real = pw.decode_payload
     decoded: list[int] = []
 
     def slow(payload: Any, encoding: str, expected: Any = None) -> Any:
+        started.set()
         go.wait(10.0)
         decoded.append(int(payload[0, 0]))
         return real(payload, encoding, expected)
@@ -657,6 +659,10 @@ def test_a_worker_keeps_only_the_newest_frame_and_the_counter_counts_each_frame(
             image = np.full((200, 320), seq, np.uint8)
             proxy.frames = {"a": grey_frame("a", seq, image, t_ns=seq * 8_333_333)}
             window.update_frames()
+            if seq == 1:
+                # The worker thread can start late (issue #395): the other frames come only
+                # when frame 1 is in work, else a newer frame replaces frame 1.
+                assert started.wait(10.0), "the worker did not start the decode of frame 1"
         assert window.feeds["a"].image is None  # no result yet
         # The frame counter counts each frame that the UI thread read (as before).
         assert window.feeds["a"].fps.fps == pytest.approx(120.0, rel=0.01)
@@ -713,14 +719,17 @@ def test_with_workers_the_old_frame_rule_and_the_errors_do_not_change(
 
         # The camera disappears while a frame is in work: its result is not shown.
         go_event = threading.Event()
+        started = threading.Event()
 
         def held(payload: Any, encoding: str, expected: Any = None) -> Any:
+            started.set()
             go_event.wait(10.0)
             return real(payload, encoding, expected)
 
         monkeypatch.setattr(pw, "decode_payload", held)
         proxy.frames["a"] = grey_frame("a", 2, scene(320, 200))
         window.update_frames()
+        assert started.wait(10.0), "the worker did not start the decode of frame 2"
         proxy.frames = {}
         window.update_frames()
         assert window.feeds["a"].image is None
