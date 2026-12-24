@@ -737,6 +737,8 @@ Rules for Esc (safety):
 
 Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
 
+The command `flopshot-app` (Windows: a program with no console, `flopshot.gui`) starts the same app with the same options as `flopshot`. It has no Ctrl+C. If the start fails (an argument error, an exception or an exit status that is not 0), a message window shows the reason, because no terminal shows it.
+
 ### 11.1 Keys of the labelling view
 
 These keys operate when the image of the labelling view (shot browser, tab "Labels") has the keyboard focus. They are not keys of the main window: they send no command to the core and no user activity. Esc stays Stop, as in all windows. The code: `keys.label_action_for_key` and `keys.LABEL_KEY_HELP` (the view shows this list).
@@ -831,6 +833,7 @@ The check set has a version number. A change of a check increases it (shot recor
         uv.lock
         README.md
         src/flopshot/
+            gui.py         start with no terminal (flopshot-app)
             link/          serial port, record parser, requests, clock relation
             cameras/       camera interface, OpenCV camera layer, test camera layer, camera probe
             core/          assembler, checks, session, labels, arm manager, tee watcher flow,
@@ -851,7 +854,7 @@ The check set has a version number. A change of a check increases it (shot recor
             benchmark/     benchmark of the analysis (flopshot-benchmark)
         tests/
 
-- Only the package `ui` imports Qt. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
+- Only the package `ui` imports Qt. One exception: `gui.py` imports Qt in a function, only when it shows a message window. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
 - The firmware update (issue #195): `flopshot.firmware` checks a merged firmware file (`inspect_image`) and loads it (`update_firmware`), with the command `flopshot-firmware-update`. It refuses the update while the strobe is armed or a session runs, and also without a `hello` record, except for a silent USB Serial/JTAG port of the ESP32-S3 (USB 303A:1001: the recovery case). It sends `stop` (only after a `hello` record), releases the port, runs esptool in a separate process, and compares the version of the new `hello` record with the version of the file. It sends only `info`, `clock`, `status`, `shot` and `stop`. The host README (section "Firmware update") has the details. The settings tab of the app uses the same module (issue #195, part 2).
 - The test camera layer gives frames from files. The tests and the simulated controller use it.
 - The session player (`sim/play.py`, task V2-T7, issue #131) plays the records of a synthetic session as live shots: `flopshot-record --sim --play <session folder>` and `flopshot --sim --play <session folder>`. It is a part of the simulated controller and of the test cameras. It is not available without `--sim`: the tools refuse `--play` with `--port` or `--tcp`. The rules of the arm and of the ball gate (sections 7.3 and 9) do not change: the simulated controller starts a played shot only while it is armed, in READY, and with the ball gate open when the gate applies.

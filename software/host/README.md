@@ -40,6 +40,25 @@ With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while 
 
 With `--sim --play <session folder>`, the simulated controller plays the records of a synthetic session as live shots (section "Play a synthetic session").
 
+### Start with no terminal (Windows)
+
+The command `flopshot-app` starts the same app with the same options as `flopshot`, but it opens no console window. `uv sync` makes it as the file `.venv\Scripts\flopshot-app.exe` in the folder `software\host`.
+
+To make a shortcut on the desktop:
+
+1. Do the installation (section "Install (Windows)"). Do `uv sync` again if your installation does not have the file.
+2. In the File Explorer, open the folder `software\host\.venv\Scripts`.
+3. Click `flopshot-app.exe` with the right mouse button (Windows 11: then select "Show more options"). Select "Send to", then "Desktop (create shortcut)".
+4. Optional: to always start with the same options, click the shortcut with the right mouse button and select "Properties". Put a space and the options at the end of the field "Target", after the closing quotation mark if there is one. Example: `...\flopshot-app.exe --sim`.
+
+If you move the folder of the repository, do `uv sync` and make the shortcut again.
+
+- If the app cannot start (for example, an option is not correct), a message window shows the reason. The button "Show Details..." shows the last text of the app. Send this text with a bug report.
+- `--version`, `--env` and `--help` show their text in a message window.
+- The log lines of the app are not visible and the app does not keep them in a file. To see them, start the app with `flopshot` in a terminal.
+- To end the app, close its main window. Do not stop it with the Task Manager while a session is open: the app cannot send `stop`, and the strobe stays armed until the end of its arm time.
+- Do not start it with `uv run flopshot-app`: then `uv` stays open in the terminal, and a close of the terminal can stop the app. Use the shortcut or the file.
+
 ### Main window
 
 | Part | Contents |
@@ -154,7 +173,7 @@ Select "End the session" in the menu "Session", or close the main window. The ap
 
 ### The console window (Windows)
 
-The app writes its log lines in the console window (the terminal) where you started it.
+The app writes its log lines in the console window (the terminal) where you started it. The command `flopshot-app` has no console window (section "Start with no terminal").
 
 - Do not close the console window while a session is open. This stops the app immediately: the app cannot send `stop`, and the strobe stays armed until the end of its arm time (a maximum of 600 s). Close the main window of the app first.
 - Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes.
