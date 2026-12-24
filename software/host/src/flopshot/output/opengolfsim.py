@@ -30,9 +30,10 @@ of ``close()``: after ``close()`` returns, no shot write starts. A shot that is 
 this reason gets ``"send failed (not sent): output closed"``.
 
 The identity of a shot: ``submit`` gives a token (the caller can give its own). Each shot gets
-exactly one status: ``"sent..."``, ``"send failed..."``, or ``"send warning: queue full, ..."``
-(dropped). With ``on_shot_status`` each such status goes there with the token; without it, it
-goes to ``on_status``, and the drop warning names the token in its text.
+exactly one ``SendResult``: its kind (``SendKind``) and its text (``"sent..."``,
+``"send failed..."``, or ``"send warning: queue full, ..."``). With ``on_shot_status`` the
+result goes there with the token; without it, its text goes to ``on_status``, and the drop
+warning names the token in its text. A reader uses the kind, never the start of the text.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Literal
 
 log = logging.getLogger(__name__)
@@ -153,6 +155,47 @@ class OpenGolfSimShot:
         }
 
 
+class ShotRefused(ConnectionError):
+    """OpenGolfSim answered and refused the shot (``Code`` or ``status`` 400 or more). The
+    text is the reason that OpenGolfSim gave.
+
+    It is a ``ConnectionError`` (and an ``OSError``) for the callers that catch these. The
+    connection itself did not fail."""
+
+
+class SendKind(StrEnum):
+    """What happened to one shot (``SendResult``)."""
+
+    SENT = "sent"
+    """The shot line went out, and OpenGolfSim did not refuse it."""
+    REFUSED = "refused"
+    """OpenGolfSim refused the shot (``ShotRefused``)."""
+    FAILED = "failed"
+    """A fault during or after the write, or an answer that is not understood: the shot is
+    possibly in OpenGolfSim."""
+    NOT_SENT = "not_sent"
+    """The shot was not sent, for example because there is no connection."""
+    CLOSED = "closed"
+    """The shot was not sent because the output closed."""
+    DROPPED = "dropped"
+    """The shot was not sent because the queue was full."""
+
+
+@dataclass(frozen=True, slots=True)
+class SendResult:
+    """The result of one send. ``text`` is the text for the user, for example
+    ``"sent: shot echoed"``. ``answer`` is the answer of OpenGolfSim to a sent shot, for
+    example ``"shot echoed"``; it is empty for the other kinds."""
+
+    kind: SendKind
+    text: str
+    answer: str = ""
+
+    @property
+    def sent(self) -> bool:
+        return self.kind is SendKind.SENT
+
+
 def _parse_server_line(raw: bytes) -> dict[str, object] | None:
     if len(raw) > MAX_RESPONSE_BYTES and not raw.endswith(b"\n"):
         raise ValueError("OpenGolfSim acknowledgement is too long")
@@ -179,7 +222,7 @@ def _parse_server_line(raw: bytes) -> dict[str, object] | None:
                 or result.get("Message")
                 or result.get("message")
             )
-            raise ConnectionError(str(reason or "OpenGolfSim refused the shot"))
+            raise ShotRefused(str(reason or "OpenGolfSim refused the shot"))
     return result
 
 
@@ -215,11 +258,28 @@ def _is_shot_response(result: dict[str, object]) -> bool:
     return result.get("type") == "shot" or "Code" in result or "status" in result
 
 
-def _format_sent_status(response: dict[str, object] | None) -> str:
+_NO_ACKNOWLEDGEMENT = SendResult(SendKind.SENT, "sent (no acknowledgement)", "no acknowledgement")
+_CLOSED = SendResult(SendKind.CLOSED, f"send failed (not sent): {CLOSED_REASON}")
+_DROPPED = SendResult(SendKind.DROPPED, "send warning: queue full, dropped oldest queued shot")
+
+
+def _not_sent(reason: object) -> SendResult:
+    return SendResult(SendKind.NOT_SENT, f"send failed (not sent): {reason}")
+
+
+def _refused(exc: ShotRefused) -> SendResult:
+    return SendResult(SendKind.REFUSED, f"send failed: {exc}")
+
+
+def _failed(exc: Exception) -> SendResult:
+    return SendResult(SendKind.FAILED, f"send failed: {exc}")
+
+
+def _sent_result(response: dict[str, object] | None) -> SendResult:
     if response is None:
-        return "sent (no acknowledgement)"
+        return _NO_ACKNOWLEDGEMENT
     if response.get("type") == "shot":
-        return "sent: shot echoed"
+        return SendResult(SendKind.SENT, "sent: shot echoed", "shot echoed")
     message = (
         response.get("Message")
         or response.get("message")
@@ -227,7 +287,7 @@ def _format_sent_status(response: dict[str, object] | None) -> str:
         or response.get("Error")
         or "shot sent"
     )
-    return f"sent: {message}"
+    return SendResult(SendKind.SENT, f"sent: {message}", str(message))
 
 
 class _WakeSocket:
@@ -284,8 +344,8 @@ class OpenGolfSimOutput:
     worker thread or from the thread calling ``submit()`` or ``close()``; callers must keep
     callbacks thread-safe and non-blocking.
 
-    ``on_shot_status(token, text)``: the one status of each shot, with the token of ``submit``.
-    Without it, the status of a shot goes to ``on_status``.
+    ``on_shot_status(token, result)``: the one ``SendResult`` of each shot, with the token of
+    ``submit``. Without it, the text of the result goes to ``on_status``.
     """
 
     def __init__(
@@ -301,7 +361,7 @@ class OpenGolfSimOutput:
         initial_device_status: DeviceState | None = None,
         on_status: Callable[[str], None] | None = None,
         on_event: Callable[[dict[str, object]], None] | None = None,
-        on_shot_status: Callable[[object, str], None] | None = None,
+        on_shot_status: Callable[[object, SendResult], None] | None = None,
     ) -> None:
         clean_host, clean_port = validate_endpoint(host, port)
         if not isinstance(timeout_s, numbers.Real) or isinstance(timeout_s, bool):
@@ -414,7 +474,7 @@ class OpenGolfSimOutput:
             self._shots.append((token, shot))
             self._wake_worker_locked()
         if has_dropped:
-            self._shot_status(dropped, "send warning: queue full, dropped oldest queued shot")
+            self._shot_status(dropped, _DROPPED)
         return token
 
     def flush(self, timeout_s: float = 2.0) -> bool:
@@ -459,7 +519,10 @@ class OpenGolfSimOutput:
         return not thread.is_alive()
 
     def send_now(self, shot: OpenGolfSimShot) -> dict[str, object] | None:
-        """Send one shot synchronously and read an optional JSON response."""
+        """Send one shot synchronously and read an optional JSON response.
+
+        ``ShotRefused`` if OpenGolfSim refuses the shot, ``ValueError`` if its answer is not
+        understood (the shot line went out), another ``OSError`` if the connection failed."""
         with self._lock:
             if self._closed:
                 raise RuntimeError("OpenGolfSim output is closed")
@@ -506,15 +569,15 @@ class OpenGolfSimOutput:
             with contextlib.suppress(Exception):
                 self.on_status(text)
 
-    def _shot_status(self, token: object, text: str) -> None:
-        """The one status of the shot ``token``."""
+    def _shot_status(self, token: object, result: SendResult) -> None:
+        """The one result of the shot ``token``."""
         if self.on_shot_status is not None:
             with contextlib.suppress(Exception):
-                self.on_shot_status(token, text)
-        elif text.startswith("send warning"):
-            self._status(f"{text} {token} (not sent)")
+                self.on_shot_status(token, result)
+        elif result.kind is SendKind.DROPPED:
+            self._status(f"{result.text} {token} (not sent)")
         else:
-            self._status(text)
+            self._status(result.text)
 
     def _take_all_locked(self) -> list[object]:
         """Empty the queue (the caller holds the lock): the tokens of the shots taken."""
@@ -526,7 +589,7 @@ class OpenGolfSimOutput:
 
     def _report_closed(self, tokens: list[object]) -> None:
         for token in tokens:
-            self._shot_status(token, f"send failed (not sent): {CLOSED_REASON}")
+            self._shot_status(token, _CLOSED)
 
     def _no_answer_text(self, exc: BaseException) -> str:
         """The user text of a connect that fails. A connect without an answer (refused, timed
@@ -560,22 +623,23 @@ class OpenGolfSimOutput:
                 token, job = self._shots.popleft()
             try:
                 response = self._send_now(job)
-                self._shot_status(token, _format_sent_status(response))
+                self._shot_status(token, _sent_result(response))
             except _ClosedBeforeWrite:
-                self._shot_status(token, f"send failed (not sent): {CLOSED_REASON}")
+                self._shot_status(token, _CLOSED)
+            except ShotRefused as exc:
+                self._shot_status(token, _refused(exc))
             except OSError as exc:
                 if isinstance(exc, ConnectionRefusedError) or (
                     not isinstance(exc, ConnectionError) and _is_no_answer(exc)
                 ):
-                    # The connect failed (a refusal of the shot is a ConnectionError too, but
-                    # not a ConnectionRefusedError).
-                    self._shot_status(token, f"send failed (not sent): {self._no_answer_text(exc)}")
+                    self._shot_status(token, _not_sent(self._no_answer_text(exc)))
                 elif isinstance(exc, ConnectionError):
-                    self._shot_status(token, f"send failed: {exc}")
+                    # Reset or aborted, possibly after the write.
+                    self._shot_status(token, _failed(exc))
                 else:
-                    self._shot_status(token, f"send failed (not sent): {exc}")
+                    self._shot_status(token, _not_sent(exc))
             except ValueError as exc:
-                self._shot_status(token, f"send failed: {exc}")
+                self._shot_status(token, _failed(exc))
             finally:
                 with self._lock:
                     self._processed_seq += 1
@@ -718,7 +782,7 @@ class OpenGolfSimOutput:
             token, _ = self._shots.popleft()
             self._processed_seq += 1
             self._wake.notify_all()
-        self._shot_status(token, f"send failed (not sent): {reason}")
+        self._shot_status(token, _not_sent(reason))
 
     def _check_stop(self) -> None:
         with self._lock:
@@ -829,19 +893,19 @@ class OpenGolfSimOutput:
         shot: OpenGolfSimShot,
         last_write_t: float,
     ) -> float:
-        """Send one shot and read its answer. Gives exactly one status of the shot ("sent..."
-        or "send failed..."). ``_Lost`` if the connection is lost, ``_Stop`` after ``close()``
-        (both after the status)."""
+        """Send one shot and read its answer. Gives exactly one ``SendResult`` of the
+        shot. ``_Lost`` if the connection is lost, ``_Stop`` after ``close()``
+        (both after the result)."""
         self._space_write(last_write_t)
         line = json.dumps(shot.to_payload(), separators=(",", ":")) + "\n"
         try:
             # _write_line examines close() after the spacing wait, immediately before the write.
             self._write_line(sock, line.encode("utf-8"))
         except _Lost as lost:
-            self._shot_status(token, f"send failed (not sent): {lost}")
+            self._shot_status(token, _not_sent(lost))
             raise
         except _Stop:
-            self._shot_status(token, f"send failed (not sent): {CLOSED_REASON}")
+            self._shot_status(token, _CLOSED)
             raise
         written_t = time.monotonic()
         try:
@@ -849,16 +913,15 @@ class OpenGolfSimOutput:
                 sock, recv_buf, written_t + self.timeout_s
             )
         except ValueError as exc:
-            self._shot_status(token, f"send failed: {exc}")
+            self._shot_status(token, _failed(exc))
             raise _Lost(f"answer not understood ({exc})") from exc
-        except ConnectionError as exc:
-            # A refusal of the shot (status 400 or more): the connection stays.
-            self._shot_status(token, f"send failed: {exc}")
+        except ShotRefused as exc:  # the connection stays
+            self._shot_status(token, _refused(exc))
             return written_t
         except (_Lost, _Stop):
-            self._shot_status(token, "sent (no acknowledgement)")
+            self._shot_status(token, _NO_ACKNOWLEDGEMENT)
             raise
-        self._shot_status(token, _format_sent_status(response))
+        self._shot_status(token, _sent_result(response))
         if closed_by_peer:
             raise _Lost("closed by OpenGolfSim")
         return written_t

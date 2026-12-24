@@ -19,6 +19,9 @@ from flopshot.output.opengolfsim import (
     MAX_RESPONSE_BYTES,
     OpenGolfSimOutput,
     OpenGolfSimShot,
+    SendKind,
+    SendResult,
+    ShotRefused,
 )
 
 
@@ -154,13 +157,121 @@ def test_refused_acknowledgement_and_error_key() -> None:
     thread.start()
     output = OpenGolfSimOutput("127.0.0.1", port)
     try:
-        with pytest.raises(ConnectionError, match="Bad shot"):
+        with pytest.raises(ShotRefused, match="Bad shot"):
             output.send_now(OpenGolfSimShot(150.0, 12.5))
-        with pytest.raises(ConnectionError, match="Unable to parse payload"):
+        with pytest.raises(ShotRefused, match="Unable to parse payload"):
             output.send_now(OpenGolfSimShot(150.0, 12.5))
     finally:
         output.close()
         thread.join(2)
+
+
+def _result_of_one_shot(reply: bytes | None, *, persistent: bool) -> SendResult:
+    """The one ``SendResult`` of a shot. ``reply``: the answer of the simulated OpenGolfSim to
+    the shot line (empty: it closes the connection); None: no server listens on the port."""
+    sock, port = listener()
+    assert port != DEFAULT_PORT
+    thread: threading.Thread | None = None
+    if reply is None:
+        sock.close()
+    else:
+
+        def server() -> None:
+            with sock:
+                connection, _ = sock.accept()
+                with connection, connection.makefile("rb") as lines:
+                    for line in lines:
+                        if json.loads(line)["type"] == "shot":
+                            connection.sendall(reply)
+                            return
+
+        thread = threading.Thread(target=server, daemon=True)
+        thread.start()
+    results: list[tuple[object, SendResult]] = []
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        port,
+        timeout_s=2.0,
+        persistent=persistent,
+        on_status=statuses.append,
+        on_shot_status=lambda token, result: results.append((token, result)),
+    )
+    try:
+        output.submit(OpenGolfSimShot(150.0, 12.5), token="shot")
+        assert output.flush(timeout_s=5.0) is True
+    finally:
+        output.close()
+        if thread is not None:
+            thread.join(2)
+    ((token, result),) = results
+    assert token == "shot"
+    assert result.text not in statuses  # the result goes to one place only
+    return result
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (
+            b'{"status":200,"message":"Shot received"}\n',
+            SendResult(SendKind.SENT, "sent: Shot received", "Shot received"),
+        ),
+        (
+            b'{"type":"shot","shot":{}}\n',
+            SendResult(SendKind.SENT, "sent: shot echoed", "shot echoed"),
+        ),
+        (b"", SendResult(SendKind.SENT, "sent (no acknowledgement)", "no acknowledgement")),
+        (
+            b'{"Code":400,"Message":"Bad shot"}\n',
+            SendResult(SendKind.REFUSED, "send failed: Bad shot"),
+        ),
+        (
+            b"garbage\n",
+            SendResult(SendKind.FAILED, "send failed: OpenGolfSim returned invalid JSON"),
+        ),
+    ],
+)
+def test_the_result_of_a_send_tells_what_happened(
+    reply: bytes, expected: SendResult, persistent: bool
+) -> None:
+    assert _result_of_one_shot(reply, persistent=persistent) == expected
+    assert expected.sent is (expected.kind is SendKind.SENT)
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_the_result_of_a_failed_connection_is_not_sent(persistent: bool) -> None:
+    result = _result_of_one_shot(None, persistent=persistent)
+    assert result.kind is SendKind.NOT_SENT and not result.sent
+    assert result.text.startswith("send failed (not sent): no answer from 127.0.0.1:")
+    assert result.answer == ""
+
+
+def test_the_results_of_a_dropped_shot_and_of_a_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    results: list[tuple[object, SendResult]] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        free_port(),
+        max_queue=1,
+        on_shot_status=lambda token, result: results.append((token, result)),
+    )
+    monkeypatch.setattr(output, "_ensure_worker", lambda: None)  # the shots stay in the queue
+    output.submit(OpenGolfSimShot(150.0, 12.5), token="first")
+    output.submit(OpenGolfSimShot(150.0, 12.5), token="second")
+    output.close()
+    assert results == [
+        (
+            "first",
+            SendResult(SendKind.DROPPED, "send warning: queue full, dropped oldest queued shot"),
+        ),
+        ("second", SendResult(SendKind.CLOSED, "send failed (not sent): output closed")),
+    ]
+
+
+def test_a_refusal_is_a_connection_error_for_the_old_callers() -> None:
+    assert issubclass(ShotRefused, ConnectionError)
+    assert ShotRefused("Bad shot").errno is None
 
 
 def test_invalid_configuration_and_host_normalization() -> None:
