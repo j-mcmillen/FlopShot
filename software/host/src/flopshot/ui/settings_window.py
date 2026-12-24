@@ -1051,8 +1051,10 @@ class SessionTab(QWidget):
             "",
             QLabel(
                 f"The strobe disarms at the end of the arm time ({ARM_TIME_MIN_S} s to "
-                f"{ARM_TIME_MAX_S} s). Only R and the Ready button start the arm time again "
-                "(until firmware issue #50).",
+                f"{ARM_TIME_MAX_S} s). While the strobe is armed, each key and each button of\n"
+                "the main window other than Stop starts the arm time again (firmware 0.7.0 or "
+                "later).\nWith older firmware, only R and the Ready button start it again. "
+                "Only R and the Ready button arm the strobe.",
                 self,
             ),
         )
