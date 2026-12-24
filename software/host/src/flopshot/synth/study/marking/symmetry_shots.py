@@ -1,0 +1,743 @@
+"""The near-symmetry study with full shots (issue #305; ball-marking-pattern.md section 6.1).
+
+Three parts:
+
+- **records** (``run_records``): rendered shot records with ``truth.json`` (for example the
+  sessions of the benchmark of Vision 8). For each ball image that has an orientation: the
+  flash number that the analysis gave (step 2, associate), the flash that the image really
+  shows (the true circle nearest to the observation), and the orientation error against the
+  truth of each of the two. An error that is large with the first and small with the second is
+  not a wrong orientation: the flash number is wrong, and the error is the rotation of the ball
+  between the two flashes. For each shot also the same analysis with the sound delay of the
+  microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth: the benchmark
+  gives none), because the associate step then knows the impact time; and the prototype of a
+  check of the symmetric orientations (below). ``known_records`` renders the cases of issue
+  #305 that are not in the sets of the part ``full``.
+- **mix** (``run_mix``): the fit of the spin (``spin.fit_spin``, with the selection of the
+  turns) of true orientations with a scatter of ``SCATTER_DEG``, where a part of the images has
+  an extra turn of the ball frame. It tells what the fit does IF a part of the images is wrong.
+  The turns are assumed (an angle of ``MIX_ANGLES_DEG`` about a random axis).
+- **tracker** (``run_tracker``): the real spin step (``spin.measure_spin``) on rendered ball
+  images (the true circle plus an error of 0.25 px in place of the detector, the true flash
+  numbers). ``natural``: as it is. ``forced1`` and ``forced2``: the search of the first or of the
+  second anchor gives the best WRONG orientation of its image in place of its result; the other
+  steps are the real ones. It tells whether the checks of the spin step stop a wrong anchor.
+
+The prototype of the check (``check_shot``; it is not in the analysis). The pixels of all used
+images of the shot are put together in the ball frame that the result gives (the normal of a
+pixel of image ``i`` is ``R_i^T n``). The result is right when the orientation of this one
+"image" is the unit matrix; a near-symmetry is a turn ``T`` with a high score. One
+``search_global`` on the common pixels examines all turns, for the marks of all images together
+(the two cameras and all flashes see different parts of the ball). When its best turn is not the
+unit matrix and has a higher score, each image starts again from ``R_i T``. The second variant,
+``more_starts``, searches the anchor image again with ``keep`` and ``starts`` 4 times as large.
+
+This module reads ``truth.json``; the analysis does not."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import time
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import numpy as np
+
+from flopshot.analysis import analyse_record, pipeline, record_input, spin
+from flopshot.analysis import orientation as ori
+from flopshot.analysis.pattern import load_pattern
+from flopshot.analysis.spinmodel import model_spin
+from flopshot.analysis.types import Association, BallImage, BallObservation, Flash
+from flopshot.storage.fields import FLASH_KEY
+from flopshot.storage.reader import read_session, read_shot
+from flopshot.synth.calibration import SyntheticCalibrationProvider
+from flopshot.synth.flight import shot_data
+from flopshot.synth.objects import SceneOptions
+from flopshot.synth.objects.marked import candidate_dotset, placed_pattern
+from flopshot.synth.objects.options import record_spec
+from flopshot.synth.session import item_seed, write_session
+from flopshot.synth.sets import build
+from flopshot.synth.sets import plan as plans
+from flopshot.synth.study.marking import measure as ms
+from flopshot.synth.study.marking import render as rd
+from flopshot.synth.study.marking import symmetry as sy
+
+RATE_PCT = ms.TARGET_RATE_PCT
+AXIS_DEG = ms.TARGET_AXIS_DEG
+
+
+def _axis_err(a: float | None, b: float | None) -> float:
+    if a is None or b is None:
+        return float("nan")
+    return (a - b + 180.0) % 360.0 - 180.0
+
+
+# ---------------------------------------------------------------- the prototype of the check
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Check:
+    """``score``: the score of the common pixels with the result as it is; ``best``: the best
+    score of the search of all turns, at the turn ``T`` (``turn_deg``); ``second``: the best
+    score more than 20 degrees from ``T``; ``time_s``: the time of the search."""
+
+    score: float
+    best: float
+    T: np.ndarray
+    turn_deg: float
+    second: float
+    time_s: float
+
+    @property
+    def changes(self) -> bool:
+        return self.turn_deg > sy.TRUE_DEG and self.best > self.score
+
+
+def common_pixels(items: Sequence[tuple[ori.Pixels, np.ndarray]]) -> ori.Pixels:
+    """The pixels of all images of a shot in the ball frame of their orientations."""
+    return ori.Pixels(
+        np.concatenate([p.n_unit @ r for p, r in items]),
+        np.concatenate([p.weight for p, _ in items]),
+        np.concatenate([p.albedo for p, _ in items]),
+        np.concatenate([p.rows for p, _ in items]),
+        np.concatenate([p.cols for p, _ in items]),
+        float(np.mean([p.r_px for p, _ in items])),
+        max(p.saturated_share for p, _ in items),
+        max(p.light_rms for p, _ in items),
+    )
+
+
+def check_shot(items: Sequence[tuple[ori.Pixels, np.ndarray]], pattern: Any) -> Check:
+    """The prototype of the check (module text). ``items``: the pixels and the orientation of
+    each used image."""
+    t0 = time.perf_counter()
+    lv = ori.Levels(common_pixels(items), pattern)
+    here = ori.search_local(lv, np.eye(3))
+    found = ori.search_global(lv)
+    dt = time.perf_counter() - t0
+    return Check(
+        here.score,
+        found.score,
+        found.R_unit_ball,
+        ori.angle_deg(found.R_unit_ball, np.eye(3)),
+        found.second_score,
+        dt,
+    )
+
+
+def more_starts(px: ori.Pixels, pattern: Any) -> tuple[ori.SearchResult, float]:
+    """The search of the anchor image with 4 times as many starts, and its time."""
+    t0 = time.perf_counter()
+    res = ori.search_global(ori.Levels(px, pattern), keep=48, starts=16)
+    return res, time.perf_counter() - t0
+
+
+# ---------------------------------------------------------------- records
+
+
+IMAGE_COLUMNS = (
+    "profile",
+    "set",
+    "distance_m",
+    "record",
+    "camera",
+    "flash_given",
+    "flash_true",
+    "centre_px",
+    "err_given_deg",
+    "err_true_deg",
+    "err_checked_deg",
+    "err_mic_deg",
+    "score",
+    "reason",
+)
+SHOT_COLUMNS = (
+    "profile",
+    "set",
+    "distance_m",
+    "record",
+    "club",
+    "spin_rpm",
+    "turn_per_flash_deg",
+    "reason",
+    "images",
+    "flash_shift",
+    "ambiguous",
+    "rest_range",
+    "err_given_max_deg",
+    "err_true_max_deg",
+    "rate_err_pct",
+    "axis_err_deg",
+    "flags",
+    "check_score",
+    "check_best",
+    "check_turn_deg",
+    "check_second",
+    "check_changes",
+    "check_time_s",
+    "starts_turn_deg",
+    "starts_time_s",
+    "analysis_time_s",
+    "mic_flash_shift",
+    "mic_ambiguous",
+    "mic_reason",
+    "mic_rate_err_pct",
+    "mic_axis_err_deg",
+)
+
+
+def sessions(root: Path) -> list[Path]:
+    """The session folders below ``root``, in the sequence of their names."""
+    return sorted({p.parent for p in Path(root).rglob("session.json")}, key=lambda p: p.as_posix())
+
+
+def _place(folder: Path) -> tuple[str, str, float]:
+    """The profile, the set and the distance from ``<profile>/<set>/<distance>m/<session>``."""
+    distance, name, profile = folder.parts[-2], folder.parts[-3], folder.parts[-4]
+    return profile, name, float(distance.rstrip("m"))
+
+
+def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The rows of the images and the row of the shot of record ``task[1]`` (an index)."""
+    folder = Path(task[0])
+    session = read_session(folder)
+    ref = session.records[task[1]]
+    record = read_shot(ref.path, load_images=True)
+    inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
+    seen: dict[str, Any] = {}
+
+    def keep_inputs(
+        association: Any, images: Any, detections: Any, lenses: Any, **kw: Any
+    ) -> spin.SpinMeasurement:
+        seen.update(images=images, lenses=lenses)
+        return spin.measure_spin(association, images, detections, lenses, **kw)
+
+    with mock.patch.object(pipeline, "measure_spin", keep_inputs):
+        t0 = time.perf_counter()
+        res = analyse_record(inp)
+        t_analysis = time.perf_counter() - t0
+    truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
+    times = truth["times"]
+    impact_us = times["launch_us"] if times["impact_us"] is None else times["impact_us"]
+    delay = float((record.controller_record or {})["mic_us"]) - float(impact_us)
+    heard = analyse_record(dataclasses.replace(inp, sound_delay_us=delay))
+    profile, name, distance = _place(folder)
+    head = {"profile": profile, "set": name, "distance_m": distance, "record": int(ref.number)}
+    true_r = {
+        int(f[FLASH_KEY]): np.asarray(f["R_unit_ball"], dtype=float)
+        for f in truth["objects"]["marked_ball"]["flashes"]
+    }
+    t_us = [float(f["t_us"]) for f in truth["flashes"]]
+    omega = float(np.linalg.norm(truth["launch"]["omega_target_radps"]))
+    m = res.spin_measurement
+    # The error of each image in the analysis with the sound delay, by its circle.
+    mic_err: dict[tuple[str, float, float], float] = {}
+    mic_flash: dict[tuple[str, float, float], int] = {}
+    m2, a2 = heard.spin_measurement, heard.association
+    for im in () if m2 is None else m2.images:
+        obs = next(b.obs for b in a2.moving[im.camera] if b.flash == im.flash)
+        key = (str(im.camera), obs.x, obs.y)
+        mic_flash[key] = im.flash
+        if im.R_unit_ball is not None:
+            mic_err[key] = ori.angle_deg(im.R_unit_ball, true_r[im.flash])
+    pat = load_pattern()
+    mic_shifts: Counter[int] = Counter()
+    rows: list[dict[str, Any]] = []
+    used: list[tuple[ori.Pixels, np.ndarray]] = []
+    used_rows: list[int] = []
+    anchor = None
+    a = res.association
+    for im in () if m is None else m.images:
+        obs = next(b.obs for b in a.moving[im.camera] if b.flash == im.flash)
+        near = []
+        for f in truth["flashes"]:
+            c = f["cameras"].get(im.camera) or {}
+            if not f["at_rest"] and c.get("x") is not None:
+                near.append((math.hypot(c["x"] - obs.x, c["y"] - obs.y), int(f[FLASH_KEY])))
+        dist, k_true = min(near) if near else (float("nan"), -1)
+        r = im.R_unit_ball
+        key = (str(im.camera), obs.x, obs.y)
+        if key in mic_flash and k_true >= 0:
+            mic_shifts[mic_flash[key] - k_true] += 1
+        rows.append(
+            {
+                **head,
+                "camera": im.camera,
+                "flash_given": im.flash,
+                "flash_true": k_true,
+                "centre_px": sy._r(dist, 3),
+                "err_given_deg": "" if r is None else sy._r(ori.angle_deg(r, true_r[im.flash]), 3),
+                "err_true_deg": "" if r is None else sy._r(ori.angle_deg(r, true_r[k_true]), 3),
+                "err_checked_deg": "",
+                "err_mic_deg": sy._r(mic_err[key], 3) if key in mic_err else "",
+                "score": "" if im.score is None else sy._r(im.score, 4),
+                "reason": im.reason or "",
+            }
+        )
+        if r is None:
+            continue
+        model, (r_uc, _) = seen["lenses"][im.camera]
+        px = ori.image_pixels(
+            seen["images"][(im.camera, im.frame)], (obs.x, obs.y, obs.r), model, r_uc
+        )
+        used.append((px, r))
+        used_rows.append(len(rows) - 1)
+        if anchor is None and im.search == "global":
+            anchor = (px, r)
+    q = res.quality.values
+    rate, axis = q["spin_rate_rpm"], q["spin_axis_deg"]
+    measured = rate.method == "pattern"
+    t_rate = float(truth["shot"]["spin_rate_rpm"])
+    shifts = Counter(r["flash_given"] - r["flash_true"] for r in rows if r["flash_true"] >= 0)
+    shot = {
+        **head,
+        "club": record.labels.club,
+        "spin_rpm": sy._r(t_rate, 0),
+        "turn_per_flash_deg": sy._r(
+            math.degrees(omega * float(np.median(np.diff(t_us))) * 1e-6) if len(t_us) > 1 else 0, 2
+        ),
+        "reason": "no_fit" if m is None else (m.reason or ""),
+        "images": len(used),
+        "flash_shift": " ".join(f"{k:+d}:{v}" for k, v in sorted(shifts.items())),
+        "ambiguous": " ".join(a.reasons) if a is not None else "",
+        "rest_range": ""
+        if a is None or a.flashes_at_rest_range is None
+        else "{}-{}".format(*a.flashes_at_rest_range),
+        "err_given_max_deg": max(
+            (r["err_given_deg"] for r in rows if r["err_given_deg"] != ""), default=""
+        ),
+        "err_true_max_deg": max(
+            (r["err_true_deg"] for r in rows if r["err_true_deg"] != ""), default=""
+        ),
+        "rate_err_pct": sy._r(100.0 * (rate.value - t_rate) / t_rate, 3) if measured else "",
+        "axis_err_deg": sy._r(_axis_err(axis.value, float(truth["shot"]["spin_axis_deg"])), 3)
+        if measured and axis.value is not None
+        else "",
+        "flags": " ".join(f.name for f in res.quality.flags),
+        "analysis_time_s": sy._r(t_analysis, 3),
+        "mic_flash_shift": " ".join(f"{k:+d}:{v}" for k, v in sorted(mic_shifts.items())),
+        "mic_ambiguous": " ".join(a2.reasons) if a2 is not None else "",
+        "mic_reason": "no_fit" if m2 is None else (m2.reason or ""),
+    }
+    q2 = heard.quality.values
+    if q2["spin_rate_rpm"].method == "pattern":
+        d_axis = _axis_err(q2["spin_axis_deg"].value, float(truth["shot"]["spin_axis_deg"]))
+        shot["mic_rate_err_pct"] = sy._r(100.0 * (q2["spin_rate_rpm"].value - t_rate) / t_rate, 3)
+        shot["mic_axis_err_deg"] = sy._r(d_axis, 3)
+    shot.update(dict.fromkeys(c for c in SHOT_COLUMNS if c not in shot))
+    if used:
+        ck = check_shot(used, pat)
+        for i, (px, r) in zip(used_rows, used, strict=True):
+            r2 = ori.search_local(ori.Levels(px, pat), r @ ck.T).R_unit_ball if ck.changes else r
+            rows[i]["err_checked_deg"] = sy._r(ori.angle_deg(r2, true_r[rows[i]["flash_true"]]), 3)
+        shot.update(
+            check_score=sy._r(ck.score),
+            check_best=sy._r(ck.best),
+            check_turn_deg=sy._r(ck.turn_deg, 2),
+            check_second=sy._r(ck.second),
+            check_changes=ck.changes,
+            check_time_s=sy._r(ck.time_s, 3),
+        )
+    if anchor is not None:
+        again, dt = more_starts(anchor[0], pat)
+        shot.update(
+            starts_turn_deg=sy._r(ori.angle_deg(again.R_unit_ball, anchor[1]), 2),
+            starts_time_s=sy._r(dt, 3),
+        )
+    return rows, shot
+
+
+def run_records(
+    root: Path, *, workers: int = 1, limit: int | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The rows of the images and of the shots of all the sessions below ``root`` (``limit``:
+    the first records of each session only)."""
+    tasks = []
+    for folder in sessions(root):
+        n = len(read_session(folder).records)
+        tasks += [(str(folder), i) for i in range(n if limit is None else min(n, limit))]
+    rows: list[dict[str, Any]] = []
+    shots: list[dict[str, Any]] = []
+    for a, b in sy.parallel(run_record, tasks, workers):
+        rows += a
+        shots.append(b)
+    return rows, shots
+
+
+#: The cases of issue #305 outside the profile ``measured`` of the benchmark: (profile, set,
+#: number of the record). ``full-irons`` is the case of the review of pull request #303: shot
+#: index 6 (record 7), the dots of the pattern seed 33, with the club head. The text of the case
+#: gives 6500 RPM, the plan of the set 7803 RPM: the case here has the spin of the text.
+KNOWN_IRON_RPM = 6500.0
+KNOWN_CASES = (
+    ("measured-7", "spin-placed", 40),
+    ("study-7", "spin-placed", 40),
+    ("study", "spin-placed", 4),
+    ("study", "spin-nominal", 4),
+    ("measured", "full-irons", 7),
+)
+
+
+def known_records(out: Path, cases: Sequence[tuple[str, str, int]] = KNOWN_CASES) -> None:
+    """Render the known cases at 0.5 m into ``<out>/<profile>/<set>/0.50m/``: one session with
+    one record (number 1) for each case. The noise is the noise of the record in its set."""
+    for profile, name, number in cases:
+        if name in plans.SPIN_SETS:
+            (job,) = build.jobs(sets=[name], profiles=[profile], distances=[0.5])
+            spec = job.spec()
+            item = spec.items[number - 1]
+        else:
+            sp = plans.plan_set(name, "full", count=number)[0]
+            shot = dataclasses.replace(sp.shots[number - 1], spin_rate_rpm=KNOWN_IRON_RPM)
+            sp = dataclasses.replace(sp, shots=(shot,))
+            seed = build.session_seed(name, profile, 0.5, 0)
+            spec = build.session_spec(
+                name, sp, profile=profile, distance_m=0.5, scale=1.0, seed=seed
+            )
+            it = spec.items[0]
+            options = dataclasses.replace(
+                build.scene_options("club"),
+                marked_ball=placed_pattern("a1", 33, sy.PLACEMENT_DEG),
+            )
+            assert isinstance(options, SceneOptions)
+            item = record_spec(
+                it.shot,
+                it.pattern,
+                options,
+                rig=spec.rig,
+                geometry=it.geometry,
+                noise=True,
+                club=it.club,
+                player=it.player,
+                ball="marked",
+            )
+        item = dataclasses.replace(item, seed=item_seed(spec.seed, number - 1))
+        spec = dataclasses.replace(spec, items=(item,))
+        folder = Path(out) / profile / name / "0.50m"
+        folder.mkdir(parents=True, exist_ok=True)
+        write_session(spec, folder)
+
+
+# ---------------------------------------------------------------- mix: the fit
+
+
+SCATTER_DEG = 1.5
+MIX_ANGLES_DEG = (20.0, 33.0, 47.0, 68.0, 120.0, 180.0)
+MIX_RATES_RPM = (2000.0, 4500.0, 8000.0, 10500.0)
+MIX_FLASHES = (3, 4, 6, 8)
+#: The parts of the images that get the turn. ``i``: the index of the image (two cameras for
+#: each flash), ``f``: its flash, ``c``: its camera (0 or 1), ``n``: the number of flashes.
+MIX_PARTS: dict[str, Any] = {
+    "one image": lambda f, c, n: f == n - 1 and c == 1,
+    "one flash (the last)": lambda f, c, n: f == n - 1,
+    "one flash (the first)": lambda f, c, n: f == 0,
+    "one camera": lambda f, c, n: c == 1,
+    "each second flash": lambda f, c, n: f % 2 == 1,
+    "the last half of the flashes": lambda f, c, n: f >= (n + 1) // 2,
+    "all but the first flash": lambda f, c, n: f > 0,
+    "all but one image": lambda f, c, n: not (f == 0 and c == 0),
+    "all": lambda f, c, n: True,
+}
+MIX_COLUMNS = (
+    "part",
+    "flashes",
+    "turned_images",
+    "images",
+    "turn_deg",
+    "spin_rpm",
+    "try",
+    "rate_err_pct",
+    "axis_err_deg",
+    "images_used",
+    "turned_used",
+    "flashes_used",
+    "chi2_per_dof",
+    "outcome",
+)
+
+
+def fit_shot(
+    rs: Sequence[np.ndarray],
+    ts: Sequence[float],
+    fl: Sequence[int],
+    model_rpm: float,
+    u: np.ndarray,
+    back: np.ndarray,
+    st: spin.SpinSettings,
+) -> spin.SpinFit | None:
+    """Steps 3 and 4 of the spin step for orientations that are all accepted: the start from
+    the first two flashes, the base fit, the candidates of the number of turns and the
+    selection by the model (the end of ``spin.measure_spin``, with its functions)."""
+
+    def rows(idx: Sequence[int]) -> list[tuple[float, np.ndarray]]:
+        per: dict[int, list[int]] = {}
+        for i in idx:
+            per.setdefault(fl[i], []).append(i)
+        out = [(ts[v[0]], spin.mean_rotation([rs[i] for i in v])) for v in per.values()]
+        return sorted(out, key=lambda x: x[0])
+
+    def nearest(ws: Sequence[Any], key: Any) -> Any:
+        return min(ws, key=lambda w: spin._model_distance(key(w), model_rpm, u, back))
+
+    (t0, r0), (t1, r1) = rows(range(len(rs)))[:2]
+    cands = spin.turn_candidates(ori.matrix_to_rotvec(r1 @ r0.T), t1 - t0, st.rate_max_rpm)
+    if not cands:
+        return None
+    base = spin.fit_spin(rs, ts, fl, nearest(cands, lambda w: w), st)
+    if base is None:
+        return None
+    two = rows(base.used)
+    dt = two[1][0] - two[0][0]
+    wrapped = ori.matrix_to_rotvec(ori.rotvec_to_matrix(base.omega * dt))
+    fits = [
+        f
+        for w in spin.turn_candidates(wrapped, dt, st.rate_max_rpm)
+        if (f := spin.fit_spin(rs, ts, fl, w, st)) is not None
+        and spin.rate_rpm(f.omega, u) <= st.rate_max_rpm * 1.05
+    ]
+    if not fits:
+        return None
+    limit = min(f.chi2 for f in fits) + st.turns_chi2_margin
+    return nearest([f for f in fits if f.chi2 <= limit], lambda f: f.omega)
+
+
+def run_mix_one(task: tuple[str, int, float, float, int, int]) -> dict[str, Any]:
+    part, n, turn_deg, rpm, k, seed = task
+    rng = np.random.default_rng([seed, n, int(turn_deg), int(rpm), k, list(MIX_PARTS).index(part)])
+    # The frame: the target frame (X to the target, Z up); the ball flies along u.
+    vla = math.radians(12.0)
+    u = np.array([math.cos(vla), 0.0, math.sin(vla)])
+    back = np.cross(u, np.array([0.0, 0.0, 1.0]))
+    back /= np.linalg.norm(back)
+    tilt = math.radians(float(rng.uniform(-10.0, 10.0)))
+    w = (back * math.cos(tilt) + np.cross(back, u) * math.sin(tilt)) * rpm * 2.0 * math.pi / 60.0
+    r0 = ori.quat_to_matrix(rng.normal(size=4))
+    axis = rng.normal(size=3)
+    turn = ori.rotvec_to_matrix(math.radians(turn_deg) * axis / np.linalg.norm(axis))
+    rs, ts, fl, wrong = [], [], [], []
+    # A scatter of SCATTER_DEG (the median of the angle) is this for each axis.
+    sigma = math.radians(SCATTER_DEG / 1.538)
+    for f in range(n):
+        t = f * rd.DT_DEFAULT_US * 1e-6
+        for c in range(2):
+            bad = bool(MIX_PARTS[part](f, c, n))
+            r = ori.rotvec_to_matrix(w * t) @ r0
+            r = r @ turn if bad else r
+            rs.append(ori.rotvec_to_matrix(rng.normal(0.0, sigma, 3)) @ r)
+            ts.append(t)
+            fl.append(f)
+            wrong.append(bad)
+    model = rpm * float(rng.uniform(0.8, 1.2))
+    fit = fit_shot(rs, ts, fl, model, u, back, spin.SpinSettings())
+    row = {
+        "part": part,
+        "flashes": n,
+        "turned_images": sum(wrong),
+        "images": len(rs),
+        "turn_deg": turn_deg,
+        "spin_rpm": rpm,
+        "try": k,
+        "outcome": "no spin",
+    }
+    if fit is None:
+        return {c: row.get(c, "") for c in MIX_COLUMNS}
+    rate = 100.0 * (spin.rate_rpm(fit.omega, u) - rpm) / rpm
+    ax = _axis_err(spin.axis_deg(fit.omega, u), spin.axis_deg(w, u))
+    row.update(
+        rate_err_pct=sy._r(rate, 2),
+        axis_err_deg=sy._r(ax, 2),
+        images_used=len(fit.used),
+        turned_used=sum(wrong[i] for i in fit.used),
+        flashes_used=len({fl[i] for i in fit.used}),
+        chi2_per_dof=sy._r(fit.chi2 / fit.dof, 2),
+        outcome="right" if abs(rate) < RATE_PCT and abs(ax) < AXIS_DEG else "wrong",
+    )
+    return row
+
+
+def run_mix(*, tries: int, seed: int = sy.SEED, workers: int = 1) -> list[dict[str, Any]]:
+    tasks = [
+        (p, n, a, r, k, seed)
+        for p in MIX_PARTS
+        for n in MIX_FLASHES
+        for a in MIX_ANGLES_DEG
+        for r in MIX_RATES_RPM
+        for k in range(tries)
+    ]
+    return sy.parallel(run_mix_one, tasks, workers)
+
+
+# ---------------------------------------------------------------- tracker: the real spin step
+
+
+FAMILIES: dict[str, dict[str, Any]] = {
+    "low driver": {"clubs": ("DR",), "spin_rpm": (1800.0, 2600.0)},
+    "all clubs": {},
+}
+MODES = ("natural", "forced1", "forced2")
+TRACKER_COLUMNS = (
+    "family",
+    "kind",
+    "distance_m",
+    "shot",
+    "mode",
+    "club",
+    "spin_rpm",
+    "images",
+    "used",
+    "used_turned",
+    "forced_deg",
+    "forced_score",
+    "forced_used",
+    "reason",
+    "flashes_used",
+    "rate_err_pct",
+    "axis_err_deg",
+    "outcome",
+    "check_changes",
+    "check_turn_deg",
+)
+
+
+def _observation(cam: Any, frame: int, c: tuple[float, float, float]) -> BallObservation:
+    return BallObservation(cam, frame, *c, 1.0, 0.1, 0.1, 100.0, 0.0, 360.0, False, True)
+
+
+def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, Any]]:
+    """The rows (one for each mode) of one rendered shot."""
+    family, kind, distance, index, seed = task
+    su = sy.setup(distance)
+    shot = ms.make_shot(seed + 1, index, **FAMILIES[family])
+    rng = np.random.default_rng([shot.noise_seed, 11, sy.KINDS.index(kind)])
+    pat = sy.rendered_pattern(candidate_dotset("a1"), kind, shot.noise_seed)
+    ball = rd.make_marked_ball(shot.spec, su.geometry, rd.with_r0(pat, shot.r0))
+    plan = rd.flash_pattern(shot.first_after_us, rd.PROFILE.after, rd.DT_DEFAULT_US)
+    images: dict[Any, np.ndarray] = {}
+    moving: dict[Any, tuple[BallImage, ...]] = {}
+    truth: dict[int, np.ndarray] = {}
+    flashes = []
+    for k, f in enumerate(plan.flashes()):
+        flashes.append(Flash(k, k, int(f.t_us), float(f.t_us), int(rd.PROFILE.width_us)))
+    for cam in sy.CAMERAS:
+        seq = []
+        for k, f in enumerate(plan.flashes()):
+            c: Any = cam
+            b = rd.render_flash(su, ball, c, f, noise_seed=shot.noise_seed + 7919 * k)
+            if b is None:
+                continue
+            images[(cam, k)] = sy.full_frame(b)
+            truth[k] = b.R_unit_ball
+            obs = _observation(cam, k, sy.circle_of(b, kind, rng))
+            seq.append(BallImage(obs, False, k, float(f.t_us)))
+        moving[cam] = tuple(seq)
+    asc = Association(
+        tuple(flashes), {"a": None, "b": None}, None, moving, (), {"a": (), "b": ()}, (), False
+    )
+    lenses: Any = {c: (su.rig.model(c), su.rig.pose(c)) for c in ("a", "b")}
+    v_unit = su.geometry.dir_to_unit(shot.spec.v_target_mps())
+    true = shot_data(shot.spec.v_target_mps(), shot.spec.omega_target_radps())
+    model = model_spin(shot.club, shot.spec.ball_speed_mps, shot.spec.vla_deg).spin_rate_rpm
+    pattern = load_pattern()
+    rows = []
+    real_search = ori.search_global
+    for mode in MODES:
+        forced: dict[str, Any] = {}
+
+        def search(
+            lv: ori.Levels, *, mode: str = mode, forced: dict[str, Any] = forced, **kw: Any
+        ) -> ori.SearchResult:
+            """The search of the analysis, or for the forced anchor its best wrong result."""
+            second = kw.get("around") is not None
+            res = real_search(lv, **kw)
+            if forced or mode == "natural" or second != (mode == "forced2"):
+                return res
+            r_true = min(truth.values(), key=lambda r: ori.angle_deg(r, res.R_unit_ball))
+            wrong = sy.wrong_orientations(lv, r_true)
+            if not wrong:
+                return res
+            r, s = wrong[0]
+            forced.update(deg=ori.angle_deg(r, r_true), score=s, R=r)
+            return dataclasses.replace(res, R_unit_ball=r, score=s)
+
+        with mock.patch.object(ori, "search_global", search):
+            m = spin.measure_spin(
+                asc,
+                images,
+                (),
+                lenses,
+                R_unit_fixture=su.geometry.R_unit_fixture,
+                v_unit=v_unit,
+                level_sigma_deg=0.1,
+                model_rate_rpm=model,
+            )
+        used = [im for im in m.images if im.R_unit_ball is not None]
+        err = [ori.angle_deg(im.R_unit_ball, truth[im.flash]) for im in used]
+        rate = axis = float("nan")
+        outcome = "no spin"
+        if m.spin is not None and m.spin.spin_rate_rpm is not None:
+            t_rate = true.spin_rate_rpm
+            rate = 100.0 * (m.spin.spin_rate_rpm - t_rate) / t_rate
+            axis = _axis_err(m.spin.spin_axis_deg, true.spin_axis_deg)
+            outcome = "right" if abs(rate) < RATE_PCT and abs(axis) < AXIS_DEG else "wrong"
+        row = {
+            "family": family,
+            "kind": kind,
+            "distance_m": distance,
+            "shot": index,
+            "mode": mode,
+            "club": shot.club,
+            "spin_rpm": sy._r(true.spin_rate_rpm, 0),
+            "images": len(m.images),
+            "used": len(used),
+            "used_turned": sum(e > sy.TRUE_DEG for e in err),
+            "forced_deg": sy._r(forced["deg"], 1) if forced else "",
+            "forced_score": sy._r(forced["score"], 4) if forced else "",
+            "forced_used": any(ori.angle_deg(im.R_unit_ball, forced["R"]) < 3.0 for im in used)
+            if forced
+            else "",
+            "reason": m.reason or "",
+            "flashes_used": "" if m.spin is None else m.spin.flashes_used,
+            "rate_err_pct": sy._r(rate, 3),
+            "axis_err_deg": sy._r(axis, 3),
+            "outcome": outcome,
+            "check_changes": "",
+            "check_turn_deg": "",
+        }
+        if m.spin is not None and used:
+            items = []
+            for im in used:
+                obs = next(b.obs for b in moving[im.camera] if b.flash == im.flash)
+                lens = lenses[im.camera]
+                items.append(
+                    (
+                        ori.image_pixels(
+                            images[(im.camera, im.frame)],
+                            (obs.x, obs.y, obs.r),
+                            lens[0],
+                            lens[1][0],
+                        ),
+                        im.R_unit_ball,
+                    )
+                )
+            ck = check_shot(items, pattern)
+            row.update(check_changes=ck.changes, check_turn_deg=sy._r(ck.turn_deg, 1))
+        rows.append(row)
+    return rows
+
+
+def run_tracker(*, count: int, seed: int = sy.SEED, workers: int = 1) -> list[dict[str, Any]]:
+    """``count`` shots for each family, kind and distance."""
+    tasks = [
+        (f, k, d, i, seed)
+        for f in FAMILIES
+        for k in sy.KINDS
+        for d in ms.DISTANCES_M
+        for i in range(count)
+    ]
+    return [r for rows in sy.parallel(run_tracker_one, tasks, workers) for r in rows]
