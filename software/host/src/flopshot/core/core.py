@@ -155,6 +155,17 @@ DISCONNECT_TEXT = (
     "The controller is disconnected. The app tries to connect again each 2 s. If the strobe "
     "was armed, it stays armed until the end of its arm time."
 )
+#: The port is open, but the controller gives no answer (design 12, issue #426).
+NO_ANSWER_TEXT = (
+    "The controller does not answer. The app closes the port and opens it again each 2 s. If "
+    "the strobe was armed, it stays armed until the end of its arm time."
+)
+#: ``Reconnect("controller")`` with a ready link (design 12, issue #426).
+RECONNECT_TEXT = "The app closes the controller port and opens it again now."
+RECONNECT_ARMED_TEXT = (
+    "The app does not connect to the controller again: the strobe is armed, or its arm state "
+    "is not known. Push Stop, wait until the strobe is not armed, then connect again."
+)
 #: ``ReleaseController`` (design 10.2, issue #195): the texts of the released port.
 RELEASED_TEXT = (
     "The controller port is released for the firmware update. The app does not use the port "
@@ -245,7 +256,7 @@ class Core:
         self._ending = False
         self._link = SafeLink(link) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
-        self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
+        self._reconnect_link: Callable[..., None] | None = getattr(link, "reconnect_now", None)
         # The firmware update (design 10.2, ReleaseController): only these two methods.
         self._release_link: Callable[[], None] | None = getattr(link, "release_port", None)
         self._resume_link: Callable[[], None] | None = getattr(link, "resume_port", None)
@@ -284,6 +295,11 @@ class Core:
         self.boot = 0  # start-up number in the session (0: no hello yet)
         self.boot_id: int | None = None
         self.link_ready = False
+        #: The last ``LinkStatus`` tells "no answer" (design 12, issue #426).
+        self.link_silent = False
+        # The warnings shown since the controller stopped to answer, until the next LinkReady.
+        self._silent_shown: set[str] = set()
+        self._reconnect_asked = False  # ``Reconnect``: until the port opens or closes
         self.session_settings: dict[str, Any] | None = None
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
@@ -463,21 +479,27 @@ class Core:
             self._on_restart(item)
         elif isinstance(item, LinkConnected):
             self.link_port = item.port
-            self.emit(
-                out.LinkStatus(
-                    item.t_ns, True, False, f"Port {item.port} is open.", None, item.port
+            self._reconnect_asked = False
+            if not self.link_silent:  # else "no answer" stays until the controller answers
+                self.emit(
+                    out.LinkStatus(
+                        item.t_ns, True, False, f"Port {item.port} is open.", None, item.port
+                    )
                 )
-            )
         elif isinstance(item, LinkDisconnected):
             self._on_disconnect(item)
         elif isinstance(item, LinkReleased):
             self._on_released(item)
         elif isinstance(item, LinkRefused):
             self.link_ready = False
+            self._end_silent()
             self.error("link", item.message)
             self.arm.on_link()
         elif isinstance(item, LinkProblem):
-            self.warn("link", item.text)
+            if self._silent_shown:
+                self._warn_silent(item.text)
+            else:
+                self.warn("link", item.text)
         elif isinstance(item, cmd.EndSession):
             self.end_session()
         elif isinstance(item, cmd.Command):
@@ -885,6 +907,7 @@ class Core:
             self.boot = 1
         self.boot_id = hello.boot
         self.link_ready = True
+        self._end_silent()
         self._set_relation(item.relation)
         self._jsonl("controller", "connect", self.boot, dict(hello.raw))
         self.emit(
@@ -909,6 +932,8 @@ class Core:
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
+        asked, self._reconnect_asked = self._reconnect_asked, False
+        silent = getattr(item, "no_answer", False)  # JOIN: item.no_answer (contract for issue 426)
         self._jsonl("controller", "disconnect", max(self.boot, 1), None)
         if self.link_released:
             # The app closed the port itself for the firmware update: no reconnect text.
@@ -917,13 +942,42 @@ class Core:
                     item.t_ns, False, False, RELEASED_TEXT, None, self.link_port, released=True
                 )
             )
+        elif silent or (self.link_silent and asked):
+            # The controller does not answer: one status, not one for each new try. The close
+            # that the user asked for does not change it.
+            if not self.link_silent:
+                self.link_silent = True
+                text = f"{NO_ANSWER_TEXT} ({item.reason})"
+                self.emit(
+                    out.LinkStatus(
+                        item.t_ns, False, False, text, None, self.link_port, no_answer=True
+                    )
+                )
+            self._warn_silent(NO_ANSWER_TEXT)
+        elif asked:
+            # The user asked for the close: no warning. The next LinkConnected follows at once.
+            self.emit(out.LinkStatus(item.t_ns, False, False, RECONNECT_TEXT, None, self.link_port))
         else:
+            self.link_silent = False  # the port itself is gone
             text = f"{DISCONNECT_TEXT} ({item.reason})"
             self.emit(out.LinkStatus(item.t_ns, False, False, text, None, self.link_port))
             self.warn("link", DISCONNECT_TEXT)
         self.dumps.finish(f"the link was lost: {item.reason}")
         self.arm.on_link()
         self.tee.on_link()
+
+    def _warn_silent(self, text: str) -> None:
+        """A warning of the time without an answer: each text one time until ``LinkReady``."""
+        if text in self._silent_shown:
+            log.info("link: again: %s", text)
+            return
+        self._silent_shown.add(text)
+        self.warn("link", text)
+
+    def _end_silent(self) -> None:
+        """The controller answered, or the port is released: the next silence warns again."""
+        self.link_silent = False
+        self._silent_shown.clear()
 
     # ================================================================== firmware update
 
@@ -967,6 +1021,7 @@ class Core:
             answer(False, False, reason)
             return
         self.link_released = True
+        self._end_silent()
         self._release_link()  # type: ignore[misc]  # checked above
         self.info("link", RELEASED_TEXT)
         self.arm.publish()
@@ -1792,6 +1847,18 @@ class Core:
             )
         )
 
+    def _surely_not_armed(self) -> bool:
+        """The controller confirmed that the strobe is not armed, and no arm command and no
+        ``stop`` is in the queue or on its way."""
+        arm = self.arm
+        return not (
+            arm.armed
+            or arm.unconfirmed
+            or arm.stop_pending
+            or arm.arm_jobs_out
+            or arm._stops_out > 0  # also a stop whose result a state record gave already
+        )
+
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""
         if target == "controller":
@@ -1807,8 +1874,14 @@ class Core:
                 )
                 return
             if self.link_ready:
-                self.info("link", "The controller is connected. The app does not connect again.")
+                if not self._surely_not_armed():
+                    self.warn("link", RECONNECT_ARMED_TEXT)
+                    return
+                self._reconnect_asked = True
+                fn(force=True)  # JOIN: LinkClient.reconnect_now(force=...) (contract for issue 426)
+                self.info("link", RECONNECT_TEXT)
                 return
+            self._reconnect_asked = True
             fn()
             self.info("link", "The app tries to connect to the controller now.")
         elif target in ("a", "b"):

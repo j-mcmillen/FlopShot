@@ -228,6 +228,20 @@ def test_a_port_without_a_hello_that_is_not_the_usb_connector_blocks_the_update(
     assert rig.window.firmware.start() is False and releases(rig) == []
 
 
+def test_a_controller_that_does_not_answer_has_the_rule_of_an_open_port(
+    rig: UiRig, tmp_path: Path
+) -> None:
+    """Issue #426: the app closes a silent port and opens it again. The tab shows NO ANSWER,
+    keeps the USB identity (no second lookup), and the rule of the update does not change."""
+    tab, looked = _port_open(rig, UART_BRIDGE_PORT)
+    rig.emit(LinkStatus(4, False, False, "silent", None, PORT, no_answer=True))
+    assert tab.state.text() == "NO ANSWER" and tab.port.text() == PORT and looked == [PORT]
+    assert "does not answer" in tab.detail.text() and "USB 10C4:EA60" in tab.detail.text()
+    select(rig, write_file(tmp_path))
+    assert not tab.update_button.isEnabled()
+    assert "The port is not the USB connector of the controller" in tab.reasons.text()
+
+
 def test_a_port_without_a_hello_and_without_a_known_identity_does_not_block(
     rig: UiRig, tmp_path: Path
 ) -> None:
