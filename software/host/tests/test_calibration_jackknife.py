@@ -101,9 +101,10 @@ def test_the_jackknife_agrees_with_the_spread_of_many_calibrations() -> None:
     """Calibrations of the same 20 poses with different corner noise (0.1 px).
 
     The spread of ``TRIALS`` baselines has a relative error of ``1 / sqrt(2 (TRIALS - 1))`` =
-    9 %. One jackknife sigma of 10 groups has approximately ``1 / sqrt(2 * 9)`` = 24 %, thus the
-    mean of ``WITH_SIGMA`` has 7 %. Together 12 %: the limits are 4 times this. A sigma without
-    the factor ``sqrt(k - 1)`` = 3 gives a ratio of approximately 0.33."""
+    9 %. One jackknife sigma of 10 groups has 30 % (200 trials, run by hand), thus the mean of
+    ``WITH_SIGMA`` has 9 %. Together 13 %. The ratio of the same 200 trials is 1.2: a jackknife
+    is a little too large for a small number of groups. The limits are 1.2 with 3 times the error.
+    A sigma without the factor ``sqrt(k - 1)`` = 3 gives a ratio of approximately 0.4."""
     rig = calibration_rig()
     poses = board_poses(20)
     settings = CalibrationSettings(board_shape="flat")
@@ -116,4 +117,4 @@ def test_the_jackknife_agrees_with_the_spread_of_many_calibrations() -> None:
         if k < WITH_SIGMA:
             sigmas.append(r.stereo.sigma["baseline_mm"])
     ratio = float(np.mean(sigmas) / np.std(baselines, ddof=1))
-    assert 0.5 < ratio < 1.5, ratio
+    assert 0.7 < ratio < 1.7, ratio
