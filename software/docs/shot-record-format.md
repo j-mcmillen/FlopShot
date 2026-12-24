@@ -901,7 +901,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `type` | When |
 | --- | --- |
 | `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). |
-| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`), `name`, `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
+| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Also the change of the mode of the session (section 6.1; the app writes it with issue #140). Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`, or `"app"` for the mode), `name` (`"mode"` for the mode), `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
 | `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session (section 3). |
