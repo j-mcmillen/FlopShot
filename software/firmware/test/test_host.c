@@ -976,6 +976,158 @@ static void test_watch_flash(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* 0.8.0 (issue #132): R14, the decision for the calibration flashes (controller-link.md section 11.2)         */
+
+#define STR0(s) ((s) != NULL ? (s) : "(NULL)")
+
+/* An armed normal arm with no pulse before, the default pattern, and the start times c[0..n-1]. */
+static const char *cal_ask(int64_t now, const int64_t *c, uint32_t n)
+{
+    return strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 8, 40, 1500, now, false, 0, c, n);
+}
+
+static void test_cal_flash(void)
+{
+    static const char ARMED[] = "The strobe is not armed.";
+    static const char MODE[] = "A calibration frame is permitted only in a normal arm.";
+    static const char RUNS[] = "A flash sequence is in progress.";
+    static const char GAP[] = "Less than 400 us passed since the end of the last flash.";
+    static const char PERIOD[] = "Less than 250 ms passed since the start of the last calibration frame.";
+    static const char WINDOW[] = "16 calibration frames were given in the last 60 s. Wait, then try again.";
+    const int64_t S = 1000000, now = 500 * S;
+    const strobe_mode_t modes[4] = { STROBE_MODE_NONE, STROBE_MODE_NORMAL, STROBE_MODE_BENCH, (strobe_mode_t)77 };
+
+    CHECK(STROBE_CAL_PERIOD_MIN_US == 250000u && STROBE_CAL_WINDOW_US == 60000000 && STROBE_CAL_WINDOW_MAX == 16u);
+    CHECK(STROBE_WIDTH_MAX_US == 40u && STROBE_COUNT_MAX == 16u && STROBE_GAP_MIN_US == 400u);   /* no new limit */
+    /* Permitted: the default pattern and the limits of the settings, also with cal_start_us NULL and cal_n 0. */
+    CHECK(cal_ask(now, NULL, 0) == NULL);
+    CHECK(strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 16, 40, 440, now, false, 0, NULL, 0) == NULL);
+    CHECK(strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 1, 1, 401, now, false, 0, NULL, 0) == NULL);
+
+    /* The first checks, all combinations: only (armed, NORMAL, no sequence) goes on. The reason is the first
+     * condition that is not correct. The other values are all wrong or all correct: they never change that. */
+    int64_t bad[1] = { now };
+    for (int bad_rest = 0; bad_rest < 2; bad_rest++) {
+        for (int armed = 0; armed < 2; armed++) {
+            for (int m = 0; m < 4; m++) {
+                for (int run = 0; run < 2; run++) {
+                    const char *why = strobe_check_cal_flash(armed != 0, modes[m], run != 0, bad_rest ? 17 : 8, 40, 1500,
+                                                             now, bad_rest != 0, now, bad, bad_rest ? 1 : 0);
+                    const char *want = !armed ? ARMED : modes[m] != STROBE_MODE_NORMAL ? MODE : run ? RUNS
+                                     : bad_rest ? "The count must be from 1 to 16." : NULL;
+                    CHECK_STR(STR0(why), STR0(want));
+                }
+            }
+        }
+    }
+
+    /* R2, R3, R4: each sequence that strobe_check_sequence() refuses is refused, with its text; no other is. */
+    static const uint32_t counts[] = { 0, 1, 2, 8, 16, 17, UINT32_MAX };
+    static const uint32_t widths[] = { 0, 1, 12, 40, 41, 1000, UINT32_MAX };
+    int refused = 0, differ = 0;
+    for (unsigned a = 0; a < sizeof(counts) / sizeof(counts[0]); a++) {
+        for (unsigned b = 0; b < sizeof(widths) / sizeof(widths[0]); b++) {
+            uint32_t w = widths[b];
+            const uint32_t periods[] = { 0, w + 399, w + 400, 440, 1500, 33333, 100000, 100001, UINT32_MAX };
+            for (unsigned c = 0; c < sizeof(periods) / sizeof(periods[0]); c++) {
+                const char *seq = strobe_check_sequence(counts[a], w, periods[c]);
+                const char *why = strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, counts[a], w, periods[c], now,
+                                                         false, 0, NULL, 0);
+                if (strcmp(STR0(seq), STR0(why)) != 0) differ++;
+                if (why != NULL) refused++;
+            }
+        }
+    }
+    CHECK(differ == 0 && refused > 0);
+    CHECK_STR(STR0(strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 17, 40, 1500, now, false, 0, NULL, 0)),
+              "The count must be from 1 to 16.");
+    CHECK_STR(STR0(strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 8, 41, 1500, now, false, 0, NULL, 0)),
+              "The width must be from 1 us to 40 us.");
+    CHECK_STR(STR0(strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 8, 40, 439, now, false, 0, NULL, 0)),
+              "The period must be at least the width plus 400 us.");
+
+    /* R3 to the last flash of any kind. */
+    const int64_t gaps[4] = { 400, 399, 0, -5 };
+    for (int k = 0; k < 4; k++) {
+        const char *why = strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 8, 40, 1500, now, true, now - gaps[k],
+                                                 NULL, 0);
+        CHECK_STR(STR0(why), k == 0 ? "(NULL)" : GAP);
+    }
+
+    /* R14 (a): 250 ms from the start of the last sequence. A time that goes back is refused. The newest is LAST. */
+    int64_t c[STROBE_CAL_WINDOW_MAX];
+    c[0] = now - 250000;
+    CHECK(cal_ask(now, c, 1) == NULL);
+    const int64_t near_us[4] = { 249999, 0, -1, -100 * S };
+    for (int k = 0; k < 4; k++) {
+        c[0] = now - near_us[k];
+        CHECK_STR(STR0(cal_ask(now, c, 1)), PERIOD);
+    }
+    c[0] = now - 10 * S;
+    c[1] = now - 249999;
+    CHECK_STR(STR0(cal_ask(now, c, 2)), PERIOD);
+    /* R3 comes before R14 (a), and R14 (a) before R14 (b). */
+    for (unsigned k = 0; k < STROBE_CAL_WINDOW_MAX; k++) c[k] = now - 1000 - (int64_t)(15 - k) * 250000;
+    CHECK_STR(STR0(strobe_check_cal_flash(true, STROBE_MODE_NORMAL, false, 8, 40, 1500, now, true, now - 1, c, 16)), GAP);
+    CHECK_STR(STR0(cal_ask(now, c, 16)), PERIOD);
+
+    /* R14 (b): 16 starts in the last 60 s refuse number 17; it is permitted when the oldest is 60 s old. */
+    const int64_t first = 1000 * S;
+    for (unsigned k = 0; k < STROBE_CAL_WINDOW_MAX; k++) c[k] = first + (int64_t)k * 250000;
+    CHECK(cal_ask(c[14] + 250000, c, 15) == NULL);                 /* number 16 */
+    CHECK_STR(STR0(cal_ask(c[15] + 250000, c, 16)), WINDOW);       /* number 17 */
+    CHECK_STR(STR0(cal_ask(first + 60 * S - 1, c, 16)), WINDOW);
+    CHECK(cal_ask(first + 60 * S, c, 16) == NULL);
+    CHECK(strobe_cal_in_window(NULL, 0, now) == 0);
+    CHECK(strobe_cal_in_window(c, 16, c[15]) == 16 && strobe_cal_in_window(c, 16, first + 60 * S - 1) == 16);
+    CHECK(strobe_cal_in_window(c, 16, first + 60 * S) == 15);
+    CHECK(strobe_cal_in_window(c, 16, c[15] + 60 * S - 1) == 1 && strobe_cal_in_window(c, 16, c[15] + 60 * S) == 0);
+    CHECK(strobe_cal_in_window(c, 16, first - 5) == 16);           /* a time that goes back gives no budget */
+}
+
+/* The model of strobe_cal_flash() with the pure function: a request each 1 ms for 'seconds'. c: from the decision to
+ * the real start; L: the lateness of the start estimate. Every 7 s the strobe disarms for 20 ms and arms again (as
+ * 'stop' and 'ready'): the start times stay. Returns the number of sequences; checks R14 with the REAL starts. */
+static int cal_model(int seconds, int64_t c, int64_t L)
+{
+    static int64_t real[4000];
+    int n_real = 0, not_armed = 0;
+    int64_t est[STROBE_CAL_WINDOW_MAX];
+    uint32_t n = 0;
+    int64_t last_end = 0;
+    for (int64_t now = 1000000; now < 1000000 + (int64_t)seconds * 1000000; now += 1000) {
+        bool armed = now % 7000000 >= 20000;
+        if (strobe_check_cal_flash(armed, STROBE_MODE_NORMAL, false, 8, 40, 1500, now, n_real > 0, last_end, est, n) != NULL) {
+            continue;
+        }
+        if (!armed) not_armed++;
+        if (n_real < 4000) real[n_real++] = now + c;
+        if (n == STROBE_CAL_WINDOW_MAX) {
+            memmove(&est[0], &est[1], sizeof(est) - sizeof(est[0]));
+            n--;
+        }
+        est[n++] = now + c + L;
+        last_end = now + c + 7 * 1500 + 40 + L;
+    }
+    int near = 0, many = 0;
+    for (int k = 1; k < n_real; k++) {
+        if (real[k] - real[k - 1] < 250000) near++;
+        if (k >= 16 && real[k] - real[k - 16] < 60000000) many++;   /* 17 starts in less than 60 s */
+    }
+    CHECK(near == 0 && many == 0 && not_armed == 0);
+    return n_real;
+}
+
+static void test_cal_model(void)
+{
+    int a = cal_model(600, 0, 0);
+    int b = cal_model(600, 30, 5);
+    int d = cal_model(600, 700, 200);
+    CHECK(a == 160 && b > 144 && b <= 160 && d > 144 && d <= 160);
+    printf("calibration model, a request each 1 ms for 600 s: %d, %d and %d sequences (R14: 160 at most)\n", a, b, d);
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* 0.5.0: ball gate R12, watch frames R13 (sections 8.3, 8.4)                                                  */
 
 static void test_gate(void)
@@ -1882,6 +2034,8 @@ int main(int argc, char **argv)
     test_link_policy();
     test_esc();
     test_watch_flash();
+    test_cal_flash();
+    test_cal_model();
     test_gate();
     test_schedule();
     test_watch_settings();
