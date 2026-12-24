@@ -90,9 +90,141 @@ A person saw two rows on 12 December 2026 with the controller board alone: the r
 | `This is an application image only (for the address 0x10000).` | You selected `flopshot.bin`, not the merged file | Use the merged file: [firmware README, "Builds from CI"](../software/firmware/README.md#builds-from-ci). |
 | `The SHA-256 of the file does not agree with <file>.` | The file is damaged, or it is from a different build | Get the file again. Do not load it: [firmware README, "Builds from CI"](../software/firmware/README.md#builds-from-ci). |
 | `The version of the application is '<version>'.` and the file is refused | The file is from an old build with the git hash as its version | Get a newer build, or use the esptool-js page: [firmware README, "Load the firmware from the capture app"](../software/firmware/README.md#load-the-firmware-from-the-capture-app). |
+| `The port is busy or it does not exist.` | Another program uses the port, or the port name is wrong | Close the other program and examine the port name: [capture app README, "Link check"](../software/host/README.md#link-check-controller-board-on-the-desk). |
+| `The program esptool is not installed.` | The packages of the capture app are not installed | Do the command `uv sync`: [capture app README, "Install (Windows)"](../software/host/README.md#install-windows). |
 | The write failed, or the controller sends no `hello` record after the update | The flash memory possibly holds only a part of the file | Do the command again. If it does not operate, do the BOOT and RESET steps first: [capture app README, "Recovery"](../software/host/README.md#recovery). |
 | `The file was written and verified, but the controller did not answer in <n> s after the reset.` (exit code 4) | The version is not confirmed | Push the RESET button. If the controller does not answer, do the update again: [capture app README, "Recovery"](../software/host/README.md#recovery). |
 | The start messages show `Detected size(16384k) larger than the size in the binary image header(4096k)` | The image header has a flash size of 4 MB (seen with version 0.1.0) | The repository does not give an action. |
 | `FAIL: No edges arrived. The jumper from GPIO8 to GPIO12 is probably missing.` (command `selftest`) | The jumper wire is missing | Do the steps of [firmware README, "Self test"](../software/firmware/README.md#self-test). |
 | Controller board alone: the firmware refuses an arm, or it reports a fault of the bank voltage | GPIO10 has no connection. The measured value has no meaning. | Connect GPIO10 to a GND pin: [firmware README, "Tests on a controller board without the timing and strobe board"](../software/firmware/README.md#tests-on-a-controller-board-without-the-timing-and-strobe-board). |
 
+## Install the capture app
+
+A person saw these rows on hardware on 11 and 12 December 2026 with the 0C45:636D cameras: the camera without frames, the backend MSMF, the camera that is not in the list, the two cameras on one USB host controller, and the image that is upside down ([capture app README, "Camera models"](../software/host/README.md#camera-models); issue #26). No person operated the capture app with these cameras. All the other rows are **not measured**.
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `cannot open <port>: ...`, or the status row shows that the controller is not connected | Another program uses the port, or the port name is wrong | Close the other programs. Do the [link check](../software/host/README.md#link-check-controller-board-on-the-desk). |
+| `no hello record from the controller` (link check) | The controller does not answer. After a test with other DTR and RTS states, the chip can be in the ROM download mode. | Disconnect the USB cable and connect it again: [capture app README, "Link check"](../software/host/README.md#link-check-controller-board-on-the-desk). |
+| `The controller has protocol version <n> (firmware <version>). This app needs protocol version <n> or later.` | The controller firmware is too old | Load the firmware again: [firmware README, "Load the firmware from the capture app"](../software/firmware/README.md#load-the-firmware-from-the-capture-app). |
+| `The controller is disconnected. The app tries to connect again each 2 s.` | The link is lost. If the strobe was armed, it stays armed until the end of its arm time. | Keep away from the emitters. The app connects again, or push "Connect". Read [capture app design, section 12](../software/docs/capture-app-design.md#12-errors). |
+| `The controller restarted. The strobe is not armed.` | The controller had a reset. It has its default settings until the app sends the session settings. | Push R again: [capture app design, section 7.2](../software/docs/capture-app-design.md#72-lost-records-and-controller-restart). |
+| `No camera found. Connect the cameras and try again.` (camera probe) | Windows does not see the camera | Disconnect the camera and connect it again: [capture app README, "The camera settings after the probe"](../software/host/README.md#the-camera-settings-after-the-probe). |
+| `Camera <A or B> did not open: the camera is not connected (no device agrees with the setting)` | The camera is not connected, or `--camera-a` or `--camera-b` has a wrong value. The identity of a camera with no serial number changes with its USB port. | Get the identity with `flopshot-camera-probe --list`: [capture app README, "Run it with the controller board"](../software/host/README.md#run-it-with-the-controller-board). |
+| `The camera ... is not a known camera model` | The model is not in the table. The software does not guess its mode. | Do the camera probe. Then use the option `--camera-stream-focus`: [capture app README, "Camera models"](../software/host/README.md#camera-models). |
+| `The setting --camera-stream-focus <value> differs from the table of the camera models` | The option is for an unknown model only | Remove the option: [capture app README, "Camera models"](../software/host/README.md#camera-models). |
+| `Camera <A or B> is disconnected: no frame for <n> s in stream mode.`, or each image is black | The camera is in its trigger mode: the flag of the control "Focus" is wrong for this model | Disconnect the camera and connect it again, or set the flag: [capture app README, "The camera settings after the probe"](../software/host/README.md#the-camera-settings-after-the-probe). |
+| One camera gives no frames when the two cameras operate at the same time | The two cameras are on one USB host controller. The bandwidth is not sufficient. | Connect the cameras to two different USB host controllers: [camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode). |
+| The camera gives no frames with the backend MSMF (error -1072873821) | The 0C45:636D cameras do not operate with Media Foundation | Use DirectShow, the default: [capture app README, "Camera models"](../software/host/README.md#camera-models). |
+| `Camera <A or B> streams in trigger mode: <n> frames in one second.` | The camera did not take the trigger mode | Read [capture app README, "Camera models"](../software/host/README.md#camera-models). The repository does not give an action. |
+| The image is upside down | The camera is installed upside down | Set the rotation to 180 degrees. Then set the tee zones again: [capture app README, "Settings and setup preview"](../software/host/README.md#settings-and-setup-preview). |
+| Camera A and camera B changed places | The app selected the cameras by their order | Give the identity of each camera with `--camera-a` and `--camera-b`: [capture app README, "Options"](../software/host/README.md#options). |
+| `The session folder is in use by another FlopShot program.` | Another FlopShot program has the session open | Close that program. Then try again: [capture app README, "Data folder"](../software/host/README.md#data-folder). |
+| Windows refuses the rename of a record folder | A program such as OneDrive synchronises the data folder | Move the data root: [capture app README, "Data folder"](../software/host/README.md#data-folder). |
+| The app stops its log output, or its work is late | You selected text in the console window (QuickEdit mode) | Push Enter or Esc. Disable the QuickEdit mode: [capture app README, "The console window (Windows)"](../software/host/README.md#the-console-window-windows). |
+
+## Calibrate the cameras
+
+The repository gives no record of a calibration of real cameras with the command `flopshot-calibrate`, or of a session calibration with a printed fixture. All the rows are **not measured**. One value is from hardware: an earlier script gave a baseline of 245.4 mm for camera bar revision 2 (12 December 2026, [enclosure README](../hardware/enclosure/README.md#measured-arrangement)).
+
+**WARNING: DISCONNECT THE USB-C POWER SUPPLY OF THE BOARD DURING THE CAMERA CALIBRATION ([CAMERA CALIBRATION, SECTION 11](../software/docs/calibration.md#11-light-and-safety)).**
+
+### Camera calibration
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `camera <A or B> gave no frames for <n> s. Probable causes:` | Another program uses the camera, the two cameras are on one USB host controller, or the camera is not connected | Read [camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode). |
+| The image is almost black with the 850 nm filters | The filters stop the room light | Use an 850 nm lamp, not the strobe: [camera calibration, section 11](../software/docs/calibration.md#11-light-and-safety). |
+| `the board is not in the picture` | The calibration target is not in the view, or the image is too dark | Move the calibration target. Examine the light: [camera calibration, section 4](../software/docs/calibration.md#4-the-pictures). |
+| `markers of the board are found, but no corner: ...` | The image is mirrored, the numbers of the calibration target are wrong, or only a small part is in the view | Give the file `board.json` of your calibration target with the option `--board`: [calibration target README, "Pattern"](../hardware/calibration-target/README.md#pattern). |
+| `the picture is not sharp: ...` | The calibration target moved, or it is out of focus | Hold it still: [camera calibration, section 4.2](../software/docs/calibration.md#42-holding-the-board). |
+| `a part of the board is too bright (saturated): ...` | The surface reflects the lamp | Turn the calibration target or the lamp: [camera calibration, section 11](../software/docs/calibration.md#11-light-and-safety). |
+| `REFUSED: ... [few_pictures]`, `[no_tilt]`, or a reason for the coverage | The pictures are not sufficient | Make more pictures, with tilt, in all parts of the image: [camera calibration, section 4.1](../software/docs/calibration.md#41-how-many-and-which). |
+| `REFUSED: ... [baseline]`, or a warning with this code | The square size is probably wrong. The limits are 1 % (warning) and 2 % (refused) from the design value of 250 mm. The measured 245.4 mm of camera bar revision 2 is 1.8 % less than 250 mm. | Measure the squares and give the measured size: [camera calibration, section 6.3](../software/docs/calibration.md#63-the-scale-and-a-wrong-square-size). |
+| `REFUSED: ... [epipolar]` | The calibration target moved between the pictures of a pair | Hold it still for each picture: [camera calibration, section 5.3](../software/docs/calibration.md#53-pairs-from-free-running-cameras). |
+| `camera <A or B>: the picture <name> has an error of <n> px, the median is <n> px: remove this picture` | The calibration target moved or bent, or the detection is wrong | Calculate again without the picture (`--exclude`): [camera calibration, section 6.1](../software/docs/calibration.md#61-limits). |
+| A warning or a refusal for the bend of the calibration target | The calibration target is not flat | Attach it to a flat, stiff plate: [camera calibration, section 6.4](../software/docs/calibration.md#64-the-bend-of-the-board). |
+| `--optics final needs --filters-installed and --focus-locked` | A final calibration needs the filters and the locked focus | Install the filters and lock the focus. Then give the two options: [camera calibration, section 10](../software/docs/calibration.md#10-the-command). |
+| The app shows `No camera calibration stored. Use Tools -> Calibration to calibrate.` after a good calibration | The command did not store the result, or it used the default data root | Use `--store`, and `--store-root` for a different data root: [camera calibration, section 10.1](../software/docs/calibration.md#101-the-calibration-store-of-the-app). |
+| The badge shows `Cam cal problem` | The rotation of a camera is not the rotation of the calibration | Set the correct rotation, or calibrate again: [camera calibration, section 10.1](../software/docs/calibration.md#101-the-calibration-store-of-the-app). |
+
+### Session calibration
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `No camera calibration exists. Do camera calibration first.` | The session calibration needs a camera calibration | Do the camera calibration: [camera calibration, section 10](../software/docs/calibration.md#10-the-command). |
+| `Session calibration not started: no lit watch frames of the last 3 s.` | The tee watcher is off, or the strobe is not armed | Set the tee watcher on. Arm the strobe with the fixture on the mat: [fixture specification, section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image). |
+| `Session calibration fails: no_fixture_definition.` | The app has no fixture definition | Select the file in the calibration window: [calibration fixture README, "Measurement procedure"](../hardware/calibration-fixture/README.md#measurement-procedure). |
+| Reason `fixture_not_measured` (warning) | The fixture definition has only the design positions | Measure the fixture: [calibration fixture README, "Measurement procedure"](../hardware/calibration-fixture/README.md#measurement-procedure). |
+| Reason `distance_out_of_range` | The fixture is not 0.5 m to 0.7 m from the unit | Move the unit. Then do the session calibration again: [fixture specification, section 14.3](../software/docs/calibration-fixture-spec.md#143-checks-and-limits). |
+| Reason `scale_error_high` or `epipolar_error_high` | The camera calibration does not agree with the fixture | Do the camera calibration again: [fixture specification, section 14.3](../software/docs/calibration-fixture-spec.md#143-checks-and-limits). |
+| Reason `scale_corrected` two times in sequence | The fixture possibly changed | Measure the fixture again: [calibration fixture README, "Measurement procedure"](../hardware/calibration-fixture/README.md#measurement-procedure). |
+| Another reason, for example `ball_missing`, `saturated`, `fixture_direction` or `uncertainty_high` | One check of the fixture solver failed | Read [fixture specification, section 14.3](../software/docs/calibration-fixture-spec.md#143-checks-and-limits). The repository does not give an action for each reason. |
+| The badge stays `Calibrating (gate locked)` | The app did not find that the fixture is off the mat | Remove the fixture with the strobe not armed. Then arm again, or push "Leave calibration state": [fixture specification, section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image). |
+
+## Connect OpenGolfSim
+
+A person saw these rows with the real OpenGolfSim on 9 December 2026: the card with `Connecting...` and the error `Unable to parse payload` ([OpenGolfSim output, section 2](../software/docs/opengolfsim-output.md#live-tested-server-behavior-9-december-2026)). All the other rows are **not measured**.
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `no answer from 127.0.0.1:3111 (is OpenGolfSim running?)` | OpenGolfSim does not operate, or the host or the port is wrong | Start OpenGolfSim. The app connects again without a command: [OpenGolfSim output, section 5](../software/docs/opengolfsim-output.md#5-transport-rules). |
+| `No session: the app connects when a session starts.` | The output belongs to a session | Start a session: [capture app README, "OpenGolfSim in the app"](../software/host/README.md#opengolfsim-in-the-app). |
+| The output is off after each start of the app | This is the design, for safety | Push Connect, or use the option `--opengolfsim`: [capture app README, "OpenGolfSim in the app"](../software/host/README.md#opengolfsim-in-the-app). |
+| The card `LAUNCH MONITOR` of OpenGolfSim shows `Connecting...` | The connection was closed | Connect with the app. It keeps the connection open: [OpenGolfSim output, section 2](../software/docs/opengolfsim-output.md#live-tested-server-behavior-9-december-2026). |
+| `Unable to parse payload` | The message is not correct, or two messages arrived together | Send one message for each write. The FlopShot output does this: [OpenGolfSim output, section 5](../software/docs/opengolfsim-output.md#5-transport-rules). |
+| `OpenGolfSim record <n> not sent: ... no spin: select a club.` | The spin model needs a club | Select a club in the main window, or change "When a shot has no spin": [OpenGolfSim output, section 4.1](../software/docs/opengolfsim-output.md#41-rule-of-the-values-live-output). |
+| `OpenGolfSim record <n> not sent: ... is out of the plausible range ...` | The analysis gave a value that is not possible | Examine the record in the shot browser: [OpenGolfSim output, section 4.1](../software/docs/opengolfsim-output.md#41-rule-of-the-values-live-output). |
+| Each shot goes straight, with the note `direction not measured: sent as 0` | The live analysis does not measure the horizontal launch angle of a real session at this time | This is a known limit: [OpenGolfSim output, section 4.1](../software/docs/opengolfsim-output.md#41-rule-of-the-values-live-output). |
+| A shot curves to the incorrect side | The sign of the spin axis is not examined on OpenGolfSim | The repository does not give an action. [Vision frames, section 10.2](../software/docs/vision-frames.md#102-test-that-examines-the-signs) gives the test. |
+| `flopshot-opengolfsim-send` sent a shot two times | Each run sends each selected shot again | Use the option `--records`: [OpenGolfSim output, section 8](../software/docs/opengolfsim-output.md#8-send-a-recorded-session-flopshot-opengolfsim-send). |
+
+## First shot
+
+No person made a shot with the board. All the rows are **not measured**.
+
+### Arm and faults
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `DISCONNECT THE USB-C POWER SUPPLY (OR THE BENCH SUPPLY) NOW. KEEP AWAY FROM THE EMITTERS.` | The bank voltage stayed low for more than 1 s. A failure possibly keeps the emitters on. | Disconnect the USB-C power supply immediately. Restart the controller before you arm again: [firmware README, "Strobe rules in the firmware"](../software/firmware/README.md#strobe-rules-in-the-firmware). |
+| `FAULT: The bank voltage is <n> V, above 15.8 V. The strobe is disarmed.` | The voltage of the power supply is too high, for example with an incorrect R7 | Disconnect the power supply and examine it: [safety, section 3](safety.md#3-electrical-energy). |
+| `The bank voltage is below 13.0 V, so normal arm is not permitted.` | The bank does not have its voltage, for example when the USB-C power supply is not connected | Measure the voltage at TP1: [hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply). |
+| `A fault is latched, so restart the controller before you arm again.` | The firmware found a fault before | Find the cause of the fault first. Then restart the controller: [capture app README, "Fault"](../software/host/README.md#fault). |
+| `Cannot arm: A fault occurred. Close the fault window first.` | The fault window is open | Do the steps of the fault text. Then close the window: [capture app README, "Fault"](../software/host/README.md#fault). |
+| `Cannot arm: The setup preview is open.` | The app does not arm while the preview is open | Close the preview: [capture app README, "Settings and setup preview"](../software/host/README.md#settings-and-setup-preview). |
+| `Cannot arm: The free disk space is less than 2 GB.` | The disk is almost full | Make free space: [capture app README, "Data folder"](../software/host/README.md#data-folder). |
+| `MAYBE ARMED ...`, `STOP SENT - STILL ARMED ...` or `FAULT - STOP NOT CONFIRMED` | The controller did not confirm the stop | Keep away from the emitters. Push Esc again: [capture app README, "Main window"](../software/host/README.md#main-window). |
+| The strobe is disarmed after some minutes | The arm time ended | Push R again: [capture app README, "Run the app"](../software/host/README.md#run-the-app). |
+| The app shows ARMED, but there is no flash | The SAFE shunt is possibly on J10 pins 1-2. The firmware cannot see it. | Put the shunt on pins 2-3 only when you make flashes: [hardware design, section 5](../hardware/docs/hardware-design.md#5-headers-and-links). |
+
+### Tee watcher
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `TEE NOT WATCHED` | The tee watcher is off, or it has no tee zone | Set a tee zone for each camera in the setup preview: [capture app design, section 7.3](../software/docs/capture-app-design.md#73-tee-watcher-watch-frames-and-the-ball-gate). |
+| `The controller firmware is older than 0.5.0` | The tee watcher needs protocol version 3 | Load a newer firmware: [firmware README, "Load the firmware from the capture app"](../software/firmware/README.md#load-the-firmware-from-the-capture-app). |
+| `The tee watcher needs the cameras with a zone in one mode (all trigger or all stream).` | The two cameras have different modes | Use one mode for the two cameras: [capture app README, "Options"](../software/host/README.md#options). |
+| `NO BALL` with a ball on the tee | The ball is not in the tee zone, or its image has an incorrect dimension | Set the tee zone again: [capture app design, section 18.1](../software/docs/capture-app-design.md#181-one-frame-of-one-camera). |
+| `ONE BALL ONLY` | More than one ball is near the tee zone | Remove the other balls: [capture app design, section 18.2](../software/docs/capture-app-design.md#182-all-cameras-together). |
+| `KEEP STILL` does not stop | The ball moves, or a hand is near the ball | Take your hand away from the ball: [capture app design, section 18.2](../software/docs/capture-app-design.md#182-all-cameras-together). |
+| `TEE TOO DARK` | There is no light in the tee zone. In the stream mode there are no watch flashes. | Examine the camera mode: [capture app README, "Options"](../software/host/README.md#options). |
+| `Camera <A or B> gives <size> images, but its tee zone is for <size>.` | The image size changed after you set the zone | Save the tee zones again: [capture app README, "Settings and setup preview"](../software/host/README.md#settings-and-setup-preview). |
+| Fault `Watch flash not seen` | The cameras do not see the strobe light in the watch frames. The mat can also be too dark. | Examine the cameras, the zones and the strobe. Then push R: [capture app design, section 9.2](../software/docs/capture-app-design.md#92-ball-gate-and-health-check-protocol-version-3). |
+| Fault `No watch frames` | The controller makes the watch frames, but a camera gives no frame. The tee watcher can also be too slow. | Examine the cameras, the zones and the strobe. Then push R: [capture app design, section 9.2](../software/docs/capture-app-design.md#92-ball-gate-and-health-check-protocol-version-3). |
+
+### Shots
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| The controller does not see a shot | The trigger did not operate, or the ball gate was closed. The radar detection is a placeholder: it does not find a club. | Push M: the app keeps the last 10 s of data ([capture app design, section 8.1](../software/docs/capture-app-design.md#81-missed-shot)). Adjust the gain (J9) and the threshold (RV1) of the microphone: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
+| A shot record without a shot | A sound or a radar signal started the shot | Push F: [capture app README, "Keys"](../software/host/README.md#keys). Adjust J9 and RV1: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
+| `Record <n>: the ball is still on the tee. The app marked it as a false trigger (Ctrl+Z removes the mark).` | A trigger occurred without a shot | If the record is a shot, push Ctrl+Z: [capture app design, section 7.3](../software/docs/capture-app-design.md#73-tee-watcher-watch-frames-and-the-ball-gate). |
+| `The two shutters were not open within shutter_timeout_us. No flash was given.` | The firmware did not get the shutter signals. A camera is not connected to J4 or J5, it is not in the trigger mode, or the level of the signal is different. | Read [hardware interface, section 5.2](../software/docs/hardware-interface.md#52-cameras-gpio17-gpio11-gpio15-gpio16). No person measured the level of the signal. |
+| `Not all flashes were in the exposure of the two cameras.` | The exposure is too short for the flash pattern | Set an exposure of 12 462 us or more for the default pattern: [capture app README, "Settings and setup preview"](../software/host/README.md#settings-and-setup-preview). |
+| `No frame from camera <A or B>.`, or `no frame in the time limit` | The camera gave no frame for the trigger, or it is disconnected | The camera uses the trigger only in its trigger mode. Examine the mode: [hardware interface, section 5.2](../software/docs/hardware-interface.md#52-cameras-gpio17-gpio11-gpio15-gpio16). |
+| `The controller lost <n> radar samples.`, or `The controller sent no radar data.` | Radar records or samples are lost | The repository does not give an action. [Capture app design, section 7.2](../software/docs/capture-app-design.md#72-lost-records-and-controller-restart) tells what the app does. |
+| The checks `ball_seen_a` and `ball_seen_b` fail for a slow ball | The images of the ball overlap, or the frame is too bright. This is a known limit. | Read [capture app design, section 13](../software/docs/capture-app-design.md#13-checks-first-set). |
+| `Shot data: failed` or `No shot data` | The analysis gave no values, or it did not examine the record. The app shows the reason. | Do the analysis again with `flopshot-analyse`: [capture app README, "Analysis of a recorded session"](../software/host/README.md#analysis-of-a-recorded-session-flopshot-analyse). |
+| All the values are "estimated" | `Live analysis: no camera calibration.` The live analysis does not use the calibration of a real session at this time. | Use `flopshot-analyse` after the session: [capture app README, "Live analysis"](../software/host/README.md#live-analysis-issue-90). |
+| The shots or the images are not reliable after the adjustments | The position, the light or the sensor is not sufficient | Read [critical path, section 7, "If the stage fails"](critical-path.md#if-the-stage-fails). |
