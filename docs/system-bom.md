@@ -75,3 +75,48 @@ The two camera models:
 - The part numbers of the housing and of the contact come from [the kit list of revision O](../hardware/timing-strobe-board/fab/rev-O/kit-parts-list.csv). The parts list of revision N does not give them. [The board README](../hardware/timing-strobe-board/README.md) tells that the camera connectors of the two revisions have the same pinout and the same cable.
 - The controller board gets its power from its own USB cable. J1 does not supply it ([specifications, section 3.2](../hardware/docs/specifications.md#32-power)).
 - The cameras get their power from their USB cables ([camera calibration, section 11](../software/docs/calibration.md#11-light-and-safety)).
+
+## 5. Printed parts and their hardware
+
+You need a 3D printer. The camera bar is 300 mm long. It fits a print bed of 256 mm x 256 mm on the diagonal ([enclosure README, "Print"](../hardware/enclosure/README.md#print)).
+
+| Item | Quantity | Specification | Source | Status |
+| --- | --- | --- | --- | --- |
+| Camera bar, revision 3 | 1 | `enclosure-v1-camera-bar-r3.stl`. PETG or PLA, matte black is better. It holds the two cameras and the board. Use it only with tower revision 2. | [Enclosure README, "Parts"](../hardware/enclosure/README.md#parts) and ["Print"](../hardware/enclosure/README.md#print) | **not measured**. Designed and examined by the script. No person printed it. The owner printed and used camera bar revision 2. |
+| Tower, revision 2 | 1 | `enclosure-v1-tower-r2.stl`. PETG or PLA, matte black is better. | The same sections | **not measured**. No person printed it. The unit of the owner has tower revision 1. |
+| Test coupon for the inserts | 1 | `insert-test-coupon.stl`. Print it before the camera bar. | [Enclosure README, "Hardware"](../hardware/enclosure/README.md#hardware) | **not measured** |
+| Filter cap | 2 | `filter-cap-bore-14.2.stl`. Print one and examine it before you print the second cap. If it is loose, use `filter-cap-bore-14.1.stl`. If it does not go on the lens, use `filter-cap-bore-14.3.stl`. Matte black PETG or PLA. | [Filter cap README, "Files"](../hardware/filter-cap/README.md#files) and ["Print"](../hardware/filter-cap/README.md#print) | **not measured**. The README tells that no person printed it. |
+| Retainer ring for the filter | 0 to 2 | `filter-retainer-ring.stl`. Necessary only if the opening of the lens rim is 12.4 mm or larger. | [Filter cap README, "Assemble"](../hardware/filter-cap/README.md#assemble) | **not measured** |
+| Heat-set insert M3 | 8 | Outside diameter 4.5 mm to 4.6 mm, for a hole of 4.0 mm. The repository does not give the length. | [Enclosure README, "Hardware"](../hardware/enclosure/README.md#hardware) | **not measured** |
+| Heat-set insert M2 | 8 | Outside diameter 3.5 mm to 3.6 mm, for a hole of 3.2 mm. The repository does not give the length. | The same section | **not measured** |
+| Screw M3 x 6 | 4 | For the board. A nylon screw is better at the hole H1, near the antenna. | The same section | **not measured** |
+| Screw M3 x 8 | 4 | For the tower, from the rear | The same section | **not measured** |
+| Screw M2 x 5 | 8 | For the cameras, 4 for each camera | The same section | **not measured** with this length. An M2 screw goes through the holes of the cameras of the owner (11 December 2026). |
+| Cable tie | Approximately 16 | 5 mm wide or less | [Enclosure README, "Cable ties"](../hardware/enclosure/README.md#cable-ties) | **not measured** |
+| Rubber feet | Optional. The repository does not give the quantity. | They go below the base of the tower. The repository does not give the dimensions. | [Enclosure README, "Use"](../hardware/enclosure/README.md#use) | **not measured** |
+
+- The enclosure has no front cover. It does not keep the eyes 100 mm from the emitters. The repository has no part for this ([enclosure README, "Status"](../hardware/enclosure/README.md#status)).
+- The folder also has the files of camera bar revision 2 and tower revision 1. They are the unit of the owner. Do not mix them with the new parts: the screw positions and the board supports are different.
+- The repository gives no quantity of filament for these parts.
+
+## 6. Calibration and ball marking
+
+| Item | Quantity | Specification | Source | Status |
+| --- | --- | --- | --- | --- |
+| Calibration target, bottom variant | 1 | `calibration-target-white.stl` and `calibration-target-black.stl`, printed together as one object. 230 mm x 182 mm x 5 mm. Matte white PLA and matte black PLA. The black material must be dark at 850 nm. | [Calibration target README, "Files"](../hardware/calibration-target/README.md#files) and ["Print"](../hardware/calibration-target/README.md#print) | **Used by the owner**: printed and used for the camera calibrations of 12 December 2026 ([README, "Status"](../hardware/calibration-target/README.md#status)). Its flatness: **not measured**. |
+| Calibration target, top variant | Alternative to the bottom variant | `calibration-target-top-white.stl` and `calibration-target-top-black.stl` | [Calibration target README, "Two variants"](../hardware/calibration-target/README.md#two-variants) | **not measured**. No person printed it. |
+| Stiff, flat backing for the calibration target | Optional, 1 | Float glass, a machined aluminium plate or a thick acrylic plate. Glue or screw the target to it if the target is not flat. The repository does not give the dimensions. | [Camera calibration, section 3.2](../software/docs/calibration.md#32-making-the-board) | **not measured** |
+| Target holder | 2 feet | `calibration-target-holder.stl`, printed two times. The repository does not give the material. | [Target holder README](../hardware/calibration-target-holder/README.md#print) | **not measured**. The README tells that no person printed it. |
+| 850 nm lamp | 1 | Continuous infrared lamp, for example an infrared illuminator of a security camera. The camera calibration with the filters needs it. The repository does not give a model, a power or a beam angle. | [Camera calibration, section 11](../software/docs/calibration.md#11-light-and-safety) | **Used by the owner** on 12 December 2026 ([enclosure README](../hardware/enclosure/README.md#measured-arrangement)). No document describes the lamp. |
+| Calibration fixture | 1 | `calibration-fixture.stl`, 210 mm x 140 mm x 95.8 mm. Print bed of 220 mm x 220 mm or larger. Matte black PLA or PETG with carbon black. | [Calibration fixture README, "Material"](../hardware/calibration-fixture/README.md#material) and ["Print"](../hardware/calibration-fixture/README.md#print) | **not measured**. No person printed it. |
+| Golf balls for the calibration fixture | 4 | New, white, all of one model. No marked balls. The software permits 42.67 mm to 42.80 mm. | [Calibration fixture README, "Parts to buy"](../hardware/calibration-fixture/README.md#parts-to-buy); [specification, section 19](../software/docs/calibration-fixture-spec.md#19-assumptions) (diameter) | **not measured** |
+| Circular spirit level | 1 | First value: 15 mm diameter, 8 mm high. Maximum diameter 15.5 mm. The vial is not selected. | [Calibration fixture README, "Spirit level pocket"](../hardware/calibration-fixture/README.md#spirit-level-pocket) | **not measured** |
+| Two-part epoxy adhesive | 1 | For the balls and the spirit level. The repository does not give a product. | [Calibration fixture README, "Parts to buy"](../hardware/calibration-fixture/README.md#parts-to-buy) | **not measured** |
+| Ball marking jig, half A and half B | Optional, 1 each | `ball-marking-jig-half-a.stl` and `ball-marking-jig-half-b.stl`. PLA or PETG, each colour. | [Ball marking jig README, "Files"](../hardware/ball-marking-jig/README.md#files) and ["Print"](../hardware/ball-marking-jig/README.md#print) | The owner printed them ([README, "Status"](../hardware/ball-marking-jig/README.md#status)). The marking of a ball: **not measured**. |
+| Clip for the ball marking jig, revision 2 | Optional, 2 | `ball-marking-jig-clip-r2.stl`. PLA or PETG. | The same sections | **not measured**. The owner printed an earlier clip of revision 2 (23 December 2026). No person printed the clip with the guides, which is in this file. |
+| Paint marker | Optional, 1 | Liquitex Professional paint marker, Fine, chisel nib 2 mm, water-based acrylic, carbon black (PBk7) | [Ball marking jig README](../hardware/ball-marking-jig/README.md#parts-that-the-jig-is-made-for) | **not measured**. The owner ordered it. No person measured the nib or examined the paint at 850 nm. |
+| Golf balls for the shots | The repository does not give this value. | Diameter 42.67 mm to approximately 42.8 mm. Mark them only if you want the measured spin. | [Ball marking jig README](../hardware/ball-marking-jig/README.md#parts-that-the-jig-is-made-for) | **not measured** |
+
+- The jig, the clips and the marker are optional. Without a marked ball, the analysis gives an estimated spin ([critical path, section 8](critical-path.md#8-stage-4-software-iteration-with-images)).
+- The dot pattern of the jig is a first candidate. It is not the selected pattern.
+- The default board of the command `flopshot-calibrate` is not this calibration target. Give the command the file [board.json](../hardware/calibration-target/board.json) ([calibration target README, "Pattern"](../hardware/calibration-target/README.md#pattern)).
