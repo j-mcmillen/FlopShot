@@ -199,7 +199,14 @@ def one_session(
     run = run_benchmark([folder], resolve_analysis("auto"), write_results=False)
     analysis_s = time.perf_counter() - t0
     shots = [
-        vision4.shot_of(o, run.rows, profile=profile, set_name=set_name, seed=job.seed)
+        vision4.shot_of(
+            o,
+            run.rows,
+            profile=profile,
+            set_name=set_name,
+            seed=job.seed,
+            analysis_ms=run.durations_ms.get((o.session, o.record)),
+        )
         for o in run.outcomes
     ]
     return {
@@ -256,6 +263,25 @@ def commit_text() -> str:
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
     return head + (" +changes" if dirty else "")
+
+
+def computer() -> dict[str, Any]:
+    """The computer of the run, for ``run.json``: the times of two reports can be compared only
+    with it. ``processor``: the name of the processor, "" if it is not known."""
+    name = ""
+    try:
+        # Linux: ``platform.processor`` gives no name there.
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition(":")
+            if key.strip() == "model name":
+                name = value
+                break
+    except (OSError, ValueError):
+        pass
+    name = " ".join((name or platform.processor()).split())
+    if name in (platform.machine(), "unknown"):
+        name = ""  # only the type of the processor (``platform`` of ``run.json`` has it)
+    return {"cpu_count": os.cpu_count(), "processor": name}
 
 
 def _merge_versions(results: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -343,6 +369,7 @@ def do_run(args: argparse.Namespace) -> int:
     t_all = time.perf_counter()
     results: list[dict[str, Any]] = []
     scale = SCALES[args.size]
+    machine = computer()
 
     def meta_of(complete: bool) -> dict[str, Any]:
         made = [r["made_s"] for r in results]
@@ -380,6 +407,7 @@ def do_run(args: argparse.Namespace) -> int:
             "platform": (
                 f"{platform.system()} {platform.machine()}, Python {platform.python_version()}"
             ),
+            "computer": machine,
             "command": "flopshot-benchmark-v4 run --part "
             + part.name
             + (f" --count {args.count}" if args.count is not None else "")

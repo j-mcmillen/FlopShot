@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,6 +77,7 @@ def _shot(
     flags: str = "",
     sigma: float = 0.01,
     reasons: str | None = "",
+    ms: int | None = None,
 ) -> Shot:
     truths = {"ball_speed_mps": speed, "vla_deg": 12.0, "hla_deg": 1.0}
     values = {
@@ -100,6 +102,7 @@ def _shot(
         analysis_error="",
         values=values,
         reasons=reasons,
+        analysis_ms=ms,
     )
 
 
@@ -721,6 +724,28 @@ def test_the_csv_file_of_the_shots_gives_the_same_shots() -> None:
     assert [s.all_a for s in back] == [s.all_a for s in shots]
 
 
+def test_the_time_of_a_shot_is_the_last_column_of_the_csv_file() -> None:
+    # Issue #416, the interface with the command ``compare``.
+    shots = [_shot(ms=812, reasons="rival"), _shot(record=2, ms=None), _shot(record=3, ms=0)]
+    text = shots_csv(shots)
+    lines = text.splitlines()
+    assert lines[0].endswith(",inside_a,inside_b,ambiguous_reasons,analysis_ms")
+    assert lines[0].split(",") == list(vision4.SHOT_COLUMNS)
+    assert lines[1].endswith(",yes,yes,rival,812")
+    # An empty field is a time that is not known; 0 is a time.
+    assert lines[2].endswith(",yes,yes,,") and lines[3].endswith(",yes,yes,,0")
+    assert read_shots_csv(text) == shots and shots_csv(read_shots_csv(text)) == text
+    # A file of before: the same text without the column. It is read, and written again the same.
+    old = "\n".join(line.rsplit(",", 1)[0] for line in lines) + "\n"
+    back = read_shots_csv(old)
+    assert back == [replace(s, analysis_ms=None) for s in shots] and shots_csv(back) == old
+    # A row that is shorter than the header is refused; a time that is not a number also.
+    with pytest.raises(ValueError, match="line 2: the row is shorter than the header"):
+        read_shots_csv("\n".join([lines[0], lines[1].rsplit(",", 1)[0]]) + "\n")
+    with pytest.raises(ValueError):
+        read_shots_csv("\n".join([lines[0], lines[1] + "x"]) + "\n")
+
+
 def test_the_markdown_report_has_the_run_and_the_tables() -> None:
     shots = _ci_shots(bad_a=1)
     meta = {
@@ -906,13 +931,19 @@ def test_the_command_runs_writes_the_tables_and_makes_the_report_again(tmp_path:
     ]
     # Issue #231: the real analysis gives the reasons of the associate step (no reason: "").
     header = (data / "shots.csv").read_text(encoding="utf-8").splitlines()[0]
-    assert header.endswith(",inside_b,ambiguous_reasons")
+    assert header.endswith(",inside_b,ambiguous_reasons,analysis_ms")
     assert all(s.reasons is not None for s in shots)
+    # Issue #416: the time of the analysis of each shot, and the computer of the run.
+    assert all(s.analysis_ms is not None and s.analysis_ms > 0 for s in shots)
     meta = json.loads((data / "run.json").read_text(encoding="utf-8"))
     assert meta["part"] == "ci" and meta["image_size"] == "320 x 200"
     assert (meta["complete"], meta["sessions_done"], meta["sessions_total"]) == (True, 2, 2)
     assert meta["time_s"]["render"] == meta["time_s"]["render_in_run"] > 0
     assert meta["sets"]["full-driver"]["seed"] == 72001
+    assert meta["sets"]["full-driver"]["profiles"] == ["study"]
+    assert meta["computer"]["cpu_count"] == os.cpu_count()
+    assert isinstance(meta["computer"]["processor"], str)
+    assert sum(s.analysis_ms or 0 for s in shots) <= meta["time_s"]["analysis"] * 1000 + 100
     assert len(meta["sets"]["full-driver"]["session_seeds"]) == 2
     assert meta["versions"] and meta["versions"][0]["shots"] == 2
     assert (data / "cells.csv").read_text(encoding="utf-8").startswith("profile,distance_m,set")
@@ -929,7 +960,11 @@ def test_the_command_runs_writes_the_tables_and_makes_the_report_again(tmp_path:
     assert cli.main([*argv[:-2], "--jobs", "1"]) == 0
     index = json.loads((work / "sets.json").read_text(encoding="utf-8"))["sessions"]
     assert {k: v["folder"] for k, v in index.items()} == stamp
-    assert read_shots_csv((data / "shots.csv").read_text(encoding="utf-8")) == shots
+    again = read_shots_csv((data / "shots.csv").read_text(encoding="utf-8"))
+    # The same shots; the times are of the new run.
+    assert [replace(s, analysis_ms=None) for s in again] == [
+        replace(s, analysis_ms=None) for s in shots
+    ]
     # The render time of the run that made the sessions stays in the report (F10).
     again = json.loads((data / "run.json").read_text(encoding="utf-8"))["time_s"]
     assert again["render_in_run"] == 0

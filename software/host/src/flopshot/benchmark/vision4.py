@@ -139,6 +139,8 @@ UNUSED_ON_PATH = "unused-on-path"
 LAUNCH_AT_FLASH = "launch-at-flash"
 #: The column of ``shots.csv`` with the reasons of the associate step (added for issue #231).
 REASONS_COLUMN = "ambiguous_reasons"
+#: The column of ``shots.csv`` with the time of the analysis of the shot (added for issue #416).
+TIME_COLUMN = "analysis_ms"
 #: The check of the uncertainty of the ``measured`` ball speeds (``Shot.speed_z``): a value
 #: with |error / uncertainty| more than this is counted (an honest uncertainty gives about 3 of
 #: 1000 for a normal error).
@@ -200,6 +202,10 @@ class Shot:
     #: space between them; "" if there is none. ``None``: not known (a file ``shots.csv`` of
     #: before issue #231 has no column ``ambiguous_reasons``).
     reasons: str | None = None
+    #: The time of the analysis of the shot (``BenchmarkRun.durations_ms``), in milliseconds.
+    #: ``None``: not known (a file ``shots.csv`` of before issue #416 has no column
+    #: ``analysis_ms``).
+    analysis_ms: int | None = None
 
     def value(self, key: str) -> Value:
         return self.values.get(key) or Value()
@@ -389,10 +395,12 @@ def shot_of(
     profile: str,
     set_name: str,
     seed: int,
+    analysis_ms: int | None = None,
 ) -> Shot:
     """One ``Shot`` from the outcome of a record and its rows of ``compare.compare_record``.
     ``set_name``: the name of the set in ``flopshot.synth.sets`` (the set name of the session
-    has the profile at the end, for example ``full-driver-study``)."""
+    has the profile at the end, for example ``full-driver-study``). ``analysis_ms``: the time of
+    the analysis of the record (``BenchmarkRun.durations_ms``), if it is known."""
     result = outcome.result
     mine = {r.key: r for r in rows if r.session == outcome.session and r.record == outcome.record}
     values = {}
@@ -426,6 +434,7 @@ def shot_of(
         # ``shots.csv`` has no form for "not known" in one row of a file that has the column,
         # and such a shot has no causes, thus it is in no class of ``Shot.reason_class``.
         reasons="" if result is None else " ".join(ambiguous_reasons(result)),
+        analysis_ms=analysis_ms,
     )
 
 
@@ -449,14 +458,16 @@ _BASE = (
     "analysis_error",
 )
 _VALUE = ("truth", "value", "uncertainty", "status", "error")
-#: The columns of ``shots.csv``. ``ambiguous_reasons`` is the last column (added for issue
-#: #231): the columns of a file of before have the same places.
+#: The columns of ``shots.csv``. New columns come at the end (``ambiguous_reasons`` for issue
+#: #231, then ``analysis_ms`` for issue #416): the columns of a file of before have the same
+#: places.
 SHOT_COLUMNS: tuple[str, ...] = (
     *_BASE,
     *(f"{k}_{f}" for k in KEYS for f in _VALUE),
     "inside_a",
     "inside_b",
     REASONS_COLUMN,
+    TIME_COLUMN,
 )
 
 
@@ -492,41 +503,51 @@ def shot_csv_row(s: Shot) -> list[str]:
     for k in KEYS:
         v = s.value(k)
         row += [_f(v.truth), _f(v.value), _f(v.uncertainty, 4), v.status, _f(v.error)]
-    return [*row, _yes(s.all_a), _yes(s.all_b), s.reasons or ""]
+    ms = "" if s.analysis_ms is None else str(s.analysis_ms)
+    return [*row, _yes(s.all_a), _yes(s.all_b), s.reasons or "", ms]
 
 
 def shots_csv(shots: Iterable[Shot]) -> str:
     """The text of ``shots.csv``. If no shot has its reasons (``Shot.reasons`` is None for
     each shot: the shots come from a file of before issue #231), the text has no column
-    ``ambiguous_reasons``, as that file: an empty column would tell "no reason"."""
+    ``ambiguous_reasons``, as that file: an empty column would tell "no reason". In the same
+    way, the text has no column ``analysis_ms`` if no shot has its time (a file of before issue
+    #416). An empty field ``analysis_ms`` is a time that is not known."""
     shots = list(shots)
-    known = any(s.reasons is not None for s in shots) or not shots
+    absent = set()
+    if shots and all(s.reasons is None for s in shots):
+        absent.add(REASONS_COLUMN)
+    if shots and all(s.analysis_ms is None for s in shots):
+        absent.add(TIME_COLUMN)
+    keep = [i for i, name in enumerate(SHOT_COLUMNS) if name not in absent]
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow(SHOT_COLUMNS if known else SHOT_COLUMNS[:-1])
+    w.writerow([SHOT_COLUMNS[i] for i in keep])
     for s in shots:
         row = shot_csv_row(s)
-        w.writerow(row if known else row[:-1])
+        w.writerow([row[i] for i in keep])
     return buf.getvalue()
 
 
 def read_shots_csv(text: str) -> list[Shot]:
     """The shots of a file of ``shots_csv`` (the report can be made again from the file). A
     file of before issue #231 has no column ``ambiguous_reasons``: its shots have ``reasons``
-    None (not known).
+    None (not known). A file of before issue #416 has no column ``analysis_ms``: its shots have
+    ``analysis_ms`` None (not known).
 
-    If the header has the column, each row must have the field: a row that is shorter than
-    the header raises ``ValueError``. Without this rule, the reasons of such a row would be
+    If the header has one of these columns, each row must have the field: a row that is shorter
+    than the header raises ``ValueError``. Without this rule, the reasons of such a row would be
     "not known" in a file that has the column, and ``shots_csv`` would write them again as
     "no reason"."""
     out = []
     reader = csv.DictReader(io.StringIO(text))
     for row in reader:
-        if REASONS_COLUMN in row and row[REASONS_COLUMN] is None:
-            raise ValueError(
-                f"shots.csv line {reader.line_num}: the row is shorter than the header (no "
-                f"field {REASONS_COLUMN})"
-            )
+        for name in (REASONS_COLUMN, TIME_COLUMN):
+            if name in row and row[name] is None:
+                raise ValueError(
+                    f"shots.csv line {reader.line_num}: the row is shorter than the header (no "
+                    f"field {name})"
+                )
         values = {
             k: Value(
                 _num(row[f"{k}_truth"] or None),
@@ -556,6 +577,7 @@ def read_shots_csv(text: str) -> list[Shot]:
                 analysis_error=row["analysis_error"],
                 values=values,
                 reasons=row.get(REASONS_COLUMN),
+                analysis_ms=int(row[TIME_COLUMN]) if row.get(TIME_COLUMN) else None,
             )
         )
     return out
