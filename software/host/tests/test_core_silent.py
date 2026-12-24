@@ -16,7 +16,13 @@ from core_rig import Rig, S
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import ARM_END_GRACE_NS
-from flopshot.core.core import DISCONNECT_TEXT, NO_ANSWER_TEXT, RELEASED_TEXT
+from flopshot.core.core import (
+    DISCONNECT_TEXT,
+    NO_ANSWER_TEXT,
+    RECONNECT_ARMED_TEXT,
+    RECONNECT_TEXT,
+    RELEASED_TEXT,
+)
 from flopshot.link.client import (
     LinkConnected,
     LinkDisconnected,
@@ -24,6 +30,7 @@ from flopshot.link.client import (
     LinkReleased,
     RequestTimeout,
 )
+from flopshot.link.protocol import dumps_record
 
 PORT = "COM_TEST_SILENT"
 NO_HELLO = "no hello record after 'info'"
@@ -49,8 +56,8 @@ class PortLink(core_rig.FakeLink):
         super().__init__()
         self.calls: list[str] = []
 
-    def reconnect_now(self) -> None:
-        self.calls.append("reconnect")
+    def reconnect_now(self, force: bool = False) -> None:
+        self.calls.append("reconnect force" if force else "reconnect")
 
     def release_port(self) -> None:
         self.calls.append("release")
@@ -69,9 +76,14 @@ def ready_rig(path: Path) -> Rig:
     r = Rig(path)
     r.core.handle(LinkConnected(r.clock.now_ns(), PORT))
     r.ready()
-    r.feed(['{"t":"state","state":"idle"}'])
+    idle(r)
     r.run_jobs()
     return r
+
+
+def idle(r: Rig) -> None:
+    """The controller reports that the strobe is not armed."""
+    r.feed([dumps_record({"t": "state", "state": "idle", "reason": "test"})])
 
 
 def calls(r: Rig) -> list[str]:
@@ -96,7 +108,7 @@ def opened(r: Rig) -> None:
 def cycle(r: Rig) -> None:
     """One new connection that does not become ready (rule B of the link client)."""
     opened(r)
-    for _ in range(3):
+    for _ in range(2):
         r.core.handle(LinkProblem(r.clock.now_ns(), NO_HELLO))
     silent(r)
 
@@ -118,7 +130,9 @@ def test_no_answer_gives_the_status_and_one_warning(rig: Rig) -> None:
     assert rig.messages("warning")[before:] == [NO_ANSWER_TEXT]
     assert "each 2 s" in NO_ANSWER_TEXT and "stays armed until the end" in NO_ANSWER_TEXT
     assert not rig.core.link_ready
-    assert rig.jsonl()[-1]["event"] == "disconnect"
+    line = rig.jsonl()[-1]  # the format does not change: no field for the cause
+    assert line["event"] == "disconnect"
+    assert not {"no_answer", "reason"} & set(line)
 
 
 def test_the_next_cycles_change_no_status_and_fill_no_list(rig: Rig) -> None:
@@ -193,7 +207,7 @@ def _arm_run(r: Rig, lose: Callable[[Rig], None]) -> tuple[list[Any], list[str]]
     opened(r)
     r.ready()  # the stop that failed goes again
     assert not r.core.arm.stop_pending
-    r.feed(['{"t":"state","state":"idle"}'])
+    idle(r)
     r.run_jobs()
     states = [
         (a.state, a.armed, a.unconfirmed, a.can_arm, a.arm_end_ns, a.text, a.reason)
@@ -226,11 +240,100 @@ def test_the_strobe_shows_armed_until_the_end_of_the_arm_time(rig: Rig) -> None:
 # ---------------------------------------------------------------- Reconnect("controller")
 
 
-def test_reconnect_does_nothing_while_the_link_is_ready(rig: Rig) -> None:
+def test_reconnect_with_a_ready_link_that_is_not_armed(rig: Rig) -> None:
+    """The port closes and opens again. The close that the user asked for gives no warning."""
+    before = len(rig.messages("warning"))
+    sent = list(rig.link.commands)
     rig.core.handle(cmd.Reconnect("controller"))
-    assert calls(rig) == []
-    text = "The controller is connected. The app does not connect again."
-    assert rig.messages("info")[-1] == text
+    assert calls(rig) == ["reconnect force"] and rig.link.commands == sent
+    assert rig.messages("info")[-1] == RECONNECT_TEXT
+    gone(rig, "a new connection on request")
+    assert last(rig).text == RECONNECT_TEXT and not last(rig).connected
+    opened(rig)
+    rig.ready()
+    assert last(rig).ready and rig.messages("warning")[before:] == []
+    gone(rig)  # the request is done: this one is a real disconnect
+    assert rig.messages("warning")[before:] == [DISCONNECT_TEXT]
+
+
+def _armed(r: Rig) -> None:
+    r.core.handle(cmd.Ready())
+    r.run_jobs()
+    r.state_ready()
+    assert r.core.arm.armed
+
+
+def _foreign_arm(r: Rig) -> None:
+    r.state_ready(30, "bench")  # an arm that the app did not start
+    assert r.core.arm.armed and not r.core.arm.owned
+
+
+def _ready_on_its_way(r: Rig) -> None:
+    r.core.handle(cmd.Ready())  # its job did not run yet
+    assert not r.core.arm.armed and r.core.arm.arm_jobs_out
+
+
+def _ready_without_answer(r: Rig) -> None:
+    r.link.replies["ready"] = RequestTimeout("no ack")
+    r.core.handle(cmd.Ready())
+    r.run_jobs()
+    assert r.core.arm.unconfirmed
+
+
+def _stop_on_its_way(r: Rig) -> None:
+    r.core.handle(cmd.Stop())
+    assert not r.core.arm.armed and r.core.arm.stop_pending
+
+
+def _stop_confirmed_before_its_ack(r: Rig) -> None:
+    r.core.handle(cmd.Stop())
+    idle(r)
+    assert not r.core.arm.armed and not r.core.arm.stop_pending
+
+
+@pytest.mark.parametrize(
+    "prepare",
+    [
+        _armed,
+        _foreign_arm,
+        _ready_on_its_way,
+        _ready_without_answer,
+        _stop_on_its_way,
+        _stop_confirmed_before_its_ack,
+    ],
+)
+def test_reconnect_is_refused_while_the_strobe_can_be_armed(
+    rig: Rig, prepare: Callable[[Rig], None]
+) -> None:
+    prepare(rig)
+    sent = list(rig.link.commands)
+    count = len(rig.of(out.LinkStatus))
+    rig.core.handle(cmd.Reconnect("controller"))
+    assert calls(rig) == [] and rig.link.commands == sent and rig.core.link_ready
+    assert rig.messages("warning")[-1] == RECONNECT_ARMED_TEXT and "Stop" in RECONNECT_ARMED_TEXT
+    assert len(rig.of(out.LinkStatus)) == count
+
+
+def test_reconnect_is_refused_until_the_arm_state_is_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session start: the controller did not confirm the stop yet."""
+    monkeypatch.setattr(core_rig, "FakeLink", PortLink)
+    r = Rig(tmp_path)
+    r.link.replies["stop"] = RequestTimeout("no ack")
+    r.ready()
+    assert r.core.arm.start_unknown and not r.core.arm.armed
+    r.core.handle(cmd.Reconnect("controller"))
+    assert calls(r) == [] and r.messages("warning")[-1] == RECONNECT_ARMED_TEXT
+
+
+def test_reconnect_after_the_stop_is_confirmed(rig: Rig) -> None:
+    _armed(rig)
+    rig.core.handle(cmd.Stop())
+    rig.run_jobs()
+    idle(rig)
+    rig.core.handle(cmd.Reconnect("controller"))
+    assert calls(rig) == ["reconnect force"]
 
 
 def test_reconnect_while_the_port_is_open_but_not_ready(rig: Rig) -> None:

@@ -160,6 +160,12 @@ NO_ANSWER_TEXT = (
     "The controller does not answer. The app closes the port and opens it again each 2 s. If "
     "the strobe was armed, it stays armed until the end of its arm time."
 )
+#: ``Reconnect("controller")`` with a ready link (design 12, issue #426).
+RECONNECT_TEXT = "The app closes the controller port and opens it again now."
+RECONNECT_ARMED_TEXT = (
+    "The app does not connect to the controller again: the strobe is armed, or its arm state "
+    "is not known. Push Stop, wait until the strobe is not armed, then connect again."
+)
 #: ``ReleaseController`` (design 10.2, issue #195): the texts of the released port.
 RELEASED_TEXT = (
     "The controller port is released for the firmware update. The app does not use the port "
@@ -250,7 +256,7 @@ class Core:
         self._ending = False
         self._link = SafeLink(link) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
-        self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
+        self._reconnect_link: Callable[..., None] | None = getattr(link, "reconnect_now", None)
         # The firmware update (design 10.2, ReleaseController): only these two methods.
         self._release_link: Callable[[], None] | None = getattr(link, "release_port", None)
         self._resume_link: Callable[[], None] | None = getattr(link, "resume_port", None)
@@ -948,6 +954,9 @@ class Core:
                     )
                 )
             self._warn_silent(NO_ANSWER_TEXT)
+        elif asked:
+            # The user asked for the close: no warning. The next LinkConnected follows at once.
+            self.emit(out.LinkStatus(item.t_ns, False, False, RECONNECT_TEXT, None, self.link_port))
         else:
             self.link_silent = False  # the port itself is gone
             text = f"{DISCONNECT_TEXT} ({item.reason})"
@@ -1838,6 +1847,18 @@ class Core:
             )
         )
 
+    def _surely_not_armed(self) -> bool:
+        """The controller confirmed that the strobe is not armed, and no arm command and no
+        ``stop`` is in the queue or on its way."""
+        arm = self.arm
+        return not (
+            arm.armed
+            or arm.unconfirmed
+            or arm.stop_pending
+            or arm.arm_jobs_out
+            or arm._stops_out > 0  # also a stop whose result a state record gave already
+        )
+
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""
         if target == "controller":
@@ -1853,7 +1874,12 @@ class Core:
                 )
                 return
             if self.link_ready:
-                self.info("link", "The controller is connected. The app does not connect again.")
+                if not self._surely_not_armed():
+                    self.warn("link", RECONNECT_ARMED_TEXT)
+                    return
+                self._reconnect_asked = True
+                fn(force=True)  # JOIN: LinkClient.reconnect_now(force=...) (contract for issue 426)
+                self.info("link", RECONNECT_TEXT)
                 return
             self._reconnect_asked = True
             fn()
