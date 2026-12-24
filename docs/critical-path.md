@@ -232,7 +232,7 @@ These decisions of the owner apply to this stage (the vision plan, section 3):
 - The session calibration uses calibration flashes. No person uses them before task V3-T9 gives the exposure values and the safe distance in [the safety document](safety.md) (the vision plan, section 4.4).
 - Until the milestone Vision 8 measures the spin, the analysis gives an estimated spin rate from a model (task V4-T8, issue #150). It never gives this value as a measured value.
 - The movement check is best effort.
-- The vision plan, section 3, gives the accuracy check. The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140 to #145) adds the shot data of a second launch monitor as reference data. Issue #138 changes the vision plan for it.
+- The vision plan, section 3, gives the accuracy check. The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140 to #145) adds the shot data of a second launch monitor as reference data. Issue #138 defines this data: the file `reference.json` of a record and the two modes of the app ([the shot record format](../software/docs/shot-record-format.md), section 5.10; [the capture app design](../software/docs/capture-app-design.md), section 10.3). The entry of the data comes with issue #140.
 
 ### Work
 
@@ -252,13 +252,13 @@ These decisions of the owner apply to this stage (the vision plan, section 3):
 
 ### Reference
 
-The system has no independent reference, for example a second launch monitor.
-The side radar is the only second source for a real ball that moves.
+The system has no independent reference that gives true values.
+The side radar is the only second source for a real ball that moves in a session without reference data.
 The side radar looks across the ball, thus its speed values need a correction for the direction.
 The accuracy of the shot data is thus an estimate, not a proven value.
 Write the difference between the two sources in the results.
 
-The milestone "Reference data: Rapsodo MLM2PRO comparison" (issue #138) adds the shot data of a second launch monitor as reference data. Its values are not true values. This section changes when issue #138 changes the vision plan.
+The milestone "Reference data: Rapsodo MLM2PRO comparison" (issue #138) adds the shot data of a second launch monitor as reference data. Its values are not true values: the reference data is a comparison, not an independent proof. The user types it after each shot in capture mode (issue #140), and a report compares it with the shot data of FlopShot (issue #144). The vision plan, sections 3 and 7, gives the limits.
 
 Two more checks do not use a ball that moves (the vision plan, section 7):
 
@@ -271,7 +271,7 @@ Two more checks do not use a ball that moves (the vision plan, section 7):
 - The times of the club detection, the impact and the images agree for each of these shots.
 - The speed of the club from the images and from the side radar agree in 10 percent (first target).
 - The speed of the ball from the images and from the side radar agree in 10 percent (first target).
-- The launch angles have no second source. Examine them with the scale check and with the flight that the simulator software shows.
+- The launch angles have no second source, except in a session with reference data. Examine them with the scale check and with the flight that the simulator software shows.
 - The software gives the shot data for a live shot in less than 2 seconds (first target).
 
 ## 9. Stage 5: OpenGolfSim integration
@@ -343,7 +343,7 @@ This work does not need the board. It can start before stage 1 is complete.
 | Sensor for the club detection | The side radar. The board has no optical gate input. |
 | Second trigger | The microphone, if the side radar does not find the club. |
 | Source of the speed of the club | The images and the side radar. The system compares the two values. |
-| Reference for the accuracy | No independent reference is available. The side radar is the second source. The software is adjusted for the best agreement. Synthetic sessions and the calibration fixture also examine the analysis (section 8). |
+| Reference for the accuracy | No independent reference is available. The side radar is the second source. The reference data of a second launch monitor (issue #138) is a comparison, not a true value. The software is adjusted for the best agreement. Synthetic sessions and the calibration fixture also examine the analysis (section 8). |
 | OpenGolfSim output | The Developer API of OpenGolfSim, on TCP port 3111 (section 9). |
 | Vision software | The milestones Vision 1 to Vision 12 of [the vision plan](../software/docs/vision-plan.md). |
 | Camera arrangement | 0.25 m between the cameras, each camera turned toward the other (10 December 2026). The mount bar must print in one piece on the printer of the owner. |
