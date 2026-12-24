@@ -77,9 +77,9 @@ MARK_EAR_LON = 0.0
 HOLE_HALF_ANGLE = 20.0             # wider to the outside
 HOLE_OUT_EXTRA = 1.0               # the cutting cone goes this far past the outer surface
 
-# Clip, revision 2 (a spring clip: two arms, a tongue with two ramps, a pull tab).
+# Clip, revision 2 (a spring clip: two arms, a tongue with two guides, a pull tab).
 # X values are distances from the edge of the flange, to the outside.
-CLIP_W = 13.0                      # tangential width (the height of the print)
+CLIP_W = 15.0                      # tangential width (the height of the print)
 CLIP_ARM_T = 1.4                   # thickness of each spring arm
 CLIP_GAP_EXTRA = 0.6               # gap between the arms minus two ear thicknesses
 CLIP_GRIP = 0.4                    # two ear thicknesses minus the gap at the two ridges
@@ -87,19 +87,22 @@ CLIP_MOUTH = 0.8                   # the arm tips are this far from the flange
 CLIP_RIDGE_X = (1.7, 2.3)          # flat top of the ridge on each arm
 CLIP_RIDGE_END_X = 3.2             # the ridge is back at the arm face here
 CLIP_LEAD_IN = 0.2                 # the mouth is this much wider than the gap, on each side
-CLIP_TONGUE_X = 9.2                # front face of the tongue (the ears stop before it)
-CLIP_TONGUE_T = 3.0                # thickness of the tongue and of the ramps
+CLIP_TONGUE_X = EAR_REACH          # front face of the tongue: the tips of the ears stop on it
+CLIP_TONGUE_T = 3.0                # thickness of the tongue and of the guides
+CLIP_GUIDE_FIT = 0.4               # space between an ear and each guide, at the tongue
+CLIP_GUIDE_ANGLE = 45.0            # each guide face opens to the mouth by this angle (the overhang of the top guide)
 CLIP_ARM_ROOT_X = 11.5             # the arms start at the spine here
 CLIP_SLOT_R = 0.3                  # fillet at the closed end of each slot (arm root)
 CLIP_SPINE_X = 13.5                # rear face of the spine
 CLIP_NECK_X = 15.5                 # the neck of the pull tab goes to here
 CLIP_NECK_T = 4.0                  # thickness of the neck
 CLIP_HEAD_X = 18.0                 # rear face of the head of the pull tab
-CLIP_RAMP_START_X = 6.5            # the two ramps start here. They go to the tongue at 45 degrees.
 CLIP_SLOT_MIN = 0.6                # smallest permitted slot between an arm and the tongue
 CLIP_GAP = 2 * EAR_T + CLIP_GAP_EXTRA          # 4.6
 CLIP_JAW = 2 * EAR_T - CLIP_GRIP               # 3.6
 CLIP_OUT_T = CLIP_GAP + 2 * CLIP_ARM_T         # 7.4
+CLIP_GUIDE_LEN = ((CLIP_W - EAR_W) / 2 - CLIP_GUIDE_FIT) / math.tan(math.radians(CLIP_GUIDE_ANGLE))
+CLIP_GUIDE_START_X = CLIP_TONGUE_X - CLIP_GUIDE_LEN    # 5.9: the two guides start here
 
 # Rules
 FEATURE_GAP_MIN = 1.2              # hole edge to lip, window, pad or other hole, along the surface
@@ -335,10 +338,11 @@ def to_print(shape: cq.Shape, half: str) -> cq.Shape:
     return shape.rotate(cq.Vector(0, 0, 0), cq.Vector(1, 0, 0), 180)
 
 
-def clip_ramp_half_width(x: float) -> float:
-    """Half of the free tangential width between the two ramps at X = x.
-    It is EAR_W / 2 at X = EAR_REACH: the corners of the ear tips touch the ramps there."""
-    return EAR_W / 2 + (EAR_REACH - x)
+def clip_guide_half_width(x: float) -> float:
+    """Half of the free tangential width between the two guides at X = x.
+    It is EAR_W / 2 + CLIP_GUIDE_FIT at the tongue and it becomes larger to the mouth."""
+    return (EAR_W / 2 + CLIP_GUIDE_FIT
+            + (CLIP_TONGUE_X - x) * math.tan(math.radians(CLIP_GUIDE_ANGLE)))
 
 
 def make_clip(ridges: bool = True) -> cq.Shape:
@@ -347,9 +351,11 @@ def make_clip(ridges: bool = True) -> cq.Shape:
 
     - Two spring arms hold the stacked ears. A ridge near the tip of each arm makes the gap
       smaller than the stack, thus the arms bend and clamp. The layers follow the arms.
-    - A tongue between the arms has two ramps of 45 degrees. The corners of the ear tips touch
-      the ramps. This centres the two halves on each other, for ears wider or narrower than
-      the design. The tongue is not attached to the arms, thus it does not make them stiff.
+    - A tongue between the arms has two guides, one on each side of the ears. The tips of
+      the ears stop on the tongue. At the tongue, each guide is CLIP_GUIDE_FIT from the ear.
+      The guide faces open to the mouth, thus the top guide prints without support. The
+      guides keep the ears of the two halves on each other. The tongue is not attached to
+      the arms, thus it does not make them stiff.
     - A pull tab (neck and head) is behind the spine.
     ridges=False gives the clip without the two ridges (for the overlap check)."""
     g, jaw, out = CLIP_GAP / 2, CLIP_JAW / 2, CLIP_OUT_T / 2
@@ -373,14 +379,14 @@ def make_clip(ridges: bool = True) -> cq.Shape:
                                        (CLIP_ARM_ROOT_X + 0.05, ym + (g - tt), CLIP_W + 0.1))
         c = c.edges(sel).edges("|Z").fillet(min(CLIP_SLOT_R, (g - tt) / 2 - 0.05))
     body = c.val()
-    # Two ramps on the front face of the tongue. Bottom ramp: on the bed. Top ramp: an
+    # Two guides on the front face of the tongue. Bottom guide: on the bed. Top guide: an
     # overhang of 45 degrees from the tongue.
-    x0, x1 = CLIP_RAMP_START_X, CLIP_TONGUE_X
+    x0, x1 = CLIP_GUIDE_START_X, CLIP_TONGUE_X
     for top in (False, True):
         z0 = CLIP_W if top else 0.0
         sgn = -1 if top else 1
-        h0 = CLIP_W / 2 - clip_ramp_half_width(x0)
-        h1 = CLIP_W / 2 - clip_ramp_half_width(x1)
+        h0 = CLIP_W / 2 - clip_guide_half_width(x0)
+        h1 = CLIP_W / 2 - clip_guide_half_width(x1)
         tri = [(x0, z0 + sgn * h0), (x1, z0 + sgn * h1), (x1, z0)]
         if h0 > 1e-9:
             tri.append((x0, z0))
@@ -623,22 +629,21 @@ def check(f) -> list[str]:
         return float(sum(np.linalg.norm(l - org[i]) for l, i in zip(locs, idx)))
 
     jaw = free(sum(CLIP_RIDGE_X) / 2, 1)
-    gap = free((CLIP_RIDGE_END_X + CLIP_RAMP_START_X) / 2, 1)
+    gap = free((CLIP_RIDGE_END_X + CLIP_GUIDE_START_X) / 2, 1)
     c.ok(abs(st - jaw - CLIP_GRIP) < 0.02 and abs(gap - st - CLIP_GAP_EXTRA) < 0.02,
          f"clip arms: gap at the ridges {jaw:.3f}, gap behind the ridges {gap:.3f}; stack {st:.3f}; "
          f"each arm bends {(st - jaw) / 2:.3f} on the nominal stack; clearance behind the ridges "
          f"{(gap - st) / 2:.3f} on each side")
-    w_tip = free(ear_reach, 2)
-    w_tongue = free(CLIP_TONGUE_X - 0.01, 2)
+    w_end = free(CLIP_TONGUE_X - 0.01, 2)
+    w_start = free(CLIP_GUIDE_START_X + 0.01, 2)
+    stop = bool(cl.contains([[CLIP_TONGUE_X + 0.01, 0, CLIP_W / 2]])[0])
     mouth = cl.bounds[0][0]
-    c.ok(abs(w_tip - ear_w) < 0.02 and w_tongue < ear_w - 1.0 and mouth >= 0.5
-         and CLIP_TONGUE_X - ear_reach >= 1.0,
-         f"clip ramps: free width {w_tip:.3f} at X = {ear_reach:.3f} (ears {ear_w:.3f} wide: the corners "
-         f"of the ear tips touch the two ramps); free width at the tongue {w_tongue:.3f}; tongue "
-         f"{CLIP_TONGUE_X - ear_reach:.2f} behind the ear tips; arm tips {mouth:.2f} from the flange")
-    ok_w = (ear_w - 2 * (CLIP_TONGUE_X - ear_reach - 0.3), ear_w + 2 * (mouth - 0.2))
-    print(f"      the ramps centre ears from {ok_w[0]:.1f} to {ok_w[1]:.1f} wide "
-          f"(0.3 to the tongue, 0.2 to the flange)")
+    c.ok(abs(w_end - ear_w - 2 * CLIP_GUIDE_FIT) < 0.03 and w_start > w_end + 1.0
+         and abs(CLIP_TONGUE_X - ear_reach) < 0.02 and stop and mouth >= 0.5
+         and CLIP_GUIDE_START_X > CLIP_RIDGE_END_X,
+         f"clip guides: free width {w_end:.3f} at the tongue (ears {ear_w:.3f} wide: {(w_end - ear_w) / 2:.3f} "
+         f"on each side) and {w_start:.3f} where the guides start (X = {CLIP_GUIDE_START_X:.2f}); the tips of "
+         f"the ears stop on the tongue at X = {CLIP_TONGUE_X:.2f}; arm tips {mouth:.2f} from the flange")
     iv = ivr = 0.0
     for cb, cr in zip(f["clips_no_ridge_ball_frame"], f["clips_ball_frame"]):
         for h in ("A", "B"):
@@ -1004,7 +1009,7 @@ def render_clip():
     a.annotate("ridge: the arms clamp here", (sum(CLIP_RIDGE_X) / 2, CLIP_JAW / 2), (-5.5, 5.8),
                arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
     a.annotate("spring arm", (6.0, CLIP_OUT_T / 2), (4.0, 5.8), arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
-    a.annotate("tongue", (CLIP_TONGUE_X + 1.0, 0), (9.0, -6.3), arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
+    a.annotate("tongue", (CLIP_TONGUE_X + 1.5, 0), (9.0, -6.3), arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
     a.annotate("pull tab", (CLIP_HEAD_X - 1.2, CLIP_OUT_T / 2), (14.5, 5.8),
                arrowprops=dict(arrowstyle="->", lw=0.5), **kw)
     a.text(-5.5, -6.9, "The arms are not bent in the picture: each ridge is 0.2 mm in the ear.", **kw)
@@ -1012,9 +1017,10 @@ def render_clip():
                           edgecolor="k", lw=0.5))
     b.set_ylim(-1.5, CLIP_W + 1.5)
     b.text(-4.6, CLIP_W / 2 - 0.3, "ear (10 mm wide)", color="w", **kw)
-    b.annotate("ramps of 45 degrees:\nthe corners of the ear tip\ntouch them", (EAR_REACH, CLIP_W / 2 + EAR_W / 2),
-               (10.0, CLIP_W / 2 - 1.2), color="w", arrowprops=dict(arrowstyle="->", lw=0.5, color="w"), **kw)
-    b.annotate("", (EAR_REACH, CLIP_W / 2 - EAR_W / 2), (11.5, CLIP_W / 2 - 1.4),
+    b.annotate(f"guides: {CLIP_GUIDE_FIT} mm from\nthe ear on each side",
+               (CLIP_TONGUE_X - 0.6, CLIP_W / 2 + EAR_W / 2 + 0.7), (10.0, CLIP_W / 2 - 1.0), color="w",
+               arrowprops=dict(arrowstyle="->", lw=0.5, color="w"), **kw)
+    b.annotate("", (CLIP_TONGUE_X - 0.6, CLIP_W / 2 - EAR_W / 2 - 0.7), (11.5, CLIP_W / 2 - 1.2),
                arrowprops=dict(arrowstyle="->", lw=0.5, color="w"))
     b.set_ylabel("height on the print bed (mm)", **kw)
     fig.tight_layout()
