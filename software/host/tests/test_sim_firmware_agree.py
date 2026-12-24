@@ -97,6 +97,8 @@ TEXT_LITERALS = [
     controller.REASON_STOP,
     controller.REASON_STOP_SHOT,
     controller.REASON_GATE.removeprefix("Refused: "),
+    # 0.7.0, issue #50: the refusal of 'ready extend' in IDLE (strobe_logic.c).
+    controller.REASON_EXTEND_ONLY.removeprefix("Refused: "),
 ]
 #: The refusals of ``dump`` that the simulator gives. The firmware makes the limit of the time
 #: from ``DUMP_SECONDS_MAX``: the test compares the text that the console sends.
@@ -290,7 +292,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
     ("file", "old", "new", "found"),
     [
         ("link_fmt.h", "DUMP_IGNORED_MAX    30", "DUMP_IGNORED_MAX    31", "DUMP_IGNORED_MAX"),
-        ("link_fmt.h", "LINK_PROTO          4", "LINK_PROTO          5", "LINK_PROTO"),
+        ("link_fmt.h", "LINK_PROTO          5", "LINK_PROTO          6", "LINK_PROTO"),
         ("evring.h", "EVRING_N   64u", "EVRING_N   128u", "EVRING_N"),
         ("strobe_logic.h", "STROBE_WIDTH_MAX_US          40u", "STROBE_WIDTH_MAX_US          47u",
          "setting flash_width_us"),
@@ -345,7 +347,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("shot.c", "argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S,",
          "argv[next], STROBE_ARM_MIN_S, STROBE_AUTO_LIMIT_MAX_S,",
          "number range of static int cmd_ready"),
-        ("main.c", 'FW_VERSION "0.6.1"', 'FW_VERSION "0.6.2"', "FW_VERSION"),
+        ("main.c", 'FW_VERSION "0.7.0"', 'FW_VERSION "0.7.1"', "FW_VERSION"),
     ],
 )  # fmt: skip
 def test_a_change_of_the_firmware_source_is_found(
