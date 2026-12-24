@@ -792,8 +792,7 @@ class SimController:
             True,
             f"Simulated commands: info, ready [{self._ready_forms()}] [seconds], stop, "
             "disarm, trig, get [name], set <name> <value>, clock, dump [seconds], status, "
-            "shot, help"
-            + (", ball [present|absent]" if self.proto >= 3 else ""),
+            "shot, help" + (", ball [present|absent]" if self.proto >= 3 else ""),
         )
 
     def _cmd_status(self, args: list[str]) -> _Result:
