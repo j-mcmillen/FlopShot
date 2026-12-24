@@ -1,0 +1,176 @@
+"""The version check and the text of a release of the capture app (workflow host-release.yml).
+
+    python tools/release.py check [--tag app-v0.1.0]
+    python tools/release.py notes --version 0.1.0 --commit <commit> --output notes.md
+
+``check`` reads the version from ``src/flopshot/__init__.py`` (the one source) and compares it
+with the tag. A release version is ``X.Y.Z``, or ``X.Y.ZrcN`` for a prerelease. A development
+version (``X.Y.Z.devN``) is an error, but not without ``--tag`` (the dry run of the workflow). The
+output has the lines ``version=...`` and ``prerelease=true|false`` for ``GITHUB_OUTPUT``.
+
+``notes`` writes the text of the release: the part of ``CHANGELOG.md`` for the version (the
+heading ``## [X.Y.Z] - YYYY-MM-DD``), the steps of the installation and the link to the
+compatibility table. Standard library only. The script changes nothing on GitHub.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+
+HOST = Path(__file__).resolve().parents[1]
+CHECKOUT = HOST.parents[1]
+VERSION_FILE = HOST / "src" / "flopshot" / "__init__.py"
+CHANGELOG = HOST / "CHANGELOG.md"
+COMPATIBILITY = "software/docs/compatibility.md"
+TAG_PREFIX = "app-v"
+_NUMBER = r"(?:0|[1-9][0-9]*)"
+RELEASE = re.compile(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(rc{_NUMBER})?")
+
+INSTALL = """\
+## Install (Windows)
+
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ \
+[THE SAFETY DOCUMENT]({blob}/docs/safety.md) BEFORE YOU OPERATE THE STROBE.**
+
+1. Install [Python 3.13](https://www.python.org/downloads/) (64-bit).
+2. Download the wheel (`.whl`) and the requirements file from the list "Assets" into one folder.
+3. Open PowerShell in that folder and do these commands:
+
+```powershell
+py -3.13 -m venv flopshot-app
+.\\flopshot-app\\Scripts\\python -m pip install --require-hashes -r {name}-requirements.txt
+.\\flopshot-app\\Scripts\\python -m pip install --no-deps {name}-py3-none-any.whl
+.\\flopshot-app\\Scripts\\flopshot --version
+```
+
+The requirements file has the exact versions and the hashes of the packages that the tests of \
+this version used. The [README]({blob}/software/host/README.md) tells the same steps with `uv`, \
+how to compare the files with `{name}-SHA256SUMS.txt`, and how to run the app.
+"""
+
+
+class ReleaseError(Exception):
+    """The release is not possible."""
+
+
+def notice(text: str) -> None:
+    """A part that is left out. On GitHub it is shown on the page of the run."""
+    prefix = "::notice::" if os.environ.get("GITHUB_ACTIONS") == "true" else "NOTICE  "
+    print(f"{prefix}{text}", file=sys.stderr)
+
+
+def app_version(text: str) -> str:
+    """``__version__`` of the source of the package."""
+    found = re.findall(r'^__version__ = "([^"]*)"', text, re.MULTILINE)
+    if len(found) != 1:
+        raise ReleaseError(f"{len(found)} lines with __version__ in {VERSION_FILE.name}, not 1")
+    return found[0]
+
+
+def check(version: str, tag: str | None) -> bool:
+    """True if the version is a prerelease. An error if the tag cannot make a release of it."""
+    match = RELEASE.fullmatch(version)
+    if tag is None:
+        if match is None:
+            notice(f"The version {version} is not a release version (dry run without a tag).")
+        return match is None or match[1] is not None
+    if match is None:
+        raise ReleaseError(
+            f"__version__ is {version}. A release needs the form X.Y.Z or X.Y.ZrcN: "
+            "set the version in its own pull request first."
+        )
+    if tag != TAG_PREFIX + version:
+        raise ReleaseError(f"the tag {tag} does not agree with __version__ {version}")
+    return match[1] is not None
+
+
+def changelog_part(text: str, name: str) -> str | None:
+    """The text below the heading ``## [name]``, to the next heading of the same level."""
+    out: list[str] | None = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            if out is not None:
+                break
+            if re.match(rf"## \[{re.escape(name)}\](?!\S)", line):
+                out = []
+        elif out is not None and not re.match(r"\[[^\]]+\]: ", line):  # not the link targets
+            out.append(line)
+    return None if out is None else "\n".join(out).strip()
+
+
+def changes(version: str, changelog: Path, required: bool) -> str:
+    """The part of the changelog for the version, or "" with a notice.
+
+    A release version with no part (or an empty part) in the changelog is an error. A prerelease
+    and a development version can use the part "Unreleased"."""
+    if not changelog.is_file():
+        text = f"{changelog.name} is not there: the text of the release has no list of changes."
+        if required:
+            raise ReleaseError(text)
+        notice(text)
+        return ""
+    text = changelog.read_text(encoding="utf-8")
+    match = RELEASE.fullmatch(version)
+    names = [version] if match and not match[1] else [version, "Unreleased"]
+    for name in names:
+        part = changelog_part(text, name)
+        if part:
+            return part
+    if match:
+        raise ReleaseError(f"{changelog.name} has no text below the heading ## [{version}]")
+    notice(f"{changelog.name} has no part for the version {version}.")
+    return ""
+
+
+def release_text(version: str, commit: str, url: str, part: str) -> str:
+    """The text of the release (Markdown)."""
+    blob = f"{url}/blob/{commit}"
+    parts = [f"The FlopShot capture app {version}, built by CI from commit {commit}."]
+    if part:
+        parts.append(f"## Changes\n\n{part}")
+    parts.append(INSTALL.format(blob=blob, name=f"flopshot-{version}").rstrip())
+    if (CHECKOUT / COMPATIBILITY).is_file():
+        parts.append(
+            "## Firmware\n\nThe [compatibility table]"
+            f"({blob}/{COMPATIBILITY}) tells which firmware versions operate with this version."
+        )
+    else:
+        notice(f"{COMPATIBILITY} is not there: the text of the release has no link to it.")
+    return "\n\n".join(parts) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Version check and text of a release of the app.")
+    sub = p.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("check", help="compare the version with the tag")
+    c.add_argument("--tag", help="the tag of the release, for example app-v0.1.0")
+    n = sub.add_parser("notes", help="write the text of the release")
+    n.add_argument("--version", required=True)
+    n.add_argument("--commit", required=True, help="the full commit of the build")
+    n.add_argument("--url", default="https://github.com/j-mcmillen/flopshot", help="repository")
+    n.add_argument("--changelog", type=Path, default=CHANGELOG)
+    n.add_argument("--require-changelog", action="store_true", help="no changelog is an error")
+    n.add_argument("--output", type=Path, required=True)
+    args = p.parse_args(argv)
+    try:
+        if args.command == "check":
+            version = app_version(VERSION_FILE.read_text(encoding="utf-8"))
+            prerelease = check(version, args.tag or None)
+            print(f"version={version}\nprerelease={str(prerelease).lower()}")
+        else:
+            part = changes(args.version, args.changelog, args.require_changelog)
+            text = release_text(args.version, args.commit, args.url, part)
+            args.output.write_text(text, encoding="utf-8", newline="\n")
+    except ReleaseError as exc:
+        github = os.environ.get("GITHUB_ACTIONS") == "true"
+        print(f"{'::error::' if github else 'ERROR   '}{exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
