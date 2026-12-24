@@ -1,0 +1,478 @@
+"""The problem report (issue #423): the entries, the zip and the removal of personal data.
+
+All names and folders are invented. The sessions are copies in temporary folders.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import logging
+import shutil
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from helpers import EXAMPLE
+
+from flopshot import problemreport as pr
+from flopshot.storage import names
+from flopshot.storage.model import SessionNotes
+from flopshot.storage.session import Session
+
+HOME = "C:\\Users\\Alex Stone"
+ME = {"user_names": ["alexs"], "homes": [HOME], "computers": ["BAY-7"]}
+NOW = datetime(2026, 12, 24, 10, 30, 5, tzinfo=UTC)
+
+
+def scrubber(*players: str, **changes: object) -> pr.Scrubber:
+    values: dict = {"users": ["alexs"], "homes": [HOME], "computers": ["BAY-7"], **changes}
+    return pr.Scrubber(players, **values)
+
+
+def edit(path: Path, **changes: object) -> None:
+    data = json.loads(path.read_text("utf-8"))
+    data.update(changes)
+    path.write_text(json.dumps(data, indent=1, ensure_ascii=False), "utf-8")
+
+
+@pytest.fixture
+def session(tmp_path: Path) -> Path:
+    """A session with 7 shot records. Two records have a second player."""
+    folder = tmp_path / "data" / EXAMPLE.name
+    shutil.copytree(EXAMPLE, folder)
+    records = folder / names.RECORDS_DIR
+    for number in range(2, 8):
+        shutil.copytree(records / "0001_shot", records / f"{number:04d}_shot")
+    edit(
+        folder / names.SESSION_JSON,
+        players=["Jordan", "Zoë Quill"],
+        computer="BAY-7",
+        notes={"text": f"Jordan moved the light. Files in {HOME}\\FlopShot. alexs"},
+    )
+    for number in (6, 7):
+        edit(
+            records / f"{number:04d}_shot" / names.LABELS_JSON,
+            player="Zoë Quill",
+            note="ZOË QUILL hit it low, Jordan saw it",
+        )
+    with (folder / names.EVENTS_JSONL).open("a", encoding="utf-8") as f:
+        text = f"cannot write {HOME}\\FlopShot\\x on BAY-7"
+        f.write(json.dumps({"utc": "x", "type": "error", "text": text}) + "\n")
+        f.write('{"utc": "x", "text": "C:\\\\Users\\\\Alex Stone\\\\Flop')  # the app stopped here
+    return folder
+
+
+def options(session: Path | None, **changes: object) -> pr.ReportOptions:
+    values: dict = {"session_dir": session, "now": NOW, **ME, **changes}
+    if session is not None and "records" not in changes:
+        values["records"] = pr.last_records(session)
+    return pr.ReportOptions(**values)
+
+
+def names_of(entries: list[pr.ReportEntry]) -> list[str]:
+    return [e.name for e in entries if e.included]
+
+
+def read_zip(path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None
+        assert len(set(archive.namelist())) == len(archive.namelist())
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+# ---------------------------------------------------------------- plan
+
+
+def test_the_default_records_are_the_last_five(session: Path) -> None:
+    assert pr.last_records(session) == [f"{n:04d}_shot" for n in (7, 6, 5, 4, 3)]
+    assert pr.last_records(session, 2) == ["0007_shot", "0006_shot"]
+
+
+def test_the_plan_with_and_without_images(session: Path) -> None:
+    record = "session/records/0007_shot"
+    texts = ["analysis.json", "labels.json", "link.txt", "shot.json"]
+    images = ["cam_a_0.png", "cam_b_0.png", "radar.npy"]
+    with_images = names_of(pr.plan(options(session, records=["0007_shot"], images=True)))
+    assert with_images == [
+        "report.json",
+        "versions.txt",
+        "cameras.json",
+        "settings.json",
+        "session/session.json",
+        "session/events.jsonl",
+        *(f"{record}/{n}" for n in sorted([*texts, *images])),
+    ]
+    without = names_of(pr.plan(options(session, records=["0007_shot"])))
+    assert set(with_images) - set(without) == {f"{record}/{n}" for n in images}
+
+
+def test_only_the_selected_records_and_no_other_path(session: Path) -> None:
+    records = ["0002_shot", "../../../0001_shot", "..", "0002_shot"]
+    found = names_of(pr.plan(options(session, records=records)))
+    assert {n.split("/")[2] for n in found if n.startswith("session/records/")} == {"0002_shot"}
+
+
+def test_the_plan_writes_nothing(session: Path, tmp_path: Path) -> None:
+    before = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
+    pr.plan(options(session, images=True))
+    assert {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")} == before
+
+
+def test_no_session(tmp_path: Path) -> None:
+    entries = pr.plan(options(None))
+    assert names_of(entries) == ["report.json", "versions.txt", "cameras.json", "settings.json"]
+    found = read_zip(pr.write(entries, tmp_path / "r.zip"))
+    assert json.loads(found["report.json"])["session"] is None
+    assert b"numpy" in found["versions.txt"] and b"Python" in found["versions.txt"]
+    assert pr.newest_session(tmp_path / "missing") is None
+    assert pr.last_records(tmp_path / "missing") == []
+
+
+def test_a_damaged_session_gives_notes_not_an_exception(session: Path, tmp_path: Path) -> None:
+    (session / names.EVENTS_JSONL).unlink()
+    text = (session / names.SESSION_JSON).read_text("utf-8")
+    (session / names.SESSION_JSON).write_text(text[: text.index('"notes"') + 60], "utf-8")
+    record = session / names.RECORDS_DIR / "0007_shot"
+    (record / names.SHOT_JSON).unlink()
+    (record / names.LABELS_JSON).write_bytes(b'\xff\xfe{"player": "Zo')
+    entries = pr.plan(options(session, records=["0007_shot", "0099_shot"], images=True))
+    notes = {e.name: e.note for e in entries if not e.included}
+    assert set(notes) == {
+        "session/events.jsonl",
+        "session/records/0007_shot/shot.json",
+        "session/records/0099_shot",
+    }
+    assert all("not in the report" in n for n in notes.values())
+    found = read_zip(pr.write(entries, tmp_path / "r.zip"))
+    assert {e["name"] for e in json.loads(found["report.json"])["not_included"]} == set(notes)
+    session_text = found["session/session.json"].decode()
+    assert "Jordan" not in session_text and "Quill" not in session_text
+    assert "BAY-7" not in session_text
+
+
+def test_an_open_session_with_a_partial_record(tmp_path: Path) -> None:
+    session = Session.create(tmp_path, "driver", players=["Jordan"], notes=SessionNotes())
+    try:
+        partial = session.records_dir / "0001_shot.partial"
+        shutil.copytree(EXAMPLE / "records" / "0001_shot", partial)
+        (partial / names.SHOT_JSON).unlink()
+        assert pr.newest_session(tmp_path) == session.folder
+        assert pr.last_records(session.folder) == ["0001_shot.partial"]
+        entries = pr.plan(options(session.folder, images=True))
+        assert any("not complete" in e.note for e in entries)
+        # The app completes the record between the plan and the write.
+        partial.rename(session.records_dir / "0001_shot")
+        found = read_zip(pr.write(entries, tmp_path / "r.zip"))
+        assert "session/records/0001_shot.partial/cam_a_0.png" in found
+        assert "problems.txt" not in found
+        session.set_players(["Jordan", "Sam"])  # the session is still open and usable
+    finally:
+        session.close()
+
+
+def test_a_file_that_goes_away_after_the_plan(session: Path, tmp_path: Path) -> None:
+    entries = pr.plan(options(session, records=["0007_shot"]))
+    (session / "records" / "0007_shot" / names.LINK_TXT).unlink()
+    found = read_zip(pr.write(entries, tmp_path / "r.zip"))
+    assert b"link.txt" in found["problems.txt"]
+    assert str(tmp_path).encode() not in found["problems.txt"]
+
+
+def test_the_sessions_newest_first(tmp_path: Path) -> None:
+    for name in ("2026-12-01_100000_a", "2026-12-20_090000_b", "calibrations"):
+        (tmp_path / name).mkdir()
+    assert [p.name for p in pr.sessions(tmp_path)] == ["2026-12-20_090000_b", "2026-12-01_100000_a"]
+
+
+# ---------------------------------------------------------------- logs
+
+
+def test_the_log_files_of_three_runs(tmp_path: Path) -> None:
+    files = [
+        "flopshot-20261224T100000Z-p50.log",
+        "flopshot-20261224T100000Z-p50.log.1",
+        "flopshot-20261224T100000Z-p50.log.2",
+        "flopshot-20261224T100000Z-p50.fault.log",
+        "flopshot-20261224T090000Z-p1200.log",
+        "flopshot-20261224T090000Z-p99.log",
+        "flopshot-20261223T090000Z-p7.log",
+        "flopshot-20261225T090000Z-p8.log",
+        "other.log",
+        "flopshot-notes.log",
+    ]
+    for name in files:
+        (tmp_path / name).write_text("x", "utf-8")
+    newest = [p.name for p in pr.select_log_files(tmp_path)]
+    assert newest == ["flopshot-20261225T090000Z-p8.log", *files[:3], files[3], files[4]]
+    # A second app that started later is not one of "this run and 2 before".
+    own = [p.name for p in pr.select_log_files(tmp_path, current=tmp_path / files[0])]
+    assert own == [*files[:4], files[4], files[5]]
+    assert pr.select_log_files([tmp_path / n for n in files], 1) == [tmp_path / files[7]]
+    assert pr.select_log_files(tmp_path / "missing") == []
+
+
+def test_the_logs_are_in_the_zip_without_personal_data(tmp_path: Path) -> None:
+    log = tmp_path / "flopshot-20261224T100000Z-p50.log"
+    log.write_text(f"INFO data root {HOME}\\FlopShot\\data on BAY-7\n" * 3000, "utf-8")
+    missing = tmp_path / "flopshot-20261224T090000Z-p1.log"
+    entries = pr.plan(options(None, log_files=[log, missing]))
+    found = read_zip(pr.write(entries, tmp_path / "r.zip"))
+    line = "INFO data root <home>\\FlopShot\\data on computer\n"
+    assert found[f"logs/{log.name}"].decode() == line * 3000
+    assert f"logs/{missing.name}" not in found
+
+
+# ---------------------------------------------------------------- the zip
+
+
+def test_the_zip_has_the_entries_of_the_plan(session: Path, tmp_path: Path) -> None:
+    entries = pr.plan(options(session, images=True))
+    steps: list[tuple[int, int]] = []
+    target = tmp_path / "out" / "r.zip"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+    written = pr.write(entries, target, progress=lambda done, n: steps.append((done, n)))
+    assert written == target
+    found = read_zip(target)
+    assert list(found) == names_of(entries)
+    assert steps[-1] == (len(found), len(found))
+    assert [p.name for p in target.parent.iterdir()] == ["r.zip"]
+    record = session / "records" / "0007_shot"
+    for name in ("cam_a_0.png", "radar.npy"):
+        assert found[f"session/records/0007_shot/{name}"] == (record / name).read_bytes()
+    report = json.loads(found["report.json"])
+    assert report["utc"] == "2026-12-24T10:30:05Z"
+    assert [e["name"] for e in report["entries"]] == list(found)[1:]
+
+
+def test_no_file_stays_when_the_write_fails(tmp_path: Path) -> None:
+    def stop(_done: int, _total: int) -> None:
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        pr.write(pr.plan(options(None)), tmp_path / "r.zip", progress=stop)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_no_personal_data_in_any_text_of_the_zip(session: Path, tmp_path: Path) -> None:
+    settings = {
+        "players": "Jordan,Zoë Quill,Kim",
+        "firmware/last_folder": f"{HOME}\\Downloads",
+        "vlm": json.dumps({"api_key": "sk-very-secret", "folder": f"{HOME}\\x"}),
+        "service_token": "abcdef123456",
+    }
+    log = tmp_path / "flopshot-20261224T100000Z-p50.log"
+    log.write_text(
+        f"open {HOME}\\a\nopen {HOME.lower()}/b\n{HOME!r}\nkey sk-very-secret, abcdef123456\n"
+        "SessionParams(players=('Jordan', 'Kim'), player='Zoë Quill')\n",
+        "utf-8",
+    )
+    found = read_zip(
+        pr.write(
+            pr.plan(options(session, images=True, settings=settings, log_files=[log])),
+            tmp_path / "r.zip",
+        )
+    )
+    checked = 0
+    for name, data in found.items():
+        if Path(name).suffix in pr.RAW_SUFFIXES:
+            continue
+        checked += 1
+        text = data.decode("utf-8").casefold()
+        for bad in ("alex", "stone", "users", "bay-7", "jordan", "quill", "zoë", "kim", "secret"):
+            assert bad not in text or (name == "report.json" and bad == "users"), (name, bad)
+        assert "abcdef123456" not in text
+        if name.endswith(".json"):
+            json.loads(data)
+    assert checked > 20
+    assert json.loads(found["settings.json"])["service_token"] == "<set>"
+    assert json.loads(found["settings.json"])["players"] == "player 1,player 2,player 3"
+
+
+def test_a_player_has_the_same_number_in_all_files(session: Path, tmp_path: Path) -> None:
+    found = read_zip(pr.write(pr.plan(options(session)), tmp_path / "r.zip"))
+    assert json.loads(found["session/session.json"])["players"] == ["player 1", "player 2"]
+    first = json.loads(found["session/records/0003_shot/labels.json"])
+    second = json.loads(found["session/records/0007_shot/labels.json"])
+    assert (first["player"], second["player"]) == ("player 1", "player 2")
+    assert first["history"][2]["new"] == "player 1" and first["club"] == "7i"
+    assert second["note"] == "player 2 hit it low, player 1 saw it"
+
+
+def test_the_serial_numbers_of_the_cameras(session: Path, tmp_path: Path) -> None:
+    cameras = {
+        "a": {"name": "U20CAM", "path": "usb-1", "serial": "0001"},
+        "b": {"name": "U20CAM", "path": "usb#XK7731Q9", "serial": "XK7731Q9"},
+    }
+    edit(session / names.SESSION_JSON, cameras=cameras)
+    found = read_zip(pr.write(pr.plan(options(session)), tmp_path / "r.zip"))
+    listed = json.loads(found["cameras.json"])["cameras"]
+    assert [c["serial"] for c in listed] == ["camera a", "camera b"]
+    assert [c["name"] for c in listed] == ["U20CAM", "U20CAM"]
+    assert b"XK7731Q9" not in found["session/session.json"]
+    # A short serial number changes only its own field: it can also be a record number.
+    assert scrubber(serials={"0001": "camera a"}).text("record 0001") == "record 0001"
+
+
+# ---------------------------------------------------------------- scrub
+
+
+@pytest.mark.parametrize(
+    ("text", "clean"),
+    [
+        ("C:\\Users\\Alex Stone\\FlopShot", "<home>\\FlopShot"),
+        ("c:\\users\\ALEX STONE\\FlopShot", "<home>\\FlopShot"),
+        ("C:/Users/Alex Stone/FlopShot", "<home>/FlopShot"),
+        ("'C:\\\\Users\\\\Alex Stone\\\\FlopShot'", "'<home>\\\\FlopShot'"),
+        ("file:///C:/Users/Alex%20Stone/a.txt", "file:///<home>/a.txt"),
+        ("in C:\\Users\\Alex Stone", "in <home>"),
+        ("in C:\\Users\\Alex Stone.", "in <home>."),
+        ("C:\\Users\\Alex Stonehouse\\x", "<home>\\x"),
+        ("D:\\Users\\kim\\x and C:\\Windows", "<home>\\x and C:\\Windows"),
+        ("C:\\Users\\Kim Lee\\x", "<home>\\x"),
+        ("C:\\Users\\ALEXST~1\\AppData", "<home>\\AppData"),
+        ("('C:\\\\Users\\\\kim', 'D:\\\\x')", "('<home>', 'D:\\\\x')"),
+        ("C:\\Users\\Public\\x", "C:\\Users\\Public\\x"),
+        ("/home/kim/FlopShot", "<home>/FlopShot"),
+        ("/home/kim, /usr/lib", "<home>, /usr/lib"),
+        ("/Users/kim/FlopShot", "<home>/FlopShot"),
+        ("/mnt/c/Users/kim/x", "/mnt/c<home>/x"),
+        ("D:\\work\\alexs\\x", "D:\\work\\<user>\\x"),
+        ("login ALEXS failed", "login <user> failed"),
+        ("alexs@bay-7", "<user>@computer"),
+        ("line\\nalexs", "line\\n<user>"),
+        ("alexsander, malexs", "alexsander, malexs"),
+        ("http://bob:pw@host/x", "http://<set>@host/x"),
+        ("the data root /srv/data", "the data root /srv/data"),
+    ],
+)
+def test_the_forms_of_the_paths_and_names(text: str, clean: str) -> None:
+    assert scrubber().text(text) == clean
+    # The same text as a value of a JSON file.
+    result = json.loads(scrubber().json_text(json.dumps({"note": text})))
+    assert result == {"note": clean}
+
+
+def test_the_function_scrub() -> None:
+    text = pr.scrub(
+        "/home/alex/x Jordan alex", ["Jordan"], users=["alex"], homes=["/home/alex"], computers=[]
+    )
+    assert text == "<home>/x player 1 <user>"
+
+
+def test_a_short_user_name_changes_only_whole_words_and_path_parts() -> None:
+    s = scrubber(users=["al"], homes=["C:\\Users\\al"])
+    assert s.text("C:\\Users\\al\\x C:\\Users\\alice\\y") == "<home>\\x <home>\\y"
+    assert (
+        s.text("D:\\AL\\x, al: normal calibration, Al")
+        == "D:\\<user>\\x, <user>: normal calibration, Al"
+    )
+
+
+@pytest.mark.parametrize("user", ["root", "admin", "User"])
+def test_a_usual_account_name_changes_only_the_user_folder(user: str) -> None:
+    s = scrubber(users=[user], homes=[f"/{user}"])
+    text = "the data root, the user, admin"
+    assert s.text(text) == text
+    assert s.text(f"open /{user}/FlopShot in data/{user}/x") == (
+        f"open <home>/FlopShot in data/{user}/x"
+    )
+
+
+def test_the_player_names_in_a_text() -> None:
+    s = scrubber("Jordan Lee", "Jo", "José", "jordan")
+    assert s.text("JORDAN LEE, Jordan, Lee") == "player 1, player 4, player 1"
+    assert s.text("Jo and jo, Jose\u0301, jos\\u00e9") == "player 2 and jo, player 3, player 3"
+    assert s.text("data\\2026-12-24_101010_jordan-lee-iron") == (
+        "data\\2026-12-24_101010_player 1-iron"
+    )
+
+
+def test_a_player_name_that_is_a_word_of_the_format() -> None:
+    """The names of the fields and the codes stay; the player field changes always."""
+    s = scrubber("player", "Pass", "J")
+    labels = {
+        "player": "J",
+        "verdict": "pass",
+        "n": 1.50,
+        "note": "J, pass",
+        "history": [{"field": "player", "old": "J", "new": "Pass"}],
+        "played": {"player": "flopshot-sim"},
+    }
+    found = json.loads(s.json_text(json.dumps(labels)))
+    assert found["player"] == "player 3" and found["verdict"] == "pass"
+    assert found["note"] == "J, player 2"  # one letter: only in the player fields
+    assert found["history"] == [{"field": "player", "old": "player 3", "new": "player 2"}]
+    assert found["played"] == {"player": "flopshot-sim"}
+    assert s.text('{"pass": "Pass"}') == '{"pass": "player 2"}'
+
+
+def test_json_without_personal_data_does_not_change() -> None:
+    shot = (EXAMPLE / "records" / "0001_shot" / names.SHOT_JSON).read_text("utf-8")
+    assert scrubber("Jordan").json_text(shot) == shot
+
+
+def test_a_damaged_json_text_loses_the_names_too() -> None:
+    text = '{"a": "x, "text": "Jordan in C:\\\\Users\\\\Alex Stone\\\\x'
+    clean = scrubber("Jordan").json_text(text)
+    assert "Jordan" not in clean and "Alex" not in clean
+
+
+def test_an_entry_of_another_caller_is_never_written_with_the_user_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr, "system_homes", lambda: ["/home/alexs"])
+    monkeypatch.setattr(pr, "system_user_names", lambda: ["alexs"])
+    path = tmp_path / "a.txt"
+    path.write_text("alexs", "utf-8")
+    entries = [
+        pr.ReportEntry("a.txt", path, None, 5, ""),
+        pr.ReportEntry("b.txt", None, "/home/alexs/x", 5, ""),
+    ]
+    assert read_zip(pr.write(entries, tmp_path / "r.zip")) == {
+        "a.txt": b"<user>",
+        "b.txt": b"<home>/x",
+    }
+
+
+# ---------------------------------------------------------------- view, place, module
+
+
+def test_the_view_of_a_long_log_has_complete_lines(tmp_path: Path) -> None:
+    log = tmp_path / "flopshot-20261224T100000Z-p50.log"
+    log.write_text("".join(f"{i} alexs\n" for i in range(5000)), "utf-8")
+    entry = pr.plan(options(None, log_files=[log]))[-1]
+    view = pr.preview_text(entry, 1000)
+    assert view.startswith("0 <user>\n") and view.endswith("4999 <user>\n")
+    assert "not in this view" in view and "alexs" not in view and len(view) < 1300
+
+
+def test_the_place_of_the_zip(session: Path) -> None:
+    root = session.parent
+    assert pr.target_problem(session / "records" / "r.zip", root)
+    assert pr.target_problem(root / "r.zip", root) == ""
+    assert pr.default_file_name(NOW) == "flopshot-report-20261224T103005Z.zip"
+
+
+def test_the_module_has_no_network_no_qt_and_no_app_log() -> None:
+    tree = ast.parse(Path(pr.__file__).read_text("utf-8"))
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            found |= {node.module or ""} | {f"{node.module}.{a.name}" for a in node.names}
+    tops = {m.split(".")[0] for m in found}
+    assert not tops & {"socket", "urllib", "http", "ssl", "ftplib", "smtplib", "requests"}
+    assert not tops & {"PySide6", "subprocess", "asyncio"}
+    assert not any(m.startswith(("flopshot.ui", "flopshot.applog")) for m in found)
+
+
+def test_the_report_gives_no_log_line_with_a_name(
+    session: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        pr.write(pr.plan(options(session)), tmp_path / "r.zip")
+    assert caplog.records == []
