@@ -64,6 +64,13 @@ MILESTONE_SETS: tuple[str, ...] = (
 #: The difficult sets that name V4-T7 in vision-plan.md section 4.8.1. The report gives their
 #: results; they are not in the "Complete when".
 DIFFICULT_SETS: tuple[str, ...] = ("difficult-glare", "difficult-round", "difficult-out")
+#: The scene sets: the sets with the objects of a real swing in the images (issue #416). The
+#: report gives their results in its own section. They are not in the "Complete when" and only
+#: rule 0 of the check counts them.
+SCENE_SETS: tuple[str, ...] = ("club-cover", "two-images")
+#: The profiles of each set that does not use ``PROFILES`` (``profiles_of``). Only a scene set
+#: can be here: the rules of the sets of full swings are for ``PROFILES``.
+SET_PROFILES: dict[str, tuple[str, ...]] = {}
 #: The "measured" limit of the standard uncertainty of each value, vision-design.md section 10.2
 #: (``relative``: a part of the value). The report uses it only to name a cause.
 MEASURED_SIGMA: dict[str, tuple[float, bool]] = {
@@ -89,27 +96,27 @@ class Part:
 PARTS: dict[str, Part] = {
     "ci": Part(
         "ci",
-        MILESTONE_SETS,
+        MILESTONE_SETS + SCENE_SETS,
         2,
         "The small fixed part of each pull request: the first 2 shots of each set of full "
-        "swings, full size.",
+        "swings and of each set with the objects of a real swing, full size.",
     ),
     "full": Part(
         "full",
-        MILESTONE_SETS + DIFFICULT_SETS,
+        MILESTONE_SETS + DIFFICULT_SETS + SCENE_SETS,
         None,
-        "The full run: all the shots of the sets of full swings and of the difficult sets, "
-        "full size.",
+        "The full run: all the shots of the sets of full swings, of the difficult sets and of "
+        "the sets with the objects of a real swing, full size.",
     ),
 }
 
-#: The check of the ``ci`` part, rule 3: the number of shots of the ``ci`` part (48 shots) with
-#: the three values ``measured`` and inside the limits (reading (b)) must be this number or
-#: more. It is the present count (48 of 48, analysis 0.5.0, settings 0.8.0, issue #231; before:
-#: 30 of 48 with analysis 0.4.0) less a margin of 4. The margin is a choice, not a measured
-#: difference: the shots are fixed, and no difference between platforms was measured
-#: (vision-design.md section 12.5.2). Increase it when the analysis gives more ``measured``
-#: values.
+#: The check of the ``ci`` part, rule 3: the number of shots of the sets of full swings of the
+#: ``ci`` part (48 shots; the scene sets are not in this count) with the three values
+#: ``measured`` and inside the limits (reading (b)) must be this number or more. It is the
+#: present count (48 of 48, analysis 0.5.0, settings 0.8.0, issue #231; before: 30 of 48 with
+#: analysis 0.4.0) less a margin of 4. The margin is a choice, not a measured difference: the
+#: shots are fixed, and no difference between platforms was measured (vision-design.md section
+#: 12.5.2). Increase it when the analysis gives more ``measured`` values.
 CI_MEASURED_MIN = 44
 #: The check of the ``full`` part, rule 3 (issue #231): in each cell of the sets of full swings
 #: at one of these distances, the count of the flashes at rest (``Shot.count_cause``) is the
@@ -136,6 +143,21 @@ REASONS_COLUMN = "ambiguous_reasons"
 #: with |error / uncertainty| more than this is counted (an honest uncertainty gives about 3 of
 #: 1000 for a normal error).
 SPEED_Z_LIMIT = 3.0
+
+
+def profiles_of(set_name: str) -> tuple[str, ...]:
+    """The profiles of a set in the run: its entry of ``SET_PROFILES``, else ``PROFILES``."""
+    return SET_PROFILES.get(set_name, PROFILES)
+
+
+def profile_order(names: Iterable[str]) -> list[str]:
+    """Each profile of ``names`` one time: first those of ``PROFILES`` in their order, then the
+    other profiles by name (the order of the run and of the report)."""
+    return sorted(set(names), key=_profile_key)
+
+
+def _profile_key(profile: str) -> tuple[int, str]:
+    return (PROFILES.index(profile) if profile in PROFILES else len(PROFILES), profile)
 
 
 # ---------------------------------------------------------------- one shot
@@ -540,9 +562,8 @@ def read_shots_csv(text: str) -> list[Shot]:
 
 
 def sort_key(s: Shot) -> tuple[Any, ...]:
-    order = {n: i for i, n in enumerate(MILESTONE_SETS + DIFFICULT_SETS)}
-    p = PROFILES.index(s.profile) if s.profile in PROFILES else len(PROFILES)
-    return (p, s.profile, s.distance_m, order.get(s.set_name, 99), s.set_name, s.record)
+    order = {n: i for i, n in enumerate(MILESTONE_SETS + DIFFICULT_SETS + SCENE_SETS)}
+    return (*_profile_key(s.profile), s.distance_m, order.get(s.set_name, 99), s.set_name, s.record)
 
 
 # ---------------------------------------------------------------- tables
@@ -555,12 +576,11 @@ def cells(shots: Sequence[Shot]) -> list[tuple[str, float]]:
 
 
 def sort_key_cell(c: tuple[str, float]) -> tuple[Any, ...]:
-    p = PROFILES.index(c[0]) if c[0] in PROFILES else len(PROFILES)
-    return (p, c[0], c[1])
+    return (*_profile_key(c[0]), c[1])
 
 
 def set_names(shots: Sequence[Shot]) -> list[str]:
-    order = list(MILESTONE_SETS + DIFFICULT_SETS)
+    order = list(MILESTONE_SETS + DIFFICULT_SETS + SCENE_SETS)
     names = {s.set_name for s in shots}
     return [n for n in order if n in names] + sorted(names - set(order))
 
@@ -633,7 +653,8 @@ def cell_row(profile: str, distance: float, group: str, shots: Sequence[Shot]) -
 
 
 def cell_rows(shots: Sequence[Shot]) -> list[CellRow]:
-    """For each profile and distance: each set, then all the milestone sets together."""
+    """For each profile and distance: each set (also the scene sets), then all the milestone
+    sets together."""
     out = []
     for profile, d in cells(shots):
         mine = [s for s in shots if s.profile == profile and s.distance_m == d]
@@ -999,8 +1020,9 @@ class CheckLine:
 
 
 def part_counts(part: str) -> dict[str, int]:
-    """The number of shots of each set of a part, at each profile and distance (``PARTS``; for
-    a part without a count, the ``full`` size of ``flopshot.synth.sets.plan``)."""
+    """The number of shots of each set of a part, at each of its profiles (``profiles_of``) and
+    each distance (``PARTS``; for a part without a count, the ``full`` size of
+    ``flopshot.synth.sets.plan``)."""
     from flopshot.synth.sets.plan import SETS
 
     p = PARTS[part]
@@ -1014,21 +1036,24 @@ def _mm(d: float) -> float:
 
 
 def complete_line(shots: Sequence[Shot], part: str) -> CheckLine:
-    """Rule 0: the shots are the part: each set of the part at each profile of ``PROFILES`` and
-    each distance of ``DISTANCES_M``, with the number of shots of the part, and no other shot."""
+    """Rule 0: the shots are the part: each set of the part (also the scene sets) at each of
+    its profiles (``profiles_of``) and each distance of ``DISTANCES_M``, with the number of
+    shots of the part, and no other shot."""
     want = part_counts(part)
     have: dict[tuple[str, float, str], set[int]] = {}
     for s in shots:
         have.setdefault((s.profile, _mm(s.distance_m), s.set_name), set()).add(s.record)
     wrong = []
-    for profile in PROFILES:
+    for profile in profile_order(p for name in want for p in profiles_of(name)):
         for d in DISTANCES_M:
             for name, n in want.items():
+                if profile not in profiles_of(name):
+                    continue
                 got = len(have.pop((profile, _mm(d), name), ()))
                 if got != n:
                     wrong.append(f"{profile} {d:.2f} m {name}: {got} of {n} shots")
     wrong += [f"{p} {d:.2f} m {n}: not in the part" for (p, d, n) in sorted(have)]
-    total = len(PROFILES) * len(DISTANCES_M) * sum(want.values())
+    total = len(DISTANCES_M) * sum(n * len(profiles_of(name)) for name, n in want.items())
     return CheckLine(
         "0",
         not wrong and len(shots) == total,
@@ -1044,9 +1069,13 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     and distance of the part, with its number of shots; ``complete_line``); rule 1, no
     ``measured`` value from the two cameras outside its limit.
 
-    ``ci`` (the small fixed part, 48 shots): rule 2, reading (a) of all the shots together
-    obeys the rule "95 of 100" (46 of 48); rule 3, reading (b) of all the shots together is
-    ``CI_MEASURED_MIN`` or more.
+    Only rule 0 counts the scene sets (``SCENE_SETS``, issue #416). They are not in the
+    "Complete when": the report gives their results and names each of their ``measured`` values
+    outside its limit. "All the shots" in the other rules are the shots of the other sets.
+
+    ``ci`` (the small fixed part, 48 shots of the sets of full swings): rule 2, reading (a) of
+    all the shots together obeys the rule "95 of 100" (46 of 48); rule 3, reading (b) of all
+    the shots together is ``CI_MEASURED_MIN`` or more.
 
     ``full``: rule 2, reading (b) of each milestone set at each profile and distance obeys the
     rule "95 of 100" (the "Complete when" of Vision 4); rule 3 (the "Complete when" of issue
@@ -1071,6 +1100,8 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     if part not in PARTS:
         raise ValueError(f"unknown part {part!r}")
     lines: list[CheckLine] = [complete_line(shots, part)]
+    scene = set(SCENE_SETS)
+    shots = [s for s in shots if s.set_name not in scene]
     bad = [
         f"{s.profile} {s.distance_m:.2f} m {s.set_name} record {s.record} {KEY_NAMES[k]}"
         for s in shots
@@ -1680,6 +1711,8 @@ __all__ = [
     "MILESTONE_SETS",
     "PARTS",
     "PROFILES",
+    "SCENE_SETS",
+    "SET_PROFILES",
     "CellRow",
     "CheckLine",
     "CountCauseRow",
@@ -1697,6 +1730,8 @@ __all__ = [
     "image_cause_rows",
     "markdown",
     "part_counts",
+    "profile_order",
+    "profiles_of",
     "read_shots_csv",
     "shot_of",
     "shots_csv",

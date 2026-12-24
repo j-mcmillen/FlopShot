@@ -8,6 +8,8 @@
 - Issue #231: the column ``ambiguous_reasons`` of ``shots.csv`` (and a file without it), the
   class of the reasons of a shot, the table "the flash count is a cause" and rule 3 of the
   check of the ``full`` part.
+- Issue #416: the scene sets (the sets with the objects of a real swing) and the profiles of each
+  set in the plan, the check, the command and the report; the time of each shot.
 - The command on a small run (``--size ci``, one shot for each session, two processes): the data
   tables, the report made again from the tables, the check.
 """
@@ -38,6 +40,7 @@ from flopshot.benchmark.vision4 import (
     ALL_FULL,
     KEYS,
     MILESTONE_SETS,
+    SCENE_SETS,
     Shot,
     Value,
     cause_names,
@@ -47,6 +50,7 @@ from flopshot.benchmark.vision4 import (
     image_cause_rows,
     markdown,
     part_counts,
+    profiles_of,
     read_shots_csv,
     shot_of,
     shots_csv,
@@ -186,7 +190,19 @@ def test_the_causes_are_only_the_causes_of_the_three_ball_values() -> None:
 # ---------------------------------------------------------------- the check
 
 
+def _scene_shots(part: str = "ci", **kw) -> list[Shot]:
+    """The shots of the scene sets of a part, at the profiles of each set."""
+    return [
+        _shot(profile=profile, d=d, set_name=name, record=i + 1, **kw)
+        for name in SCENE_SETS
+        for profile in profiles_of(name)
+        for d in (0.5, 0.7)
+        for i in range(part_counts(part)[name])
+    ]
+
+
 def _ci_shots(bad_a: int = 0, bad_b: int = 0) -> list[Shot]:
+    """All the shots of the part ``ci``: the 48 shots of the sets of full swings first."""
     out = []
     for profile in ("study", "study-7"):
         for d in (0.5, 0.7):
@@ -200,14 +216,14 @@ def _ci_shots(bad_a: int = 0, bad_b: int = 0) -> list[Shot]:
         out[i] = replace(
             out[i], values={k: replace(v, status="estimated") for k, v in out[i].values.items()}
         )
-    return out
+    return out + _scene_shots()
 
 
 def test_the_check_of_the_small_part(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vision4, "CI_MEASURED_MIN", 40)
     lines = check(_ci_shots(), "ci")
     assert [line.rule for line in lines] == ["0", "1", "2", "3"] and all(line.ok for line in lines)
-    assert lines[0].text == "the shots of the part: 48 of 48"
+    assert lines[0].text == "the shots of the part: 64 of 64"
     # Rule 2: "95 of 100" of 48 shots is 46: 2 shots outside pass, 3 fail.
     assert check(_ci_shots(bad_a=2), "ci")[2].ok
     lines = check(_ci_shots(bad_a=3), "ci")
@@ -243,13 +259,71 @@ def test_the_check_requires_each_set_profile_distance_and_shot_of_the_part() -> 
     assert "40 of 48" in lines[2].text and "46 required" in lines[2].text
     # A missing shot.
     lines = check(shots[1:], "ci")
-    assert not lines[0].ok and "47 of 48" in lines[0].text and "1 of 2 shots" in lines[0].text
+    assert not lines[0].ok and "63 of 64" in lines[0].text and "1 of 2 shots" in lines[0].text
     # A missing profile.
     assert not check([s for s in shots if s.profile == "study"], "ci")[0].ok
     # A shot that is not in the part (another set).
     extra = [*shots, _shot(set_name="difficult-glare")]
     lines = check(extra, "ci")
     assert not lines[0].ok and "not in the part" in lines[0].text
+
+
+def test_only_rule_0_counts_the_scene_sets() -> None:
+    # Issue #416: bad numbers of the scene sets are a result of the report, not a fault of the
+    # other rules. Measured values outside the limits, and no result at all:
+    for part, shots in (("ci", _ci_shots()), ("full", _full_shots())):
+        good = [s for s in shots if s.set_name not in SCENE_SETS]
+        for bad in (
+            _scene_shots(part, errors=(9.0, 3.0, 3.0)),
+            _scene_shots(part, two=False, cameras="", status="none"),
+            _scene_shots(part, status="estimated", causes="few_ball_images", reasons="rival"),
+        ):
+            lines = check([*good, *bad], part)
+            assert [x.text for x in lines] == [x.text for x in check(shots, part)]
+            assert all(x.ok for x in lines)
+        # Good scene sets do not replace shots of the sets of full swings.
+        lines = check([*_scene_shots(part)], part)
+        assert not any(x.ok for x in lines if x.rule in "0123")
+        # Rule 0 needs each shot of the scene sets.
+        lines = check(good, part)
+        assert [x.rule for x in lines if not x.ok] == ["0"]
+        assert "study 0.50 m club-cover: 0 of" in lines[0].text
+
+
+def test_a_set_has_its_own_profiles_in_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Issue #416: a scene set can use other profiles than ``PROFILES``.
+    monkeypatch.setattr(vision4, "SET_PROFILES", {"club-cover": ("measured",)})
+    assert profiles_of("club-cover") == ("measured",)
+    assert profiles_of("two-images") == profiles_of("full-driver") == ("study", "study-7")
+    shots = _ci_shots()
+    assert {s.profile for s in shots if s.set_name == "club-cover"} == {"measured"}
+    lines = check(shots, "ci")
+    assert all(x.ok for x in lines) and lines[0].text == "the shots of the part: 60 of 60"
+    # The set at a profile of the other sets is not in the part; its own profile is missing.
+    moved = [replace(s, profile="study") if s.profile == "measured" else s for s in shots]
+    line = check(moved, "ci")[0]
+    assert not line.ok
+    assert "measured 0.50 m club-cover: 0 of 2 shots" in line.text
+    assert "study 0.50 m club-cover: not in the part" in line.text
+    # The jobs of the command: ``--profile`` limits the profiles of each set.
+    sets = ["full-driver", "club-cover"]
+    own = {"full-driver": ["study", "study-7"], "club-cover": ["measured"]}
+    assert cli.plan_profiles(sets, None) == own
+    assert cli.plan_profiles(sets, ["study-7", "measured"]) == {
+        "full-driver": ["study-7"],
+        "club-cover": ["measured"],
+    }
+    assert cli.plan_profiles(sets, ["study"]) == {"full-driver": ["study"]}
+    assert cli.plan_profiles(sets, ["default"]) == {}
+    # A measurement by hand with a profile that the plan does not use.
+    assert cli.plan_profiles(sets, ["measured"], True) == {s: ["measured"] for s in sets}
+    # The order of the report: the profiles of ``PROFILES`` first.
+    assert vision4.profile_order(["measured", "study-7", "default", "study"]) == [
+        "study",
+        "study-7",
+        "default",
+        "measured",
+    ]
 
 
 def _full_shots(bad: dict[tuple[str, float, str], int] | None = None) -> list[Shot]:
@@ -260,6 +334,8 @@ def _full_shots(bad: dict[tuple[str, float, str], int] | None = None) -> list[Sh
     for profile in ("study", "study-7"):
         for d in (0.5, 0.7):
             for name, n in part_counts("full").items():
+                if profile not in profiles_of(name):
+                    continue
                 k = bad.get((profile, d, name), 0)
                 out += [
                     _shot(
@@ -280,7 +356,7 @@ def test_the_check_of_the_full_run_is_the_complete_when() -> None:
     # each of the 12 cells at 0.5 m.
     assert [line.rule for line in lines] == ["0", "1"] + ["2"] * 24 + ["3"] * 12 + ["4"] * 12
     assert all(line.ok for line in lines)
-    assert lines[0].text == "the shots of the part: 3000 of 3000"
+    assert lines[0].text == "the shots of the part: 3800 of 3800"
     irons = next(line for line in lines if "study 0.70 m full-irons" in line.text)
     assert "reading (b) 95 of 100, 95 required (reading (a) 100)" in irons.text
     lines = check(_full_shots({("study", 0.7, "full-irons"): 6}), "full")
@@ -882,6 +958,63 @@ def _small_run(tmp_path: Path, *, sets: str, count: int, jobs: int) -> list[str]
         "--jobs",
         str(jobs),
     ]
+
+
+def test_the_command_runs_each_set_at_its_profiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #416. No render: the sessions are made by hand.
+    monkeypatch.setattr(vision4, "SET_PROFILES", {"two-images": ("measured",)})
+    calls = []
+
+    def one_session(work, set_name, profile, d, count, size, old=None) -> dict:
+        calls.append((profile, set_name, d))
+        shots = [_shot(profile=profile, d=d, set_name=set_name, record=i + 1) for i in range(count)]
+        return {
+            "key": f"{profile}/{set_name}/{d}",
+            "entry": None,
+            "set": set_name,
+            "set_seed": 1,
+            "session_seed": 2,
+            "shots": shots,
+            "versions": [],
+            "render_s": 0.0,
+            "made_s": 0.0,
+            "analysis_s": 0.0,
+        }
+
+    monkeypatch.setattr(cli, "one_session", one_session)
+    data = tmp_path / "data"
+    base = ["run", "--work", str(tmp_path / "work"), "--data", str(data)]
+
+    def meta() -> dict:
+        return json.loads((data / "run.json").read_text(encoding="utf-8"))
+
+    # The part, with no option: each set at its profiles, and the check passes.
+    assert cli.main([*base, "--part", "ci", "--check"]) == 0
+    assert "PASS rule 0: the shots of the part: 60 of 60" in capsys.readouterr().out
+    assert len(calls) == len(set(calls)) == 30
+    assert {p for p, s, _ in calls if s == "two-images"} == {"measured"}
+    assert [p for p, _, _ in calls] == ["study"] * 14 + ["study-7"] * 14 + ["measured"] * 2
+    assert meta()["profiles"] == ["study", "study-7", "measured"]
+    assert meta()["sets"]["two-images"]["profiles"] == ["measured"]
+    assert meta()["sets"]["club-cover"]["profiles"] == ["study", "study-7"]
+    assert "--profile" not in meta()["command"]
+    # ``--profile`` limits the profiles; a set with no profile left is not run, and the
+    # command tells it.
+    calls.clear()
+    argv = [*base, "--set", "full-driver,two-images", "--distance", "0.5"]
+    assert cli.main([*argv, "--profile", "study"]) == 0
+    assert calls == [("study", "full-driver", 0.5)]
+    assert "for the set: two-images" in capsys.readouterr().err
+    assert list(meta()["sets"]) == ["full-driver"] and "--profile study " in meta()["command"]
+    calls.clear()
+    assert cli.main([*argv, "--profile", "default"]) == 2 and not calls
+    # ``--any-profile``: each set at the given profiles.
+    assert cli.main([*argv, "--profile", "default", "--any-profile"]) == 0
+    assert calls == [("default", "full-driver", 0.5), ("default", "two-images", 0.5)]
+    assert "--profile default --any-profile " in meta()["command"]
+    assert cli.main([*argv, "--any-profile"]) == 2
 
 
 def test_a_run_with_more_processes_does_not_open_the_index_in_the_processes(
