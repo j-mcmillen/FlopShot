@@ -798,7 +798,27 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Camera exposure cannot be set or read for the flash sequence, or `exposure_unit` is unknown | Shows one warning until flash settings change or the camera connects again, without looping. Does not block the arm. |
 | User requests a camera exposure below the minimum for the flash sequence | Refuses the command, shows an error message with the minimum, and refreshes the camera controls in the window. |
-| Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
+| Error in the app | Writes it to the app log (section 12.1) and to `events.jsonl`. Shows it. The capture continues if possible. |
+| Unexpected error (an exception that no code of the app catches) | Writes it to the app log with the traceback (section 12.1). An exception in a Qt slot or in a Qt event handler does not stop the app. |
+| Crash of the process (for example in a library) | The fault file of the run has the stack of each Python thread (section 12.1). |
+| The log folder cannot be written | Shows a warning on the console. The app continues without the log file. |
+
+### 12.1 App log
+
+The command `flopshot` writes a log file for each run (issue #423, `flopshot/applog.py`). The other commands write their log lines only to the console.
+
+- **Folder:** `FlopShot/logs` in the user folder (on Windows `%USERPROFILE%\FlopShot\logs`). It does not move with `--data-root`. The option `--log-dir` gives another folder.
+- **Name:** `flopshot-<YYYYMMDD>T<HHMMSS>Z-p<process id>.log`, with the start time of the run in UTC.
+- **Rotation:** at 5 MB the file gets the suffix `.1` and a new file starts. A run keeps at most 3 old parts (`.1` is the newest of them, `.3` the oldest). At the start the app keeps the files of the newest 20 runs, with the new run, and deletes the files of the older runs.
+- **Line:** `<time> <level> <thread> <logger>: <text>`. The time is UTC with milliseconds. The file is UTF-8.
+- **Level:** `--log-level debug`, `info` (default), `warning` or `error`, for the file and for the console. `debug` applies to the app and to the Qt messages. The other packages stay at `info`, because their debug lines can have complete requests.
+- **Header:** the first lines of the run, at each level: the version and the commit of the app, Python, the operating system, the log level, the options of the command line and the values of the settings store. For a key whose name tells an API key, a password or a token, the header has only `<set>` or `<not set>`.
+- **Unexpected errors:** the logger `flopshot.unexpected` writes them at the level CRITICAL with the traceback: an error of the main thread (`sys.excepthook`; PySide6 also calls it for an error in a slot or in an event handler), of another thread (`threading.excepthook`), and an error that Python cannot raise, for example in `__del__` (`sys.unraisablehook`). The earlier hook runs after that and prints the error on the console. Ctrl+C is not an unexpected error.
+- **Qt messages:** the logger `qt` (`flopshot/ui/qtlog.py`). A Qt "critical" message has the level ERROR, a "fatal" message has the level CRITICAL.
+- **Fault file:** `flopshot-<time>-p<process id>.fault.log`, the output of `faulthandler`. A normal end deletes it if it is empty. On Windows, `faulthandler` also writes some errors that a library handles itself: a fault file with text does not always tell that the app stopped.
+- **End:** the last line of a normal end is `End of the log.` A file without this line is from a run that operates now, that crashed, or that was stopped from outside.
+
+The log file can have the paths of the user folder, the names of the players and the place of the session. The app does not send it.
 
 ## 13. Checks (first set)
 

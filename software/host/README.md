@@ -154,11 +154,22 @@ Select "End the session" in the menu "Session", or close the main window. The ap
 
 ### The console window (Windows)
 
-The app writes its log lines in the console window (the terminal) where you started it.
+The app writes its log lines in the console window (the terminal) where you started it, and in the log file (section "The log file").
 
 - Do not close the console window while a session is open. This stops the app immediately: the app cannot send `stop`, and the strobe stays armed until the end of its arm time (a maximum of 600 s). Close the main window of the app first.
 - Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes.
 - Do not select text in the console window while the app operates. In a Windows console with QuickEdit mode, a selection stops the log output of the app until you push Enter or Esc. This can also delay the work of the app (for example `stop`). To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
+
+### The log file
+
+`flopshot` writes a log file for each run in the folder `%USERPROFILE%\FlopShot\logs`, for example `flopshot-20261224T101500Z-p1234.log` (the start time in UTC and the process id). `--log-dir` gives another folder.
+
+- The first lines have the version of the app, Python, the operating system, the options and the settings. An error that the app did not expect is in the file with its traceback (the level CRITICAL).
+- At 5 MB the file gets the suffix `.1` and a new file starts (at most 3 old parts). The app keeps the files of the newest 20 runs.
+- If the process crashed, the stack is in the file with the end `.fault.log`.
+- The file can have the paths of your user folder, the names of the players and the place of the session. Look at it before you give it to another person. It has no API keys from the settings.
+
+The design document, section 12.1, has the details. The other commands (for example `flopshot-record`) write no log file.
 
 ### Options
 
@@ -180,6 +191,8 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--opengolfsim` | The OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis"). Without this option each shot record gets its `analysis.json`. |
+| `--log-level info` | The level of the log file and of the console lines: `debug`, `info` (default), `warning` or `error` |
+| `--log-dir FOLDER` | The folder of the log files (default `%USERPROFILE%\FlopShot\logs`) |
 | `--env` | Show the versions and the clock resolution, then stop |
 | `--version` | Show the version of the app, then stop |
 
