@@ -204,7 +204,7 @@ No person measured these values on a board.
 
 ## 7. Protocol version 2
 
-**Status: implemented in firmware 0.4.0, not run on hardware.** Issue #27 added the functions to the firmware. Issue #22 is the record of this specification. The text stays in this section, because other documents refer to the sections 7.1 to 7.8. Section 7.10 gives the details of firmware 0.4.0.
+**Status: implemented in firmware 0.4.0.** Firmware 0.4.0 did not run on hardware. With firmware 0.6.0, the link check of 12 December 2026 ran the `hello` record, the `clock` and `get` requests, the dump of 10 s and a `stop` during the dump on the controller board alone (section 1). The other functions of this section did not run on hardware. Issue #27 added the functions to the firmware. Issue #22 is the record of this specification. The text stays in this section, because other documents refer to the sections 7.1 to 7.8. Section 7.10 gives the details of firmware 0.4.0.
 
 The capture app needs these functions. Version 2 keeps all records of version 1. It adds commands, records and fields.
 

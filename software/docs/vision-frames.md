@@ -138,7 +138,7 @@ The same flash lights the ball for the two cameras. Thus the two images of one f
 ### 5.3 The unit frame and the physical unit
 
 The unit frame is fixed to the enclosure. It does not change when the unit moves. The aim and the level (section 6) change when the unit moves.
-The enclosure is not designed (system overview, section 4). Section 12 gives the orientation of the cameras that this document assumes.
+The enclosure has a design, version 1 ([enclosure README](../../hardware/enclosure/README.md)): an open frame that holds the two cameras and the timing and strobe board. The newest parts are camera bar revision 3 and tower revision 2. No person printed them: the unit of the owner has camera bar revision 2 and tower revision 1. Section 12 gives the orientation of the cameras that this document assumes.
 
 ## 6. Fixture frame and session calibration
 
@@ -600,7 +600,7 @@ This section tells what changes. It does not design the left-handed case.
 | Assumption | Why | Who confirms |
 | --- | --- | --- |
 | Camera B is parallel to camera A, at `t_unit_cam_b` = (0.10, 0, 0) m (baseline `b` = 0.10 m, toward the target). Used only in the optional image check of section 11.1. | A simple arrangement for a hand calculation. The decided arrangement (owner decision of 10 December 2026: 0.25 m, each camera turned toward the other) is in the vision design, section 9.11. | Camera geometry study, task V2-T6 (#74): done |
-| Each camera is installed upright: the top of the image is up in the scene. | The enclosure is not designed. The image directions of section 12 and the checks of section 6.5 use it. | Enclosure design |
+| Each camera is installed upright: the top of the image is up in the scene. | The image directions of section 12 and the checks of section 6.5 use it. The enclosure has a design (section 5.3), but a camera can be installed upside down in it. The setting `rotation` 180 then turns the image (section 4.4). | The user, at the installation of the cameras |
 | The camera and its driver do not mirror or turn the image. | The definitions of section 4 use the image as the sensor gives it. | Camera probe, issue #26 |
 | OpenGolfSim positive horizontal launch angle is to the right. | The help pages do not give the sign. Most simulator software uses this sign. | Test of section 10.2 |
 | OpenGolfSim positive spin axis is a hook (left). | The OpenGolfSim code example tells this. | Test of section 10.2 |
