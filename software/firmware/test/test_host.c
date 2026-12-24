@@ -1226,9 +1226,9 @@ static void test_records_exact(void)
                      "\"watch\":false}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
-    linkf_hello(&w, "0.6.0", 5000000, 7, 16);
+    linkf_hello(&w, "0.7.0", 5000000, 7, 16);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.6.0\",\"proto\":4,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.7.0\",\"proto\":5,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
     CHECK_STR(link_src_name(LINK_SRC_MANUAL), "manual");
     /* the record dump_gated: [time, source], oldest first; also an empty list */
     int64_t gus[3] = { 41000000, 41500000, 42000000 };
