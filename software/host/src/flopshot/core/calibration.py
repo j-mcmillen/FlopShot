@@ -440,14 +440,16 @@ class CalibrationManager:
                 f"The camera calibration {self.camera_result.calibration_id} applies to the "
                 "cameras."
             )
-        self._link_if_checked()
+        if self._link_if_checked() or self.camera_problem != before:
+            self.core.live_calibration_changed()
 
-    def _link_if_checked(self) -> None:
+    def _link_if_checked(self) -> bool:
         """Write the calibration into session.json (``calibration_id``) when at least one
-        camera reported its rotation and the calibration applies (review I1 of #201)."""
+        camera reported its rotation and the calibration applies (review I1 of #201). True if
+        it gave the write to the storage writer."""
         cal = self.camera_calibration
         if cal is None or not self.frame_rotations() or self._linked_id == cal.calibration_id:
-            return
+            return False
         cid = cal.calibration_id
         self._linked_id = cid
         session = self.core.session
@@ -455,6 +457,7 @@ class CalibrationManager:
             "session.json calibration_id",
             lambda: update_session_calibration_info(session, cid),
         )
+        return True
 
     def frame_rotations(self) -> dict[str, int]:
         """The rotation of each camera that the camera layer reported (shot-record-format.md
@@ -480,7 +483,12 @@ class CalibrationManager:
     def reload_camera_calibration(self, calibration_id: str | None = None) -> None:
         """Read the camera calibration again (``calibration_id``, else the active one), for
         example after the calibration window made one active. The rotation check runs; the
-        session is linked to the calibration only if it applies (review I1 of #201)."""
+        session is linked to the calibration only if it applies (review I1 of #201). Then the
+        live analysis tells the calibration of the next shot again (issue #411)."""
+        self._reload_camera_calibration(calibration_id)
+        self.core.live_calibration_changed()
+
+    def _reload_camera_calibration(self, calibration_id: str | None) -> None:
         skipped: list[str] = []
         try:
             if calibration_id:
@@ -976,6 +984,7 @@ class CalibrationManager:
             if error is not None:
                 self.core.error("calibration", f"Session calibration failed: {error}")
                 self.publish(f"Session calibration error: {error}")
+                self.core.live_calibration_changed()
                 return
             res, cal_num, fdef_used, geom, cam_cal_used = outcome
             if job_epoch == self._state_epoch and res.calibration.status != "fail":
@@ -1027,6 +1036,8 @@ class CalibrationManager:
                     self.core.info("calibration", msg)
             self.publish(f"Session calibration {sc.status} ({sc.distance_m:.3f} m)")
             self._settle_old_movement_checks()
+            # Also a failed session calibration: then none applies (vision-design.md 11.1).
+            self.core.live_calibration_changed()
         elif done.tag == TAG_CAL_PRESENCE:
             self._presence_in_flight = False
             if done.error is not None:

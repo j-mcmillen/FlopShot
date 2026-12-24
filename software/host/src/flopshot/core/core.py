@@ -49,6 +49,8 @@ from flopshot.core import outputs as out
 from flopshot.core.analysis import (
     LIVE_QUEUE_LIMIT,
     LiveAnalysis,
+    LiveCalibration,
+    LiveCalibrationState,
     LiveFailed,
     LiveMessage,
     LiveWrite,
@@ -149,6 +151,10 @@ OGS_END_FLUSH_S = 1.0
 #: computer with 4 processors), and one check of the watch frames can be before it in the same
 #: job runner. A fixture solve before it can take longer: then the record does not wait for it.
 LIVE_MOVEMENT_WAIT_S = 2.0
+
+#: The name of the empty writer task before a check of the live calibration (issue #411): the
+#: analysis thread reads session.json, thus the check starts after the writes before it.
+LIVE_CHECK_TASK = "live calibration check"
 
 Record = ShotRecord | MissedRecord
 RecordConsumer = Callable[[Record], None]
@@ -347,6 +353,8 @@ class Core:
         if isinstance(live_analysis, LiveAnalysis):
             self.analysis = live_analysis
         elif live_analysis:
+            # JOIN STEP (issue #411): when LiveAnalysis has the argument, give it the store of
+            # the calibration manager: calibration_root=self.calibration.calibration_root
             self.analysis = LiveAnalysis(
                 session.folder,
                 app=self.app,
@@ -362,6 +370,12 @@ class Core:
         # The written shot records that wait for their movement check (issue #411), in the
         # sequence of their writes: record number -> folder and time limit (app clock, ns).
         self._live_held: dict[int, _HeldRecord] = {}
+        # The last LiveCalibrationStatus (issue #411): an equal one is not given again.
+        self._live_calibration: out.LiveCalibrationStatus | None = None
+        # The number of the calibration checks until now, and its value when the analysis got
+        # each record: a result with a smaller value is older than the last check.
+        self._live_checks = 0
+        self._live_checks_at: dict[int, int] = {}
         self.opengolfsim: OpenGolfSimBridge | None = (
             opengolfsim_bridge
             if opengolfsim_bridge is not None
@@ -395,6 +409,8 @@ class Core:
         if self.analysis is not None:
             # A marked ball: the warm-up of the spin step before the first shot (issue #306).
             self.analysis.ball_type(self.current.ball)
+            self._emit_live_calibration(LiveCalibration("unknown"), None)
+            self._check_live_calibration()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
 
@@ -505,6 +521,8 @@ class Core:
             self._on_live_message(item)
         elif isinstance(item, LiveFailed):
             self._on_live_failed(item)
+        elif isinstance(item, LiveCalibrationState):
+            self._on_live_calibration_state(item)
         else:
             log.warning("core: unknown input %r", type(item).__name__)
 
@@ -1243,6 +1261,8 @@ class Core:
                     self._labels_not_written(result.number, result.error or "")
             if (moved := movement_task_number(result.name)) is not None:
                 self.calibration.on_movement_written(moved)
+            elif result.name == LIVE_CHECK_TASK:
+                self._check_live_calibration()
             return
         if result.kind == "orphan":
             return  # the writer wrote the orphan_frame or error event
@@ -1339,6 +1359,7 @@ class Core:
         if text is not None:
             self.warn("analysis", text)
         if accepted:
+            self._live_checks_at[number] = self._live_checks
             return
         self._live_open.discard(number)
         # The user interface must know that no result comes for this record (issue #91).
@@ -1355,7 +1376,14 @@ class Core:
         assert number is not None
         value = result.value
         now = self.clock.now_ns()
+        checks = self._live_checks_at.pop(number, self._live_checks)
         if result.ok and isinstance(value, LiveWrite):
+            if value.calibration is not None:  # before AnalysisWritten: the state of its data
+                self._emit_live_calibration(value.calibration, number)
+                if checks < self._live_checks:
+                    # The calibration changed after the analysis got this record: its state is
+                    # possibly not the state of the next shot. Ask again.
+                    self._check_live_calibration()
             summary = value.summary
             text = f"record {number} analysis ({value.path.name}): {summary.text()}"
             self.emit(
@@ -1380,6 +1408,50 @@ class Core:
                 number, f"the live analysis result was not written: {result.error}"
             )
 
+    def live_calibration_changed(self) -> None:
+        """For the calibration manager (core thread): the camera calibration or the session
+        calibration changed (issue #411). The live analysis tells the calibration of the next
+        shot. It reads session.json: the check starts when the storage writer did the writes
+        that are in its queue now."""
+        if self.analysis is None:
+            return
+        try:
+            self._writer.submit_task(lambda: None, name=LIVE_CHECK_TASK)
+        except Exception as exc:  # the writer is closed: the session ended
+            log.info("core: no check of the live calibration: %s", exc)
+
+    def _check_live_calibration(self) -> None:
+        """Ask the analysis thread for the calibration of the next shot record. The answer is a
+        ``LiveCalibrationState``."""
+        # JOIN STEP (issue #411): call self.analysis.check_calibration() without the guard.
+        check = getattr(self.analysis, "check_calibration", None)
+        if check is not None:
+            self._live_checks += 1
+            check()
+
+    def _on_live_calibration_state(self, item: LiveCalibrationState) -> None:
+        self._emit_live_calibration(item.calibration, None)
+
+    def _emit_live_calibration(self, cal: LiveCalibration, number: int | None) -> None:
+        """The event ``LiveCalibrationStatus``, when a field other than the time and the record
+        number differs from the last one: 50 equal shots give one event."""
+        event = out.LiveCalibrationStatus(
+            self.clock.now_ns(),
+            cal.mode,
+            cal.reason_code,
+            cal.text,
+            number,
+            cal.calibration_id,
+            cal.session_calibration_id,
+        )
+        last = self._live_calibration
+        if last is not None and event == dataclasses.replace(
+            last, t_ns=event.t_ns, number=event.number
+        ):
+            return
+        self._live_calibration = event
+        self.emit(event)
+
     def _on_live_message(self, item: LiveMessage) -> None:
         self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
 
@@ -1397,6 +1469,7 @@ class Core:
         )
         self.warn("analysis", text)
         self._live_open.discard(number)
+        self._live_checks_at.pop(number, None)
         self._to_output(number, names.record_path(self.session.folder, number, names.SHOT))
 
     def _to_output(self, number: int, record_dir: Path | None) -> None:
@@ -2340,6 +2413,9 @@ _END_INPUTS: dict[type, _EndInput] = {
     WriteResult: _EndInput(Core._on_written, _EndStep.CAPTURE, live_only=True),
     LiveMessage: _EndInput(Core._on_live_message, _EndStep.CAPTURE, live_only=True),
     LiveFailed: _EndInput(Core._on_live_failed, _EndStep.CAPTURE, live_only=True),
+    LiveCalibrationState: _EndInput(
+        Core._on_live_calibration_state, _EndStep.CAPTURE, live_only=True
+    ),
     # Only the movement check of a shot record (issue #411).
     JobDone: _EndInput(Core._on_end_job, _EndStep.CAPTURE, live_only=True),
 }
