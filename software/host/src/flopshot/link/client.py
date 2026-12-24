@@ -68,7 +68,7 @@ HELLO_TIMEOUT_S = 1.0
 HELLO_TRIES = 3
 #: Number of failed clock measurements, one after the other, before "does not answer". Also
 #: the number of failed handshakes of one connection (issue #426).
-SILENT_AFTER = 3
+SILENT_AFTER = 2
 #: Start of the ``reason`` of a ``LinkDisconnected`` with ``no_answer`` True.
 NO_ANSWER_REASON = "the controller does not answer"
 
@@ -396,6 +396,7 @@ class LinkClient:
         self._no_answer_text = ""
         self._no_answer_conn = 0  # the worker asks: close, wait reconnect_s, open
         self._reconnect_conn = 0  # reconnect_now() asks: close, open at once
+        self._force_conn = 0  # with force: also if the link is ready
         self._refused = False
         # release_port(): the port stays closed and no line goes out until resume_port().
         self._released = False
@@ -470,18 +471,22 @@ class LinkClient:
         self._refused = False
         self._wake.set()
 
-    def reconnect_now(self) -> None:
+    def reconnect_now(self, force: bool = False) -> None:
         """Connect again now (design 12: connect again without a restart of the app). Does not
         wait: the reader does it.
 
         - The port is closed: open it now, not after ``reconnect_s``. Also after a
           ``LinkRefused`` (as ``retry``).
         - The port is open and the link is not ready: close the port and open it at once.
-        - The link is ready, or the port is released: no effect."""
+        - The port is open and the link is ready: no effect. With ``force``, the same as for a
+          link that is not ready. The caller makes sure that the strobe is not armed.
+        - The port is released: no effect, also with ``force``."""
         self._refused = False
         with self._lock:
             connected = self._connected
-            if connected and not self._ready.is_set():
+            if connected and (force or not self._ready.is_set()):
+                if force:
+                    self._force_conn = self._conn_id  # first: the reader has no lock here
                 self._reconnect_conn = self._conn_id
         if not connected:
             self._wake.set()
@@ -734,8 +739,10 @@ class LinkClient:
             return True
         if self._reconnect_conn == conn_id:
             self._reconnect_conn = 0
-            # The handshake possibly completed after the request: then there is no effect.
-            return self._on_lost("a new connection on request", unless_ready=True)
+            # The handshake possibly completed after the request: then there is no effect
+            # without force.
+            force = self._force_conn == conn_id
+            return self._on_lost("a new connection on request", unless_ready=not force)
         return False
 
     def _wait_reconnect(self) -> None:
