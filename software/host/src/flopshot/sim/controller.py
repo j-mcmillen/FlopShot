@@ -1,6 +1,6 @@
-"""The simulated controller: a model of firmware 0.6.1 (protocol version 4), of firmware 0.5.0
-(protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol version 2) with
-``proto=2``.
+"""The simulated controller: a model of firmware 0.7.0 (protocol version 5), of firmware 0.6.1
+(protocol version 4) with ``proto=4``, of firmware 0.5.0 (protocol version 3) with ``proto=3``,
+or of firmware 0.4.0 (protocol version 2) with ``proto=2``.
 
 THIS IS NOT THE FIRMWARE. It follows software/docs/controller-link.md (section 7) and the
 firmware README as written, and for protocol 3 the tee watcher contract (issues #53 and #54:
@@ -27,6 +27,10 @@ Protocol 4 (firmware 0.6.0, issue #162, controller link section 9) adds the sett
 and the list ``mic_blank_us`` of the ``dump`` record. The simulator has no strobe and no flash
 disturbance: no microphone edge is blanked, so these fields are always ``null``, 0 and an
 empty list.
+
+Protocol 5 (firmware 0.7.0, issue #50, controller link section 10) adds the command
+``ready extend [seconds]``: a user extension that never starts an arm. The simulators of
+protocol 4, 3 and 2 refuse this text, as the old firmware does: it changes nothing.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame`` and ``watch_late_us``, and
@@ -95,19 +99,22 @@ from flopshot.sim.records import (
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.6.1-sim"
-PROTO = 4
+FW_VERSION = "0.7.0-sim"
+PROTO = 5
+#: The firmware version of the protocol 4 simulator (``proto=4``: firmware 0.6.1).
+FW_VERSION_4 = "0.6.1-sim"
 #: The firmware version of the protocol 3 simulator (``proto=3``: firmware 0.5.0).
 FW_VERSION_3 = "0.5.0-sim"
 #: The firmware version of the protocol 2 simulator (``proto=2``: old firmware).
 FW_VERSION_2 = "0.4.0-sim"
 #: The protocol versions that the simulator has.
-PROTOS = (2, 3, 4)
+PROTOS = (2, 3, 4, 5)
 
 
 def fw_version(proto: int) -> str:
     """The simulated firmware version of a protocol version."""
-    return FW_VERSION if proto >= 4 else FW_VERSION_3 if proto == 3 else FW_VERSION_2
+    old = {2: FW_VERSION_2, 3: FW_VERSION_3, 4: FW_VERSION_4}
+    return old.get(proto, FW_VERSION)
 
 
 #: Watch frames: the time from the camera trigger to the end of the frame (the shutters
@@ -130,6 +137,8 @@ DEFAULT_ARM_S = 30
 MIN_ARM_S = 1
 MAX_ARM_S = 600
 REASON_ARM_TIME = "Refused: The arm time must be a whole number of seconds from 1 to 600."
+#: Protocol 5 (controller link section 10): ``ready extend`` in IDLE.
+REASON_EXTEND_ONLY = "Refused: An extend-only command cannot start an arm. Use 'ready [seconds]'."
 SEND_DELAY_US = 30_000  # from the end of the radar window to the records
 MAX_ACK_TEXT = 1000
 MAX_LINE = 127
@@ -236,9 +245,10 @@ class SimController:
         ``on_watch_frame``: a test hook for each watch frame (protocol 3, with ``cameras``
         only): the controller time of its camera trigger and True if it has a watch flash.
 
-        ``proto``: 4 (firmware 0.6.1, the default), 3 (firmware 0.5.0: no
-        ``mic_blank_after_us``, no ``mic_blank_us`` fields) or 2 (firmware 0.4.0: no watch
-        settings, no ``ball`` commands, no new fields).
+        ``proto``: 5 (firmware 0.7.0, the default), 4 (firmware 0.6.1: no
+        ``ready extend``), 3 (firmware 0.5.0: also no ``mic_blank_after_us``, no
+        ``mic_blank_us`` fields) or 2 (firmware 0.4.0: also no watch settings, no ``ball``
+        commands, no new fields).
 
         ``watch_late_us``: a test hook (NOT A FIRMWARE FUNCTION): the lateness (us) of the
         camera trigger of watch frame i. A frame later than a quarter period is skipped (as
@@ -258,7 +268,7 @@ class SimController:
         starts only in READY of an arm, with the gate open when it applies. ``shot_every_s``
         does not apply."""
         if proto not in PROTOS:
-            raise ValueError("proto must be 2, 3 or 4")
+            raise ValueError("proto must be 2, 3, 4 or 5")
         self.proto = proto
         self.fw = fw_version(proto)
         self.on_watch_frame = on_watch_frame
@@ -780,8 +790,9 @@ class SimController:
     def _cmd_help(self, args: list[str]) -> _Result:
         return _Result(
             True,
-            "Simulated commands: info, ready [bench|auto] [seconds], stop, disarm, trig, "
-            "get [name], set <name> <value>, clock, dump [seconds], status, shot, help"
+            f"Simulated commands: info, ready [{self._ready_forms()}] [seconds], stop, "
+            "disarm, trig, get [name], set <name> <value>, clock, dump [seconds], status, "
+            "shot, help"
             + (", ball [present|absent]" if self.proto >= 3 else ""),
         )
 
@@ -819,12 +830,19 @@ class SimController:
             True, "\n".join(console.shot_lines(state, self.ignored_triggers, self._last_shot))
         )
 
+    def _ready_forms(self) -> str:
+        """The forms of ``ready`` for the help text. Protocol 5 adds ``extend``."""
+        return "bench|auto|extend" if self.proto >= 5 else "bench|auto"
+
     def _cmd_ready(self, args: list[str]) -> _Result:
+        """``ready [seconds]``, ``ready bench``, ``ready auto`` and, from protocol 5,
+        ``ready extend``. Only the kinds "normal" and "bench" can start an arm. Before protocol
+        5, the word ``extend`` is a wrong argument: the refusals below do not change the arm."""
         kind = "normal"
-        if args and args[0] in ("bench", "auto"):
+        if args and args[0] in self._ready_forms().split("|"):
             kind, args = args[0], args[1:]
         if len(args) > 1:
-            return _Result(False, "Usage: ready [bench|auto] [seconds]")
+            return _Result(False, f"Usage: ready [{self._ready_forms()}] [seconds]")
         seconds = cfg.parse_u32(args[0], MIN_ARM_S, MAX_ARM_S) if args else DEFAULT_ARM_S
         if seconds is None:
             return _Result(False, REASON_ARM_TIME)
@@ -838,6 +856,8 @@ class SimController:
         if not self.armed:
             if kind == "auto":
                 return _Result(False, "Refused: an automatic extension cannot start an arm.")
+            if kind not in ("normal", "bench"):  # "extend": it never starts an arm
+                return _Result(False, REASON_EXTEND_ONLY)
             lo, hi = NORMAL_BANK_MV
             volts = self.bank_mv / 1000
             if kind == "normal" and not lo <= self.bank_mv <= hi:
