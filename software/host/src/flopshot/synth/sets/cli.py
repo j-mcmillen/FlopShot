@@ -9,9 +9,11 @@
 
 A run writes the sessions into ``<output>/<profile>/<set>/<distance>/`` and adds each session
 to the index ``<output>/sets.json`` with its hashes. A session that the index has is not
-written again (a stopped run continues). ``--verify`` checks the sessions of the index against
-the files, the code and the manifest. ``--write-manifest`` puts the hashes of the run into the
-manifest (for the owner of the sets, after a change of the generator).
+written again (a stopped run continues). A session folder of the set that the index does not
+have (a run that stopped during a session) stops the run with the exit status 1: remove the
+folder that the message names, then start again. ``--verify`` checks the sessions of the index
+against the files, the code and the manifest. ``--write-manifest`` puts the hashes of the run
+into the manifest (for the owner of the sets, after a change of the generator).
 
 The spin sets of Vision 8 (``plans.SPIN_SETS``; the benchmark ``flopshot-benchmark-v8`` makes
 them) can also be made with ``--set``. ``--list`` shows them. They are not in the manifest of
@@ -23,13 +25,16 @@ from __future__ import annotations
 
 import argparse
 import math
+import re
 import sys
 import time
 from collections.abc import Sequence
 from concurrent.futures import BrokenExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from flopshot.storage.names import session_folder_name
 from flopshot.synth.cli import BROKEN_WORKER, WORKERS_HELP, workers_arg, workers_default
 from flopshot.synth.constants import DISTANCE_MAX_M, DISTANCE_MIN_M
 from flopshot.synth.parallel import RenderPool
@@ -147,11 +152,43 @@ def _list() -> int:
     return 0
 
 
+#: The parts of a session folder name: the start time, and the number at the end (if any).
+_FOLDER_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6})_.*?(?:-([0-9]{1,9}))?")
+
+
+def _is_folder_of(folder_name: str, session_name: str) -> bool:
+    """True if the session writer gives the name ``folder_name`` to a session with the name
+    ``session_name``, at any start time, with or without a number (``-2``) at the end."""
+    m = _FOLDER_RE.fullmatch(folder_name)
+    if m is None:
+        return False
+    try:
+        start = datetime.strptime(m[1], "%Y-%m-%d_%H%M%S")
+    except ValueError:
+        return False
+    # The number can also be a part of the session name (``study-7``): try the two.
+    return any(
+        folder_name == session_folder_name(start, session_name, suffix)
+        for suffix in (1, int(m[2] or 1))
+    )
+
+
 def _existing(job: Job, out: Path) -> list[Path]:
+    """The session folders of ``job`` on the disk that the index does not have. A folder that
+    the index has for another key (another size or count in the same output folder) is not in
+    the list."""
     root = job.folder(out)
     if not root.is_dir():
         return []
-    return [p for p in root.iterdir() if p.is_dir() and p.name.endswith("_" + job.name)]
+    sessions = read_json(out / INDEX_FILE).get("sessions") or {}
+    known = {str(e.get("folder", "")) for e in sessions.values()}
+    return sorted(
+        p
+        for p in root.iterdir()
+        if p.is_dir()
+        and _is_folder_of(p.name, job.name)
+        and p.relative_to(out).as_posix() not in known
+    )
 
 
 def _write_jobs(
@@ -164,7 +201,12 @@ def _write_jobs(
     """Write the sessions of ``todo`` that the index does not have. Gives the exit code and the
     number of written sessions. With a pool, the workers get the tasks of the next sessions
     while a session is written (``render_ahead``)."""
-    done = [_in_index(job, out, index) for job in todo]
+    done = []
+    keys: set[str] = set()
+    for job in todo:
+        # A job that the run has two times (``--distance 0.5,0.5``) is written one time.
+        done.append(job.key in keys or _in_index(job, out, index))
+        keys.add(job.key)
     missing = [job for job, there in zip(todo, done, strict=True) if not there]
     with render_ahead(missing, pool) as renders:
         return _write_missing(todo, done, out, times, pool, renders)
@@ -188,10 +230,13 @@ def _write_missing(
         if there:
             print(f"{job.key}: in the index, not written again")
             continue
-        if _existing(job, out):
+        stale = _existing(job, out)
+        if stale:
             print(
                 f"flopshot-synth sets: {job.folder(out)} has a session {job.name} that is not "
-                "in the index (a stopped run?). Remove it, then start again.",
+                "in the index (a stopped run?). Remove it, then start again. The session "
+                f"{'folder' if len(stale) == 1 else 'folders'} to remove: "
+                f"{', '.join(p.name for p in stale)}",
                 file=sys.stderr,
             )
             return 1, written
