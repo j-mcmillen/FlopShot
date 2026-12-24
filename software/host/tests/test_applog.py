@@ -1,0 +1,351 @@
+"""The log file of the app (``flopshot.applog``, issue #423). Each log is in a temporary folder:
+never the log folder of the user."""
+
+from __future__ import annotations
+
+import faulthandler
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from flopshot import __version__, applog
+
+NOW = datetime(2026, 12, 24, 10, 15, 0, tzinfo=UTC)
+LINE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z (\w+) (\S+) ([\w.]+): (.*)")
+
+Setup = Callable[..., applog.AppLog]
+
+
+@pytest.fixture
+def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Setup]:
+    """``applog.setup`` in ``tmp_path/logs``. The log is closed at the end of the test."""
+
+    def no_default() -> Path:
+        raise AssertionError("a test must not use the log folder of the user")
+
+    monkeypatch.setattr(applog, "default_log_dir", no_default)
+
+    def make(**kwargs: Any) -> applog.AppLog:
+        return applog.setup(**{"log_dir": tmp_path / "logs", "console": False, **kwargs})
+
+    yield make
+    log = applog.current()
+    if log is not None:
+        log.close()
+
+
+def text_of(log: applog.AppLog) -> str:
+    return log.path.read_text(encoding="utf-8")
+
+
+def state() -> tuple[Any, ...]:
+    root = logging.getLogger()
+    levels = tuple(logging.getLogger(n).level for n in ("", *applog.DEBUG_LOGGERS))
+    hooks = (sys.excepthook, threading.excepthook, sys.unraisablehook)
+    return (list(root.handlers), levels, hooks, faulthandler.is_enabled())
+
+
+def test_the_default_folder_is_next_to_the_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: Path("H"))
+    assert applog.default_log_dir() == Path("H") / "FlopShot" / "logs"
+
+
+def test_the_file_name_has_the_utc_start_time_and_the_process(setup: Setup) -> None:
+    local = datetime(2026, 12, 24, 11, 15, 0, tzinfo=timezone(timedelta(hours=1)))
+    assert applog.run_file_name(local, 12) == "flopshot-20261224T101500Z-p12.log"
+    log = setup(now=NOW)
+    assert log.path == log.log_dir / f"flopshot-20261224T101500Z-p{os.getpid()}.log"
+    assert log.fault_path.name == f"flopshot-20261224T101500Z-p{os.getpid()}.fault.log"
+    assert applog.current() is log
+    assert log.files() == [log.path, log.fault_path]
+
+
+@pytest.mark.parametrize("level", ["info", "error"])
+def test_the_header_is_in_the_file_at_each_level(setup: Setup, level: str) -> None:
+    header = {"options": {"sim": True, "data_root": Path("D")}, "settings": {"setup": "a\nb"}}
+    log = setup(level=level, header=header)
+    logging.getLogger("flopshot.x").warning("after the header")
+    lines = text_of(log).splitlines()
+    found = [LINE.fullmatch(line) for line in lines]
+    assert all(found), lines
+    texts = [m[4] for m in found if m]
+    assert texts[0].startswith(f"FlopShot capture app {__version__}, commit ")
+    assert texts[1].startswith("Python 3.")
+    assert texts[2:6] == [
+        f"log level {level}",
+        "options: sim = True",
+        "options: data_root = D",
+        r"settings: setup = 'a\nb'",
+    ]
+    assert texts[6:] == (["after the header"] if level == "info" else [])
+
+
+def test_a_secret_is_not_in_the_header(setup: Setup) -> None:
+    settings = {
+        "gemini_api_key": "S1",
+        "password": "",
+        "vlm": json.dumps({"backend": "x", "api_key": "S2", "more": [{"token": "S3"}]}),
+        "tee_watch": '{"monkey": 1}',
+        "players": "Alex",
+    }
+    text = text_of(setup(header={"settings": settings}))
+    assert not re.search(r"S[123]", text)
+    assert "gemini_api_key = '<set>'" in text and "password = '<not set>'" in text
+    assert '"backend": "x"' in text and '"monkey": 1' in text and "players = 'Alex'" in text
+
+
+@pytest.mark.parametrize("level", applog.LEVELS)
+def test_the_level_selects_the_lines(setup: Setup, level: str) -> None:
+    log = setup(level=level)
+    for name in applog.LEVELS:
+        logging.getLogger("flopshot.x").log(getattr(logging, name.upper()), "line-%s", name)
+    logging.getLogger("other").debug("line-other")  # a debug line of another package never comes
+    want = list(applog.LEVELS[applog.LEVELS.index(level) :])
+    assert re.findall(r"line-(\w+)", text_of(log)) == want
+
+
+def test_an_unknown_level_is_refused(setup: Setup) -> None:
+    before = state()
+    with pytest.raises(ValueError, match="debug, info, warning, error"):
+        setup(level="loud")
+    assert state() == before
+
+
+def test_the_file_rotates_and_keeps_three_old_parts(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(applog, "MAX_BYTES", 2000)
+    log = setup()
+    for n in range(200):
+        logging.getLogger("flopshot.x").info("line %d %s", n, "x" * 50)
+    parts = [log.path, *(log.path.with_name(f"{log.path.name}.{n}") for n in (1, 2, 3))]
+    assert log.files() == [*parts, log.fault_path]
+    assert applog.run_files(log.log_dir) == [log.files()]
+    assert all(p.stat().st_size <= 2000 for p in parts)
+    kept = [int(n) for p in reversed(parts) for n in re.findall(r"line (\d+)", p.read_text())]
+    assert kept == list(range(kept[0], 200))  # the newest lines, without a hole
+    assert applog.MAX_BYTES == 2000 and len(kept) > 30
+
+
+def test_a_part_that_cannot_get_a_new_name_loses_no_line(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows: another program has the file open."""
+    monkeypatch.setattr(applog, "MAX_BYTES", 2000)
+    log = setup()
+
+    def refuse(*_args: Any) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(os, "rename", refuse)
+    for n in range(60):
+        logging.getLogger("flopshot.x").info("line %d %s", n, "x" * 50)
+    assert [int(n) for n in re.findall(r"line (\d+)", text_of(log))] == list(range(60))
+
+
+def make_run(folder: Path, day: int, pid: int = 7) -> list[Path]:
+    name = f"flopshot-202611{day:02d}T000000Z-p{pid}"
+    files = [folder / f"{name}{end}" for end in (".log", ".log.1", ".log.2", ".fault.log")]
+    for path in files:
+        path.write_text("old", encoding="utf-8")
+    return files
+
+
+def test_the_start_deletes_the_runs_older_than_the_newest_20(setup: Setup, tmp_path: Path) -> None:
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    old = [make_run(folder, day) for day in range(1, 26)]
+    others = [folder / "flopshot-notes.log", folder / "flopshot-20261101T000000Z-p7.log.bak"]
+    for path in others:
+        path.write_text("a file of the user", encoding="utf-8")
+    log = setup(now=NOW)
+    runs = applog.run_files(folder)
+    assert runs == [log.files(), *reversed(old[6:])]
+    assert len(runs) == 20
+    assert not any(p.exists() for files in old[:6] for p in files)
+    assert all(p.exists() for p in others)
+
+
+def test_a_clock_that_went_back_does_not_delete_this_run(setup: Setup, tmp_path: Path) -> None:
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    newer = [make_run(folder, day) for day in (1, 2, 3)]
+    log = setup(now=datetime(2020, 1, 1, tzinfo=UTC), keep_runs=2)
+    assert applog.run_files(folder) == [newer[2], log.files()]
+
+
+def test_run_files_without_a_folder(tmp_path: Path) -> None:
+    assert applog.run_files(tmp_path / "nothing") == []
+
+
+def raised(error: BaseException) -> tuple[Any, Any, Any]:
+    try:
+        raise error
+    except BaseException as exc:
+        return type(exc), exc, exc.__traceback__
+
+
+def test_an_error_of_the_main_thread_is_in_the_file_and_the_earlier_hook_runs(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    earlier: list[Any] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: earlier.append(args))
+    log = setup()
+    info = raised(ValueError("bad thing"))
+    sys.excepthook(*info)
+    text = text_of(log)
+    assert "CRITICAL MainThread flopshot.unexpected: Unexpected error" in text
+    assert "Traceback (most recent call last)" in text and "ValueError: bad thing" in text
+    assert earlier == [info]
+    sys.excepthook(*raised(KeyboardInterrupt()))
+    assert text_of(log) == text  # Ctrl+C is not an error
+    assert len(earlier) == 2
+
+
+def test_an_error_of_another_thread_is_in_the_file(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    earlier: list[str] = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: earlier.append(str(args.exc_value)))
+    log = setup()
+
+    def work(error: BaseException) -> None:
+        raise error
+
+    for error in (RuntimeError("in a thread"), SystemExit()):
+        thread = threading.Thread(target=work, args=(error,), name="worker-1")
+        thread.start()
+        thread.join()
+    text = text_of(log)
+    assert "CRITICAL worker-1 flopshot.unexpected: Unexpected error, the thread worker-1" in text
+    assert "RuntimeError: in a thread" in text
+    assert text.count("CRITICAL") == 1  # SystemExit is a normal end of a thread
+    assert earlier == ["in a thread", ""]
+
+
+def test_an_unraisable_error_is_in_the_file(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    earlier: list[str] = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda args: earlier.append(str(args.exc_value)))
+    log = setup()
+
+    class Bad:
+        def __del__(self) -> None:
+            raise OSError("in del")
+
+    Bad()
+    text = text_of(log)
+    assert "CRITICAL MainThread flopshot.unexpected: " in text and "Bad.__del__" in text
+    assert "OSError: in del" in text
+    assert earlier == ["in del"]
+
+
+def test_close_restores_the_state(setup: Setup) -> None:
+    before = state()
+    log = setup(level="debug", console=True)
+    assert state() != before
+    log.close()
+    assert state() == before
+    assert applog.current() is None
+    assert log.files() == [log.path]  # the empty fault file is deleted
+    assert text_of(log).endswith("End of the log.\n")
+    log.close()  # a second call does nothing
+    assert state() == before
+
+
+def test_a_second_setup_closes_the_first(setup: Setup) -> None:
+    before = state()
+    first = setup(now=NOW)
+    second = setup(now=NOW + timedelta(seconds=1))
+    logging.getLogger("flopshot.x").warning("one time")
+    assert "one time" not in text_of(first) and text_of(second).count("one time") == 1
+    first.close()
+    assert applog.current() is second
+    second.close()
+    assert state() == before
+
+
+def test_close_keeps_a_hook_that_came_later(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    earlier: list[Any] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: earlier.append(args))
+    log = setup()
+    ours = sys.excepthook
+
+    def later(*args: Any) -> None:
+        ours(*args)
+
+    sys.excepthook = later
+    log.close()
+    assert sys.excepthook is later
+    sys.excepthook(*raised(ValueError("after the close")))
+    assert len(earlier) == 1 and "after the close" not in text_of(log)
+
+
+def test_without_hooks_the_hooks_stay(setup: Setup) -> None:
+    hooks = state()[2]
+    setup(hooks=False)
+    assert state()[2] == hooks
+
+
+def test_a_folder_that_cannot_be_written_does_not_stop_the_app(
+    setup: Setup, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = state()
+    (tmp_path / "file").write_text("not a folder", encoding="utf-8")
+    log = setup(log_dir=tmp_path / "file" / "logs", console=True, level="error")
+    logging.getLogger("flopshot.x").error("still on the console")
+    err = capsys.readouterr().err
+    assert "WARNING The log file cannot be written" in err and "still on the console" in err
+    assert log.files() == []
+    log.close()
+    assert state() == before
+
+
+def test_the_console_has_the_lines_and_one_traceback(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The earlier hook prints the traceback of an unexpected error; the log line does not
+    print it one more time."""
+    screen = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", screen)
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
+    setup(console=True)
+    logging.getLogger("flopshot.x").info("hello")
+    logging.getLogger("flopshot.x").debug("too low")
+    sys.excepthook(*raised(ValueError("bad thing")))
+    text = screen.getvalue()
+    assert " INFO flopshot.x: hello" in text and "too low" not in text
+    assert text.count("ValueError: bad thing") == 1
+
+
+def test_a_start_without_a_console(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    log = setup(console=True)
+    logging.getLogger("flopshot.x").info("hello")
+    assert "hello" in text_of(log)
+
+
+def test_a_crash_of_the_process_is_in_the_fault_file(tmp_path: Path) -> None:
+    code = (
+        "import os, sys; from pathlib import Path; from flopshot import applog; "
+        "applog.setup(Path(sys.argv[1]), console=False); os.abort()"
+    )
+    src = str(Path(applog.__file__).parents[1])
+    env = dict(os.environ, PYTHONPATH=src)
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], env=env, capture_output=True, timeout=60
+    )
+    assert done.returncode != 0
+    (files,) = applog.run_files(tmp_path)
+    assert [p.name.endswith(".fault.log") for p in files] == [False, True]
+    assert "Fatal Python error: Aborted" in files[1].read_text(encoding="utf-8")
