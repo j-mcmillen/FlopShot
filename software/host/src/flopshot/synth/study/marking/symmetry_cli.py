@@ -12,7 +12,7 @@ Run in ``software/host`` with ``OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1``::
   ``views.csv`` (one row for each image) and ``turns.csv`` (one row for each wrong orientation
   with a margin of less than ``symmetry.MARGIN_MAX``).
 - ``candidates``: the same for other dot patterns (``--patterns``; a name of the pattern study,
-  ``a1-minus:3,9`` for ``a1`` without the dots 3 and 9, or a pattern file):
+  or ``a1-minus:3,9`` for ``a1`` without the dots 3 and 9):
   ``candidate_views.csv`` and ``candidate_turns.csv``.
 - ``mix``: the fit of the spin when a part of the images is wrong: ``mix.csv``.
 - ``tracker``: the real spin step on rendered images, also with a wrong anchor: ``tracker.csv``.
@@ -24,8 +24,8 @@ Run in ``software/host`` with ``OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1``::
   ``--sessions`` does not run it.
 - ``tables``: ``symmetry.md`` from the files of the folder (``all`` runs it at the end).
 
-``--size test`` is a very small run for the tests. ``--seed`` changes the views, the shots and
-the noise. The results do not depend on ``--workers`` (the times do).
+``--size test`` is a very small run for the tests (0.5 m only). ``--seed`` changes
+the views, the shots and the noise. The results do not depend on ``--workers`` (the times do).
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from flopshot.synth.study.marking import symmetry_shots as ss
 PARTS = ("turns", "candidates", "mix", "tracker", "known", "records", "tables")
 #: Size: views of a1, views of the candidates, tries of the mix, shots of the tracker (for each
 #: family, kind and distance).
-SIZES: dict[str, tuple[int, int, int, int]] = {"test": (2, 1, 1, 1), "full": (400, 60, 10, 50)}
+SIZES: dict[str, tuple[int, int, int, int]] = {"test": (1, 1, 1, 1), "full": (400, 60, 10, 50)}
 #: The dot patterns of the comparison. ``a1-6large`` is the control: section 6 of the document
 #: found that it is ambiguous, thus the search of this study must find it too.
 CANDIDATES = ("a1-small", "a1-12", "a1-6large")
@@ -416,18 +416,22 @@ def run_part(part: str, args: argparse.Namespace) -> None:
     out: Path = args.out
     n_views, n_cand, tries, shots = SIZES[args.size]
     seed, workers = args.seed, args.workers
+    distances = ms.DISTANCES_M[:1] if args.size == "test" else ms.DISTANCES_M
     if part in ("turns", "candidates"):
         names = ("a1",) if part == "turns" else tuple(args.patterns.split())
         count = n_views if part == "turns" else n_cand
-        rows, turns = sy.run_turns(names, count=count, seed=seed, workers=workers)
+        rows, turns = sy.run_turns(
+            names, count=count, distances=distances, seed=seed, workers=workers
+        )
         prefix = "" if part == "turns" else "candidate_"
         ms.write_csv(out / f"{prefix}views.csv", sy.VIEW_COLUMNS, rows)
         ms.write_csv(out / f"{prefix}turns.csv", sy.TURN_COLUMNS, turns)
     elif part == "mix":
-        rows = ss.run_mix(tries=tries, seed=seed, workers=workers)
+        small = {"flashes": (4,), "angles": (33.0,)} if args.size == "test" else {}
+        rows = ss.run_mix(tries=tries, seed=seed, workers=workers, **small)
         ms.write_csv(out / "mix.csv", ss.MIX_COLUMNS, rows)
     elif part == "tracker":
-        rows = ss.run_tracker(count=shots, seed=seed, workers=workers)
+        rows = ss.run_tracker(count=shots, distances=distances, seed=seed, workers=workers)
         ms.write_csv(out / "tracker.csv", ss.TRACKER_COLUMNS, rows)
     elif part == "tables":
         (out / "symmetry.md").write_text(tables(out), encoding="utf-8", newline="\n")

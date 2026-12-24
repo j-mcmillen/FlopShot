@@ -561,12 +561,19 @@ def run_mix_one(task: tuple[str, int, float, float, int, int]) -> dict[str, Any]
     return row
 
 
-def run_mix(*, tries: int, seed: int = sy.SEED, workers: int = 1) -> list[dict[str, Any]]:
+def run_mix(
+    *,
+    tries: int,
+    flashes: Sequence[int] = MIX_FLASHES,
+    angles: Sequence[float] = MIX_ANGLES_DEG,
+    seed: int = sy.SEED,
+    workers: int = 1,
+) -> list[dict[str, Any]]:
     tasks = [
         (p, n, a, r, k, seed)
         for p in MIX_PARTS
-        for n in MIX_FLASHES
-        for a in MIX_ANGLES_DEG
+        for n in flashes
+        for a in angles
         for r in MIX_RATES_RPM
         for k in range(tries)
     ]
@@ -731,13 +738,19 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
     return rows
 
 
-def run_tracker(*, count: int, seed: int = sy.SEED, workers: int = 1) -> list[dict[str, Any]]:
+def run_tracker(
+    *,
+    count: int,
+    distances: Sequence[float] = ms.DISTANCES_M,
+    seed: int = sy.SEED,
+    workers: int = 1,
+) -> list[dict[str, Any]]:
     """``count`` shots for each family, kind and distance."""
     tasks = [
         (f, k, d, i, seed)
         for f in FAMILIES
         for k in sy.KINDS
-        for d in ms.DISTANCES_M
+        for d in distances
         for i in range(count)
     ]
     return [r for rows in sy.parallel(run_tracker_one, tasks, workers) for r in rows]

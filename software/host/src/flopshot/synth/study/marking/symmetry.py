@@ -41,13 +41,11 @@ Words
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -59,7 +57,6 @@ from flopshot.synth.objects.marked import (
     BallPattern,
     DotSet,
     candidate_dotset,
-    load_dotset,
     tangent_turn,
 )
 from flopshot.synth.study.marking import measure as ms
@@ -87,9 +84,8 @@ CAMERAS = ("a", "b")
 
 
 def dotset(name: str) -> DotSet:
-    """A dot pattern by its name (``candidate_dotset``), by a list of the dots of ``a1`` that
-    are NOT painted (``a1-minus:3,9,18``: the numbers of the jig, from 1) or from a pattern
-    file (``*.json``)."""
+    """A dot pattern by its name (``candidate_dotset``), or by the dots of ``a1`` that
+    are NOT painted (``a1-minus:3,9,18``: the numbers of the jig, from 1)."""
     if name.startswith("a1-minus:"):
         out = {int(v) for v in name.split(":", 1)[1].split(",") if v.strip()}
         a1 = candidate_dotset("a1")
@@ -97,31 +93,12 @@ def dotset(name: str) -> DotSet:
         if not out <= set(range(1, n + 1)):
             raise ValueError(f"the dots of a1 have the numbers 1 to {n}")
         return a1.subset([i for i in range(n) if i + 1 not in out], name)
-    if name.endswith(".json"):
-        return load_dotset(name, Path(name).stem)
     return candidate_dotset(name)
 
 
 def mark_pattern(ds: DotSet) -> MarkPattern:
     """The dot set as the pattern of the analysis."""
     return MarkPattern(ds.name, ds.directions_ball, ds.radii_m)
-
-
-def dotset_json(ds: DotSet) -> str:
-    """The dot set in the format of the pattern files (each radius is a size of its own)."""
-    sizes = sorted({round(2000.0 * r, 3) for r in ds.radii_m})
-    names = {s: f"d{s:g}" for s in sizes}
-    dots = [
-        {"id": i + 1, "size": names[round(2000.0 * r, 3)], "unit": [round(float(c), 6) for c in d]}
-        for i, (d, r) in enumerate(zip(ds.directions_ball, ds.radii_m, strict=True))
-    ]
-    head = {
-        "name": ds.name,
-        "status": "a candidate of the study of issue #305, not a pattern of the jig",
-        "dot_diameter_mm": {names[s]: s for s in sizes},
-        "dots": dots,
-    }
-    return json.dumps(head, indent=1) + "\n"
 
 
 # ---------------------------------------------------------------- the images
@@ -664,7 +641,6 @@ __all__ = [
     "cluster_rows",
     "clusters",
     "dotset",
-    "dotset_json",
     "mark_pattern",
     "matched_dots",
     "run_turns",
