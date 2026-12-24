@@ -3,7 +3,7 @@ is replaced by a fake runner that gives the output lines of esptool: no hardware
 
 from __future__ import annotations
 
-import importlib.util
+import importlib.metadata
 import signal
 import sys
 import tomllib
@@ -382,17 +382,19 @@ WINDOWS_TEXTS = {
 }
 
 
-def _package_source(name: str) -> str:
-    spec = importlib.util.find_spec(name)
-    assert spec is not None and spec.origin is not None, f"{name} is not installed"
-    folder = Path(spec.origin).parent
+def _package_source(distribution: str, package: str) -> str:
+    """The source text of an installed package. The folder comes from the metadata of the
+    distribution, not from a search in ``sys.path``: the script ``pytest`` puts its own folder
+    first in ``sys.path``, and on Linux that folder has a script ``esptool.py`` (issue #396)."""
+    folder = Path(str(importlib.metadata.distribution(distribution).locate_file(package)))
+    assert (folder / "__init__.py").is_file(), f"{distribution} has no package {package}"
     return "\n".join(p.read_text("utf-8", errors="replace") for p in folder.rglob("*.py"))
 
 
 def test_each_output_text_is_in_the_source_of_esptool_or_pyserial() -> None:
     """The texts that the flasher looks for exist in esptool 5 and pyserial (no import of
     esptool: the files are read). A text that esptool no longer has is a dead text."""
-    source = _package_source("esptool") + _package_source("serial")
+    source = _package_source("esptool", "esptool") + _package_source("pyserial", "serial")
     texts = [t for _, needles in esptool_flasher._FAILURES for t in needles]
     texts += [*esptool_flasher._CONNECTED, *esptool_flasher._WRITE_STARTED]
     texts += [*esptool_flasher._VERIFIED, *esptool_flasher._RESET]
