@@ -9,13 +9,15 @@
 
 A run writes the sessions into ``<output>/<profile>/<set>/<distance>/`` and adds each session
 to the index ``<output>/sets.json`` with its hashes. A session that the index has is not
-written again (a stopped run continues). A session folder of the set that the index does not
-have (a run that stopped during a session) stops the run with the exit status 1: remove the
-folder that the message names, then start again. If the folder of a session that the run
-writes is not on the disk, the run removes its old entry from the index before it writes the
-session. ``--verify`` checks the sessions of the index
-against the files, the code and the manifest. ``--write-manifest`` puts the hashes of the run
-into the manifest (for the owner of the sets, after a change of the generator).
+written again (a stopped run continues). For each session that the run must write, the command
+looks for a folder of that session that the index does not have (a run that stopped during the
+session). Such a folder stops the run with the exit status 1: remove the folder that the
+message names, then start again. The command does not look for more folders of a session that
+the index has. If the folder of a session that the run writes is not on the disk, the run
+removes its old entry from the index before it writes the session. ``--verify`` checks the
+sessions of the index against the files, the code and the manifest. ``--write-manifest`` puts
+the hashes of the run into the manifest (for the owner of the sets, after a change of the
+generator).
 
 The spin sets of Vision 8 (``plans.SPIN_SETS``; the benchmark ``flopshot-benchmark-v8`` makes
 them) can also be made with ``--set``. ``--list`` shows them. They are not in the manifest of
