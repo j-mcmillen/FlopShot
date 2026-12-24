@@ -33,7 +33,7 @@ With the controller board, do the command (use your port name):
 
 1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
-3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. Until firmware issue #50 is done, only R and the Ready button extend the arm time: the other keys and buttons do not. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last push of R (controller setting, default 3600 s).
+3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. While the strobe is armed, each other key and button of the main window, but not Stop, also starts the arm time again (firmware 0.7.0 or later). With older firmware, only R and the Ready button do this. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last key or button that started the arm time again (controller setting, default 3600 s).
 4. To disarm the strobe, push Esc (or the button "Esc  Stop").
 
 With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
@@ -99,7 +99,7 @@ The Stop button always operates.
 | N | Type a note for the last record (the note field) |
 | Ctrl+T | Manual trigger (`trig`) |
 
-Only R and the Ready button extend the arm time. The other keys and buttons do not extend it. This rule stays until firmware issue #50 (a command that only extends the arm time) is done. Esc and the Stop button never extend it.
+With firmware 0.7.0 or later (protocol version 5), each key and each button of the main window extends the arm time while the app's normal arm runs. With older firmware, only R and the Ready button extend it. Only R and the Ready button arm the strobe. Esc and the Stop button never extend the arm time.
 
 Without a session, Esc shows "No session: the app cannot send stop." While the session ends, only Esc and the Stop button operate.
 

@@ -714,7 +714,7 @@ The shot browser:
 
 The keys operate when the main window has the focus and no text field of the main window is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
 
-Until firmware issue #50 (a command that only extends the arm time) is done, only R and the Ready button extend a normal arm. The core ignores the user activity for the arm. The automatic extension after a real shot stays (section 9).
+With firmware 0.7.0 or later (protocol version 5), the user activity extends the arm time while the app's normal arm runs. With older firmware, the core ignores the user activity for the arm: only R and the Ready button extend a normal arm. The user activity never arms. The automatic extension after a real shot stays (section 9).
 
 Rules for Esc (safety):
 

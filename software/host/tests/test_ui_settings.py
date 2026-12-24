@@ -516,11 +516,16 @@ def test_arm_time_limits_and_apply(parent: QWidget, proxy: FakeProxy) -> None:
 
 
 def test_session_tab_says_that_only_ready_extends(parent: QWidget, proxy: FakeProxy) -> None:
-    """Owner decision 1: until firmware issue #50 only R and the Ready button extend."""
+    """Issue #50: with firmware 0.7.0 each key other than Stop extends. With older firmware
+    only R and the Ready button extend. No other key arms."""
     window = open_window(parent, proxy)
     texts = [w.text() for w in window.session_tab.findChildren(type(window.message_label))]
-    assert any("Only R and the Ready button" in t and "#50" in t for t in texts)
-    assert not any("Each key" in t for t in texts)
+    (text,) = [t.replace("\n", " ") for t in texts if "arm time again" in t.replace("\n", " ")]
+    assert "each key and each button of the main window other than Stop" in text
+    assert "(firmware 0.7.0 or later)" in text
+    assert "With older firmware, only R and the Ready button start it again." in text
+    assert "Only R and the Ready button arm the strobe." in text
+    assert "#50" not in text
 
 
 def test_data_root_is_read_only(parent: QWidget, proxy: FakeProxy, tmp_path: Path) -> None:
