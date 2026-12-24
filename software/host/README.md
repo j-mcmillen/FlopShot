@@ -33,7 +33,7 @@ With the controller board, do the command (use your port name):
 
 1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
-3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. While the strobe is armed, each other key and button of the main window, but not Stop, also starts the arm time again (firmware 0.7.0 or later). With older firmware, only R and the Ready button do this. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last push of R (controller setting, default 3600 s).
+3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. While the strobe is armed, each other key and button of the main window, but not Stop, also starts the arm time again (firmware 0.7.0 or later). With older firmware, only R and the Ready button do this. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last key or button that started the arm time again (controller setting, default 3600 s).
 4. To disarm the strobe, push Esc (or the button "Esc  Stop").
 
 With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
