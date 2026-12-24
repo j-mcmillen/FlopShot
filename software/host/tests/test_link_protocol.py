@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 from helpers import EXAMPLE
@@ -174,6 +176,17 @@ def test_v4_microphone_blank_fields() -> None:
     assert isinstance(d, Dump) and d.mic_blank_us == []
     h = parse_line('@{"t":"hello","fw":"0.6.0","proto":4,"boot":5}')
     assert isinstance(h, Hello) and h.proto == 4 and 4 in KNOWN_PROTOCOLS
+
+
+def test_v6_calibration_records_are_kept() -> None:
+    # Controller link 11 (issue #132): no typed class, all the fields stay in raw.
+    assert 6 in KNOWN_PROTOCOLS
+    for line in (
+        '@{"t":"cal","ev":"end","cal":1,"frames":8,"flashes":64,"complete":true,"reason":null}',
+        '@{"t":"calframe","cal":1,"frame":0,"of":8,"camera_us":123456790,"flash_us":[1,2]}',
+    ):
+        r = parse_line(line)
+        assert isinstance(r, UnknownRecord) and r.raw == json.loads(line[1:])
 
 
 def test_unknown_type_and_unknown_fields_are_kept() -> None:

@@ -1,9 +1,11 @@
-"""Records of the controller link, protocol versions 1, 2, 3 and 4.
+"""Records of the controller link, protocol versions 1 to 6.
 
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
 version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54, version 4:
-section 9, the microphone blank of issue #162). This module only converts text: it does no
-I/O.
+section 9, the microphone blank of issue #162, version 5: section 10, no new record, version 6:
+section 11, the calibration frames of issue #132). The records ``cal`` and ``calframe`` of
+version 6 have no typed class: they are an ``UnknownRecord`` with all their fields in ``raw``.
+This module only converts text: it does no I/O.
 
 Rules that this module follows:
 
@@ -27,7 +29,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3, 4, 5)
+KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6)
 
 #: Request numbers are 1 to 999999 (section 7.1).
 REQUEST_MIN = 1

@@ -1,6 +1,7 @@
-"""The simulated controller: a model of firmware 0.7.0 (protocol version 5), of firmware 0.6.1
-(protocol version 4) with ``proto=4``, of firmware 0.5.0 (protocol version 3) with ``proto=3``,
-or of firmware 0.4.0 (protocol version 2) with ``proto=2``.
+"""The simulated controller: a model of firmware 0.8.0 (protocol version 6), of firmware 0.7.0
+(protocol version 5) with ``proto=5``, of firmware 0.6.1 (protocol version 4) with ``proto=4``,
+of firmware 0.5.0 (protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol
+version 2) with ``proto=2``.
 
 THIS IS NOT THE FIRMWARE. It follows software/docs/controller-link.md (section 7) and the
 firmware README as written, and for protocol 3 the tee watcher contract (issues #53 and #54:
@@ -32,11 +33,18 @@ Protocol 5 (firmware 0.7.0, issue #50, controller link section 10) adds the comm
 ``ready extend [seconds]``: a user extension that never starts an arm. The simulators of
 protocol 4, 3 and 2 refuse this text, as the old firmware does: it changes nothing.
 
+Protocol 6 (firmware 0.8.0, issue #132, controller link section 11) adds the command
+``calframes [frames]``: calibration frames, each with a sequence of calibration flashes, with
+the ball gate closed (``flopshot.sim.calframes``: the limits, the texts, the record). Rule R14
+is in one place, ``_cal_flash``: each calibration sequence passes it. The command never arms,
+never changes the end of the arm time and never opens the ball gate. The simulators of the
+older protocols do not know the command and do not have its settings and records.
+
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
-``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame`` and ``watch_late_us``, and
-the session player (``player``, ``flopshot.sim.play``, task V2-T7) are not functions of the
-firmware. The simulator has no strobe: a watch flash is only a count
-and the ``lit`` argument of ``on_watch_frame``.
+``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame`` and
+``watch_late_us``, and the session player (``player``, ``flopshot.sim.play``, task V2-T7) are
+not functions of the firmware. The simulator has no strobe: a watch flash is only a count and
+the ``lit`` argument of ``on_watch_frame``.
 
 Protocol 3 follows the order of firmware 0.5.0 (controller link 8.6): at the start of an arm,
 after the lock-out, ``ball absent`` and the end of ``ball_hold_s`` the ``state`` record comes
@@ -60,7 +68,8 @@ the model (a real shutter closes at the end of its exposure, also without a flas
 
 Not modelled: the refusal "The last watch frame did not end in time", a ``stop`` that arrives
 during the wait of ``ball present`` (the simulator handles the lines one after the other), the
-second decision of ``trig``, the ``late`` watch flashes and the jitter of the frames.
+second decision of ``trig``, the ``late`` watch flashes and the jitter of the frames (also of
+the calibration frames: the shutters always open after the same time).
 """
 
 from __future__ import annotations
@@ -76,6 +85,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from flopshot.link.protocol import dumps_record, parse_request
+from flopshot.sim import calframes as cal
 from flopshot.sim import console
 from flopshot.sim import settings as cfg
 from flopshot.sim.output import SimOutput
@@ -99,8 +109,10 @@ from flopshot.sim.records import (
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.7.0-sim"
-PROTO = 5
+FW_VERSION = "0.8.0-sim"
+PROTO = 6
+#: The firmware version of the protocol 5 simulator (``proto=5``: firmware 0.7.0).
+FW_VERSION_5 = "0.7.0-sim"
 #: The firmware version of the protocol 4 simulator (``proto=4``: firmware 0.6.1).
 FW_VERSION_4 = "0.6.1-sim"
 #: The firmware version of the protocol 3 simulator (``proto=3``: firmware 0.5.0).
@@ -108,12 +120,12 @@ FW_VERSION_3 = "0.5.0-sim"
 #: The firmware version of the protocol 2 simulator (``proto=2``: old firmware).
 FW_VERSION_2 = "0.4.0-sim"
 #: The protocol versions that the simulator has.
-PROTOS = (2, 3, 4, 5)
+PROTOS = (2, 3, 4, 5, 6)
 
 
 def fw_version(proto: int) -> str:
     """The simulated firmware version of a protocol version."""
-    old = {2: FW_VERSION_2, 3: FW_VERSION_3, 4: FW_VERSION_4}
+    old = {2: FW_VERSION_2, 3: FW_VERSION_3, 4: FW_VERSION_4, 5: FW_VERSION_5}
     return old.get(proto, FW_VERSION)
 
 
@@ -232,6 +244,7 @@ class SimController:
         tick_s: float = 0.002,
         on_camera_trigger: Callable[[int], None] | None = None,
         on_watch_frame: Callable[[int, bool], None] | None = None,
+        on_cal_frame: Callable[[int, int, int], None] | None = None,
         proto: int = PROTO,
         watch_late_us: Callable[[int], int] | None = None,
         stop_records_delay_s: float = STOP_RECORDS_DELAY_S,
@@ -245,7 +258,12 @@ class SimController:
         ``on_watch_frame``: a test hook for each watch frame (protocol 3, with ``cameras``
         only): the controller time of its camera trigger and True if it has a watch flash.
 
-        ``proto``: 5 (firmware 0.7.0, the default), 4 (firmware 0.6.1: no
+        ``on_cal_frame``: a test hook for each calibration frame (protocol 6, with
+        ``cameras`` only): the controller time of its camera trigger, its index from 0 and
+        the number of the command (the fields ``frame`` and ``cal`` of the record).
+
+        ``proto``: 6 (firmware 0.8.0, the default), 5 (firmware 0.7.0: no ``calframes``, no
+        settings of the calibration flashes), 4 (firmware 0.6.1: also no
         ``ready extend``), 3 (firmware 0.5.0: also no ``mic_blank_after_us``, no
         ``mic_blank_us`` fields) or 2 (firmware 0.4.0: also no watch settings, no ``ball``
         commands, no new fields).
@@ -268,10 +286,11 @@ class SimController:
         starts only in READY of an arm, with the gate open when it applies. ``shot_every_s``
         does not apply."""
         if proto not in PROTOS:
-            raise ValueError("proto must be 2, 3, 4 or 5")
+            raise ValueError("proto must be 2, 3, 4, 5 or 6")
         self.proto = proto
         self.fw = fw_version(proto)
         self.on_watch_frame = on_watch_frame
+        self.on_cal_frame = on_cal_frame
         self.watch_late_us = watch_late_us
         self.stop_records_delay_s = stop_records_delay_s
         self.stop_shot_before_ack = stop_shot_before_ack
@@ -347,6 +366,16 @@ class SimController:
         self.watch_frames_total = 0
         self.watch_flashes_total = 0
         self._radar_holdoff_us = 0  # a gated radar detection: no detection until this time
+        # Protocol 6: the calibration frames. The start times of the last calibration sequences
+        # (rule R14) stay through stop, disarm, a fault and a new arm: only a restart of the
+        # controller (this method) clears them.
+        self._cal: cal.CalRun | None = None
+        self._cal_starts: deque[int] = deque(maxlen=cal.CAL_WINDOW_MAX)
+        self._cal_no = 0
+        self._cal_flashes = 0
+        self._last_cal_camera_us: int | None = None  # also after stop and a new arm
+        self._last_flash_end_us: int | None = None  # of any flash (rule R3)
+        self._sess_mode: str | None = None  # the mode of the last arm (also after its end)
         # stop or disarm: the sequencer sends its last records at this time (us), then IDLE.
         self._idle_due_us: int | None = None
         self._idle_args: tuple[str, str] = ("", "stop")
@@ -496,6 +525,7 @@ class SimController:
                 if self.cameras:
                     w["flashes"] += 1
                     self.watch_flashes_total += 1
+                    self._flash_end(due + w["width_us"])
                 else:
                     w["no_shutter"] += 1  # no shutter signal: no watch flash
             hook = self.on_watch_frame
@@ -510,8 +540,8 @@ class SimController:
     def _update_watch(self, now: int, why: str = "disarm") -> None:
         """Start or stop the watch frames by rule R13; a ``state`` record when the pair
         (gate, watch) changes (not during a shot or the lock-out)."""
-        if self.proto < 3:
-            return
+        if self.proto < 3 or self._cal is not None:
+            return  # the calibration frames send their own records
         run = self._watch_should_run()
         started = False
         if run and not self.watch_on:
@@ -566,13 +596,7 @@ class SimController:
         now = self.clock.now_us()
         self._gate_pending = True
         self._stop_watch("ball present")
-        last = self._last_watch_frame_us
-        end = (
-            0
-            if last is None
-            else last + max(int(self.settings["trigger_high_us"]), WATCH_FRAME_END_US)
-        )
-        wait_s = max(0, end - now) / 1e6
+        wait_s = max(0, self._watch_frame_end() - now) / 1e6
 
         def open_gate() -> _Result:
             self._gate_pending = False
@@ -591,6 +615,13 @@ class SimController:
 
         return _Result(True, "", then=open_gate, wait_s=wait_s)
 
+    def _watch_frame_end(self) -> int:
+        """The end of the last watch frame (0: no watch frame)."""
+        last = self._last_watch_frame_us
+        if last is None:
+            return 0
+        return last + max(int(self.settings["trigger_high_us"]), WATCH_FRAME_END_US)
+
     def _ball_present_refusal(self) -> str:
         """The refusal texts of firmware 0.5.0 (controller link 8.6)."""
         if not self.armed:
@@ -601,6 +632,8 @@ class SimController:
             return "Refused: The ball gate is off (ball_gate 0)."
         if self.seq != "ready":
             return "Refused: A shot or the lock-out is in progress."
+        if self._cal is not None:
+            return f"Refused: {cal.REQUEST_BUSY}"
         return ""
 
     def _ball_lines(self) -> list[str]:
@@ -614,6 +647,193 @@ class SimController:
             counts=self._watch_counts(),
             gated=self.gated_triggers,
         )
+
+    # --- protocol 6: the calibration frames ----------------------------------------------------
+
+    def _flash_end(self, end_us: int) -> None:
+        self._last_flash_end_us = max(end_us, self._last_flash_end_us or 0)
+
+    def _cmd_calframes(self, args: list[str]) -> _Result:
+        """``calframes [frames]``: only a request. The sequencer triggers the frames
+        (``_cal_step``)."""
+        if self.proto < 6:
+            return _Result(False, "Unknown command 'calframes'. Type 'help'.")
+        if len(args) > 1:
+            return _Result(False, f"Refused: {cal.REQUEST_USAGE}")
+        frames = cfg.parse_u32(args[0], 1, cal.CAL_FRAMES_MAX) if args else 1
+        s = self.settings
+        gate = None
+        if self._sess_mode == "normal" and int(s["ball_gate"]) == 1:
+            gate = "open" if self.gate_open else "closed"
+        reason = cal.request_refusal(
+            # Disarmed in READY (the last records of a stop did not come yet): IDLE.
+            seq_idle=self.seq == "idle" or (self.seq == "ready" and not self.armed),
+            seq_ready=self.seq == "ready",
+            mode=self._sess_mode,
+            ball_gate=int(s["ball_gate"]),
+            gate=gate,
+            cal_running=self._cal is not None,
+            frames=frames or 0,
+            used=cal.used_in_window(self._cal_starts, self.clock.now_us()),
+        )
+        if frames is None or reason is not None:
+            return _Result(False, f"Refused: {reason}")
+        count, width, period = (int(s[n]) for n in cfg.CAL_NAMES)
+        try:
+            cfg.check_flash_pattern(count, width, period)
+        except ValueError as exc:
+            return _Result(False, f"Refused: {cal.REQUEST_SETTINGS}{exc}")
+        self._cal_no += 1
+        self._cal = cal.CalRun(self._cal_no, frames, count, width, period)
+        return _Result(True, cal.ANSWER % (frames, count, width, period))
+
+    def _cal_step(self, now: int) -> None:
+        """The calibration frames up to ``now`` (never after the end of the arm time)."""
+        run = self._cal
+        if run is None or run.halt is not None or self._idle_due_us is not None:
+            return
+        now = min(now, self._arm_end_us - 1)
+        if run.phase != "run" and not self._cal_begin(run, now):
+            return
+        while True:
+            frame = run.frame
+            if frame is None:
+                if run.triggered == run.frames:
+                    self._end_cal(None)
+                    return
+                due = run.start_us + run.triggered * cal.CAL_FRAME_PERIOD_US
+                if now < due:
+                    return
+                if now - due > cal.CAL_FRAME_LATE_MAX_US:
+                    self._end_cal(cal.END_LATE)
+                    return
+                self._cal_trigger(run, max(due, run.free_us))
+                continue
+            if frame.flash_at_us is not None and not frame.decided:
+                if now < frame.flash_at_us:
+                    return
+                frame.decided = True
+                frame.error = self._cal_flash(run, frame.flash_at_us)
+                frame.fired = frame.error is None
+            if now < frame.end_us:
+                return
+            run.free_us = frame.end_us
+            self._send_cal_frame(run)
+            if frame.error is not None:
+                self._end_cal(cal.END_REFUSED)
+                return
+
+    def _cal_begin(self, run: cal.CalRun, now: int) -> bool:
+        """The start of the frames: stop the watch frames, wait for the end of the last one,
+        then the ``cal`` start record. True when the frames run."""
+        if self.seq != "ready" or not self.armed or self._gate_value() != "closed":
+            self._end_cal(cal.END_NOT_READY)
+            return False
+        if run.phase == "request" and self.watch_on:
+            self._stop_watch("calibration")
+            run.phase, run.wait_until_us = "wait", self._watch_frame_end()
+        if run.phase == "wait":
+            if now < run.wait_until_us:
+                return False
+            self._send_state_ready()
+        run.phase, run.start_us = "run", now + cal.CAL_START_DELAY_US
+        if self._last_cal_camera_us is not None:  # frame 0 waits after an earlier command
+            earliest = self._last_cal_camera_us + cal.CAL_FRAME_PERIOD_US
+            run.start_us = max(run.start_us, earliest)
+        self._send_record(
+            {
+                "t": "cal",
+                "ev": "start",
+                "cal": run.number,
+                "frames": run.frames,
+                "start_us": run.start_us,
+                "period_us": cal.CAL_FRAME_PERIOD_US,
+                "flash": run.flash,
+                "used": cal.used_in_window(self._cal_starts, now),
+                "max": cal.CAL_WINDOW_MAX,
+                "window_s": cal.CAL_WINDOW_US // 1_000_000,
+            }
+        )
+        return True
+
+    def _cal_trigger(self, run: cal.CalRun, camera_us: int) -> None:
+        run.frame = cal.begin_frame(
+            run, camera_us, self.settings, self.bank_mv, cameras=self.cameras, proto=self.proto
+        )
+        run.triggered += 1
+        self._last_cal_camera_us = camera_us
+        hook = self.on_cal_frame
+        if hook is not None and self.cameras:
+            with contextlib.suppress(Exception):
+                hook(camera_us, run.frame.index, run.number)
+
+    def _cal_flash(self, run: cal.CalRun, at: int) -> str | None:
+        """Rule R14: one calibration sequence at ``at`` (the strobe module of the firmware,
+        ``strobe_cal_flash``). None, or the reason of a refusal. This is the only place that
+        gives calibration flashes. It does not change the arm."""
+        reason = cal.flash_refusal(
+            armed=self.armed and at < self._arm_end_us,
+            mode=self.mode,
+            seq_running=self.seq == "shot",
+            count=run.count,
+            width_us=run.width_us,
+            period_us=run.period_us,
+            now_us=at,
+            last_end_us=self._last_flash_end_us,
+            starts=self._cal_starts,
+        )
+        if reason is None:
+            self._cal_starts.append(at)
+            self._flash_end(at + (run.count - 1) * run.period_us + run.width_us)
+            self._cal_flashes += run.count
+            run.flashes += run.count
+        return reason
+
+    def _send_cal_frame(self, run: cal.CalRun) -> None:
+        frame = run.frame
+        assert frame is not None
+        run.complete = run.complete and frame.fired
+        run.frame = None
+        self._send_record(cal.frame_record(run, frame))
+
+    def _end_cal(self, reason: str | None) -> None:
+        """The ``cal`` end record (after the record of a frame that a halt cut)."""
+        run = self._cal
+        if run is None:
+            return
+        if run.frame is not None:
+            self._send_cal_frame(run)
+        self._cal = None
+        complete = reason is None and run.complete and run.triggered == run.frames
+        self._send_record(
+            {
+                "t": "cal",
+                "ev": "end",
+                "cal": run.number,
+                "frames": run.triggered,
+                "flashes": run.flashes,
+                "complete": complete,
+                "reason": reason,
+            }
+        )
+
+    def _halt_cal(self, cause: str, at: int) -> None:
+        """A halt (``cause``, records.CAUSES) during the calibration frames: no more frames
+        and no more flashes. The end records come at IDLE (``_go_idle``)."""
+        if self._cal is not None and self._cal.phase != "request":
+            self._cal_step(at)
+        run = self._cal
+        if run is None or run.halt is not None:
+            return
+        run.halt = (cause, at)
+        seq_end = self._cal_seq_end()
+        if cause in ("stop", "disarm") and seq_end is not None and at < seq_end:
+            self._console_until_us = seq_end  # strobe_disarm() waits, as in a shot
+
+    def _cal_seq_end(self) -> int | None:
+        """The end of the flash sequence of the calibration frame in progress, or None."""
+        frame = None if self._cal is None else self._cal.frame
+        return None if frame is None else frame.seq_end_us
 
     # --- commands ------------------------------------------------------------------------------
 
@@ -770,6 +990,7 @@ class SimController:
             "shot": self._cmd_shot,
             "help": self._cmd_help,
             "ball": self._cmd_ball,
+            "calframes": self._cmd_calframes,
         }.get(name)
         if handler is None:
             if name in ("pins", "bank", "arm", "flash", "hold", "flashtest", "selftest"):
@@ -792,7 +1013,9 @@ class SimController:
             True,
             f"Simulated commands: info, ready [{self._ready_forms()}] [seconds], stop, "
             "disarm, trig, get [name], set <name> <value>, clock, dump [seconds], status, "
-            "shot, help" + (", ball [present|absent]" if self.proto >= 3 else ""),
+            "shot, help"
+            + (", ball [present|absent]" if self.proto >= 3 else "")
+            + (", calframes [frames]" if self.proto >= 6 else ""),
         )
 
     def _cmd_status(self, args: list[str]) -> _Result:
@@ -807,7 +1030,7 @@ class SimController:
                 since_user_s=max(0, now - self._last_user_us) // 1_000_000,
                 bank_mv=self.bank_mv,
                 recorded_mv=self._recorded_mv,
-                flashes=self._shot_flashes + self.watch_flashes_total,
+                flashes=self._shot_flashes + self.watch_flashes_total + self._cal_flashes,
                 last_fault=self._last_fault,
             )
         )
@@ -934,6 +1157,7 @@ class SimController:
     def _arm_records(self, seconds: int) -> None:
         """The records of a new arm: protocol 3 sends the state record with the pair (gate,
         watch), then the watch start record."""
+        self._sess_mode = self.mode
         if self.proto >= 3:
             self._pair = None
             self._update_watch(self.clock.now_us())
@@ -946,6 +1170,7 @@ class SimController:
         if self.seq == "idle" and not self.armed:
             return _Result(True, "Stopped. The sequencer was in IDLE.")
         in_shot = self._halt_shot("stop")
+        self._halt_cal("stop", self.clock.now_us())
         self._disarm_soon(REASON_STOP_SHOT if in_shot else REASON_STOP, "stop")
         return _Result(
             True,
@@ -964,6 +1189,7 @@ class SimController:
             self._disarm_after_shot = True
             self._close_gate()
             return _Result(True, "Disarmed.")
+        self._halt_cal("disarm", self.clock.now_us())
         self._disarm_soon(REASON_DISARM, "disarm")
         return _Result(True, "Disarmed.")
 
@@ -1113,6 +1339,7 @@ class SimController:
         if self.seq == "shot" and self._shot is not None:
             self._send_shot(self._shot, aborted=aborted)
             self._shot = None
+        self._end_cal(reason)
         self._stop_watch("fault" if fault else why)
         self._close_gate()
         self._pair = None
@@ -1226,14 +1453,16 @@ class SimController:
             text = self._pending_fault[1]
             self._pending_fault = None
             self._fault_now(text)
+        self._cal_step(now)
         if self.armed and now >= self._arm_end_us:
+            self._halt_cal("arm_end", self._arm_end_us)
             if self.seq == "shot":
                 # The end of the arm time during a shot (issue #167): strobe_flash() refuses
                 # after it (strobe.c 369-372); the lock-out finds the disarm (shot.c 1147).
                 self._halt_shot("arm_end", self._arm_end_us)
                 self.mode = None
                 self._lockout_idle = (REASON_DISARM, False, "disarm")
-            else:
+            elif now >= (self._cal_seq_end() or 0):  # a flash sequence runs to its end
                 self._go_idle(REASON_DISARM, fault=False, aborted=False)
         if (
             self.seq == "shot"
@@ -1315,7 +1544,10 @@ class SimController:
         self._send_record(record)
         if record.get("t") == "shot":  # the command ``shot`` shows it
             self._last_shot = record
-            self._shot_flashes += len(record.get("flash_us") or [])
+            flashes = record.get("flash_us") or []
+            self._shot_flashes += len(flashes)
+            if flashes:
+                self._flash_end(int(flashes[-1]) + int(record["flash"]["width_us"]))
 
     # --- dump (section 7.6) --------------------------------------------------------------------
 
@@ -1449,6 +1681,11 @@ class SimController:
             now = self.clock.now_us()
             seq_end = None if head is None else halt_fate(head, None).seq_end_us
             planned = [] if head is None else head.get("flash_us") or []
+            self._cal_step(now)
+            cal_end = self._cal_seq_end()
+            if cal_end is not None and now < cal_end:
+                self._pending_fault = (cal_end, text)  # as in the flash sequence of a shot
+                return
             if seq_end is not None and planned[0] <= now < seq_end:
                 # The monitor waits for the strobe lock (strobe.c 456-458): it finds the
                 # fault at the end of the flash sequence.
@@ -1470,6 +1707,7 @@ class SimController:
             self._close_gate()
             self._lockout_idle = (text, True, "fault")
             return
+        self._halt_cal("fault", self.clock.now_us())
         if self.armed or self.seq != "idle":
             self._go_idle(text, fault=True, aborted=True)
 

@@ -32,7 +32,7 @@ from flopshot.firmware.esptool_flasher import (
 from flopshot.firmware.flasher import FlashError, FlashFailure
 from flopshot.firmware.update import UpdateTiming
 from flopshot.link.transport import TcpTransport
-from flopshot.sim import SimServer
+from flopshot.sim import SimServer, controller
 
 HOST = Path(__file__).resolve().parents[1]
 FAST = UpdateTiming(
@@ -110,7 +110,7 @@ def test_the_user_sees_the_change_and_can_say_no(firmware: Path, server: SimServ
         transport_factory=lambda: TcpTransport("127.0.0.1", server.port), timing=FAST,
     )  # fmt: skip
     assert code == 6 and flasher.writes == []
-    assert "Change: firmware 0.7.0-sim to firmware 0.7.0." in lines
+    assert f"Change: firmware {controller.FW_VERSION} to firmware 0.7.0." in lines
     assert any("SIMULATED" in ln for ln in lines)
     assert questions and "0.7.0" in questions[0]
     assert "stop" not in " ".join(server.controller.lines_received)
