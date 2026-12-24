@@ -23,6 +23,10 @@ flowchart LR
 
 [The system overview](docs/system-overview.md) gives the full sequence and the parts of the system.
 
+## Make a unit
+
+[The getting started guide](docs/getting-started.md) gives the sequence for a builder, from the purchase of the parts to the first shot.
+
 ## Structure of the repository
 
 FlopShot has a hardware portion and a software portion.
@@ -46,6 +50,10 @@ Each portion has its own folder, its own README file and its own documents.
 
 | Subject | Document | Contents |
 | --- | --- | --- |
+| Full system | [docs/getting-started.md](docs/getting-started.md) | Guide for a builder, in sequence: buy, print, solder, write the firmware, install the app, calibrate, connect OpenGolfSim, first shot |
+| Full system | [docs/system-bom.md](docs/system-bom.md) | The parts of the system that are not on the board |
+| Full system | [docs/what-works-today.md](docs/what-works-today.md) | The functions that work at this time, with the evidence |
+| Full system | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptom, cause, action |
 | Full system | [docs/system-overview.md](docs/system-overview.md) | Purpose, portions, parts, sequence of operation, interfaces |
 | Full system | [docs/critical-path.md](docs/critical-path.md) | Sequence of the work from the present condition to a shot in the simulator software |
 | Full system | [docs/safety.md](docs/safety.md) | Hazards |
@@ -63,8 +71,11 @@ An STE checker tool did not examine them.
 
 **WARNING: IF A FAILURE KEEPS THE INFRARED EMITTERS ON, THE RADIATION CAN BE DANGEROUS TO THE EYES AT A DISTANCE OF LESS THAN 77 MM FROM THE EMITTERS.**
 
+**WARNING: KEEP A DISTANCE OF 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES OF PERSONS AND ANIMALS.**
+
+- The rule is 100 mm or more ([safety document, section 2](docs/safety.md#2-infrared-radiation)). The distance of 77 mm is the limit in the failure condition. It is not the distance to use.
 - This failure is not probable. But you must include it when you select the position of the system.
-- Put the system where the eyes of persons and animals cannot come nearer than 77 mm to the emitters. Think of children and pets.
+- Put the system where the eyes of persons and animals cannot come nearer than 100 mm to the emitters. Think of children and pets.
 - You cannot see the radiation. A red lamp on the board ("IR ON") gives a continuous light in this condition. Disconnect the USB-C power supply if you see it.
 - [The safety document](docs/safety.md) gives the causes of this failure and the exposure values.
 
