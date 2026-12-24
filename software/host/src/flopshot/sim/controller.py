@@ -93,6 +93,7 @@ from flopshot.sim.play import halt_played_records
 from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
 from flopshot.sim.records import (
     CAMERA_DELAY_US,
+    CAUSES,
     CHUNK,
     DET_CHUNK,
     LOCKOUT_POLL_US,
@@ -163,9 +164,11 @@ REASON_DUMP_BUSY = "Refused: A dump is in progress. Wait for its dump_end record
 EVENT_RING = 64
 #: The limits of the lists of the ``dump`` and ``dump_gated`` records (link_fmt.h): with more
 #: events in the window, the firmware sends the newest. ``DUMP_IGNORED_MAX`` is the value of
-#: firmware 0.6.1; firmware 0.5.0 and 0.4.0 have ``DUMP_IGNORED_MAX_OLD`` (controller link 7.6).
+#: firmware 0.8.0; firmware 0.7.0 and 0.6.1 have ``DUMP_IGNORED_MAX_4``, firmware 0.5.0 and 0.4.0
+#: have ``DUMP_IGNORED_MAX_OLD`` (controller link 7.6).
 DUMP_MIC_MAX = 64
-DUMP_IGNORED_MAX = 30
+DUMP_IGNORED_MAX = 28
+DUMP_IGNORED_MAX_4 = 30  # protocol 4 and 5
 DUMP_IGNORED_MAX_OLD = 32
 DUMP_SHOTS_MAX = 24
 DUMP_GATED_MAX = 64
@@ -825,7 +828,10 @@ class SimController:
         run = self._cal
         if run is None or run.halt is not None:
             return
-        run.halt = (cause, at)
+        # Firmware cal_frame(): a wait ends at a stop or a disarm, so the frame has the reason of
+        # the end. After a fault or the end of the arm time, strobe_cal_flash() refuses.
+        errors = {**CAUSES, "stop": REASON_STOP, "disarm": REASON_DISARM}
+        run.halt = (errors[cause], at)
         seq_end = self._cal_seq_end()
         if cause in ("stop", "disarm") and seq_end is not None and at < seq_end:
             self._console_until_us = seq_end  # strobe_disarm() waits, as in a shot
@@ -1557,7 +1563,9 @@ class SimController:
         def cancel() -> bool:
             return gen != self._boot_gen or self._stop.is_set()
 
-        max_ignored = DUMP_IGNORED_MAX if self.proto >= 4 else DUMP_IGNORED_MAX_OLD
+        max_ignored = DUMP_IGNORED_MAX
+        if self.proto < 6:
+            max_ignored = DUMP_IGNORED_MAX_4 if self.proto >= 4 else DUMP_IGNORED_MAX_OLD
 
         def in_window(t: int) -> bool:
             return from_us <= t < to_us  # evring_window(): the end is not in the window

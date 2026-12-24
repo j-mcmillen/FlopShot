@@ -15,7 +15,6 @@ from typing import Any
 from flopshot.sim import settings as cfg
 from flopshot.sim.records import (
     CAMERA_DELAY_US,
-    CAUSES,
     NOT_ARMED,
     SHUTTER_TIMEOUT_TEXT,
     TAIL_US,
@@ -137,10 +136,12 @@ def request_refusal(
         return REQUEST_MODE
     if ball_gate != 1:
         return REQUEST_NO_GATE
-    if gate != "closed":
+    if gate == "open":
         return REQUEST_GATE_OPEN
     if not seq_ready:
         return REQUEST_SHOT
+    if gate != "closed":
+        return END_NOT_READY
     if cal_running:
         return REQUEST_BUSY
     left = max(0, CAL_WINDOW_MAX - used)
@@ -190,7 +191,8 @@ class CalRun:
     flashes: int = 0
     complete: bool = True  # each frame up to now got its flashes
     frame: CalFrame | None = None
-    #: A halt during the frames: the cause (records.CAUSES) and its time.
+    #: A halt during the frames: the ``flash_error`` of a frame that got no flash because of
+    #: it, and its time.
     halt: tuple[str, int] | None = None
 
     @property
@@ -235,13 +237,13 @@ def frame_record(run: CalRun, frame: CalFrame) -> dict[str, Any]:
     if timeout:
         error = SHUTTER_TIMEOUT_TEXT
     if run.halt is not None:
-        cause, at = run.halt
+        halt_error, at = run.halt
         cut = max(at, frame.seq_end_us or at)
         shutters = [cut_shutter(sh, cut) for sh in shutters]
         limit = int(head["camera_us"]) + int(head["settings"]["shutter_timeout_us"])
         timeout = timeout and cut >= limit
         if not frame.decided and not timeout:
-            error = CAUSES[cause]
+            error = halt_error
     flash_us = list(head["flash_us"]) if frame.fired else []
     flash = {**run.flash, "delay_us": head["flash"]["delay_us"]}
     return {

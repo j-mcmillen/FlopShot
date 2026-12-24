@@ -17,7 +17,7 @@ from flopshot.sim import calframes as cal
 from flopshot.sim import controller
 from flopshot.sim import settings as cfg
 from flopshot.sim.controller import REASON_DISARM, REASON_GATE, REASON_STOP, SimController
-from flopshot.sim.records import ARM_ENDED, FAULT_LATCHED, NOT_ARMED, SHUTTER_TIMEOUT_TEXT
+from flopshot.sim.records import ARM_ENDED, FAULT_LATCHED, SHUTTER_TIMEOUT_TEXT
 
 ANSWER_8 = "Calibration frames: 8, 8 flashes of 40 us, 1500 us apart."
 WATCH = ("watch_flash_div 2", "watch_hz 19")
@@ -221,6 +221,9 @@ def test_the_decision_never_accepts_a_wrong_state() -> None:
     common = {"seq_idle": False, "seq_ready": True, "ball_gate": 1, "gate": "closed"}
     text = cal.request_refusal(**common, mode=None, cal_running=False, frames=1, used=0)
     assert text == cal.REQUEST_MODE
+    common["gate"] = None
+    text = cal.request_refusal(**common, mode="normal", cal_running=False, frames=1, used=0)
+    assert text == cal.END_NOT_READY
 
 
 # --- the records --------------------------------------------------------------------------------
@@ -523,7 +526,7 @@ def test_stop_before_the_first_frame() -> None:
     assert not rig.hook
 
 
-@pytest.mark.parametrize(("how", "error"), [("stop", NOT_ARMED), ("disarm", NOT_ARMED)])
+@pytest.mark.parametrize(("how", "error"), [("stop", REASON_STOP), ("disarm", REASON_DISARM)])
 def test_stop_in_a_frame_before_the_flash(how: str, error: str) -> None:
     rig = Rig()
     camera = rig.start(8)["start_us"]
@@ -539,7 +542,7 @@ def test_stop_in_a_frame_before_the_flash(how: str, error: str) -> None:
         "flashes_in_exposure": False, "shutter_timeout": False, "shutter_a_seen": True,
         "shutter_b_seen": False,
     }  # fmt: skip
-    _expect_end(rig, records, 1, 0, REASON_STOP if how == "stop" else REASON_DISARM)
+    _expect_end(rig, records, 1, 0, error)
 
 
 def test_stop_in_the_flash_sequence_waits_for_its_end() -> None:

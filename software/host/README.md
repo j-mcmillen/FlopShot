@@ -931,7 +931,7 @@ The simulated controller does not model these parts of the firmware. A test that
 - The short text of the line `Last fault` of `status`. The simulated controller shows the full text of the `fault` record.
 - The refusal of an argument that is not necessary. The firmware refuses `info x`, `clock 1`, `trig 7` and `get flash_count 2`. The simulated controller accepts them.
 - The text for a command that is not known. The firmware sends "Refused: The command 'x' is not known. Type 'help'." The simulated controller sends "Unknown command 'x'. Type 'help'."
-- The small differences of the shutter times between the calibration frames, a calibration frame that starts late, and a shutter that is open longer than `shutter_timeout_us`. In the simulated controller, the shutters always open after the same time, and each camera trigger has its planned time.
+- The small differences of the shutter times between the calibration frames, and a calibration frame that starts late. In the simulated controller, the shutters always open after the same time, and each camera trigger has its planned time.
 - The time of the `shot` record with a long flash pattern or a long shutter time-out. The firmware sends the record after the last flash, and after the shutters closed or the time-out passed. The simulated controller sends it `radar_post_ms` + 30 ms after the trigger.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
