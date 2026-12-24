@@ -57,6 +57,87 @@ static void test_ready_decide(void)
     CHECK(strobe_ready_decide(false, STROBE_MODE_NONE, STROBE_READY_NORMAL, &why) == STROBE_READY_DO_REFUSE);
 }
 
+/* 0.7.0 (issue #50, controller-link.md section 10): 'ready extend' is a user extension only. It never arms. */
+static void test_ready_extend(void)
+{
+    static const char BENCH[] = "A bench arm cannot be extended.";
+    static const char UNKNOWN[] = "The arm mode of the session is not known.";
+    static const char NO_START[] = "An extend-only command cannot start an arm. Use 'ready [seconds]'.";
+    static const char AUTO_START[] = "An automatic extension cannot start an arm. Use 'ready [seconds]'.";
+    static const char MODE[] = "The arm mode cannot change. Type 'stop' first.";
+    /* the last mode is not a value of strobe_mode_t */
+    const strobe_mode_t modes[4] = { STROBE_MODE_NONE, STROBE_MODE_NORMAL, STROBE_MODE_BENCH, (strobe_mode_t)77 };
+    const char *why;
+
+    /* The values of the old forms do not change: the new value is the last one. */
+    CHECK(STROBE_READY_NORMAL == 0 && STROBE_READY_BENCH == 1 && STROBE_READY_AUTO == 2 && STROBE_READY_EXTEND == 3);
+
+    /* EXTEND, all combinations: the result and the exact text, never DO_ARM. */
+    static const char *const run_why[4] = { UNKNOWN, NULL, BENCH, UNKNOWN };
+    for (int m = 0; m < 4; m++) {
+        why = "not set";
+        strobe_ready_action_t act = strobe_ready_decide(true, modes[m], STROBE_READY_EXTEND, &why);
+        CHECK(act != STROBE_READY_DO_ARM);
+        CHECK(act == STROBE_READY_DO_REFUSE);
+        CHECK_STR(why ? why : "(NULL)", NO_START);
+        why = "not set";
+        act = strobe_ready_decide(false, modes[m], STROBE_READY_EXTEND, &why);
+        CHECK(act != STROBE_READY_DO_ARM);
+        CHECK(act == (run_why[m] == NULL ? STROBE_READY_DO_EXTEND : STROBE_READY_DO_REFUSE));
+        CHECK_STR(why ? why : "(NULL)", run_why[m] ? run_why[m] : "(NULL)");
+    }
+
+    /* The old forms, all combinations: the results and the texts of firmware 0.6.1. */
+    static const struct {
+        strobe_ready_kind_t kind;
+        strobe_ready_action_t idle;   /* IDLE: the mode has no effect */
+        const char *idle_why;
+        strobe_ready_action_t normal; /* a normal arm runs */
+        const char *normal_why;
+    } old[3] = {
+        { STROBE_READY_NORMAL, STROBE_READY_DO_ARM, NULL, STROBE_READY_DO_EXTEND, NULL },
+        { STROBE_READY_BENCH, STROBE_READY_DO_ARM, NULL, STROBE_READY_DO_REFUSE, MODE },
+        { STROBE_READY_AUTO, STROBE_READY_DO_REFUSE, AUTO_START, STROBE_READY_DO_EXTEND, NULL },
+    };
+    for (int k = 0; k < 3; k++) {
+        for (int m = 0; m < 4; m++) {
+            why = "not set";
+            CHECK(strobe_ready_decide(true, modes[m], old[k].kind, &why) == old[k].idle);
+            CHECK_STR(why ? why : "(NULL)", old[k].idle_why ? old[k].idle_why : "(NULL)");
+            bool normal = modes[m] == STROBE_MODE_NORMAL;
+            const char *want = normal ? old[k].normal_why : modes[m] == STROBE_MODE_BENCH ? BENCH : UNKNOWN;
+            why = "not set";
+            CHECK(strobe_ready_decide(false, modes[m], old[k].kind, &why) ==
+                  (normal ? old[k].normal : STROBE_READY_DO_REFUSE));
+            CHECK_STR(why ? why : "(NULL)", want ? want : "(NULL)");
+        }
+    }
+
+    /* A value that is not in the enum: refused in every state, with a reason. */
+    const int bad[4] = { -1, 4, 5, 255 };
+    for (int k = 0; k < 4; k++) {
+        for (int m = 0; m < 4; m++) {
+            for (int idle = 0; idle < 2; idle++) {
+                why = NULL;
+                CHECK(strobe_ready_decide(idle != 0, modes[m], (strobe_ready_kind_t)bad[k], &why) ==
+                      STROBE_READY_DO_REFUSE && why != NULL);
+            }
+        }
+    }
+
+    /* After a fault or at the end of the arm time the sequencer is not IDLE for a short time: the decision is
+     * DO_EXTEND, and the check of the strobe module refuses the user extension. */
+    const int64_t S = 1000000, start = 5 * S;
+    why = strobe_check_extend(false, STROBE_MODE_NORMAL, true, 300, start + S, start, 3600);
+    CHECK_STR(why ? why : "(NULL)", "The strobe is not armed.");
+    why = strobe_check_extend(false, STROBE_MODE_NONE, true, 300, start + S, start, 3600);
+    CHECK_STR(why ? why : "(NULL)", "The strobe is not armed.");
+    /* The limits of a user extension stay: 1 s to 600 s. */
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 600, start + S, start, 3600) == NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 601, start + S, start, 3600) != NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 0, start + S, start, 3600) != NULL);
+}
+
 static void test_check_extend(void)
 {
     const int64_t S = 1000000;
@@ -1788,6 +1869,7 @@ int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
     test_ready_decide();
+    test_ready_extend();
     test_check_extend();
     test_jsonw();
     test_evring();

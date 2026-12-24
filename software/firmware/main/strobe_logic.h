@@ -68,11 +68,12 @@ typedef enum {
     STROBE_MODE_BENCH,
 } strobe_mode_t;
 
-/* The three forms of the command 'ready' (controller-link.md section 7.4). */
+/* The four forms of the command 'ready' (controller-link.md section 7.4; 0.7.0: section 10). */
 typedef enum {
     STROBE_READY_NORMAL = 0,   /* ready [seconds] */
     STROBE_READY_BENCH,        /* ready bench [seconds] */
     STROBE_READY_AUTO,         /* ready auto [seconds] */
+    STROBE_READY_EXTEND,       /* ready extend [seconds] */
 } strobe_ready_kind_t;
 
 /* What the command 'ready' does. */
@@ -101,6 +102,8 @@ const char *strobe_check_arm_time(uint32_t seconds);
  * R5, controller-link.md section 7.4, the table: the decision for the command 'ready'.
  * seq_idle: the sequencer is IDLE. session_mode: the mode of the running arm session (NORMAL or BENCH); it is not
  * used when seq_idle is true. kind: the form of the command.
+ * 0.7.0 (issue #50): STROBE_READY_EXTEND is a user extension only. Its result is never STROBE_READY_DO_ARM. A kind
+ * that is not a value of strobe_ready_kind_t is refused in every state.
  * Returns the action. For STROBE_READY_DO_REFUSE, *why is the reason; otherwise *why is NULL.
  * Preconditions: why is not NULL.
  */
@@ -110,9 +113,9 @@ strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_m
 /*
  * R5, controller-link.md section 7.4: the check of one extension of the arm time.
  * armed: the strobe is armed and its arm time has not ended. mode: the arm mode. user: true for a user extension
- * ('ready [seconds]'), false for an automatic extension ('ready auto [seconds]'). seconds: the new arm time from
- * now. now_us: the time now. last_user_us: the time of the last user extension, or of the start of the arm
- * session. auto_limit_s: the setting auto_limit_s (0 disables the automatic extension).
+ * ('ready [seconds]' or 'ready extend [seconds]'), false for an automatic extension ('ready auto [seconds]').
+ * seconds: the new arm time from now. now_us: the time now. last_user_us: the time of the last user extension, or
+ * of the start of the arm session. auto_limit_s: the setting auto_limit_s (0 disables the automatic extension).
  * Returns NULL if the extension is permitted, otherwise the reason. The caller then sets the end of the arm time
  * to now_us + seconds (never more than 600 s from now), and for a user extension last_user_us = now_us.
  * An automatic extension is refused if less than 1 s remains to last_user_us + auto_limit_s (review F6).
