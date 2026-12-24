@@ -47,6 +47,11 @@ typedef struct {
      * microphone is not blanked. The radar detector does not use this setting. It changes at any time and applies
      * from the next shot (or the next watch flash or test flash). */
     uint32_t mic_blank;
+    /* 0.8.0 (controller-link.md section 11.1): the flashes of one calibration frame. The limits are those of the
+     * flashes of a shot. They change at any time and apply from the next command 'calframes'. */
+    uint32_t cal_flash_count;
+    uint32_t cal_flash_width_us;
+    uint32_t cal_flash_period_us; /* start to start */
 } settings_t;
 
 /* Upper limits of radar_pre_ms and radar_post_ms in the settings table. radar.h asserts that the radar window
@@ -81,8 +86,9 @@ void settings_ranges_json(jsonw_t *w);
  * 0.5.0: 625 (was 600) for the five new settings; the dump record keeps less than 4000 characters (link_fmt.c).
  * 0.6.0: 655 (was 625) for mic_blank_after_us; DUMP_IGNORED_MAX is 31 (was 32), so that the dump record keeps
  * less than 4000 characters.
- * 0.6.1: 680 (was 655) for mic_blank; DUMP_IGNORED_MAX is 30 (was 31), for the same reason. */
-#define SETTINGS_JSON_MAX         680u
+ * 0.6.1: 680 (was 655) for mic_blank; DUMP_IGNORED_MAX is 30 (was 31), for the same reason.
+ * 0.8.0: 775 (was 680) for the three calibration settings; DUMP_IGNORED_MAX is 28 (was 30), for the same reason. */
+#define SETTINGS_JSON_MAX         775u
 #define SETTINGS_RANGES_JSON_MAX  800u
 
 /*
