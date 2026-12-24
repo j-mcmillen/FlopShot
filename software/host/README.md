@@ -31,6 +31,12 @@ With the controller board, do the command (use your port name):
 
     uv run flopshot --port COM5
 
+Without `--sim`, `--port` and `--tcp`, the app first shows the connection page. Select the controller and the cameras there. The app stores the selection and shows it again at the next start:
+
+    uv run flopshot
+
+If you close the connection page, the app stops and no session starts.
+
 1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
 3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. Until firmware issue #50 is done, only R and the Ready button extend the arm time: the other keys and buttons do not. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last push of R (controller setting, default 3600 s).
@@ -162,6 +168,8 @@ The app writes its log lines in the console window (the terminal) where you star
 
 ### Options
 
+With `--sim`, `--port` or `--tcp`, the app does not show the connection page and does not change the stored connection. `--camera-a`, `--camera-b`, `--camera-mode` and `--no-cameras` have priority over the selection of the page, for this run only.
+
 | Option | Function |
 | --- | --- |
 | `--sim` | The simulated controller and two test cameras |
@@ -183,9 +191,9 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--env` | Show the versions and the clock resolution, then stop |
 | `--version` | Show the version of the app, then stop |
 
-The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. Without a controller option, the warning tells which options the app uses only with the simulated controller, or only without it. The app refuses `--play` without `--sim`.
 
-The app keeps the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
+The app keeps the connection (the controller, the cameras and the camera mode of the connection page), the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
 ### OpenGolfSim in the app
 
