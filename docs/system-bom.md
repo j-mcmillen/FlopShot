@@ -31,7 +31,7 @@ The assembly service installs only the surface-mount parts of the board. You buy
 | Item | Quantity | Specification | Source | Status |
 | --- | --- | --- | --- | --- |
 | The board, revision N, with the surface-mount parts installed | 1 | 99 mm x 99 mm, 4 copper layers, 1.6 mm thick, covered vias. Order it from JLCPCB with the files of `fab/rev-N/`. Do not use the files of `fab/rev-M/`. For a new order, the Standard assembly service is safer than the Economic service. | [Hardware design, section 8](../hardware/docs/hardware-design.md#8-manufacture) and [section 8.1](../hardware/docs/hardware-design.md#81-type-of-assembly); [order files](../hardware/timing-strobe-board/fab/rev-N/) | **not measured**. The owner ordered it on 6 December 2026 (Economic service). The documents tell that no board exists. |
-| Controller board | 1 | ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1. Module ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM). Two rows of 22 pins, 25.4 mm apart. Two USB-C sockets. Length 56.5 mm. The distance between the rows must agree with the sockets J2 and J3. | [Specifications, section 3.7](../hardware/docs/specifications.md#37-controller-pins); [README of revision N](../hardware/timing-strobe-board/archive/rev-N/README-rev-N.md#open-items-before-ordering), item 15 | **Used by the owner**: firmware 0.6.0 operated on it on 12 December 2026, without the board ([firmware README](../software/firmware/README.md#first-run-on-hardware)). On the board: **not measured**. |
+| Controller board | 1 | ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1. Module ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM). Two rows of 22 pins, 25.4 mm apart. Two USB-C sockets. Length 56.5 mm. The distance between the rows must agree with the sockets J2 and J3. | [Specifications, section 3.7](../hardware/docs/specifications.md#37-controller-pins); [README of revision N](../hardware/timing-strobe-board/archive/rev-N/README-rev-N.md#open-items-before-ordering), item 15 | **Used by the owner**: firmware 0.6.0 operated on it on 12 December 2026, without the timing and strobe board ([firmware README](../software/firmware/README.md#first-run-on-hardware)). On the board: **not measured**. |
 | Side radar (A1) | 1 | RFbeam K-LC2, manufacturer part K-LC2-RFB-00D, 24 GHz. JLCPCB does not have it. A search for the daughterboard found it at Digi-Key and Mouser. | [Board parts, section 4](../hardware/docs/bom.md#4-parts-that-you-must-buy-with-care); [daughterboard README, "Parts and cost"](../hardware/radar-daughterboard-klc2/README.md#parts-and-cost) | **not measured** |
 | Socket strips for the controller board (J2, J3) | 2 | 1 x 22 positions, 2.54 mm pitch, female. The strips are 8.5 mm high in the design. You can cut strips of 40 positions. No part number is selected. | [Board parts, section 4](../hardware/docs/bom.md#4-parts-that-you-must-buy-with-care); [specifications, section 3.1](../hardware/docs/specifications.md#31-mechanical) | **not measured** |
 | Pin headers J9 and J10 | 2 | 1 x 3 pins, 2.54 mm pitch, JLCPCB C49257 | [Board parts, section 6](../hardware/docs/bom.md#6-parts-list-of-the-board) | **not measured** |
@@ -98,6 +98,7 @@ You need a 3D printer. The camera bar is 300 mm long. It fits a print bed of 256
 - The enclosure has no front cover. It does not keep the eyes 100 mm from the emitters. The repository has no part for this ([enclosure README, "Status"](../hardware/enclosure/README.md#status)).
 - The folder also has the files of camera bar revision 2 and tower revision 1. They are the unit of the owner. Do not mix them with the new parts: the screw positions and the board supports are different.
 - The repository gives no quantity of filament for these parts.
+- The owner used the filters for a camera calibration, but the filter cap README tells that no person printed the cap. No document tells how the owner attached the filters.
 
 ## 6. Calibration and ball marking
 
@@ -109,10 +110,10 @@ You need a 3D printer. The camera bar is 300 mm long. It fits a print bed of 256
 | Target holder | 2 feet | `calibration-target-holder.stl`, printed two times. The repository does not give the material. | [Target holder README](../hardware/calibration-target-holder/README.md#print) | **not measured**. The README tells that no person printed it. |
 | 850 nm lamp | 1 | Continuous infrared lamp, for example an infrared illuminator of a security camera. The camera calibration with the filters needs it. The repository does not give a model, a power or a beam angle. | [Camera calibration, section 11](../software/docs/calibration.md#11-light-and-safety) | **Used by the owner** on 12 December 2026 ([enclosure README](../hardware/enclosure/README.md#measured-arrangement)). No document describes the lamp. |
 | Calibration fixture | 1 | `calibration-fixture.stl`, 210 mm x 140 mm x 95.8 mm. Print bed of 220 mm x 220 mm or larger. Matte black PLA or PETG with carbon black. | [Calibration fixture README, "Material"](../hardware/calibration-fixture/README.md#material) and ["Print"](../hardware/calibration-fixture/README.md#print) | **not measured**. No person printed it. |
-| Golf balls for the calibration fixture | 4 | New, white, all of one model. No marked balls. The software permits 42.67 mm to 42.80 mm. | [Calibration fixture README, "Parts to buy"](../hardware/calibration-fixture/README.md#parts-to-buy); [specification, section 19](../software/docs/calibration-fixture-spec.md#19-assumptions) (diameter) | **not measured** |
+| Golf balls for the calibration fixture | 4 | New, white, all of one model. No marked balls. The specification assumes a diameter of 42.67 mm to 42.80 mm. | [Calibration fixture README, "Parts to buy"](../hardware/calibration-fixture/README.md#parts-to-buy); [specification, section 19](../software/docs/calibration-fixture-spec.md#19-assumptions) (diameter) | **not measured** |
 | Circular spirit level | 1 | First value: 15 mm diameter, 8 mm high. Maximum diameter 15.5 mm. The vial is not selected. | [Calibration fixture README, "Spirit level pocket"](../hardware/calibration-fixture/README.md#spirit-level-pocket) | **not measured** |
 | Two-part epoxy adhesive | 1 | For the balls and the spirit level. The repository does not give a product. | [Calibration fixture README, "Parts to buy"](../hardware/calibration-fixture/README.md#parts-to-buy) | **not measured** |
-| Ball marking jig, half A and half B | Optional, 1 each | `ball-marking-jig-half-a.stl` and `ball-marking-jig-half-b.stl`. PLA or PETG, each colour. | [Ball marking jig README, "Files"](../hardware/ball-marking-jig/README.md#files) and ["Print"](../hardware/ball-marking-jig/README.md#print) | The owner printed them ([README, "Status"](../hardware/ball-marking-jig/README.md#status)). The marking of a ball: **not measured**. |
+| Ball marking jig, half A and half B | Optional, 1 each | `ball-marking-jig-half-a.stl` and `ball-marking-jig-half-b.stl`. PLA or PETG. The colour is not important. | [Ball marking jig README, "Files"](../hardware/ball-marking-jig/README.md#files) and ["Print"](../hardware/ball-marking-jig/README.md#print) | The owner printed them ([README, "Status"](../hardware/ball-marking-jig/README.md#status)). The marking of a ball: **not measured**. |
 | Clip for the ball marking jig, revision 2 | Optional, 2 | `ball-marking-jig-clip-r2.stl`. PLA or PETG. | The same sections | **not measured**. The owner printed an earlier clip of revision 2 (23 December 2026). No person printed the clip with the guides, which is in this file. |
 | Paint marker | Optional, 1 | Liquitex Professional paint marker, Fine, chisel nib 2 mm, water-based acrylic, carbon black (PBk7) | [Ball marking jig README](../hardware/ball-marking-jig/README.md#parts-that-the-jig-is-made-for) | **not measured**. The owner ordered it. No person measured the nib or examined the paint at 850 nm. |
 | Golf balls for the shots | The repository does not give this value. | Diameter 42.67 mm to approximately 42.8 mm. Mark them only if you want the measured spin. | [Ball marking jig README](../hardware/ball-marking-jig/README.md#parts-that-the-jig-is-made-for) | **not measured** |
@@ -120,3 +121,83 @@ You need a 3D printer. The camera bar is 300 mm long. It fits a print bed of 256
 - The jig, the clips and the marker are optional. Without a marked ball, the analysis gives an estimated spin ([critical path, section 8](critical-path.md#8-stage-4-software-iteration-with-images)).
 - The dot pattern of the jig is a first candidate. It is not the selected pattern.
 - The default board of the command `flopshot-calibrate` is not this calibration target. Give the command the file [board.json](../hardware/calibration-target/board.json) ([calibration target README, "Pattern"](../hardware/calibration-target/README.md#pattern)).
+
+## 7. Tools and materials
+
+"Necessary" in the column "Quantity": a procedure in the source uses the item and gives no other method. "Optional": you can do the work without it.
+No person did the procedures of the hardware design, sections 9 and 10, on a real board. Thus each tool for these procedures is **not measured** in that use.
+
+| Item | Quantity | Specification | Source | Status |
+| --- | --- | --- | --- | --- |
+| 3D printer | Necessary, 1 | Nozzle 0.4 mm. Print bed of 256 mm x 256 mm for the camera bar. The calibration target needs two filaments in one print. | [Enclosure README, "Print"](../hardware/enclosure/README.md#print); [ball marking jig README](../hardware/ball-marking-jig/README.md#parts-that-the-jig-is-made-for) | **Used by the owner**: Bambu Lab P1S (camera bar revision 2, calibration target, jig) |
+| Soldering iron, grounded | Necessary, 1 | For the parts of section 2 and for the inserts. The radar module is sensitive to static electricity. | [Safety, section 4](safety.md#4-static-electricity); [enclosure README, "Assemble"](../hardware/enclosure/README.md#assemble) | **not measured** |
+| Solder | Necessary | The repository does not give the type for revision N. | [Hardware design, section 9](../hardware/docs/hardware-design.md#9-procedure-install-the-parts-by-hand) | **not measured** |
+| Wrist strap | Necessary, 1 | For the work with the radar module | [Safety, section 4](safety.md#4-static-electricity) | **not measured** |
+| Crimp tool for the JST PH contacts | Necessary, 1 | The repository does not give a model. | The contacts of section 4 are crimp contacts | **not measured** |
+| Multimeter | Necessary, 1 | It measures resistance and voltage (to 15 V, and some millivolts) | [Hardware design, section 6.1](../hardware/docs/hardware-design.md#61-instruments) | The owner has one. **not measured** |
+| Laboratory power supply | Necessary, 1 | 0 V to 15 V, with an adjustable current limit (50 mA, 100 mA and 500 mA are used) | [Hardware design, section 9.2](../hardware/docs/hardware-design.md#92-polarity-check-of-the-emitters) and [section 10](../hardware/docs/hardware-design.md#10-procedure-apply-power-for-the-first-time) | The owner has one ([README of revision N](../hardware/timing-strobe-board/archive/rev-N/README-rev-N.md#what-changed-from-rev-m-rev-n)). **not measured** |
+| Logic analyser | Necessary, 1 | 8 channels, sample rate 24 MHz (4 MHz is also sufficient), inputs for 5 V or less | [Hardware design, section 6.1](../hardware/docs/hardware-design.md#61-instruments); [critical path, section 6](critical-path.md#6-stage-2-capture-firmware) | The owner has one. **not measured** |
+| Oscilloscope | Optional | Only for TP2 and TP4 | [Hardware design, section 6.1](../hardware/docs/hardware-design.md#61-instruments) | The owner has none. **not measured** |
+| USB-C meter | Optional, 1 | It shows the voltage between the power supply and J1 | [Hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply) | **not measured** |
+| Telephone with a camera | Necessary, 1 | It shows the infrared light in the polarity check | [Hardware design, section 9.2](../hardware/docs/hardware-design.md#92-polarity-check-of-the-emitters) | **not measured** |
+| Tape, a cover for the emitters, a short wire | Necessary | Tape for TP3. The cover stays on the emitters during the first power procedures. The wire goes to the right pad of R2. The repository does not give the materials. | [Hardware design, section 10](../hardware/docs/hardware-design.md#10-procedure-apply-power-for-the-first-time) | **not measured** |
+| Jumper wire | Optional, 1 | For the self test of the controller board (GPIO8 to GPIO12) and for GPIO10 to ground | [Firmware README, "Self test"](../software/firmware/README.md#self-test) | **not measured** |
+| Screwdrivers for M2 and M3 | Necessary | The model has a free space of 7 mm diameter behind each M3 screw of the bar. The repository does not give the shape of the screw heads. | [Enclosure README, "Assemble"](../hardware/enclosure/README.md#assemble); [make_enclosure.py](../hardware/enclosure/make_enclosure.py), `SCREWDRIVER_D` | **not measured** |
+| Digital caliper, 200 mm | Necessary, 1 | It measures the calibration target and the calibration fixture | [Calibration fixture README, "Parts to buy"](../hardware/calibration-fixture/README.md#parts-to-buy) | **Used by the owner**: a caliper, for the calibration target on 12 December 2026. Its length is not given. On the calibration fixture: **not measured**. |
+| Height gauge | Necessary, 1 | Each height must be correct to 0.05 mm or better | [Calibration fixture README, "Measurement procedure"](../hardware/calibration-fixture/README.md#measurement-procedure) | **not measured** |
+| Surface plate | Necessary, 1 | Granite plate or thick glass plate. The repository does not give the dimensions. | The same section | **not measured** |
+| Reference spirit level | Necessary, 1 | It shows that the surface is horizontal when you bond the spirit level | [Calibration fixture README, "Assembly"](../hardware/calibration-fixture/README.md#assembly) | **not measured** |
+| Straight edge | Necessary, 1 | It examines the calibration target along its two diagonals | [Calibration target README, "Checks after the print"](../hardware/calibration-target/README.md#checks-after-the-print) | **not measured** |
+| Tape measure | Necessary, 1 | It measures from the enclosure to the target holder | [Target holder README, "Use"](../hardware/calibration-target-holder/README.md#use) | **not measured** |
+| Isopropyl alcohol, lens tissue | Necessary | For the filters and for the balls before you mark them | [Filter cap README, "Assemble"](../hardware/filter-cap/README.md#assemble); [ball marking jig README, "Use"](../hardware/ball-marking-jig/README.md#use) | **not measured** |
+| Aluminium foil | Necessary | For the check of the filter cap | [Filter cap README, "Checks"](../hardware/filter-cap/README.md#checks) | **not measured** |
+| Net or screen that stops the ball | Necessary, 1 | The repository does not give the dimensions. | [Safety, section 6](safety.md#6-golf) | **not measured** |
+| Mat and tee | 1 each | With the unit on the floor, a mat 30 mm thick puts the cameras 100 mm above the mat. The repository does not give a mat or a tee. | [Enclosure README, "Geometry"](../hardware/enclosure/README.md#geometry) | **not measured** |
+
+Do not use cyanoacrylate adhesive near the filters or the lenses ([filter cap README, "Assemble"](../hardware/filter-cap/README.md#assemble)).
+
+## 8. Computer and software
+
+| Item | Quantity | Specification | Source | Status |
+| --- | --- | --- | --- | --- |
+| Computer | 1 | Windows 10 or Windows 11, 64-bit. A screen of 1366 x 768 pixels or more ([main window](../software/host/README.md#main-window)). The app does not arm the strobe with less than 2 GB of free disk space, and gives a warning below 10 GB. The repository does not give a minimum processor, memory or graphics processor. | [Capture app design, section 4](../software/docs/capture-app-design.md#4-decisions); [capture app README, "Data folder"](../software/host/README.md#data-folder) | **Used by the owner**: a computer with Windows 10 operated the controller board (12 December 2026). With a full FlopShot unit: **not measured**. |
+| USB ports for the cameras and the controller board | 3 | The two cameras must be on two different USB host controllers. Connect each camera directly, not through a hub, if possible. | [Camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode); [capture app README, "Before you start"](../software/host/README.md#before-you-start) | Measured on 11 December 2026: on one host controller, the two cameras of the owner did not operate together at 1280 x 800 ( [capture app design, section 5](../software/docs/capture-app-design.md#5-architecture)). |
+| USB 3 card | Optional, 1 | Only if the computer has one USB host controller. The repository does not give a model. | [Camera calibration, section 5.2](../software/docs/calibration.md#52-camera-mode) | **not measured** |
+| uv | 1 | It installs Python 3.13 and the packages. The repository does not give a version. | [Capture app README, "Install"](../software/host/README.md#install-windows) | No document gives a test of a new installation: **not measured** |
+| Capture app | 1 | The files of this repository, folder `software/host` | [Capture app README](../software/host/README.md) | Tested with the simulated controller and with synthetic images. The camera tools operated with the cameras of the owner (11 December 2026). With the board: **not measured**. |
+| Controller firmware | 1 | Version 0.6.1, the merged file `flopshot-firmware-0.6.1-esp32s3.bin` of the CI build. You must be signed in to GitHub to download it. | [Firmware README, "Builds from CI"](../software/firmware/README.md#builds-from-ci) | **not measured**. Version 0.6.0 operated on the controller board alone (12 December 2026). |
+| Chrome or Edge | Optional, 1 | Only to load the firmware with the esptool-js page. The capture app can also load it. | [Firmware README, "Load the firmware without ESP-IDF"](../software/firmware/README.md#load-the-firmware-without-esp-idf) | **not measured** |
+| ESP-IDF 5.5 | Optional, 1 | Only to build the firmware yourself | [Firmware README, "Build"](../software/firmware/README.md#build) | CI builds with ESP-IDF 5.5.6. |
+| OpenGolfSim | 1 | OpenGolfSim Desktop on Windows. Version 1.21.2 was used in a test. | [OpenGolfSim output, section 2](../software/docs/opengolfsim-output.md#2-confirmed-protocol-opengolfsim-documentation-and-live-test) | Used in tests: test shots were sent to it from 9 to 11 December 2026. With a real shot: **not measured**. |
+| Slicer for the 3D printer | 1 | It must load two STL files as one object with two parts. The repository does not give a program. | [Calibration target README, "Print"](../hardware/calibration-target/README.md#print) | The owner printed parts, but no document gives the name of the program. |
+
+## 9. Parts with no value in the repository
+
+The builder needs these values. The repository does not give them.
+
+| Item | Value that is missing |
+| --- | --- |
+| Camera | The manufacturer, the product name and the seller of the cameras of the owner (0C45:636D). If they are the same product as the Innomaker U20CAM-9281M. If they are sold with a lens or with cables. |
+| Lens and filter | The manufacturer, the part number and the seller |
+| Controller board | The manufacturer, the product name and the seller. If its pin rows are soldered. |
+| The board | The number of boards in the smallest order |
+| Sockets J2 and J3, header J6 | The part number. The bill of materials tells that none is selected. |
+| Power supply | A model that a person tested. The smallest power that is sufficient. |
+| Cable, power supply to J1 | The length |
+| USB cables | The connector at the camera. The length of the three cables. |
+| Camera cable | The plug and the pitch of the two headers at the camera. The size of the wire. The length for camera bar revision 3 (it tells you to measure it on the unit). |
+| Inserts M3 and M2 | The length. The holes in the model are 10 mm (board posts), 6.5 mm (rear of the bar) and 5.5 mm (cameras) deep ([make_enclosure.py](../hardware/enclosure/make_enclosure.py)). |
+| Screws | The shape of the heads |
+| Rubber feet | The quantity and the dimensions |
+| Filament | The quantity, and a product that is dark at 850 nm (issue #134). The material of the target holder. |
+| 850 nm lamp | The model, the power and the beam angle |
+| Backing for the calibration target | The dimensions |
+| Circular spirit level | The model. The vial is not selected. |
+| Two-part epoxy adhesive | The product |
+| Surface plate | The dimensions |
+| Tools and materials | The type of the solder, the crimp tool, the cover for the emitters |
+| Net or screen, mat, tee, golf balls for the shots | The dimensions, the products and the quantity |
+| Barrier or front cover in front of the emitters | A design. The enclosure has none, and [the safety document](safety.md#2-infrared-radiation) needs the distance of 100 mm. |
+| Computer | The minimum processor, memory and graphics processor, also for OpenGolfSim |
+| USB 3 card | The model |
+| Slicer | The name of a program that a person used |
