@@ -212,6 +212,31 @@ void link_watch_stop(const link_watch_counts_t *c, const char *why)
     line_end(&w);
 }
 
+void link_cal_start(uint32_t cal, uint32_t frames, int64_t start_us, uint32_t count, uint32_t width_us,
+                    uint32_t period_us, uint32_t used)
+{
+    jsonw_t w;
+    if (!line_begin(&w)) return;
+    linkf_cal_start(&w, cal, frames, start_us, count, width_us, period_us, used);
+    line_end(&w);
+}
+
+void link_cal_end(uint32_t cal, uint32_t frames, uint32_t flashes, bool complete, const char *reason)
+{
+    jsonw_t w;
+    if (!line_begin(&w)) return;
+    linkf_cal_end(&w, cal, frames, flashes, complete, reason);
+    line_end(&w);
+}
+
+void link_calframe(uint32_t cal, uint32_t frame, uint32_t of, const shot_record_t *r)
+{
+    jsonw_t w;
+    if (!line_begin(&w)) return;
+    linkf_calframe(&w, cal, frame, of, r);
+    line_end(&w);
+}
+
 void link_state_idle(const char *reason, bool fault)
 {
     jsonw_t w;
