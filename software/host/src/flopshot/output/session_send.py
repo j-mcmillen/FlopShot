@@ -59,9 +59,10 @@ range of the OpenGolfSim output (``flopshot.output.shotvalues``: ball speed more
 most 100 m/s, VLA -10 to 60 degrees, HLA and spin axis -45 to 45 degrees, spin rate 0 to
 15000 rpm) is not sent; the line names the value.
 
-The checks of the capture (``checks.verdict``, the ball in the two cameras, the controller
-record) are a gate of the live output only. For a recorded session the analysis examined the
-images, and the value status of the result is the gate. The line of the record shows the note.
+The checks of the capture (``checks``) are not a gate, as in the live output: the analysis
+examined the images, and the value status of the result is the gate. The line of the record
+names each failed check in a note. A lost controller record is a gate of the live output only;
+the line of the record shows it as a note.
 
 ``--analyse`` first does the analysis (``flopshot.analysis.cli.run_replay``, the code of
 ``flopshot-analyse``) for each selected shot record that has no result. That analysis takes the
@@ -92,7 +93,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from flopshot.output.integration import is_eligible_record
+from flopshot.output.integration import capture_check_note, is_eligible_record
 from flopshot.output.opengolfsim import (
     DEFAULT_HOST,
     DEFAULT_PORT,
@@ -166,12 +167,10 @@ REASON_INCOMPLETE = "incomplete controller record"
 REASON_FALSE_TRIGGER = "false trigger"
 REASON_BAD_CAPTURE = "bad capture"
 REASON_MANUAL = "manual trigger"
-REASON_CHECKS_FAILED = "capture checks failed"
-REASON_NOT_SEEN = "ball not seen in both cameras"
-#: The reasons of ``is_eligible_record`` that are a gate of the live output only: the capture
-#: checks. ``is_eligible_record`` stops at the first reason, so the labels and the trigger after
-#: it are examined here again. Each other reason refuses the record.
-LIVE_ONLY_REASONS = (REASON_INCOMPLETE, REASON_CHECKS_FAILED, REASON_NOT_SEEN)
+#: The reasons of ``is_eligible_record`` that are a gate of the live output only: the lost
+#: controller record. ``is_eligible_record`` stops at the first reason, so the labels and the
+#: trigger after it are examined here again. Each other reason refuses the record.
+LIVE_ONLY_REASONS = (REASON_INCOMPLETE,)
 
 SHOT_TRIGGERS = ("radar", "mic")
 """The values of ``trigger`` that are a shot (shot record format, section 4: ``"radar"``,
@@ -318,12 +317,13 @@ def _trigger_refusal(record: ShotRecord) -> str | None:
 
 def _record_gate(record: ShotRecord) -> tuple[str | None, str]:
     """``(reason, note)``: the reason why the record is never sent (None: it can be sent), and
-    a note about a gate of the live output that does not apply to a recorded result."""
+    the notes of the record: a gate of the live output that does not apply to a recorded
+    result, and the failed capture checks."""
     ok, reason = is_eligible_record(record)
     if not ok and reason not in LIVE_ONLY_REASONS:
         return reason, ""
-    # is_eligible_record stopped at a capture check (or passed): examine the labels and the
-    # trigger here with the rule of this command.
+    # is_eligible_record stopped at the lost controller record (or passed): examine the labels
+    # and the trigger here with the rule of this command.
     if record.labels.false_trigger:
         return REASON_FALSE_TRIGGER, ""
     if record.labels.bad_capture:
@@ -331,9 +331,11 @@ def _record_gate(record: ShotRecord) -> tuple[str | None, str]:
     refusal = _trigger_refusal(record)
     if refusal is not None:
         return refusal, ""
-    if ok:
-        return None, ""
-    return None, f"capture checks: {reason} (a gate of the live output only)"
+    notes = [] if ok else [f"capture checks: {reason} (a gate of the live output only)"]
+    check_note = capture_check_note(record)
+    if check_note is not None:
+        notes.append(check_note)
+    return None, "; ".join(notes)
 
 
 def _value(shot: Mapping[str, Any], key: str) -> tuple[Any, str]:

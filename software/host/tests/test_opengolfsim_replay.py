@@ -461,7 +461,7 @@ def test_the_capture_checks_are_not_a_gate_for_a_recorded_result(
         assert _run(session, *SEND_ALL, "--records", "1", port=server.port) == 0
     out = capsys.readouterr().out
     assert len(server.messages) == 1
-    assert "capture checks: ball not seen in both cameras (a gate of the live output only)" in out
+    assert "; capture check failed: ball_seen_" in out
 
 
 # ---------------------------------------------------------------- dry run, errors, the session
@@ -708,7 +708,6 @@ def test_the_reason_texts_of_is_eligible_record_are_the_ones_this_command_reads(
         clock=None,
         press_utc=base.created_utc,
     )
-    passed = {"verdict": "pass"}
     cases = [
         (missed, session_send.REASON_MISSED),
         (object(), session_send.REASON_NOT_SHOT),
@@ -716,24 +715,17 @@ def test_the_reason_texts_of_is_eligible_record_are_the_ones_this_command_reads(
         (changed(labels=Labels(false_trigger=True)), session_send.REASON_FALSE_TRIGGER),
         (changed(labels=Labels(bad_capture=True)), session_send.REASON_BAD_CAPTURE),
         (changed(trigger="manual"), session_send.REASON_MANUAL),
-        (changed(checks={"verdict": "fail"}), session_send.REASON_CHECKS_FAILED),
-        (changed(checks=passed), session_send.REASON_NOT_SEEN),
     ]
     for record, reason in cases:
         assert is_eligible_record(record) == (False, reason)
+    assert is_eligible_record(changed(checks={"verdict": "fail"})) == (True, "")
     assert session_send.REASON_MISSED == "missed record"
     assert session_send.REASON_NOT_SHOT == "not a shot record"
     assert session_send.REASON_INCOMPLETE == "incomplete controller record"
     assert session_send.REASON_FALSE_TRIGGER == "false trigger"
     assert session_send.REASON_BAD_CAPTURE == "bad capture"
     assert session_send.REASON_MANUAL == "manual trigger"
-    assert session_send.REASON_CHECKS_FAILED == "capture checks failed"
-    assert session_send.REASON_NOT_SEEN == "ball not seen in both cameras"
-    assert set(session_send.LIVE_ONLY_REASONS) == {
-        "incomplete controller record",
-        "capture checks failed",
-        "ball not seen in both cameras",
-    }
+    assert session_send.LIVE_ONLY_REASONS == ("incomplete controller record",)
 
 
 def test_a_refusal_of_opengolfsim_is_told_from_a_connection_that_failed() -> None:
