@@ -124,7 +124,8 @@ td.text { overflow-wrap: anywhere; }
 summary { cursor: pointer; }
 .steps { table-layout: fixed; width: 100%; }
 .steps th, .steps td { text-align: center; padding: 3px 2px; font-size: 13px; }
-.steps .first { background: var(--surface-2); outline: 2px solid var(--critical); }
+.steps .first { background: var(--surface-2); outline: 2px solid var(--critical);
+  outline-offset: -2px; }
 .steps small { display: block; font-weight: 600; }
 .causes { margin: 4px 0 8px; padding-left: 24px; }
 .causes li { margin: 3px 0; overflow-wrap: anywhere; }
