@@ -26,7 +26,6 @@ from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.identity import CameraIdentity, camera_identity
 from flopshot.cameras.rotation import Store
 from flopshot.firmware.update import PortIdentity, _same_port
-from flopshot.link.transport import parse_host_port
 
 if TYPE_CHECKING:
     from flopshot.ui.app import AppOptions
@@ -47,7 +46,10 @@ class Connection:
     selected controller has no usable address, or if the two cameras are the same device.
 
     The address of a controller that is not selected (for example ``port`` with ``sim``) stays
-    in the object and in the store: the page can show it again. It is not examined."""
+    in the object and in the store: the page can show it again. It is not examined.
+
+    The form ``HOST:PORT`` of ``tcp`` is examined by ``tcp_error`` of ui/app.py: only that
+    module of the user interface imports ``flopshot.link.transport`` (test_core_safety.py)."""
 
     controller: str  # "sim" | "serial" | "tcp"
     port: str | None = None
@@ -62,8 +64,8 @@ class Connection:
             raise ValueError(f"the controller must be sim, serial or tcp, not {self.controller!r}")
         if self.controller == "serial" and not (self.port and self.port.strip()):
             raise ValueError("select the serial port of the controller")
-        if self.controller == "tcp":
-            parse_host_port(self.tcp or "")
+        if self.controller == "tcp" and not (self.tcp and self.tcp.strip()):
+            raise ValueError("give the TCP address of the controller as HOST:PORT")
         if self.camera_mode not in CAMERA_MODES:
             raise ValueError(f"camera mode must be stream or trigger, not {self.camera_mode!r}")
         if self.camera_a and self.camera_b and self.camera_a.same_device(self.camera_b):
@@ -89,7 +91,8 @@ def _camera(store: Store, name: str) -> CameraIdentity | None:
 
 def load_connection(store: Store | None) -> Connection | None:
     """The stored connection. None if nothing is stored, or if a value is damaged (a warning
-    goes to the log). Never an exception."""
+    goes to the log). Never an exception. ``stored_connection`` of ui/app.py also examines the
+    form of the TCP address."""
     if store is None:
         return None
     try:

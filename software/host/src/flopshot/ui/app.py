@@ -216,6 +216,30 @@ def watch_play_end(factory: Any, window: MainWindow, interval_ms: int = 500) -> 
     return timer
 
 
+def tcp_error(text: str) -> str | None:
+    """The text for the user if ``text`` is not a good ``HOST:PORT``, else None. The connection
+    page uses it before it gives a TCP connection."""
+    from flopshot.link.transport import parse_host_port
+
+    try:
+        parse_host_port(text)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def stored_connection(store: Any) -> Connection | None:
+    """The stored connection, or None if there is none or if it is damaged (a warning goes to
+    the log)."""
+    stored = load_connection(store)
+    if stored is not None and stored.controller == "tcp":
+        error = tcp_error(stored.tcp or "")
+        if error is not None:
+            log.warning("the stored connection is damaged and is not used: %s", error)
+            return None
+    return stored
+
+
 #: Shows the connection page with the stored connection selected. Returns the connection that
 #: the user selected, or None: the user closed the page.
 AskConnection = Callable[[Connection | None], Connection | None]
@@ -253,7 +277,7 @@ def run_app(
     apply_dark_style(app)
     store = settings_store()
     if not options.sim and options.port is None and options.tcp is None:
-        connection = ask(load_connection(store))
+        connection = ask(stored_connection(store))
         if connection is None:
             return 0
         save_connection(store, connection)

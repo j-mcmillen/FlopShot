@@ -124,8 +124,7 @@ def test_nothing_stored_gives_none_without_a_warning(caplog: pytest.LogCaptureFi
         {"controller": 7},
         {"port": ""},
         {"port": ["COM5", "COM6"]},
-        {"controller": "tcp", "tcp": "localhost"},
-        {"controller": "tcp", "tcp": "h:70000"},
+        {"controller": "tcp", "tcp": ""},
         {"camera_a_kind": "name"},
         {"camera_a_kind": ""},
         {"camera_b": ""},
@@ -142,6 +141,18 @@ def test_a_damaged_value_gives_none_and_a_warning(
     with caplog.at_level(logging.WARNING):
         assert load_connection(store) is None
     assert "damaged" in caplog.text
+
+
+@pytest.mark.parametrize("tcp", ["localhost", "h:70000", "h:"])
+def test_a_damaged_tcp_address_gives_none(tcp: str, caplog: pytest.LogCaptureFixture) -> None:
+    store = DictStore()
+    save_connection(store, Connection("tcp", tcp=tcp))
+    assert "port from 1 to 65535" in (ui_app.tcp_error(tcp) or "")
+    assert ui_app.stored_connection(store) is None
+    assert "damaged" in caplog.text
+    good = Connection("tcp", tcp="127.0.0.1:7878")
+    save_connection(store, good)
+    assert ui_app.stored_connection(store) == good
 
 
 def test_a_damaged_file_gives_none(tmp_path: Path) -> None:
