@@ -948,10 +948,21 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--restart-every 60` | Restart the controller each 60 s (new `boot` value, the clock starts again near 0) |
 | `--restart-disconnect` | Close the connection at each restart, as the USB port that disappears |
 | `--fault-after 30` | Send a `fault` record 30 s after the start |
+| `--silent` | Give no answer from the start. The connection stays open. |
+| `--silent-after 30` | Give no answer from 30 s after the start. Not together with `--silent`. |
+| `--silent-for 20` | With `--silent` or `--silent-after`: answer again after 20 s |
 | `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 4. |
 | `--proto 3` | Simulate the firmware 0.5.0 (protocol version 3): no setting `mic_blank_after_us`, no fields `mic_blank_us` and `mic_blanked`. |
 
 Do the command `uv run flopshot-sim --help` for all the options.
+
+**The fault "silent"** simulates a controller that does not answer while the port stays open. While it is on, the simulated controller sends nothing: no `ack`, no record, no console text and no `dump` line. It does not close the connection, and a new connection is also silent. The lines are lost: when the fault goes off, only new lines go out. A restart of the simulated controller does not set the fault to off. To see the app lose the controller and find it again, do this command:
+
+    uv run flopshot-sim --silent-after 30 --silent-for 20
+
+A test sets the fault with the field `silent` of `SimFaults`, also while the simulated controller runs.
+
+Known limit: the simulated controller still reads and executes the commands. Only the answers are lost. For example, a `ready` that it receives while it is silent arms it. Thus the fault does not simulate a firmware that stopped.
 
 ### Replay of a link.log file
 
