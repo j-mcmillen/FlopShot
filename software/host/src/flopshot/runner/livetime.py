@@ -2123,6 +2123,7 @@ def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
                     "app_cpu_ms": _median(
                         [sum(r["app_cpu_ms"].values()) for r in rows if "app_cpu_ms" in r]
                     ),
+                    "app_threads_cpu_ms": _thread_medians(rows),
                     "different_results": sum(1 for a, b in shots if b and a != b[0].get("shot")),
                     "blas_threads": sorted(set(blas)),
                     "pool_ms": _median([j["pool_ms"] for j in mine if j["variant"] == name]),
@@ -2135,6 +2136,18 @@ def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
 def _median(values: Iterable[float | None]) -> float | None:
     data = [v for v in values if v is not None]
     return round(percentile(data, 50), 1) if data else None
+
+
+def _thread_medians(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+    """The median processor time in one calculation of each thread of the app (ms), the largest
+    first; without the threads below 0.1 ms."""
+    names = {name for r in rows for name in r.get("app_cpu_ms") or {}}
+    medians = {
+        name: _median([(r.get("app_cpu_ms") or {}).get(name, 0.0) for r in rows]) or 0.0
+        for name in names
+    }
+    kept = sorted(((v, n) for n, v in medians.items() if v >= 0.1), reverse=True)
+    return {n: v for v, n in kept}
 
 
 def compare_markdown(report: Mapping[str, Any]) -> str:
@@ -2204,6 +2217,17 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
             f"| {r['session']} | {r['variant']} | {cells} | {_ms(r['cpu_ms'])} "
             f"| {_text(r['app_cpu_ms'])} | {_text(r['pool_ms'])} |"
         )
+    out += [
+        "",
+        "## The threads of the app (processor time in one calculation, median, ms)",
+        "",
+        "The threads `sim-...` are the simulated controller: the real app does not have them.",
+        "",
+    ]
+    for r in report["table"]:
+        if VARIANTS[r["variant"]].kind != "offline":
+            names = ", ".join(f"{n} {v:g}" for n, v in r["app_threads_cpu_ms"].items())
+            out.append(f"- {r['session']}, `{r['variant']}`: {names or 'none'}.")
     out += ["", "## The variants", ""]
     out += [f"- `{name}`: {VARIANTS[name].text}." for name in report["variants"]]
     out += [

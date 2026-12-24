@@ -294,6 +294,23 @@ The total is the sum of the stages. Not in the total:
 
     uv run python -m flopshot.runner.livetime --set spin-placed --set full-irons --profile measured --note "no other program"
 
+**Live against offline (issue #325).** With `--compare` the tool does not make the report of issue #93. It measures the calculation of the same records live and offline, in turn, to find why a shot is slower in the live analysis. It sends nothing to OpenGolfSim. The command for the issue:
+
+    uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --set full-irons:12 --profile measured --note "no other program"
+
+Each variant of each round runs in a new Python process. The first live run of a session writes the played records; the offline variants calculate these records with the same functions of the live analysis and write no file into the session. The first shot of each process does not count. The even rounds have the reversed sequence.
+
+| Variant | What runs |
+| --- | --- |
+| `live` | The app plays the session, a shot each `--every` seconds (default with `--compare`: 4) |
+| `offline` | No app, the records one after the other |
+| `offline-pause` | As `offline`, with the pause of `live` between two records (an idle processor) |
+| `app-threads` | As `offline`, in a process with a started app that gets no shot (the threads of the app) |
+| `live-blas1`, `offline-blas1` | As `live` and `offline`, with one thread in the BLAS library |
+| `live-workers1`, `offline-workers1` | As `live` and `offline`, the spin step without its thread pool |
+
+Options: `--rounds N` (default 2), `--variants NAMES` (names with commas; `live` and `offline` always run), and `--set`, `--sessions`, `--every`, `--output`, `--note` as above. The report is `live-compare.md` and `live-compare.json` in the output folder; the text is also on the console. It has the time of the calculation, the difference from `offline` for the same record, the times of the parts (the detector, and the parts of the spin step), the processor time of the threads of the app and the number of BLAS threads. The threads `sim-...` are the simulated controller: the real app does not have them. "Different results" counts the shots whose values are not the same as offline (with another number of BLAS threads the last digits can be different). The exit code is 1 if the run was stopped.
+
 The tool has no hook in the app. Stages 1, 2 and 7 use the public events of the app. For the stages 3 to 6 the tool puts a wrapper around two functions of the `LiveAnalysis` object of its own app (`_one` and `_submit_write`); the wrappers only take times. `analysis.json` has no new field. The report also compares its times with the file: `created_utc` minus `times.impact_utc`.
 
 **How to read the report.** The top gives the result word, the computer (processor, cores, memory, system, Python; no name of the computer or of the user), the load of all the processor cores during the run, your note, the commit and the versions of the analysis. Then:
