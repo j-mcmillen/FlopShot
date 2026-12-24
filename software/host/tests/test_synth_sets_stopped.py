@@ -206,10 +206,39 @@ def test_another_count_in_the_same_output_folder_does_not_stop_the_run(tmp_path:
     assert len(_index(tmp_path)["sessions"]) == 2
 
 
-def test_a_distance_that_is_given_two_times_is_written_one_time(tmp_path: Path) -> None:
-    args = [a if a != "0.5" else "0.5,0.5" for a in ONE_SHOT]
+@pytest.mark.parametrize("repeated", ["distance", "set"])
+def test_a_job_that_is_given_two_times_is_written_one_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], repeated: str
+) -> None:
+    value = {"distance": "0.5", "set": "difficult-out"}[repeated]
+    args = [a if a != value else f"{value},{value}" for a in ONE_SHOT]
+    key = _job(sets=["difficult-out"], distances=[0.5]).key
+    again = f"{key}: given more than one time in this command, used one time"
     assert _run(tmp_path, *args) == 0
+    text = capsys.readouterr().out
+    assert again in text and "in the index" not in text and "1 sessions written" in text
     assert len(_folders(tmp_path)) == 1
+    # The session is in the index now: one line for each of the two facts.
+    assert _run(tmp_path, *args) == 0
+    text = capsys.readouterr().out
+    assert again in text and f"{key}: in the index, not written again" in text
+
+
+@pytest.mark.usefixtures("no_write")
+@pytest.mark.parametrize(
+    ("distances", "names"),
+    [("0.5,0.501", ("0.5 m", "0.501 m")), ("0.6,0.504,0.7,0.503", ("0.504 m", "0.503 m"))],
+)
+def test_two_distances_with_the_same_key_are_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], distances: str, names: tuple[str, str]
+) -> None:
+    """The key has the distance with two decimals. The command stops before it writes."""
+    out = tmp_path / "out"
+    args = [a if a != "0.5" else distances for a in ONE_SHOT]
+    assert _run(out, *args) == 2
+    err = capsys.readouterr().err
+    assert all(name in err for name in names) and "two decimals" in err
+    assert not out.exists()
 
 
 # ---------------------------------------------------------------- folders made by hand

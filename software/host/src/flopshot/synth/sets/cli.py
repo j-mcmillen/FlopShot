@@ -42,7 +42,7 @@ from flopshot.synth.constants import DISTANCE_MAX_M, DISTANCE_MIN_M
 from flopshot.synth.parallel import RenderPool
 from flopshot.synth.session import SessionRenders
 from flopshot.synth.sets import plan as plans
-from flopshot.synth.sets.build import INDEX_FILE, Job, jobs, render_ahead, write_job
+from flopshot.synth.sets.build import INDEX_FILE, Job, distance_text, jobs, render_ahead, write_job
 from flopshot.synth.sets.manifest import (
     MANIFEST_PATH,
     add_to_index,
@@ -194,6 +194,21 @@ def _existing(job: Job, out: Path) -> list[Path]:
     )
 
 
+def _check_keys(todo: Sequence[Job]) -> None:
+    """Refuse two different jobs with the same key: the index can have only one of them. Only the
+    distance can cause this. The key has the size, the profile, the set and the session name, and
+    a run has one count and one scale, but the key has the distance with two decimals."""
+    first: dict[str, float] = {}
+    for job in todo:
+        other = first.setdefault(job.key, job.distance_m)
+        if other != job.distance_m:
+            raise ValueError(
+                f"the distances {other} m and {job.distance_m} m are the same with two decimals "
+                f"({distance_text(other)}): the sessions would have the same key. Make them in "
+                "two output folders"
+            )
+
+
 def _remove_dead_entries(job: Job, out: Path) -> None:
     """Remove from the index each entry that can have the folder of ``job`` and whose session
     folder is not on the disk (a person removed it). Do this before the session is written: the
@@ -227,13 +242,18 @@ def _write_jobs(
     """Write the sessions of ``todo`` that the index does not have. Gives the exit code and the
     number of written sessions. With a pool, the workers get the tasks of the next sessions
     while a session is written (``render_ahead``)."""
-    done = []
+    done: list[str | None] = []  # why a job is not written (None: write it)
     keys: set[str] = set()
     for job in todo:
-        # A job that the run has two times (``--distance 0.5,0.5``) is written one time.
-        done.append(job.key in keys or _in_index(job, out, index))
+        if job.key in keys:
+            # The same job again (``--distance 0.5,0.5``; ``_check_keys``: not another job).
+            done.append("given more than one time in this command, used one time")
+        elif _in_index(job, out, index):
+            done.append("in the index, not written again")
+        else:
+            done.append(None)
         keys.add(job.key)
-    missing = [job for job, there in zip(todo, done, strict=True) if not there]
+    missing = [job for job, why in zip(todo, done, strict=True) if why is None]
     with render_ahead(missing, pool) as renders:
         return _write_missing(todo, done, out, times, pool, renders)
 
@@ -245,16 +265,16 @@ def _in_index(job: Job, out: Path, index: dict[str, Any]) -> bool:
 
 def _write_missing(
     todo: Sequence[Job],
-    done: Sequence[bool],
+    done: Sequence[str | None],
     out: Path,
     times: dict[str, float],
     pool: RenderPool | None,
     renders: SessionRenders | None,
 ) -> tuple[int, int]:
     written = 0
-    for job, there in zip(todo, done, strict=True):
-        if there:
-            print(f"{job.key}: in the index, not written again")
+    for job, why in zip(todo, done, strict=True):
+        if why is not None:
+            print(f"{job.key}: {why}")
             continue
         stale = _existing(job, out)
         if stale:
@@ -321,6 +341,7 @@ def run(args: argparse.Namespace) -> int:
             count=args.count,
             scale=args.scale,
         )
+        _check_keys(todo)
     except ValueError as exc:
         print(f"flopshot-synth sets: {exc}", file=sys.stderr)
         return 2
