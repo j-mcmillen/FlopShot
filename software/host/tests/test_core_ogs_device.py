@@ -1,0 +1,199 @@
+"""The tracker of the device status inputs (``flopshot.core.ogs_device``): with event objects,
+and with the events of a core with a fake link (no output, no network)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from core_rig import Rig
+from test_tee_core import TeeRig
+
+from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
+from flopshot.core.ogs_device import DeviceTracker
+from flopshot.output.sendstate import DeviceDecision
+
+
+def _link(ready: bool) -> out.LinkStatus:
+    return out.LinkStatus(0, ready, ready, "")
+
+
+def _arm(state: str, armed: bool | None = None, unconfirmed: bool = False) -> out.ArmState:
+    on = state in ("armed", "bench") if armed is None else armed
+    return out.ArmState(0, on, "", state, unconfirmed=unconfirmed)
+
+
+def _tee(enabled: bool, gate: out.TeeGate | None) -> out.TeeEvent:
+    return out.TeeEvent(0, enabled, "", None, gate, False, False, None)
+
+
+def _shown(d: DeviceDecision | None) -> tuple[str | None, str] | None:
+    return None if d is None else (d.status, d.reason)
+
+
+READY = ("ready", "armed")
+OPEN = ("ready", "armed, ball gate open")
+CLOSED = ("busy", "ball gate closed")
+IDLE = ("busy", "not armed")
+
+
+@pytest.fixture
+def tracker() -> DeviceTracker:
+    """The output on, the link ready, not armed."""
+    t = DeviceTracker()
+    t.set_output(True, True)
+    t.update(_link(True))
+    return t
+
+
+def test_start_and_reset() -> None:
+    t = DeviceTracker()
+    assert _shown(t.decision) == (None, "output off")
+    assert _shown(t.set_output(True, True)) == ("busy", "controller link not ready")
+    assert _shown(t.update(_link(True))) == IDLE
+    # The session start: the controller did not confirm its arm state.
+    start = t.update(_arm("stopped", armed=False, unconfirmed=True))
+    assert _shown(start) == ("busy", "stop not confirmed")
+    assert _shown(t.update(_arm("idle"))) == IDLE
+    assert _shown(t.update(_arm("armed"))) == READY
+    t.reset()
+    assert _shown(t.decision) == (None, "output off")
+    assert _shown(t.set_output(True, True)) == ("busy", "controller link not ready")
+
+
+def test_a_decision_only_on_a_change(tracker: DeviceTracker) -> None:
+    assert _shown(tracker.update(_arm("armed"))) == READY
+    assert tracker.update(_arm("armed")) is None  # an extension
+    assert tracker.update(_link(True)) is None
+    assert tracker.update(_tee(False, None)) is None
+    assert tracker.set_output(True, True) is None
+    assert tracker.update(out.ShotStarted(0, 1, 1)) is None
+    assert tracker.update("no event") is None
+    assert _shown(tracker.decision) == READY
+
+
+def test_the_output_off_and_on_keeps_the_inputs(tracker: DeviceTracker) -> None:
+    tracker.update(_arm("armed"))
+    assert _shown(tracker.set_output(False, True)) == (None, "output off")
+    assert tracker.update(_arm("idle")) is None
+    assert tracker.update(_arm("armed")) is None
+    assert _shown(tracker.set_output(True, True)) == READY
+    per_shot = (None, "no device status in per-shot mode")
+    assert _shown(tracker.set_output(True, False)) == per_shot
+
+
+def test_link_lost_while_armed(tracker: DeviceTracker) -> None:
+    tracker.update(_arm("armed"))
+    assert _shown(tracker.update(_link(False))) == ("busy", "controller link not ready")
+    assert tracker.update(_arm("armed")) is None  # the arm stays until its end
+    assert _shown(tracker.update(_link(True))) == READY
+
+
+def test_fault(tracker: DeviceTracker) -> None:
+    tracker.update(_arm("armed"))
+    assert _shown(tracker.update(out.FaultRaised(0, "x", False))) == ("busy", "fault")
+    assert tracker.update(_arm("fault", armed=True, unconfirmed=True)) is None
+    assert tracker.update(_arm("fault", armed=False)) is None
+    assert tracker.update(out.FaultCleared(0)) is None  # the ArmState is "fault" still
+    assert _shown(tracker.update(_arm("idle"))) == IDLE
+
+
+def test_unconfirmed_bench_and_stop(tracker: DeviceTracker) -> None:
+    maybe = tracker.update(_arm("armed", unconfirmed=True))
+    assert _shown(maybe) == ("busy", "arm not confirmed")
+    assert _shown(tracker.update(_arm("armed"))) == READY
+    stop = tracker.update(_arm("stopped", armed=True, unconfirmed=True))
+    assert _shown(stop) == ("busy", "stop not confirmed")
+    tracker.update(_arm("idle"))
+    assert _shown(tracker.update(_arm("bench"))) == ("busy", "bench arm")
+    # Without a gate a bench arm stays busy, also with the tee watcher.
+    assert tracker.update(_tee(True, None)) is None
+
+
+def test_the_gate_of_an_arm(tracker: DeviceTracker) -> None:
+    assert tracker.update(_tee(True, None)) is None  # idle, the tee watcher is on
+    # Armed, no gate told yet: the firmware holds it closed. No short "ready".
+    assert _shown(tracker.update(_arm("armed"))) == CLOSED
+    assert tracker.update(_tee(True, None)) is None
+    assert tracker.update(_tee(True, "closed")) is None
+    assert _shown(tracker.update(_tee(True, "open"))) == OPEN
+    assert _shown(tracker.update(_tee(True, "closed"))) == CLOSED
+    # The gate was told in this arm and is None now: the gate is off.
+    assert _shown(tracker.update(_tee(True, None))) == READY
+    # The next arm starts with a closed gate again.
+    tracker.update(_arm("idle"))
+    assert _shown(tracker.update(_arm("armed"))) == CLOSED
+
+
+def test_the_tee_watcher_does_not_operate_for_this_arm(tracker: DeviceTracker) -> None:
+    tracker.update(_tee(True, None))
+    tracker.update(_arm("armed"))
+    # The firmware refused the settings of the tee watcher: the arm has no gate.
+    assert _shown(tracker.update(_tee(False, None))) == READY
+    assert tracker.update(_tee(False, "closed")) is None  # an old value of the gate
+
+
+def test_an_open_gate_is_not_for_the_next_arm(tracker: DeviceTracker) -> None:
+    tracker.update(_arm("armed"))
+    tracker.update(_tee(True, "open"))
+    tracker.update(_arm("stopped", armed=False))  # a disarm with no "idle" state
+    assert _shown(tracker.update(_arm("armed"))) == CLOSED
+
+
+# ====================================================================== the events of a core
+
+
+def _follow(rig: Rig) -> tuple[DeviceTracker, list[tuple[str | None, str]]]:
+    """A tracker that gets each event of the core (as ``Core.emit`` will give them)."""
+    tracker = DeviceTracker()
+    seen: list[tuple[str | None, str]] = []
+
+    def take(event: out.CoreEvent) -> None:
+        new = tracker.update(event)
+        if new is not None:
+            seen.append((new.status, new.reason))
+
+    tracker.set_output(True, True)
+    for event in rig.events:  # the events before now
+        take(event)
+    rig.core.add_listener(take)
+    return tracker, seen
+
+
+def test_core_arm_with_the_tee_watcher_gives_no_short_ready(tmp_path: Path) -> None:
+    t = TeeRig(tmp_path)
+    tracker, seen = _follow(t.rig)
+    t.enable()
+    t.tick(1.1)
+    assert _shown(tracker.decision) == IDLE
+    seen.clear()
+    t.arm()
+    t.tick(1.3)
+    assert seen == [CLOSED]
+    t.state(gate="open", watch=False)
+    assert seen == [CLOSED, OPEN]
+    t.state(gate="closed", watch=False)
+    t.core.handle(cmd.Stop())
+    t.rig.run_jobs()
+    t.tick(1.5)
+    assert seen == [CLOSED, OPEN, CLOSED, ("busy", "stop not confirmed"), IDLE]
+    seen.clear()
+    t.arm()  # the second arm
+    assert seen == [CLOSED]
+
+
+def test_core_arm_without_the_tee_watcher(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    _tracker, seen = _follow(rig)
+    rig.at(1.0)
+    rig.ready()
+    rig.at(1.1)
+    assert seen[-1] == IDLE and "ready" not in [s for s, _ in seen]
+    seen.clear()
+    rig.core.handle(cmd.Ready())
+    rig.run_jobs()
+    rig.state_ready()
+    assert seen == [READY]
+    rig.core.arm.app_fault("test", "a test fault")
+    assert seen == [READY, ("busy", "fault")]
