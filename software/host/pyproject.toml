@@ -1,6 +1,6 @@
 [project]
 name = "flopshot"
-version = "0.1.0.dev0"
+dynamic = ["version"]  # flopshot/__init__.py, [tool.hatch.version] below
 description = "FlopShot capture app: records the shots of the FlopShot launch monitor"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -54,8 +54,28 @@ dev = [
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
+# The one source of the version (issue #430). README, section "How to make a release".
+[tool.hatch.version]
+path = "src/flopshot/__init__.py"
+
+# hatch_build.py writes the git commit of the build into the wheel and the sdist.
+[tool.hatch.build.hooks.custom]
+
+[tool.hatch.build]
+# Only the hook gives this file: an old one in the source tree never goes into a package.
+exclude = ["src/flopshot/_build_commit.txt"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/flopshot"]
+
+# uv installs the app again when one of these files changes. Without __init__.py, "uv sync" keeps
+# the old version in the metadata of the installed app after a change of the version.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "hatch_build.py" },
+    { file = "src/flopshot/__init__.py" },
+]
 
 [tool.ruff]
 line-length = 100
