@@ -24,11 +24,14 @@ For each record:
    shot are kept. A float of the JSON that is not finite is written as null.
 3. fsync the folder (not possible on Windows), rename it to ``<number>_<kind>/``, fsync
    ``records/``. Windows can refuse the rename while an antivirus has a file open: the rename
-   is tried again for about 20 s (``fileio.RENAME_BUDGET_S``). If it is still refused, the
-   record goes to the "rename pending" list. The result has the state ``RENAME_PENDING``.
-   The writer tries the rename again before each next item, each second when it has no work,
-   and at ``close``. When the rename completes, a second result with the state ``WRITTEN``
-   follows. ``Session.open`` and ``Session.end`` complete a folder that is still ``.partial``.
+   is tried again for 0.2 s (``fileio.RENAME_FIRST_BUDGET_S``). If it is still refused, the
+   record goes to the "rename pending" list, and the writer continues with the next item: a
+   refused rename does not delay the next shots (issue #433). The result has the state
+   ``RENAME_PENDING``. The writer tries the rename again, one time and with no wait, before
+   each next item and each second when it has no work, and for about 20 s at ``close``
+   (``fileio.RENAME_BUDGET_S``). When the rename completes, a second result with the state
+   ``WRITTEN`` follows. ``Session.open`` and ``Session.end`` complete a folder that is still
+   ``.partial``.
 4. Add the ``record`` event and report a ``WriteResult``.
 
 A calibration record (format section 6.5) has the same steps in the folder
@@ -456,7 +459,8 @@ class StorageWriter:
     # ------------------------------------------------------------ records
 
     def write_now(self, item: Item) -> WriteResult:
-        """Write one item in the calling thread. The thread uses it; tests can call it."""
+        """Write one item in the calling thread. The thread uses it; the session generator and
+        the tests call it."""
         t0 = time.perf_counter()
         if isinstance(item, OrphanFrame):
             return self._write_orphan(item, t0)
@@ -531,17 +535,22 @@ class StorageWriter:
             fsync_dir(partial)
         except Exception as exc:
             return fail(f"{type(exc).__name__}: {exc}")
+        # In the thread the next shots wait for this rename: a short time, then the "rename
+        # pending" list. Without the thread (``write_now``) nothing tries that list again.
+        in_thread = threading.current_thread() is self._thread
+        budget_s = fileio.RENAME_FIRST_BUDGET_S if in_thread else fileio.RENAME_BUDGET_S
         try:
-            rename_with_retry(partial, final)
+            rename_with_retry(partial, final, budget_s=budget_s)
         except PermissionError as exc:
-            problem(f"the rename to {final.name} was refused ({exc}); the writer tries again")
+            cause = _cause(exc)
+            problem(f"the rename to {final.name} was refused ({cause}); the writer tries again")
             with self._renames_lock:
                 self._renames[(target.number, target.kind)] = _PendingRename(
                     target, t0, tuple(warnings)
                 )
             return result(partial, state=WriteState.RENAME_PENDING)
         except OSError as exc:
-            return fail(f"rename: {type(exc).__name__}: {exc}")
+            return fail(f"rename: {_cause(exc)}")
         self._completed(target)
         return result(final)
 
@@ -846,9 +855,7 @@ class StorageWriter:
             return
         except OSError as exc:
             self._drop_rename(p)
-            text = (
-                f"{target.prefix}: rename: {type(exc).__name__}: {exc}; the folder stays .partial"
-            )
+            text = f"{target.prefix}: rename: {_cause(exc)}; the folder stays .partial"
             self._error(text)
             self._fail_annotations(p, "the folder stays .partial")
             self._deliver(
@@ -923,6 +930,16 @@ def _json_bytes(obj: object, name: str, problem: Callable[[str], None]) -> bytes
     except (TypeError, ValueError) as exc:
         problem(f"{name}: {exc}; such values are written as text")
         return json_text(obj, lenient=True).encode("utf-8", errors="backslashreplace")
+
+
+def _cause(exc: OSError) -> str:
+    """The type and the text of an error of a rename, without the two paths that ``str(exc)``
+    has: the message names the record folder, and a full path can show a user folder."""
+    if exc.strerror is None:
+        return f"{type(exc).__name__}: {exc}"
+    winerror = getattr(exc, "winerror", None)  # only on Windows
+    code = f"Errno {exc.errno}" if winerror is None else f"WinError {winerror}"
+    return f"{type(exc).__name__}: [{code}] {exc.strerror}"
 
 
 def _annotations_name(number: int) -> str:
