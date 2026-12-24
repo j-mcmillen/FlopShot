@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import BrokenExecutor, Future
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import replace
@@ -288,6 +289,15 @@ def test_ctrl_c_in_the_main_process_stops_the_workers(tmp_path: Path) -> None:
     assert set(threading.enumerate()) <= threads
 
 
+@pytest.fixture
+def python_ctrl_c() -> Iterator[None]:
+    """The handler of Python for Ctrl+C, also when the test run started with SIGINT ignored (a
+    shell does this for a command in the background). A child process gets the default."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
 def _once_with_ctrl_c(monkeypatch: pytest.MonkeyPatch, owner: type, name: str) -> list[int]:
     """The next call of the method ``name`` of ``owner`` in this thread gets a SIGINT at its
     end. The list has one entry after it."""
@@ -305,6 +315,7 @@ def _once_with_ctrl_c(monkeypatch: pytest.MonkeyPatch, owner: type, name: str) -
     return sent
 
 
+@pytest.mark.usefixtures("python_ctrl_c")
 def test_ctrl_c_during_the_start_of_a_worker_does_not_lose_the_worker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -329,6 +340,7 @@ def test_ctrl_c_during_the_start_of_a_worker_does_not_lose_the_worker(
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 
+@pytest.mark.usefixtures("python_ctrl_c")
 @pytest.mark.parametrize("call", ["result", "cancel"])
 def test_ctrl_c_does_not_leave_the_lock_of_a_future_closed(
     call: str, monkeypatch: pytest.MonkeyPatch
@@ -416,6 +428,7 @@ def _runs(process: tuple[int, str]) -> bool:
     return stat[19] == process[1] and stat[0] != "Z"
 
 
+@pytest.mark.usefixtures("python_ctrl_c")
 @pytest.mark.skipif(
     not sys.platform.startswith("linux"),
     reason="Windows cannot send Ctrl+C to one child process; the list of the workers is /proc",
