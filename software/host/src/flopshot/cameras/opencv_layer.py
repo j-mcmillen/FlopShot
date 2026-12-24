@@ -310,6 +310,7 @@ class OpenCvCameraLayer:
         self._device_source: str | None = None
         self._values: dict[str, Any] = {}
         self._values_source: str | None = None
+        self._ranges: dict[str, tuple[int, int]] = {}  # the device controls with a known range
         self._last: Converted | None = None
         self._issued_ns = 0
         self._failures = 0
@@ -754,6 +755,8 @@ class OpenCvCameraLayer:
         }
         for name, value in self._values.items():
             settings[name] = value
+        # For the settings window only: the camera service does not give it to the records.
+        settings["ranges"] = {name: list(limits) for name, limits in self._ranges.items()}
         return settings
 
     def identity(self) -> DeviceIdentity | None:
@@ -830,6 +833,7 @@ class OpenCvCameraLayer:
     def _read_values(self) -> None:
         """Read the controls for settings(): from the device, else from OpenCV (not MSMF)."""
         values: dict[str, Any] = {}
+        ranges: dict[str, tuple[int, int]] = {}
         source: str | None = None
         if self._controls is not None:
             try:
@@ -837,6 +841,8 @@ class OpenCvCameraLayer:
                 source = "device"
                 for name, state in states.items():
                     values[name] = state.value
+                    if state.minimum is not None and state.maximum is not None:
+                        ranges[name] = (state.minimum, state.maximum)
                     if name == "exposure":
                         values["exposure_auto"] = state.auto
                     elif name == "focus":
@@ -852,7 +858,7 @@ class OpenCvCameraLayer:
         if source is None and self._cap is not None and self.config.backend != "MSMF":
             source = "opencv"
             values = dict(read_opencv_controls(self._cap))
-        self._values, self._values_source = values, source
+        self._values, self._values_source, self._ranges = values, source, ranges
 
     def _note(self, text: str) -> None:
         self.notes = [*self.notes[-19:], text]

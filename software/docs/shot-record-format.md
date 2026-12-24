@@ -191,7 +191,7 @@ Fields of each object in `frames`:
 
 The camera settings are in `settings.cameras.a` and `settings.cameras.b`: `mode`, `width`, `height`, `format`, `exposure`, `gain`, and the other controls that the camera layer can read. The units are the units of the camera driver. The camera probe (issue #26) gives them.
 
-Optional fields of the camera settings of the OpenCV camera layer (also in `cameras.<x>.settings` of `session.json`, section 6.1). A reader that does not find a field uses the value in brackets:
+Optional fields of the camera settings of the OpenCV camera layer (also in `cameras.<x>.settings` of `session.json`, section 6.1). A reader that does not find a field uses the value in brackets. The ranges of the controls (`ranges`, which the settings window shows) are not stored:
 
 | Field | Type | Meaning |
 | --- | --- | --- |

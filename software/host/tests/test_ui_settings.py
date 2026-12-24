@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import shiboken6
+from fake_camera import FakeDevice
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtTest import QTest
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QWidget,
 )
+from test_camera_service_opencv import make_layer
 
 from flopshot.core import commands, outputs
 from flopshot.core.outputs import CameraStatus, Message, SessionEnded
@@ -360,6 +362,24 @@ def test_camera_controls_and_image_info(parent: QWidget, proxy: FakeProxy) -> No
     assert box.range_labels["exposure"].text() == "-13 to -1"
     assert box.range_labels["brightness"].text() == sw.RANGE_NOT_KNOWN
     assert box_b.range_labels["gain"].text() == sw.RANGE_NOT_KNOWN
+
+
+def test_the_box_shows_the_ranges_of_the_opencv_camera_layer(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """Issue #35: the ranges that the device layer reads, not "range not known"."""
+    device = FakeDevice("cam")
+    layer, _ = make_layer("DSHOW", device)
+    layer.open()
+    try:
+        proxy.cameras["a"] = layer.settings()
+    finally:
+        layer.close()
+    box = open_window(parent, proxy).cameras_tab.boxes["a"]
+    for name in ("exposure", "gain"):
+        lo, hi = device.controls[name][2:4]
+        assert box.range_labels[name].text() == f"{lo} to {hi}"
+        assert (box.editors[name].minimum(), box.editors[name].maximum()) == (lo, hi)
 
 
 def test_device_controls_are_whole_numbers(parent: QWidget, proxy: FakeProxy) -> None:

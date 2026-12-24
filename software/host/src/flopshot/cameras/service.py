@@ -252,7 +252,14 @@ class CameraService:
             return self._wanted
 
     def settings(self) -> dict[str, Any]:
-        """The last camera settings, for settings.cameras.<x> of shot.json (a copy)."""
+        """The last camera settings, for settings.cameras.<x> of shot.json (a copy, without
+        the ranges of the controls)."""
+        with self._lock:
+            return stored_settings(self._settings)
+
+    def settings_with_ranges(self) -> dict[str, Any]:
+        """The last camera settings with `ranges`, if the layer gives it (a copy). For the
+        settings window, not for a record."""
         with self._lock:
             return dict(self._settings)
 
@@ -349,7 +356,7 @@ class CameraService:
             "connected",
             text,
             mode=mode,
-            settings=settings,
+            settings=stored_settings(settings),
             device=None if identity is None else identity.to_dict(),
             device_source=source,
             mode_result=mode_result,
@@ -640,6 +647,12 @@ class CameraService:
                 )
                 self._sink_log_at = now
                 self._sink_failures = 0
+
+
+def stored_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """The camera settings for a record: a copy without `ranges` (the ranges of the controls
+    are for the settings window only, issue #35)."""
+    return {name: value for name, value in settings.items() if name != "ranges"}
 
 
 def _not_confirmed(result: Any) -> bool:
