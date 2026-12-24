@@ -708,7 +708,7 @@ A state is an object with the fields `reading`, `source`, `entry_utc`, `device`,
 
 #### 5.10.6 Conversion to the units and the signs of FlopShot
 
-**No rule of this table is confirmed on the device.** The function is `to_flopshot`, the table of the signs is `SIGN_RULES`, and each rule has the mark `confirmed` (`false` at this time). If a check with the device finds that a rule is wrong, only this table and the table of the code change. The stored files do not change.
+**No rule of this table is confirmed on the device.** The function is `to_flopshot`, the table of the signs is `SIGN_RULES`, and each rule has the mark `confirmed` (`false` at this time). If a check with the device finds that a rule is wrong, only this table, the table of the vision frames (section 10.3) and the table of the code change. The stored files do not change.
 
 | Field key | FlopShot key | Unit | Number with a sign | Side letter | Source of the sign rule |
 | --- | --- | --- | --- | --- | --- |
