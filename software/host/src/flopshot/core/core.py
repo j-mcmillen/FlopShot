@@ -1458,9 +1458,7 @@ class Core:
         elif isinstance(c, cmd.Ready):
             self.arm.ready()
         elif isinstance(c, cmd.UserActivity):
-            # Owner decision 1: no effect on the arm until firmware issue #50 (an
-            # extend-only command). Only Ready extends a normal arm.
-            return
+            self.arm.user_activity()  # extends only (protocol 5): it never arms
         elif isinstance(c, cmd.BenchArm):
             self.arm.bench(c.seconds, c.confirmed)
         elif isinstance(c, cmd.AcknowledgeFault):
