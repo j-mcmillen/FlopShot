@@ -99,6 +99,24 @@ TASK_PREFIX = "analysis.json of record "
 #: The calibration choices (the same names as ``flopshot-analyse --calibration``).
 CALIBRATION_AUTO = "auto"
 CALIBRATION_NONE = "none"
+#: The real calibration also for a session with the synthetic mark (the tests; issue #411).
+CALIBRATION_REAL = "real"
+
+#: The values of ``LiveCalibration.mode`` (issue #411).
+MODE_SYNTHETIC = "synthetic"  # the synthetic calibration of a played session
+MODE_FULL = "full"  # a camera calibration and a session calibration apply
+MODE_NO_SESSION = "no_session"  # a camera calibration applies, no session calibration
+MODE_NOMINAL = "nominal"  # no camera calibration: the default lens and one camera
+
+#: The values of ``LiveCalibration.reason_code``. Empty for the modes "full" and "synthetic".
+REASON_NO_CAMERA_CALIBRATION = "no_camera_calibration"  # the session names none
+REASON_CAMERA_CALIBRATION_MISSING = "camera_calibration_missing"  # its file is not in the store
+REASON_CAMERA_CALIBRATION_FILE = "camera_calibration_file"  # ``CalibrationFileError``
+REASON_CAMERA_CALIBRATION_MISMATCH = "camera_calibration_mismatch"  # ``CalibrationMismatch``
+REASON_CALIBRATION_OFF = "calibration_off"  # ``calibration="none"``
+REASON_NO_SESSION_CALIBRATION = "no_session_calibration"  # none before the record
+REASON_SESSION_CALIBRATION_FAILED = "session_calibration_failed"  # the newest has "fail"
+REASON_SESSION_CALIBRATION_OTHER = "session_calibration_other_camera"  # another calibration_id
 
 #: The text of the message for a session that uses the nominal calibration.
 NOMINAL_TEXT = (
@@ -170,14 +188,46 @@ _TEXT_KEYS = (
 
 
 @dataclass(frozen=True, slots=True)
+class LiveCalibration:
+    """The calibration that the live analysis used for one shot record, or that it expects
+    for the next one (issue #411).
+
+    ``mode``: ``MODE_SYNTHETIC``, ``MODE_FULL``, ``MODE_NO_SESSION`` or ``MODE_NOMINAL``.
+    ``reason_code``: one of the ``REASON_`` values, empty for "full" and "synthetic".
+    ``text``: one or two sentences for the user that tell the reason and the effect on the
+    shot data, empty for "full" and "synthetic". ``calibration_id``,
+    ``session_calibration_id``: the identifiers that apply (None: none applies).
+    """
+
+    mode: str
+    reason_code: str = ""
+    text: str = ""
+    calibration_id: str | None = None
+    session_calibration_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LiveCalibrationState:
+    """The answer of the analysis thread to ``LiveAnalysis.check_calibration`` (through
+    ``put``): the calibration that the next shot record gets, as far as the files of the
+    session and of the store tell it without a record (the rotation and the image size of the
+    frames are not known then)."""
+
+    calibration: LiveCalibration
+
+
+@dataclass(frozen=True, slots=True)
 class LiveWrite:
-    """The value of the writer task of a live result (``WriteResult.value``)."""
+    """The value of the writer task of a live result (``WriteResult.value``).
+    ``calibration``: the calibration that the analysis used for the record; None for a record
+    without an analysis (a record that cannot be read)."""
 
     number: int
     record_dir: Path
     run: int
     path: Path
     summary: LiveSummary
+    calibration: LiveCalibration | None = None
 
 
 @dataclass(frozen=True, slots=True)
