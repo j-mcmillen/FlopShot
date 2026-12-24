@@ -87,6 +87,13 @@ CLUB_SHAFT_MIN_RADII = 2.0
 CLUB_SHAFT_ELONGATION = 3.0
 CLUB_SHAFT_END_ROWS = 4
 CLUB_SHAFT_GAP_RADII = 3.5
+#: ``long_shaft`` (detector 1.10.0, issue #327): the image of a shaft that is a proof of a club in
+#: the frame is this high (rows, relative to ``r``) and this elongated. Measured on synthetic
+#: frames: each frame with a club has a shaft image of 4.7 ``r`` or more with an elongation of 9.4
+#: or more; without a club the parts have 4.3 ``r`` or less with an elongation of 5.4 or less
+#: (pieces of ball images that overlap, the tee, the edge of the mat).
+CLUB_LONG_SHAFT_RADII = 4.0
+CLUB_LONG_SHAFT_ELONGATION = 8.0
 #: Step 6: a part that touches the lower ends of two shafts or more (within this distance,
 #: relative to ``r``) holds two head images or more.
 CLUB_SHAFT_TOUCH_RADII = 0.35
@@ -181,9 +188,10 @@ def club_pixels(
     return out
 
 
-def _shaft_ends(thin: np.ndarray, r: float) -> list[tuple[float, float]]:
-    """Step 5: the lower end of each shaft: the mean of its pixels in its lowest
-    ``CLUB_SHAFT_END_ROWS`` rows (a shaft goes up from its head to the hands)."""
+def _shafts(thin: np.ndarray, r: float) -> list[tuple[float, float, int, float]]:
+    """Step 5: the lower end (x, y) of each shaft, its height (rows) and its elongation. The lower
+    end is the mean of its pixels in its lowest ``CLUB_SHAFT_END_ROWS`` rows (a shaft goes up from
+    its head to the hands)."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(thin, connectivity=8)
     ends = []
     for k in range(1, n):
@@ -197,14 +205,37 @@ def _shaft_ends(thin: np.ndarray, r: float) -> list[tuple[float, float]]:
         mean, spread = 0.5 * (a + c), math.hypot(0.5 * (a - c), b)
         small, large = mean - spread, mean + spread
         # Length / width of the ellipse with the same second moments, and its length.
-        if small > 0.0 and math.sqrt(large / small) < CLUB_SHAFT_ELONGATION:
+        elongation = math.sqrt(large / small) if small > 0.0 else math.inf
+        if elongation < CLUB_SHAFT_ELONGATION:
             continue
         if 4.0 * math.sqrt(large / m["m00"]) < CLUB_SHAFT_MIN_RADII * r:
             continue
         ys, xs = np.nonzero(mask)
         low = ys >= ys.max() - CLUB_SHAFT_END_ROWS
-        ends.append((float(x0 + xs[low].mean()), float(y0 + ys[low].mean())))
+        ends.append((float(x0 + xs[low].mean()), float(y0 + ys[low].mean()), h, elongation))
     return ends
+
+
+def long_shaft(
+    image: np.ndarray,
+    search: RegionSearch,
+    context: DetectContext,
+    balls: Sequence[BallObservation],
+) -> bool:
+    """True if the frame has the image of a club shaft of ``CLUB_LONG_SHAFT_RADII`` x ``r`` rows or
+    more and an elongation of ``CLUB_LONG_SHAFT_ELONGATION`` or more (steps 1 to 5). A club
+    observation is not a proof of a club: ball images that overlap give narrow parts, and a part
+    near them gets a confidence of 0.3 or more (issue #244)."""
+    r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
+    if search.threshold >= 255 or not (math.isfinite(r) and r > 0.0):
+        return False
+    pixels = club_pixels(image, search, context, balls)
+    opened = _morph_cropped(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
+    thin = (pixels.astype(bool) & ~opened.astype(bool)).astype(np.uint8)
+    return any(
+        rows >= CLUB_LONG_SHAFT_RADII * r and elongation >= CLUB_LONG_SHAFT_ELONGATION
+        for _, _, rows, elongation in _shafts(thin, r)
+    )
 
 
 def _round(labels: np.ndarray, stats: np.ndarray, k: int) -> bool:
@@ -250,7 +281,7 @@ def find_clubs(
     if not keep:
         return ()
     thin = (pixels.astype(bool) & ~opened.astype(bool)).astype(np.uint8)
-    ends = _shaft_ends(thin, r)
+    ends = [(x, y) for x, y, _, _ in _shafts(thin, r)]
     # The pixels of each part, and the shafts whose lower end is near it.
     part_px: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for k in keep:

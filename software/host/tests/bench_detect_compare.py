@@ -7,10 +7,10 @@ and which ball values change (issue #327; not a test: run it by hand).
 ``dump`` finds each session below the folder (for example the work folder of a benchmark), runs
 the analysis on each record (in the calling Python environment, thus with the detector of that
 environment) and writes the ball observations, the number of club observations, the ball values
-with their status, the truth and the reasons of the spin step. ``compare`` counts the changes for
-each group of records (the name of the set, the profile and the distance from the session name),
-apart for the records with and without a club head in the scene. An observation is the same only if
-all its fields are the same (bit for bit).
+with their status, the club speed, the truth and the reasons of the spin step. ``compare`` counts
+the changes for each group of records (the name of the set, the profile and the distance from the
+session name), apart for the records with and without a club head in the scene. An observation is
+the same only if all its fields are the same (bit for bit).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.analysis import analyse_record, record_input
-from flopshot.analysis.detect import DETECTOR_VERSION
+from flopshot.analysis.detect import classic
 from flopshot.blasthreads import one_blas_thread
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
@@ -38,13 +38,33 @@ VALUES = ("ball_speed_mps", "vla_deg", "hla_deg")
 LIMITS = {"ball_speed_mps": 0.01, "vla_deg": 0.5, "hla_deg": 0.5}
 
 
+def _count_step_13(ran: list[bool]) -> None:
+    """Puts the result of the gate of step 13 of each frame into ``ran`` (detector 1.10.0; the
+    result of the detector does not change)."""
+    gate = getattr(classic, "_club_in_frame", None)
+    if gate is None:
+        return
+
+    def club_in_frame(*args: Any) -> bool:
+        ran.append(gate(*args))
+        return ran[-1]
+
+    classic._club_in_frame = club_in_frame
+
+
 def dump_session(folder: str) -> list[dict[str, Any]]:
     out = []
+    ran: list[bool] = []
+    if getattr(classic, "_counted", None) is None:
+        _count_step_13(ran)
+        classic._counted = ran  # type: ignore[attr-defined]
+    ran = classic._counted  # type: ignore[attr-defined]
     with one_blas_thread():
         session = read_session(Path(folder))
         provider = SyntheticCalibrationProvider()
         for ref in session.records:
             record = read_shot(ref.path, load_images=True)
+            ran.clear()
             res = analyse_record(record_input(session, ref.path, record, provider))
             truth = json.loads((ref.path / "truth.json").read_text(encoding="utf-8"))
             row: dict[str, Any] = {
@@ -55,12 +75,16 @@ def dump_session(folder: str) -> list[dict[str, Any]]:
                 "balls": [[dataclasses.asdict(b) for b in d.balls] for d in res.detections],
                 "clubs": [[round(c.confidence, 3) for c in d.clubs] for d in res.detections],
                 "flags": [f.name for f in res.quality.flags],
+                "step_13": sum(ran),
                 "values": {},
                 "truth": {k: truth["shot"][k] for k in VALUES},
             }
             for k in VALUES:
                 v = res.quality.values.get(k)
                 row["values"][k] = None if v is None else [v.value, v.status, v.uncertainty]
+            v = res.quality.values.get("club_speed_mps")
+            row["club_speed"] = None if v is None else [v.value, v.status, v.uncertainty]
+            row["club_speed_truth"] = truth["shot"].get("club_speed_mps")
             m = getattr(res, "spin_measurement", None)
             if m is not None:
                 row["spin"] = [m.reason, [im.reason for im in m.images]]
@@ -72,7 +96,7 @@ def dump(work: Path, out: Path, jobs: int) -> None:
     folders = [str(p.parent) for p in sorted(work.rglob("session.json", recurse_symlinks=True))]
     with ProcessPoolExecutor(jobs) as pool:
         rows = [r for part in pool.map(dump_session, folders) for r in part]
-    data = {"detector": DETECTOR_VERSION, "rows": rows}
+    data = {"detector": classic.DETECTOR_VERSION, "rows": rows}
     out.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -111,6 +135,7 @@ def compare(old_file: Path, new_file: Path, show: bool) -> str:
             continue
         c = groups[r["club_in_scene"], r["group"]]
         c["records"] += 1
+        c["frames with step 13"] += r["step_13"]
         for fo, fn in zip(o["balls"], r["balls"], strict=True):
             c["obs old"] += len(fo)
             c["obs new"] += len(fn)
@@ -134,12 +159,30 @@ def compare(old_file: Path, new_file: Path, show: bool) -> str:
                 c[f"{name} measured wrong"] += bool(
                     v and v[1] == "measured" and e is not None and abs(e) > 1.0
                 )
+        c["club speed changed"] += not _same(o["club_speed"], r["club_speed"])
+        for name, row in (("old", o), ("new", r)):
+            v, t = row["club_speed"], row["club_speed_truth"]
+            if t is not None and v is not None and v[0] is not None:
+                c[f"{name} club speed"] += 1
+                c[f"{name} club speed in 3 %"] += abs(v[0] / t - 1.0) <= 0.03
+            c[f"{name} image reason club"] += (row.get("spin") or [None, []])[1].count("club")
+            c[f"{name} image without reason"] += (row.get("spin") or [None, []])[1].count(None)
         if not _same(o["values"], r["values"]):
             listed.append((o, r))
-    keys = ["records", "obs old", "obs new", "obs lost or changed", "obs new or changed"]
+    keys = [
+        "records",
+        "frames with step 13",
+        "obs old",
+        "obs new",
+        "obs lost or changed",
+        "obs new or changed",
+    ]
     keys += ["shots value changed", "shots status changed"]
     keys += [f"{n} {s}" for s in ("right", "wrong", "none") for n in ("old", "new")]
     keys += [f"{n} {s}" for s in ("measured", "measured wrong") for n in ("old", "new")]
+    keys += ["club speed changed"]
+    for text in ("club speed", "club speed in 3 %", "image reason club", "image without reason"):
+        keys += [f"{n} {text}" for n in ("old", "new")]
     lines = [f"Detector {old['detector']} -> {new['detector']}", ""]
     lines.append("| Club head | Session | " + " | ".join(keys) + " |")
     lines.append("|" + " --- |" * (len(keys) + 2))

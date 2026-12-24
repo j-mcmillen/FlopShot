@@ -40,7 +40,7 @@ import pytest
 from flopshot.analysis import club as club_step
 from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.calibration import applicable_session_calibration, ball_radius_range_px
-from flopshot.analysis.detect import ClassicDetector, DetectContext
+from flopshot.analysis.detect import ClassicDetector, DetectContext, clublight
 from flopshot.analysis.detect import club as club_module
 from flopshot.analysis.detect.classic import DETECTOR_VERSION, balls_in_region
 from flopshot.analysis.detect.club import (
@@ -285,7 +285,7 @@ def not_selected(c, ball, size: tuple[int, int]) -> bool:
 def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
     for f in frames:
         d = f["detections"]
-        assert d.status == "ok" and d.detector_version == DETECTOR_VERSION == "1.9.0"
+        assert d.status == "ok" and d.detector_version == DETECTOR_VERSION == "1.10.0"
         h, w = f["image"].shape
         for c in d.clubs:
             assert c.confidence in CONFIDENCES
@@ -309,11 +309,14 @@ def same_balls_and_step_11(balls: tuple, loop: tuple) -> None:
     """Detector 1.2.0 gave the balls of balls_in_region for each region of find_regions, in
     the order of the regions. Version 1.3.0 gave the same tuple (byte for byte). Version 1.4.0
     gives the same tuple and then the balls of step 11 (the saturated core of a lost region):
-    each is ``merged`` and not inside a ball of the loop."""
+    each is ``merged`` and not inside a ball of the loop. Version 1.10.0 also gives the balls of
+    step 13 after the same tuple (the light of the club head): each is ``refined``, and its centre
+    is not near a ball of the loop."""
     assert balls[: len(loop)] == loop
     for extra in balls[len(loop) :]:
-        assert extra.merged
-        assert all(math.hypot(extra.x - b.x, extra.y - b.y) >= b.r for b in loop)
+        assert extra.merged or extra.refined
+        part = clublight.KNOWN_FRACTION if extra.refined else 1.0
+        assert all(math.hypot(extra.x - b.x, extra.y - b.y) >= part * b.r for b in loop)
 
 
 def test_the_ball_observations_are_the_same_as_before_the_club_step(frames) -> None:

@@ -175,9 +175,9 @@ from functools import partial
 import cv2
 import numpy as np
 
-from flopshot.analysis.detect import overlap, shading
+from flopshot.analysis.detect import clublight, overlap, shading
 from flopshot.analysis.detect.circlefit import SIGMA_MIN_PX, CircleFit, fit_circle
-from flopshot.analysis.detect.club import find_clubs
+from flopshot.analysis.detect.club import CLUB_CONFIDENCE_NO_SHAFT, find_clubs, long_shaft
 from flopshot.analysis.detect.interface import DetectContext
 from flopshot.analysis.detect.regions import (
     ROUND_MIN_MOMENT_RATIO,
@@ -212,7 +212,7 @@ DETECTOR_NAME = "classic"
 #: steps 4 to 8 replaces a circle of the search if a refinement from that circle does not stay
 #: there (the same ball image, ``_replace_same_image``). 1.9.0 (issue #370): less time in step 12:
 #: the start stops early for an area that is not a chain (``overlap._outline_start``).
-DETECTOR_VERSION = "1.9.0"
+DETECTOR_VERSION = "1.10.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -438,6 +438,17 @@ OVERLAP_UNSHADED_MAX = 1
 #: step 10): a slow shot has one chain in a frame.
 OVERLAP_START_RADIUS_MARGIN = 0.2
 OVERLAP_FITS_MAX = 3
+#: Step 13 (version 1.10.0, issue #327; ``clublight.py``): a region that steps 4 to 12 do not
+#: explain is lost if its pixels outside the circles found are this many ball images or more
+#: (area, relative to pi x ``ball_r_min_px``^2).
+CLUB_LIGHT_MIN_AREA = 0.3
+#: Step 13: the gates of a refined circle: the largest move from the first to the second run (px),
+#: and the largest uncertainty of the fit relative to ``r``.
+CLUB_LIGHT_AGREE_PX = 1.0
+CLUB_LIGHT_FIT_SIGMA_MAX = 0.004
+#: Step 13: the part of the uncertainty of the centre and of the radius for the sectors of the
+#: outline that the refinement did not use, relative to ``r``.
+CLUB_LIGHT_SIGMA_FRACTION = 0.008
 #: The boxes for the associate step (``occluder``): the rule of the club head of detector
 #: 1.2.0, 2 ball images or more, confidence 0.5.
 OCCLUDER_MIN_BALL_AREAS = 2.0
@@ -2015,6 +2026,127 @@ def balls_in_saturated_core(
     return tuple(out)
 
 
+# --- Step 13: ball images in the light of the club head -------------------------------------
+
+
+def _club_in_frame(
+    image: np.ndarray,
+    context: DetectContext,
+    search: RegionSearch,
+    balls: Sequence[BallObservation],
+    clubs: Sequence[ClubObservation],
+) -> bool:
+    """Step 13 runs only in a frame with a club: a club observation with a shaft (also one that the
+    club step ignores: heads that overlap, a head at the edge of the frame), and the image of a
+    long shaft (``club.long_shaft``)."""
+    if not any(c.confidence != CLUB_CONFIDENCE_NO_SHAFT for c in clubs):
+        return False
+    return long_shaft(image, search, context, balls)
+
+
+def lost_area(
+    search: RegionSearch, balls: Sequence[BallObservation], context: DetectContext
+) -> np.ndarray | None:
+    """Step 13: the pixels (bool, the shape of the image) of the bright regions that the ball
+    observations do not explain; ``None`` if there is none. A label (a kept region, or the pieces
+    of a large region that step 3a did not keep) is lost if ``CLUB_LIGHT_MIN_AREA`` ball images or
+    more of its pixels are more than ``MERGED_OUTSIDE_PX`` outside each circle."""
+    labels = search.labels
+    assert labels is not None
+    h, w = labels.shape
+    rest = labels.copy()
+    for b in balls:
+        r = b.r + MERGED_OUTSIDE_PX
+        x0, x1 = max(0, math.floor(b.x - r)), min(w, math.ceil(b.x + r) + 1)
+        y0, y1 = max(0, math.floor(b.y - r)), min(h, math.ceil(b.y + r) + 1)
+        if x0 < x1 and y0 < y1:
+            xs = np.arange(x0, x1, dtype=np.float64)[None, :] - b.x
+            ys = np.arange(y0, y1, dtype=np.float64)[:, None] - b.y
+            rest[y0:y1, x0:x1][xs * xs + ys * ys <= r * r] = 0
+    count = np.bincount(rest.ravel(), minlength=int(labels.max()) + 1)
+    lost = count >= CLUB_LIGHT_MIN_AREA * math.pi * context.ball_r_min_px**2
+    lost[0] = False
+    return lost[labels] if lost.any() else None
+
+
+def balls_in_club_light(
+    image: np.ndarray,
+    context: DetectContext,
+    search: RegionSearch,
+    balls: Sequence[BallObservation],
+) -> tuple[BallObservation, ...]:
+    """Step 13: the ball images in the regions that ``balls`` do not explain."""
+    area = lost_area(search, balls, context)
+    if area is None:
+        return ()
+    assert search.labels is not None
+
+    def accept(ball: clublight.ClubLightBall) -> bool:
+        c = ball.circle
+        move = max(math.hypot(c.x - ball.first.x, c.y - ball.first.y), abs(c.r - ball.first.r))
+        saturated = _disc_stats(image, c.x, c.y, c.r)[1]
+        return (
+            context.ball_r_min_px <= c.r <= context.ball_r_max_px
+            and move <= CLUB_LIGHT_AGREE_PX
+            and c.centre_sigma_px <= CLUB_LIGHT_FIT_SIGMA_MAX * c.r
+            and not c.fit_ratio > _fit_ratio_max(saturated)
+            and cut_part(c.x, c.y, c.r, image.shape) <= CUT_PART_MAX
+        )
+
+    found = clublight.balls_in_club_light(
+        image,
+        area,
+        search.labels,
+        search.background_level,
+        context.ball_r_min_px,
+        context.ball_r_max_px,
+        context.camera_model,
+        accept,
+        [(b.x, b.y, b.r) for b in balls],
+    )
+    circles = [(b.x, b.y, b.r) for b in balls] + [
+        (b.circle.x, b.circle.y, b.circle.r) for b in found
+    ]
+    out = []
+    for ball in found:
+        c = ball.circle
+        _, saturated = _disc_stats(image, c.x, c.y, c.r)
+        c_sig, r_sig = _model_sigma(c, saturated)
+        move = max(math.hypot(c.x - ball.first.x, c.y - ball.first.y), abs(c.r - ball.first.r))
+        extra = math.hypot(
+            CLUB_LIGHT_SIGMA_FRACTION * (1.0 - ball.sectors) * c.r,
+            MERGED_SIGMA_FRACTION * c.r if saturated >= SATURATED_FIT_FRACTION else 0.0,
+            move,
+            cut_sigma_px(cut_part(c.x, c.y, c.r, image.shape), c.r),
+        )
+        ratio = _sigma_ratio(c.fit_ratio, saturated)
+        rms = max(0.0, ratio - 1.0) if math.isfinite(ratio) else 0.0
+        contrast = max(0.0, ball.brightness - search.background_level)
+        touches = any(
+            0.0 < math.hypot(c.x - x, c.y - y) < c.r + r + MERGED_OUTSIDE_PX for x, y, r in circles
+        )
+        out.append(
+            BallObservation(
+                camera=context.camera,
+                frame=context.frame,
+                x=c.x,
+                y=c.y,
+                r=c.r,
+                confidence=float(
+                    ball.start.arc * math.exp(-rms) * min(1.0, contrast / CONFIDENCE_CONTRAST)
+                ),
+                centre_sigma_px=math.hypot(c_sig, extra),
+                r_sigma_px=math.hypot(r_sig, extra),
+                brightness=ball.brightness,
+                saturated_fraction=saturated,
+                arc_deg=360.0 * ball.start.arc,
+                merged=touches or saturated >= SATURATED_FIT_FRACTION,
+                refined=True,
+            )
+        )
+    return tuple(out)
+
+
 def occluder(region: Region, context: DetectContext) -> ClubObservation | None:
     """The box of a region that gave no ball, by the rule of detector 1.2.0 (the club head of
     version 1.2.0): an area of ``OCCLUDER_MIN_BALL_AREAS`` ball images or more (``r`` the
@@ -2076,6 +2208,13 @@ class ClassicDetector:
         # Step 9 (section 7.3.2): the club heads, after the balls of all the regions are known.
         candidates = [r for r in search.regions if not r.piece]
         clubs = find_clubs(image, search, context, balls, candidates)
+        # Step 13 (version 1.10.0): the ball images in the light of the club head, only in a frame
+        # with a club head on its shaft. Before step 11: its circles are refined.
+        if _club_in_frame(image, context, search, balls, clubs):
+            lit = balls_in_club_light(image, context, search, balls)
+            if lit:
+                balls.extend(lit)
+                clubs = find_clubs(image, search, context, balls, candidates)
         # Step 11 (version 1.4.0): a ball image in the saturated core of a region that is lost,
         # only in a frame with a club head that the club step can use.
         if search.threshold < SATURATED_CORE_LEVEL and any(
