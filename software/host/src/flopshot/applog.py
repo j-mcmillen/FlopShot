@@ -24,6 +24,7 @@ import platform
 import re
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -42,6 +43,9 @@ DEFAULT_LEVEL = "info"
 MAX_BYTES = 5_000_000
 OLD_PARTS = 3
 KEEP_RUNS = 20
+#: After an error of a write to the file, the next try comes after this time. A folder of the
+#: network that is gone can stop each try for some seconds.
+RETRY_S = 30.0
 
 FILE_FORMAT = "%(asctime)s %(levelname)s %(threadName)s %(name)s: %(message)s"
 CONSOLE_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -77,17 +81,23 @@ class AppLog:
 
     def files(self) -> list[Path]:
         """The files of this run that exist: the newest part first, the fault file last."""
-        parts = [self.path.with_name(f"{self.path.name}.{n}") for n in range(1, OLD_PARTS + 1)]
+        # One number more than ``OLD_PARTS``: the oldest part during a rotation.
+        parts = [self.path.with_name(f"{self.path.name}.{n}") for n in range(1, OLD_PARTS + 2)]
         return [p for p in (self.path, *parts, self.fault_path) if p.is_file()]
 
     def close(self) -> None:
         """Restore the handlers, the levels, the hooks and ``faulthandler``. A second call does
-        nothing."""
+        nothing. An error of one step (for example a full disk) gives a warning on the console,
+        and the other steps continue."""
         global _current
-        while self._undo:
-            self._undo.pop()()
         if _current is self:
             _current = None
+        while self._undo:
+            step = self._undo.pop()
+            try:
+                step()
+            except (OSError, ValueError) as exc:  # ValueError: the file is closed already
+                _warn(f"The end of the log file has an error: {exc}")
 
 
 def current() -> AppLog | None:
@@ -109,6 +119,7 @@ def setup(
 
     ``header``: values for the first lines of the file (a value that is a mapping gives one line
     for each of its keys). The values of secrets are not written (``without_secrets``).
+    ``log_dir``: a relative folder becomes an absolute path (``AppLog.log_dir``).
     ``keep_runs``: the number of runs that stay in the folder, with this run. ``now``: the start
     time (tests).
 
@@ -121,6 +132,8 @@ def setup(
     if _current is not None:
         _current.close()
     folder = default_log_dir() if log_dir is None else Path(log_dir)
+    with contextlib.suppress(OSError):  # the current folder of the process is gone
+        folder = Path(os.path.abspath(folder))
     path = folder / run_file_name(now or datetime.now(UTC), os.getpid())
     run = AppLog(folder, path, path.with_name(f"{path.stem}.fault.log"))
     _set_levels(run, getattr(logging, level.upper()))
@@ -283,21 +296,119 @@ class _UtcFormatter(logging.Formatter):
 
 
 class _RunFileHandler(RotatingFileHandler):
+    """The log file of a run. No error of the disk stops the app or loses an old part."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._rotate_at = 0  # after a refused rotation: the size for the next try
+        self._pause_until = 0.0  # after an error of a write: the time of the next try
+        self._lost = 0  # lines that are not in the file because of these errors
+        self._warned = False
+        super().__init__(*args, **kwargs)
+
+    # ------------------------------------------------------------------ rotation
+
+    def shouldRollover(self, record: logging.LogRecord) -> bool:  # noqa: N802
+        wanted = bool(super().shouldRollover(record))
+        return wanted and (not self._rotate_at or self.stream.tell() >= self._rotate_at)
+
     def doRollover(self) -> None:  # noqa: N802
         """On Windows, a file that another program has open possibly cannot get a new name. Then
-        the lines continue in the same part (without this, they would be lost)."""
+        all the parts keep their names and the lines continue in the same part. The next try
+        comes when that part is larger by 2 %."""
+        self._drop_stream()
+        if self._move_parts():
+            self._rotate_at = 0
+        else:
+            self._rotate_at = os.path.getsize(self.baseFilename) + max(1, self.maxBytes // 50)
+        self.stream = self._open()
+
+    def _move_parts(self) -> bool:
+        """Give each part the next number, or change nothing. The oldest part is deleted only
+        when all the other parts have their new names."""
+
+        def part(number: int) -> str:
+            return f"{self.baseFilename}.{number}" if number else self.baseFilename
+
+        if not os.path.exists(part(0)):
+            return True
+        last = self.backupCount + 1
+        # A number that is free: the parts after it can stay.
+        free = next((n for n in range(1, last) if not os.path.exists(part(n))), last)
+        moved: list[int] = []
         try:
-            super().doRollover()
+            if free == last and os.path.exists(part(last)):  # from a rotation that was stopped
+                os.remove(part(last))
+            for number in range(free, 0, -1):
+                os.rename(part(number - 1), part(number))
+                moved.append(number)
         except OSError:
-            if self.stream is None:
-                self.stream = self._open()
+            with contextlib.suppress(OSError):  # stop at an error: do not write over a part
+                for number in reversed(moved):
+                    os.rename(part(number), part(number - 1))
+            return False
+        if free == last:
+            with contextlib.suppress(OSError):
+                os.remove(part(last))
+        return True
+
+    # ------------------------------------------------------------------ errors of the disk
+
+    def _open(self) -> Any:
+        """Open the file. If the folder is gone, make it again."""
+        try:
+            return super()._open()
+        except FileNotFoundError:
+            os.makedirs(os.path.dirname(self.baseFilename), exist_ok=True)
+            return super()._open()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._lost and time.monotonic() < self._pause_until:
+            self._lost += 1
+            return
+        if self._lost:
+            lost = self._lost
+            text = f"The log file could not be written: {lost} lines before this line are missing."
+            super().emit(_line(logging.WARNING, text))
+            if self._lost > lost:  # the error is still there
+                return
+            self._lost = 0
+        super().emit(record)
+
+    def try_now(self) -> None:
+        """No pause for the next line."""
+        self._pause_until = 0.0
+
+    def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
+        """An error of the disk: one warning on the console for the run, not a traceback for each
+        line. The file is opened again for a line after ``RETRY_S``."""
+        exc = sys.exc_info()[1]
+        if not isinstance(exc, OSError):
+            super().handleError(record)  # a fault in the code that writes the line
+            return
+        self._lost += 1
+        self._pause_until = time.monotonic() + RETRY_S
+        self._drop_stream()
+        if not self._warned:
+            self._warned = True
+            with contextlib.suppress(OSError, ValueError):
+                _warn(f"The log file cannot be written now, the app continues: {exc}")
+
+    def _drop_stream(self) -> None:
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                stream.close()
+
+
+def _line(level: int, text: str) -> logging.LogRecord:
+    return logging.LogRecord(__name__, level, __file__, 0, text, None, None, "setup")
 
 
 def _write_always(handler: logging.Handler, text: str) -> None:
     """One INFO line in the file, also when the log level is higher."""
-    handler.handle(
-        logging.LogRecord(__name__, logging.INFO, __file__, 0, text, None, None, "setup")
-    )
+    if isinstance(handler, _RunFileHandler):
+        handler.try_now()
+    handler.handle(_line(logging.INFO, text))
 
 
 def _warn(text: str) -> None:
@@ -347,7 +458,8 @@ def _start_faulthandler(run: AppLog) -> None:
 
     def stop() -> None:
         faulthandler.disable()
-        file.close()
+        with contextlib.suppress(OSError):
+            file.close()
         if was_enabled:  # Python does not tell the earlier file; its default is stderr
             with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
                 faulthandler.enable(sys.__stderr__)

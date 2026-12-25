@@ -801,15 +801,16 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Error in the app | Writes it to the app log (section 12.1) and to `events.jsonl`. Shows it. The capture continues if possible. |
 | Unexpected error (an exception that no code of the app catches) | Writes it to the app log with the traceback (section 12.1). An exception in a Qt slot or in a Qt event handler does not stop the app. |
 | Crash of the process (for example in a library) | The fault file of the run has the stack of each Python thread (section 12.1). |
-| The log folder cannot be written | Shows a warning on the console. The app continues without the log file. |
+| The log folder cannot be written | Shows one warning on the console. The app continues. If the error occurs during the run, the app tries again later (section 12.1). |
 
 ### 12.1 App log
 
 The command `flopshot` writes a log file for each run (issue #423, `flopshot/applog.py`). The other commands write their log lines only to the console.
 
-- **Folder:** `FlopShot/logs` in the user folder (on Windows `%USERPROFILE%\FlopShot\logs`). It does not move with `--data-root`. The option `--log-dir` gives another folder.
+- **Folder:** `FlopShot/logs` in the user folder (on Windows `%USERPROFILE%\FlopShot\logs`). It does not move with `--data-root`. The option `--log-dir` gives another folder (the app makes an absolute path of a relative folder).
 - **Name:** `flopshot-<YYYYMMDD>T<HHMMSS>Z-p<process id>.log`, with the start time of the run in UTC.
-- **Rotation:** at 5 MB the file gets the suffix `.1` and a new file starts. A run keeps at most 3 old parts (`.1` is the newest of them, `.3` the oldest). At the start the app keeps the files of the newest 20 runs, with the new run, and deletes the files of the older runs.
+- **Rotation:** at 5 MB the file gets the suffix `.1` and a new file starts. A run keeps at most 3 old parts (`.1` is the newest of them, `.3` the oldest). At the start the app keeps the files of the newest 20 runs, with the new run, and deletes the files of the older runs. If a part cannot get its new name (on Windows, when another program has the file open), all the parts keep their names, and the lines continue in the same part. The app tries again each time that the part is 100 kB larger. Thus a part can be larger than 5 MB, and no part is lost.
+- **Errors of the disk:** if the app cannot write a line (for example the disk is full or the drive is gone), the console gets one warning for the run, and the app continues. The app tries again for a line after 30 s, and it makes the folder again if it is gone. When the log continues, a line tells the number of the missing lines. An error at the end of the run gives a warning, not a different exit code.
 - **Line:** `<time> <level> <thread> <logger>: <text>`. The time is UTC with milliseconds. The file is UTF-8.
 - **Level:** `--log-level debug`, `info` (default), `warning` or `error`, for the file and for the console. `debug` applies to the app and to the Qt messages. The other packages stay at `info`, because their debug lines can have complete requests.
 - **Header:** the first lines of the run, at each level: the version and the commit of the app, Python, the operating system, the log level, the options of the command line and the values of the settings store. For a key whose name tells a secret, the header has only `<set>` or `<not set>`. The rule for these names is in `flopshot/secretnames.py`; the problem report (section 12.2) uses the same rule. The names: a name with an API key, an access key, a private key, a password, a passphrase, a secret, a token, a credential or an authorization in it, the name `key`, and a name that ends with `key` after a character that is not a letter (`gemini_key`, but not `hotkey` or `keys`). The rule also applies in a setting that is a JSON text. A damaged JSON text with such a name in it becomes `<set>` as a whole.

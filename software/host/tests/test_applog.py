@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -152,6 +153,67 @@ def test_a_part_that_cannot_get_a_new_name_loses_no_line(
     for n in range(60):
         logging.getLogger("flopshot.x").info("line %d %s", n, "x" * 50)
     assert [int(n) for n in re.findall(r"line (\d+)", text_of(log))] == list(range(60))
+
+
+def write_lines(first: int, last: int) -> None:
+    for n in range(first, last):
+        logging.getLogger("flopshot.x").info("line %d %s", n, "x" * 50)
+
+
+def lines_on_disk(log: applog.AppLog) -> list[int]:
+    """The numbers of the lines of all the parts, the oldest part first."""
+    texts = [p.read_text("utf-8") for p in reversed(log.files()) if p != log.fault_path]
+    return [int(n) for text in texts for n in re.findall(r"line (\d+)", text)]
+
+
+@pytest.mark.parametrize("blocked", [0, 1, 2, 3])
+def test_a_refused_rotation_loses_no_old_part(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, blocked: int
+) -> None:
+    """Windows: another program has one part open (0: the newest one). The old parts are there
+    before the refusal. When the program closes the file, the rotation operates again."""
+    monkeypatch.setattr(applog, "MAX_BYTES", 2000)
+    log = setup()
+    write_lines(0, 100)
+    before = lines_on_disk(log)
+    assert len(log.files()) == 5 and before == list(range(before[0], 100))
+    in_use = log.files()[blocked]
+    rename = os.rename
+
+    def refuse(source: str, target: str) -> None:
+        if in_use in (Path(source), Path(target)):
+            raise PermissionError("in use")
+        rename(source, target)
+
+    monkeypatch.setattr(os, "rename", refuse)
+    write_lines(100, 160)
+    assert lines_on_disk(log) == list(range(before[0], 160))
+    assert log.path.stat().st_size > 4000
+
+    monkeypatch.setattr(os, "rename", rename)
+    write_lines(160, 300)
+    after = lines_on_disk(log)
+    assert after == list(range(after[0], 300)) and after[0] > before[0]
+    assert len(log.files()) == 5
+    assert all(p.stat().st_size <= 2000 for p in log.files())
+
+
+def test_a_refused_rotation_does_not_try_again_for_each_line(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(applog, "MAX_BYTES", 20_000)
+    log = setup()
+    tries: list[int] = []
+
+    def refuse(*_args: Any) -> None:
+        tries.append(1)
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(os, "rename", refuse)
+    write_lines(0, 400)
+    size = log.path.stat().st_size
+    assert lines_on_disk(log) == list(range(400))
+    assert 1 < len(tries) <= (size - 20_000) / 400 + 1  # one try for each 2 % of 20 kB
 
 
 def make_run(folder: Path, day: int, pid: int = 7) -> list[Path]:
@@ -349,3 +411,133 @@ def test_a_crash_of_the_process_is_in_the_fault_file(tmp_path: Path) -> None:
     (files,) = applog.run_files(tmp_path)
     assert [p.name.endswith(".fault.log") for p in files] == [False, True]
     assert "Fatal Python error: Aborted" in files[1].read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- errors of the disk
+
+
+class BadStream(io.StringIO):
+    """A file on a full disk."""
+
+    def flush(self) -> None:
+        raise OSError(28, "No space left on device")
+
+    def close(self) -> None:
+        was_open = not self.closed
+        super().close()
+        if was_open:
+            raise OSError(28, "No space left on device")
+
+
+def file_handler() -> applog._RunFileHandler:
+    [found] = [h for h in logging.getLogger().handlers if isinstance(h, applog._RunFileHandler)]
+    return found
+
+
+@pytest.mark.parametrize("name", ["flush", "close"])
+def test_close_continues_after_an_error_of_the_disk(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    before = state()
+    log = setup(level="debug", console=True)
+
+    def fail() -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(file_handler(), name, fail)
+    log.close()
+    assert state() == before
+    assert applog.current() is None
+    assert log.files() == [log.path]
+    err = capsys.readouterr().err
+    assert "WARNING The" in err and "No space left" in err and "Traceback" not in err
+
+
+def test_a_full_disk_gives_one_warning_and_the_log_continues_later(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = setup()
+    write_lines(0, 3)
+    handler = file_handler()
+    monkeypatch.setattr(handler, "_builtin_open", lambda *_a, **_k: BadStream())
+    handler._drop_stream()
+    write_lines(3, 50)
+    err = capsys.readouterr().err
+    assert err.count("WARNING") == 1 and "Traceback" not in err and "No space left" in err
+    assert lines_on_disk(log) == [0, 1, 2]
+
+    monkeypatch.setattr(applog, "RETRY_S", 0.0)
+    handler.try_now()
+    write_lines(50, 60)  # the disk is still full
+    monkeypatch.setattr(handler, "_builtin_open", open)
+    write_lines(60, 63)
+    assert lines_on_disk(log) == [0, 1, 2, 60, 61, 62]
+    assert "57 lines before this line are missing" in text_of(log)
+    assert capsys.readouterr().err == ""  # one warning for the run
+
+
+def test_after_an_error_the_next_try_comes_later(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup()
+    handler = file_handler()
+    tries: list[int] = []
+
+    def bad(*_args: Any, **_kwargs: Any) -> BadStream:
+        tries.append(1)
+        return BadStream()
+
+    monkeypatch.setattr(handler, "_builtin_open", bad)
+    handler._drop_stream()
+    write_lines(0, 50)
+    assert len(tries) == 1
+
+
+def test_a_log_folder_that_is_deleted_is_made_again(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(applog, "MAX_BYTES", 2000)
+    log = setup()
+    write_lines(0, 3)
+    file_handler()._drop_stream()  # Windows does not delete the folder of an open file
+    shutil.rmtree(log.log_dir)
+    write_lines(3, 60)
+    found = lines_on_disk(log)
+    assert found == list(range(found[0], 60))
+    assert capsys.readouterr().err == ""
+
+
+def test_a_log_folder_that_cannot_be_made_again_gives_one_warning(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(applog, "MAX_BYTES", 2000)
+    log = setup()
+    shutil.rmtree(log.log_dir)
+    log.log_dir.write_text("a file in the place of the folder", "utf-8")
+    write_lines(0, 60)
+    err = capsys.readouterr().err
+    assert err.count("WARNING") == 1 and "Traceback" not in err
+    before = applog.current()
+    log.close()
+    assert before is log and applog.current() is None
+
+
+def test_a_bad_log_call_still_gives_its_traceback(
+    setup: Setup, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = setup()
+    # Not through the logger: the handler of pytest raises this error.
+    bad = logging.LogRecord("x", logging.INFO, "f", 1, "%d", ("not a number",), None)
+    file_handler().handle(bad)
+    assert "TypeError" in capsys.readouterr().err
+    logging.getLogger("flopshot.x").info("next")
+    assert "next" in text_of(log) and "missing" not in text_of(log)
+
+
+def test_a_relative_log_folder_becomes_absolute(
+    setup: Setup, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    log = setup(log_dir=Path("L"))
+    assert log.log_dir == Path(os.path.abspath(tmp_path)) / "L"
+    assert log.log_dir.is_absolute() and log.path.parent == log.log_dir and log.path.is_file()

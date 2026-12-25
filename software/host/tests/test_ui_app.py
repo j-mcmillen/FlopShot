@@ -191,6 +191,26 @@ def test_an_error_at_the_start_is_in_the_log(
     assert "RuntimeError: no factory" in text and "Traceback" in text
 
 
+def test_a_full_disk_does_not_change_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(ui_app, "settings_store", lambda: store)
+
+    def fail(_handler: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    def window(*_args: Any) -> int:
+        monkeypatch.setattr(applog._RunFileHandler, "close", fail)
+        monkeypatch.setattr(applog._RunFileHandler, "flush", fail)
+        return 0
+
+    monkeypatch.setattr(ui_app, "_run_window", window)
+    assert ui_app.run_app(ui_app.AppOptions(sim=True, log_dir=tmp_path / "logs")) == 0
+    assert applog.current() is None
+    assert "Traceback" not in capsys.readouterr().err
+
+
 def test_main_passes_the_log_options(monkeypatch: pytest.MonkeyPatch) -> None:
     got: list[ui_app.AppOptions] = []
     monkeypatch.setattr(ui_app, "run_app", lambda options: got.append(options) or 0)

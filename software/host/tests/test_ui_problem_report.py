@@ -17,7 +17,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtTest import QTest
 from ui_rig import UiRig, process_events
 
-from flopshot import problemreport
+from flopshot import applog, problemreport
 from flopshot.storage.model import CameraDevice
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fake import FakeFactory
@@ -251,6 +251,25 @@ def test_the_log_folder_item_opens_the_folder(tmp_path: Path, no_program_starts:
         (logs / LOG_NAME).write_text("x", "utf-8")
         assert window.report_sources.log_files() == [logs / LOG_NAME]
     finally:
+        window.close()
+        window.deleteLater()
+        process_events()
+
+
+def test_the_log_folder_item_with_a_relative_folder(
+    tmp_path: Path, no_program_starts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--log-dir L``: the item opens the complete path."""
+    monkeypatch.chdir(tmp_path)
+    run = applog.setup(Path("L"), console=False, hooks=False)
+    proxy = AppProxy(FakeFactory(), autostart_timer=False)
+    window = MainWindow(proxy, Preferences(), data_root=tmp_path, log_dir=run.log_dir)
+    try:
+        window.log_folder_action.trigger()
+        [opened] = no_program_starts
+        assert Path(opened).is_absolute() and Path(opened).samefile(tmp_path / "L")
+    finally:
+        run.close()
         window.close()
         window.deleteLater()
         process_events()
