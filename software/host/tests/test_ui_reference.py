@@ -1120,6 +1120,16 @@ def panel_in_a_full_window(tmp_path: Path) -> None:
         line = rig.window.messages.line
         assert line.isVisible() and line.height() >= line.minimumSizeHint().height()
         assert_inside(rig.window, line)
+        # With the warning of the live calibration too (issue #411). In the app the two do not
+        # show together (the output is off in capture mode), but not in the time of a change of
+        # the mode.
+        status = out.OpenGolfSimStatus(1, True, True, "127.0.0.1", 1, "connected", "")
+        rig.emit(status, out.LiveCalibrationStatus(1, "nominal", "", "a reason " * 30, None))
+        assert rig.window.calibration_warning_bar.isVisible()
+        assert_fits_the_screen(rig.window)
+        assert_inside(rig.window, rig.window.calibration_warning_bar)
+        rig.emit(out.LiveCalibrationStatus(1, "full", "", "", None))
+        assert rig.window.radar_plot.minimumHeight() == 92
         for widget in (panel, *panel.fields.edits.values(), panel.no_reading_button):
             assert_inside(rig.window, widget)
         rig.window.hide_reference_panel()

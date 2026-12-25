@@ -283,6 +283,8 @@ def link_text(status: Any | None) -> tuple[str, str]:
         return f"Controller connecting{version}", style.WARNING
     if getattr(status, "released", False):  # the app closed the port itself (design 10.2)
         return "Controller RELEASED (firmware update)", style.WARNING
+    if getattr(status, "no_answer", False):  # the port opens, the controller is silent (12)
+        return "Controller NO ANSWER", style.FAIL
     return "Controller DISCONNECTED", style.FAIL
 
 

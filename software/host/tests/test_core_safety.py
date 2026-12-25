@@ -1189,7 +1189,7 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any, monkeypatch: pytest.Mo
     rig.run_jobs()
     _release_and_take_back(rig)  # not armed
     link: Any = rig.link
-    assert link.port_calls[-3:] == ["release", "resume", "reconnect"]
+    assert link.port_calls[-3:] == ["release", "reconnect", "resume"]
     assert link.port_calls.count("release") == 1  # the release while armed was refused
     rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "x"))
     rig.core.handle(cmd.EndSession())

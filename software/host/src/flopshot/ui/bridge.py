@@ -137,6 +137,8 @@ class UiEvents(QObject):
     # (issue #91: the shot data row of the main window; issue #92: the shot browser).
     analysis_written = Signal(object)
     calibration_status = Signal(object)
+    # The calibration of the live analysis (issue #411): the warning of the main window.
+    live_calibration_status = Signal(object)
     # Capture mode, OpenGolfSim mode and the reference data (issue #140).
     mode_changed = Signal(object)
     reference_settings_changed = Signal(object)
@@ -173,6 +175,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "ControllerReleased": "controller_released",
     "AnalysisWritten": "analysis_written",
     "CalibrationStatusEvent": "calibration_status",
+    "LiveCalibrationStatus": "live_calibration_status",
     "ModeChanged": "mode_changed",
     "ReferenceSettingsChanged": "reference_settings_changed",
     "ReferenceChanged": "reference_changed",
