@@ -513,7 +513,10 @@ def test_the_window_shows_the_text_for_the_controller(
     try:
         assert win.session_notice.text() == CALIBRATION_FRAMES_TEXT  # no controller yet
         assert proxy.start_session(SessionParams("window", tmp_path, players=["Jordan"]))
-        _wait(shows(lambda: bool(proxy.running and proxy.link_status.ready)), what="the link")
+        _wait(
+            shows(lambda: proxy.running and getattr(proxy.link_status, "ready", False)),
+            what="the link",
+        )
         want = CALIBRATION_FRAMES_TEXT if proto == 6 else WATCH_FRAMES_TEXT
         known = lambda: getattr(proxy.calibration_status, "calibration_frames", None)  # noqa: E731
         _wait(shows(lambda: known() is not None), what="the event of the controller")
@@ -521,10 +524,14 @@ def test_the_window_shows_the_text_for_the_controller(
         assert win.session_notice.text() == want
         win.run_session_calibration()  # the button, without an arm
         refusal = "The strobe is not armed" if proto == 6 else "no lit watch frames"
-        _wait(
-            shows(lambda: refusal.lower() in win.sess_reasons_label.text().lower()),
-            what="the refusal",
-        )
+
+        def refused() -> bool:
+            text = win.sess_reasons_label.text().lower()
+            if "a stop waits for" in text:  # the stop of the session start (a busy computer)
+                win.run_session_calibration()
+            return refusal.lower() in text
+
+        _wait(shows(refused), what="the refusal")
         assert win.session_notice.text() == want
     finally:
         proxy.end_session()
