@@ -59,6 +59,202 @@ static void test_ready_decide(void)
     CHECK(strobe_ready_decide(false, STROBE_MODE_NONE, STROBE_READY_NORMAL, &why) == STROBE_READY_DO_REFUSE);
 }
 
+/* 0.7.0 (issue #50): the arguments of 'ready' (cmd_ready() in shot.c reads them only with this function). */
+#define READY_ARGS_MAX  5   /* the command word, 3 arguments and the NULL at the end */
+
+static int ready_args(const char *const *args, char **argv)
+{
+    int argc = 1;
+    argv[0] = "ready";
+    while (argc < READY_ARGS_MAX - 1 && args[argc - 1] != NULL) {
+        argv[argc] = (char *)args[argc - 1];
+        argc++;
+    }
+    argv[argc] = NULL;
+    return argc;
+}
+
+static void test_ready_parse(void)
+{
+    static const char MANY[] = "Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto [seconds] "
+                               "or ready extend [seconds].";
+    static const char TIME[] = "The arm time must be a whole number of seconds from 1 to 600.";
+    static const struct {
+        const char *args[3];
+        const char *why;            /* NULL: accepted */
+        strobe_ready_kind_t kind;   /* only for an accepted line */
+        uint32_t seconds;
+    } lines[] = {
+        /* ready [seconds] */
+        { { NULL }, NULL, STROBE_READY_NORMAL, 30 },
+        { { "1" }, NULL, STROBE_READY_NORMAL, 1 },
+        { { "30" }, NULL, STROBE_READY_NORMAL, 30 },
+        { { "030" }, NULL, STROBE_READY_NORMAL, 30 },
+        { { "600" }, NULL, STROBE_READY_NORMAL, 600 },
+        { { "0" }, TIME, 0, 0 },
+        { { "601" }, TIME, 0, 0 },
+        { { "-1" }, TIME, 0, 0 },
+        { { "5.0" }, TIME, 0, 0 },
+        { { "0000000005" }, TIME, 0, 0 },   /* more than 9 characters */
+        { { "4294967297" }, TIME, 0, 0 },   /* 2^32 + 1 */
+        { { "" }, TIME, 0, 0 },
+        { { "30", "x" }, MANY, 0, 0 },
+        { { "5", "extend" }, MANY, 0, 0 },
+        /* ready bench [seconds] */
+        { { "bench" }, NULL, STROBE_READY_BENCH, 30 },
+        { { "bench", "60" }, NULL, STROBE_READY_BENCH, 60 },
+        { { "bench", "0" }, TIME, 0, 0 },
+        { { "bench", "601" }, TIME, 0, 0 },
+        { { "bench", "extend" }, TIME, 0, 0 },
+        { { "bench", "5", "x" }, MANY, 0, 0 },
+        /* ready auto [seconds] */
+        { { "auto" }, NULL, STROBE_READY_AUTO, 30 },
+        { { "auto", "300" }, NULL, STROBE_READY_AUTO, 300 },
+        { { "auto", "0" }, TIME, 0, 0 },
+        { { "auto", "601" }, TIME, 0, 0 },
+        { { "auto", "5", "x" }, MANY, 0, 0 },
+        /* ready extend [seconds] */
+        { { "extend" }, NULL, STROBE_READY_EXTEND, 30 },
+        { { "extend", "1" }, NULL, STROBE_READY_EXTEND, 1 },
+        { { "extend", "60" }, NULL, STROBE_READY_EXTEND, 60 },
+        { { "extend", "600" }, NULL, STROBE_READY_EXTEND, 600 },
+        { { "extend", "0" }, TIME, 0, 0 },
+        { { "extend", "601" }, TIME, 0, 0 },
+        { { "extend", "-1" }, TIME, 0, 0 },
+        { { "extend", "5.0" }, TIME, 0, 0 },
+        { { "extend", "x" }, TIME, 0, 0 },
+        { { "extend", "" }, TIME, 0, 0 },
+        { { "extend", "extend" }, TIME, 0, 0 },
+        { { "extend", "30", "x" }, MANY, 0, 0 },
+        { { "extend", "bench", "5" }, MANY, 0, 0 },
+        /* a word that is not exactly a form is an arm time that is not a number: it never arms */
+        { { "EXTEND" }, TIME, 0, 0 },
+        { { "EXTEND", "5" }, MANY, 0, 0 },
+        { { "exten" }, TIME, 0, 0 },
+        { { "extends", "5" }, MANY, 0, 0 },
+        { { "extend 30" }, TIME, 0, 0 },    /* one argument in quotes */
+        { { "", "extend" }, MANY, 0, 0 },
+    };
+    char *argv[READY_ARGS_MAX];
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        strobe_ready_kind_t kind = (strobe_ready_kind_t)77;
+        uint32_t seconds = 12345;
+        const char *why = strobe_ready_parse(ready_args(lines[i].args, argv), argv, &kind, &seconds);
+        CHECK_STR(why ? why : "(NULL)", lines[i].why ? lines[i].why : "(NULL)");
+        CHECK(kind != (strobe_ready_kind_t)77);   /* always written */
+        CHECK(seconds >= STROBE_ARM_MIN_S && seconds <= STROBE_ARM_MAX_S);
+        if (lines[i].why == NULL) {
+            CHECK(kind == lines[i].kind);
+            CHECK(seconds == lines[i].seconds);
+        }
+    }
+
+    /* The chain from the text to the decision: a line that starts with 'ready extend' never arms. All lines of
+     * 'extend' and 0 to 2 more words, in each state. */
+    static const char *const words[] = { NULL, "", "0", "1", "30", "600", "601", "x", "bench", "auto", "extend" };
+    const int n = sizeof(words) / sizeof(words[0]);
+    const strobe_mode_t modes[4] = { STROBE_MODE_NONE, STROBE_MODE_NORMAL, STROBE_MODE_BENCH, (strobe_mode_t)77 };
+    int accepted = 0;
+    for (int a = 0; a < n; a++) {
+        for (int b = 0; b < n; b++) {
+            const char *const args[3] = { "extend", words[a], words[b] };
+            strobe_ready_kind_t kind = STROBE_READY_NORMAL;
+            uint32_t seconds = 0;
+            if (strobe_ready_parse(ready_args(args, argv), argv, &kind, &seconds) != NULL) continue;
+            accepted++;
+            CHECK(kind == STROBE_READY_EXTEND);
+            for (int m = 0; m < 4; m++) {
+                const char *why = NULL;
+                CHECK(strobe_ready_decide(true, modes[m], kind, &why) == STROBE_READY_DO_REFUSE && why != NULL);
+                CHECK(strobe_ready_decide(false, modes[m], kind, &why) != STROBE_READY_DO_ARM);
+            }
+        }
+    }
+    /* 'ready extend' (11 times: the words after a NULL are not in the line), and with 1, 30 and 600 */
+    CHECK(accepted == n + 3);
+}
+
+/* 0.7.0 (issue #50, controller-link.md section 10): 'ready extend' is a user extension only. It never arms. */
+static void test_ready_extend(void)
+{
+    static const char BENCH[] = "A bench arm cannot be extended.";
+    static const char UNKNOWN[] = "The arm mode of the session is not known.";
+    static const char NO_START[] = "An extend-only command cannot start an arm. Use 'ready [seconds]'.";
+    static const char AUTO_START[] = "An automatic extension cannot start an arm. Use 'ready [seconds]'.";
+    static const char MODE[] = "The arm mode cannot change. Type 'stop' first.";
+    /* the last mode is not a value of strobe_mode_t */
+    const strobe_mode_t modes[4] = { STROBE_MODE_NONE, STROBE_MODE_NORMAL, STROBE_MODE_BENCH, (strobe_mode_t)77 };
+    const char *why;
+
+    /* The values of the old forms do not change: the new value is the last one. */
+    CHECK(STROBE_READY_NORMAL == 0 && STROBE_READY_BENCH == 1 && STROBE_READY_AUTO == 2 && STROBE_READY_EXTEND == 3);
+
+    /* EXTEND, all combinations: the result and the exact text, never DO_ARM. */
+    static const char *const run_why[4] = { UNKNOWN, NULL, BENCH, UNKNOWN };
+    for (int m = 0; m < 4; m++) {
+        why = "not set";
+        strobe_ready_action_t act = strobe_ready_decide(true, modes[m], STROBE_READY_EXTEND, &why);
+        CHECK(act != STROBE_READY_DO_ARM);
+        CHECK(act == STROBE_READY_DO_REFUSE);
+        CHECK_STR(why ? why : "(NULL)", NO_START);
+        why = "not set";
+        act = strobe_ready_decide(false, modes[m], STROBE_READY_EXTEND, &why);
+        CHECK(act != STROBE_READY_DO_ARM);
+        CHECK(act == (run_why[m] == NULL ? STROBE_READY_DO_EXTEND : STROBE_READY_DO_REFUSE));
+        CHECK_STR(why ? why : "(NULL)", run_why[m] ? run_why[m] : "(NULL)");
+    }
+
+    /* The old forms, all combinations: the results and the texts of firmware 0.6.1. */
+    static const struct {
+        strobe_ready_kind_t kind;
+        strobe_ready_action_t idle;   /* IDLE: the mode has no effect */
+        const char *idle_why;
+        strobe_ready_action_t normal; /* a normal arm runs */
+        const char *normal_why;
+    } old[3] = {
+        { STROBE_READY_NORMAL, STROBE_READY_DO_ARM, NULL, STROBE_READY_DO_EXTEND, NULL },
+        { STROBE_READY_BENCH, STROBE_READY_DO_ARM, NULL, STROBE_READY_DO_REFUSE, MODE },
+        { STROBE_READY_AUTO, STROBE_READY_DO_REFUSE, AUTO_START, STROBE_READY_DO_EXTEND, NULL },
+    };
+    for (int k = 0; k < 3; k++) {
+        for (int m = 0; m < 4; m++) {
+            why = "not set";
+            CHECK(strobe_ready_decide(true, modes[m], old[k].kind, &why) == old[k].idle);
+            CHECK_STR(why ? why : "(NULL)", old[k].idle_why ? old[k].idle_why : "(NULL)");
+            bool normal = modes[m] == STROBE_MODE_NORMAL;
+            const char *want = normal ? old[k].normal_why : modes[m] == STROBE_MODE_BENCH ? BENCH : UNKNOWN;
+            why = "not set";
+            CHECK(strobe_ready_decide(false, modes[m], old[k].kind, &why) ==
+                  (normal ? old[k].normal : STROBE_READY_DO_REFUSE));
+            CHECK_STR(why ? why : "(NULL)", want ? want : "(NULL)");
+        }
+    }
+
+    /* A value that is not in the enum: refused in every state, with a reason. */
+    const int bad[4] = { -1, 4, 5, 255 };
+    for (int k = 0; k < 4; k++) {
+        for (int m = 0; m < 4; m++) {
+            for (int idle = 0; idle < 2; idle++) {
+                why = NULL;
+                CHECK(strobe_ready_decide(idle != 0, modes[m], (strobe_ready_kind_t)bad[k], &why) ==
+                      STROBE_READY_DO_REFUSE && why != NULL);
+            }
+        }
+    }
+
+    /* After a fault or at the end of the arm time the sequencer is not IDLE for a short time: the decision is
+     * DO_EXTEND, and the check of the strobe module refuses the user extension. */
+    const int64_t S = 1000000, start = 5 * S;
+    why = strobe_check_extend(false, STROBE_MODE_NORMAL, true, 300, start + S, start, 3600);
+    CHECK_STR(why ? why : "(NULL)", "The strobe is not armed.");
+    why = strobe_check_extend(false, STROBE_MODE_NONE, true, 300, start + S, start, 3600);
+    CHECK_STR(why ? why : "(NULL)", "The strobe is not armed.");
+    /* The limits of a user extension stay: 1 s to 600 s. */
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 600, start + S, start, 3600) == NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 601, start + S, start, 3600) != NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 0, start + S, start, 3600) != NULL);
+}
+
 static void test_check_extend(void)
 {
     const int64_t S = 1000000;
@@ -1147,9 +1343,9 @@ static void test_records_exact(void)
                      "\"watch\":false}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
-    linkf_hello(&w, "0.6.0", 5000000, 7, 16);
+    linkf_hello(&w, "0.7.0", 5000000, 7, 16);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.6.0\",\"proto\":4,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.7.0\",\"proto\":5,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
     CHECK_STR(link_src_name(LINK_SRC_MANUAL), "manual");
     /* the record dump_gated: [time, source], oldest first; also an empty list */
     int64_t gus[3] = { 41000000, 41500000, 42000000 };
@@ -2360,6 +2556,8 @@ int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
     test_ready_decide();
+    test_ready_parse();
+    test_ready_extend();
     test_check_extend();
     test_jsonw();
     test_evring();
