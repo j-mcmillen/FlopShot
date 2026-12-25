@@ -137,6 +137,33 @@ def _morph_cropped(mask: np.ndarray, op: int, kern: np.ndarray) -> np.ndarray:
     return out
 
 
+def open_mask(mask: np.ndarray, kern: np.ndarray) -> np.ndarray:
+    """``cv2.morphologyEx(mask, cv2.MORPH_OPEN, kern)`` of a mask of 0 and 1 for a kernel of
+    ``_disc``, faster for a mask with few large parts (issue #323).
+
+    A pixel that stays in the erosion with the disc also stays in the erosion with a square
+    inside the disc, and that erosion is fast. Thus the erosion with the disc is made only in the
+    box of the pixels of the square, and the dilation only as far as the disc reaches from it."""
+    out = np.zeros(mask.shape, dtype=np.uint8)
+    half = kern.shape[0] // 2
+    s = half
+    while s > 0 and not kern[half - s : half + s + 1, half - s : half + s + 1].all():
+        s -= 1
+    square = cv2.erode(mask, np.ones((2 * s + 1, 2 * s + 1), np.uint8))
+    bx, by, bw, bh = cv2.boundingRect(square)
+    if bw == 0:
+        return out
+    h, w = mask.shape
+    x0, x1 = max(0, bx - half), min(w, bx + bw + half)
+    y0, y1 = max(0, by - half), min(h, by + bh + half)
+    eroded = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+    # The disc at a pixel of the box does not reach over the window, only over the image.
+    inner = (slice(by - y0, by - y0 + bh), slice(bx - x0, bx - x0 + bw))
+    eroded[inner] = cv2.erode(mask[y0:y1, x0:x1], kern)[inner]
+    out[y0:y1, x0:x1] = cv2.dilate(eroded, kern)
+    return out
+
+
 def club_background(image: np.ndarray, level: float) -> np.ndarray:
     """Step 1: the background of each pixel (float32, the shape of the image), not below
     ``level`` (the background level of the region stage): in each column, the lower convex
@@ -240,7 +267,7 @@ def long_shaft(
     if search.threshold >= 255 or not (math.isfinite(r) and r > 0.0):
         return False
     pixels = club_pixels(image, search, context, balls)
-    opened = _morph_cropped(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
+    opened = open_mask(pixels, _disc(CLUB_OPEN_BALL_RADII * r))
     thin = (pixels.astype(bool) & ~opened.astype(bool)).astype(np.uint8)
     return _has_long_shaft(_shafts(thin, r), r)
 
@@ -301,7 +328,7 @@ def clubs_and_shaft(
     pixels = club_pixels(image, search, context, balls, closed)
     if not pixels.any():
         return (), False
-    opened = _morph_cropped(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
+    opened = open_mask(pixels, _disc(CLUB_OPEN_BALL_RADII * r))
     n, heads, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
     h, w = image.shape
     big_ball = CLUB_BALL_MAX_AREAS * math.pi * context.ball_r_max_px**2

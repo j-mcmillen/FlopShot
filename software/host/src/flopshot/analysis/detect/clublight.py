@@ -207,12 +207,22 @@ def circle_candidates(
     votes = votes[:-2] + votes[1:-1] + votes[2:]
     reach = max(1, round(SEPARATION_FRACTION * r_min / VOTE_CELL_PX))
     out: list[Candidate] = []
+    # The best cell of each radius: after a place is removed, only the radii whose best cell was
+    # in it are searched again (the result is that of a search of all the cells, issue #323).
+    flat = votes.reshape(len(votes), -1)
+    best = flat.argmax(axis=1)
+    top = flat[np.arange(len(votes)), best]
     for _ in range(CANDIDATES_MAX):
-        k, j, i = np.unravel_index(int(np.argmax(votes)), votes.shape)
-        if votes[k, j, i] <= 0.0:
+        k = int(np.argmax(top))
+        if top[k] <= 0.0:
             break
+        j, i = divmod(int(best[k]), nx)
         x, y, r = float(i) * VOTE_CELL_PX, float(j) * VOTE_CELL_PX, float(radii[k])
         votes[:, max(0, j - reach) : j + reach + 1, max(0, i - reach) : i + reach + 1] = 0.0
+        bj, bi = np.divmod(best, nx)
+        for m in np.flatnonzero((np.abs(bj - j) <= reach) & (np.abs(bi - i) <= reach)):
+            best[m] = flat[m].argmax()
+            top[m] = flat[m, best[m]]
         got = _fit_near(edges, x, y, r)
         if got is not None and r_min <= got.r <= r_max:
             out.append(got)
@@ -290,13 +300,14 @@ def sphere_pixels(
     # The light again from all its pixels, with a free level: the strobe is not far away, thus
     # the light is not exactly linear in the normal.
     rows = np.column_stack([normal, np.ones(grey.size)])
-    good = np.zeros(grey.size, dtype=bool)
+    used: np.ndarray | None = None
     for _ in range(4):
-        good = np.abs(grey - np.minimum(rows @ light, 255.0)) < limit
-        use = good & free
-        if np.count_nonzero(use) < POINTS_MIN:
+        use = (np.abs(grey - np.minimum(rows @ light, 255.0)) < limit) & free
+        # The same pixels give the same light: the end of the steps (issue #323).
+        if np.count_nonzero(use) < POINTS_MIN or (used is not None and np.array_equal(use, used)):
             break
         light = np.linalg.lstsq(rows[use], grey[use], rcond=None)[0]
+        used = use
     model = np.clip(rows @ light, 0.0, 255.0)
     good = np.abs(grey - model) < limit
     mask[inside] = good
