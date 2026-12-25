@@ -8,7 +8,9 @@ One sender thread owns the socket. Two queues feed it:
 
 The sender takes a main line first if there is one. Thus an ack waits for one dump line at
 most, and the lines of a shot and of a dump come in a mixed order (section 7.6). The fault
-``busy_wait_s`` changes this for the ``ack`` and ``state`` records (a busy port).
+``busy_wait_s`` changes this for the ``ack`` and ``state`` records (a busy port). A record
+never waits behind a dump that started after it: the firmware starts a dump after the ``ack``
+of the command ``dump`` (``cmd_after_ack``).
 
 The firmware sends an empty line before each record and ends each line with CR LF
 (section 2). The simulator does the same, so the client must handle them.
@@ -71,10 +73,12 @@ class SimOutput:
         self.faults = faults
         self._rng = random.Random(faults.seed)
         self._cond = threading.Condition()
-        # Line, kind, and True if the line is lost because it was made while silent.
-        self._main: deque[tuple[str, str, bool]] = deque()
+        # Line, kind, True if the line is lost because it was made while silent, and the number
+        # of dumps that started before the line.
+        self._main: deque[tuple[str, str, bool, int]] = deque()
         self._head_since: float | None = None  # the first main line waits for a busy port
         self._dump: deque[tuple[str, str, bool]] = deque()
+        self._dumps = 0  # the dumps that started (their first line, the ``dump`` record)
         self._sock: socket.socket | None = None
         self._counts: dict[str, int] = {}
         self._stop = False
@@ -105,7 +109,7 @@ class SimOutput:
     def send(self, line: str, kind: str) -> None:
         """Queue a line. ``kind`` is the record type or ``"text"``."""
         with self._cond:
-            self._main.append((line, kind, self.faults.silent))
+            self._main.append((line, kind, self.faults.silent, self._dumps))
             self._cond.notify_all()
 
     def send_dump(self, line: str, kind: str, cancel: Callable[[], bool]) -> bool:
@@ -117,6 +121,7 @@ class SimOutput:
                 self._cond.wait(0.05)
             if cancel():
                 return False
+            self._dumps += kind == "dump"
             self._dump.append((line, kind, self.faults.silent))
             self._cond.notify_all()
             return True
@@ -157,19 +162,19 @@ class SimOutput:
         """The next line to send. Call with the lock held and at least one line in a queue."""
         if not self._main:
             return self._dump.popleft()
+        line, kind, lost, dumps = self._main[0]
         busy = self.faults.busy_wait_s
-        if busy > 0 and self._dump and self._main[0][1] in COMMAND_RECORDS:
+        if busy > 0 and self._dump and kind in COMMAND_RECORDS and dumps == self._dumps:
             now = time.monotonic()
             if self._head_since is None:
                 self._head_since = now
             if now - self._head_since < min(busy, LOCK_WAIT_S):
                 return self._dump.popleft()  # the dump has the port
             if busy > LOCK_WAIT_S:
-                self._head_since = None
-                line, kind, _ = self._main.popleft()
-                return line, kind, True  # the firmware drops the record
+                lost = True  # the firmware drops the record
         self._head_since = None
-        return self._main.popleft()
+        self._main.popleft()
+        return line, kind, lost
 
     def _send_one(self, sock: socket.socket | None, line: str, kind: str, lost: bool) -> None:
         f = self.faults
