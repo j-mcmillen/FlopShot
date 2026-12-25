@@ -44,9 +44,13 @@ The other rules apply to the set `spin-placed` of the profile `measured`, each d
 1. No measured spin value (each status) has an error of the limit or more. A value that is not a finite number counts as outside.
 2. Reading (a) for 95 of 100 of the shots with a measured spin.
 3. Part `full`: 85 of 100 of the shots or more have a measured spin. Part `ci`: 11 shots or more of the part inside by reading (a).
-4. The orientation error of one image, for each camera: 95 % of the images within 4 degrees and none above 5 degrees. A camera without an image with an orientation fails.
+4. The orientation error of one image against the flash number given (the data tables of this report cannot give the comparison with the true flash of each image, below), for each camera: 95 % of the images within 4 degrees and none above 5 degrees. A camera without an image with an orientation fails.
 
-Rule 4 checks only a part of the limit of the orientation error of one image of vision-design.md section 8.7.1: the 95 % value and the largest value of the set `spin-placed`. The median of 2 degrees and the limit of 0.5 degrees of the nominal dots (set `spin-nominal`) are not checked. The set `spin-nominal` breaks the limit of the nominal dots: one shot at 0.5 m has an orientation error of approximately 23 degrees in each image (a near-symmetry of the visible dots; the spin of that shot is correct; section 5 and section 8).
+The true flash of rule 4 (issue #305): the owner decided on 25 December 2026 that the benchmark compares the orientation of an image with the truth of the flash that the image really shows, not of the flash number that the associate step gave. The limits of rule 4 did not change. The true flash is the flash whose true circle in the same camera is nearest to the circle of the image; the orientation has no part in this selection. It cannot be found when the distance of the two centres is more than 0.25 radii, when the second nearest true circle is less than 0.5 radii away, or when the ball at rest is as near or nearer: such an image keeps the error against the flash number given. Section 5 of this report gives only the error against the flash number given.
+
+**The data tables of this report have no true flash** (they are of a version of the benchmark before the decision of 25 December 2026). Rule 4 and section 5 of this report thus use the error against the flash number given. A shot whose flash numbers are shifted by one then has the turn of the ball in one flash time as its orientation error, also when its orientations are right, and it can make rule 4 fail. This report cannot give the number of the shots with shifted flash numbers.
+
+Rule 4 checks only a part of the limit of the orientation error of one image of vision-design.md section 8.7.1: the 95 % value and the largest value of the set `spin-placed`. The median of 2 degrees and the limit of 0.5 degrees of the nominal dots (set `spin-nominal`) are not checked; section 5 gives the values of that set. With the flash number given, the set `spin-nominal` is above the limit of the nominal dots in the shots with shifted flash numbers: the error is then the turn of the ball in one flash time, not an error of the orientation or of the spin.
 
 Result:
 
@@ -56,10 +60,10 @@ Result:
 - PASS rule 2: 0.7 m: reading (a) 48 of 48 shots with a measured spin, 46 required
 - PASS rule 3: 0.5 m: shots with a measured spin 48 of 52, 45 required
 - PASS rule 3: 0.7 m: shots with a measured spin 48 of 52, 45 required
-- FAIL rule 4: 0.5 m camera A: orientation error 95 % 2.89 deg (at most 4), largest 33.61 deg (at most 5), 205 images
-- FAIL rule 4: 0.5 m camera B: orientation error 95 % 3.27 deg (at most 4), largest 34.10 deg (at most 5), 203 images
-- PASS rule 4: 0.7 m camera A: orientation error 95 % 2.92 deg (at most 4), largest 4.06 deg (at most 5), 254 images
-- PASS rule 4: 0.7 m camera B: orientation error 95 % 2.90 deg (at most 4), largest 3.78 deg (at most 5), 232 images
+- FAIL rule 4: 0.5 m camera A: orientation error against the flash number given 95 % 2.89 deg (at most 4), largest 33.61 deg (at most 5), 205 images
+- FAIL rule 4: 0.5 m camera B: orientation error against the flash number given 95 % 3.27 deg (at most 4), largest 34.10 deg (at most 5), 203 images
+- PASS rule 4: 0.7 m camera A: orientation error against the flash number given 95 % 2.92 deg (at most 4), largest 4.06 deg (at most 5), 254 images
+- PASS rule 4: 0.7 m camera B: orientation error against the flash number given 95 % 2.90 deg (at most 4), largest 3.78 deg (at most 5), 232 images
 
 **The check of the targets (profiles): fail.**
 
@@ -149,6 +153,8 @@ All profiles and sets: 796 of 872 measured spins (91 %) have the status `measure
 
 The angle between the orientation of the ball in one moving ball image and the truth, for the images that give an orientation (`images.csv`). Reasons: the images that give no orientation.
 
+The data tables have no true flash (section 2): all the errors of this table are against the flash number given.
+
 | Profile | Set | D | Camera | Images | Median (deg) | 95 % (deg) | Largest (deg) | Reasons |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `measured` | `spin-placed` | 0.5 m | A | 205 | 1.45 | 2.89 | 33.61 | edge 12, saturated 24, touches 31 |
@@ -191,6 +197,10 @@ The angle between the orientation of the ball in one moving ball image and the t
 | `default` | `spin-nominal` | 0.5 m | B | 36 | 0.05 | 0.11 | 0.12 | not_searched 26, saturated 28, touches 12 |
 | `default` | `spin-nominal` | 0.7 m | A | 36 | 0.10 | 0.22 | 0.24 | not_searched 26, touches 40 |
 | `default` | `spin-nominal` | 0.7 m | B | 36 | 0.11 | 0.20 | 0.20 | not_searched 25, touches 41 |
+
+**The shots with shifted flash numbers** (reported, not a rule; issue #494). A shot is shifted when the flash number that the associate step gave to one or more of its moving ball images is not the true flash of the image (each image of the spin measurement in the two cameras, also an image without an orientation; an image without a true flash does not count). Not known: the shots without an image with a true flash (for example without a trajectory fit). The benchmark does not correct the flash numbers.
+
+Not measured: the data tables have no true flash (section 2).
 
 ## 6. Time of the analysis of one shot
 
@@ -251,13 +261,17 @@ The rules 1 to 4 of section 2 on the set `spin-placed` of each profile (issue #3
 
 Written by a person, not by the command (the file `vision-benchmark-vision-8/notes.md`).
 
-### 9.1 The largest orientation errors (near-symmetries of the pattern)
+### 9.1 The largest orientation errors (flash numbers shifted by one)
 
-Section 5 gives a largest orientation error of 23 degrees for `spin-nominal` at 0.5 m (profile `measured`). All these values are of one shot: record 40, a driver at 2195 RPM. All the 9 images of the two cameras that give an orientation have the same error of 23 degrees, with a score of 0.996. The error is the same turn in the ball frame for each image: the visible dots of the pattern `a1` are almost the same after this turn of the ball (a near-symmetry), and a low spin shows almost the same part of the ball in each flash. The rotations between the flashes are thus correct, and the spin of this shot is within the targets (rate error 0.05 %, axis error less than 0.15 degrees). The same shot of `spin-placed` gives orientation errors of less than 2.1 degrees. The orientation of one image is not in `analysis.json`; the spin is the result. vision-design.md section 8.7.1 tells it. Not corrected.
+The largest orientation errors of section 5 are not errors of the orientations. The associate step gave each image of these shots the number of the flash before the true one (vision-design.md section 8.2 step 5, the reason `rival`), and the data tables of this report compare each image with the truth of the flash number given. The error is thus the turn of the ball in one flash time, the same turn in the ball frame for each image. The earlier version of this text called the cause a near-symmetry of the pattern `a1`. That was wrong: the study of issue #305 (pull request #446; ball-marking-pattern.md section 6.1) found no near-symmetry of `a1`. The errors against the true flash in this section are numbers of that study (analysis 0.10.1).
 
-Analysis 0.9.1 (detector 1.8.0, #302; measured again in pull request #322, the results of #322 are the same as those of 0.9.1 before #306): the same near-symmetry now also occurs in the set `spin-placed` at 0.5 m, record 47 (a driver at 3233 RPM). The 8 images that give an orientation have errors of 33.1 to 34.1 degrees; the spin of the shot is within the targets (rate error 0.07 %, axis error 0.2 degrees). This shot makes rule 4 fail at 0.5 m (largest 33.6 degrees for camera A and 34.1 degrees for camera B; the limit is 5 degrees). With analysis 0.9.0 the largest values were 4.68 and 3.60 degrees. Not corrected (a decision of the owner, #305). Analysis 0.10.0 (issue #307) gives the same orientations: rule 4 still fails at 0.5 m for this cause only.
+- `spin-nominal` at 0.5 m (profile `measured`), record 40, a driver at 2195 RPM: all the 9 images of the two cameras that give an orientation have the same error of 23 degrees, with a score of 0.996. The ball turns 23.1 degrees in one flash time. Against the true flash the largest error is 0.18 degrees. The spin of this shot is within the targets (rate error 0.05 %, axis error less than 0.15 degrees). The same shot of `spin-placed` gives orientation errors of less than 2.1 degrees.
+- `spin-placed` at 0.5 m (profile `measured`), record 47, a driver at 3233 RPM: since analysis 0.9.1 (detector 1.8.0, #302; measured again in pull request #322) the 8 images that give an orientation have errors of 33.1 to 34.1 degrees. The ball turns 33.9 degrees in one flash time. Against the true flash the largest error is 1.83 degrees. The spin of the shot is within the targets (rate error 0.07 %, axis error 0.2 degrees). This shot makes rule 4 fail at 0.5 m in this report (largest 33.6 degrees for camera A and 34.1 degrees for camera B; the limit is 5 degrees). With analysis 0.9.0 the largest values were 4.68 and 3.60 degrees. Analysis 0.10.0 (issue #307) gives the same orientations: rule 4 fails at 0.5 m for this cause only.
+- The other profiles at 0.5 m (part `profiles`, issue #310), each time in all the images of one shot with a correct spin: `measured-7` and `study-7` `spin-placed` record 40 (the driver at 2195 RPM; 26.8 to 29.0 degrees; rate errors -0.89 % and -1.94 %, axis errors less than 0.25 degrees), `study` record 4 of the two sets (a 5i at 4502 RPM; 45.2 to 49.3 degrees; rate errors 0.03 % and -1.22 %, axis errors less than 0.15 degrees). The ball turns 26.3 and 47.3 degrees in one flash time. The study rendered these shots again: each image is shifted by one flash, and the largest errors against the true flash are 0.22 to 3.11 degrees. Rule 4 would fail at 0.5 m on each of these profiles for this cause (section 8).
 
-The part `profiles` (issue #310) shows the same kind of error on the other profiles at 0.5 m, each time in all the images of one shot with a correct spin: `measured-7` and `study-7` `spin-placed` record 40 (the driver at 2195 RPM; 26.8 to 29.0 degrees; rate errors -0.89 % and -1.94 %, axis errors less than 0.25 degrees), `study` record 4 of the two sets (a 5i at 4502 RPM; 45.2 to 49.3 degrees; rate errors 0.03 % and -1.22 %, axis errors less than 0.15 degrees). Thus rule 4 would fail at 0.5 m on each of these profiles (section 8). Not corrected (#305).
+The spin does not change with a shift that is the same for all the images of a shot: only the differences of the times of the flashes count, and the times between the flashes of these profiles are equal. The launch time and the impact time of such a shot are wrong by one flash time. The orientation of one image is not in `analysis.json`; the spin is the result.
+
+The owner decided on 25 December 2026 (issue #305): the benchmark compares the orientation of each image with the truth of the flash that the image really shows, and it reports the shots with shifted flash numbers as a number of its own. The limits of rule 4 did not change. The data tables of this report are of an earlier version and have no true flash, thus rule 4 still fails here. The flash numbers of the associate step are not corrected: issue #494.
 
 ### 9.2 The time of one shot
 
