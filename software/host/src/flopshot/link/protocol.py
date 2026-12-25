@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3, 4)
+KNOWN_PROTOCOLS = (1, 2, 3, 4, 5)
 
 #: Request numbers are 1 to 999999 (section 7.1).
 REQUEST_MIN = 1

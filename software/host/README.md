@@ -31,14 +31,41 @@ With the controller board, do the command (use your port name):
 
     uv run flopshot --port COM5
 
+Without `--sim`, `--port` and `--tcp`, the app first shows the connection page. Select the controller and the cameras there. The app stores the selection and shows it again at the next start:
+
+    uv run flopshot
+
+To find which camera is A and which is B, set "Show the live images" on the page. If they are the wrong way round, push "Exchange A and B". The page closes the cameras before the main window opens. If you close the connection page, the app stops and no session starts.
+
+If you give `--camera-a`, `--camera-b` or `--camera-mode`, the page shows the value of the option with the text "from the option ...", and you cannot change that field. "Exchange A and B" is then off if a camera is given. With `--no-cameras`, the cameras part of the page is off.
+
 1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
-3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. Until firmware issue #50 is done, only R and the Ready button extend the arm time: the other keys and buttons do not. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last push of R (controller setting, default 3600 s).
+3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. While the strobe is armed, each other key and button of the main window, but not Stop, also starts the arm time again (firmware 0.7.0 or later). With older firmware, only R and the Ready button do this. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last key or button that started the arm time again (controller setting, default 3600 s).
 4. To disarm the strobe, push Esc (or the button "Esc  Stop").
 
 With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
 
 With `--sim --play <session folder>`, the simulated controller plays the records of a synthetic session as live shots (section "Play a synthetic session").
+
+### Start with no terminal (Windows)
+
+The command `flopshot-app` starts the same app with the same options as `flopshot`, but it opens no console window. `uv sync` makes it as the file `.venv\Scripts\flopshot-app.exe` in the folder `software\host`.
+
+To make a shortcut on the desktop:
+
+1. Do the installation (section "Install (Windows)"). Do `uv sync` again if your installation does not have the file.
+2. In the File Explorer, open the folder `software\host\.venv\Scripts`.
+3. Click `flopshot-app.exe` with the right mouse button (Windows 11: then select "Show more options"). Select "Send to", then "Desktop (create shortcut)".
+4. Optional: to always start with the same options, click the shortcut with the right mouse button and select "Properties". Put a space and the options at the end of the field "Target", after the closing quotation mark if there is one. Example: `...\flopshot-app.exe --sim`.
+
+If you move the folder of the repository, do `uv sync` and make the shortcut again.
+
+- If the app cannot start (for example, an option is not correct), a message window shows the reason. The button "Show Details..." shows the last text of the app. Send this text with a bug report.
+- `--version`, `--env` and `--help` show their text in a message window.
+- The log lines of the app are not visible and the app does not keep them in a file. To see them, start the app with `flopshot` in a terminal.
+- To end the app, close its main window. Do not stop it with the Task Manager while a session is open: the app cannot send `stop`, and the strobe stays armed until the end of its arm time.
+- Do not start it with `uv run flopshot-app`: then `uv` stays open in the terminal, and a close of the terminal can stop the app. Use the shortcut or the file.
 
 ### Main window
 
@@ -99,7 +126,7 @@ The Stop button always operates.
 | N | Type a note for the last record (the note field) |
 | Ctrl+T | Manual trigger (`trig`) |
 
-Only R and the Ready button extend the arm time. The other keys and buttons do not extend it. This rule stays until firmware issue #50 (a command that only extends the arm time) is done. Esc and the Stop button never extend it.
+With firmware 0.7.0 or later (protocol version 5), each key and each button of the main window extends the arm time while the app's normal arm runs. With older firmware, only R and the Ready button extend it. Only R and the Ready button arm the strobe. Esc and the Stop button never extend the arm time.
 
 Without a session, Esc shows "No session: the app cannot send stop." While the session ends, only Esc and the Stop button operate.
 
@@ -155,13 +182,15 @@ Select "End the session" in the menu "Session", or close the main window. The ap
 
 ### The console window (Windows)
 
-The app writes its log lines in the console window (the terminal) where you started it.
+The app writes its log lines in the console window (the terminal) where you started it. The command `flopshot-app` has no console window (section "Start with no terminal").
 
 - Do not close the console window while a session is open. This stops the app immediately: the app cannot send `stop`, and the strobe stays armed until the end of its arm time (a maximum of 600 s). Close the main window of the app first.
-- Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes.
+- Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes. While the connection page is open, Ctrl+C closes the page, as the button Close does: the app stops and no session starts.
 - Do not select text in the console window while the app operates. In a Windows console with QuickEdit mode, a selection stops the log output of the app until you push Enter or Esc. This can also delay the work of the app (for example `stop`). To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
 
 ### Options
+
+With `--sim`, `--port` or `--tcp`, the app does not show the connection page and does not change the stored connection. `--camera-a`, `--camera-b`, `--camera-mode` and `--no-cameras` have priority over the selection of the page, for this run only: the page shows them as fixed fields, and the app does not store them. The live images of the page use `--camera-stream-focus`. If the options and the selection give the same camera for A and B, the app does not start a session: the page (or the console) shows the reason.
 
 | Option | Function |
 | --- | --- |
@@ -184,9 +213,9 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--env` | Show the versions and the clock resolution, then stop |
 | `--version` | Show the version of the app, then stop |
 
-The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. Without a controller option, the warning tells which options the app uses only with the simulated controller, or only without it. The app refuses `--play` without `--sim`.
 
-The app keeps the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`). It also keeps the unit profiles.
+The app keeps the connection (the controller, the cameras and the camera mode of the connection page), the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`). It also keeps the unit profiles.
 
 ### OpenGolfSim in the app
 
@@ -944,9 +973,9 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 5 (firmware 0.7.0: the command `ready extend [seconds]` of issue #50, and all that protocol version 4 has), protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart) with `--proto 4`, protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
-The test `tests/test_sim_firmware_agree.py` reads the source of the firmware (`software/firmware/main`) as text and compares it with the simulated controller: the settings (name, range, default), the limits, the constants of the protocol, the refusals of `set`, the names of the states, of the arm modes and of the triggers, and the texts of `status`, `ball` and `shot`. It also compares the state words that the firmware update uses. If you change one of these in the firmware, change the simulated controller also. `set`, `ready` and `dump` accept only the numbers that the firmware accepts: digits only, no sign, no `_` and no exponent. The command `shot` only shows the state of the sequencer and the last shot. It starts no shot. The simulated controller refuses the other commands of the firmware console (for example `pins`, `bank`, `radar` and the test commands of the strobe). The texts of the answers to `ready` and `set` are shorter than those of the firmware. For a request (`@<n> get <name>`), the firmware sends an empty text and the values in the fields `settings` and `ranges`. The simulated controller sends the same fields, but its text has the value of the setting.
+The test `tests/test_sim_firmware_agree.py` reads the source of the firmware (`software/firmware/main`) as text and compares it with the simulated controller: the settings (name, range, default), the limits, the constants of the protocol, the refusals of `set`, the names of the states, of the arm modes and of the triggers, and the texts of `status`, `ball` and `shot`. It also compares the state words that the firmware update uses. If you change one of these in the firmware, change the simulated controller also. `set`, `ready` and `dump` accept only the numbers that the firmware accepts: digits only, no sign, no `_` and no exponent. The command `shot` only shows the state of the sequencer and the last shot. It starts no shot. The simulated controller refuses the other commands of the firmware console (for example `pins`, `bank`, `radar` and the test commands of the strobe). `ready extend [seconds]` extends a normal arm that runs, as a user extension. It never arms: in IDLE, in bench arm, and after a fault, a `stop` or the end of the arm time, it is refused. With `--proto 4`, `--proto 3` or `--proto 2`, it is refused in each state and it changes nothing, as with the old firmware. The texts of the answers to `ready` and `set` are shorter than those of the firmware. For a request (`@<n> get <name>`), the firmware sends an empty text and the values in the fields `settings` and `ranges`. The simulated controller sends the same fields, but its text has the value of the setting.
 
 The simulated controller does not model these parts of the firmware. A test that needs one of them must use the controller board:
 
@@ -983,8 +1012,9 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--restart-every 60` | Restart the controller each 60 s (new `boot` value, the clock starts again near 0) |
 | `--restart-disconnect` | Close the connection at each restart, as the USB port that disappears |
 | `--fault-after 30` | Send a `fault` record 30 s after the start |
-| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 4. |
+| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 5. |
 | `--proto 3` | Simulate the firmware 0.5.0 (protocol version 3): no setting `mic_blank_after_us`, no fields `mic_blank_us` and `mic_blanked`. |
+| `--proto 4` | Simulate the firmware 0.6.1 (protocol version 4): no command `ready extend`. |
 
 Do the command `uv run flopshot-sim --help` for all the options.
 
