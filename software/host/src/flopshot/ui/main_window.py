@@ -17,11 +17,12 @@ from __future__ import annotations
 import logging
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -39,7 +40,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot import problemreport
 from flopshot.core import commands as cmd
+from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.storage.session import default_data_root
 from flopshot.ui import (
     browser_window,
@@ -54,13 +57,14 @@ from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_w
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
-from flopshot.ui.history import HistoryStrip, RecordSummary
+from flopshot.ui.history import NO_OUTCOME_REASON, HistoryStrip, RecordSummary
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.preferences import Preferences
+from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.shot_data_row import (
@@ -131,6 +135,7 @@ class MainWindow(QMainWindow):
         *,
         store: QSettings | None = None,
         data_root: Path | None = None,
+        log_dir: Path | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -138,6 +143,15 @@ class MainWindow(QMainWindow):
         self.prefs = prefs or Preferences()
         self.store = store
         self.data_root = data_root
+        #: The folder of the app log (menu Help), or None: this app writes no log file.
+        self.log_dir = log_dir
+        #: The data of the app for the problem report. The start of the app can replace a
+        #: function, for example to give the log files of this run.
+        self.report_sources = ReportSources(
+            log_files=self._report_log_files,
+            settings=self._report_settings,
+            cameras=self._report_cameras,
+        )
         self.mapper = ActionMapper(proxy.now_ns, self.prefs.clubs, self.prefs.players)
         self.records: OrderedDict[int, Any] = OrderedDict()  # newest last
         self.checks_of: dict[int, dict[str, Any] | None] = {}
@@ -301,6 +315,21 @@ class MainWindow(QMainWindow):
         self.opengolfsim_action = QAction("OpenGolfSim...", self)
         self.opengolfsim_action.triggered.connect(self.open_opengolfsim)
         connection.addAction(self.opengolfsim_action)
+        # The same action object as the button of the OpenGolfSim tab (issue #425).
+        self.ogs_again_action = QAction("", self)
+        self.ogs_again_action.triggered.connect(lambda: self.opengolfsim.again.trigger(self))
+        connection.addAction(self.ogs_again_action)
+        connection.setToolTipsVisible(True)  # the tooltip tells why it is not possible
+        self.opengolfsim.changed.connect(self._show_ogs_again)
+        self._show_ogs_again()
+        help_menu = bar.addMenu("&Help")
+        self.log_folder_action = QAction("Open the log folder", self)
+        self.log_folder_action.setEnabled(self.log_dir is not None)
+        self.log_folder_action.triggered.connect(self.open_log_folder)
+        self.problem_report_action = QAction("Save a problem report...", self)
+        self.problem_report_action.triggered.connect(self.open_problem_report)
+        help_menu.addAction(self.log_folder_action)
+        help_menu.addAction(self.problem_report_action)
 
     def _connect_events(self) -> None:
         ev = self.proxy.events
@@ -538,6 +567,14 @@ class MainWindow(QMainWindow):
             browser.show()
             browser.raise_()
             return
+        report = saving_report(self)
+        if report is not None:
+            event.ignore()
+            self.close_after_end = False
+            self.messages.add("info", "", CLOSE_TEXT)
+            report.show()
+            report.raise_()
+            return
         if self._firmware_refuses():
             event.ignore()
             self.close_after_end = False
@@ -629,6 +666,11 @@ class MainWindow(QMainWindow):
         for number, entry in list(self.shot_data.items()):
             if entry.pending:
                 self.set_shot_data(number, no_data_entry(SESSION_ENDED_TEXT))
+        for summary in list(self.history.summaries):
+            send = summary.send
+            if send is not None and send.state is RecordSendState.PENDING:
+                state = RecordSendState.NOT_SENT
+                self.set_send(replace(send, state=state, reason=NO_OUTCOME_REASON))
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
 
@@ -672,15 +714,65 @@ class MainWindow(QMainWindow):
             self, self.proxy, self.store, calibration_root=calibration_root_for(self.data_root)
         )
 
+    # ------------------------------------------------------------------ menu Help (#423)
+
+    def open_log_folder(self) -> None:
+        if self.log_dir is None:
+            return
+        try:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.messages.add("error", "app", f"The log folder did not open: {exc}")
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.log_dir))):
+            self.messages.add("warning", "app", f"Open this folder yourself: {self.log_dir}")
+
+    def open_problem_report(self) -> None:
+        root = self.data_root if self.data_root is not None else default_data_root()
+        folder = getattr(self.proxy.session, "folder", None)
+        try:
+            open_problem_report(
+                self,
+                root,
+                session_dir=Path(folder) if folder else None,
+                sources=self.report_sources,
+            )
+        except Exception as exc:  # the capture continues
+            log.exception("problem report")
+            self.messages.add("error", "app", f"The problem report did not open: {exc}")
+
+    def _report_log_files(self) -> list[Path]:
+        return [] if self.log_dir is None else problemreport.select_log_files(self.log_dir)
+
+    def _report_settings(self) -> dict[str, object]:
+        store = self.store
+        return {} if store is None else {key: store.value(key) for key in store.allKeys()}
+
+    def _report_cameras(self) -> list[dict[str, object]]:
+        """The cameras of the session that runs: the identification (``session.json``) and the
+        settings that the camera layer reads now. Without a session the list is empty, and the
+        report uses the ``session.json`` of the selected session."""
+        info = getattr(self.proxy.session, "info", None)
+        cameras: list[dict[str, object]] = []
+        for name in ("a", "b"):
+            device = (getattr(info, "cameras", None) or {}).get(name)
+            settings = self.proxy.camera_settings(name)
+            status = self.proxy.camera_status(name)
+            if device is None and not settings and status is None:
+                continue
+            camera: dict[str, object] = {"camera": name}
+            for field in ("name", "path", "serial"):
+                camera[field] = getattr(device, field, None)
+            if status is not None:
+                camera |= {"connected": status.connected, "mode": status.mode}
+            cameras.append({**camera, "settings": settings})
+        return cameras
+
     def on_calibration_status(self, event: Any) -> None:
         self.status_row.set_calibration(event)
 
     def on_live_calibration_status(self, event: Any) -> None:
         self.live_calibration = event
-        self.update_calibration_warning()
-
-    def on_opengolfsim_status(self, event: Any) -> None:
-        self.opengolfsim_on = bool(event.enabled)
         self.update_calibration_warning()
 
     def update_calibration_warning(self) -> None:
@@ -768,6 +860,7 @@ class MainWindow(QMainWindow):
     def on_record_completed(self, event: Any) -> None:
         summary = RecordSummary.from_completed(event)
         self.history.add(summary)
+        self.update_sends(self.status_row.opengolfsim)
         self.records[event.number] = event.record
         self.checks_of[event.number] = event.checks
         while len(self.records) > RECORDS_IN_MEMORY:
@@ -848,6 +941,33 @@ class MainWindow(QMainWindow):
         if self.history.summary(event.number) is None:
             return  # the record left the history
         self.set_shot_data(event.number, entry_of_event(event))
+
+    def on_opengolfsim_status(self, status: Any) -> None:
+        """The state of the OpenGolfSim output: the badge and the send state of each record
+        (issue #425; a send state can come after the next record), and the calibration
+        warning (issue #411)."""
+        # The control got this status before the window: its last error is the one of the tab.
+        self.status_row.set_opengolfsim(status, self.opengolfsim.last_error)
+        self.update_sends(status)
+        # The calibration warning of issue #411 shows only while the output is on.
+        self.opengolfsim_on = bool(status.enabled)
+        self.update_calibration_warning()
+
+    def _show_ogs_again(self) -> None:
+        """The menu action "Send the last shot again", at each change of the control."""
+        again = self.opengolfsim.again.state()
+        self.ogs_again_action.setText(again.text)
+        self.ogs_again_action.setEnabled(again.enabled)
+        self.ogs_again_action.setToolTip(again.tooltip)
+
+    def update_sends(self, status: Any) -> None:
+        for send in () if status is None else status.sends:
+            self.set_send(send)
+
+    def set_send(self, send: RecordSend) -> None:
+        summary = self.history.set_send(send.record, send)
+        if summary is not None and self.shown_number == send.record:
+            self.verdict_bar.show_send(summary)
 
     def set_shot_data(self, number: int, entry: ShotDataEntry) -> None:
         self.shot_data[number] = entry

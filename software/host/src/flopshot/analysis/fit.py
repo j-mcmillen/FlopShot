@@ -39,6 +39,14 @@ flashes, or at a count in ``Association.flashes_at_rest_range``), the launch tim
 microphone and the radar ball speed. The first quality step gives a value that one of them
 contradicts the best status ``estimated``.
 
+**The other flash spacings of 2 positions** (issue #415). With exactly 2 positions there is no
+residual, and the time between them comes only from their flash numbers. The step fits the same
+two positions with the times of each other pair of flashes of the frame and counts the pairs
+that are physically possible and give another ball speed (``FitChecks.spacing_alternatives``,
+``_examine_spacings``). The flash spacing is ambiguous (``FitChecks.spacing_ambiguous``) if there
+is such a pair, or if the radar contradicts the ball speed of the selected fit: the radar can
+exclude each other pair too, and then no flash spacing agrees with it.
+
 A pure function: arguments in, ``BallFit`` out. No exception for any position values.
 """
 
@@ -305,28 +313,17 @@ def _none(reason: FitReason, removed: tuple[int | None, ...], gravity: bool, pos
     )
 
 
-def _frame_window(
-    flashes: Sequence[Flash],
-    first: BallPosition,
+def _count_limits(
     rest_count: int | None,
     count_is_lower_limit: bool,
-    count_range: tuple[int, int] | None = None,
-) -> tuple[float | None, float | None, float | None]:
-    """(lo, hi, period) of ``FitChecks``: the window of the launch time from the flash timing
-    of the frame of the first position, and the interval from the flash before the first
-    position to the first position. ``hi`` is at most the time of the first position.
+    count_range: tuple[int, int] | None,
+) -> tuple[int | None, int | None, bool]:
+    """(k_lo, k_hi, no_upper): the smallest and the largest count of the flashes at rest
+    (``None``: no count), and True if the largest count gives no limit.
 
-    With ``count_range`` ``(k_lo, k_hi)`` (``Association.flashes_at_rest_range``) the window is
-    the union of the windows of the counts ``k_lo`` to ``k_hi``: from the flash ``k_lo`` to the
-    flash ``k_hi + 1``. The range already holds the case of a saturated ball at rest (its
-    ``k_hi`` is then the largest possible count), thus ``count_is_lower_limit`` applies only
-    without a range (one count, as before)."""
-    t_first = float(first.t_us)  # type: ignore[arg-type]
-    times = sorted(
-        float(f.t_us) for f in flashes if f.frame == first.frame and _finite(f.t_us) is not None
-    )
-    before = [t for t in times if t < t_first]
-    period = t_first - before[-1] if before else None
+    A valid ``count_range`` (``Association.flashes_at_rest_range``) already holds the case of a
+    saturated ball at rest (its ``k_hi`` is then the largest possible count), thus
+    ``count_is_lower_limit`` applies only without a range (one count)."""
     k_lo = k_hi = None
     if _count(rest_count) is not None:
         k_lo = k_hi = rest_count
@@ -338,14 +335,82 @@ def _frame_window(
             r_lo = r_hi = None
         if r_lo is not None and r_hi is not None and r_lo <= r_hi:
             k_lo, k_hi, no_upper = r_lo, r_hi, False
+    return k_lo, k_hi, no_upper
+
+
+def _frame_times(flashes: Sequence[Flash], frame: int) -> list[float]:
+    """The times of the flashes of a frame (controller us), in the sequence of the time."""
+    return sorted(
+        float(f.t_us) for f in flashes if f.frame == frame and _finite(f.t_us) is not None
+    )
+
+
+def _count_window(
+    times: Sequence[float], limits: tuple[int | None, int | None, bool]
+) -> tuple[float | None, float | None]:
+    """(lo, hi) of the launch time from the count of the flashes at rest only: from the flash
+    ``k_lo`` to the flash ``k_hi + 1`` (``limits``: ``_count_limits``). ``None``: no limit."""
+    k_lo, k_hi, no_upper = limits
     lo = hi = None
     if k_lo is not None and k_hi is not None and times:
         if 1 <= k_lo <= len(times):
             lo = times[k_lo - 1]
         if not no_upper and 0 <= k_hi < len(times):
             hi = times[k_hi]
-    hi = t_first if hi is None else min(hi, t_first)
-    return lo, hi, period
+    return lo, hi
+
+
+#: ``_count_window`` without a count.
+_NO_WINDOW: tuple[float | None, float | None] = (None, None)
+
+
+def _launch_window(
+    count_window: tuple[float | None, float | None], t_first: float
+) -> tuple[float | None, float]:
+    """(lo, hi) of ``FitChecks``: the window of the count, and ``hi`` is at most the time of the
+    first position ``t_first``."""
+    lo, hi = count_window
+    return lo, t_first if hi is None else min(hi, t_first)
+
+
+def _window_z(launch_us: float, sigma_us: float, lo: float | None, hi: float | None) -> float:
+    """``FitChecks.launch_window_z``: the distance outside the window / the uncertainty."""
+    outside = max(
+        0.0,
+        (lo - launch_us) if lo is not None else 0.0,
+        (launch_us - hi) if hi is not None else 0.0,
+    )
+    if outside == 0.0:
+        return 0.0
+    return outside / sigma_us if sigma_us > 0.0 else math.inf
+
+
+def _mic_check(
+    launch_us: float, sigma_us: float, mic_us: float, settings: AnalysisSettings
+) -> tuple[float, float | None]:
+    """(``mic_launch_difference_us``, ``mic_launch_z``) of ``FitChecks``."""
+    diff = launch_us - (mic_us + settings.contact_half_us)
+    combined = math.hypot(sigma_us, settings.impact_sigma_us)
+    return diff, diff / combined if combined > 0.0 and math.isfinite(diff) else None
+
+
+def _radar_check(
+    speed: float, speed_sigma: float | None, radar: RadarValues | None, settings: AnalysisSettings
+) -> tuple[float | None, float | None, bool | None]:
+    """(``radar_ball_difference``, ``radar_ball_z``, ``radar_contradiction``) of ``FitChecks``."""
+    radar_speed = _finite(getattr(radar, "ball_speed_mps", None))
+    if radar_speed is None or not radar_speed > 0.0:
+        return None, None, None
+    diff = (speed - radar_speed) / radar_speed
+    r_sigma = _finite(getattr(radar, "ball_speed_sigma_mps", None))
+    if r_sigma is None or speed_sigma is None or not r_sigma > 0.0:
+        return diff, None, None
+    rz = (speed - radar_speed) / math.hypot(speed_sigma, r_sigma)
+    return (
+        diff,
+        rz,
+        abs(diff) > settings.radar_difference_min and abs(rz) > settings.radar_sigma_factor,
+    )
 
 
 def _count(value: object) -> int | None:
@@ -353,6 +418,178 @@ def _count(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
     return None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Start:
+    """The state at ``t0_us``: the launch time, or the first position without a launch time."""
+
+    t0_us: float
+    p: np.ndarray
+    v: np.ndarray
+    cov: np.ndarray  # 6 x 6
+    launch_us: float | None = None
+    launch_sigma_us: float | None = None
+    miss_m: float | None = None
+    miss_chi2: float | None = None
+
+
+def _rest_ball(positions: BallPositions) -> tuple[np.ndarray, np.ndarray] | None:
+    """(position, covariance) of the ball at rest, or ``None`` if it cannot be used."""
+    rest = positions.at_rest
+    if rest is None or rest.status == "none" or rest.p_unit_m is None or rest.p_unit_cov is None:
+        return None
+    p_rest = np.asarray(rest.p_unit_m, dtype=np.float64).reshape(3)
+    c_rest = np.asarray(rest.p_unit_cov, dtype=np.float64).reshape(3, 3)
+    if not (np.all(np.isfinite(p_rest)) and np.all(np.isfinite(c_rest))):
+        return None
+    return p_rest, 0.5 * (c_rest + c_rest.T)
+
+
+def _start(
+    sol: _Solution,
+    g: np.ndarray,
+    t_ref_us: float,
+    t_first_us: float,
+    rest: tuple[np.ndarray, np.ndarray] | None,
+    settings: AnalysisSettings,
+) -> _Start:
+    """Steps 5 and 6: the state at the launch time from the ball at rest, or at the first
+    position. ``t_ref_us``: the time 0 of ``sol``."""
+    if rest is not None:
+        found = _launch(sol, g, rest[0], rest[1], settings)
+        if found is not None:
+            tau, state, cov7, miss, miss_chi2, _ = found
+            launch_us = t_ref_us + (sol.t_c + tau) * 1e6
+            launch_sigma = math.sqrt(max(float(cov7[6, 6]), 0.0)) * 1e6
+            if math.isfinite(launch_us) and math.isfinite(launch_sigma):
+                return _Start(
+                    launch_us,
+                    state[:3],
+                    state[3:],
+                    cov7[:6, :6],
+                    launch_us,
+                    launch_sigma,
+                    miss,
+                    miss_chi2,
+                )
+    p, v, cov = _state(sol, (t_first_us - t_ref_us) * 1e-6, g)
+    return _Start(t_first_us, p, v, cov)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Speed:
+    """The ball speed at ``t0_us`` and its uncertainty."""
+
+    speed: float
+    fit_sigma: float | None  # from the fit only
+    drag: float  # the relative bias of the air drag
+    cov_v: np.ndarray  # 3 x 3, with the terms along the velocity
+    sigma: float | None  # with the terms along the velocity
+
+
+def _speed(
+    start: _Start, t_mean_us: float, scale: float | None, settings: AnalysisSettings
+) -> _Speed:
+    """The speed and its uncertainty. ``t_mean_us``: the mean time of the positions."""
+    v0 = start.v
+    speed = float(np.linalg.norm(v0))
+    cov_fit = start.cov[3:, 3:]
+
+    def along(cov: np.ndarray) -> float | None:
+        if not speed > 0.0:
+            return None
+        return math.sqrt(max(float(v0 @ cov @ v0) / (speed * speed), 0.0))
+
+    # The terms along the velocity (section 8.4): the scale of the calibration and the bias of
+    # the air drag. A term s (relative) adds s^2 v v^T: the speed changes, the angles do not.
+    drag_k = _finite(settings.drag_k_per_m)
+    lag_us = max(t_mean_us - start.t0_us, 0.0)
+    drag = abs(drag_k) * speed * lag_us * 1e-6 if drag_k is not None else 0.0
+    extra = (scale or 0.0) ** 2 + drag**2
+    cov_v = cov_fit + extra * np.outer(v0, v0)
+    return _Speed(speed, along(cov_fit), drag, cov_v, along(cov_v))
+
+
+def _examine_spacings(
+    data: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]],
+    g: np.ndarray,
+    times: Sequence[float],
+    *,
+    speed: float,
+    rest: tuple[np.ndarray, np.ndarray] | None,
+    count_window: tuple[float | None, float | None],
+    rest_seen_from_us: float | None,
+    mic_us: float | None,
+    radar: RadarValues | None,
+    scale: float | None,
+    settings: AnalysisSettings,
+) -> list[float]:
+    """The ball speeds of the other pairs of flashes that ``FitChecks.spacing_alternatives``
+    counts (issue #415; its comment gives the rules), one value for each pair.
+
+    - ``data``: the two positions (position, covariance, weight), the earlier one first.
+    - ``times``: the times of the flashes of the frame, in the sequence of the time.
+    - ``speed``: the ball speed of the selected fit. A pair with a speed inside
+      ``spacing_speed_tolerance`` does not count: thus also the selected pair does not.
+    - ``rest``: the ball at rest, or ``None`` if the selected fit has no launch time (then the
+      rules 2, 2b and 3 do not apply).
+    - ``count_window``: the window of the launch time from an independent count
+      (``_count_window``), or ``(None, None)``. The launch is never after the flash ``a``.
+    - ``rest_seen_from_us``: rule 2b, the first flash of the frame. The camera saw the ball at
+      rest in the light of a flash of the frame, thus the launch is not before this flash.
+      ``None``: not known, no such limit.
+
+    The fit of a pair depends only on the time between its two flashes. Thus the function makes
+    one fit for each different interval (with the time 0 at the flash ``a``), not one for each
+    pair: 7 fits for 8 flashes with equal intervals.
+    """
+    pos = np.array([d[0] for d in data])
+    wts = np.array([d[2] for d in data])
+    # For each interval: None (it cannot count), or (speed, launch time after a, its sigma).
+    fits: dict[float, tuple[float, float | None, float | None] | None] = {}
+
+    def fit_interval(dt_us: float) -> tuple[float, float | None, float | None] | None:
+        sol = _solve(np.array([0.0, dt_us * 1e-6]), pos, wts, g)
+        if sol is None:
+            return None
+        start = _start(sol, g, 0.0, 0.0, rest, settings)
+        s = _speed(start, sol.t_c * 1e6, scale, settings)
+        # Rule 1, and a speed that is different from the speed of the fit.
+        if not settings.fit_speed_min_mps <= s.speed <= settings.fit_speed_max_mps:
+            return None
+        if not abs(s.speed - speed) > settings.spacing_speed_tolerance * speed:
+            return None
+        # Rule 4.
+        if _radar_check(s.speed, s.sigma, radar, settings)[2]:
+            return None
+        return s.speed, start.launch_us, start.launch_sigma_us
+
+    speeds = []
+    for i, t_a in enumerate(times):
+        for t_b in times[i + 1 :]:
+            dt_us = t_b - t_a
+            if dt_us not in fits:
+                fits[dt_us] = fit_interval(dt_us)
+            found = fits[dt_us]
+            if found is None:
+                continue
+            s_pair, lead, sigma = found
+            if lead is not None and sigma is not None:
+                launch_us = t_a + lead
+                # Rules 2 and 2b.
+                lo, hi = _launch_window(count_window, t_a)
+                if rest_seen_from_us is not None:
+                    lo = rest_seen_from_us if lo is None else max(lo, rest_seen_from_us)
+                if _window_z(launch_us, sigma, lo, hi) > settings.launch_window_z_max:
+                    continue
+                # Rule 3.
+                if mic_us is not None:
+                    _, mz = _mic_check(launch_us, sigma, mic_us, settings)
+                    if mz is not None and abs(mz) > settings.mic_launch_z_max:
+                        continue
+            speeds.append(s_pair)
+    return speeds
 
 
 def fit(
@@ -367,6 +604,7 @@ def fit(
     scale_sigma_ratio: float | None = None,
     rest_count_is_lower_limit: bool = False,
     rest_count_range: tuple[int, int] | None = None,
+    rest_count_independent: bool = True,
 ) -> BallFit:
     """Step 4 (vision-design.md section 8.4): the velocity of the ball and the launch time.
 
@@ -390,6 +628,10 @@ def fit(
       launch window is the union of the windows of the counts in the range, and
       ``rest_count_is_lower_limit`` does not apply (the range includes it). ``None``: the window
       of the one count ``BallAtRest.flashes_at_rest``.
+    - ``rest_count_independent``: ``Association.flashes_at_rest_independent``. False: the count
+      of the flashes at rest comes from the flash numbers of the moving images, thus it is not
+      evidence against another flash spacing (``FitChecks.spacing_alternatives``, issue #415).
+      ``launch_outside_window`` does not change.
     """
     settings = settings or AnalysisSettings()
     g = np.zeros(3)
@@ -450,58 +692,30 @@ def fit(
             reason = "chi2"
 
     first = used[keep[0]]
-    t_first_s = (float(first.t_us) - t_ref) * 1e-6  # type: ignore[arg-type]
-    p0, v0, cov0 = _state(sol, t_first_s, g)
-    t0_us = float(first.t_us)  # type: ignore[arg-type]
-    launch_us = launch_sigma = None
-    checks: dict[str, float | int | None] = {}
-
+    t_first_us = float(first.t_us)  # type: ignore[arg-type]
     rest = positions.at_rest
-    rest_ok = (
-        rest is not None
-        and rest.status != "none"
-        and rest.p_unit_m is not None
-        and rest.p_unit_cov is not None
-    )
-    if rest_ok and rest is not None:
-        p_rest = np.asarray(rest.p_unit_m, dtype=np.float64).reshape(3)
-        c_rest = np.asarray(rest.p_unit_cov, dtype=np.float64).reshape(3, 3)
-        if np.all(np.isfinite(p_rest)) and np.all(np.isfinite(c_rest)):
-            found = _launch(sol, g, p_rest, 0.5 * (c_rest + c_rest.T), settings)
-            if found is not None:
-                tau, state, cov7, miss, miss_chi2, _ = found
-                launch_us = t_ref + (sol.t_c + tau) * 1e6
-                launch_sigma = math.sqrt(max(float(cov7[6, 6]), 0.0)) * 1e6
-                if math.isfinite(launch_us) and math.isfinite(launch_sigma):
-                    p0, v0, cov0 = state[:3], state[3:], cov7[:6, :6]
-                    t0_us = launch_us
-                    checks["rest_miss_m"] = miss
-                    checks["rest_miss_chi2"] = miss_chi2
-                else:
-                    launch_us = launch_sigma = None
+    rest_ball = _rest_ball(positions)
+    start = _start(sol, g, t_ref, t_first_us, rest_ball, settings)
+    launch_us, launch_sigma = start.launch_us, start.launch_sigma_us
+    checks: dict[str, object] = {}
+    if launch_us is not None:
+        checks["rest_miss_m"] = start.miss_m
+        checks["rest_miss_chi2"] = start.miss_chi2
 
-    speed = float(np.linalg.norm(v0))
-    cov_fit = cov0[3:, 3:]
-
-    def along(cov: np.ndarray) -> float | None:
-        if not speed > 0.0:
-            return None
-        return math.sqrt(max(float(v0 @ cov @ v0) / (speed * speed), 0.0))
-
-    speed_fit_sigma = along(cov_fit)
-    # The terms along the velocity (section 8.4): the scale of the calibration and the bias of
-    # the air drag. A term s (relative) adds s^2 v v^T: the speed changes, the angles do not.
     scale = _finite(scale_sigma_ratio)
     scale = scale if scale is not None and scale >= 0.0 else None
-    t_mean_us = t_ref + sol.t_c * 1e6
-    drag_k = _finite(settings.drag_k_per_m)
-    drag = abs(drag_k) * speed * max(t_mean_us - t0_us, 0.0) * 1e-6 if drag_k is not None else 0.0
-    extra = (scale or 0.0) ** 2 + drag**2
-    cov_v = cov_fit + extra * np.outer(v0, v0)
-    speed_sigma = along(cov_v)
+    found_speed = _speed(start, t_ref + sol.t_c * 1e6, scale, settings)
+    speed = found_speed.speed
 
     # Evidence for the quality step (FitChecks).
-    t_first_us = float(first.t_us)  # type: ignore[arg-type]
+    mic = _finite(mic_impact_us)
+    frame_times = _frame_times(flashes, first.frame)
+    count_window = _count_window(
+        frame_times,
+        _count_limits(
+            getattr(rest, "flashes_at_rest", None), rest_count_is_lower_limit, rest_count_range
+        ),
+    )
     used_positions = [used[k] for k in keep]
     checks["radius_contradictions"] = sum(
         1 for p in used_positions if getattr(p, "radius_contradiction", False) is True
@@ -519,52 +733,78 @@ def fit(
         if frame:
             checks["flashes_before_launch"] = sum(1 for f in frame if f.t_us < launch_us)
             checks["flashes_skipped"] = sum(1 for f in frame if launch_us < f.t_us < t_first_us)
-            lo, hi, period = _frame_window(
-                frame,
-                first,
-                getattr(rest, "flashes_at_rest", None),
-                rest_count_is_lower_limit,
-                rest_count_range,
-            )
+            lo, hi = _launch_window(count_window, t_first_us)
+            before = [t for t in frame_times if t < t_first_us]
             checks["launch_window_lo_us"] = lo
             checks["launch_window_hi_us"] = hi
-            checks["flash_period_us"] = period
-            outside = max(
-                0.0,
-                (lo - launch_us) if lo is not None else 0.0,
-                (launch_us - hi) if hi is not None else 0.0,
-            )
-            if outside == 0.0:
-                z = 0.0
-            else:
-                z = outside / launch_sigma if launch_sigma > 0.0 else math.inf
+            checks["flash_period_us"] = t_first_us - before[-1] if before else None
+            z = _window_z(launch_us, launch_sigma, lo, hi)
             checks["launch_window_z"] = z
             checks["launch_outside_window"] = z > settings.launch_window_z_max
-        mic = _finite(mic_impact_us)
         if mic is not None:
-            diff = launch_us - (mic + settings.contact_half_us)
+            diff, mz = _mic_check(launch_us, launch_sigma, mic, settings)
             checks["mic_launch_difference_us"] = diff
-            combined = math.hypot(launch_sigma, settings.impact_sigma_us)
-            if combined > 0.0 and math.isfinite(diff):
-                mz = diff / combined
+            if mz is not None:
                 checks["mic_launch_z"] = mz
                 checks["mic_contradiction"] = abs(mz) > settings.mic_launch_z_max
-    radar_speed = _finite(getattr(radar, "ball_speed_mps", None))
-    if radar_speed is not None and radar_speed > 0.0:
-        diff = (speed - radar_speed) / radar_speed
-        checks["radar_ball_difference"] = diff
-        r_sigma = _finite(getattr(radar, "ball_speed_sigma_mps", None))
-        if r_sigma is not None and speed_sigma is not None and r_sigma > 0.0:
-            rz = (speed - radar_speed) / math.hypot(speed_sigma, r_sigma)
-            checks["radar_ball_z"] = rz
-            checks["radar_contradiction"] = (
-                abs(diff) > settings.radar_difference_min and abs(rz) > settings.radar_sigma_factor
-            )
+    (
+        checks["radar_ball_difference"],
+        checks["radar_ball_z"],
+        checks["radar_contradiction"],
+    ) = _radar_check(speed, found_speed.sigma, radar, settings)
 
     if reason is None and not (settings.fit_speed_min_mps <= speed <= settings.fit_speed_max_mps):
         reason = "speed"
-    if reason is None and abs(_hla_deg(v0, orientation)) > settings.fit_side_max_deg:
+    if reason is None and abs(_hla_deg(start.v, orientation)) > settings.fit_side_max_deg:
         reason = "direction"
+
+    # Issue #415: the other flash spacings of 2 positions of one frame. A rejected fit gives no
+    # value (section 8.8), thus there is no value that another spacing can make wrong.
+    if (
+        reason is None
+        and len(keep) == 2
+        and used[keep[0]].frame == used[keep[1]].frame
+        and len(frame_times) >= 2
+    ):
+        # Rule 2b. The ball at rest is from the first frame that shows it: with flashes of an
+        # earlier frame, it is not known that a flash of this frame lit it.
+        rest_seen_from = None
+        if launch_us is not None and not any(f.frame < first.frame for f in flashes):
+            rest_seen_from = frame_times[0]
+        # An independent count is evidence only if it limits the launch time. A count of 0 (no
+        # flash before the launch) contradicts rule 2b: the count is then not used. The two
+        # together would exclude each pair, and an ambiguous spacing would look certain.
+        count_known = (
+            rest_count_independent
+            and launch_us is not None
+            and count_window != _NO_WINDOW
+            and (rest_seen_from is None or count_window[1] != rest_seen_from)
+        )
+        evidence = {
+            "rest_count": count_known,
+            "microphone": checks.get("mic_launch_z") is not None,
+            "radar": checks["radar_ball_z"] is not None,
+        }
+        others = _examine_spacings(
+            [data[k] for k in sorted(keep, key=lambda k: float(used[k].t_us))],  # type: ignore[arg-type]
+            g,
+            frame_times,
+            speed=speed,
+            rest=rest_ball if launch_us is not None else None,
+            count_window=count_window if count_known else _NO_WINDOW,
+            rest_seen_from_us=rest_seen_from,
+            mic_us=mic,
+            radar=radar,
+            scale=scale,
+            settings=settings,
+        )
+        checks["spacing_alternatives"] = len(others)
+        checks["spacing_speed_min_mps"] = min([speed, *others])
+        checks["spacing_speed_max_mps"] = max([speed, *others])
+        checks["spacing_evidence"] = tuple(name for name, known in evidence.items() if known)
+        # The selected pair does not get more trust than the others: rule 4 applies to it too. Not
+        # the microphone and not the launch window: most speeds that they contradict are correct.
+        checks["spacing_ambiguous"] = len(others) > 0 or checks["radar_contradiction"] is True
 
     residuals = []
     tau_all = [(float(used[k].t_us) - t_ref) * 1e-6 - sol.t_c for k in keep]  # type: ignore[arg-type]
@@ -581,12 +821,12 @@ def fit(
         )
 
     return BallFit(
-        t0_us=t0_us,
-        p_unit_m=p0,
-        v_unit_mps=v0,
-        v_unit_cov=0.5 * (cov_v + cov_v.T),
+        t0_us=start.t0_us,
+        p_unit_m=start.p,
+        v_unit_mps=start.v,
+        v_unit_cov=0.5 * (found_speed.cov_v + found_speed.cov_v.T),
         ball_speed_mps=speed,
-        ball_speed_sigma_mps=speed_sigma,
+        ball_speed_sigma_mps=found_speed.sigma,
         launch_us=launch_us,
         launch_sigma_us=launch_sigma,
         n_positions=len(keep),
@@ -597,12 +837,12 @@ def fit(
         reason=reason,
         method=positions.method,
         radius_camera=positions.radius_camera,
-        p_unit_cov=0.5 * (cov0[:3, :3] + cov0[:3, :3].T),
+        p_unit_cov=0.5 * (start.cov[:3, :3] + start.cov[:3, :3].T),
         residuals=tuple(residuals),
         checks=FitChecks(**checks),  # type: ignore[arg-type]
-        ball_speed_fit_sigma_mps=speed_fit_sigma,
+        ball_speed_fit_sigma_mps=found_speed.fit_sigma,
         scale_sigma_ratio=scale,
-        drag_sigma_ratio=drag,
+        drag_sigma_ratio=found_speed.drag,
     )
 
 

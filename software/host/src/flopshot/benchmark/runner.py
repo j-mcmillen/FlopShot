@@ -153,6 +153,10 @@ class BenchmarkRun:
     versions: dict[tuple[str, str, str, str], int]
     write_results: bool
     written: int
+    #: The time of the analysis of each record (the call ``analysis.analyse``), in milliseconds,
+    #: by the folder name of the session and the record number: the ``duration_ms`` of a result
+    #: file. It is not in an outcome: no report of a run shows it if it does not ask for it.
+    durations_ms: dict[tuple[str, int], int] = field(default_factory=dict)
 
     @property
     def contact_images(self) -> int:
@@ -199,6 +203,7 @@ def run_benchmark(
     unmatched = 0
     versions: dict[tuple[str, str, str, str], int] = {}
     written = 0
+    durations_ms: dict[tuple[str, int], int] = {}
     seen: set[str] = set()
 
     for given in sessions:
@@ -257,6 +262,8 @@ def run_benchmark(
                     continue
                 summary.used += 1
                 outcomes.append(outcome)
+                if extra.duration_ms is not None:
+                    durations_ms[(outcome.session, outcome.record)] = extra.duration_ms
                 rows.extend(compare_record(outcome))
                 c_rows, c_unmatched = compare_centres(outcome)
                 centres.extend(c_rows)
@@ -289,6 +296,7 @@ def run_benchmark(
         versions=versions,
         write_results=write,
         written=written,
+        durations_ms=durations_ms,
     )
 
 

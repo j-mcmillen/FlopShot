@@ -608,9 +608,9 @@ The session row also gives the time that remains for automatic extensions and th
 
 The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. For the same reason the mock-up shows the shot data row in three lines, with "deg" for the degree sign and with a short mark for the spin rate: in the window, the row has two lines (the number with its unit, then the marks), and the mark of the spin rate is "estimated, low confidence". When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the session name, then the counts and the time for automatic extensions. A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts and the time for automatic extensions are complete.
 
-In the status row, the tee indicator has three lines at most. The arm state has two lines at most and is at the right. The free disk space is a badge in the free space between the connections and the tee indicator. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. Above 999 GB the badge shows TB (1 TB = 1024 GB, as Windows Explorer) with one decimal below 100 TB, for example "11.7 TB free". Thus the number has four characters or fewer. When the window is narrow, the badge shows only the number and "...". The tooltip gives the text of the core. The time for automatic extensions is only in the session row. The status row has no other column: the window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
+In the status row, the tee indicator has three lines at most. The arm state has two lines at most and is at the right. The free disk space is a badge in the free space between the connections and the tee indicator. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. Above 999 GB the badge shows TB (1 TB = 1024 GB, as Windows Explorer) with one decimal below 100 TB, for example "11.7 TB free". Thus the number has four characters or fewer. When the window is narrow, the badge shows only the number and "...". The tooltip gives the text of the core. Below it, in the same free space, are the button of the calibration and the badge of the link to OpenGolfSim ("OGS OFF", "OGS ...", "OGS OK" or "OGS ERR"; [OpenGolfSim output](opengolfsim-output.md), section 11). The time for automatic extensions is only in the session row. The status row has no other column: the window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
 
-The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result and "FALSE TRIGGER (auto)".
+The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result and "FALSE TRIGGER (auto)". The verdict bar and the history also show if the OpenGolfSim output sent the record ([OpenGolfSim output](opengolfsim-output.md), section 11). A record keeps this state when the output goes off; a shot that was made while the output was off shows nothing. The labels and the reports have priority on the line: the text of the send state is cut first.
 
 The shot data row is below the verdict bar and above the labels (issue #91). It shows the shot data of the record that the window shows, from the event `AnalysisWritten` of the live analysis (section 16.1). The code is `flopshot.ui.shot_data_row`. The texts of the values come from `flopshot.dataset.shotdata`, which the shot browser also uses.
 
@@ -681,9 +681,10 @@ The tabs of the settings window:
   - "Send estimated values" (`allow_estimated`, on by default) and "When a shot has no spin" (`spin_if_none`): "Do not send" (default), "Send a default spin" with its rpm (0 to 15000), "Send 0 rpm". The tab tells that a club gives the spin of a shot, and that a shot without a measured direction goes with HLA 0 and a note. A change applies at once: while the output is on, the app sends `SetOpenGolfSim` again with the same host and port, and the connection stays.
   - The status area, from `OpenGolfSimStatus`: the connection state in words and colour (OFF grey, CONNECTING orange, CONNECTED green, DISCONNECTED red with the reason and the reconnect rule), the last sent shot (the record number or "Test shot", the ball speed in mph and m/s, VLA, HLA, spin, spin axis, the notes of the rule of the values and the answer of OpenGolfSim), the result event of OpenGolfSim, the last shot that was not sent with its reason, and the last error. The values and the notes of the last sent shot come only from `OpenGolfSimStatus.last_sent_shot` ([OpenGolfSim shot output](opengolfsim-output.md), section 9): the payload that the bridge gave to the output, after the rule of the values. Thus they belong to the shot that went; a later change of a switch or of `analysis.json` does not change them, and the tab reads no record file. A new session clears the status area. The last error goes when the connection is back.
   - "Send test shot" sends `TestOpenGolfSim` with the test shot (150 mph, VLA 12.5 degrees, HLA 0, 2500 rpm, spin axis 0). It operates only while the status is CONNECTED. The button has no keyboard focus. The tab and the tooltip tell that OpenGolfSim plays it as a real shot in its session. After the click the tab says "Test shot queued"; the result comes from `OpenGolfSimStatus.last_test_shot`: "Test shot sent" with the answer of OpenGolfSim, or "Test shot not sent" with the reason. The next result replaces it; Disconnect and a new session clear it.
+  - "Send the last shot again" (issue #425), with the number and the send state of the last shot record. The menu "Connection" has the same action after "OpenGolfSim...". It sends `SendOpenGolfSimAgain`; a question comes first when OpenGolfSim has the shot or possibly has it ([OpenGolfSim shot output](opengolfsim-output.md), section 12.2).
   - The rpm field applies a typed number on Enter, on the loss of the focus or with the arrows, not each part of it. A bad port gives "The port is a number from 1 to 65535." (ASCII digits only).
 
-  The output belongs to the core of a session. The main window keeps the settings and the wish of the user for the run of the app (`OpenGolfSimControl`): when a session starts and the user turned the output on, the app sends `SetOpenGolfSim` again. Without a session the tab shows "NO SESSION". At each start of the app the output is off. Only the option `--opengolfsim` of `flopshot` turns it on at the start (the tab shows it as on). The preference store keeps the host, the port and the switches (when the user pushes Connect or changes a switch). It never keeps the host and the port of `--opengolfsim-host` and `--opengolfsim-port`: the app uses them for this run only. With `--opengolfsim` and a host that is not this computer (of the option or of the store), the main window gives a warning in its message area.
+  The output belongs to the core of a session. The main window keeps the settings and the wish of the user for the run of the app (`OpenGolfSimControl`): when a session starts and the user turned the output on, the app sends `SetOpenGolfSim` again (with the modes of issue #140: only for a session in OpenGolfSim mode, section 10.3). Without a session the tab shows "NO SESSION". At each start of the app the output is off. Only the option `--opengolfsim` of `flopshot` turns it on at the start (the tab shows it as on). The preference store keeps the host, the port and the switches (when the user pushes Connect or changes a switch). It never keeps the host and the port of `--opengolfsim-host` and `--opengolfsim-port`: the app uses them for this run only. With `--opengolfsim` and a host that is not this computer (of the option or of the store), the main window gives a warning in its message area.
 
   The store never keeps "on", although issue #61 asks to save the settings. This is a safety decision: the app never connects to OpenGolfSim (and never sends a shot into its session) without an action of the user in this run, Connect or the option `--opengolfsim`.
 
@@ -768,6 +769,34 @@ The shot browser:
 - The browser does not close while an export runs or while a label change is not complete. The main window asks the browser before it closes. If the browser cannot close, the main window does not close.
 - The keys of the main window do not operate in the browser. Esc in the browser sends `stop`. The browser stays open.
 
+### 10.3 Capture mode and OpenGolfSim mode
+
+Issue #138 defines the two modes. **The storage part exists** (`settings.mode`, `settings.reference` and `reference.json`: [shot record format](shot-record-format.md), sections 5.10 and 6.1). **The code of the modes and of the reference panel comes with issue #140.** Until then, the app operates as before: it has no mode.
+
+- **Capture mode**: the app records the shots, and the user can type the reference data of each shot. The reference data is the shot data of a second launch monitor.
+- **OpenGolfSim mode**: the app records the shots and can send the shot data to OpenGolfSim.
+
+| Function | Capture mode | OpenGolfSim mode |
+| --- | --- | --- |
+| Records, labels, live analysis | Yes | Yes |
+| Reference panel (key D, or automatically after a record) | Yes | No. Key D gives a message: the panel is for capture mode only. |
+| Edit of the reference data in the shot browser | Yes | Yes. It is a change of recorded data. |
+| OpenGolfSim output | Off. The core refuses to turn it on. | As section 10.2 tells: on only after Connect or with the option `--opengolfsim` |
+
+Rules:
+
+- The mode is a setting of the session: `settings.mode` in `session.json`. The user selects it in the start-session window. The window starts with capture mode selected.
+- The option `--opengolfsim` of `flopshot` makes OpenGolfSim mode the mode of each new session of the run: the start-session window starts with this mode selected, and the user can change it. At the start of each new session in OpenGolfSim mode the app turns the output on, as before. (As before, Disconnect ends this: the output then stays off until Connect.)
+- The user can change the mode during the session, in the menu "Session" of the main window. The app writes each change to `session.json` and as a `settings` event.
+- The main window shows the mode in the session row.
+- When the mode becomes capture mode, the core turns the OpenGolfSim output off. While the mode is capture mode, the core refuses `SetOpenGolfSim` with the output on, and a message tells the reason. Thus a capture session does not send shots into a round of the simulator.
+- A session that starts in capture mode, and a change to capture mode, clear the wish "output on" of the run (section 10.2). The app then sends no `SetOpenGolfSim` with the output on. A Connect of an earlier session does not apply after that. (With the option `--opengolfsim`, the next new session in OpenGolfSim mode turns the output on again: the rule above.)
+- When the mode of an open session becomes OpenGolfSim mode, the output does not start automatically. The user pushes Connect, also if the output was on before.
+- When the app opens a session again, it uses the mode in the file, also with the option `--opengolfsim`. A session without `settings.mode` is in capture mode: the output stays off. If the user asked for the output (the option, or Connect before in this run), a message tells the reason and where to change the mode (menu "Session", "Mode"). For a session with `"opengolfsim"` in the file, the rules of a new session in OpenGolfSim mode apply.
+- The mode does not change the arm rules and the safety rules of section 9. No record is lost in one of the two modes.
+
+The settings of the reference data are also settings of the session (`settings.reference`): the device, its position, the ball type of the device, the units, the sequence of the fields, and the automatic open of the panel. Each change of the reference data goes through the queue of the storage writer (`StorageWriter.submit_reference_command`). The reference data has its own history and its own undo. "Undo the last label" of the main window does not change it. The analysis does not read it.
+
 ## 11. Keyboard
 
 The keys operate when the main window has the focus and no text field of the main window is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
@@ -779,6 +808,7 @@ Rules for Esc (safety):
 - Esc in the main window always sends `stop`. This is also true when a text field has the focus.
 - Esc in a dialog of the main window also sends `stop`. Then the dialog gets the key as usual. Example: the setup preview closes.
 - The fault window does not close with Esc. Only its button and the close button of its title bar close it, because the close tells the core that the user read the fault.
+- The reference panel (section 10.3, issue #140) does not change these rules: Esc sends `stop` also when a field of the panel has the focus.
 - The Stop button always operates.
 - Stop sends no user extension.
 - Without a session, Esc and the Stop button show "No session: the app cannot send stop."
@@ -800,6 +830,7 @@ Rules for Esc (safety):
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record |
 | Ctrl+T | Manual trigger (`trig`) |
+| D | Open the reference panel for the last record, only in capture mode (section 10.3). The code comes with issue #140. |
 
 Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes. While the connection page is open, Ctrl+C has the same effect as the button Close of the page: the cameras close and the app ends with exit status 0.
 
@@ -871,7 +902,87 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Camera exposure cannot be set or read for the flash sequence, or `exposure_unit` is unknown | Shows one warning until flash settings change or the camera connects again, without looping. Does not block the arm. |
 | User requests a camera exposure below the minimum for the flash sequence | Refuses the command, shows an error message with the minimum, and refreshes the camera controls in the window. |
-| Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
+| Error in the app | Writes it to the app log (section 12.1) and to `events.jsonl`. Shows it. The capture continues if possible. |
+| Unexpected error (an exception that no code of the app catches) | Writes it to the app log with the traceback (section 12.1). An exception in a Qt slot or in a Qt event handler does not stop the app. |
+| Crash of the process (for example in a library) | The fault file of the run has the stack of each Python thread (section 12.1). |
+| The log folder cannot be written | Shows one warning on the console. The app continues. If the error occurs during the run, the app tries again later (section 12.1). |
+
+### 12.1 App log
+
+The command `flopshot` writes a log file for each run (issue #423, `flopshot/applog.py`). The other commands write their log lines only to the console.
+
+- **Folder:** `FlopShot/logs` in the user folder (on Windows `%USERPROFILE%\FlopShot\logs`). It does not move with `--data-root`. The option `--log-dir` gives another folder (the app makes an absolute path of a relative folder).
+- **Name:** `flopshot-<YYYYMMDD>T<HHMMSS>Z-p<process id>.log`, with the start time of the run in UTC.
+- **Rotation:** at 5 MB the file gets the suffix `.1` and a new file starts. A run keeps at most 3 old parts (`.1` is the newest of them, `.3` the oldest). At the start the app keeps the files of the newest 20 runs, with the new run, and deletes the files of the older runs. If a part cannot get its new name (on Windows, when another program has the file open), all the parts keep their names, and the lines continue in the same part. The app tries again each time that the part is 100 kB larger. Thus a part can be larger than 5 MB, and no part is lost.
+- **Errors of the disk:** if the app cannot write a line (for example the disk is full or the drive is gone), the console gets one warning for the run, and the app continues. The app tries again for a line after 30 s, and it makes the folder again if it is gone. A line of the level CRITICAL (an unexpected error) does not wait: the app tries it at once. When the log continues, a line tells the number of the missing lines, before the next line. The start of a missing line can stay in the file; the next line then starts on a new line. An error in the text of a log line (a fault in the code) is not an error of the disk: the console gets its traceback, and the next lines are written. On Linux, if a person deletes the log folder while the files are open, the lines up to the next rotation (or up to the end of the run) are lost without a message: the system gives no error. Windows refuses this deletion. An error at the end of the run gives a warning, not a different exit code.
+- **Line:** `<time> <level> <thread> <logger>: <text>`. The time is UTC with milliseconds. The file is UTF-8, with the line end of the system (`\r\n` on Windows).
+- **Level:** `--log-level debug`, `info` (default), `warning` or `error`, for the file and for the console. `debug` applies to the app and to the Qt messages. The other packages stay at `info`, because their debug lines can have complete requests.
+- **Header:** the first lines of the run, at each level: the version and the commit of the app, Python, the operating system, the log level, the options of the command line and the values of the settings store. For a key whose name tells a secret, the header has only `<set>` or `<not set>`. The rule for these names is in `flopshot/secretnames.py`; the problem report (section 12.2) uses the same rule. The names: a name with an API key, an access key, a private key, a password, a passphrase, a secret, a token, a credential or an authorization in it, the name `key`, and a name that ends with `key` after a character that is not a letter (`gemini_key`, but not `hotkey` or `keys`). The rule also applies in a setting that is a JSON text. A damaged JSON text with such a name in it becomes `<set>` as a whole.
+- **Unexpected errors:** the logger `flopshot.unexpected` writes them at the level CRITICAL with the traceback: an error of the main thread (`sys.excepthook`; PySide6 also calls it for an error in a slot or in an event handler), of another thread (`threading.excepthook`), and an error that Python cannot raise, for example in `__del__` (`sys.unraisablehook`). The earlier hook runs after that and prints the error on the console. Ctrl+C is not an unexpected error.
+- **Qt messages:** the logger `qt` (`flopshot/ui/qtlog.py`). A Qt "critical" message has the level ERROR, a "fatal" message has the level CRITICAL.
+- **Fault file:** `flopshot-<time>-p<process id>.fault.log`, the output of `faulthandler`. A normal end deletes it if it is empty. On Windows, `faulthandler` also writes some errors that a library handles itself: a fault file with text does not always tell that the app stopped.
+- **End:** the last line of a normal end is `End of the log.` A file without this line is from a run that operates now, that crashed, or that was stopped from outside.
+
+The log file can have the paths of the user folder, the names of the players and the place of the session. The app does not send it.
+
+### 12.2 Problem report (issue #423)
+
+The menu "Help" has two items. "Open the log folder" opens the folder of the app log. "Save a problem report..." opens a window that writes one zip file with the data that a person needs to examine a fault (code `flopshot/problemreport.py` without Qt, window `ui/problem_report.py`). The app never uploads the report: the module opens no network connection. The user selects the place of the file and decides who gets it.
+
+The window shows the list of the files with their sizes, and the text of the selected file as the zip gets it, before the save. The user selects the session (default: the session that runs, else the newest session of the data root) and the records. The window is not modal, and the file work runs in worker threads. Thus the report can be made while a session records. The main window does not close while the app writes the zip file.
+
+| Entry in the zip | Content | Default |
+| --- | --- | --- |
+| `report.json` | The format (`flopshot-problem-report`, version 1), the time (UTC), the version and the commit of the app, the list of the entries, the entries that are not in the report with the reason, and what was replaced | always |
+| `versions.txt` | The versions of the app, Python, the operating system and the packages, and the clock resolution | always |
+| `cameras.json` | The cameras of the session that runs (identification, model from the table of the camera models, connection, mode, settings), else the cameras of the `session.json` of the selected session | always |
+| `settings.json` | The settings of the app | always |
+| `logs/` | The log files and the fault files of this run and of the 2 runs before it, with all their parts | on |
+| `session/session.json`, `session/events.jsonl` | The selected session | on |
+| `session/records/<record>/` | The JSON files of the format and `link.txt` of the last 5 records | on |
+| The images, `radar.npy` and `detector.npy` of these records | Copied without a change | on (one check box) |
+| `problems.txt` | The files that the app could not read during the save | only then |
+
+The size in the list is the size of the file on the disk, before the removal of personal data and before the compression. The `link.log` of the session, the orphan frames and the calibration records are not in the report. A record can be a `.partial` folder.
+
+The report changes nothing in the session and takes no session lock. A file that is missing or that the app cannot read gives a line with the reason; the report continues. At the save, the app reads the list of the log files again, because the log can start a new part while the window is open. The other entries are those of the list. The zip gets a temporary name in the target folder first (`<name>.<8 characters>.tmp`), then the app renames it. The temporary file stays only if the process is stopped from outside during the save. The app refuses a place in a session folder.
+
+**Removal of personal data.** It applies to each entry that is a text, thus not to the images and the `.npy` files. The line ends of a text stay as they are in the file. The images can show persons: the window tells this.
+
+| Data | Replaced by |
+| --- | --- |
+| The path of a user folder (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`), with `\`, `/` or `\\`, in capital or small letters, also of another user or another computer | `<home>` |
+| The user name of the account and the name of the user folder, in the forms below | `<user>` |
+| The player names of the session, of the selected records, of the settings and of the settings in the first lines of the log files; also a first name or a family name alone, if the word in the text starts with a capital letter | `player 1`, `player 2`, ... (the same number in all the files of one report) |
+| The computer name (of `session.json` and of this computer) | `computer` |
+| The setting `location`, in `settings.json` and in the first lines of the log files (the location in the notes of `session.json` stays) | `<location>` |
+| The serial number of a camera, and the values of the options `camera_a` and `camera_b` in the first lines of the log files | `camera a`, `camera b` |
+| The value of a setting whose name tells that it is a secret (the same rule as for the log, section 12.1), and the login in a URL | `<set>` |
+
+The forms of a complete name: in capital or small letters, with or without its accents (`José` and `Jose`), with the escapes of JSON or of a URL, and with a space, `_`, `-`, `+` or `%20` between its words.
+
+The radar data of the controller lines (the fields `q` and `i`, base64) does not change, in `link.txt` and in a line that another file has a copy of.
+
+In a JSON file, only the texts in the strings change. Thus the file stays valid JSON, and the numbers and the field names stay as they are. A damaged JSON file loses the names too.
+
+Limits of the removal:
+
+- For an account name or a folder name of two words, the app replaces only the complete name: `John` or `Doe` of `John Doe` alone stays.
+- A first name or a family name alone changes only if it starts with a capital letter in the player list and also in the text. For the player `Joe Bridge`, `Bridge` and `BRIDGE` change; `bridge` alone stays, because it is possibly a usual word, a name of the format or the name of a logger (`flopshot.ui.bridge`). The complete name changes also in small letters (`joe_bridge`). A name of a player that has only one word is a complete name.
+- A first name or a family name alone that is a usual name of an account or of a computer (for example `Guest`, `Home`, `Root`) stays.
+- A first name or a family name of two letters alone stays: `Li` of `Ming Li`.
+- For a name with a hyphen, only the complete name has the forms with other separators. For the player `Anne-Marie Li`, `anne_marie_li` and `Anne-Marie` change; `Anne Marie`, `Anne_Marie` and `Marie` alone stay.
+- An apostrophe in its URL form stays, and the name with it: `O%27Neil`.
+- The host name of the OpenGolfSim computer stays (in the settings and in the logs).
+- A device path in `camera_a` or `camera_b` changes only in the first lines of the log files.
+- The app replaces a name only as a whole word: `alex` in `alexander` or in `alex2` stays. A complete name of two letters (for example `al`) changes only with the same capital letters, or as a folder of a path. A name of one letter or of digits only changes only in the player fields and in the path of the user folder.
+- An account name that is also a usual word (for example `admin`, `root`, `user`, `owner`) changes only in the path of the user folder.
+- A name that is also a usual word changes that word in the logs and in the notes. The code fields of the formats (for example `verdict` and `status`) do not change.
+- The app does not know other names: a person in a note, a nickname, the name of a player of a record that is not selected and not in `session.json`, or the user name of another computer outside the path of its user folder. The notes, the location and the session name stay, without the names that the app knows. The user looks at the text in the window before the save.
+- The value of a secret setting is always hidden in `settings.json`. In the other texts (for example in a log line) the app replaces it only with the same capital letters, and it stays there if it has less than 6 characters, if it has only digits, or if it is a usual name of an account (for example `administrator`).
+- A secret with more than one line can stay in part or completely in the other texts: at the limit between two blocks of a long text (the app changes a long text in blocks of approximately 32,000 characters), and in a text that also has radar data. The view of a long text in the window can also show a part of it, at the place where the view leaves out the middle of the text.
+- The login in a URL is hidden in the report, but not in the log file. A key in the query of a URL (`?key=...`) stays in the two of them.
+- The app replaces a camera serial number of less than 6 characters only in the fields that have it. The USB path of the camera stays.
 
 ## 13. Checks (first set)
 
@@ -894,6 +1005,8 @@ The thresholds of the ball finder are first values. Milestone 5 tunes them with 
 - A frame that is more than half bright. The threshold then goes above the images of the ball.
 
 The checks `ball_seen_a` and `ball_seen_b` also decide the automatic extension of the arm time (section 9).
+
+The checks and the verdict are for the dataset and for the arm time. They do not decide if a shot goes to OpenGolfSim: the result of the analysis decides, and a failed check gives a note. One exception: when `ball_seen_a` and `ball_seen_b` both fail and the result of the analysis does not show a moved ball with certainty, the record is a practice swing and is not sent ([OpenGolfSim shot output](opengolfsim-output.md), section 4).
 
 The check set has a version number. A change of a check increases it (shot record format, section 5.6).
 
@@ -998,7 +1111,7 @@ Rules (owner decisions of 11 December 2026; the rules "Calibration", "A calibrat
 - **Each shot gets an analysis, in sequence.** The capture never waits for the analysis. When 5 or more shot records wait (`LIVE_QUEUE_WARN`), the core gives one warning, and again only after the queue became short. When 50 shot records wait (`LIVE_QUEUE_LIMIT`), the next record gets no live result: a warning names the record and tells to use `flopshot-analyse` on the session later. The limit protects the memory and the time of the session end.
 - **The session end.** The core ends before the storage writer closes. At the end, when the live analysis is on, the core does the last shot records itself: it handles the results of the writer (also the records that the session end completes), gives each written shot record to the analysis, and handles the results of the analysis tasks (the event, the message and the OpenGolfSim output). It stops when the writer is idle, no job waits and its inbox is empty, or at `CoreConfig.live_analysis_close_s` (10 s). A record with a refused rename counts as work of the writer (`StorageWriter.pending`): the core waits for the rename up to the same limit, and the shot then gets its analysis and its output. If the rename is still refused at the limit, the shot gets no live result, and the writer completes the folder when it closes, or the end or the next open of the session completes it (issue #433). If the time is not sufficient, one warning gives the number and the numbers of the shot records without a live result. Then, at each session end, with and without the live analysis, the OpenGolfSim output gets at most 1 s to send the shots that wait (`OGS_END_FLUSH_S`) and at most 0.5 s to close (`CLOSE_WAIT_S`). Thus the session end can take about 1.5 s longer when shots wait (before issue #243: at most 0.5 s without the live analysis). During the session end the core also handles the messages and the statuses of the OpenGolfSim output, with and without the live analysis, and it reads its inbox again after the wait for the last shots and after the close. Thus each shot that the output got gives its one line (sent or not sent) and its status before the core ends: a shot that is still in the queue at the close is not sent ("output closed"), and a shot whose send did not end in time gets the text that it has no outcome and that FlopShot does not know if OpenGolfSim got this shot ([OpenGolfSim output](opengolfsim-output.md), section 5). The last status tells that the output is closed. A change of the image labels (command `EditRecordAnnotations`) that comes during the session end goes to the storage writer, which is still open. A command that comes after the end fails at once with the text that the session ended (issue #339). The job runner of the disk does the check of the free disk space after each written record. The job runner of the calibration does the jobs of the calibration (`cal_solve`, `cal_presence`, `cal_move`, `cal_shot_move`; issue #362). The two runners close after these two steps, also when one of them fails: a write result that comes during the wait for the live analysis checks the disk too (issue #293). The two closes wait at most 5 s together for the jobs in the queues, as before issue #293; these jobs now run during the two steps. At the session end the core does not handle the results of these jobs.
 - **An error outside the analysis** (for example the detector cannot be made, or the writer refuses the task) gives a warning for the record, and the outputs get the record: they tell that it has no live result.
-- **Memory.** The record that waits for the OpenGolfSim output is a copy without the images, the radar data and the link lines. The analysis reads the record from the disk.
+- **Memory.** The record that waits for the OpenGolfSim output is a copy without the images, the radar data and the link lines. The core keeps the last 128 of these copies after the analysis, for "Send the last shot again" (section 10.2). The analysis reads the record from the disk.
 
 **The test of the stored calibration without hardware (issue #411).** `tests/test_live_calibration_play.py` plays a synthetic session through the app core with stored calibration files and the option `"real"`. It compares each live result with `flopshot-analyse --calibration real` on a copy of the session. All the fields must be equal, but `origin`, `run`, `created_utc` and `times`. For a camera calibration that cannot be used, the live result must be equal to `--calibration none`. One difference is by design: `session.json` gives no time for its camera calibration. Thus a replay uses a camera calibration that was made during the session also for the shots before it, and the live analysis does not.
 

@@ -857,3 +857,165 @@ def test_a_frame_file_out_of_the_record_folder_is_refused(
     assert "ignored" in caplog.text
     frame.file = name
     assert reader.load_frame_image(record, frame) is None
+
+
+# ---------------------------------------------------------------- reference.json (issue #138)
+# These tests read sections 5.10 and 6.1 of shot-record-format.md for ``reference.json`` and
+# compare them with ``flopshot.storage.reference``. They are in this file because this file has
+# the entry of the document in ``READ_BY_TESTS``, and the task of issue #138 must not change
+# ``tests/tiers.py``. Move them to their own test file when ``tiers.py`` gets the entry.
+
+from flopshot.storage import reference as rf  # noqa: E402
+
+REFERENCE_UNITS = sorted({unit for units in rf.UNITS.values() for unit in units})
+
+
+def reference_section(start: str, end: str) -> str:
+    text = FORMAT_DOC.read_text("utf-8")
+    _, found, rest = text.partition(f"\n{start} ")
+    assert found, start
+    body, found, _ = rest.partition(f"\n{end} ")
+    assert found, end
+    return body
+
+
+def reference_table(text: str) -> list[dict[str, str]]:
+    """The first table of a text: one dict for each row, with the names of the columns."""
+    lines = [line for line in text.split("\n\n| ", 1)[1].split("\n\n", 1)[0].splitlines()]
+    rows = [[cell.strip() for cell in line.strip("| ").split(" | ")] for line in lines]
+    head, _, *body = rows
+    assert all(len(row) == len(head) for row in body)
+    return [dict(zip(head, row, strict=True)) for row in body]
+
+
+def reference_value(key: str, unit: str | None, side: str | None = None) -> rf.ReferenceValue:
+    number: float | str = "Draw" if rf.FIELDS[key].group == "text" else 2.0
+    return rf.ReferenceValue(number, unit, "measured", side)
+
+
+def reference_accepts(key: str, val: rf.ReferenceValue) -> bool:
+    try:
+        rf.set_values(
+            rf.EMPTY,
+            {key: val},
+            utc="2026-12-27T15:04:05.123456Z",
+            source="manual",
+            device=rf.Device(),
+            ball=None,
+        )
+    except ValueError:
+        return False
+    return True
+
+
+def test_the_reference_table_of_the_fields() -> None:
+    rows = reference_table(reference_section("#### 5.10.3", "#### 5.10.4"))
+    assert [row["Field key"] for row in rows] == [f"`{key}`" for key in rf.FIELD_KEYS]
+    for key, row in zip(rf.FIELD_KEYS, rows, strict=True):
+        spec = rf.FIELDS[key]
+        assert row["Value of the device"].removesuffix(" (text)") == spec.title
+        units = [json.loads(unit) for unit in re.findall(r"`([^`]+)`", row["Units"])]
+        assert units, key
+        for unit in (None, *REFERENCE_UNITS):
+            assert reference_accepts(key, reference_value(key, unit)) == (unit in units), (
+                key,
+                unit,
+            )
+        offered = rf.UNITS[spec.group]
+        assert units[0] == (offered[0] if offered else None)
+        assert set(offered) <= set(units)
+        assert spec.direction == {"Yes": True, "No": False}[row["Side letter"]]
+        assert reference_accepts(key, reference_value(key, units[0], "R")) == spec.direction
+        less = {"Yes": True, "No": False, "-": False}[row["Number less than 0"]]
+        assert spec.signed == less
+        if spec.group != "text":
+            assert reference_accepts(key, rf.ReferenceValue(-2.0, units[0], "measured")) == less
+        kinds = (rf.default_kind(key, "rpt"), rf.default_kind(key, None))
+        expected = {
+            "measured": ("measured", "measured"),
+            "calculated": ("calculated", "calculated"),
+            'measured only with `ball` `"rpt"`, else calculated': ("measured", "calculated"),
+        }
+        assert kinds == expected[row["Kind"]], key
+
+
+def test_the_reference_table_of_the_conversion() -> None:
+    text = reference_section("#### 5.10.6", "#### 5.10.7")
+    rows = reference_table(text)
+    assert [row["Field key"] for row in rows] == [f"`{key}`" for key in rf.FIELD_KEYS]
+    for key, row in zip(rf.FIELD_KEYS, rows, strict=True):
+        assert row["FlopShot key"] == f"`{rf.FLOPSHOT_KEYS[key]}`"
+        rule = rf.SIGN_RULES.get(key)
+        signed, letter = row["Number with a sign"], row["Side letter"]
+        assert (rule is not None) == (signed != "-") == (row["Source of the sign rule"] != "-")
+        if rule is None:
+            assert letter == "-"
+            continue
+        absolute = signed == "The number without its sign"
+        opposite = signed.startswith("**Opposite sign**")
+        assert absolute or opposite or signed.startswith("Same sign"), key
+        assert rule.absolute == absolute
+        assert rule.factor == (-1 if opposite else 1)
+        right = re.match(r"(?:(R positive, L negative)|(L positive, R negative)|-$)", letter)
+        assert right is not None, key
+        assert rule.right == (1 if right[1] else -1 if right[2] else None)
+        assert ("ssumption" in row["Source of the sign rule"] + letter) == (
+            "ssumption" in rule.source
+        )
+        assert not rule.confirmed  # the text above the table
+    assert "**No rule of this table is confirmed on the device.**" in text
+    factors = dict(re.findall(r"1 (mph|yd|ft) = ([\d.]+) m", text))
+    assert set(factors) == {"mph", "yd", "ft"}
+    for unit, factor in factors.items():
+        key = "ball_speed" if unit == "mph" else "carry"
+        result = rf.to_flopshot(key, rf.ReferenceValue(1.0, unit, "measured"))
+        assert result == pytest.approx(float(factor))
+    assert "1 m/s = 3.6 km/h" in text
+    assert rf.to_flopshot(
+        "ball_speed", rf.ReferenceValue(3.6, "km/h", "measured")
+    ) == pytest.approx(1)
+
+
+def test_the_example_of_reference_json(tmp_path: Path) -> None:
+    text = reference_section("#### 5.10.7", "## 6.")
+    example = json.loads(text.split("```json\n", 1)[1].split("```", 1)[0])
+    record = add_shot(make_session(tmp_path), 1)
+    path = record / rf.REFERENCE_FILE
+    path.write_text(json.dumps(example), encoding="utf-8")
+    result = rf.read_reference(record)
+    assert result.problems == () and rf.can_undo(result.reference)
+    assert rf.reference_to_json(result.reference) == example
+    # The numbers of the sentence below the example.
+    told = {k: float(v) for k, v in re.findall(r"`(\w+)` (\d+(?:\.\d+)?)", text)}
+    assert len(told) == len(example["values"])
+    given = {k: v for k, v in rf.flopshot_values(result.reference.state).items() if v is not None}
+    assert given == pytest.approx(told)
+    # The commands give the same file for the same data.
+    path.unlink()
+    state = result.reference.state
+    assert state.entry_utc is not None
+    rf.write_command(
+        record,
+        rf.set_values(
+            rf.EMPTY,
+            state.values,
+            utc=state.entry_utc,
+            source="manual",
+            device=state.device,
+            ball=state.ball,
+        ),
+    )
+    assert json.loads(path.read_text("utf-8")) == example
+
+
+def test_the_example_of_the_reference_settings() -> None:
+    text = reference_section("### 6.1", "### 6.2")
+    block = text[text.index('    "mode": "capture",\n    "reference": {') :].split("\n\n", 1)[0]
+    example: dict[str, Any] = json.loads("{" + block + "}")
+    assert set(example) == {rf.MODE_KEY, rf.REFERENCE_SETTINGS_KEY}
+    assert rf.session_mode(example) == ("capture", None)
+    data = example["reference"]
+    settings, problems = rf.reference_settings_from_json(data)
+    assert problems == []
+    assert settings.behind_ball_m == 2.3 and settings.fields == tuple(data["fields"])
+    assert rf.reference_settings_to_json(settings) == data
