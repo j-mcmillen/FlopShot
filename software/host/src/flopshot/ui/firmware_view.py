@@ -25,7 +25,6 @@ from flopshot.firmware.update import (
     STROBE_FREE,
     PortIdentity,
 )
-from flopshot.link.protocol import Hello, record_from_dict
 
 #: The largest file that the tab reads: the flash of the controller module (16 MB). The merged
 #: file of the firmware is less than 1 MB. A larger file is refused before it is read.
@@ -221,10 +220,8 @@ def controller_now(
         )
     if status.ready and fw is not None:
         version = f"{fw} (protocol {proto})" if proto is not None else fw
-        record = record_from_dict({**hello, "t": "hello"})
-        health = summary(record) if isinstance(record, Hello) else ""
         detail = f"SIMULATED CONTROLLER. {SIM_TEXT}" if simulated else ""
-        detail = " ".join(t for t in (health, detail) if t)
+        detail = " ".join(t for t in (summary(hello), detail) if t)
         return ControllerNow("CONNECTED", version, port, detail, fw, proto, simulated)
     if status.connected:
         return ControllerNow(

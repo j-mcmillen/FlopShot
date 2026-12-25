@@ -156,7 +156,7 @@ CAL_SPECS: tuple[SettingSpec, ...] = (
 )
 CAL_NAMES = tuple(s.name for s in CAL_SPECS)
 #: The latest protocol version (``controller.PROTO``).
-LATEST = 6
+LATEST = 7
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000

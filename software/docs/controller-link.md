@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3, 4, 5 and 6
+# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6 and 7
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10) and controller firmware 0.8.0 (protocol version 6, sections 2 to 11).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0 (protocol version 7, sections 2 to 12).
 
 ## 1. About this document
 
@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 
 **The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Nobody has run the other records on hardware: `state`, `shot`, `radar` of a shot, `shot_end`, `fault` and the records of sections 8, 9 and 11. The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0 has. Version 7 keeps all records, fields and commands of version 6.
 
 ## 2. Connection
 
@@ -60,11 +60,13 @@ A controller can stop its answers while the port stays open. The app finds this 
 | --- | --- | --- |
 | `t` | - | `"hello"` |
 | `fw` | - | Firmware version |
-| `proto` | - | Protocol version. This document is version 1. |
+| `proto` | - | Protocol version. This section is version 1. |
 
 Example:
 
     @{"t":"hello","fw":"0.3.0","proto":1}
+
+Section 7.8 gives the fields that version 2 adds. Section 12 gives the fields that version 7 adds.
 
 ### 4.2 state
 
@@ -459,6 +461,8 @@ Sequence of one shot in version 2:
 | `now_us` | us | The `esp_timer` time when the firmware made the record |
 | `boot` | - | A random 32-bit number that the firmware selects at each start-up. It does not change until the next start-up. |
 | `ring_s` | s | The length of the radar ring buffer: 16 |
+
+Version 7 adds `reset` and `failed` (section 12).
 
 - The firmware sends `hello` at start-up and after the command `info`. Thus `hello` alone does not show a restart. A different `boot` value shows a restart.
 - The app refuses a controller with `proto` less than 2. It tells the user to load the firmware again.
@@ -1061,3 +1065,70 @@ Firmware 0.7.0 and earlier (`proto` 5 or less) does not have the command. It giv
 - The time of frame 0 after the start record (5 ms), the 255 ms between the frames, the limit for a late frame (62500 us) and the longest wait before a sequence (5000 us) are first values. Nobody measured the jitter of the shutter signals.
 - No host test compiles `strobe.c` and `shot.c`: they need ESP-IDF. The host tests examine the decisions (`strobe_check_cal_flash()`, `cal_check_request()`), the schedule and the records.
 - [The safety document](../../docs/safety.md), section 2.5, gives the exposure of the calibration flashes. It is a calculation, not a measurement.
+
+## 12. Protocol version 7
+
+**Status: implemented in firmware 0.9.0, not run on hardware.** Issue #429 is the source. The owner made the decision on 25 December 2026. The host tests of the pure functions pass.
+
+Before version 7, a part of the firmware that did not start, and the reason of the last reset, were only console text. The app does not read this text. Version 7 puts them in the `hello` record, so that the app can tell the user before the first shot.
+
+Version 7 keeps everything of version 6. It adds two fields at the end of `hello`.
+
+- `hello`: `fw` `"0.9.0"`, `proto` `7`.
+- No command, no setting and no other record changes. The console text does not change. The start sequence and the strobe rules do not change.
+
+### 12.1 The health of the controller in hello
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `reset` | - | The reason of the last reset, one word (the table below) |
+| `failed` | - | The names of the parts that did not start. An empty list if all parts started. |
+
+Examples:
+
+    @{"t":"hello","fw":"0.9.0","proto":7,"now_us":5000000,"boot":7,"ring_s":16,"reset":"power_on","failed":[]}
+    @{"t":"hello","fw":"0.9.0","proto":7,"now_us":1,"boot":2,"ring_s":16,"reset":"brownout","failed":["mic","radar"]}
+
+- The two values do not change until the next start-up. The `hello` at start-up and the `hello` after `info` have the same values.
+- The longest line has 232 characters with the line end (host test: all parts failed).
+
+| `reset` | Meaning |
+| --- | --- |
+| `power_on` | The power came on. The documents of the ESP32-S3 give the same reason for the RESET button (pin EN). |
+| `external` | An external pin. The ESP32-S3 probably does not give it. |
+| `software` | The firmware restarted itself |
+| `panic` | The firmware stopped because of an error |
+| `int_wdt`, `task_wdt`, `wdt` | The interrupt watchdog, the task watchdog, a different watchdog |
+| `deep_sleep` | The end of a deep sleep. This firmware does not use it. |
+| `brownout` | The supply voltage was too low |
+| `sdio` | A reset through SDIO. The ESP32-S3 probably does not give it. |
+| `usb`, `jtag` | A reset through the USB port (for example after a firmware update), a reset through JTAG |
+| `unknown` | A different reason, or the chip does not know it |
+
+`failed` has the names in this sequence:
+
+| Name | Part | What does not operate |
+| --- | --- | --- |
+| `adc` | The measurement of the bank voltage | The firmware refuses to arm |
+| `strobe` | The strobe module | The firmware refuses to arm. The flash command and ARM are low. |
+| `link` | The driver of the USB port | Usually the firmware cannot send a record. Thus the computer probably never sees this name. |
+| `camera` | The camera triggers and the capture of the shutter signals | The triggers or the shutter times |
+| `mic` | The microphone trigger | The microphone starts no shot |
+| `radar` | The radar receiver and its ring buffer | Shots have no radar data, and the radar starts no shot |
+| `sequencer` | The shot sequencer | The controller makes no shots |
+| `dump` | The task for the data of a missed shot | The command `dump` |
+
+**A name tells that the firmware could not start its own driver, timer, task or memory. It does not examine the part on the cable.** The radar, the microphone and the cameras give no answer that the start examines. If the radar is disconnected, `failed` is empty, and the samples are zeros or noise.
+
+### 12.2 What the app does
+
+- A `failed` list with names: one error message with the names, what does not operate, and what to do. It is also an `error` line in `events.jsonl`.
+- `reset` is `brownout`, `panic`, `int_wdt`, `task_wdt` or `wdt`: one warning.
+- One time for each `boot` value in a session: not again at a new connection to the same start-up, but again after a restart.
+- The arm rules of the app do not use the two fields.
+- A field that is absent (version 6 or less) or that has a wrong type: the health is not known, and the app gives no message. A name or a word that the app does not know: the message has the name, and a word gives no message.
+
+### 12.3 Items that are open
+
+- Nobody saw the two fields on a board. The firmware README has the bench test (section "Bench test of protocol version 7").
+- A check that finds a disconnected radar, microphone or camera at the start does not exist.

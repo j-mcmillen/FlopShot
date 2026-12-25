@@ -125,4 +125,4 @@ def test_the_texts() -> None:
     assert text is not None and "start failure: new_part." in text
     assert health.failed_text(()) is None and health.failed_text(None) is None
     assert health.reset_text(None) is None and health.reset_text("new_word") is None
-    assert health.summary(hello(proto=6)) == ""
+    assert health.summary(hello(proto=6).raw) == ""

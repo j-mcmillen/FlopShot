@@ -8,9 +8,10 @@ microphone or the cameras. Thus no text tells the user to examine the cable of a
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
-from flopshot.link.protocol import Hello
+from flopshot.link.protocol import Hello, record_from_dict
 
 #: What does not operate when a part did not start (the names: ``CONTROLLER_PARTS``).
 PART_TEXTS = {
@@ -55,11 +56,19 @@ def failed_text(failed: Sequence[str] | None) -> str | None:
 def reset_text(reset: str | None) -> str | None:
     """The warning for the reason of the last reset. None: a usual reason, or not known."""
     problem = RESET_TEXTS.get(reset or "")
-    return None if problem is None else f"The last restart of the controller occurred because {problem}"
+    return (
+        None
+        if problem is None
+        else f"The last restart of the controller occurred because {problem}"
+    )
 
 
-def summary(hello: Hello) -> str:
-    """One line for the firmware tab, or "" if the health is not known (protocol 6 or less)."""
+def summary(raw: Mapping[str, Any]) -> str:
+    """One line for the firmware tab from the ``hello`` record of ``LinkStatus``, or "" if the
+    health is not known (protocol 6 or less)."""
+    hello = record_from_dict({**raw, "t": "hello"})
+    if not isinstance(hello, Hello):
+        return ""
     parts = []
     if hello.failed is not None:
         names = ", ".join(hello.failed)

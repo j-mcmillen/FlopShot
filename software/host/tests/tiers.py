@@ -199,6 +199,7 @@ READ_BY_TESTS = {
     # The tests of the radar bench compile the detectors of the folder and the C side of the tool
     # (``FIRMWARE`` of ``flopshot.radarbench.replay``).
     "software/firmware/main/": (
+        "test_link_health.py",
         "test_radarbench_cli.py",
         "test_radarbench_replay.py",
         "test_radarbench_report.py",
