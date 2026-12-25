@@ -59,6 +59,13 @@ A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releas
 
 4. Do the command `.\flopshot-app\Scripts\flopshot --version`. It must show the version of the release.
 5. Start the app without hardware: `.\flopshot-app\Scripts\flopshot --sim`. All the commands of this document are in the folder `flopshot-app\Scripts`: use `.\flopshot-app\Scripts\flopshot-record` in place of `uv run flopshot-record`.
+6. Optional: the VLM labeller with the Claude API or the Gemini API needs the SDKs. Install them in the same environment (`uv sync --extra vlm` operates only with the source code). These packages are not in the requirements file of the release: their versions are not fixed and pip does not compare their hashes with a list.
+
+    ```powershell
+    .\flopshot-app\Scripts\python -m pip install "anthropic>=0.80" "google-genai>=1.30"
+    ```
+
+    With uv: `uv pip install --python flopshot-app "anthropic>=0.80" "google-genai>=1.30"`.
 
 For a new version, make a new environment with the same steps. The sessions and the settings are not in the environment: they stay.
 
@@ -1317,19 +1324,38 @@ The owner makes a release. The example is version 0.1.0.
 
 1. Make a branch from the current `main`. Set `__version__ = "0.1.0"`.
 2. In [CHANGELOG.md](CHANGELOG.md), move the lines of "Unreleased" into the part of the version. Keep the heading "Unreleased". Give the version its date: `## [0.1.0] - 2027-01-15`.
-3. In [the compatibility table](../docs/compatibility.md), remove the text `(not released yet)` from the first row.
+3. In [the compatibility table](../docs/compatibility.md), remove the text `(not released yet)` from the first row. For the first release, also remove the sentence "**No release exists yet.**" from the section "Install from a release" of this document: the text of the release has a link to this document.
 4. Run `uv run pytest tests/test_release.py`. It compares the version, the changelog and the table. Then open the pull request.
-5. After the merge, start the workflow "Capture app full tests" by hand on `main` and wait for a good result. Then make a dry run of the release: on GitHub, select Actions, "Capture app release", "Run workflow", branch `main`, and give the tag `app-v0.1.0`. The dry run does all the checks and builds, and it makes no release. Its files are the artifacts `capture-app-files` and `capture-app-release-notes`: examine them.
-6. Put the tag on the merge commit on `main`, and push only this tag:
+5. After the merge, start two workflows by hand, the second one immediately after the first one, so that they use the same commit. On GitHub, select Actions, "Capture app full tests", "Run workflow", branch `main`. Then make a dry run of the release: select "Capture app release", "Run workflow", branch `main`, and give the tag `app-v0.1.0`. Wait for a good result of the two runs. The dry run does all the checks and builds, and it makes no release. Its files are the artifacts `capture-app-files` and `capture-app-release-notes`: examine them.
+
+    Each run uses the newest commit of `main` at its start. The two runs must have the same commit. The page of a run shows the short commit. These commands show the full commit (`headSha`) and the result of the last runs by hand:
+
+       gh run list --workflow host-full.yml --event workflow_dispatch --limit 3 --json headSha,conclusion,createdAt
+       gh run list --workflow host-release.yml --event workflow_dispatch --limit 3 --json headSha,conclusion,createdAt
+
+    If the commits are different (`main` moved between the two starts), start the two runs again.
+6. Put the tag on the tested commit: the commit of the two runs of step 5. This is not always the merge commit of the release pull request, and not always the newest commit of `main`. The tested commit must be on `main` and must contain the merge of the release pull request. The two `merge-base` commands must each show `True`. If `main` moved after the runs, put the tag on the tested commit, or do step 5 again for the newest commit. Push only this tag (Windows PowerShell):
 
        git fetch origin
-       git tag app-v0.1.0 <merge commit>
+       git merge-base --is-ancestor <tested commit> origin/main; $?
+       git merge-base --is-ancestor <merge commit of the release pull request> <tested commit>; $?
+       git tag app-v0.1.0 <tested commit>
        git push origin app-v0.1.0
 
-7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheel on Windows and on Linux. Then it makes the GitHub release with these 4 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub. If the job "Release" fails after it made a release, delete that release on GitHub, keep the tag, and run the failed job again.
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheel on Windows and on Linux. Then it makes the GitHub release with these 4 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
+
+    If the workflow fails, look if the page "Releases" shows a release for the tag:
+
+    - **There is no release, and the fault is temporary** (for example a network fault): keep the tag. On the page of the run, select "Re-run failed jobs".
+    - **There is no release, and the fault is real** (in the code, the version, the changelog, the workflow or the place of the tag): delete the tag on GitHub and on your computer, make the correction on `main` with a pull request, and start again from step 5. You can delete this tag, because it was never a release:
+
+          git push origin --delete app-v0.1.0
+          git tag --delete app-v0.1.0
+
+    - **The job "Release" failed after it made a release:** delete that release on GitHub, keep the tag, and run the failed job again.
 8. Make a second pull request: set `__version__` to the next development version (for example `0.2.0.dev0`), add the heading `## [0.2.0] - not released yet` below "Unreleased", and add a new first row `0.2.0 (not released yet)` to the compatibility table.
 
-A built package contains the git commit of the build (`flopshot/_build_commit.txt`, written by `hatch_build.py`). The environment variable `FLOPSHOT_BUILD_COMMIT` gives the commit for a build without git. A commit that ends with `-dirty` tells that tracked files had changes: do not publish such a package. `uv build` makes the package in the folder `dist`.
+A built package contains the git commit of the build (`flopshot/_build_commit.txt`, written by `hatch_build.py`). The environment variable `FLOPSHOT_BUILD_COMMIT` gives the commit for a build without git. A commit that ends with `-dirty` tells that tracked files had changes: do not publish such a package. `uv build` makes the package in the folder `dist`. The source package contains each file of `software/host` that git does not ignore, also a file that git does not track (the commit does not show this): the release workflow builds a release from a clean checkout, so do not publish a package that you built by hand.
 
 ## Rules for the code
 
