@@ -108,6 +108,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--data-root", type=Path, help="data root (default %%USERPROFILE%%\\FlopShot\\data)"
     )
     p.add_argument("--name", default="record", help="session name (default: record)")
+    p.add_argument(
+        "--continue",
+        dest="continue_folder",
+        type=Path,
+        metavar="SESSION",
+        help="continue the session in this folder that has no end (after a crash); a session "
+        "that has an end is refused; --name and --data-root are not used",
+    )
     p.add_argument("--club", help="current club, e.g. 7i")
     p.add_argument("--ball", choices=BALL_CHOICES, help="current ball type")
     p.add_argument("--player", help="current player")
@@ -229,6 +237,8 @@ def describe(event: Any) -> str | None:
         return f"#{event.number:04d} labels: {state}{queued}"
     if isinstance(event, out.DiskStatusEvent):
         return f"disk    {event.text}"
+    if isinstance(event, out.SessionContinued):
+        return f"session {event.text}"
     if isinstance(event, out.SessionEnded):
         return f"session ended: {event.counts}"
     if isinstance(event, out.OpenGolfSimStatus):
@@ -336,6 +346,8 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         parser.error(PLAY_SIM_ONLY)  # never a played session to a real controller
     if args.every is not None and args.every <= 0:
         parser.error("--every must be more than 0")
+    if args.play is not None and args.continue_folder is not None:
+        parser.error("--play needs a new session: not with --continue")
     if args.speed <= 0:
         parser.error("--speed must be more than 0")
     if args.play_calibration < 0:
@@ -411,6 +423,7 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         club=args.club,
         ball=args.ball,
         player=args.player,
+        continue_folder=args.continue_folder,
         mode="opengolfsim" if args.opengolfsim else None,  # the output needs this mode
     )
     # The listener runs in the core thread: it only puts the event in the queue.
