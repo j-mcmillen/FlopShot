@@ -148,3 +148,70 @@ The folder [radar-detector-bench/v0-seed1](radar-detector-bench/v0-seed1) has th
 - With the defaults (threshold 6, 3 blocks): 757 of 800 swing runs (94.6 %) have their first detection before the downswing starts (class `false`). 4 runs (0.5 %) are `in_time`. 57 of the 101 cases that are not a swing have a detection: `waggle` 13 of 20, `walk` 10 of 20, `ball_place` 19 of 20, `other` 15 of 21, `noise` 0 of 20.
 - No point of the grid is good. The point with the fewest other cases with a detection (threshold 30, 1 block: 7 of 101) has 0.1 % of the swing runs `in_time`, 49.2 % `false`, 30.9 % `after_impact` and 19.4 % `missed`.
 - Thus the block power alone does not separate a swing from the other movements in this model. This agrees with the text of `radar_dsp.h`: v0 is a placeholder.
+
+### 8.2 Detector v1
+
+Detector v1 (`radar_det_v1.c`; the method text is in `radar_det_v1.h`) is a candidate. **The firmware does not use it**, and it is not in the firmware build.
+
+The method, for each block of 240 frames:
+
+1. Subtract the mean of the block from each channel. Multiply by a Hann window.
+2. Add 16 zeros and calculate a 256-point FFT of `Q + jI`. One bin is 187.5 Hz (1.2 m/s along the line of sight; 161 Hz is 1 m/s).
+3. Keep a noise floor for each of the 256 bins: a slow mean of the power (1 s; 10 s while the band is over the threshold). The first 20 blocks after a reset (100 ms) make only the floor.
+4. The value is the sum of the power in the band `min_hz` to `max_hz` on the approaching side, divided by the sum of the floor in that band.
+5. A block is "over" if the value is more than `threshold` and the band has more than `dir_ratio` times the power of the same band on the receding side.
+6. `blocks` consecutive over-blocks give a detection.
+7. The track rule (`track_hz`, off by default): if the peak frequency of an over-block is more than `track_hz` from the peak of the over-block before it, the count starts again with this block.
+
+| Parameter | Default (first value) | Range | Meaning |
+| --- | --- | --- | --- |
+| `threshold` | 6 | - | The value of the band against its noise floor |
+| `blocks` | 3 | - | Consecutive over-blocks |
+| `min_hz` | 1500 Hz | 200 to 5000 | Low limit of the band (9.3 m/s along the line of sight) |
+| `max_hz` | 10 000 Hz | 1000 to 23 800 | High limit of the band (62 m/s) |
+| `dir_ratio` | 2 | 0 to 100 | The approaching band against the receding band |
+| `direction` | 1 | -1, 0, 1 | The sign of an approaching reflector: 1 positive, -1 negative, 0 the two sides with no comparison |
+| `track_hz` | 0 (off) | 0 to 10 000 | The track rule |
+
+`freq_hz` of a block is the centre of the bin with the largest power above its floor, with its sign. `aux` is the direction ratio in dB. The state has 5072 bytes. One step took 1.9 us on a computer (v0: 0.3 us). An estimate for the ESP32-S3, not a measurement, is 0.25 ms to 0.4 ms for each 5 ms block.
+
+### 8.3 Comparison of v0 and v1 on the standard set
+
+The folders [v0-v1-seed1](radar-detector-bench/v0-v1-seed1) (the two detectors with the grid of thresholds and block counts), [v0-v1-seed2-defaults](radar-detector-bench/v0-v1-seed2-defaults), [v1-min-hz-seed1](radar-detector-bench/v1-min-hz-seed1) and [v1-min-hz-seed2](radar-detector-bench/v1-min-hz-seed2) (the sweep of `min_hz` with the track rule off and at 800 Hz) have the reports. The file `report.json` of these runs is not in the repository: the command of each report makes it again.
+
+    uv run flopshot-radar-bench report <set> --detector v0 --detector v1 --group-by club_speed_mps --bins 10,15,20,30,40 --out <folder> --csv
+    uv run flopshot-radar-bench report <set> --detector v1 --threshold 6 --blocks 3 --param min_hz=500,750,1000,1250,1500,1750,2000 --param track_hz=0,800 --group-by club_speed_mps --bins 10,15,20,30,40 --out <folder> --csv
+
+The defaults of each detector, 800 swing runs and 101 cases that are not a swing for each seed. The defaults of v1 were selected with seed 1. Seed 2 is a check.
+
+| Seed | Detector | in_time | late | early | false | after_impact | missed | Other cases with a detection |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | v0 | 4 | 0 | 1 | 757 | 27 | 11 | 57 of 101 |
+| 1 | v1 | 159 | 24 | 496 | 0 | 9 | 112 | 0 of 101 |
+| 2 | v0 | 0 | 0 | 0 | 699 | 64 | 37 | 61 of 101 |
+| 2 | v1 | 93 | 35 | 534 | 0 | 14 | 124 | 0 of 101 |
+
+- **v1 separates a swing from the other movements in this model.** No swing run has a detection before the downswing, and no case that is not a swing has a detection (`waggle`, `walk`, `ball_place`, `other`, `noise`: 0 of 20 or 21 each).
+- **v1 does not give the time of the impact.** 62 % to 67 % of the swing runs are `early` (more than 12 ms before the impact) and 12 % to 20 % are `in_time`. The median lead is 24 ms (seed 1) and 29 ms (seed 2); the largest lead is 107 ms and 120 ms. The lead is smaller for a faster club: on seed 1 the median is 58 ms for 10 m/s to 15 m/s and 10 ms for 40 m/s or more. A flash sequence of approximately 12 ms that starts at the detection does not include the impact of an `early` run. The use of v1 as the start of a shot needs a decision on this (for example a longer flash sequence, or a different source for the time of the flashes). This is out of the scope of issue #413.
+- **Slow swings.** With `min_hz` 1500 Hz, v1 finds no swing with a club speed of less than 10 m/s (80 of 80 runs `missed` on seed 1) and 70 % of the runs of 10 m/s to 15 m/s.
+- **The sweep of `min_hz`** (threshold 6, 3 blocks, track rule off; `in_time` / `missed` / `false` / other cases with a detection):
+
+  | `min_hz` | Seed 1 | Seed 2 |
+  | --- | --- | --- |
+  | 500 | 122 / 11 / 32 / 8 | 100 / 14 / 32 / 11 |
+  | 750 | 137 / 16 / 0 / 4 | 100 / 28 / 0 / 2 |
+  | 1000 | 140 / 71 / 0 / 0 | 95 / 91 / 0 / 0 |
+  | 1250 | 141 / 109 / 0 / 0 | 96 / 112 / 0 / 0 |
+  | 1500 | 159 / 112 / 0 / 0 | 93 / 124 / 0 / 0 |
+  | 1750 | 154 / 176 / 0 / 0 | 86 / 193 / 0 / 0 |
+  | 2000 | 156 / 187 / 0 / 0 | 84 / 219 / 0 / 0 |
+
+  The rule for the default (first no detection in the other cases, then the most `in_time` runs) gives 1500 Hz on seed 1. Seed 2 does not confirm the advantage of 1500 Hz against 1000 Hz: 1000 Hz also has no wrong detection and has 33 fewer `missed` runs. The owner decides between 1500 Hz and 1000 Hz.
+- **The track rule** has no advantage on this data: with the rule off there is no false detection to remove. With `track_hz` 800 the `late` and `after_impact` runs decrease (seed 1: 24 to 8 and 9 to 0), but the `missed` runs increase (112 to 158), because the frequency of an accelerating club changes from block to block.
+- **The direction.** The build agent of v1 measured: with `direction` -1 on this data (the wrong sign), v1 gives no detection before the impact in the downswing. Thus the sign of the real module must be measured before v1 is used on a board.
+- **The best point of the grid** for v1 on seed 1 is threshold 30 with 1 block (217 runs `in_time`, 154 `missed`, 0 of 101 other cases). It comes from the amplitudes of the model, which are first values. It is not a recommendation.
+
+## 9. Not done
+
+- No detector ran on a board, and there is no radar data of a real swing. The thresholds from real swings are a later task.
+- The firmware has no setting that selects v1, and `main/CMakeLists.txt` does not have `radar_detector.c` and `radar_det_v1.c`. When they are added, add the two files at the same time.
