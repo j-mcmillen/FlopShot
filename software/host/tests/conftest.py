@@ -42,20 +42,38 @@ class SimulatedSleepSystem:
         return 1
 
 
-@pytest.fixture(autouse=True)
-def simulated_sleep_system(monkeypatch: pytest.MonkeyPatch) -> list[SimulatedSleepSystem]:
-    """No test of the app makes the real system call (``SetThreadExecutionState``): each
-    ``CaptureApp`` without its own ``sleep_block`` gets a simulated system. The list has the
-    system of each such app, in the sequence of their creation."""
+def _simulate_sleep(patch: pytest.MonkeyPatch, systems: list[SimulatedSleepSystem]) -> None:
+    """From now on, each ``CaptureApp`` of this process without its own ``sleep_block`` gets a
+    simulated system. ``systems`` gets it too, in the sequence of the creation."""
     from flopshot.core import power
-
-    systems: list[SimulatedSleepSystem] = []
 
     def make() -> power.SleepBlock:
         systems.append(SimulatedSleepSystem())
         return power.SleepBlock(systems[-1])
 
-    monkeypatch.setattr(power, "session_sleep_block", make)
+    patch.setattr(power, "session_sleep_block", make)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_real_sleep_request() -> Iterator[None]:
+    """No ``CaptureApp`` in the process of the tests makes the real system call
+    (``SetThreadExecutionState``), also not one that a fixture of a module or of the session
+    makes. This does not include the other processes that a test starts: the runner processes
+    of ``test_runner.py`` make the real call on Windows. Such a request ends at the latest with
+    its process."""
+    with pytest.MonkeyPatch.context() as patch:
+        _simulate_sleep(patch, [])
+        yield
+
+
+@pytest.fixture(autouse=True)
+def simulated_sleep_system(
+    no_real_sleep_request: None, monkeypatch: pytest.MonkeyPatch
+) -> list[SimulatedSleepSystem]:
+    """The simulated system of each ``CaptureApp`` that is made during this test, in the sequence
+    of their creation (``no_real_sleep_request`` tells which processes this includes)."""
+    systems: list[SimulatedSleepSystem] = []
+    _simulate_sleep(monkeypatch, systems)
     return systems
 
 

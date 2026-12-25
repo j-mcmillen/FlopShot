@@ -3,14 +3,16 @@ start-session window with it, and the main window after a continue."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from integration_rig import SimSetup
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QDialog, QDialogButtonBox
+from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
 from test_storage_factory import missed_record, shot_record
 from test_ui_end_to_end import EndToEnd
 from ui_rig import UiRig, process_events, qapp
@@ -22,12 +24,14 @@ from flopshot.storage.reader import read_events, read_session, read_session_info
 from flopshot.storage.recovery import find_open_sessions
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
+from flopshot.ui import app as ui_app
 from flopshot.ui import continue_offer
-from flopshot.ui.continue_offer import SYNTHETIC_TEXT, ContinueOffer
+from flopshot.ui.continue_offer import NAME_CHARS, SYNTHETIC_TEXT, ContinueOffer
 from flopshot.ui.main_window import EARLIER_TEXT, MainWindow
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.shot_data_row import no_data_entry
+from flopshot.ui.style import apply_dark_style
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -75,8 +79,8 @@ def test_offer_shows_the_sessions_and_completes_their_records(tmp_path: Path) ->
     offer = offer_of(tmp_path)
     assert not offer.isHidden()
     titles = [offer.list.item(i).text() for i in range(offer.list.count())]
-    assert titles[0].startswith("new ") and titles[0].endswith(" 1 record")
-    assert titles[1].startswith("old ") and titles[1].endswith(" 2 records, 1 not complete")
+    assert titles[0].startswith("2026-12-") and titles[0].endswith("   1 record   new")
+    assert titles[1].endswith("   2 records, 1 not complete   old")
     # The complete records are visible now, also without a continue. There is no end.
     assert [r.number for r in read_session(old).records] == [1, 2]
     assert read_session_info(old).end_utc is None and read_session_info(new).end_utc is None
@@ -99,6 +103,22 @@ def test_offer_ends_a_session(tmp_path: Path) -> None:
     other = crashed(tmp_path, "two", 21)
     offer = offer_of(tmp_path)
     offer.list.setCurrentRow(1)
+    questions: list[str] = []
+
+    def answer(yes: bool) -> None:
+        offer.confirm = lambda text: questions.append(text) or yes  # type: ignore[method-assign]
+
+    answer(False)
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    offer.end_button.click()
+    assert offer.wait_idle()
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+    assert offer.list.count() == 2 and offer.selected_folder() == folder
+    assert offer.end_button.isEnabled() and offer.continue_button.isEnabled()
+    (question,) = questions
+    assert "'one'" in question and "records stay" in question
+    assert "does not offer this session again" in question
+    answer(True)
     offer.end_button.click()
     assert not offer.continue_button.isEnabled()  # the worker has the session
     assert offer.wait_idle()
@@ -110,6 +130,78 @@ def test_offer_ends_a_session(tmp_path: Path) -> None:
     offer.end_button.click()
     assert offer.wait_idle()
     assert offer.isHidden() and find_open_sessions(tmp_path) == []
+    offer.stop()
+
+
+@pytest.mark.parametrize(
+    ("key", "yes"), [(Qt.Key.Key_Return, False), (Qt.Key.Key_Escape, False), (Qt.Key.Key_Y, True)]
+)
+def test_the_default_answer_of_the_question_is_no(tmp_path: Path, key: Qt.Key, yes: bool) -> None:
+    offer = offer_of(tmp_path)
+    boxes: list[bool] = []
+
+    def push() -> None:
+        box = QApplication.activeModalWidget()
+        assert isinstance(box, QMessageBox)
+        boxes.append(box.defaultButton() is box.button(QMessageBox.StandardButton.No))
+        if key == Qt.Key.Key_Y:
+            box.button(QMessageBox.StandardButton.Yes).click()
+        else:
+            QTest.keyClick(box, key)
+        if box.isVisible():  # the key did nothing: the test must not hang
+            box.reject()
+
+    QTimer.singleShot(50, push)
+    assert offer.confirm("A question?") is yes
+    assert boxes == [True]
+    offer.stop()
+
+
+def test_a_long_name_does_not_hide_the_time_and_the_count(tmp_path: Path) -> None:
+    apply_dark_style(qapp())
+    folder = crashed(tmp_path, "W" * 200, 21, records=2)
+    crashed(tmp_path, "short", 20)
+    offer = offer_of(tmp_path)
+    process_events()
+    line = offer.list.item(0)
+    assert line.text().startswith("2026-12-") and "   2 records   WWW" in line.text()
+    assert line.text().endswith("W\u2026") and line.text().count("W") == NAME_CHARS - 1
+    assert line.toolTip() == "W" * 200 == read_session_info(folder).name
+    assert offer.list.item(1).text().endswith("   1 record   short")
+    assert not offer.list.horizontalScrollBar().isVisible()
+    # The time and the count are in the visible part of the line.
+    shown = line.text().split("W")[0]
+    assert offer.list.fontMetrics().horizontalAdvance(shown) < offer.list.viewport().width()
+    questions: list[str] = []
+    offer.confirm = lambda text: bool(questions.append(text))  # type: ignore[method-assign]
+    offer.end_button.click()
+    assert "W\u2026'" in questions[0]
+    offer.stop()
+
+
+@pytest.mark.parametrize("error", [OverflowError, ValueError, OSError])
+def test_a_start_time_with_no_local_time_does_not_hide_the_offer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    """The local time of the year 1 raises ``OverflowError`` in a time zone west of UTC. The
+    test raises the error itself: the time zone of the computer has no effect."""
+    strange, good = crashed(tmp_path, "strange", 20), crashed(tmp_path, "good", 21)
+    path = strange / "session.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["start_utc"] = "0001-01-01T00:00:00.000000Z"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    class Time(datetime):
+        def astimezone(self, tz: Any = None) -> datetime:
+            if self.year == 1:
+                raise error("no local time")
+            return super().astimezone(tz)
+
+    monkeypatch.setattr(continue_offer, "datetime", Time)
+    offer = offer_of(tmp_path)
+    assert not offer.isHidden() and offer.selected_folder() == good
+    assert offer.continue_button.isEnabled()
+    assert offer.list.item(1).text().startswith("0001-01-01T00:00:00.000000Z   1 record")
     offer.stop()
 
 
@@ -125,6 +217,7 @@ def test_offer_shows_an_error_and_continues(
     offer = offer_of(tmp_path)
     assert offer.list.count() == 1  # the offer comes also without the completion
     monkeypatch.setattr(continue_offer, "end_open_session", fail)
+    offer.confirm = lambda text: True  # type: ignore[method-assign]
     offer.end_button.click()
     assert offer.wait_idle()
     assert offer.detail_label.text() == "Not done: disk error"
@@ -160,6 +253,7 @@ def test_dialog_continues_a_session(tmp_path: Path) -> None:
 
 def test_dialog_starts_a_new_session_with_an_offer(tmp_path: Path) -> None:
     app = qapp()
+    apply_dark_style(app)
     folder = crashed(tmp_path, "old")
     dialog = SessionDialog(Preferences(name="new"), tmp_path, offer_root=tmp_path)
     assert dialog.offer is not None
@@ -170,7 +264,11 @@ def test_dialog_starts_a_new_session_with_an_offer(tmp_path: Path) -> None:
     assert dialog.focusWidget() is dialog.name_edit
     ok = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
     assert ok.isDefault() and not dialog.offer.continue_button.isDefault()
-    assert dialog.sizeHint().height() <= 700  # it fits a 1366 x 768 screen
+    # It fits a 1366 x 768 screen, and it is not higher than necessary (review of #428: 30 px).
+    height = dialog.height()
+    assert height <= 700
+    dialog.adjustSize()
+    assert dialog.height() == height
     ok.click()
     params = dialog.session_params()
     assert params.continue_folder is None and params.name == "new"
@@ -188,6 +286,60 @@ def test_dialog_without_an_offer_root_reads_no_data_root(
     monkeypatch.setattr(continue_offer, "find_open_sessions", refuse)
     qapp()
     assert SessionDialog(Preferences(), None).offer is None
+
+
+# ------------------------------------------------------------ the mode of the app
+
+
+@pytest.mark.parametrize(
+    ("options", "offered"),
+    [
+        ({"port": "COM5"}, True),
+        ({"tcp": "127.0.0.1:1"}, True),
+        ({"sim": True}, False),
+        ({"sim": True, "play": Path("session")}, False),
+    ],
+    ids=["port", "tcp", "sim", "play"],
+)
+def test_the_simulated_controller_gets_no_offer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: dict[str, Any], offered: bool
+) -> None:
+    """``run_app`` to the start-session window: a simulated shot must not go into a session of
+    real shots, and a played session never continues one. No controller is opened."""
+    app = qapp()
+    folder = crashed(tmp_path, "real shots")
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(ui_app, "settings_store", lambda: store)
+    monkeypatch.setattr(ui_app, "make_factory", lambda _options, _store: (None, lambda: None))
+    monkeypatch.setattr(ui_app, "apply_dark_style", lambda _app: None)
+    offers: list[bool] = []
+
+    def exec_dialog(dialog: SessionDialog) -> int:
+        offers.append(dialog.offer is not None and dialog.offer.wait_idle())
+        dialog.reject()
+        return QDialog.DialogCode.Rejected
+
+    def exec_app(_app: QApplication) -> int:
+        (window,) = [w for w in app.topLevelWidgets() if isinstance(w, MainWindow)]
+        window.start_session_dialog()
+        app.removeEventFilter(window)
+        window.close()
+        window.deleteLater()
+        return 0
+
+    monkeypatch.setattr(SessionDialog, "exec", exec_dialog)
+    monkeypatch.setattr(QApplication, "exec", exec_app)
+    run = ui_app.AppOptions(**options, start_dialog=False, data_root=tmp_path)
+    assert ui_app.run_app(run) == 0
+    process_events()
+    assert offers == [offered]
+    # Without the offer, the app does not change the session on the disk.
+    assert (folder / "records" / "0001_shot.partial").exists() is not offered
+
+
+def test_a_window_with_no_options_gives_no_offer(tmp_path: Path) -> None:
+    with UiRig(tmp_path) as rig:
+        assert not rig.window.offer_open_sessions
 
 
 # ------------------------------------------------------------ the main window
@@ -225,6 +377,7 @@ def test_continue_from_the_start_window_to_the_record(tmp_path: Path, sim_setup:
     folder = crashed(tmp_path, "crashed", players=["Ann"])
     ui = EndToEnd(tmp_path, sim_setup)
     window = ui.window
+    window.offer_open_sessions = True  # as run_app for a real controller
 
     def push() -> None:
         dialog = window.findChild(SessionDialog)

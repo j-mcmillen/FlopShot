@@ -156,6 +156,11 @@ class SessionDialog(QDialog):
         shown = not self.offer.isHidden()
         self.text_edit.setFixedHeight(40 if shown else 70)
         self.setMinimumWidth(self.offer.minimumWidth() + 30 if shown else 560)
+        # ``setMinimumWidth`` resizes the window, and the layout then keeps the old minimum height
+        # of the window (with the higher notes field). ``activate`` alone does nothing here: the
+        # layout is active already.
+        self.layout().invalidate()
+        self.layout().activate()
         self.adjustSize()
 
     def _on_continue(self, _folder: Path) -> None:

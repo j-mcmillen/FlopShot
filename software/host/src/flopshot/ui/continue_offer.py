@@ -7,7 +7,7 @@ can show it too. The data root goes in; the folder of the selected session comes
 The widget is hidden while the data root has no session with no end. The file work runs in a
 worker thread (``browser_jobs.JobRunner``). It first completes the ``.partial`` records of each
 such session: thus the shot browser shows them also if the user does not continue the session.
-It writes no end: only the button "End the session" does that.
+It writes no end: only the button "End the session" does that, after a question.
 """
 
 from __future__ import annotations
@@ -18,12 +18,14 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -46,6 +48,12 @@ log = logging.getLogger(__name__)
 TITLE = "Sessions with no end"
 HELP_TEXT = "The app stopped before the end of these sessions. Select one to continue it."
 SYNTHETIC_TEXT = "This is a synthetic session. The app does not continue it."
+END_QUESTION = (
+    "End the session '{name}'?\n\nIts records stay. The app does not offer this session again, "
+    "so you cannot continue it here."
+)
+#: The longest name that the list and the question show. The tooltip of the line has the full name.
+NAME_CHARS = 48
 LIST_HEIGHT = 64
 MIN_WIDTH = 680
 #: The lines of the longest calibration text at the minimum width.
@@ -61,15 +69,31 @@ class OfferedSession:
     calibration: SessionCalibrationCheck | None
 
     @property
+    def short_name(self) -> str:
+        name = self.session.name
+        return name if len(name) <= NAME_CHARS else name[: NAME_CHARS - 1].rstrip() + "\u2026"
+
+    @property
     def title(self) -> str:
+        """The name is last: a long name does not hide the start time and the number of records."""
         s = self.session
-        start = datetime.fromisoformat(s.start_utc).astimezone().strftime("%Y-%m-%d %H:%M")
-        text = f"{s.name}   {start}   {s.records} record{'' if s.records == 1 else 's'}"
-        return f"{text}, {s.partial} not complete" if s.partial else text
+        count = f"{s.records} record{'' if s.records == 1 else 's'}"
+        if s.partial:
+            count += f", {s.partial} not complete"
+        return f"{_local_start(s.start_utc)}   {count}   {self.short_name}"
 
     @property
     def detail(self) -> str:
         return SYNTHETIC_TEXT if self.calibration is None else self.calibration.text
+
+
+def _local_start(start_utc: str) -> str:
+    """The local start time, or the text of the file if it has no local time (for example the
+    year 1): one strange session must not hide the offer."""
+    try:
+        return datetime.fromisoformat(start_utc).astimezone().strftime("%Y-%m-%d %H:%M")
+    except (ValueError, OverflowError, OSError):
+        return start_utc
 
 
 def examine_open_sessions(data_root: Path) -> list[OfferedSession]:
@@ -109,6 +133,8 @@ class ContinueOffer(QGroupBox):
         layout.addWidget(self._label(HELP_TEXT))
         self.list = QListWidget()
         self.list.setFixedHeight(LIST_HEIGHT)
+        # The list is low: a horizontal scroll bar would cover its lines.
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.currentRowChanged.connect(lambda _row: self._show_selected())
         layout.addWidget(self.list)
         self.detail_label = self._label("")
@@ -174,6 +200,12 @@ class ContinueOffer(QGroupBox):
         """For tests: wait for the worker thread and show its results."""
         return self._jobs.wait_idle(timeout)
 
+    def confirm(self, text: str) -> bool:
+        """A yes/no question; Enter and Esc give "No". Tests replace this method."""
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(self, "FlopShot", text, buttons.Yes | buttons.No, buttons.No)
+        return answer == buttons.Yes
+
     # ------------------------------------------------------------------ work
 
     def _run(self, job, on_done) -> None:  # noqa: ANN001
@@ -197,7 +229,10 @@ class ContinueOffer(QGroupBox):
         self.offered = offered
         self.list.blockSignals(True)
         self.list.clear()
-        self.list.addItems([item.title for item in offered])
+        for item in offered:
+            line = QListWidgetItem(item.title)
+            line.setToolTip(item.session.name)
+            self.list.addItem(line)
         folders = [item.session.folder for item in offered]
         if folders:
             self.list.setCurrentRow(folders.index(keep) if keep in folders else 0)
@@ -225,6 +260,9 @@ class ContinueOffer(QGroupBox):
             self.continue_requested.emit(folder)
 
     def _on_end(self) -> None:
-        folder = self.selected_folder()
-        if folder is not None and not self._busy:
+        item = self.selected()
+        if item is None or self._busy:
+            return
+        folder = item.session.folder  # the session of the question, also if the list changes
+        if self.confirm(END_QUESTION.format(name=item.short_name)) and not self._busy:
             self._run(partial(end_open_session, folder), lambda _info: self.refresh())
