@@ -822,7 +822,7 @@ The thresholds of the ball finder are first values. Milestone 5 tunes them with 
 
 The checks `ball_seen_a` and `ball_seen_b` also decide the automatic extension of the arm time (section 9).
 
-The checks and the verdict are for the dataset and for the arm time. They do not decide if a shot goes to OpenGolfSim: the result of the analysis decides, and a failed check gives a note ([OpenGolfSim shot output](opengolfsim-output.md), section 4).
+The checks and the verdict are for the dataset and for the arm time. They do not decide if a shot goes to OpenGolfSim: the result of the analysis decides, and a failed check gives a note. One exception: when `ball_seen_a` and `ball_seen_b` both fail and the result of the analysis does not show a moved ball with certainty, the record is a practice swing and is not sent ([OpenGolfSim shot output](opengolfsim-output.md), section 4).
 
 The check set has a version number. A change of a check increases it (shot record format, section 5.6).
 
