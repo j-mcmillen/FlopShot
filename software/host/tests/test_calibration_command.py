@@ -251,7 +251,8 @@ def test_the_solve_command_on_rendered_pictures(rendered, rig, tmp_path, capsys)
     assert code == 0, out
     r = read_calibration(folder)
     assert r.status == "warning"
-    assert [x.code for x in r.reasons] == ["provisional_optics"]
+    # The pictures of this test have no identity of the cameras (issue #422).
+    assert [x.code for x in r.reasons] == ["provisional_optics", "no_camera_identity"]
     assert r.optics.state == "provisional"
     assert r.capture["camera_mode"] == "stream"
     for cam in ("a", "b"):
@@ -386,9 +387,14 @@ def test_the_capture_command_with_test_cameras(rendered, tmp_path, capsys) -> No
     info = json.loads((folder / "capture.json").read_text(encoding="utf-8"))
     assert info["rotation"] == {"a": 180, "b": 0}
     assert info["camera_settings"]["a"]["format"] == "test-board-scene"
+    # The two test cameras have the same identity (issue #422).
+    identity = {"kind": "usb-path", "value": "test://camera", "name": "FlopShot test camera"}
+    assert info["devices"] == {"a": identity, "b": identity}
     assert [p["name"] for p in info["pictures"]] == ["pair_0001", "pair_0002", "pair_0003"]
     r = read_calibration(folder)
     assert r.rotation == {"a": 180, "b": 0}
+    assert {c: d.json() for c, d in r.devices.items()} == info["devices"]
+    assert "no_camera_identity" not in {x.code for x in r.reasons}
     assert "few_pictures" in {x.code for x in r.refusals()}
     for layer in layers.values():
         assert layer.closes == 1 and not layer.is_open

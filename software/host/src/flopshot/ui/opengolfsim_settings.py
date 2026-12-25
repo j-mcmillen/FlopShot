@@ -35,6 +35,7 @@ from flopshot.output.opengolfsim import (
     RECONNECT_INTERVAL_S,
     RECONNECT_MAX_S,
     OpenGolfSimShot,
+    SendResult,
     validate_endpoint,
 )
 from flopshot.output.shotvalues import (
@@ -303,20 +304,16 @@ def shot_text(sent: OpenGolfSimShotOutcome | None) -> str:
     text = f"{name}: {shot_values_text(sent.shot)}."
     if sent.notes:
         text += " Notes: " + "; ".join(sent.notes) + "."
-    answer = answer_of(sent.outcome)
+    answer = answer_of(sent.result)
     if answer:
         text += f" OpenGolfSim: {answer}."
     return text
 
 
-def answer_of(outcome: str) -> str:
-    """The answer of OpenGolfSim in the outcome text of a sent shot, for example "shot
-    echoed" for "sent: shot echoed"."""
-    if outcome.startswith("sent: "):
-        return outcome.removeprefix("sent: ").rstrip(".")
-    if outcome.startswith("sent (no acknowledgement)"):
-        return "no acknowledgement"
-    return ""
+def answer_of(result: SendResult) -> str:
+    """The answer of OpenGolfSim to a sent shot, for example "shot echoed", without the full
+    stop at its end. Empty for a shot that was not sent."""
+    return result.answer.rstrip(".")
 
 
 TEST_SHOT_QUEUED_TEXT = (
@@ -328,7 +325,7 @@ TEST_SHOT_QUEUED_TEXT = (
 def result_of_test_shot(outcome: OpenGolfSimShotOutcome) -> str:
     """The result of the button "Send test shot" (``OpenGolfSimStatus.last_test_shot``)."""
     if outcome.sent:
-        answer = answer_of(outcome.outcome)
+        answer = answer_of(outcome.result)
         return "Test shot sent." + (f" OpenGolfSim: {answer}." if answer else "")
     return f"Test shot not sent: {outcome.outcome.rstrip('.')}."
 
