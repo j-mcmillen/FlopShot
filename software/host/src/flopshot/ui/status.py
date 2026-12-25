@@ -40,6 +40,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from flopshot.core.outputs import ArmState, ArmStateName
+from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.sendstate import LinkState
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
@@ -418,6 +419,8 @@ OPENGOLFSIM_OFF_TIP = (
     "OpenGolfSim: OFF. The app sends no shots to OpenGolfSim. To turn the output on: menu "
     "Connection, OpenGolfSim..., Connect."
 )
+#: In capture mode, Connect does nothing (issue #140).
+OPENGOLFSIM_CAPTURE_TIP = f"OpenGolfSim: OFF. {OUTPUT_OFF_TEXT}"
 
 
 def opengolfsim_text(
@@ -510,6 +513,8 @@ class StatusRow(QFrame):
         self.cal_status: Any | None = None
         self.opengolfsim: Any | None = None
         self.opengolfsim_error: str | None = None
+        #: The session is in capture mode: the output stays off (issue #140).
+        self.capture_mode = False
         #: The core message of an arm request that did not arm, after the last ``ArmState``
         #: (review note N13), or "".
         self.arm_not_sent = ""
@@ -610,6 +615,11 @@ class StatusRow(QFrame):
         self.opengolfsim_error = last_error
         self._refresh_opengolfsim()
 
+    def set_capture_mode(self, on: bool) -> None:
+        """In capture mode the tooltip of the OpenGolfSim badge tells why the output is off."""
+        self.capture_mode = on
+        self._refresh_opengolfsim()
+
     def clear(self, maybe_armed_until_s: float | None = None) -> None:
         """No session. ``maybe_armed_until_s``: the arm of the last session that can still
         be on (``AppProxy.maybe_armed_until_s``)."""
@@ -654,6 +664,8 @@ class StatusRow(QFrame):
         # ``.link`` only for the own objects of a widget.
         link = LinkState.OFF if self.opengolfsim is None else self.opengolfsim.link
         text, colour, tip = opengolfsim_text(link, self.opengolfsim, self.opengolfsim_error)
+        if self.capture_mode:
+            tip = tip.replace(OPENGOLFSIM_OFF_TIP, OPENGOLFSIM_CAPTURE_TIP)
         self.opengolfsim_label.min_text = text  # the text is short: show all of it
         _set_badge(self.opengolfsim_label, text, colour, tip)
 

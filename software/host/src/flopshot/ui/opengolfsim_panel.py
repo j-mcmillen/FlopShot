@@ -304,7 +304,9 @@ class OpenGolfSimControl(QObject):
         self.changed.emit()
 
     def _off_in_capture_mode(self) -> None:
-        """Capture mode clears the wish of the user (design 10.3)."""
+        """Capture mode clears the wish of the user (design 10.3), and the permission of a
+        played session as Disconnect does."""
+        self.send_played = False
         if self.wanted:
             self.wanted = False
             self.notice = OUTPUT_OFF_TEXT

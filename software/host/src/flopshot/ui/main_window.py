@@ -743,6 +743,7 @@ class MainWindow(QMainWindow):
     def _show_mode(self) -> None:
         mode = self.proxy.mode
         self.session_row.set_mode(mode)
+        self.status_row.set_capture_mode(self.capture_mode)
         for name, action in self.mode_actions.items():
             action.setChecked(name == mode)
 
