@@ -202,7 +202,10 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 
 `flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data row (section "Main window").
 
-- Calibration: the live analysis does not use the camera calibration and the session calibration yet (`flopshot-analyse` does, after the capture). A played synthetic session uses the synthetic calibration. A real session uses the nominal calibration: the values are estimated. The log tells it one time.
+- Calibration: a real session uses the stored camera calibration and the newest session calibration made before the shot, as `flopshot-analyse --calibration real`. A calibration that you make during the session is used from the next shot. A played synthetic session uses the synthetic calibration.
+- Without a camera calibration that can be used (none, another rotation or image size, a file that is missing or damaged), the live analysis uses the nominal calibration for that shot: the default lens and one camera, and the values are estimated. With a camera calibration but no session calibration that applies (none made yet, or the newest one failed), the result has no horizontal launch angle, and OpenGolfSim gets 0. In these two cases the shots still go to OpenGolfSim, and the main window shows a warning that stays while the OpenGolfSim output is on. The warning gives the reason. Do the calibration in the calibration window (menu "Tools").
+- `flopshot-analyse --calibration real` does not use the nominal calibration in place of a camera calibration of another rotation or image size, or of a damaged file: that record fails with the message.
+- The analysis of a shot waits for the movement check of that shot, with a time limit. Thus the first shot after a movement of the unit has the flag `unit_moved`.
 - Each shot gets its analysis, in sequence. When 5 shots wait, the log gives a warning. When 50 shots wait, the next shot gets no live result (the warning names it): use `flopshot-analyse` on the session later.
 - At the session end the app waits at most 10 s for the shots that wait; the last shots also go to OpenGolfSim. A warning names the shots that the wait did not cover.
 - `--no-live-analysis` switches it off. The shot data row of the main window then shows "No shot data".
@@ -286,7 +289,7 @@ The total is the sum of the stages. Not in the total:
 - The time of the lines on a real serial link (the simulator sends them at once).
 - The user interface in the process of the app. In the real app the user interface is in the same process as the analysis thread, and it draws the images of each record. The tool has no user interface.
 - The tee watcher. The played records have no watch frames.
-- The real calibration. A played synthetic session uses the synthetic calibration with two cameras. A real session uses the nominal calibration at this time. Thus the calculation of a real shot can take a different time.
+- The real calibration. A played synthetic session uses the synthetic calibration with two cameras. A real session reads its stored calibration files for each shot, and its analysis waits for the movement check of the shot. Thus a real shot can take a different time.
 - The screen. The user interface reads its events each 30 ms (`DRAIN_INTERVAL_MS` of `ui/bridge.py`), then it draws.
 - The load of the analysis code at the first shot of a session. The tool has loaded this code before the first shot. The report gives the time that a new Python process needs to load it.
 
@@ -816,7 +819,7 @@ What occurs:
 
 The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
 
-`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). This trigger is only an interface: no part of the app calls it yet, thus the session calibration of the app does not get these frames.
+`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). This trigger is only an interface: no part of the app calls it, thus the session calibration of the app does not get these frames. The tests of the live calibration (`tests/live_calibration_rig.py`) give the frames to the session calibration of the app core themselves.
 
 ## Make the example session again
 
