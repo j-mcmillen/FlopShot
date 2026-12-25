@@ -353,9 +353,17 @@ class StorageWriter:
 
     @property
     def pending(self) -> int:
-        """Items queued or in work."""
+        """Items queued or in work, and complete records with a pending rename.
+
+        Each of them still gives a result. The writer delivers the last result of an item or
+        of a record before it stops to count it: with ``pending`` 0, each result is delivered.
+        The session end of the core uses this. ``wait_idle`` does not wait for the renames.
+        """
+        # This order: a refused record is in the list before its item stops to count.
         with self._idle:
-            return self._pending
+            queued = self._pending
+        with self._renames_lock:
+            return queued + len(self._renames)
 
     @property
     def pending_renames(self) -> list[Path]:
@@ -364,7 +372,8 @@ class StorageWriter:
             return [p.target.partial for p in self._renames.values()]
 
     def wait_idle(self, timeout: float | None = None) -> bool:
-        """Wait until all queued items are done. False after the timeout.
+        """Wait until all queued items are done. False after the timeout. A record in the
+        "rename pending" list is a done item here (not in ``pending``).
 
         ``RuntimeError`` in the writer thread (the result callback): it would wait for itself.
         """
@@ -845,6 +854,8 @@ class StorageWriter:
                 log.exception("storage writer: error in a pending rename")
 
     def _retry_one(self, p: _PendingRename, budget_s: float) -> None:
+        """Try one pending rename. If it ends, deliver the results, then remove the record from
+        the list (``pending`` counts it until its last result is delivered)."""
         target = p.target
         partial, final = target.partial, target.final
         done_by_session = not partial.exists() and final.is_dir()
@@ -854,25 +865,29 @@ class StorageWriter:
         except PermissionError:
             return
         except OSError as exc:
-            self._drop_rename(p)
-            text = f"{target.prefix}: rename: {_cause(exc)}; the folder stays .partial"
-            self._error(text)
-            self._fail_annotations(p, "the folder stays .partial")
-            self._deliver(
-                p.result(partial if partial.exists() else None, WriteState.FAILED, error=text)
-            )
+            try:
+                text = f"{target.prefix}: rename: {_cause(exc)}; the folder stays .partial"
+                self._error(text)
+                self._fail_annotations(p, "the folder stays .partial")
+                self._deliver(
+                    p.result(partial if partial.exists() else None, WriteState.FAILED, error=text)
+                )
+            finally:
+                self._drop_rename(p)
             return
-        self._drop_rename(p)
-        if done_by_session:  # Session.complete_partial_records wrote the event
-            fsync_dir(final.parent)
-        else:
-            self._completed(target)
-        if p.labels is not None:
-            self._deliver(self._labels_after_rename(p))
-        for task in p.annotations:
-            self._deliver(self._write_annotations(final, target.number, task))
-        p.annotations.clear()
-        self._deliver(p.result(final, WriteState.WRITTEN))
+        try:
+            if done_by_session:  # Session.complete_partial_records wrote the event
+                fsync_dir(final.parent)
+            else:
+                self._completed(target)
+            if p.labels is not None:
+                self._deliver(self._labels_after_rename(p))
+            for task in p.annotations:
+                self._deliver(self._write_annotations(final, target.number, task))
+            p.annotations.clear()
+            self._deliver(p.result(final, WriteState.WRITTEN))
+        finally:  # also after an error: a rename that is done is not tried again
+            self._drop_rename(p)
 
     def _labels_after_rename(self, p: _PendingRename) -> WriteResult:
         t0 = time.perf_counter()
@@ -906,7 +921,6 @@ class StorageWriter:
             wait *= 2
         with self._renames_lock:
             left = list(self._renames.values())
-            self._renames.clear()
         for p in left:
             prefix, partial = p.target.prefix, p.target.partial
             if p.labels is not None:  # the writer owns the .partial folder: keep the change
@@ -921,6 +935,7 @@ class StorageWriter:
             self._error(text)
             self._fail_annotations(p, f"the folder stays {partial.name}")
             self._deliver(p.result(partial, WriteState.RENAME_PENDING, text))
+            self._drop_rename(p)
 
 
 def _json_bytes(obj: object, name: str, problem: Callable[[str], None]) -> bytes:

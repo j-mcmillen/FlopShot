@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import queue
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -53,6 +54,13 @@ class Refused:
             real(src, dst)
 
         monkeypatch.setattr(fileio.os, "rename", rename)
+
+    def lock(self, name: str, seconds: float) -> None:
+        """Refuse the rename of ``name`` for ``seconds``, from now."""
+        self.names = {name}
+        timer = threading.Timer(seconds, self.names.clear)
+        timer.daemon = True
+        timer.start()
 
 
 @pytest.fixture
@@ -209,6 +217,49 @@ def test_a_rename_that_is_refused_at_the_close_gives_pending_again(
     assert session.complete_partial_records() == [1]
 
 
+@pytest.mark.parametrize("end", ["written", "failed", "close"])
+def test_a_pending_rename_counts_in_pending_until_its_last_result_is_delivered(
+    session: Session, refused: Refused, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """The session end of the core stops when ``pending`` is 0 and its inbox is empty. The count
+    must not become 0 before the results of the record are in the inbox."""
+    monkeypatch.setattr(fileio, "RENAME_BUDGET_S", 0.2)
+    refused.names = {"0001_shot.partial"}
+    seen: list[tuple[str, WriteState | None, int]] = []
+
+    def on_result(result: WriteResult) -> None:
+        seen.append((result.kind, result.state, w.pending))
+
+    w = StorageWriter(session.folder, session.events, on_result=on_result)
+    record = shot_record(session.allocate_record("shot"))
+    with w:
+        w.submit(record)
+        w.submit_labels(1, "shot", record.labels)
+        assert w.wait_idle(30.0)  # does not wait for the rename
+        assert w.pending == len(w.pending_renames) == 1
+        if end == "written":
+            refused.names = set()
+        elif end == "failed":
+            refused.error = lambda: OSError(5, "Input/output error")
+        if end != "close":
+            deadline = time.monotonic() + 30.0
+            while w.pending and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert w.pending == 0 and w.pending_renames == []
+    assert w.pending == 0
+    assert all(count >= 1 for _, _, count in seen)
+    finals = {
+        "written": [("task", WriteState.WRITTEN), ("shot", WriteState.WRITTEN)],
+        "failed": [("shot", WriteState.FAILED)],
+        "close": [("shot", WriteState.RENAME_PENDING)],
+    }
+    assert [(kind, state) for kind, state, _ in seen] == [
+        ("shot", WriteState.RENAME_PENDING),
+        ("task", WriteState.RENAME_PENDING),
+        *finals[end],
+    ]
+
+
 def test_a_write_without_the_thread_keeps_the_long_time(
     session: Session, refused: Refused, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -225,8 +276,13 @@ def test_a_write_without_the_thread_keeps_the_long_time(
 # ---------------------------------------------------------------- the core
 
 
-def _live(tmp_path: Path) -> tuple[Rig, FakeBridge]:
-    rig = _real_writer_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+def _live(tmp_path: Path, limit_s: float = 10.0) -> tuple[Rig, FakeBridge]:
+    """``limit_s``: ``live_analysis_close_s``, the longest wait of the session end."""
+
+    def analyse(_session: Any, folder: Path, _record: Any) -> Any:
+        return _build_from_example(int(folder.name[:4]))
+
+    rig = _real_writer_rig(tmp_path, analyse, limit_s)
     bridge = rig.core.opengolfsim
     assert isinstance(bridge, FakeBridge)
     rig.ready()
@@ -301,7 +357,7 @@ def test_a_rename_that_is_refused_until_the_session_end_gives_no_output(
 ) -> None:
     monkeypatch.setattr(fileio, "RENAME_BUDGET_S", 0.2)
     refused.names = {"0001_shot.partial"}
-    rig, bridge = _live(tmp_path)
+    rig, bridge = _live(tmp_path, 0.3)
     try:
         _hit(rig, 1)
         _hit(rig, 2)
@@ -315,6 +371,46 @@ def test_a_rename_that_is_refused_until_the_session_end_gives_no_output(
     assert any("no live analysis result (records 1)" in m for m in rig.messages("warning"))
     refused.names = set()
     assert rig.session.complete_partial_records() == [1]
+
+
+def test_the_session_end_waits_for_a_refused_rename(tmp_path: Path, refused: Refused) -> None:
+    """The session ends directly after the shot. The core stays until the rename is done: the
+    shot gets its analysis and its output."""
+    rig, bridge = _live(tmp_path)
+    try:
+        refused.lock("0001_shot.partial", 1.0)
+        _hit(rig, 1)
+        rig.core.end_session()
+        assert bridge.written == [(1, True)]  # True: analysis.json is on the disk
+        assert _written(rig) == [(1, True)]
+        assert [(e.number, e.ok) for e in rig.of(out.AnalysisWritten)] == [(1, True)]
+        assert (rig.session.records_dir / "0001_shot" / "analysis.json").is_file()
+        assert not any("no live analysis result" in m for m in rig.messages("warning"))
+    finally:
+        rig.real_writer.close(30.0)  # type: ignore[attr-defined]
+
+
+def test_the_session_end_does_not_wait_longer_than_its_limit_for_a_refused_rename(
+    tmp_path: Path, refused: Refused
+) -> None:
+    refused.names = {"0001_shot.partial"}
+    limit_s = 0.8
+    rig, bridge = _live(tmp_path, limit_s)
+    try:
+        _hit(rig, 1)
+        rig.core._link = None  # no grace time at the end
+        start = time.perf_counter()
+        rig.core.end_session()
+        took = time.perf_counter() - start
+        assert limit_s <= took < limit_s + LIMIT_S
+        assert any("no live analysis result (records 1)" in m for m in rig.messages("warning"))
+        refused.names = set()
+    finally:
+        rig.real_writer.close(30.0)  # type: ignore[attr-defined]
+    assert bridge.written == [] and _written(rig) == []
+    folder = rig.session.records_dir / "0001_shot"
+    assert (folder / "shot.json").is_file()  # the close of the writer completed the folder
+    assert not (folder / "analysis.json").exists()
 
 
 def test_the_messages_of_a_waiting_rename_name_the_kind_of_the_record(tmp_path: Path) -> None:
