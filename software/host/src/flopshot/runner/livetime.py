@@ -986,12 +986,14 @@ def play_session(
             from flopshot.output.shotvalues import SPIN_IF_NONE_DEFAULT
 
             # The played records have no club label: send the default spin, so that
-            # OpenGolfSim gets each shot.
+            # OpenGolfSim gets each shot. The option --opengolfsim-send is the permission of
+            # the user to send the played shots (issue #425).
             ogs_config = OpenGolfSimConfig(
                 enabled=True,
                 host=opengolfsim[0],
                 port=opengolfsim[1],
                 spin_if_none=SPIN_IF_NONE_DEFAULT,
+                send_played=True,
             )
         params = played_params(SessionParams(f"live-time-{player.source.name}", data_root), player)
         if feeder is not None:

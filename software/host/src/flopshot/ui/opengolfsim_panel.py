@@ -73,6 +73,9 @@ class OpenGolfSimControl(QObject):
         self.settings = self.stored
         #: The user (or ``--opengolfsim``) turned the output on in this run of the app.
         self.wanted = False
+        #: The user permits the shots of the played session of now (ui/opengolfsim_played.py).
+        #: Never stored; off again at Disconnect and at the start and the end of a session.
+        self.send_played = False
         #: The last ``OpenGolfSimStatus`` of the session, or None.
         self.status: Any = None
         self._conn = ogs.OFF
@@ -112,7 +115,8 @@ class OpenGolfSimControl(QObject):
         return self.connection() == ogs.CONNECTED
 
     def config(self, enabled: bool | None = None) -> Any:
-        return ogs.make_config(self.settings, self.wanted if enabled is None else enabled)
+        on = self.wanted if enabled is None else enabled
+        return ogs.make_config(self.settings, on, send_played=self.send_played)
 
     # ------------------------------------------------------------------ user actions
 
@@ -136,6 +140,7 @@ class OpenGolfSimControl(QObject):
     def turn_off(self) -> None:
         """Disconnect: send ``SetOpenGolfSim`` (not enabled)."""
         self.wanted = False
+        self.send_played = False
         self.notice = ""
         self._send_config()
         self.changed.emit()
@@ -234,6 +239,7 @@ class OpenGolfSimControl(QObject):
     def _new_session(self) -> None:
         """The texts of the status area belong to one session (the core of a session has its
         own output): a new session or the end of a session clears them."""
+        self.send_played = False
         self.status = None
         self._conn = ogs.OFF
         self.reason = ""
@@ -252,6 +258,7 @@ class OpenGolfSimControl(QObject):
         self.changed.emit()
 
     def on_app_ended(self, _event: Any) -> None:
+        self.send_played = False
         self.status = None
         self._conn = ogs.OFF
         self.notice = ""

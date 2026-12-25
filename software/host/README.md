@@ -816,6 +816,8 @@ What occurs:
 
 The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
 
+**OpenGolfSim**: the shots of a played session do not go to OpenGolfSim without your permission, because OpenGolfSim plays each shot as a real shot. `flopshot-record --opengolfsim` sends them only with `--opengolfsim-send-played`. The app `flopshot` asks you one time for each session when the OpenGolfSim output is on (section 13 of [OpenGolfSim shot output](../docs/opengolfsim-output.md)).
+
 `--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). This trigger is only an interface: no part of the app calls it yet, thus the session calibration of the app does not get these frames.
 
 ## Make the example session again
@@ -901,8 +903,9 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--no-cameras` | Do not open the cameras |
 | `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger` needs the hardware trigger of the controller. |
 | `--seconds S` | End the session after S seconds |
-| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. To send recorded shots, use `flopshot-opengolfsim-send`. |
+| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. With `--play` it sends the shots only with `--opengolfsim-send-played`. To send recorded shots, use `flopshot-opengolfsim-send`. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port. Default: `127.0.0.1` and `3111`. A bad value gives an argument error. |
+| `--opengolfsim-send-played` | With `--play` and `--opengolfsim`: also send the shots of the played session. **OpenGolfSim then plays each synthetic shot as a real shot**: use the practice range. Without this option the tool gives a warning at the start and does not send the played shots. Without `--opengolfsim`, this option gives an argument error. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis") |
 
 The end of the session writes `session.json` with the counts. The last line in the terminal gives the counts too.

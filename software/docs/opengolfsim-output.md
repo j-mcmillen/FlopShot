@@ -226,4 +226,22 @@ Not written yet (part 4 of issue #425).
 
 ## 13. A played session (issue #425)
 
-Not written yet (part 5 of issue #425).
+A **played session** is a session that the simulated controller plays from a synthetic session (`--sim --play`). `session.json` of the new session has the synthetic mark ([shot record format](shot-record-format.md), section 6.1). OpenGolfSim cannot see that a shot is synthetic: it plays each shot as a real shot (its shot list, the score of a round).
+
+**Rule: the live output does not send the shots of a played session without the permission of the user.** The permission is `OpenGolfSimConfig.send_played` (default off). While it is off, the output holds each record of a played session back: the record gets the state "not sent" with the reason "played session (synthetic shots): not sent without the permission of the user", the output gives one warning, and `OpenGolfSimStatus.played_held` is true. The rule has no effect on a real session, and it is not a rule for the test shot (section 9) or for a recorded session (section 8): there the user selects the shots.
+
+Three places turn the live output on. Each gets the permission in its own way:
+
+| Place | Permission |
+| --- | --- |
+| `flopshot-record --sim --play FOLDER --opengolfsim` | Only the option `--opengolfsim-send-played`. Without it, the tool gives a warning at the start: the shots are not sent, and the option that sends them. With it, the warning tells that each shot goes as a real shot. The option without `--opengolfsim` gives an argument error. |
+| The capture app: `flopshot --sim --play FOLDER` with `--opengolfsim` or with Connect in the OpenGolfSim tab | A question to the user: "This session is played: the shots are synthetic. OpenGolfSim plays each shot as a real shot (its shot list, the score of a round). Send the played shots to OpenGolfSim?" The default is No. |
+| The time test: `python -m flopshot.runner.livetime --opengolfsim-send HOST:PORT` | The option is the permission: its only function is to send the played shots. |
+
+The question of the capture app (`flopshot.ui.opengolfsim_played`):
+
+- It comes one time for each session, when the status has `played_held` for the first time. The output is on at that time, but no played shot went.
+- Yes: the app sends `SetOpenGolfSim` with the configuration of now and `send_played` on. A shot that was held back before does not go by itself.
+- No: the app sends no command, and a message tells how to permit the shots later: push Disconnect, then Connect. The question then comes again.
+- **The permission is for one session and is never stored.** It stays when the user changes a switch of the tab. It is off again after Disconnect, at the end of the session, for each new session and at each start of the app (the same safety rule as for "on", section 9, "Start").
+- An answer after the end of the session or after Disconnect has no effect.

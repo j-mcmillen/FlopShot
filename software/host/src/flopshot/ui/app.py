@@ -13,6 +13,8 @@
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
   (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
+- With ``--play`` and the OpenGolfSim output on, the app asks before the played shots go
+  (issue #425, ``flopshot.ui.opengolfsim_played``).
 
 The entry point (``flopshot/__main__.py``) calls ``flopshot.cameras.prepare_environment()``
 before this module is imported.
@@ -36,6 +38,7 @@ from flopshot.core import commands as cmd
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
 from flopshot.ui.main_window import MainWindow
+from flopshot.ui.opengolfsim_played import PlayedQuestion
 from flopshot.ui.preferences import Preferences, settings_store
 from flopshot.ui.style import apply_dark_style
 
@@ -238,6 +241,7 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
             "Simulated controller (not the firmware) and test cameras. After R, the simulated "
             f"controller gives a shot each {options.every:g} s.",
         )
+    ask_before_played_shots(window)
     start_opengolfsim(window, options)
     if options.start_dialog:
         QTimer.singleShot(0, window.start_session_dialog)
@@ -253,6 +257,14 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
         shutdown(proxy)
         cleanup()
     return int(code)
+
+
+def ask_before_played_shots(
+    window: MainWindow, ask: Callable[[str], bool] | None = None
+) -> PlayedQuestion:
+    """The question before the shots of a played session go to OpenGolfSim (issue #425), for
+    ``--opengolfsim`` and for Connect in the OpenGolfSim tab. ``ask``: for the tests."""
+    return PlayedQuestion(window.opengolfsim, window.messages.add, ask=ask, parent=window)
 
 
 def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
