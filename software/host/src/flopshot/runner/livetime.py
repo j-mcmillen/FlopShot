@@ -2299,8 +2299,9 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         "shots (an idle processor). `app-threads` minus `offline` is the effect of the threads "
         "of the app. `live-sim-loop` minus `live` is the effect of the fast loop of the simulated "
         "controller (only in this tool). `live` minus `offline-pause` is the rest of the live "
-        "path. When a variant with one BLAS thread or without the pool has no difference between live and offline, "
-        "but the usual variants have one, these threads are a part of the cause.",
+        "path. When a variant with one BLAS thread or without the pool has no difference between "
+        "live and offline, but the usual variants have one, these threads are a part of the "
+        "cause.",
         "",
     ]
     return "\n".join(out)
