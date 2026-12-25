@@ -8,7 +8,8 @@ stored connection selected (ui/app.py ``run_app``). This module has no widget. I
   code does not read these keys directly.
 - The lists for the page: the serial ports (``list_ports``) and the cameras (``list_cameras``).
   They open no port and no camera.
-- ``apply_connection``: the options of the app with the connection in them.
+- ``apply_connection``: the options of the app with the connection in them, and
+  ``same_camera``: two selection texts select the same device.
 
 A stored connection is a selection only. It never contains a command, and the start with a
 stored connection never arms the strobe.
@@ -21,7 +22,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from flopshot.cameras.assignment import DeviceFinder, identity_of
+from flopshot.cameras.assignment import DeviceFinder, identity_of, matches
 from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.identity import CameraIdentity, camera_identity
 from flopshot.cameras.rotation import Store
@@ -38,6 +39,8 @@ CONTROLLERS = ("sim", "serial", "tcp")
 CAMERA_MODES = ("stream", "trigger")
 
 KEY = "connection/{name}"
+
+SAME_CAMERA_TEXT = "camera A and camera B must be different cameras"
 
 
 @dataclass(frozen=True)
@@ -69,7 +72,7 @@ class Connection:
         if self.camera_mode not in CAMERA_MODES:
             raise ValueError(f"camera mode must be stream or trigger, not {self.camera_mode!r}")
         if self.camera_a and self.camera_b and self.camera_a.same_device(self.camera_b):
-            raise ValueError("camera A and camera B must be different cameras")
+            raise ValueError(SAME_CAMERA_TEXT)
 
 
 def _text(store: Store, name: str) -> str | None:
@@ -217,9 +220,24 @@ def camera_option(device: CameraDevice) -> CameraOption:
     return CameraOption(f"{device.name} ({what} {identity.value})", identity)
 
 
+def same_camera(a: str | None, b: str | None, devices: Sequence[CameraDevice] = ()) -> bool:
+    """The selection texts of camera A and camera B (``--camera-a``) select the same device:
+    the texts are the same, or they are two texts of one device of ``devices`` (for example its
+    serial number and its path). An empty text (automatic) is never the same."""
+    a, b = (a or "").strip(), (b or "").strip()
+    if not a or not b:
+        return False
+    if a.casefold() == b.casefold():
+        return True
+    found_a, found_b = ([id(d) for d in devices if matches(d, text)] for text in (a, b))
+    return len(found_a) == 1 and found_a == found_b
+
+
 def apply_connection(options: AppOptions, connection: Connection) -> AppOptions:
     """New options with the connection in them. A camera option of the command line
-    (``--camera-a``, ``--camera-b``, ``--camera-mode``) has priority over the connection."""
+    (``--camera-a``, ``--camera-b``, ``--camera-mode``) has priority over the connection. Thus
+    the result can have a fault that ``connection`` does not have (``connection_fault`` of
+    ui/app.py)."""
     a, b = connection.camera_a, connection.camera_b
     return replace(
         options,

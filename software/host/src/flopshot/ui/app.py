@@ -12,7 +12,8 @@
   trigger mode gives the watch frames and the watch flashes of the tee watcher.
 - Without ``--sim``, ``--port`` and ``--tcp`` (issue #422): the connection page asks for the
   controller and the cameras, with the stored connection selected (ui/connection.py). The
-  result is stored. The start never arms the strobe.
+  result is stored. A camera option of the command line fixes its field of the page. The start
+  never arms the strobe.
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
   (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
@@ -40,9 +41,11 @@ from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
 from flopshot.ui.connection import (
     CAMERA_MODES,
+    SAME_CAMERA_TEXT,
     Connection,
     apply_connection,
     load_connection,
+    same_camera,
     save_connection,
 )
 from flopshot.ui.main_window import MainWindow
@@ -240,17 +243,39 @@ def stored_connection(store: Any) -> Connection | None:
     return stored
 
 
-#: Shows the connection page with the stored connection selected. Returns the connection that
-#: the user selected, or None: the user closed the page.
-AskConnection = Callable[[Connection | None], Connection | None]
+def connection_fault(options: AppOptions) -> str | None:
+    """The text for the user if the options with the connection in them are not valid, else
+    None. ``Connection`` examines only the selection of the page, but a camera option of the
+    command line replaces a part of it. The simulator uses no camera option."""
+    if options.sim:
+        return None
+    if options.tcp is not None:
+        error = tcp_error(options.tcp)
+        if error is not None:
+            return error
+    elif not options.port:
+        return "there is no controller"
+    if options.no_cameras:
+        return None
+    if options.camera_mode not in CAMERA_MODES:
+        return f"camera mode must be stream or trigger, not {options.camera_mode!r}"
+    if same_camera(options.camera_a, options.camera_b):
+        return SAME_CAMERA_TEXT
+    return None
 
 
-def ask_on_page(stored: Connection | None) -> Connection | None:
+#: Shows the connection page with the stored connection selected and with the fields that the
+#: options of the command line fix. Returns the connection that the user selected, or None: the
+#: user closed the page.
+AskConnection = Callable[[Connection | None, AppOptions], Connection | None]
+
+
+def ask_on_page(stored: Connection | None, options: AppOptions) -> Connection | None:
     """The default ``ask`` of ``run_app``: the connection page (``ui/connection_page.py``)."""
     # Imported here: a start with a controller option does not need the page.
     from flopshot.ui.connection_page import ask_connection
 
-    return ask_connection(stored)
+    return ask_connection(stored, options)
 
 
 def run_app(
@@ -261,7 +286,8 @@ def run_app(
     """Start the window and the Qt event loop. Returns the exit code.
 
     ``ask`` is called only if the options give no controller. If it gives None, the app ends
-    with 0 and nothing starts."""
+    with 0 and nothing starts. If the connection with the camera options in it has a fault, the
+    app shows the text and ends with 1: nothing starts and nothing is stored."""
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
@@ -271,11 +297,15 @@ def run_app(
     apply_dark_style(app)
     store = settings_store()
     if not options.sim and options.port is None and options.tcp is None:
-        connection = ask(stored_connection(store))
+        connection = ask(stored_connection(store), options)
         if connection is None:
             return 0
-        save_connection(store, connection)
         options = apply_connection(options, connection)
+        fault = connection_fault(options)
+        if fault is not None:  # flopshot-app shows this text in a message window
+            print(f"ERROR   The connection cannot be used: {fault}", flush=True)
+            return 1
+        save_connection(store, connection)
     factory, cleanup = make_factory(options, store)
     proxy = AppProxy(factory)
     window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)

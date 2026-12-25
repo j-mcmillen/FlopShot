@@ -9,6 +9,7 @@ import sys
 import time
 import types
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +28,7 @@ from flopshot.core.app import SessionParams
 from flopshot.ui import app as ui_app
 from flopshot.ui.app import AppOptions
 from flopshot.ui.connection import (
+    SAME_CAMERA_TEXT,
     Connection,
     PortInfo,
     apply_connection,
@@ -35,6 +37,7 @@ from flopshot.ui.connection import (
     list_ports,
     load_connection,
     port_changed_text,
+    same_camera,
     save_connection,
 )
 from flopshot.ui.main_window import MainWindow
@@ -352,7 +355,7 @@ def test_a_controller_option_shows_no_page_and_keeps_the_store(
     save_connection(start.store, SERIAL)
     before = start.stored()
 
-    def ask(_stored: Connection | None) -> Connection | None:
+    def ask(_stored: Connection | None, _options: AppOptions) -> Connection | None:
         pytest.fail("the page must not open")
 
     assert ui_app.run_app(options, ask=ask) == 0
@@ -363,9 +366,10 @@ def test_a_controller_option_shows_no_page_and_keeps_the_store(
 def test_the_page_gets_the_stored_connection_and_none_ends_the_app(start: Start) -> None:
     save_connection(start.store, SERIAL)
     before = start.stored()
-    asked: list[Connection | None] = []
-    assert ui_app.run_app(AppOptions(), ask=lambda stored: asked.append(stored)) == 0
-    assert asked == [SERIAL]
+    asked: list[tuple[Connection | None, AppOptions]] = []
+    options = AppOptions(camera_a="SN9", camera_stream_focus="manual")
+    assert ui_app.run_app(options, ask=lambda *given: asked.append(given)) == 0
+    assert asked == [(SERIAL, options)]
     assert start.options == [] and windows() == []  # no controller, no window, no session
     assert start.stored() == before
 
@@ -373,7 +377,7 @@ def test_the_page_gets_the_stored_connection_and_none_ends_the_app(start: Start)
 def test_the_selected_connection_is_stored_and_used(start: Start) -> None:
     asked: list[Connection | None] = []
 
-    def ask(stored: Connection | None) -> Connection:
+    def ask(stored: Connection | None, _options: AppOptions) -> Connection:
         asked.append(stored)
         return SERIAL
 
@@ -383,6 +387,37 @@ def test_the_selected_connection_is_stored_and_used(start: Start) -> None:
     assert load_connection(start.store) == SERIAL  # the option is for this run only
     assert ui_app.run_app(options, ask=ask) == 0
     assert asked == [None, SERIAL]
+
+
+def test_a_connection_with_a_fault_after_the_options_starts_nothing(
+    start: Start, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--camera-a selects the device that the page gave to camera B."""
+    options = AppOptions(start_dialog=False, camera_a=PATH.lower())
+    assert ui_app.run_app(options, ask=lambda _stored, _options: SERIAL) == 1
+    assert "camera A and camera B must be different cameras" in capsys.readouterr().out
+    assert start.options == [] and windows() == [] and start.stored() == {}
+
+
+def test_the_faults_of_the_options_with_the_connection() -> None:
+    same = AppOptions(port="COM5", camera_a="SN1", camera_b=" sn1 ")
+    assert ui_app.connection_fault(same) == SAME_CAMERA_TEXT
+    assert ui_app.connection_fault(replace(same, camera_b="SN2")) is None
+    assert ui_app.connection_fault(replace(same, camera_a="", camera_b="")) is None  # automatic
+    assert ui_app.connection_fault(replace(same, no_cameras=True)) is None
+    assert ui_app.connection_fault(replace(same, port=None, sim=True)) is None
+    assert "HOST:PORT" in (ui_app.connection_fault(AppOptions(tcp="h")) or "")
+    assert "not 'x'" in (ui_app.connection_fault(AppOptions(port="COM5", camera_mode="x")) or "")
+    assert ui_app.connection_fault(AppOptions()) is not None
+
+
+def test_two_texts_of_the_same_device() -> None:
+    one = CameraDevice(0, "A", serial="SN1", usb_location_path=PATH)
+    two = CameraDevice(1, "B", serial="SN1", usb_location_path=PATH + "#USB(3)")
+    assert not same_camera("SN1", PATH)
+    assert same_camera("SN1", PATH.lower(), [one])
+    assert not same_camera("SN1", PATH, [one, two])  # the serial number selects no device
+    assert not same_camera("SN8", "SN9", [one])
 
 
 def wait(window: MainWindow, condition: Callable[[], bool], timeout: float = 20.0) -> None:
@@ -419,7 +454,7 @@ def test_the_start_with_the_simulator_never_arms(start: Start, tmp_path: Path) -
         seen.extend(controller.lines_received)
 
     start.in_the_loop = session
-    assert ui_app.run_app(AppOptions(start_dialog=False), ask=lambda stored: stored) == 0
+    assert ui_app.run_app(AppOptions(start_dialog=False), ask=lambda stored, _options: stored) == 0
     assert start.options[0].sim
     assert seen  # the session start sent commands (stop, settings, ...)
     sent = start.sims[0].server.controller.lines_received  # also those of the session end
@@ -437,7 +472,7 @@ def test_the_app_stays_open_after_the_page_closed(
     start = Start(monkeypatch, tmp_path)
     monkeypatch.setattr(QApplication, "exec", real_exec)
 
-    def ask(_stored: Connection | None) -> Connection:
+    def ask(_stored: Connection | None, _options: AppOptions) -> Connection:
         page = QDialog()
         QTimer.singleShot(0, page.accept)
         page.exec()
@@ -464,6 +499,7 @@ def test_the_app_stays_open_after_the_page_closed(
 
 def test_the_default_ask_loads_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
     page = types.ModuleType("flopshot.ui.connection_page")
-    page.ask_connection = lambda stored: stored  # type: ignore[attr-defined]
+    page.ask_connection = lambda *given: given  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "flopshot.ui.connection_page", page)
-    assert ui_app.ask_on_page(SERIAL) is SERIAL
+    options = AppOptions(camera_a="SN9")
+    assert ui_app.ask_on_page(SERIAL, options) == (SERIAL, options)
