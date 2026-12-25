@@ -4,6 +4,9 @@ and which ball values change (issue #327; not a test: run it by hand).
     uv run python tests/bench_detect_compare.py dump --work FOLDER --out FILE [--jobs N]
         [--blas-threads N]
     uv run python tests/bench_detect_compare.py compare OLD NEW [--list]
+    uv run python tests/bench_detect_compare.py hash --work FOLDER --out FILE [--jobs N]
+        [--blas-threads N]
+    uv run python tests/bench_detect_compare.py same OLD NEW
 
 ``dump`` finds each session below the folder (for example the work folder of a benchmark), runs
 the analysis on each record (in the calling Python environment, thus with the detector of that
@@ -12,6 +15,11 @@ with their status, the club speed, the truth and the reasons of the spin step. `
 the changes for each group of records (the name of the set, the profile and the distance from the
 session name), apart for the records with and without a club head in the scene. An observation is
 the same only if all its fields are the same (bit for bit).
+
+``hash`` runs only ``detect()`` on each frame (faster than ``dump``) and writes a hash of all the
+fields of its result (status, balls, clubs, occluders: the exact numbers). ``same`` counts the
+frames whose hash is different. It is the check of a change that must be bit-equal (issue #323).
+The core set of frames of the tests (``core_set.py``) is a part of each ``hash`` run.
 
 ``--blas-threads``: the threads of the linear algebra library (1; 0: the default, one for each
 processor core, as in the live analysis and in the benchmarks). The last bits of a matrix product
@@ -111,6 +119,65 @@ def dump(work: Path, out: Path, jobs: int, threads: int) -> None:
         ]
     data = {"detector": classic.DETECTOR_VERSION, "rows": rows}
     out.write_text(json.dumps(data), encoding="utf-8")
+
+
+class _Keep(classic.ClassicDetector):
+    """Keeps the image and the context of each frame."""
+
+    def __init__(self) -> None:
+        self.frames: list[tuple[Any, Any]] = []
+
+    def detect(self, image: Any, context: Any) -> Any:
+        self.frames.append((image, context))
+        return self._result(context, "dark", (), (), 0.0)
+
+
+def _frame_hash(image: Any, context: Any) -> str:
+    out = dataclasses.asdict(classic.ClassicDetector().detect(image, context))
+    return hashlib.sha256(repr(out).encode()).hexdigest()
+
+
+def hash_session(folder: str, threads: int) -> dict[str, str]:
+    out = {}
+    with threadpool_limits(limits=threads or None, user_api="blas"):
+        if folder == "core":
+            import core_set
+            import test_analysis_detect_synth as synth
+
+            names = core_set.names("shot")
+            for k, f in enumerate(synth.core_frames(names)):
+                name = f"core/{names[k // 2]}/{f.camera}"
+                out[name] = _frame_hash(f.image, f.context)
+                if f.blurred is not None:
+                    out[name + "_blur"] = _frame_hash(f.blurred, f.context)
+            return out
+        session = read_session(Path(folder))
+        provider = SyntheticCalibrationProvider()
+        for ref in session.records:
+            keep = _Keep()
+            record = read_shot(ref.path, load_images=True)
+            analyse_record(record_input(session, ref.path, record, provider), detector=keep)
+            for image, context in keep.frames:
+                name = f"{folder}/{ref.path.name}/{context.camera}{context.frame}"
+                out[name] = _frame_hash(image, context)
+    return out
+
+
+def hash_frames(work: Path, out: Path, jobs: int, threads: int) -> None:
+    folders = [str(p.parent) for p in sorted(work.rglob("session.json", recurse_symlinks=True))]
+    folders.insert(0, "core")
+    with ProcessPoolExecutor(jobs) as pool:
+        parts = list(pool.map(hash_session, folders, [threads] * len(folders)))
+    frames = {k: v for part in parts for k, v in part.items()}
+    out.write_text(json.dumps(frames), encoding="utf-8")
+
+
+def same(old_file: Path, new_file: Path) -> str:
+    old, new = (json.loads(f.read_text(encoding="utf-8")) for f in (old_file, new_file))
+    changed = [k for k in old if new.get(k) != old[k]]
+    core = sum(k.startswith("core/") for k in old)
+    text = f"{len(old)} and {len(new)} frames ({core} of the core set), different: {len(changed)}"
+    return "\n".join([text, *changed[:20]])
 
 
 def error(row: dict[str, Any], key: str) -> float | None:
@@ -241,9 +308,21 @@ def main() -> int:
     p.add_argument("old", type=Path)
     p.add_argument("new", type=Path)
     p.add_argument("--list", action="store_true")
+    p = sub.add_parser("hash")
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--jobs", type=int, default=1)
+    p.add_argument("--blas-threads", type=int, default=1)
+    p = sub.add_parser("same")
+    p.add_argument("old", type=Path)
+    p.add_argument("new", type=Path)
     a = ap.parse_args()
     if a.command == "dump":
         dump(a.work, a.out, a.jobs, a.blas_threads)
+    elif a.command == "hash":
+        hash_frames(a.work, a.out, a.jobs, a.blas_threads)
+    elif a.command == "same":
+        print(same(a.old, a.new))
     else:
         print(compare(a.old, a.new, a.list))
     return 0
