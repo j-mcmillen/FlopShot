@@ -878,10 +878,12 @@ class OpenGolfSimBridge:
     ) -> None:
         """A finished attempt of a record that the gate, the rule of the values or the hold of a
         played session refused: its send state, one status text, one event and one message
-        (``level`` None: no message). ``notes``: also in the text. ``shot``: the payload that
-        would go, if there is one."""
+        (``level`` None: no message). ``shot``: the payload that would go, if there is one.
+        ``notes``: also in the text, but not with a ``shot`` (they tell about values that did
+        not go)."""
         name = _record_name(record_number, attempt.number)
-        text = f"OpenGolfSim {name} not sent: {'; '.join((reason, *notes))}."
+        shown = "; ".join((reason, *notes)) if shot is None else reason
+        text = f"OpenGolfSim {name} not sent: {shown}."
         reason = reason.removesuffix(".")
         with self._lock:
             if self._closed or not self._may_begin_locked(record_number, attempt):
