@@ -182,8 +182,12 @@ class ReferenceFields(QWidget):
             key: entry.entry_field(key, state, settings.units) for key in settings.fields
         }
         for key, start in self._starts.items():
-            self.edits[key].setText(kept.get(key, start.text))
-            self.edits[key].setCursorPosition(0)
+            edit, text = self.edits[key], kept.get(key, start.text)
+            if edit.text() != text:
+                edit.setText(text)
+                edit.setCursorPosition(0)
+                if edit.hasFocus():
+                    edit.selectAll()  # the next typed text replaces the new value
             self.titles[key].setText(entry.field_title(key, start.unit))
             self._check(key)
 

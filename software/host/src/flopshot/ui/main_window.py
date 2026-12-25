@@ -176,7 +176,8 @@ class MainWindow(QMainWindow):
         self.references: dict[int, Reference] = {}
         self._reference_requests = itertools.count(1)
         self._undo_requests: set[int] = set()
-        self._references_before: dict[int, Reference] = {}  # request -> before the change
+        #: Request -> the record and its state before the change, until its result.
+        self._references_before: dict[int, tuple[int, Reference]] = {}
         #: ``auto_open``: a record that waits until the user is done with a text field.
         self._waiting_record: int | None = None
         self._build()
@@ -664,22 +665,26 @@ class MainWindow(QMainWindow):
             if number is not None and event.request in self._references_before:
                 # The write failed: the state before it is on the disk. The texts stay, so that
                 # key D and Enter try it again.
-                before = self._references_before.pop(event.request)
+                _, before = self._references_before.pop(event.request)
                 self.references[number] = before
+                for request, (other, _) in self._references_before.items():
+                    if other == number:  # made from the state that was not written
+                        self._references_before[request] = (number, before)
                 if number == panel.number:
                     panel.fields.load(before.state, self.reference_settings, keep_all=True)
             panel.set_status(event.text, "error")
             return
         if event.queued:
-            self._references_before[event.request] = self.references.get(number, EMPTY)
+            state = self.references.get(number, EMPTY)
+            self._references_before[event.request] = (number, state)
         else:
             self._references_before.pop(event.request, None)
         if event.reference is not None:
             self.references[number] = event.reference
             if number == panel.number:
-                panel.fields.load(
-                    event.reference.state, self.reference_settings, keep_changed=not undo
-                )
+                # An undo replaces the typed texts, but not a text that came after it.
+                keep = not (undo and event.queued)
+                panel.fields.load(event.reference.state, self.reference_settings, keep_changed=keep)
         reading = reading_text(self.references[number].state) if number in self.references else ""
         what = "undone, now" if undo else "saved"
         text = f"#{number:04d} {what}: {reading}"

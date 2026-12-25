@@ -448,6 +448,31 @@ def test_a_failed_write_keeps_the_texts_for_a_new_try(rig: UiRig) -> None:
     assert values["ball_speed"].value == 125.0
 
 
+def test_two_changes_that_fail_give_the_state_of_the_disk_back(rig: UiRig) -> None:
+    opened(rig)
+    first, second = values_state(ball_speed=1.0), values_state(ball_speed=2.0)
+    for request, reference in ((101, first), (102, second)):
+        rig.emit(out.ReferenceChanged(1, 1, "shot", reference, True, request, True, "", True))
+    for request in (101, 102):
+        rig.emit(out.ReferenceChanged(1, 1, "shot", None, False, request, False, "full"))
+    assert rig.window.references[1] == Reference()
+
+
+def test_a_new_value_in_a_field_with_the_focus_is_selected(rig: UiRig) -> None:
+    """After an undo the focus stays: the next typed text replaces the value."""
+    opened(rig)
+    press(rig, KEY.Key_Z, CTRL)
+    undo = rig.fake_app.commands[-1]
+    reference = values_state(ball_speed=125.0)
+    rig.emit(out.ReferenceChanged(1, 1, "shot", reference, True, undo.request, True, "", True))
+    assert field(rig).text() == "125"
+    type_text(rig, "130")
+    assert field(rig).text() == "130"
+    # The result of the write comes later: the typed text stays.
+    rig.emit(out.ReferenceChanged(1, 1, "shot", reference, True, undo.request, True, "x"))
+    assert field(rig).text() == "130"
+
+
 def test_the_stored_values_that_the_panel_does_not_show_stay(rig: UiRig) -> None:
     shot(rig, 1)
     stored = values_state(ball_speed=100.0, carry=150.0)
