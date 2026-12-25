@@ -9,6 +9,8 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 | [Capture app design](../docs/capture-app-design.md) | The design |
 | [Shot record format](../docs/shot-record-format.md) | How the app stores the shots |
 | [Controller link](../docs/controller-link.md) | The records from the controller |
+| [Compatibility table](../docs/compatibility.md) | The app, firmware, protocol and format versions that operate together |
+| [Changelog](CHANGELOG.md) | The changes of each version |
 
 ## Install (Windows)
 
@@ -16,6 +18,56 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 2. Open a terminal in this folder (`software\host`).
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
+
+### Install from a release
+
+A release has the built app for a computer without the source code. The steps above are for the work on the code. **No release exists yet.**
+
+A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releases) has the tag `app-v<version>` and these files:
+
+| File | Contents |
+| --- | --- |
+| `flopshot-<version>-py3-none-any.whl` | The app (the wheel) |
+| `flopshot-<version>-requirements.txt` | The exact versions and the hashes of the packages that the app needs, from `uv.lock` |
+| `flopshot-<version>-SHA256SUMS.txt` | The SHA-256 checksums of the other files |
+| `flopshot-<version>.tar.gz` | The source distribution. It is not necessary for the installation. |
+
+1. Download the first three files into one folder. Open PowerShell in that folder. The example is version 0.1.0.
+2. Compare the checksums of the two files that you install. Each command must show `True`. Do not install a file if the result is `False`.
+
+    ```powershell
+    foreach ($f in "flopshot-0.1.0-py3-none-any.whl", "flopshot-0.1.0-requirements.txt") {
+        (Select-String -SimpleMatch $f .\flopshot-0.1.0-SHA256SUMS.txt).Line.Split(' ')[0] -eq (Get-FileHash $f).Hash
+    }
+    ```
+
+3. Install the packages, then the app, in a new environment. The folder `flopshot-app` is an example: select a folder that stays there. With [Python 3.13](https://www.python.org/downloads/) (64-bit):
+
+    ```powershell
+    py -3.13 -m venv flopshot-app
+    .\flopshot-app\Scripts\python -m pip install --require-hashes -r flopshot-0.1.0-requirements.txt
+    .\flopshot-app\Scripts\python -m pip install --no-deps flopshot-0.1.0-py3-none-any.whl
+    ```
+
+    Or with uv, which also installs Python 3.13:
+
+    ```powershell
+    uv venv --python 3.13 flopshot-app
+    uv pip install --python flopshot-app --require-hashes -r flopshot-0.1.0-requirements.txt
+    uv pip install --python flopshot-app --no-deps flopshot-0.1.0-py3-none-any.whl
+    ```
+
+4. Do the command `.\flopshot-app\Scripts\flopshot --version`. It must show the version of the release.
+5. Start the app without hardware: `.\flopshot-app\Scripts\flopshot --sim`. All the commands of this document are in the folder `flopshot-app\Scripts`: use `.\flopshot-app\Scripts\flopshot-record` in place of `uv run flopshot-record`.
+6. Optional: the VLM labeller with the Claude API or the Gemini API needs the SDKs. Install them in the same environment (`uv sync --extra vlm` operates only with the source code). These packages are not in the requirements file of the release: their versions are not fixed and pip does not compare their hashes with a list.
+
+    ```powershell
+    .\flopshot-app\Scripts\python -m pip install "anthropic>=0.80" "google-genai>=1.30"
+    ```
+
+    With uv: `uv pip install --python flopshot-app "anthropic>=0.80" "google-genai>=1.30"`.
+
+For a new version, make a new environment with the same steps. The sessions and the settings are not in the environment: they stay.
 
 ## Run the app
 
@@ -1233,6 +1285,28 @@ Exit status: 0 when each selected shot record was sent (or, with `--dry-run`, wo
 
 With small images (`--scale 0.25`) the analysis gives most values with the status `estimated`, and the HLA of some shots has no value: thus the example needs `--allow-estimated` and `--missing-hla-as-zero`. Without them the command prints the reason for each record and sends nothing. `--analyse` in step 3 does step 2 in the same command.
 
+## The check of the wheel in CI
+
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
+
+The script `tools/wheel_smoke.py` does the check:
+
+1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) is the one permitted extra file. Without `--source` (no checkout), the script tells that it skipped this step.
+2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
+4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
+5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
+6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
+7. It compares the commit in the wheel and in the records with the commit of the build (`--expect-commit`). If there is no commit, it shows a notice; with `--require-commit`, this is an error.
+
+The script uses only the simulated controller. The commands get a home folder in the work folder, and none of them reads the settings of the app. A command that does not end is stopped at a time limit with all the processes that it started, and the script shows its output. To run the check by hand, in this folder (Windows PowerShell; the work folder must be new or empty):
+
+    uv build --out-dir dist
+    uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt --output-file dist\requirements.txt
+    uv run --no-project --python 3.13 python tools\wheel_smoke.py (Get-Item dist\*.whl) --requirements dist\requirements.txt --source src\flopshot --work $env:TEMP\wheel-smoke
+
+Delete the folders `dist` and `wheel-smoke` after the check.
+
 ## Tests and checks
 
     uv run pytest
@@ -1255,7 +1329,7 @@ The test files of the changes of your branch against `main`:
 
 The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. A changed module of `src/flopshot` that no test file can load (for example a new module that only a command runs) selects the test files of its nearest package: the module itself if it is a package, then each package above it, down to the package below `flopshot`. A test file of a package can load the package or a module in it, also in a sub-package (a test file that loads `flopshot.synth.objects` is a test file of `flopshot.synth`). If no such package has a test file, the change selects all test files. The reason in the summary of the job names the module and the package, for example `no test file imports flopshot.synth.study.flashpattern.heldout: the test files of flopshot.synth.study.flashpattern`. The helpers that many test files use (`EXAMPLE`, `wait_item`, `drain`, `record_of`) are in `tests/helpers.py`, not in `conftest.py`: a change of `conftest.py` selects all test files. A module of `tests` that `conftest.py` can load, also through other modules of `tests` (for example `core_rig.py`), selects all test files. Each change of a Python file of `tests` also selects `test_tiers.py`, because it examines the paths in all of them (see below). A changed helper of `tests` that no test file imports (for example a helper that runs only as a subprocess) selects all test files. A changed data file of a package (not a Python file) counts as a change of each module of its folder, with the same rule of the nearest package. A data file in a folder with no Python module counts as a change of the module that reads the folder (`DATA_FOLDERS`); a folder that is not in that list selects all test files. A Python module of `src/flopshot` that is gone selects all test files: a test file that still imports it must run. Each change of `src/flopshot` also selects `test_core_safety.py` and `test_core_set.py`, which read all the sources as text (the scans of the safety rules, and the check that no source file names the core set of frames). A change that it cannot follow selects all test files (for example `conftest.py`, `pyproject.toml`, `uv.lock`, the workflows `host.yml` and `host-full.yml`, the actions of `.github/actions`). A data file of `tests/data` (the core set of frames) selects the test files that import `core_set.py`. The top of `tests/tiers.py` gives the complete rules.
 
-A file out of this folder that a test reads selects its test files (`READ_BY_TESTS` in `tests/tiers.py`): `docs/critical-path.md`, `software/docs/shot-record-format.md`, `software/docs/capture-app-design.md`, the folder `software/docs/camera-geometry-study`, `software/docs/vision-flash-pattern-study/contract.md`, the folder `software/docs/vision-marking-pattern-study/ci`, `hardware/ball-marking-jig/dot-pattern-a1.json`, `CMakeLists.txt` of the firmware, and the sources in the folder `main` of the firmware (the comparison of the simulator with the firmware reads them, and the tests of the radar bench compile the detectors in it; `main/main.c` also selects the test of the firmware image), and `test/radar_replay.c` of the firmware. A file of the example record selects the test files that make a path to the record. The README and `make_example.py` of the examples select no test; each other file of `software/docs/examples` selects all test files. Other documents select no test. When a test reads a new file out of this folder, add the file to `READ_BY_TESTS` and to the two path lists of `host.yml`: a test of `test_tiers.py`, which runs in each pull request that changes a Python file of `tests`, fails without the entry when the test file makes the path from `__file__`. It does not see a path that a module of `src/flopshot` makes, a path from the current folder or from pytest, and some paths with a hidden part `..`: add the entry by hand for these (the top of `tests/tiers.py` gives the list).
+A file out of this folder that a test reads selects its test files (`READ_BY_TESTS` in `tests/tiers.py`): `docs/critical-path.md`, `software/docs/shot-record-format.md`, `software/docs/capture-app-design.md`, `software/docs/compatibility.md`, the folder `software/docs/camera-geometry-study`, `software/docs/vision-flash-pattern-study/contract.md`, the folder `software/docs/vision-marking-pattern-study/ci`, `hardware/ball-marking-jig/dot-pattern-a1.json`, `CMakeLists.txt` of the firmware, and the sources in the folder `main` of the firmware (the comparison of the simulator with the firmware reads them, and the tests of the radar bench compile the detectors in it; `main/main.c` also selects the test of the firmware image), and `test/radar_replay.c` of the firmware. A file of the example record selects the test files that make a path to the record. The README and `make_example.py` of the examples select no test; each other file of `software/docs/examples` selects all test files. `CHANGELOG.md` selects `test_release.py`. Other documents select no test. When a test reads a new file out of this folder, add the file to `READ_BY_TESTS` and to the two path lists of `host.yml`: a test of `test_tiers.py`, which runs in each pull request that changes a Python file of `tests`, fails without the entry when the test file makes the path from `__file__`. It does not see a path that a module of `src/flopshot` makes, a path from the current folder or from pytest, and some paths with a hidden part `..`: add the entry by hand for these (the top of `tests/tiers.py` gives the list).
 
 The selection does not see a subprocess, and it sees an import by name at run time only when the module name is a text constant. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
 
@@ -1333,7 +1407,50 @@ The last line of a test run tells what the cache did (with `pytest -n`, the sum 
 
   The command reads the parameters of each scene from the manifest, renders it, and writes the files, the truth and the hashes. To add a scene, add its name, kind and parameters to the manifest and run `uv run python tests/core_set.py make <name>`. Make the set again only when the renderer changed on purpose: each file changes then. The last bits of a render are not the same on Windows and Linux, thus the comparison of the full tier is not bit for bit.
 
+## How to make a release
+
+The version of the app is `X.Y.Z`. Its one source is `__version__` in `src/flopshot/__init__.py`: `pyproject.toml` and the metadata of the package read it from there. Between two releases, `main` has a development version `X.Y.Z.devN` (for example `0.1.0.dev0`): the next release is `X.Y.Z`. The tag of a release is `app-v<version>`. The firmware has its own version and its own tag (`firmware-v<version>`, [the firmware README](../firmware/README.md), section "Builds from CI").
+
+The owner makes a release. The example is version 0.1.0.
+
+1. Make a branch from the current `main`. Set `__version__ = "0.1.0"`.
+2. In [CHANGELOG.md](CHANGELOG.md), move the lines of "Unreleased" into the part of the version. Keep the heading "Unreleased". Give the version its date: `## [0.1.0] - 2027-01-15`.
+3. In [the compatibility table](../docs/compatibility.md), remove the text `(not released yet)` from the first row. For the first release, also remove the sentence "**No release exists yet.**" from the section "Install from a release" of this document: the text of the release has a link to this document.
+4. Run `uv run pytest tests/test_release.py`. It compares the version, the changelog and the table. Then open the pull request.
+5. After the merge, start two workflows by hand, the second one immediately after the first one, so that they use the same commit. On GitHub, select Actions, "Capture app full tests", "Run workflow", branch `main`. Then make a dry run of the release: select "Capture app release", "Run workflow", branch `main`, and give the tag `app-v0.1.0`. Wait for a good result of the two runs. The dry run does all the checks and builds, and it makes no release. Its files are the artifacts `capture-app-files` and `capture-app-release-notes`: examine them.
+
+    Each run uses the newest commit of `main` at its start. The two runs must have the same commit. The page of a run shows the short commit. These commands show the full commit (`headSha`) and the result of the last runs by hand:
+
+       gh run list --workflow host-full.yml --event workflow_dispatch --limit 3 --json headSha,conclusion,createdAt
+       gh run list --workflow host-release.yml --event workflow_dispatch --limit 3 --json headSha,conclusion,createdAt
+
+    If the commits are different (`main` moved between the two starts), start the two runs again.
+6. Put the tag on the tested commit: the commit of the two runs of step 5. This is not always the merge commit of the release pull request, and not always the newest commit of `main`. The tested commit must be on `main` and must contain the merge of the release pull request. The two `merge-base` commands must each show `True`. If `main` moved after the runs, put the tag on the tested commit, or do step 5 again for the newest commit. Push only this tag (Windows PowerShell):
+
+       git fetch origin
+       git merge-base --is-ancestor <tested commit> origin/main; $?
+       git merge-base --is-ancestor <merge commit of the release pull request> <tested commit>; $?
+       git tag app-v0.1.0 <tested commit>
+       git push origin app-v0.1.0
+
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheel on Windows and on Linux. Then it makes the GitHub release with these 4 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
+
+    If the workflow fails, look if the page "Releases" shows a release for the tag:
+
+    - **There is no release, and the fault is temporary** (for example a network fault): keep the tag. On the page of the run, select "Re-run failed jobs".
+    - **There is no release, and the fault is real** (in the code, the version, the changelog, the workflow or the place of the tag): delete the tag on GitHub and on your computer, make the correction on `main` with a pull request, and start again from step 5. You can delete this tag, because it was never a release:
+
+          git push origin --delete app-v0.1.0
+          git tag --delete app-v0.1.0
+
+    - **The job "Release" failed after it made a release:** delete that release on GitHub, keep the tag, and run the failed job again.
+8. Make a second pull request: set `__version__` to the next development version (for example `0.2.0.dev0`), add the heading `## [0.2.0] - not released yet` below "Unreleased", and add a new first row `0.2.0 (not released yet)` to the compatibility table.
+
+A built package contains the git commit of the build (`flopshot/_build_commit.txt`, written by `hatch_build.py`). The environment variable `FLOPSHOT_BUILD_COMMIT` gives the commit for a build without git. A commit that ends with `-dirty` tells that tracked files had changes: do not publish such a package. `uv build` makes the package in the folder `dist`. The source package contains each file of `software/host` that git does not ignore, also a file that git does not track (the commit does not show this): the release workflow builds a release from a clean checkout, so do not publish a package that you built by hand.
+
 ## Rules for the code
+
+- Each pull request that changes the behaviour for a user adds a line to [CHANGELOG.md](CHANGELOG.md).
 
 - Read the design before you change the code.
 - The modules out of `flopshot.ui` (for example the parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware`) must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.
