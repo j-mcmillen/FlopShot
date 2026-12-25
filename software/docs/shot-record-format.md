@@ -92,7 +92,7 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | `record` | number | The record number in the session |
 | `session_id` | text | The `session_id` of the session (section 6) |
 | `created_utc` | time | When the app completed the record |
-| `app` | object | `version` (text), `commit` (text, the git commit, or `null`) |
+| `app` | object | `version` (text), `commit` (text or `null`). `commit` is the full git commit of the app: 40 hexadecimal characters (`0` to `9`, `a` to `f`), with `-dirty` at the end if tracked files had changes that are not in the commit. If git tracks the package of the app (the app runs from a clone), the value comes from git. Else, or if there is no git program, it comes from the file that the build puts in the package (`_build_commit.txt`). The app finds it one time for each start: it is the commit of the start, not of the first session. `null`: the app does not know its commit, and its log gives the reason. The records from before issue #430 have `null`. The files of a synthetic session that `flopshot-synth` writes always have `null`, so that they stay the same bit for bit. |
 | `controller` | object | `fw` (firmware version), `proto` (protocol version), `boot` (the number of the controller start-up in this session, from 1; it increases at each restart that the app finds), `boot_id` (the `boot` value of the `hello` record), `shot_id` (the shot number of the firmware; it starts at 1 after each start-up, thus `boot` and `shot_id` together identify the shot) |
 | `trigger` | text | `"radar"`, `"mic"` or `"manual"`, from the controller record |
 | `clock` | object | The relation of the clocks (section 5.3) |
@@ -627,7 +627,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `name` | text | The session name |
 | `start_utc`, `end_utc` | time | Start and end. `end_utc` is `null` while the session is open. If the app stops without an end, `end_utc` stays `null`. If the app opens the session again, `end_utc` is `null` again. |
 | `computer` | text | The computer name |
-| `app` | object | `version`, `commit` |
+| `app` | object | `version`, `commit`, as in `shot.json` (section 5.1) |
 | `controller` | object | The first `hello` record of the session, without change. The `controller` events give the `hello` records after a restart. |
 | `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings (as `settings.cameras` in `shot.json`). The app writes them at the first connection of the camera, and again after the first frame. When the user changes a camera control in the settings window (or the core adjusts a short or automatic camera exposure for the flash sequence), the app writes them again with the new values (each change is also a `settings` event). For a camera that is not connected, the app writes the requested values, and the settings of the camera after its next connection. The settings of each shot are in `shot.json`. |
 | `players` | list | The player names of the session |
@@ -1046,7 +1046,7 @@ One function has this rule: `flopshot.storage.results.best_result`. The index, t
 | `run` | number | `1` for `analysis.json`, `<n>` for `analysis_<n>.json` (section 12.2) |
 | `origin` | text | `"live"`: the analysis in the app, for a live shot. `"replay"`: the replay tool, on a recorded session. `"benchmark"`: the benchmark, on a synthetic session (task V2-T5). |
 | `created_utc` | time | When the analysis completed the result |
-| `app` | object | `version` (text), `commit` (text, the git commit, or `null`), as in `shot.json` |
+| `app` | object | `version` (text), `commit` (text or `null`), as in `shot.json` (section 5.1) |
 | `analysis_version` | text | The version of the package `flopshot.analysis`, in the form `MAJOR.MINOR.PATCH`. It increases when a change of a step can change a result. |
 | `settings_version` | text | The version of the settings of the analysis: the thresholds and the limits (vision design) |
 | `detector` | text | The name of the detector that found the ball images, for example `"classic"` for the first detector (task V4-T1) |
