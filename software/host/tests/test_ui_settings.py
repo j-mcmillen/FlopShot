@@ -524,7 +524,7 @@ def test_session_tab_says_that_only_ready_extends(parent: QWidget, proxy: FakePr
     assert "each key and each button of the main window other than Stop" in text
     assert "(firmware 0.7.0 or later)" in text
     assert "With older firmware, only R and the Ready button start it again." in text
-    assert "Only R and the Ready button arm the strobe." in text
+    assert "Only R and the Ready button start a normal arm." in text
     assert "#50" not in text
 
 

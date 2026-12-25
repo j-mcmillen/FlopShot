@@ -1054,7 +1054,7 @@ class SessionTab(QWidget):
                 f"{ARM_TIME_MAX_S} s). While the strobe is armed, each key and each button of\n"
                 "the main window other than Stop starts the arm time again (firmware 0.7.0 or "
                 "later).\nWith older firmware, only R and the Ready button start it again. "
-                "Only R and the Ready button arm the strobe.",
+                "Only R and the Ready button start a normal arm.",
                 self,
             ),
         )
