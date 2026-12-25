@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 from test_camera_service_opencv import make_layer
 
+from flopshot.cameras.windows.dshow import FLAG_MANUAL
 from flopshot.core import commands, outputs
 from flopshot.core.outputs import CameraStatus, Message, SessionEnded
 from flopshot.sim.settings import default_settings, ranges
@@ -380,6 +381,72 @@ def test_the_box_shows_the_ranges_of_the_opencv_camera_layer(
         lo, hi = device.controls[name][2:4]
         assert box.range_labels[name].text() == f"{lo} to {hi}"
         assert (box.editors[name].minimum(), box.editors[name].maximum()) == (lo, hi)
+
+
+def layer_settings(controls: dict[str, list[Any]]) -> dict[str, Any]:
+    """`settings()` of the OpenCV camera layer on a fake device with these controls."""
+    device = FakeDevice("cam")
+    device.controls.update(controls)
+    layer, _ = make_layer("DSHOW", device)
+    layer.open()
+    try:
+        return layer.settings()
+    finally:
+        layer.close()
+
+
+def test_the_box_shows_the_range_of_controls_with_a_different_device_name(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """Review 1 of #439: `white_balance` and `backlight_compensation` are DirectShow names."""
+    proxy.cameras["a"] = layer_settings(
+        {
+            "white_balance": [4600, FLAG_MANUAL, 2800, 6500, 1, 4600],
+            "backlight_compensation": [1, FLAG_MANUAL, 0, 2, 1, 1],
+        }
+    )
+    box = open_window(parent, proxy).cameras_tab.boxes["a"]
+    assert box.range_labels["white_balance_temperature"].text() == "2800 to 6500"
+    assert box.editors["white_balance_temperature"].value() == 4600
+    assert box.range_labels["backlight"].text() == "0 to 2"
+    assert box.editors["backlight"].value() == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "lo", "hi", "edit"),
+    [("gain", 10, 0, 0, 30), ("brightness", 500, -64, 64, 30), ("exposure", -6, -13, -7, -5)],
+)
+def test_a_range_without_the_device_value_does_not_block_the_control(
+    parent: QWidget, proxy: FakeProxy, name: str, value: int, lo: int, hi: int, edit: int
+) -> None:
+    """Review 2 of #439: the box shows the value of the device, and an edit is sent."""
+    proxy.cameras["a"] = layer_settings({name: [value, FLAG_MANUAL, lo, hi, 1, 0]})
+    box = open_window(parent, proxy).cameras_tab.boxes["a"]
+    assert box.editors[name].value() == value and box.changes() == {}
+    assert box.range_labels[name].text() == sw.RANGE_NOT_KNOWN
+    box.editors[name].setValue(edit)
+    box.apply()
+    assert sent(proxy, "SetCameraControls") == [
+        commands.SetCameraControls(camera="a", controls={name: float(edit)})
+    ]
+
+
+def test_a_control_with_a_range_and_no_value_can_be_changed(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """Review 3 of #439: the device gives the range, but the read of the value fails. The
+    field shows the permitted value nearest to 0, and the label says that it is not read."""
+    proxy.cameras["a"] = layer_settings({"exposure": [None, FLAG_MANUAL, -13, -1, 1, -6]})
+    box = open_window(parent, proxy).cameras_tab.boxes["a"]
+    assert box.labels["exposure"].text() == "exposure (not read)"
+    assert box.range_labels["exposure"].text() == "-13 to -1"
+    assert box.editors["exposure"].value() == -1 and box.changes() == {}
+    box.editors["exposure"].setValue(-5)
+    assert box.labels["exposure"].text() == "exposure"
+    box.apply()
+    assert sent(proxy, "SetCameraControls") == [
+        commands.SetCameraControls(camera="a", controls={"exposure": -5.0})
+    ]
 
 
 def test_device_controls_are_whole_numbers(parent: QWidget, proxy: FakeProxy) -> None:

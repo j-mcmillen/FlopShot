@@ -42,6 +42,7 @@ command in the queue of the service; the camera thread applies it.
 
 from __future__ import annotations
 
+import copy
 import logging
 import queue
 import threading
@@ -261,7 +262,7 @@ class CameraService:
         """The last camera settings with `ranges`, if the layer gives it (a copy). For the
         settings window, not for a record."""
         with self._lock:
-            return dict(self._settings)
+            return copy.deepcopy(self._settings)
 
     def identity(self) -> DeviceIdentity | None:
         with self._lock:
