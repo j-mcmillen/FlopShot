@@ -117,8 +117,14 @@ GATE_WAIT_NS = 3_000_000_000
 START_WAIT_NS = 2_000_000_000
 FRAMES_EXTRA_NS = 3_000_000_000
 LAST_FRAME_WAIT_NS = 1_000_000_000
-#: An end record with a reason: the record of a stop, a fault or a disarm that follows it must
-#: come first (then there is no result).
+#: The two reasons of the end record after which the arm continues (``CAL_TEXT_LATE`` and
+#: ``CAL_TEXT_REFUSED`` of the firmware). Each other reason (a stop, a disarm, the end of the arm
+#: time, the text of a fault, or a reason that the app does not know): no result.
+END_LATE = "A calibration frame was more than 62500 us late."
+END_REFUSED = "The strobe module refused the calibration flashes."
+ARM_CONTINUES = frozenset({END_LATE, END_REFUSED})
+#: An end record with one of these reasons: the record of a stop, a fault or a disarm that
+#: follows it must come first (then there is no result).
 END_SETTLE_NS = 250_000_000
 #: An image can arrive this much later than the camera delay tells (it can be CAL_MARGIN_NS
 #: earlier). The first watch trigger after the frames comes 18 ms or more after the last frame.
@@ -1244,6 +1250,9 @@ class CalibrationManager:
         if arm.arm_no != run.arm_no or arm.controller != "armed" or not arm.owned:
             text = "" if run.end is None else run.end.reason
             return _lower(text or "the strobe is not armed any more.")
+        if run.end is not None and run.end.reason not in ARM_CONTINUES:
+            # The ``state`` record ``idle`` can be late or lost: the end record tells the cause.
+            return _lower(run.end.reason or "the frames ended, and no reason came.")
         return ""
 
     def on_command_done(self, done: JobDone) -> None:
@@ -1284,7 +1293,7 @@ class CalibrationManager:
         elif rec.ev == "end" and run.phase == "frames" and rec.cal == run.cal:
             run.phase, run.end = "end", rec
             run.deadline_ns = now + LAST_FRAME_WAIT_NS
-            # After an early end, the record of a stop, a fault or a disarm follows at once.
+            # After an early end, the record of a stop, a fault or a disarm can follow.
             run.settle_ns = now + (END_SETTLE_NS if rec.reason else 0)
         elif rec.ev == "end" and run.phase == "asked" and rec.frames == 0:
             # The state changed after the ack: no start record (controller link 11.3).
