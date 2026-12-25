@@ -430,6 +430,8 @@ class Core:
         self._live_checks_at: dict[int, int] = {}
         # The mode of the session and the reference data (design 10.3, core/referencing.py).
         self.reference = ReferenceManager(self, lambda: self._writer)
+        #: The shot records that waited for their analysis at a change of the mode.
+        self._ogs_mode_before: set[int] = set()
         self._ogs_refused_at_start = opengolfsim is not None and self._ogs_refused(opengolfsim)
         if opengolfsim is not None and self._ogs_refused_at_start:
             opengolfsim = dataclasses.replace(opengolfsim, enabled=False)
@@ -1736,6 +1738,8 @@ class Core:
         """Give a written shot record to the OpenGolfSim output (one time). ``record_dir``
         None: the record was not written, and the output does not get it."""
         rec = self._ogs_pending.pop(number, None)
+        mode_before = number in self._ogs_mode_before
+        self._ogs_mode_before.discard(number)
         if rec is None:
             return
         if record_dir is None:
@@ -1744,6 +1748,9 @@ class Core:
             return
         self._ogs_keep(rec, record_dir)
         if self.opengolfsim is None:
+            return
+        if mode_before:  # only "Send the last shot again" can send it (issue #140)
+            self._ogs_tell_last_record()
             return
         # The record with its labels of now: a "false trigger" or "bad capture" that came after
         # the record was complete (the key, the tee watcher) stops the send.
@@ -1947,6 +1954,8 @@ class Core:
             self.tee.set_tee_watch(c.enabled, c.config)
         elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
             self.warn("opengolfsim", OUTPUT_OFF_TEXT)
+        elif isinstance(c, cmd.SendOpenGolfSimAgain) and self.reference.capture_mode:
+            self.warn("opengolfsim", f"Not sent again. {OUTPUT_OFF_TEXT}")
         elif isinstance(c, cmd.SetOpenGolfSim):
             self._set_opengolfsim(c.config)
         elif isinstance(c, cmd.TestOpenGolfSim):
@@ -2123,8 +2132,9 @@ class Core:
     def _set_mode(self, mode: str) -> None:
         if not self.reference.set_mode(mode):
             return
-        # No shot of the mode before goes to the simulator after the change.
-        self._ogs_pending.clear()
+        # No shot of the mode before goes to the simulator by itself after the change. The
+        # records stay known: the last shot record of the session is still correct (#425).
+        self._ogs_mode_before.update(self._ogs_pending)
         if self.reference.capture_mode and self._ogs_off():
             self.info("opengolfsim", "The OpenGolfSim output is off in capture mode.")
 
@@ -2136,7 +2146,9 @@ class Core:
         bridge = self.opengolfsim
         if bridge is None or not bridge.config.enabled:
             return False
-        bridge.configure(dataclasses.replace(bridge.config, enabled=False))
+        # As Disconnect: the device status tracker knows it, and the permission of a played
+        # session goes (issue #425).
+        self._set_opengolfsim(dataclasses.replace(bridge.config, enabled=False, send_played=False))
         return True
 
     def jsonl_mode(self, old: str, new: str) -> None:
