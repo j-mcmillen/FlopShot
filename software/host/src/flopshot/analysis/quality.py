@@ -35,6 +35,14 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
   ``radius_contradiction``) for BS, VLA, HLA and the launch time;
   ``calibration_scale_not_known`` (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
 
+One rule gives the status ``none``, with the flag ``few_ball_images`` (issue #415):
+
+- ``spacing_ambiguous``: the fit of 2 positions permits another flash spacing with another ball
+  speed (``FitChecks.spacing_ambiguous`` is ``True``, section 8.4) for each value that uses the
+  time between the flashes or the launch time: BS, the launch time, the club speed, the spin
+  rate and the spin axis. VLA and HLA come from the places of the positions: no limit.
+  ``ambiguity_reasons`` gives the ambiguity reason of the result.
+
 ``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
 ``with_spin`` then adds the spin of step 7: the spin model (task V4-T8, best status
 ``estimated`` for the spin rate, no spin axis), because the spin model needs the status of the
@@ -56,6 +64,7 @@ from flopshot.analysis.calibration import CameraModel, SessionCalibration
 from flopshot.analysis.geometry import Pose, ball_circles
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
+    FLASH_SPACING_REASON,
     SHOT_KEYS,
     Association,
     BallFit,
@@ -80,6 +89,36 @@ LAUNCH_KEY = "launch_us"
 
 _BALL = ("ball_speed_mps", "vla_deg", "hla_deg")
 _TIME = ("ball_speed_mps", LAUNCH_KEY)
+
+#: The name of the cause of an ambiguous flash spacing (issue #415), and its keys: the values
+#: that use the time between the flashes or the launch time.
+SPACING_CAUSE = "spacing_ambiguous"
+_SPACING_KEYS = (*_TIME, "club_speed_mps", "spin_rate_rpm", "spin_axis_deg")
+
+
+def _spacing_ambiguous(fit: BallFit | None) -> bool:
+    """True if the fit found another possible flash spacing (``FitChecks.spacing_ambiguous``,
+    issue #415). ``None`` (not examined) and ``False`` change nothing."""
+    return fit is not None and fit.checks.spacing_ambiguous is True
+
+
+def _spacing_text(fit: BallFit) -> str:
+    """The text of an ambiguous flash spacing, with the range of the possible ball speeds."""
+    text = "The time between the ball images is not certain"
+    lo, hi = _finite(fit.checks.spacing_speed_min_mps), _finite(fit.checks.spacing_speed_max_mps)
+    if lo is None or hi is None:
+        return f"{text}: the ball speed is not known."
+    return f"{text}: ball speeds from {lo:.1f} m/s to {hi:.1f} m/s are possible."
+
+
+def ambiguity_reasons(association: Association | None, fit: BallFit | None) -> tuple[str, ...]:
+    """The ambiguity reasons of the result (``AnalysisResult.ambiguous_reasons``): the reasons
+    of the association, then ``FLASH_SPACING_REASON`` if the fit found another possible flash
+    spacing (issue #415). Each reason one time."""
+    reasons = tuple(association.reasons) if association is not None else ()
+    if _spacing_ambiguous(fit):
+        reasons = (*reasons, FLASH_SPACING_REASON)
+    return tuple(dict.fromkeys(reasons))
 
 
 def causes_of(
@@ -114,12 +153,21 @@ def causes_of(
             )
         else:
             add("no_session_calibration", ("vla_deg", "hla_deg"), "The nominal orientation.")
+    spacing = _spacing_ambiguous(fit)
+    if spacing:
+        # Issue #415: the ball speed can be wrong by a whole factor. The uncertainty does not
+        # show it, thus the values that use the time scale get the status "none". The check of
+        # the rivals (``count_independent``) does not see the other spacings: it does not clear
+        # this cause.
+        out.append(StatusCause(SPACING_CAUSE, _SPACING_KEYS, "none", _spacing_text(fit)))
     if (association is not None and association.ambiguous) or positions.ambiguous:
         if count_independent(association, positions, rival_check):
             add(
                 "few_ball_images",
                 (LAUNCH_KEY,),
-                "The flash numbers are not certain. The values do not depend on them.",
+                "The flash numbers are not certain. The launch angles do not depend on them."
+                if spacing
+                else "The flash numbers are not certain. The values do not depend on them.",
             )
         else:
             add("few_ball_images", (*_BALL, LAUNCH_KEY), "The flash numbers are not certain.")
@@ -374,6 +422,11 @@ def quality(
     )
 
 
+def _has_spacing_cause(q: Quality) -> bool:
+    """True if ``quality`` gave the cause ``spacing_ambiguous`` (issue #415)."""
+    return any(c.name == SPACING_CAUSE for c in q.causes)
+
+
 def is_top_spin(spin_axis_deg: float | None) -> bool:
     """True for a spin axis of more than 90 degrees from back spin (vision-frames.md, section
     8.3): a top spin."""
@@ -388,7 +441,9 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     axis. A measured spin (``"pattern"``, Vision 8) has the best status ``measured``, except a
     top spin (a spin axis of more than 90 degrees from back spin, section 8.7.1): a full swing
     or a chip does not give it, thus its two values have the best status ``estimated``.
-    ``None`` or ``method`` ``"none"``: no spin values.
+    ``None`` or ``method`` ``"none"``: no spin values. With the cause ``spacing_ambiguous`` (issue
+    #415) the two values have the status ``none``: the model uses the ball speed, and a
+    measured spin uses the time between the flashes (also for its number of turns).
     """
     if spin is None or spin.method not in ("model", "pattern"):
         return q
@@ -396,6 +451,8 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     axis_best: ValueStatus = "none" if spin.method == "model" else "measured"
     if spin.method == "pattern" and is_top_spin(spin.spin_axis_deg):
         rate_best = axis_best = "estimated"
+    if _has_spacing_cause(q):
+        rate_best = axis_best = "none"
     values = dict(q.values)
     values["spin_rate_rpm"] = shot_value(
         "spin_rate_rpm", spin.spin_rate_rpm, spin.spin_rate_sigma_rpm, spin.method, rate_best
@@ -471,6 +528,10 @@ def with_club(
       ``club_epipolar``, ``club_no_lens``, ``club_non_finite``). The text is
       ``ClubResult.text``.
 
+    The cause ``spacing_ambiguous`` of ``quality`` (issue #415) also limits the club speed to
+    ``none``: the club step selects the club images and their flash numbers with the launch
+    time of the fit.
+
     Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
     """
     if club is None:
@@ -501,6 +562,8 @@ def with_club(
     for cause in causes:
         if rank[cause.best] < rank[best]:
             best = cause.best
+    if _has_spacing_cause(q):
+        best = "none"
     method = club.method if club.method != "none" else None
     values = dict(q.values)
     values["club_speed_mps"] = shot_value(
@@ -676,7 +739,8 @@ def flags_of(
     ``club_scale_known``: the calibration gives the scale uncertainty of the club points (the
     argument ``scale_known`` of ``with_club``).
     ``rival_check``: the check of the rival assignments (issue #231): if
-    ``count_independent``, ``few_ball_images`` does not limit the status.
+    ``count_independent``, ``few_ball_images`` does not limit the status. An ambiguous flash
+    spacing of the fit (issue #415) limits it in each case.
     ``spin``: the spin of step 7 (``SpinResult``), or ``None`` (no spin step). For a measured
     spin (method ``pattern``) the flag ``saturated`` does not limit the spin rate and the spin
     axis, and the flag ``spin_few_flashes`` examines ``SpinResult.flashes_used`` (issue #307).
@@ -745,13 +809,23 @@ def flags_of(
         positions is not None and positions.ambiguous
     )
     n_positions = int(fit.n_positions) if fit is not None else 0
-    if (fit_ok and n_positions < settings.flag_positions_min) or ambiguous:
+    spacing = _spacing_ambiguous(fit)
+    if (fit_ok and n_positions < settings.flag_positions_min) or ambiguous or spacing:
         limited = ambiguous and not count_independent(association, positions, rival_check)
+        few_limits = _limits((BS, VLA, HLA), "estimated") if limited else {}
+        if spacing:
+            # Issue #415: the limits of the cause ``spacing_ambiguous``. The club speed only if the
+            # club step gave one (it then used the launch time of the fit).
+            few_limits.update(_limits((BS, SR, SA), "none"))
+            if fit_ok and club_method != "none":
+                few_limits[CS] = "none"
         out.append(
             FlagResult(
                 "few_ball_images",
                 n_positions,
-                (
+                _spacing_text(fit)
+                if spacing and fit is not None
+                else (
                     "The flash numbers of the ball images are not certain."
                     if limited
                     else "The flash numbers of the ball images are not certain. The values "
@@ -759,7 +833,7 @@ def flags_of(
                 )
                 if ambiguous
                 else f"The fit uses {n_positions} ball positions.",
-                _limits((BS, VLA, HLA), "estimated") if limited else {},
+                few_limits,
                 _factors((BS, VLA, HLA, SR, SA), 0.9),
             )
         )
@@ -1036,11 +1110,13 @@ def with_flags(q: Quality, flags: tuple[FlagResult, ...]) -> Quality:
 
 __all__ = [
     "FLAG_NAMES",
+    "SPACING_CAUSE",
     "GOOD_CONFIDENCE",
     "FlagResult",
     "LAUNCH_KEY",
     "LIMITS",
     "Limit",
+    "ambiguity_reasons",
     "causes_of",
     "club_overlap_flashes",
     "count_independent",
