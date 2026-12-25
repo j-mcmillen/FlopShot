@@ -19,7 +19,16 @@ Related documents:
 
 ## 2. Status
 
-**Status: the code exists (11 December 2026).** The capture app is in `software/host`: the code of milestones 1 to 4 and 6 is on the main branch, and also the tee watcher (issues #53 and #54), the OpenGolfSim output (section 10.2) and the shot browser. All tests use the simulated controller and the test cameras. No person operated the app with the board or with the real cameras: that is milestone 5.
+**Status: the code exists (24 December 2026).** The capture app is in `software/host`: the code of milestones 1 to 4 and 6 is on the main branch. These functions are also on the main branch:
+
+- the tee watcher (issues #53 and #54, section 7.3);
+- the live analysis: it calculates the shot data of each shot after the capture (issue #90, section 16.1). The main window and the shot browser show the shot data. It does not use the camera calibration and the session calibration of a real session yet (issue #411, section 16.1);
+- the OpenGolfSim output (section 10.2);
+- the calibration window, with the session calibration and the camera calibration (section 10.2);
+- the shot browser, with the labelling view, the image labels from the detector, the VLM labels and the review queue (section 10.2);
+- the firmware update (section 10.2).
+
+All tests use the simulated controller and the test cameras. No person operated the app with the board or with the real cameras: that is milestone 5. Some tools ran with hardware. On 12 December 2026, the firmware update tool loaded firmware 0.6.0 on the controller board, and the link check tool ran one time with the controller board alone ([firmware README](../firmware/README.md), section "First run on hardware"). The camera probe ran with the two real cameras on 11 December 2026, but it got no real frame: it set the flag of Focus that stops the frames of these cameras. On 12 December 2026, only its list of the cameras (`--list`) ran. Thus the measurements of the full probe are not available (issue #26).
 This document changes with the code. A change of the design goes through a pull request with a review.
 
 ## 3. Scope
@@ -80,6 +89,26 @@ flowchart LR
 | Simulated controller | A program that operates as the controller (issue #25). The tests and the developers use it when no hardware is available. |
 
 The real cameras operate in stream mode by default. The option `--camera-mode trigger` of `flopshot` and `flopshot-record` opens them in trigger mode: then the controller triggers each frame. Use it only with cameras that have the hardware trigger (camera probe, issue #26). Only trigger mode gives the watch frames and the watch flashes of the tee watcher (section 7.3). Stream mode has no watch frames and no watch flashes. The simulator (`--sim`) always uses its test cameras in trigger mode.
+
+The start of `flopshot` (issue #422, `flopshot/ui/connection.py`, `flopshot/ui/connection_page.py`, `run_app` in `flopshot/ui/app.py`):
+
+- With `--sim`, `--port` or `--tcp`, the app uses that controller. It shows no connection page and does not change the stored connection.
+- Without these options, the app shows the connection page (section 10.2) with the stored connection selected. The app stores the selection of the user, then opens the main window. If the user closes the page, or pushes Ctrl+C in the console while the page is open, the app ends with exit status 0: no window opens and no session starts. If the stored connection is damaged, the app writes a warning in the log and shows the page without a stored connection.
+- `--camera-a`, `--camera-b`, `--camera-mode` and `--no-cameras` have priority over the selection of the page, for this run only. The page shows these options as fixed fields (section 10.2). The app stores the selection of the page, not these options. After it applied the options to the selection, the app examines the result again: camera A and camera B must not be the same device. If there is a fault, the app shows a text and ends with exit status 1: it stores nothing and no session starts.
+- The lists of the serial ports and of the cameras come from the system. To make them, the app opens no port and no camera. The page opens the cameras only while the user shows the live images (section 10.2), and it closes them before the main window opens.
+- The app does not arm at the start (section 9): the page sends nothing to the controller, and the start of a session sends no arm command.
+
+The stored connection is in the preference store (on Windows the file `%APPDATA%\FlopShot\capture.ini`):
+
+| Key | Value |
+| --- | --- |
+| `connection/controller` | `sim`, `serial` or `tcp`. No key: nothing is stored. |
+| `connection/port` | The name of the serial port, for example `COM5` |
+| `connection/port_usb_id` | The USB numbers of that port at the time of the save, for example `303A:1001`, or empty. If the port has other USB numbers later, the page can give a warning: possibly a different device has the name of the port. |
+| `connection/tcp` | `HOST:PORT` |
+| `connection/camera_a`, `connection/camera_b` | The serial number or the path of the camera (a valid text for `--camera-a`), or empty: the camera comes from the order of the list |
+| `connection/camera_a_kind`, `connection/camera_b_kind` | `usb-serial` or `usb-path`, or empty |
+| `connection/camera_mode` | `stream` or `trigger` |
 
 The real cameras (OpenCV camera layer, `flopshot/cameras/opencv_layer.py`; status 11 December 2026):
 
@@ -326,11 +355,12 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 
 - The app does not arm the strobe at the start. The user starts a session, then pushes the Ready key or the Ready button.
 - The app arms with `ready <seconds>` (normal arm). The arm time is a setting: default 300 s, maximum 600 s.
-- While the strobe is armed, the Ready key (R) and the Ready button send `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms. Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, the other keys do not extend the arm time. Then each key that the user pushes in the main window extends it.
+- While the strobe is armed, the Ready key (R) and the Ready button send `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms.
+- Each other key and each other button of the main window, but not Stop, sends `ready extend <seconds>` while the app's arm is on (the extend-only command, protocol version 5, controller link section 10). This command extends a normal arm that runs. It never arms. With firmware of protocol version 4 or less, the app does not send it: then only the Ready key and the Ready button extend the arm time.
 - After a record that the app judges to be a real shot, the app sends `ready auto <seconds>` (automatic extension). A real shot: the checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` pass (section 13). A record without a moving ball does not extend the arm time.
 - The firmware refuses an automatic extension when the last key of the user is more than `auto_limit_s` ago (default 3600 s, owner decision). The app shows the time that remains.
 - A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
-- A user extension is the same command as a normal arm. If the controller is in IDLE when it arrives, the controller arms. Thus only the Ready key and the Ready button extend (the decision above). Section 9.1 gives the guards of the arm manager.
+- The user extension of the Ready key (`ready <seconds>`) is the same command as a normal arm. If the controller is in IDLE when it arrives, the controller arms. Thus only the Ready key and the Ready button send it. The app never sends it in place of `ready extend`. Section 9.1 gives the guards of the arm manager.
 - Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
 - The Stop key (Esc) and the Stop button send `stop` immediately (owner rule: `stop` always goes at once). `stop` does not wait for an arm command, for the tee watcher settings before an arm, or for a command that waits for its acknowledgement. They send no user extension before or after `stop`. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
 - A `stop` during a flash sequence acts at the end of the sequence (12.3 ms or less with the default 8-flash pattern of firmware 0.6.1). Because the shot task of the firmware has a higher priority than the console, the `ack` of a `stop` during a shot can arrive before or after the shot lines and the `state` record `idle`. The core and the arm manager accept both orders.
@@ -351,7 +381,7 @@ The arm manager is part of the core (`core/arm.py`). It applies the rules above.
 
 The path of the commands:
 
-- The arm manager is the only part of the app that sends `ready`, `ready auto` and `ready bench`. It has its own link object (`ArmLink`). This object accepts only these three commands, with 1 s to 600 s. The other parts of the core use `SafeLink`. `SafeLink` refuses all arm commands.
+- The arm manager is the only part of the app that sends `ready`, `ready extend`, `ready auto` and `ready bench`. It has its own link object (`ArmLink`). For the arm, this object accepts only these four commands, with 1 s to 600 s. The other parts of the core use `SafeLink`. `SafeLink` refuses all arm commands.
 - The arm manager sends `stop` in a job thread of its own, through `SafeLink` (owner rule: `stop` always goes at once). The arm commands and the tee watcher settings before an arm go in the arm job thread. The link client writes each line at once: only the wait for the acknowledgement takes time, so `stop` never waits for another command. The order on the wire: an arm job waits until the core has the result of each `stop` on its way (a maximum of 2 s, then the arm command does not go), and it checks the rules again with the send lock of the `ArmLink` held, just before the send.
 - A test reads the source code. Only `core/arm.py` can contain the text of an arm command.
 - The user interface never sends a link command. It sends commands to the core.
@@ -388,8 +418,14 @@ Session start:
 Extensions:
 
 - The app extends only an arm that it started (the app's arm). Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it. The arm is no longer the app's arm after `stop`, a fault or a lost link. An arm that the controller confirms while a stop waits is not the app's arm either. Then only the Ready key arms or extends.
-- Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, only the Ready key and the Ready button send a user extension. The user interface still sends "user activity" before the command of each key and each button of the main window. The arm manager ignores it: no extension, and no change of the arm time or of the time of the last user extension.
-- If an extension waits in the queue, the arm manager does not add one more. After Stop, the next Ready always sends a new command, also when an extension is still on its way. A Ready after Stop, before the controller confirmed the stop, is an arm from IDLE, not an extension: the tee watcher settings go after the stop, then the arm command.
+- The user interface sends "user activity" before the command of each key and each button of the main window, but not for Stop. No timer, record, watch frame or status update sends it. If the controller has protocol version 5 or more, the arm manager then sends `ready extend <seconds>` with the arm time setting. It does this only for the app's arm, only while the controller is armed in a normal arm, and only when no stop waits. In all other conditions it sends nothing and shows no message, because the user did not ask for an arm.
+- The fallback: if the controller has protocol version 4 or less, the arm manager ignores the user activity. No command goes, and the arm time and the time of the last user extension do not change.
+- An extend-only command that the controller accepted sets the time of the last user extension, as the Ready key does. It does not change if the arm is the app's arm.
+- If the controller refuses the extend-only command (for example because it disarmed while the command was on its way), the app shows this as information. It does not arm, it does not send `ready` in its place, and it does not send `stop`.
+- If the `ack` of an extend-only command does not arrive, the extension is possibly done, but the command cannot have armed. If the app shows an arm of the same arm session, it shows the strobe as armed until the end of the possible new arm time, with `unconfirmed` true. The time of the last user extension does not change. If the arm session ended meanwhile, the state stays "idle". The app does not send the command again by itself.
+- If the `ack` of an extend-only command shows a new arm all the same, the app sends `stop` at once. It does the same if a `state` record shows an arm after `idle` while the answer to an extend-only command is missing and the user did not push Ready after it. An arm that comes while a Ready command is in the queue or on its way is the arm that the user asked for: it gets no `stop` for this reason, also if one more key came after the Ready. A restart of the controller and a lost link end the wait for the answer: a later arm is then not an arm by that extension.
+- The Ready key also sends the user activity first. An extend-only command that still waits in the queue does not go: `ready <seconds>` goes in its place, because the user pushed Ready. If it is on its way already, the two commands go one after the other.
+- If an extension of the user waits in the queue, the user activity does not add one more, and one more Ready does not add a second `ready`. After Stop, the next Ready always sends a new command, also when an extension is still on its way. A Ready after Stop, before the controller confirmed the stop, is an arm from IDLE, not an extension: the tee watcher settings go after the stop, then the arm command.
 - The firmware refuses an automatic extension in IDLE. If the `ack` of an automatic extension shows a new arm all the same, the app sends `stop` at once.
 - The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app calculates it from the time when it sent the user extension. The app shows it.
 
@@ -398,8 +434,9 @@ Guards at the send. The arm manager sends the commands in its own job thread. Ju
 - The refusals below apply to each arm command.
 - No arm command goes while a stop waits for the confirmation of the controller, or while a `stop` is on its way.
 - The last check is done with the send lock of the `ArmLink` held: an arm command that waits there for the acknowledgement of `ball present` does not go after a `stop`.
-- An automatic extension goes only for the same arm session that it was queued for (the arm session changes at each disarm), only for the app's arm, and only while the controller is armed.
+- An automatic extension and an extend-only command go only for the same arm session that they were queued for (the arm session changes at each disarm), only for the app's arm, and only while the controller is armed.
 - A user extension goes only for the same arm session that it was queued for. A user extension that waited (for example behind a `ball present` that waits for its acknowledgement) never goes as a plain `ready` into an arm session that ended or a new one: from IDLE it would arm without the tee watcher settings. The Ready key means arm: if the arm session ended without a stop after the key (for example at the end of the arm time), the arm manager arms from IDLE in its place, with the tee watcher settings first. If a stop came after the key, the stop wins: nothing arms, and the app tells the user to push R again.
+- An extend-only command also goes only if the controller still has protocol version 5 or more. If its arm session ended, it does not go, and no arm goes in its place.
 - The Ready key always means "arm": a Ready command that waits also goes after the end of the arm time.
 
 Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
@@ -421,7 +458,7 @@ Refusals: the app does not arm, and it tells the user why, in these conditions:
 Stop:
 
 - The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager sets the stop intention, removes the arm commands and the `trig` commands that wait in the queue, and sends `stop` at once in its own job thread. The tee watcher settings of an arm job stop before their next `set`.
-- An arm command that was on its way when `stop` came "crossed" the stop: it can reach the controller after `stop`. If it was possibly done (an ok acknowledgement or no answer), the arm manager sends `stop` again and the arm is not the app's arm. Until the result of the crossing command, the stop intention stays, also after the acknowledgement of the first `stop`: the state is "stopped" (a doubt shows as armed). If the Ready key ends the stop intention meanwhile, the crossing command is what the user wants: no second `stop`.
+- An arm command that was on its way when `stop` came "crossed" the stop: it can reach the controller after `stop`. If it was possibly done (an ok acknowledgement or no answer), the arm manager sends `stop` again and the arm is not the app's arm. Until the result of the crossing command, the stop intention stays, also after the acknowledgement of the first `stop`: the state is "stopped" (a doubt shows as armed). If the Ready key ends the stop intention meanwhile, the crossing command is what the user wants: no second `stop`. For an extend-only command that crossed the stop, the app also sends `stop` again, but its text does not say that the controller possibly armed, because this command cannot arm.
 - The setup preview always sends `stop` when it opens, also when the app shows "idle": an arm command can be on its way.
 - The stop stays until the controller confirms it: the `ack` of `stop`, a `state` record with `idle`, a restart of the controller, or the end of the arm time (2 s after the end, if no record tells it). Until then the state is "stopped". If the strobe can be armed, `armed` stays true.
 - A `stop` during a flash sequence acts at the end of the sequence (12.3 ms or less with the default 8-flash pattern of firmware 0.6.1). Because the shot task of the firmware has a higher priority than the console, the `ack` of a `stop` during a shot can arrive before or after the shot lines and the `state` record `idle`. The core and the arm manager accept both orders (issue #191).
@@ -611,6 +648,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 
 | Window | Contents |
 | --- | --- |
+| Connection | Only at the start of the app without `--sim`, `--port` and `--tcp` (section 5): the controller (simulated, serial port or TCP), camera A, camera B and the camera mode. The stored connection is selected. Refer to the list below. |
 | Start session | Name, players, current club, ball type, notes (location, light, setup). At the right: the mode of the session and the settings of the reference data (section 10.3). |
 | Reference data settings | The menu "Session", "Reference data settings...": the settings of the reference data of the running session, with the same fields as the start-session window. The window does not block the other windows. "Save" sends `SetReferenceSettings`. The settings apply to the next entries; the stored values do not change. A text that the user typed in the reference panel stays when its field stays. If the unit of a typed text changed, a message tells the user to check the typed values. If the field of a typed text goes, a message gives the text. |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
@@ -618,6 +656,20 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
 | Calibration | The menu "Tools", "Calibration...". Two tabs: "Session calibration" and "Camera calibration" (code `ui/calibration_window.py`). [The camera calibration](calibration.md), section 10.1, gives the details. When the window closes (the Close button, the close button of the title bar, or Esc), the app releases it: the window stops getting the events of the core, its job runner stops, and the window is deleted. Esc also sends `Stop()` one time, through the main window. A window that is closed during its camera calculation stays until the calculation ends (the menu item shows it again); then the app releases it, if it is not shown again (issue #345). The window reads the picture folder (`capture.json`) when the user stops typing in the folder field (0.4 s) or leaves the field, not at each key. It reads the calibration store one time for each refresh of the list. |
+
+The connection page (issue #422, `ui/connection_page.py`):
+
+- Controller: "Serial port" with the list of the ports (name, description, USB numbers) and Refresh, "Simulator" (not the firmware, test cameras) or "TCP" with the field `HOST:PORT`. At the first start no port is selected: the user selects it. If the stored port has other USB numbers than at the last start, the page shows a warning.
+- Cameras: a list for camera A and a list for camera B, and Refresh. Each entry has the name and the serial number or the path of a camera. If two cameras have the same serial number, their entries have the path. A camera with no serial number and no path cannot be selected. The entry "automatic" uses the sequence of the devices; this sequence can change after a restart, and then A and B can change places. A thread makes the list, because it can take some seconds. The page shows "Searching for the cameras..." during that time. The status line then shows the number of the cameras and the errors of the list (the tooltip has all of a long text).
+- A stored port or camera that is not in the lists stays selected and has the text "not connected". The page does not replace it. If the system did not give the PnP data (the serial numbers and the USB location paths) or no list at all, the page cannot know if a camera is connected: the camera then has the text "not known if connected", and the status line tells that the identity of the cameras is not known at this time, or that there is no list.
+- The options of the command line. A field that `--camera-a`, `--camera-b` or `--camera-mode` fixes shows the value of the option and the text "from the option --camera-a" (`--camera-b`, `--camera-mode`). The user cannot change it. "Exchange A and B" is off while `--camera-a` or `--camera-b` is given, because the device of the option cannot go to the other camera. The live images use the cameras of the options and the value of `--camera-stream-focus`, as the session does. The stored value of a fixed field does not change. One exception: if the user selects the stored device of the fixed camera for the other camera, the stored value of the fixed camera becomes "automatic", because one device cannot be stored two times. Connect refuses the same device for camera A and camera B also when an option gives it. The page can find that two different texts (a serial number and a path) are of one device only when the list of the cameras has that device.
+- With `--no-cameras`, the lists of the cameras, Refresh, "Exchange A and B" and the live images are off, with the text "The cameras are off: from the option --no-cameras". The page does not make the list of the cameras and opens no camera. The stored cameras stay stored.
+- "Exchange A and B" gives camera A the device of camera B, and camera B the device of camera A. With "automatic", it selects the devices that the sequence gives at that time.
+- "Show the live images (opens the cameras)" is off at the start. While it is set, the page has the two cameras open in stream mode. It shows the frames without the stored rotation. It closes a camera before it opens the next one after a change of the selection, the exchange or Refresh. A camera that does not open shows the reason in its image area; Refresh tries again.
+- The page closes only after the cameras are closed (Connect, Close, Esc, the close button of the window and Ctrl+C in the console). Thus the session can open them. If a camera does not close in 10 s, the page tells the user to disconnect the USB cable of the cameras, and it continues to wait. If the user closes the window or pushes Ctrl+C during the wait of Connect, the app ends as with Close.
+- Camera mode: Stream (no watch frames, thus no tee watcher and no session calibration) or Trigger (the controller triggers the cameras).
+- With "Simulator", the cameras and the camera mode are not enabled. The page keeps their selection.
+- Connect is the default button. It examines the selection: an error shows a text and the page stays open. The page opens no port, sends nothing to the controller and never arms.
 
 The tabs of the settings window:
 
@@ -778,7 +830,7 @@ The commands of the core: `SetMode`, `SetReferenceSettings`, `EnterReference` (v
 
 The keys operate when the main window has the focus and no text field of the main window is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
 
-Until firmware issue #50 (a command that only extends the arm time) is done, only R and the Ready button extend a normal arm. The core ignores the user activity for the arm. The automatic extension after a real shot stays (section 9).
+With firmware 0.7.0 or later (protocol version 5), the user activity extends the arm time while the app's normal arm runs. With older firmware, the core ignores the user activity for the arm: only R and the Ready button extend a normal arm. The user activity never arms. The automatic extension after a real shot stays (section 9).
 
 Rules for Esc (safety):
 
@@ -814,7 +866,9 @@ Rules for Esc (safety):
 
 A held key sends its command one time. Esc is different: a held Esc sends `stop` for each repeat of the key.
 
-Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
+Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes. While the connection page is open, Ctrl+C has the same effect as the button Close of the page: the cameras close and the app ends with exit status 0.
+
+The command `flopshot-app` (Windows: a program with no console, `flopshot.gui`) starts the same app with the same options as `flopshot`. It has no Ctrl+C. If the start fails (an argument error, an exception or an exit status that is not 0), a message window shows the reason, because no terminal shows it.
 
 ### 11.1 Keys of the labelling view
 
@@ -910,6 +964,7 @@ The check set has a version number. A change of a check increases it (shot recor
         uv.lock
         README.md
         src/flopshot/
+            gui.py         start with no terminal (flopshot-app)
             link/          serial port, record parser, requests, clock relation
             cameras/       camera interface, OpenCV camera layer, test camera layer, camera probe
             core/          assembler, checks, session, labels, arm manager, tee watcher flow,
@@ -930,7 +985,7 @@ The check set has a version number. A change of a check increases it (shot recor
             benchmark/     benchmark of the analysis (flopshot-benchmark)
         tests/
 
-- Only the package `ui` imports Qt. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
+- Only the package `ui` imports Qt. One exception: `gui.py` imports Qt in a function, only when it shows a message window. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
 - The firmware update (issue #195): `flopshot.firmware` checks a merged firmware file (`inspect_image`) and loads it (`update_firmware`), with the command `flopshot-firmware-update`. It refuses the update while the strobe is armed or a session runs, and also without a `hello` record, except for a silent USB Serial/JTAG port of the ESP32-S3 (USB 303A:1001: the recovery case). It sends `stop` (only after a `hello` record), releases the port, runs esptool in a separate process, and compares the version of the new `hello` record with the version of the file. It sends only `info`, `clock`, `status`, `shot` and `stop`. The host README (section "Firmware update") has the details. The settings tab of the app uses the same module (issue #195, part 2).
 - The test camera layer gives frames from files. The tests and the simulated controller use it.
 - The session player (`sim/play.py`, task V2-T7, issue #131) plays the records of a synthetic session as live shots: `flopshot-record --sim --play <session folder>` and `flopshot --sim --play <session folder>`. It is a part of the simulated controller and of the test cameras. It is not available without `--sim`: the tools refuse `--play` with `--port` or `--tcp`. The rules of the arm and of the ball gate (sections 7.3 and 9) do not change: the simulated controller starts a played shot only while it is armed, in READY, and with the ball gate open when the gate applies.
@@ -998,14 +1053,14 @@ Rules (owner decisions of 11 December 2026):
 
 | Item | Issue |
 | --- | --- |
-| Can OpenCV set the trigger mode and get uncompressed frames from the cameras? | #26 |
+| Can OpenCV set the trigger mode and get uncompressed frames from the cameras? Answered in part with the 0C45:636D cameras (11 December 2026): the uncompressed mode YUY2 1280 x 800 at 10 fps gives frames, and OpenCV sets the flag of Focus that stops the frames. Open: the next two rows. | #26 |
 | Is Focus Auto the trigger mode of the 0C45:636D cameras? Focus Auto stops the frames (measured on 11 December 2026). A test with a trigger signal must show a frame for each trigger. | #26 |
 | Can a backend give the raw data of the 0C45:636D cameras? CAP_MSMF gave no frames; CAP_DSHOW gives BGR (section 5). | #26 |
 | Time from the camera trigger to the frame on the computer | #26 |
-| How to identify camera A and camera B | #26 |
-| Speed of the controller link for the dump | #27 |
+| How to identify camera A and camera B. Answered in part: the options `--camera-a` and `--camera-b` give the USB serial number or a device path of each camera; without them, the app uses the sequence of the devices (`flopshot/cameras/assignment.py`). Open: only one of the two cameras of the owner has a serial number. The identity of the other camera is its USB port, and it changes when the camera moves to a different port. Without the options, the sequence of the devices can change after a restart of the app: then A and B can change places. The app does not store the selection. | #26, #422 |
+| Speed of the controller link for the dump. Measured on 12 December 2026 with the controller board alone (firmware 0.6.0): 10 s of radar data in 12.0 s (291 kB/s). The limit is 16 s (controller link, section 7.6). This is one run on one computer. Open: the other checks of issue #27 with the board. | #27 |
 | A test with two frames for each shot (club frame and ball frame), and a flash pattern with different intervals. Do it only if one frame shows overlap problems in stage 3. | #42 |
-| Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. | #24 |
+| Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. Answered for Windows (driver `usbser.sys`, 12 December 2026): with DTR 0 and RTS 0 it does not. Open: Linux and macOS are not measured. | #24 |
 | Distance from the ball to the microphone, for the sound delay | Milestone 5 |
 | The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s, 4 s) | #28, then milestone 5 |
 | The time window in stream mode (0 ms to 1000 ms after the camera trigger). The frame time is the time when the frame arrives on the computer. If the camera sends a frame later than the end of its exposure, a window that starts at 0 ms can select the frame before the flashes. The window start can need the measured delay. | Milestone 5, camera probe (#26) |

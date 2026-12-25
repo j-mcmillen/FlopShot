@@ -9,7 +9,8 @@ not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us
 (``MIC_BLANK_SPECS``, controller-link.md section 9.1). Firmware 0.6.1 (protocol 4, section
 9.5) adds ``mic_blank`` and changes three defaults: 8 flashes, 1750 us apart, and
 ``mic_blank_after_us`` 0. The simulators of protocol 3 and 2 keep the flash pattern of their
-firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``).
+firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``). Protocol 5 (firmware 0.7.0) has the
+settings of protocol 4.
 """
 
 from __future__ import annotations

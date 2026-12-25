@@ -1181,15 +1181,20 @@ class Core:
             self.error(f"camera_{camera}", ev.text)
 
     def _camera_known(self, camera: CameraId, detail: dict[str, Any]) -> None:
-        """session.json ``cameras``: the identity and the settings at the first connect."""
-        if camera in self._camera_devices:
-            return
-        device = detail.get("device")
-        self._camera_devices[camera] = (
-            CameraDevice(device.get("name"), device.get("path"), device.get("serial"))
-            if isinstance(device, dict)
+        """session.json ``cameras``: the identity and the settings at the first connect. The
+        check of the camera calibration uses the device of each connect (issue #422)."""
+        raw = detail.get("device")
+        device = (
+            CameraDevice(raw.get("name"), raw.get("path"), raw.get("serial"))
+            if isinstance(raw, dict)
             else None
         )
+        changed = self.calibration.keep_device(camera, device)
+        if camera in self._camera_devices:
+            if changed:  # another device than at the connect before
+                self.calibration.on_camera_settings()
+            return
+        self._camera_devices[camera] = device
         self.controls.first_settings(camera, detail.get("settings"))
         self._write_session_cameras()
         self._check_rotations()
@@ -1476,9 +1481,7 @@ class Core:
         elif isinstance(c, cmd.Ready):
             self.arm.ready()
         elif isinstance(c, cmd.UserActivity):
-            # Owner decision 1: no effect on the arm until firmware issue #50 (an
-            # extend-only command). Only Ready extends a normal arm.
-            return
+            self.arm.user_activity()  # extends only (protocol 5): it never arms
         elif isinstance(c, cmd.BenchArm):
             self.arm.bench(c.seconds, c.confirmed)
         elif isinstance(c, cmd.AcknowledgeFault):

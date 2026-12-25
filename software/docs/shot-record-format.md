@@ -55,6 +55,8 @@ The data root is a folder on the local disk of the capture computer. The default
 ### 4.1 Names
 
 - **Session folder:** `YYYY-MM-DD_hhmmss_<name>`. The date and the time are the local time of the computer at the start of the session. `<name>` is the session name with lower-case letters, digits and hyphens only. The maximum length of the name is 40 characters.
+  - If the data root has a folder with this name, the app adds `-2` to `<name>`, for example `2026-12-20_143005_driver-tests-2`. If that name is also used, the app adds `-3`, and so on. It uses the first name that is free. The largest number is 999: if that name is also used, the app does not make the session.
+  - The maximum length of 40 characters includes the added part. If necessary, the app removes characters from the end of `<name>` before it adds the number, and also the hyphens that are then at the end.
 - **Record folder:** `<number>_<kind>`. `<number>` has 4 digits, starts at 0001 in each session and increases by 1 for each record. `<kind>` is `shot` or `missed`. If a session has more than 9999 records, the number has more digits.
   - The app gives the number when the record starts: at the first line of a shot, or when the user pushes the missed-shot key. At that time, the app makes the empty folder `<number>_<kind>.partial`. Thus the number is on the disk from the start. The app does not use a number again, also if a record stays `.partial`. The app does not use a number that has a folder of the other kind.
 - **Files of the app:** lower-case letters, digits, hyphens and underscores. Exception: the names of the orphan files contain the capital letters `T` and `Z` of the time (section 6.4).
@@ -1055,6 +1057,7 @@ Fields:
 | `reasons` | list | The reasons of the status. Each: `level` (`"refuse"` or `"warning"`), `code`, `text` (plain words), `picture` and `camera` (or `null`). |
 | `optics` | object | `state`: `"final"` (infrared filters installed and focus locked) or `"provisional"`; `note`: a text |
 | `rotation` | object | `a` and `b`: the rotation of the camera layer of the pictures (section 5.4). The value is `0` or `180`; a reader refuses a file with another value. The calibration is valid only for frames with the same rotation. |
+| `devices` | object | Optional (issue #422). `a` and `b`: the identity of the camera at the pictures, or `null` if it is not known. An identity has `kind` (`"usb-serial"`: `value` is the USB serial number; `"usb-path"`: the camera has no serial number and `value` is its path), `value` and `name` (only for the reader, not compared). The values come from the same source as `cameras.<x>.device` (section 5.4). A file from before this field does not have it: a reader accepts the file with a warning. |
 | `board` | object | The board: `kind` (`"charuco"`), `cols`, `rows`, `square_m`, `marker_m`, `dictionary`, `legacy`, `margin_m` |
 | `distortion_model` | text | `"radial3"` (k1, k2, p1, p2, k3) or `"radial2"` (k3 = 0) |
 | `cameras` | object | `a` and `b`: `fx_px`, `fy_px`, `cx_px`, `cy_px`, `dist` (5 values: k1, k2, p1, p2, k3), `width_px`, `height_px` (the values of `CameraModel`, [vision design](vision-design.md), section 6.5); the quality numbers `rms_px`, `max_px`, `rms_inner_px`, `rms_outer_px`, `sigma` (standard deviations of the lens values), `views`, `corners`, `coverage` (corners in each cell of a grid over the image, top row first), `coverage_fraction` |
@@ -1067,7 +1070,7 @@ Fields:
 
 `active.json` of the calibration store: one JSON object with one field, `calibration_id` (text): the identifier of the active camera calibration, never a path. The file of that identifier must be in the store. A reader refuses a value that is not an identifier (the form above, nothing more).
 
-A program that uses the calibration for frames compares `rotation` and `width_px`, `height_px` with the rotation (section 5.4) and the size of the frames, and does not use the calibration when they are different.
+A program that uses the calibration for frames compares `rotation` and `width_px`, `height_px` with the rotation (section 5.4) and the size of the frames, and does not use the calibration when they are different. It also compares `devices` with the cameras: the rules are in [camera calibration](calibration.md), section 10.1.
 
 ## 7. Club names
 

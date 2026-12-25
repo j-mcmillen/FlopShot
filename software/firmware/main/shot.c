@@ -1254,7 +1254,7 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
 {
     settings_t s;
     settings_get(&s);
-    bool user = (kind != STROBE_READY_AUTO);
+    bool user = (kind != STROBE_READY_AUTO);   /* 'ready' and 'ready extend' (0.7.0) are user extensions */
     xSemaphoreTake(s_rec_mx, portMAX_DELAY);
     uint32_t granted = 0;
     const char *why = strobe_extend(seconds, user, s.auto_limit_s, &granted);
@@ -1286,33 +1286,20 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
 }
 
 /* The texts of cmd_ready() name these limits as literal numbers. A change of a limit stops the build here: change
- * the text with it. */
-_Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600, "cmd_ready: the text names 1 to 600 s");
+ * the text with it. The texts of strobe_ready_parse() have their assert in strobe_logic.c. */
 _Static_assert(STROBE_BANK_NORMAL_MIN_MV == 13000 && STROBE_BANK_MAX_MV == 15800,
                "cmd_ready: the text names 13.0 V and 15.8 V");
 
 static int cmd_ready(int argc, char **argv)
 {
+    /* The form and the arm time: a pure function with host tests. Do not read argv here. */
     strobe_ready_kind_t kind = STROBE_READY_NORMAL;
-    int next = 1;
-    if (argc >= 2 && strcmp(argv[1], "bench") == 0) {
-        kind = STROBE_READY_BENCH;
-        next = 2;
-    } else if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
-        kind = STROBE_READY_AUTO;
-        next = 2;
-    }
-    if (argc > next + 1) {
-        return refused("Too many arguments. Use: ready [seconds], ready bench [seconds] or ready auto [seconds].");
-    }
     uint32_t seconds = STROBE_ARM_DEFAULT_S;
-    if (argc == next + 1 && !settings_parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, &seconds)) {
-        return refused("The arm time must be a whole number of seconds from 1 to 600.");
-    }
+    const char *why = strobe_ready_parse(argc, argv, &kind, &seconds);
+    if (why != NULL) return refused(why);
     if (s_task == NULL) return refused("The sequencer did not start.");
     strobe_mode_t mode = (kind == STROBE_READY_BENCH) ? STROBE_MODE_BENCH : STROBE_MODE_NORMAL;
     strobe_arm_info_t info;
-    const char *why = NULL;
     xSemaphoreTake(s_mx, portMAX_DELAY);
     strobe_ready_action_t act = strobe_ready_decide(s_state == SQ_IDLE, s_ready_mode, kind, &why);
     if (act == STROBE_READY_DO_ARM) {
@@ -1624,8 +1611,9 @@ void shot_register_commands(void)
 {
     const esp_console_cmd_t commands[] = {
         { .command = "ready", .help = "ready [seconds] | ready bench [seconds]: arm and wait for shots (default 30 s, "
-                                      "maximum 600 s); while armed: ready [seconds] | ready auto [seconds] gives a "
-                                      "new arm time from now", .func = &cmd_ready },
+                                      "maximum 600 s); while armed: ready [seconds] | ready auto [seconds] | "
+                                      "ready extend [seconds] gives a new arm time from now (auto and extend never "
+                                      "arm)", .func = &cmd_ready },
         { .command = "stop", .help = "Disarm and stop the sequencer (always operates)", .func = &cmd_stop },
         { .command = "trig", .help = "Manual trigger (only in READY)", .func = &cmd_trig },
         { .command = "ball", .help = "ball | ball present | ball absent: the ball gate and the watch frames (0.5.0)",

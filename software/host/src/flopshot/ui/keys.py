@@ -5,9 +5,9 @@ commands for the core. Each action of a key or a button sends ``UserActivity()``
 (contract section 2), with one exception: Stop sends only ``Stop()``. A user extension
 before ``stop`` would delay the stop, and after ``stop`` it could arm again.
 
-Owner decision (milestone 4 fixes): until firmware issue #50 (a command that only extends),
-the core ignores ``UserActivity()`` for the arm. Only R and the Ready button (``Ready()``)
-extend the arm time. The UI still sends ``UserActivity()`` (the contract is unchanged).
+With firmware 0.7.0 or later (protocol 5, issue #50), the core extends the arm time for
+``UserActivity()`` while the app's normal arm runs. With older firmware, the core ignores it for
+the arm: only R and the Ready button (``Ready()``) extend. ``UserActivity()`` never arms.
 """
 
 from __future__ import annotations

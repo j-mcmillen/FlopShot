@@ -278,17 +278,18 @@ def test_arm_shots_extensions_and_esc(e2e: EndToEnd) -> None:
     assert e2e.window.image_pair.views["a"].has_image
 
     before = len(e2e.arm_lines())
-    e2e.key(K.Key_C)  # a key other than R: NO extension (owner decision 1, until #50)
+    e2e.key(K.Key_C)  # a key other than R: the extend-only command (issue #50)
+    e2e.wait(lambda: len(e2e.arm_lines()) > before, what="extension by a key")
     e2e.settle(0.5)
-    # NOTE: this assertion FAILS on the branch m4-fix-ui alone. The core of m4-ui-main still
-    # sends a user extension for UserActivity(); the core branch m4-fix-core makes
-    # UserActivity a no-op for the arm. The assertion passes after the merge of both.
-    assert len(e2e.arm_lines()) == before, "a key other than R extended the arm time"
-    e2e.key(K.Key_R)  # R while armed: UserActivity (no-op) + Ready: one extension
-    e2e.wait(lambda: len(e2e.arm_lines()) == before + 1, what="R extension")
-    assert e2e.arm_lines()[-1] == "ready 300"
+    assert e2e.arm_lines()[before:] == ["ready extend 300"], "one extension, no plain 'ready'"
+    assert e2e.ctl.armed and e2e.ctl.mode == "normal"
+    before = len(e2e.arm_lines())
+    e2e.key(K.Key_R)  # R while armed: UserActivity, then Ready
+    e2e.wait(lambda: "ready 300" in e2e.arm_lines()[before:], what="R extension")
     e2e.settle(0.3)
-    assert len(e2e.arm_lines()) == before + 1
+    # The extend-only command of the UserActivity goes first, or Ready drops it in the queue.
+    after_r = e2e.arm_lines()[before:]
+    assert after_r in (["ready 300"], ["ready extend 300", "ready 300"])
 
     e2e.key(K.Key_Escape)
     e2e.wait(lambda: e2e.sent()[-1] == "stop", 1.0, "stop at once")
