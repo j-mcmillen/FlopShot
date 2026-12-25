@@ -235,7 +235,9 @@ DETECTOR_NAME = "classic"
 #: the start stops early for an area that is not a chain (``overlap._outline_start``). 1.10.0
 #: (issue #327): step 13, the ball images in the light of the club head (``clublight.py``), only in
 #: a frame with a club; the observations of a frame without a club do not change. Faster steps
-#: 3a, 6a, 9, 10, 12 and 13 with the same bits (issue #323).
+#: 3a, 6a, 9, 10, 12 and 13 with the same bits (issue #323). A very bright ball at rest beside a
+#: saturated mat (issue #318, ``_background_saturated``): this rule can change an observation of a
+#: frame without a club, but only for approximately 3.7 times the designed strobe light or more.
 DETECTOR_VERSION = "1.10.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
