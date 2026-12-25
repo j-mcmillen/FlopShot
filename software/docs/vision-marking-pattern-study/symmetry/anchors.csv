@@ -1,4 +1,4 @@
-kind,distance_m,view,flash,club,spin_rpm,coarse_px_a,coarse_px_b,err_a_deg,err_b_deg,score_a,score_b,first,accepted,err_more_starts_deg,all_outcome,all_turned,all_flashes_used,from_outcome,from_turned,from_flashes_used
+kind,distance_m,view,view_flash,club,spin_rpm,coarse_px_a,coarse_px_b,err_a_deg,err_b_deg,score_a,score_b,first,accepted,err_more_starts_deg,all_outcome,all_turned,all_flashes_used,from_outcome,from_turned,from_flashes_used
 ideal,0.5,0,2,DR,3283.0,1935,275,0.029,0.064,0.9942,0.9899,b,True,,,,,,,
 real,0.5,1,1,SW,8132.0,275,2074,0.362,0.831,0.8555,0.8607,a,True,,,,,,,
 ideal,0.7,2,2,3W,4507.0,1239,1184,0.105,0.058,0.9875,0.9888,a,True,,,,,,,
