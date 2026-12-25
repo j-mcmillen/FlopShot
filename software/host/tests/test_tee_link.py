@@ -81,6 +81,7 @@ def test_shot_gate_and_dump_gated() -> None:
         ("ball absent", False),
         ("status", False),
         ("ready 300", True),
+        ("calframes 8", True),
     ],
 )
 def test_needs_arm_key(line: str, key: bool) -> None:

@@ -1,0 +1,105 @@
+"""The ball gate of the tee watcher and the calibration frames (issue #79, correction 10): while
+the state "session calibration" holds the gate, the tee watcher does not ask for ``ball present``.
+A request in the queue would always be refused at its send, but until then it refuses
+``calframes``. The rig of ``test_calibration_calframes.py``: the fake detector sees a still ball,
+so the rules of the tee watcher alone permit the opening."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from test_calibration_calframes import ALL, RUN, CalRig
+
+from flopshot.core import commands as cmd
+from flopshot.core.arm import TAG_CAL_FRAMES, TAG_GATE_OPEN
+
+
+@pytest.fixture
+def t(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CalRig:
+    rig = CalRig(tmp_path, monkeypatch)
+    # The presence check would end the state: here only the user ends it.
+    monkeypatch.setattr(rig.cal, "_presence_in_flight", True)
+    return rig
+
+
+def placed(t: CalRig, seconds: float = 1.5) -> None:
+    """Watch frames with a still ball until the tee watcher permits the opening."""
+    t.watch_frames(seconds)
+    t.now = t.rig.clock.now_ns() / 1e9
+    assert t.core.tee.may_open() == "" and t.core.tee.gate == "closed"
+
+
+def asked(t: CalRig, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Each call of ``ArmManager.ball_present``: the state "session calibration" at the call."""
+    calls: list[bool] = []
+    real = t.core.arm.ball_present
+
+    def ball_present() -> bool:
+        calls.append(t.cal.session_cal_active)
+        return real()
+
+    monkeypatch.setattr(t.core.arm, "ball_present", ball_present)
+    return calls
+
+
+def test_no_request_while_the_state_holds_the_gate(
+    t: CalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the end of the state the request comes at once, not after the time of a refusal."""
+    calls = asked(t, monkeypatch)
+    t.core.handle(cmd.SetSessionCalibrationState(True))
+    placed(t)
+    t.core.tee._gate_decision()
+    assert calls == [] and t.core.tee._present_refused_ns is None
+    assert not t.core.arm.gate_open_out
+    t.core.handle(cmd.SetSessionCalibrationState(False))
+    assert calls == [False] and t.core.arm.gate_open_out
+    t.rig.run_jobs()
+    assert t.sent().count("ball present") == 1
+
+
+def test_a_placed_ball_during_a_calibration_gives_no_request(
+    t: CalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From the start of the run to the solve job, with the ball "placed" before the start."""
+    calls = asked(t, monkeypatch)
+    t.core.handle(cmd.SetSessionCalibrationState(True))
+    placed(t)
+    t.run()
+    assert t.number() == 1
+    t.core.tee._gate_decision()
+    t.frames(t.start())
+    t.end()
+    t.state(gate="closed", watch=True)
+    t.watch_start(t.now + 0.1)
+    placed(t)
+    assert t.solves == [ALL] and calls == [] and "ball present" not in t.sent()
+
+
+def test_a_request_from_before_the_state_goes_first(
+    t: CalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``ball present`` is in the queue when the run starts: ``calframes`` is queued only after
+    that job is done (it is refused at its send), and no new request comes."""
+    jobs = t.rig.gate_jobs
+    t.core.handle(cmd.SetSessionCalibrationState(True))
+    placed(t)
+    calls = asked(t, monkeypatch)
+    t.core.handle(cmd.SetSessionCalibrationState(False))  # the request goes into the queue
+    assert [tag for tag, *_ in jobs.queued] == [TAG_GATE_OPEN] and calls == [False]
+    t.core.handle(RUN)
+    for _ in range(3):
+        t.core.tick()
+        assert t.cal._run is not None and t.cal._run.phase == "gate"
+        assert t.rig.arm_jobs.queued == []
+    assert t.core.arm.gate_open_out
+    t.rig.run_jobs()  # the gate jobs: ``ball present`` (refused at its send), ``ball absent``
+    t.core.tick()
+    assert t.cal._run is not None and t.cal._run.phase == "asked"
+    assert "ball present" not in t.sent() and not t.core.arm.gate_open_out
+    assert t.number() == 1 or [tag for tag, *_ in t.rig.arm_jobs.queued] == [TAG_CAL_FRAMES]
+    t.core.tee._gate_decision()
+    assert calls == [False]
+    t.rig.run_jobs()
+    assert t.number() == 1

@@ -12,6 +12,7 @@ import pytest
 
 from flopshot import __version__
 from flopshot.__main__ import environment_report, main
+from flopshot.buildinfo import git_commit
 
 EXAMPLE = (
     Path(__file__).resolve().parents[2]
@@ -28,6 +29,8 @@ def test_version_and_environment(capsys: pytest.CaptureFixture[str]) -> None:
     out = capsys.readouterr().out
     assert __version__ in out
     assert "time.time()" in environment_report()
+    # The commit of the app (issue #430): the same text as in the records.
+    assert f"Commit {git_commit() or 'not known'}" in out
 
 
 def _s24(text: str) -> np.ndarray:
