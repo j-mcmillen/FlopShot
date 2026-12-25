@@ -4,6 +4,7 @@
 #include "link_fmt.h"
 #include "radar_dsp.h"
 #include "cmdreq.h"
+#include "cal_logic.h"
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Worst-case line lengths (rule: every line has less than LINK_LINE_MAX characters).                          */
@@ -90,6 +91,23 @@ _Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must 
      + U32 + I64 + U32 /* 0.6.0 */ + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
      + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u))
 _Static_assert(FITS(SHOT_LINE_MAX), "the shot record must fit in one line");
+
+/* 0.8.0 (section 11.4): cal start, cal end, calframe. */
+#define CAL_START_LINE_MAX \
+    (LIT("{\"t\":\"cal\",\"ev\":\"start\",\"cal\":,\"frames\":,\"start_us\":,\"period_us\":,\"flash\":{\"count\":," \
+         "\"width_us\":,\"period_us\":},\"used\":,\"max\":,\"window_s\":}") + 9u * U32 + I64)
+#define CAL_END_LINE_MAX \
+    (LIT("{\"t\":\"cal\",\"ev\":\"end\",\"cal\":,\"frames\":,\"flashes\":,\"complete\":false,\"reason\":\"\"}") + 3u * U32 \
+     + LINK_TEXT_MAX)
+#define CALFRAME_LINE_MAX \
+    (LIT("{\"t\":\"calframe\",\"cal\":,\"frame\":,\"of\":,\"camera_us\":,\"flash_us\":[],\"flash_error\":\"\"," \
+         "\"flash\":{\"count\":,\"width_us\":,\"period_us\":,\"delay_us\":},\"camera_sync\":\"strobe\"," \
+         "\"flags\":{\"flashes_in_exposure\":false,\"shutter_timeout\":false,\"shutter_a_seen\":false," \
+         "\"shutter_b_seen\":false},\"bank_mv\":,\"bank_t_us\":}") \
+     + 7u * U32 + 3u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX)
+_Static_assert(FITS(CAL_START_LINE_MAX), "the cal start record must fit in one line");
+_Static_assert(FITS(CAL_END_LINE_MAX), "the cal end record must fit in one line");
+_Static_assert(FITS(CALFRAME_LINE_MAX), "the calframe record must fit in one line");
 
 /* ---------------------------------------------------------------------------------------------------------- */
 
@@ -416,4 +434,74 @@ void linkf_watch_stop(jsonw_t *w, const link_watch_counts_t *c, const char *why)
     jsonw_key(w, "ev");  jsonw_str(w, "stop");
     watch_counts(w, c);
     jsonw_key(w, "why"); jsonw_str_cap(w, why, LINK_WATCH_WHY_MAX);
+}
+
+/* The object "flash" of the 'cal' start record (the 'calframe' record has one more field). */
+static void put_cal_flash(jsonw_t *w, uint32_t count, uint32_t width_us, uint32_t period_us)
+{
+    jsonw_key(w, "count");     jsonw_u32(w, count);
+    jsonw_key(w, "width_us");  jsonw_u32(w, width_us);
+    jsonw_key(w, "period_us"); jsonw_u32(w, period_us);
+}
+
+void linkf_cal_start(jsonw_t *w, uint32_t cal, uint32_t frames, int64_t start_us, uint32_t count, uint32_t width_us,
+                     uint32_t period_us, uint32_t used)
+{
+    jsonw_key(w, "t");         jsonw_str(w, "cal");
+    jsonw_key(w, "ev");        jsonw_str(w, "start");
+    jsonw_key(w, "cal");       jsonw_u32(w, cal);
+    jsonw_key(w, "frames");    jsonw_u32(w, frames);
+    jsonw_key(w, "start_us");  jsonw_i64(w, start_us);
+    jsonw_key(w, "period_us"); jsonw_u32(w, CAL_FRAME_PERIOD_US);
+    jsonw_key(w, "flash");
+    jsonw_begin_obj(w);
+    put_cal_flash(w, count, width_us, period_us);
+    jsonw_end_obj(w);
+    jsonw_key(w, "used");      jsonw_u32(w, used);
+    jsonw_key(w, "max");       jsonw_u32(w, STROBE_CAL_WINDOW_MAX);
+    jsonw_key(w, "window_s");  jsonw_u32(w, STROBE_CAL_WINDOW_US / 1000000);
+}
+
+void linkf_cal_end(jsonw_t *w, uint32_t cal, uint32_t frames, uint32_t flashes, bool complete, const char *reason)
+{
+    jsonw_key(w, "t");        jsonw_str(w, "cal");
+    jsonw_key(w, "ev");       jsonw_str(w, "end");
+    jsonw_key(w, "cal");      jsonw_u32(w, cal);
+    jsonw_key(w, "frames");   jsonw_u32(w, frames);
+    jsonw_key(w, "flashes");  jsonw_u32(w, flashes);
+    jsonw_key(w, "complete"); jsonw_bool(w, complete);
+    jsonw_key(w, "reason");
+    /* The reason can be the message of a fault, as in the 'state' idle record: the same limit. */
+    if (reason != NULL) jsonw_str_cap(w, reason, LINK_TEXT_MAX); else jsonw_null(w);
+}
+
+void linkf_calframe(jsonw_t *w, uint32_t cal, uint32_t frame, uint32_t of, const shot_record_t *r)
+{
+    jsonw_key(w, "t");         jsonw_str(w, "calframe");
+    jsonw_key(w, "cal");       jsonw_u32(w, cal);
+    jsonw_key(w, "frame");     jsonw_u32(w, frame);
+    jsonw_key(w, "of");        jsonw_u32(w, of);
+    jsonw_key(w, "camera_us"); jsonw_time(w, r->t_camera_us);
+    put_shutter(w, "shutter_a", &r->shutter[0]);
+    put_shutter(w, "shutter_b", &r->shutter[1]);
+    jsonw_key(w, "flash_us");
+    put_flash_list(w, r);
+    jsonw_key(w, "flash_error");
+    if (r->flash_error != NULL) jsonw_str_cap(w, r->flash_error, LINK_REASON_MAX); else jsonw_null(w);
+    jsonw_key(w, "flash");
+    jsonw_begin_obj(w);
+    put_cal_flash(w, r->set.flash_count, r->set.flash_width_us, r->set.flash_period_us);
+    jsonw_key(w, "delay_us");  jsonw_u32(w, r->set.flash_delay_us);
+    jsonw_end_obj(w);
+    jsonw_key(w, "camera_sync"); jsonw_str(w, r->set.camera_sync == CAMERA_SYNC_DELAY ? "delay" : "strobe");
+    jsonw_key(w, "flags");
+    jsonw_begin_obj(w);
+    jsonw_key(w, "flashes_in_exposure"); jsonw_bool(w, r->flashes_in_exposure);
+    jsonw_key(w, "shutter_timeout");     jsonw_bool(w, r->shutter_timeout);
+    jsonw_key(w, "shutter_a_seen");      jsonw_bool(w, r->shutter[0].open_us != INT64_MIN);
+    jsonw_key(w, "shutter_b_seen");      jsonw_bool(w, r->shutter[1].open_us != INT64_MIN);
+    jsonw_end_obj(w);
+    jsonw_key(w, "bank_mv");
+    if (r->bank_mv >= 0) jsonw_i64(w, r->bank_mv); else jsonw_null(w);
+    jsonw_key(w, "bank_t_us"); jsonw_time(w, r->bank_t_us);
 }

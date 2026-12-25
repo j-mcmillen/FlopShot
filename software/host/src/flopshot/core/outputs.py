@@ -21,7 +21,10 @@ class LinkStatus:
     """The link to the controller. ``hello``: the ``hello`` record of a ready link.
     ``port``: the name of the port of the link (``COM5``, ``tcp:127.0.0.1:7878``) after it
     opened one time; it stays while the link is lost. ``released``: the port is released for
-    the firmware update (``ReleaseController``)."""
+    the firmware update (``ReleaseController``). ``no_answer``: the port was open, but the
+    controller gave no answer. The link client closes the port and opens it again; until the
+    controller answers, the core sends no other status, and ``connected`` stays False.
+    ``asked``: the app closed the port because the user asked for a new connection."""
 
     t_ns: int
     connected: bool
@@ -30,6 +33,8 @@ class LinkStatus:
     hello: dict[str, Any] | None = None
     port: str | None = None
     released: bool = False
+    no_answer: bool = False
+    asked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -437,6 +442,14 @@ class CalibrationStatusEvent:
     #: the level (column 3) from the up direction of camera A (-Y). None without a result.
     aim_deg: float | None = None
     level_deg: float | None = None
+    #: The controller has the command for calibration frames (``hello`` with protocol 6 or
+    #: later): the session calibration uses it. False: older firmware, the lit watch frames.
+    #: None: no ``hello`` yet.
+    calibration_frames: bool | None = None
+    #: A session calibration with calibration frames is in work: from the accepted request
+    #: until its frames ended (with a solve job or without). The window disables the button
+    #: "Run session calibration" in this time.
+    frames_running: bool = False
 
 
 CoreEvent = (

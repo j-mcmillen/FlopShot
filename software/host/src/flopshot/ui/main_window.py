@@ -719,6 +719,10 @@ class MainWindow(QMainWindow):
     def on_link_status(self, status: Any) -> None:
         old = self.status_row.link_status
         self.status_row.set_link(status)
+        if getattr(status, "no_answer", False):
+            return  # the warning of the core tells it (design 12): one entry, not two
+        if getattr(status, "asked", False):
+            return  # the user asked for the close: the message of the core tells it, no warning
         if old is None or (old.connected, old.ready) != (status.connected, status.ready):
             level = "info" if status.connected else "warning"
             self.messages.add(level, "controller", status.text)

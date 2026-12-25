@@ -24,11 +24,16 @@ For each record:
    shot are kept. A float of the JSON that is not finite is written as null.
 3. fsync the folder (not possible on Windows), rename it to ``<number>_<kind>/``, fsync
    ``records/``. Windows can refuse the rename while an antivirus has a file open: the rename
-   is tried again for about 20 s (``fileio.RENAME_BUDGET_S``). If it is still refused, the
-   record goes to the "rename pending" list. The result has the state ``RENAME_PENDING``.
-   The writer tries the rename again before each next item, each second when it has no work,
-   and at ``close``. When the rename completes, a second result with the state ``WRITTEN``
-   follows. ``Session.open`` and ``Session.end`` complete a folder that is still ``.partial``.
+   is tried again for 0.2 s (``fileio.RENAME_FIRST_BUDGET_S``). If it is still refused, the
+   record goes to the "rename pending" list, and the writer continues with the next item: a
+   refused rename does not delay the next shots (issue #433). The result has the state
+   ``RENAME_PENDING``. The writer tries the rename again, one time and with no wait, before
+   each next item, and for about 20 s at ``close`` (``fileio.RENAME_BUDGET_S``). When it has
+   no work, it waits 0.1 s before the next try, then two times longer each time, at most 1 s
+   (``RENAME_IDLE_FIRST_S``, ``RENAME_IDLE_RETRY_S``); a new record in the list starts these
+   waits again. When the rename completes, a second result with the state
+   ``WRITTEN`` follows. ``Session.open`` and ``Session.end`` complete a folder that is still
+   ``.partial``.
 4. Add the ``record`` event and report a ``WriteResult``.
 
 A calibration record (format section 6.5) has the same steps in the folder
@@ -100,8 +105,11 @@ log = logging.getLogger(__name__)
 EVENT_SOURCE = "storage"
 ORPHAN = "orphan"
 TASK = "task"
+RENAME_IDLE_FIRST_S = 0.1
+"""With records in the "rename pending" list and no work: the wait before the next try. Each next
+wait is two times longer, up to ``RENAME_IDLE_RETRY_S``. A new record in the list starts again."""
 RENAME_IDLE_RETRY_S = 1.0
-"""With records in the "rename pending" list and no work, try the renames again this often."""
+"""The longest wait between two tries of the pending renames when there is no work."""
 
 Item = ShotRecord | MissedRecord | CalibrationRecord | OrphanFrame
 
@@ -247,6 +255,7 @@ class StorageWriter:
         self._closed = False
         self._renames: dict[tuple[int, str], _PendingRename] = {}
         self._renames_lock = threading.Lock()
+        self._idle_wait_s = RENAME_IDLE_FIRST_S  # the wait before the next idle try
 
     def start(self) -> StorageWriter:
         self._thread.start()
@@ -350,9 +359,17 @@ class StorageWriter:
 
     @property
     def pending(self) -> int:
-        """Items queued or in work."""
+        """Items queued or in work, and complete records with a pending rename.
+
+        Each of them still gives a result. The writer delivers the last result of an item or
+        of a record before it stops to count it: with ``pending`` 0, each result is delivered.
+        The session end of the core uses this. ``wait_idle`` does not wait for the renames.
+        """
+        # This order: a refused record is in the list before its item stops to count.
         with self._idle:
-            return self._pending
+            queued = self._pending
+        with self._renames_lock:
+            return queued + len(self._renames)
 
     @property
     def pending_renames(self) -> list[Path]:
@@ -361,7 +378,8 @@ class StorageWriter:
             return [p.target.partial for p in self._renames.values()]
 
     def wait_idle(self, timeout: float | None = None) -> bool:
-        """Wait until all queued items are done. False after the timeout.
+        """Wait until all queued items are done. False after the timeout. A record in the
+        "rename pending" list is a done item here (not in ``pending``).
 
         ``RuntimeError`` in the writer thread (the result callback): it would wait for itself.
         """
@@ -398,10 +416,11 @@ class StorageWriter:
 
     def _run(self) -> None:
         while True:
-            wait = RENAME_IDLE_RETRY_S if self._renames else None
+            wait = min(self._idle_wait_s, RENAME_IDLE_RETRY_S) if self._renames else None
             try:
                 item = self._queue.get(timeout=wait)
             except queue.Empty:
+                self._idle_wait_s = min(2 * self._idle_wait_s, RENAME_IDLE_RETRY_S)
                 self._retry_renames(0.0)
                 continue
             if item is None:
@@ -456,7 +475,8 @@ class StorageWriter:
     # ------------------------------------------------------------ records
 
     def write_now(self, item: Item) -> WriteResult:
-        """Write one item in the calling thread. The thread uses it; tests can call it."""
+        """Write one item in the calling thread. The thread uses it; the session generator and
+        the tests call it."""
         t0 = time.perf_counter()
         if isinstance(item, OrphanFrame):
             return self._write_orphan(item, t0)
@@ -531,17 +551,23 @@ class StorageWriter:
             fsync_dir(partial)
         except Exception as exc:
             return fail(f"{type(exc).__name__}: {exc}")
+        # In the thread the next shots wait for this rename: a short time, then the "rename
+        # pending" list. Without the thread (``write_now``) nothing tries that list again.
+        in_thread = threading.current_thread() is self._thread
+        budget_s = fileio.RENAME_FIRST_BUDGET_S if in_thread else fileio.RENAME_BUDGET_S
         try:
-            rename_with_retry(partial, final)
+            rename_with_retry(partial, final, budget_s=budget_s)
         except PermissionError as exc:
-            problem(f"the rename to {final.name} was refused ({exc}); the writer tries again")
+            cause = _cause(exc)
+            problem(f"the rename to {final.name} was refused ({cause}); the writer tries again")
             with self._renames_lock:
                 self._renames[(target.number, target.kind)] = _PendingRename(
                     target, t0, tuple(warnings)
                 )
+            self._idle_wait_s = RENAME_IDLE_FIRST_S
             return result(partial, state=WriteState.RENAME_PENDING)
         except OSError as exc:
-            return fail(f"rename: {type(exc).__name__}: {exc}")
+            return fail(f"rename: {_cause(exc)}")
         self._completed(target)
         return result(final)
 
@@ -836,6 +862,8 @@ class StorageWriter:
                 log.exception("storage writer: error in a pending rename")
 
     def _retry_one(self, p: _PendingRename, budget_s: float) -> None:
+        """Try one pending rename. If it ends, deliver the results, then remove the record from
+        the list (``pending`` counts it until its last result is delivered)."""
         target = p.target
         partial, final = target.partial, target.final
         done_by_session = not partial.exists() and final.is_dir()
@@ -845,27 +873,29 @@ class StorageWriter:
         except PermissionError:
             return
         except OSError as exc:
-            self._drop_rename(p)
-            text = (
-                f"{target.prefix}: rename: {type(exc).__name__}: {exc}; the folder stays .partial"
-            )
-            self._error(text)
-            self._fail_annotations(p, "the folder stays .partial")
-            self._deliver(
-                p.result(partial if partial.exists() else None, WriteState.FAILED, error=text)
-            )
+            try:
+                text = f"{target.prefix}: rename: {_cause(exc)}; the folder stays .partial"
+                self._error(text)
+                self._fail_annotations(p, "the folder stays .partial")
+                self._deliver(
+                    p.result(partial if partial.exists() else None, WriteState.FAILED, error=text)
+                )
+            finally:
+                self._drop_rename(p)
             return
-        self._drop_rename(p)
-        if done_by_session:  # Session.complete_partial_records wrote the event
-            fsync_dir(final.parent)
-        else:
-            self._completed(target)
-        if p.labels is not None:
-            self._deliver(self._labels_after_rename(p))
-        for task in p.annotations:
-            self._deliver(self._write_annotations(final, target.number, task))
-        p.annotations.clear()
-        self._deliver(p.result(final, WriteState.WRITTEN))
+        try:
+            if done_by_session:  # Session.complete_partial_records wrote the event
+                fsync_dir(final.parent)
+            else:
+                self._completed(target)
+            if p.labels is not None:
+                self._deliver(self._labels_after_rename(p))
+            for task in p.annotations:
+                self._deliver(self._write_annotations(final, target.number, task))
+            p.annotations.clear()
+            self._deliver(p.result(final, WriteState.WRITTEN))
+        finally:  # also after an error: a rename that is done is not tried again
+            self._drop_rename(p)
 
     def _labels_after_rename(self, p: _PendingRename) -> WriteResult:
         t0 = time.perf_counter()
@@ -899,7 +929,6 @@ class StorageWriter:
             wait *= 2
         with self._renames_lock:
             left = list(self._renames.values())
-            self._renames.clear()
         for p in left:
             prefix, partial = p.target.prefix, p.target.partial
             if p.labels is not None:  # the writer owns the .partial folder: keep the change
@@ -914,6 +943,7 @@ class StorageWriter:
             self._error(text)
             self._fail_annotations(p, f"the folder stays {partial.name}")
             self._deliver(p.result(partial, WriteState.RENAME_PENDING, text))
+            self._drop_rename(p)
 
 
 def _json_bytes(obj: object, name: str, problem: Callable[[str], None]) -> bytes:
@@ -923,6 +953,16 @@ def _json_bytes(obj: object, name: str, problem: Callable[[str], None]) -> bytes
     except (TypeError, ValueError) as exc:
         problem(f"{name}: {exc}; such values are written as text")
         return json_text(obj, lenient=True).encode("utf-8", errors="backslashreplace")
+
+
+def _cause(exc: OSError) -> str:
+    """The type and the text of an error of a rename, without the two paths that ``str(exc)``
+    has: the message names the record folder, and a full path can show a user folder."""
+    if exc.strerror is None:
+        return f"{type(exc).__name__}: {exc}"
+    winerror = getattr(exc, "winerror", None)  # only on Windows
+    code = f"Errno {exc.errno}" if winerror is None else f"WinError {winerror}"
+    return f"{type(exc).__name__}: [{code}] {exc.strerror}"
 
 
 def _annotations_name(number: int) -> str:

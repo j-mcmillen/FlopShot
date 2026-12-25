@@ -39,13 +39,23 @@ def _cmd_ms(text: str) -> tuple[str, float]:
     return cmd, value / 1000
 
 
+def _positive_s(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value <= threading.TIMEOUT_MAX:
+        raise argparse.ArgumentTypeError(f"expected seconds, more than 0, got {text!r}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flopshot-sim",
         description="Simulated FlopShot controller on a TCP port. "
-        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 5, firmware "
-        "0.7.0; --proto 4 for firmware 0.6.1, --proto 3 for firmware 0.5.0, --proto 2 for "
-        "firmware 0.4.0).",
+        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 6, firmware "
+        "0.8.0; --proto 5 for firmware 0.7.0, --proto 4 for firmware 0.6.1, --proto 3 for "
+        "firmware 0.5.0, --proto 2 for firmware 0.4.0).",
     )
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
     p.add_argument(
@@ -64,8 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=PROTOS,
         default=PROTO,
-        help="protocol version: 5 (firmware 0.7.0, default), 4 (firmware 0.6.1), 3 (firmware "
-        "0.5.0) or 2 (firmware 0.4.0)",
+        help="protocol version: 6 (firmware 0.8.0, default), 5 (firmware 0.7.0), 4 (firmware "
+        "0.6.1), 3 (firmware 0.5.0) or 2 (firmware 0.4.0)",
     )
     p.add_argument(
         "--reset-on-connect",
@@ -119,11 +129,47 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--fault-after", type=float, metavar="S", help="send a fault S s after the start"
     )
+    silent = g.add_mutually_exclusive_group()
+    silent.add_argument(
+        "--silent",
+        action="store_true",
+        help="give no answer from the start; the connection stays open, and the commands are "
+        "still executed",
+    )
+    silent.add_argument(
+        "--silent-after",
+        type=_positive_s,
+        metavar="S",
+        help="give no answer from S s after the start",
+    )
+    g.add_argument(
+        "--silent-for",
+        type=_positive_s,
+        metavar="S",
+        help="with --silent or --silent-after: answer again after S s",
+    )
     return p
 
 
+def run_silence(
+    faults: SimFaults, stop: threading.Event, after_s: float | None, for_s: float | None
+) -> None:
+    """Set the fault ``silent`` after ``after_s`` (None: now) and clear it ``for_s`` later
+    (None: never). Returns early when ``stop`` is set."""
+    if after_s is not None and stop.wait(after_s):
+        return
+    faults.silent = True
+    print("silent: the controller does not answer")
+    if for_s is not None and not stop.wait(for_s):
+        faults.silent = False
+        print("silent off: the controller answers again")
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.silent_for is not None and not args.silent and args.silent_after is None:
+        parser.error("--silent-for needs --silent or --silent-after")
     if args.replay is not None:
         replay = ReplayServer(args.replay, args.host, args.port, speed=args.speed)
         replay.start()
@@ -140,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         line_delay_s=args.line_delay_ms / 1000,
         rate_bytes_per_s=args.rate,
         ack_delay_s=dict(args.ack_delay),
+        silent=args.silent,
         seed=args.seed or 1,
     )
     server = SimServer(
@@ -176,6 +223,12 @@ def main(argv: list[str] | None = None) -> int:
                 print("fault sent")
 
         threading.Thread(target=fault, daemon=True).start()
+    if args.silent or args.silent_after is not None:
+        threading.Thread(
+            target=run_silence,
+            args=(faults, stop, args.silent_after, args.silent_for),
+            daemon=True,
+        ).start()
 
     def close() -> None:
         stop.set()

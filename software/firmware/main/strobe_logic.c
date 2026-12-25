@@ -174,6 +174,54 @@ const char *strobe_check_watch_flash(bool armed, strobe_mode_t mode, bool seq_ru
     return NULL;
 }
 
+uint32_t strobe_cal_in_window(const int64_t *cal_start_us, uint32_t cal_n, int64_t now_us)
+{
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < cal_n; k++) {
+        /* A start time after now (a time that goes back) also counts: never a new budget from a clock error. */
+        if (now_us - cal_start_us[k] < (int64_t)STROBE_CAL_WINDOW_US) {
+            n++;
+        }
+    }
+    return n;
+}
+
+const char *strobe_check_cal_flash(bool armed, strobe_mode_t mode, bool seq_running, uint32_t count,
+                                   uint32_t width_us, uint32_t period_us, int64_t now_us, bool any_pulse,
+                                   int64_t last_end_us, const int64_t *cal_start_us, uint32_t cal_n)
+{
+    /* R4, R14: only while armed. */
+    if (!armed) {
+        return "The strobe is not armed.";
+    }
+    /* R14: only in a normal arm, never in bench arm. */
+    if (mode != STROBE_MODE_NORMAL) {
+        return "A calibration frame is permitted only in a normal arm.";
+    }
+    if (seq_running) {
+        return "A flash sequence is in progress.";
+    }
+    /* R2, R3 in the sequence, R4: the limits of each flash sequence. */
+    const char *why = strobe_check_sequence(count, width_us, period_us);
+    if (why != NULL) {
+        return why;
+    }
+    /* R3: 400 us or more from the end of the last flash of any kind. */
+    if (any_pulse && (now_us < last_end_us || now_us - last_end_us < (int64_t)STROBE_GAP_MIN_US)) {
+        return "Less than 400 us passed since the end of the last flash.";
+    }
+    /* R14 (a): 250 ms or more from the start of the last calibration sequence (a time that goes back is refused). */
+    if (cal_n > 0 && (now_us < cal_start_us[cal_n - 1] ||
+                      now_us - cal_start_us[cal_n - 1] < (int64_t)STROBE_CAL_PERIOD_MIN_US)) {
+        return "Less than 250 ms passed since the start of the last calibration frame.";
+    }
+    /* R14 (b): at most 16 sequences in each 60 s. */
+    if (strobe_cal_in_window(cal_start_us, cal_n, now_us) >= STROBE_CAL_WINDOW_MAX) {
+        return "16 calibration frames were given in the last 60 s. Wait, then try again.";
+    }
+    return NULL;
+}
+
 const char *strobe_check_arm(strobe_mode_t mode, int bank_mv)
 {
     /* R6, R7: above 15.8 V arming is refused in every mode. */

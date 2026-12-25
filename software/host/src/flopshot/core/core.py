@@ -59,6 +59,7 @@ from flopshot.core.analysis import (
 from flopshot.core.arm import (
     GATE_OPEN_TIMEOUT_S,
     GATE_TAGS,
+    TAG_CAL_FRAMES,
     ArmManager,
     ArmPrep,
     check_arm_time,
@@ -100,6 +101,8 @@ from flopshot.link.client import (
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import (
     Ack,
+    Cal,
+    CalFrame,
     Dump,
     DumpDet,
     DumpEnd,
@@ -172,6 +175,22 @@ PREVIEW_MODE_WAIT_NS = 2_000_000_000
 DISCONNECT_TEXT = (
     "The controller is disconnected. The app tries to connect again each 2 s. If the strobe "
     "was armed, it stays armed until the end of its arm time."
+)
+#: The port is open, but the controller gives no answer (design 12, issue #426).
+NO_ANSWER_TEXT = (
+    "The controller does not answer. The app closes the port and opens it again after 2 s, "
+    "until the controller answers (one try takes approximately 10 s). If the strobe was "
+    "armed, it stays armed until the end of its arm time."
+)
+#: ``Reconnect("controller")`` with a ready link (design 12, issue #426).
+RECONNECT_TEXT = "The app closes the controller port and opens it again now."
+RECONNECT_ARMED_TEXT = (
+    "The app does not connect to the controller again: the strobe is armed, or its arm state "
+    "is not known. Push Stop, wait until the strobe is not armed, then connect again."
+)
+RECONNECT_RECORD_TEXT = (
+    "The app does not connect to the controller again: a shot record or a missed-shot dump is "
+    "open. Wait for its end, then connect again."
 )
 #: ``ReleaseController`` (design 10.2, issue #195): the texts of the released port.
 RELEASED_TEXT = (
@@ -263,7 +282,7 @@ class Core:
         self._ending = False
         self._link = SafeLink(link) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
-        self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
+        self._reconnect_link: Callable[..., None] | None = getattr(link, "reconnect_now", None)
         # The firmware update (design 10.2, ReleaseController): only these two methods.
         self._release_link: Callable[[], None] | None = getattr(link, "release_port", None)
         self._resume_link: Callable[[], None] | None = getattr(link, "resume_port", None)
@@ -295,6 +314,8 @@ class Core:
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
         self._shown_warnings: set[tuple[str, int | None, str]] = set()
+        # The records (kind, number) whose folder rename waits in the storage writer.
+        self._waiting_renames: set[tuple[str, int | None]] = set()
         self.current = current or Current()
 
         # Controller state
@@ -302,6 +323,12 @@ class Core:
         self.boot = 0  # start-up number in the session (0: no hello yet)
         self.boot_id: int | None = None
         self.link_ready = False
+        #: The last ``LinkStatus`` tells "no answer" (design 12, issue #426).
+        self.link_silent = False
+        # The warnings shown since the controller stopped to answer, until the next LinkReady.
+        self._silent_shown: set[str] = set()
+        # ``Reconnect``: until the port opens or closes, or the link is ready or refused.
+        self._reconnect_asked = False
         self.session_settings: dict[str, Any] | None = None
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
@@ -431,6 +458,10 @@ class Core:
         """A shot record is open (its lines arrive, or it waits for its frames)."""
         return bool(self.assembly.shots)
 
+    def _record_or_dump_open(self) -> bool:
+        """A close of the port now loses records: a shot record or a missed-shot dump is open."""
+        return self.record_in_progress() or self.dumps.active
+
     def join(self, timeout: float | None = None) -> bool:
         if self._thread is not None:
             self._thread.join(timeout)
@@ -476,6 +507,7 @@ class Core:
             self._last_trigger_frame_ns = self.clock.now_ns()
             if self.tee.runs:
                 self.tee.collect()
+            self.calibration.poll()  # the calibration frames (never a watch frame)
             self.assembly.try_complete()
         elif isinstance(item, FrameExpired):
             self._on_expired(item.frame)
@@ -494,21 +526,32 @@ class Core:
             self._on_restart(item)
         elif isinstance(item, LinkConnected):
             self.link_port = item.port
-            self.emit(
-                out.LinkStatus(
-                    item.t_ns, True, False, f"Port {item.port} is open.", None, item.port
+            self._reconnect_asked = False
+            if not self.link_silent:  # else "no answer" stays until the controller answers
+                self.emit(
+                    out.LinkStatus(
+                        item.t_ns, True, False, f"Port {item.port} is open.", None, item.port
+                    )
                 )
-            )
         elif isinstance(item, LinkDisconnected):
             self._on_disconnect(item)
         elif isinstance(item, LinkReleased):
             self._on_released(item)
         elif isinstance(item, LinkRefused):
             self.link_ready = False
+            self._reconnect_asked = False  # the client closes the port for the refusal
+            if self.link_silent:  # the controller answered: "no answer" is not correct now
+                self.emit(
+                    out.LinkStatus(item.t_ns, False, False, item.message, None, self.link_port)
+                )
+            self._end_silent()
             self.error("link", item.message)
             self.arm.on_link()
         elif isinstance(item, LinkProblem):
-            self.warn("link", item.text)
+            if self._silent_shown:
+                self._warn_silent(item.text)
+            else:
+                self.warn("link", item.text)
         elif isinstance(item, cmd.EndSession):
             self.end_session()
         elif isinstance(item, cmd.Command):
@@ -537,6 +580,7 @@ class Core:
             self.dumps.on_tick(now)
             self.arm.on_tick(now)
             self.tee.on_tick(now)
+            self.calibration.poll()
             self._preview_mode_after_record()
             self.controls.on_tick()
             self._check_stale(now)
@@ -818,6 +862,14 @@ class Core:
             return "Session calibration is active: remove the fixture."
         return self.tee.may_open()
 
+    def calibration_frames_reason(self, at_send: bool) -> str:
+        """For the arm manager (any thread): why no calibration frames can go now."""
+        if self.record_in_progress():
+            return "A shot record is in progress."
+        if at_send and not self.calibration.frames_wanted:
+            return "No session calibration waits for calibration frames."
+        return self.tee.calibration_frames_reason(at_send)
+
     def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
         self.calibration.on_lit_watch_images(lit_images)
 
@@ -893,6 +945,10 @@ class Core:
             self.tee.on_watch(item.t_ns, rec)
             # The watch lines go into link.txt of a calibration record (format section 6.5).
             self.calibration.on_link_line(item.t_ns, item.line, rec)
+        elif isinstance(rec, Cal | CalFrame):
+            self.tee.on_cal(item.t_ns, rec)
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
+            self.calibration.on_cal(rec)
         elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
             self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Ack):
@@ -922,6 +978,9 @@ class Core:
             self.boot = 1
         self.boot_id = hello.boot
         self.link_ready = True
+        # A request that came when the handshake was complete: the client did not close the port.
+        self._reconnect_asked = False
+        self._end_silent()
         self._set_relation(item.relation)
         self._jsonl("controller", "connect", self.boot, dict(hello.raw))
         self.emit(
@@ -943,9 +1002,12 @@ class Core:
         self._retry_restore()
         self.arm.on_link()
         self.tee.on_link()
+        self.calibration.on_controller()
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
+        asked, self._reconnect_asked = self._reconnect_asked, False
+        silent = item.no_answer
         self._jsonl("controller", "disconnect", max(self.boot, 1), None)
         if self.link_released:
             # The app closed the port itself for the firmware update: no reconnect text.
@@ -954,13 +1016,47 @@ class Core:
                     item.t_ns, False, False, RELEASED_TEXT, None, self.link_port, released=True
                 )
             )
+        elif silent or (self.link_silent and asked):
+            # The controller does not answer: one status, not one for each new try. The close
+            # that the user asked for does not change it.
+            if not self.link_silent:
+                self.link_silent = True
+                text = f"{NO_ANSWER_TEXT} ({item.reason})"
+                self.emit(
+                    out.LinkStatus(
+                        item.t_ns, False, False, text, None, self.link_port, no_answer=True
+                    )
+                )
+            self._warn_silent(NO_ANSWER_TEXT)
+        elif asked:
+            # The user asked for the close: no warning. The next LinkConnected follows at once.
+            self.emit(
+                out.LinkStatus(
+                    item.t_ns, False, False, RECONNECT_TEXT, None, self.link_port, asked=True
+                )
+            )
         else:
+            self.link_silent = False  # the port itself is gone
             text = f"{DISCONNECT_TEXT} ({item.reason})"
             self.emit(out.LinkStatus(item.t_ns, False, False, text, None, self.link_port))
             self.warn("link", DISCONNECT_TEXT)
         self.dumps.finish(f"the link was lost: {item.reason}")
         self.arm.on_link()
         self.tee.on_link()
+        self.calibration.on_controller()
+
+    def _warn_silent(self, text: str) -> None:
+        """A warning of the time without an answer: each text one time until ``LinkReady``."""
+        if text in self._silent_shown:
+            log.info("link: again: %s", text)
+            return
+        self._silent_shown.add(text)
+        self.warn("link", text)
+
+    def _end_silent(self) -> None:
+        """The controller answered, or the port is released: the next silence warns again."""
+        self.link_silent = False
+        self._silent_shown.clear()
 
     # ================================================================== firmware update
 
@@ -978,14 +1074,16 @@ class Core:
                 answer(False, True, "The port is not released. Nothing changed.")
                 return
             self.link_released = False
-            if self._resume_link is not None:
-                self._resume_link()
             self.info("link", "The firmware update ended. The app takes the controller port back.")
             answer(False, True, TAKE_BACK_TEXT)
             # The status leaves RELEASED now, also if the controller does not come back.
             self.emit(out.LinkStatus(now, False, False, TAKE_BACK_TEXT, None, port))
             self.arm.publish()
-            self._reconnect("controller")  # the same path as the menu "Connect ... again"
+            # The same path as the menu "Connect ... again" (also after a refused version).
+            # Before resume_port(): the request must not close the connection that it opens.
+            self._reconnect("controller")
+            if self._resume_link is not None:
+                self._resume_link()
             return
         if self.link_released:
             answer(True, False, "The port is released already (a firmware update runs).")
@@ -997,13 +1095,14 @@ class Core:
             reason = "The session ends."
         elif self.arm.armed or self.arm.arm_jobs_out:
             reason = RELEASE_ARMED_TEXT
-        elif self.record_in_progress() or self.dumps.active:
+        elif self._record_or_dump_open():
             reason = RELEASE_RECORD_TEXT
         if reason:
             self.warn("link", f"Port not released: {reason}")
             answer(False, False, reason)
             return
         self.link_released = True
+        self._end_silent()
         self._release_link()  # type: ignore[misc]  # checked above
         self.info("link", RELEASED_TEXT)
         self.arm.publish()
@@ -1051,6 +1150,7 @@ class Core:
             self._submit_restore(dict(self.session_settings), attempt=1)
         else:
             self._link_job("get_initial", "get")
+        self.calibration.on_controller()
         # 6. Tell the user.
         self.emit(out.ControllerRestarted(item.t_ns, self.boot, item.new_boot, RESTART_TEXT))
         self.warn("controller", RESTART_TEXT)
@@ -1064,6 +1164,8 @@ class Core:
             self.tee.on_gate_job(done)
         elif tag in ARM_TAGS:
             self.arm.on_job(done)
+            if tag == TAG_CAL_FRAMES:
+                self.calibration.on_command_done(done)
             self.tee.sync_arm()  # a stop ack ends the arm also without a state record
         elif tag in TEE_TAGS:
             self.tee.on_job(done)
@@ -1254,8 +1356,10 @@ class Core:
     def _on_written(self, result: WriteResult) -> None:
         """A result of the storage writer. A record can give two results: ``RENAME_PENDING``
         (the data is safe in the ``.partial`` folder; the writer tries the rename again), then
-        ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``."""
+        ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``: until
+        then it gets no live analysis and no output. The next records do not wait for it."""
         self._show_warnings(result)
+        self._note_rename(result)
         if result.kind == "task" and task_number(result.name) is not None:
             self._on_analysis_written(result)
             return
@@ -1498,6 +1602,24 @@ class Core:
         except Exception as exc:
             log.exception("core: OpenGolfSim analysis read failed")
             self.warn("opengolfsim", f"OpenGolfSim analysis read failed for record {number}: {exc}")
+
+    def _note_rename(self, result: WriteResult) -> None:
+        """Tell when the refused rename of a record folder is done (issue #433). The warning of
+        the refused rename comes from the writer (``_show_warnings``)."""
+        if result.kind == "task":  # a change of labels.json that waits for the same rename
+            return
+        key = (result.kind, result.number)
+        if result.state is WriteState.RENAME_PENDING:
+            self._waiting_renames.add(key)
+        elif key in self._waiting_renames:
+            self._waiting_renames.discard(key)
+            if result.ok and result.path is not None:
+                what = "calibration" if result.kind == names.CALIBRATION_KIND else "record"
+                self.info(
+                    "storage",
+                    f"{what} {result.number}: the rename to {result.path.name} is done, "
+                    f"{result.seconds:.1f} s after the start of the write",
+                )
 
     def _show_warnings(self, result: WriteResult) -> None:
         """The problems of a record that was written all the same (each one once)."""
@@ -1936,6 +2058,20 @@ class Core:
             )
         )
 
+    def _surely_not_armed(self) -> bool:
+        """The app does not show an arm or a doubt, and no arm command and no ``stop`` is in the
+        queue or on its way. Usually the controller confirmed that the strobe is not armed.
+        After an arm without a ``state`` record of its end, the end of the arm time plus 2 s is
+        sufficient (firmware rule R5; ``ArmManager.on_tick``)."""
+        arm = self.arm
+        return not (
+            arm.armed
+            or arm.unconfirmed
+            or arm.stop_pending
+            or arm.arm_jobs_out
+            or arm._stops_out > 0  # also a stop whose result a state record gave already
+        )
+
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""
         if target == "controller":
@@ -1951,8 +2087,21 @@ class Core:
                 )
                 return
             if self.link_ready:
-                self.info("link", "The controller is connected. The app does not connect again.")
+                if not self._surely_not_armed():
+                    self.warn("link", RECONNECT_ARMED_TEXT)
+                    return
+                if self._record_or_dump_open():
+                    self.warn("link", RECONNECT_RECORD_TEXT)
+                    return
+                self._reconnect_asked = True
+                # Not ready from now until the next LinkReady: no arm command goes out while
+                # the port closes. The link client also refuses each line from this call on.
+                self.link_ready = False
+                fn(force=True)
+                self.arm.publish()
+                self.info("link", RECONNECT_TEXT)
                 return
+            self._reconnect_asked = True
             fn()
             self.info("link", "The app tries to connect to the controller now.")
         elif target in ("a", "b"):
@@ -2025,6 +2174,7 @@ class Core:
         # The ArmLink does not wait for a 'ball present' on its way (its ack can take seconds):
         # then 'stop' goes at once, and again after it.
         gate_busy = self.arm.shutdown()
+        self.calibration.poll()  # calibration frames that run: their session calibration ends
         self._drop_link_jobs()
         # A shot that the stop ends still sends its records: take them during a short grace
         # time.
