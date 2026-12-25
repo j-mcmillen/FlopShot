@@ -370,6 +370,28 @@ def test_the_delay_of_the_frames_counts_for_the_next_command(t: CalRig) -> None:
     assert tee._cal_known_delay("b") == pytest.approx(DELAY_S * S)
 
 
+def test_two_frames_without_a_watch_run_show_the_delay(t: CalRig) -> None:
+    """The last image comes after the last record, and no watch run is known."""
+    t.run()
+    t.core.tee.runs.clear()
+    first = t.start()
+    t.frame(0, first)
+    t.frame(1, first + CAL_PERIOD_S, cameras="")
+    t.end(2, "A calibration frame was more than 62500 us late.")
+    for camera in "ab":
+        t.push(camera, first + CAL_PERIOD_S + DELAY_S, cal_image(camera, 1))
+    t.wait(0.3)
+    assert t.solves == [(1, [0, 1], [0, 1])]
+
+
+def test_an_earlier_run_of_the_session_gives_the_delay(t: CalRig) -> None:
+    """The newest run has no image yet: the run before it counts."""
+    t.watch_stop("ball absent")
+    t.watch_start(t.now + 1.0)
+    assert not t.core.tee.runs[-1].first_ns
+    assert t.core.tee._cal_known_delay("b") == pytest.approx(DELAY_S * S)
+
+
 def test_a_run_before_a_connect_does_not_give_the_delay(t: CalRig) -> None:
     assert t.core.tee._cal_known_delay("a") == pytest.approx(DELAY_S * S)
     t.core.handle(CameraEvent("a", "connected", t.rig.clock.now_ns(), "camera A", {}))

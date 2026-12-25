@@ -474,7 +474,7 @@ def test_one_calibration_frame_needs_a_known_delay(t: CalRig, known: bool) -> No
     feeds = t.w.count("feed")
     t.end(1, "A calibration frame was more than 62500 us late.")
     t.state(gate="closed", watch=True)
-    t.watch_start(first + 0.06)
+    t.watch_start(first + 0.02)
     t.wait(1.1)
     if known:
         assert t.solves == [(1, [0], [0])]
