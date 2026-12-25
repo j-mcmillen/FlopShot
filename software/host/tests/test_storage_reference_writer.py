@@ -3,6 +3,7 @@ section 5.10.5; issue #138). The rules are those of the image label store."""
 
 from __future__ import annotations
 
+import os
 import queue
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from test_storage_annotations_writer import lock_renames, tag
 from test_storage_factory import missed_record, shot_record
 
+from flopshot.storage import fileio
 from flopshot.storage import reference as rf
 from flopshot.storage.labels import new_labels
 from flopshot.storage.reference import EMPTY, ConflictError, Device, ReferenceValue
@@ -136,6 +138,36 @@ def test_a_folder_that_stays_partial_gets_no_reference_data(
     assert partial.is_dir()
     assert not list(partial.glob(f"{rf.REFERENCE_FILE}*"))
     assert any(not r.ok and r.name == NAME for r in drain(w))
+
+
+def test_a_rename_that_fails_with_another_error_ends_the_waiting_commands(
+    session: Session, monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    errors: list[OSError] = [PermissionError(13, "Access is denied (simulated)")]
+    real = os.rename
+
+    def rename(src, dst):  # noqa: ANN001
+        if Path(src).name.endswith(".partial"):
+            raise errors[0]
+        real(src, dst)
+
+    monkeypatch.setattr(fileio.os, "rename", rename)
+    w = StorageWriter(session.folder, session.events).start()
+    w.submit(shot_record(session.allocate_record("shot")))
+    a = w.submit_reference_command(1, "shot", entry())
+    b = w.submit_annotation_command(1, "shot", tag())
+    assert w.wait_idle(10)
+    assert not a.done() and not b.done()
+    errors[0] = OSError(5, "input/output error (simulated)")
+    w.submit_task(lambda: None, name="next")  # the writer tries the rename before it
+    for future in (a, b):  # before the close
+        with pytest.raises(RuntimeError, match="stays .partial"):
+            future.result(10)
+    assert w.close(10)
+    partial = session.records_dir / "0001_shot.partial"
+    assert partial.is_dir() and not (partial / rf.REFERENCE_FILE).exists()
+    failed = [r.name for r in drain(w) if not r.ok and r.error and "not written" in r.error]
+    assert failed == [NAME, "annotations.json of record 1"]
 
 
 def test_bad_arguments_are_refused_at_the_submit(session: Session) -> None:

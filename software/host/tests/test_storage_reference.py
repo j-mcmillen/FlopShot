@@ -189,6 +189,9 @@ def test_a_clear_of_a_record_without_data_makes_no_file(record: Path) -> None:
         ("shot_type", val(3.0, None)),
         ("smash_factor", val(1.4, "mph")),
         ("new_field", val(math.nan, "x")),
+        ("shot_type", val("", None)),
+        ("shot_type", val(" \t ", None)),
+        (3, val(1.0, "x")),
     ],
 )
 def test_a_command_refuses_a_bad_value(key: str, value: ReferenceValue) -> None:
@@ -216,6 +219,57 @@ def test_a_command_refuses_bad_data_about_the_reading(bad: dict[str, Any]) -> No
         enter(EMPTY, **bad)
 
 
+def _with_free(place: str, free: dict[Any, Any]) -> dict[str, Any]:
+    """The arguments of ``enter`` with free fields in one of the three places."""
+    if place == "match":
+        return {"source": "import", "match": free}
+    if place == "device":
+        return {"device": dataclasses.replace(DEVICE, extra=free)}
+    return {"values": {**VALUES, "carry": dataclasses.replace(val(120, "yd"), extra=free)}}
+
+
+@pytest.mark.parametrize("place", ["match", "device", "value"])
+@pytest.mark.parametrize(
+    ("free", "text"),
+    [
+        ({"dt_s": math.nan}, "finite"),
+        ({"dt_s": [1.0, {"a": -math.inf}]}, "finite"),
+        ({1: "k"}, "not a text"),
+        ({"a": [{None: 1}]}, "not a text"),
+        ({"a": {1, 2}}, "not a JSON value"),
+    ],
+)
+def test_a_command_refuses_a_free_field_that_the_file_changes(
+    place: str, free: dict[Any, Any], text: str
+) -> None:
+    with pytest.raises(ValueError, match=text):
+        enter(EMPTY, **_with_free(place, free))
+
+
+def test_a_free_field_cannot_have_the_name_of_a_field_of_the_format() -> None:
+    for place, name in (("device", "serial"), ("value", "side")):
+        with pytest.raises(ValueError, match="not a free field"):
+            enter(EMPTY, **_with_free(place, {name: "L"}))
+
+
+@pytest.mark.parametrize("place", ["match", "device", "value"])
+def test_the_returned_content_is_the_content_of_the_file(record: Path, place: str) -> None:
+    free = {"rows": (3, 4), "dt_s": 0.25, "more": {"a": [None, True, "x"]}}
+    new = rf.write_command(record, enter(EMPTY, **_with_free(place, free)))
+    assert rf.read_reference(record) == rf.ReadResult(new, True, ())
+    # An undo from the returned object agrees with the file.
+    undone = rf.write_command(record, rf.undo(new, utc=T2, history_source="manual"))
+    assert undone.state.reading == "none"
+    assert rf.read_reference(record).reference == undone
+
+
+def test_new_free_fields_of_the_same_value_are_examined_too() -> None:
+    first = rf.apply_command(EMPTY, enter(EMPTY, {"carry": val(120, "yd")}))
+    again = dataclasses.replace(val(120.0, "yd"), extra={"a": math.nan})
+    with pytest.raises(ValueError, match="finite"):
+        enter(first, {"carry": again})
+
+
 # ---------------------------------------------------------------- conflicts and safe writes
 
 
@@ -235,6 +289,24 @@ def test_a_change_after_the_read_is_a_conflict(record: Path) -> None:
     assert back.state == first.state
     with pytest.raises(ConflictError):
         rf.write_command(record, old_undo)
+
+
+def test_a_changed_state_with_the_same_number_of_entries_is_a_conflict(record: Path) -> None:
+    data = good_file(record)
+    command = no_reading(rf.read_reference(record).reference)
+    data["values"]["ball_speed"]["value"] = 101.0  # a different program, without an entry
+    put(record, data)
+    with pytest.raises(ConflictError):
+        rf.write_command(record, command)
+    assert raw_file(record) == data
+
+
+def test_the_entry_of_an_undo_has_the_time_of_the_undo() -> None:
+    first = rf.apply_command(EMPTY, enter(EMPTY))
+    second = rf.apply_command(first, no_reading(first))
+    undone = rf.apply_command(second, rf.undo(second, utc=T3, history_source="browser"))
+    assert undone.state.entry_utc == T1
+    assert [h.utc for h in undone.history] == [T1, T2, T3]
 
 
 def test_a_command_can_follow_a_command_that_is_not_written_yet(record: Path) -> None:
@@ -337,6 +409,108 @@ def test_a_nan_in_the_file_does_not_block_a_change(record: Path) -> None:
     assert result.problems and "ball_speed" not in result.reference.state.values
     rf.write_command(record, enter(result.reference))
     assert "NaN" not in (record / rf.REFERENCE_FILE).read_text("utf-8")
+
+
+def test_a_nan_in_an_unknown_field_does_not_block_a_change(record: Path) -> None:
+    data = good_file(record)
+    data["values"]["ball_speed"]["quality"] = math.nan
+    put(record, data)  # the JSON module writes NaN
+    ref = rf.read_reference(record).reference
+    assert ref.state.values["ball_speed"].extra == {"quality": None}
+    new = rf.write_command(record, no_reading(ref))
+    assert rf.read_reference(record).reference == new  # the file has null
+    rf.write_command(record, rf.undo(new, utc=T3, history_source="manual"))
+
+
+@pytest.mark.parametrize("place", ["value", "device", "state"])
+@pytest.mark.parametrize("in_history", [True, False])
+def test_an_unknown_field_is_not_a_difference_from_the_history(
+    record: Path, place: str, in_history: bool
+) -> None:
+    data = good_file(record)
+    state = data["history"][0]["new"] if in_history else data
+    target = {"value": state["values"]["ball_speed"], "device": state["device"], "state": state}
+    target[place]["note"] = "x"
+    put(record, data)
+    result = rf.read_reference(record)
+    assert result.problems == ()
+    ref = result.reference
+    assert rf.reference_to_json(ref) == data
+    assert rf.can_undo(ref)
+    undone = rf.write_command(record, rf.undo(ref, utc=T2, history_source="manual"))
+    redone = rf.write_command(record, rf.undo(undone, utc=T3, history_source="manual"))
+    assert redone.state == ref.state
+
+
+def test_a_new_entry_does_not_take_a_bad_field_or_a_field_of_the_old_device(record: Path) -> None:
+    data = good_file(record)
+    for state in (data, data["history"][0]["new"]):
+        state["ball"] = 5
+        state["device"]["colour"] = "black"
+        state["values"]["carry"] = 120
+    put(record, data)
+    ref = rf.read_reference(record).reference
+    rf.write_command(record, enter(ref, {"ball_speed": val(90.0, "mph")}, T2))
+    out = raw_file(record)
+    assert out["ball"] == "rpt" and "colour" not in out["device"]
+    assert set(out["values"]) == {"ball_speed"}
+    old = out["history"][1]["old"]
+    assert old["ball"] == 5 and old["values"]["carry"] == 120
+    assert old["device"]["colour"] == "black"
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"match": {"confidence": 0.5}}, "match: only for the source 'import'; ignored"),
+        ({"source": "telepathy"}, "source 'telepathy' is not known"),
+        ({"entry_utc": "yesterday"}, "entry_utc: not a time; ignored"),
+        ({"values": {}}, "the reading is 'values', but there is no value"),
+    ],
+)
+def test_the_reader_tells_content_that_the_format_does_not_permit(
+    record: Path, change: dict[str, Any], problem: str
+) -> None:
+    data = good_file(record)
+    data.update(change)
+    data["history"][0]["new"].update(change)
+    put(record, data)
+    result = rf.read_reference(record)
+    assert result.problems == (problem,)
+    state = result.reference.state
+    assert state.match is None
+    assert state.entry_utc == (None if "entry_utc" in change else T1)
+    assert state.source == change.get("source", "manual")
+    assert rf.has_data(result.reference) == ("values" not in change)
+    # The next write keeps the content in the history.
+    assert rf.reference_to_json(result.reference) == data
+    rf.write_command(record, no_reading(result.reference))
+    assert raw_file(record)["history"][1]["old"] == data["history"][0]["new"]
+
+
+def test_the_reader_tells_a_bad_time_and_source_of_a_history_entry(record: Path) -> None:
+    data = good_file(record)
+    data["history"][0].update(utc="junk", source="junk")
+    put(record, data)
+    result = rf.read_reference(record)
+    assert result.problems == (
+        "history entry 1: utc 'junk' is not a time",
+        "history entry 1: source 'junk' is not known",
+    )
+    assert rf.reference_to_json(result.reference) == data
+    assert rf.can_undo(result.reference)
+
+
+def test_a_file_with_too_many_levels_is_not_replaced(record: Path) -> None:
+    text = json.dumps(good_file(record))
+    for levels in (1500, 200_000):
+        put(record, text[:-1] + ', "later": ' + "[" * levels + "]" * levels + "}")
+        before = (record / rf.REFERENCE_FILE).read_bytes()
+        with pytest.raises(FormatError):
+            rf.read_reference(record)
+        with pytest.raises(FormatError):
+            rf.write_command(record, enter(EMPTY))
+        assert (record / rf.REFERENCE_FILE).read_bytes() == before
 
 
 @pytest.mark.parametrize(
@@ -563,13 +737,53 @@ def test_the_settings_round_trip_with_unknown_fields() -> None:
 )
 def test_bad_settings_get_the_default(data: Any, count: int) -> None:
     settings, problems = rf.reference_settings_from_json(data)
-    assert settings == ReferenceSettings()
+    assert dataclasses.replace(settings, ignored={}) == ReferenceSettings()
     assert len(problems) == count
 
 
 def test_a_bad_field_key_is_left_out() -> None:
     settings, problems = rf.reference_settings_from_json({"fields": ["carry", "roll", "carry", 3]})
     assert settings.fields == ("carry",) and len(problems) == 3
+
+
+UNKNOWN = {"units": {"speed": "kn", "distance": "yd", "apex": "ft"}, "fields": ["carry", "roll"]}
+
+
+def test_a_write_without_a_change_keeps_a_unit_and_a_field_that_are_not_known() -> None:
+    settings, problems = rf.reference_settings_from_json(UNKNOWN)
+    assert len(problems) == 2
+    assert settings.units["speed"] == "mph" and settings.fields == ("carry",)
+    for same in (settings, dataclasses.replace(settings, ball="rpt", auto_open=True)):
+        out = rf.reference_settings_to_json(same)
+        assert out["units"] == UNKNOWN["units"] and out["fields"] == UNKNOWN["fields"]
+        assert rf.reference_settings_from_json(out) == (same, problems)
+    # The same if no field key is known: the app uses the default list.
+    settings, _ = rf.reference_settings_from_json({"fields": ["roll", "roll", 3]})
+    assert settings.fields == rf.FIELD_KEYS
+    assert rf.reference_settings_to_json(settings)["fields"] == ["roll"]
+
+
+def test_a_change_of_the_user_replaces_a_value_that_is_not_known() -> None:
+    settings, _ = rf.reference_settings_from_json(UNKNOWN)
+    changed = dataclasses.replace(settings, units={**settings.units, "speed": "km/h"})
+    out = rf.reference_settings_to_json(changed)
+    assert out["units"] == {"speed": "km/h", "distance": "yd", "apex": "ft"}
+    assert out["fields"] == ["carry", "roll"]
+    # Then the unit that the app showed first: the old value does not come back.
+    back = dataclasses.replace(changed, units={**changed.units, "speed": "mph"})
+    assert rf.reference_settings_to_json(back)["units"]["speed"] == "mph"
+    other = dataclasses.replace(settings, units={**settings.units, "apex": "m"})
+    assert rf.reference_settings_to_json(other)["units"] == {**UNKNOWN["units"], "apex": "m"}
+    fields = dataclasses.replace(settings, fields=("carry", "total"))
+    out = rf.reference_settings_to_json(fields)
+    assert out["fields"] == ["carry", "total"] and out["units"]["speed"] == "kn"
+
+
+def test_an_empty_text_of_the_device_is_null() -> None:
+    device = {"model": "", "serial": "  ", "app_version": "", "firmware_version": "2.0"}
+    settings, problems = rf.reference_settings_from_json({"device": device})
+    assert problems == []
+    assert settings.device == Device(firmware_version="2.0")
 
 
 def test_the_mode() -> None:
@@ -601,3 +815,31 @@ def test_the_settings_in_the_session_file(tmp_path: Path) -> None:
         assert stored["arm_time_s"] == 60 and stored["later"] == 1
     finally:
         s.close()
+
+
+def test_settings_that_are_not_an_object(tmp_path: Path) -> None:
+    s = Session.create(tmp_path, "ref", computer="PC", extra={"settings": "junk", "other": 2})
+    try:
+        settings, problems = rf.read_reference_settings(s.info)
+        assert settings == ReferenceSettings()
+        assert problems == ["settings is not an object: the default is used"]
+        # A write replaces the text with an object.
+        extra = rf.with_session_mode(s.info.extra, "capture")
+        assert extra == {"settings": {"mode": "capture"}, "other": 2}
+        assert set(rf.with_reference_settings(s.info.extra, settings)["settings"]) == {"reference"}
+        s.update(extra=extra)
+        assert rf.read_reference_settings(s.info) == (settings, [])
+    finally:
+        s.close()
+
+
+def test_the_event_of_a_change_of_the_mode(tmp_path: Path) -> None:
+    s = Session.create(tmp_path, "ref", computer="PC")
+    try:
+        event = s.events.settings("app", "mode", "capture", "opengolfsim")
+    finally:
+        s.close()
+    lines = (s.folder / "events.jsonl").read_text("utf-8").splitlines()
+    assert event in [json.loads(line) for line in lines]
+    assert (event["target"], event["name"]) == ("app", "mode")
+    assert (event["old"], event["new"]) == ("capture", "opengolfsim")
