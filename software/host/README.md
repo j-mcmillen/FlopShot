@@ -661,6 +661,8 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
                                      [--jobs N] [--check] [--note <text>]
     uv run flopshot-benchmark-v4 report --data <folder> --doc <file>
     uv run flopshot-benchmark-v4 check --data <folder> [--part ci|full]
+    uv run flopshot-benchmark-v4 compare --baseline <folder> --data <folder> [--doc <file.md>]
+                                         [--json <file.json>] [--complete]
 
 The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #89). The design, the two parts and the rules of the check are in `../docs/vision-design.md`, section 12.5.2. The committed report of the full run is `../docs/vision-benchmark-vision-4.md`.
 
@@ -685,7 +687,20 @@ To make the committed report again (on the development PC with other work at the
 
     uv run flopshot-benchmark-v4 run --part full --work <empty folder> --data ../docs/vision-benchmark-vision-4 --doc ../docs/vision-benchmark-vision-4.md --jobs 4
 
-The workflow `.github/workflows/vision-benchmark.yml` does the same on GitHub (started by hand only; it has no schedule) and pushes the report to a new branch `benchmark/vision-4-<run number>`. A person opens the pull request.
+**`compare`** (issue #416) compares a run with a baseline, shot by shot, and finds a change for the worse that the fixed limits of `check` do not show. It reads only `shots.csv` and `run.json` of the two data folders. The committed report is the baseline:
+
+    uv run flopshot-benchmark-v4 compare --baseline ../docs/vision-benchmark-vision-4 --data <data folder of the run> --complete
+
+- It compares the shots that the two reports have (the same profile, distance, set and record). A shot only in the run is "new", a shot only in the baseline is "not run". A shot with another seed or another true value is "changed" and is not compared. With `--complete` (for a full run), a shot that is not run or changed is a fault. Without it, a small part (`--part ci`) can be compared with the full baseline.
+- For each set, profile and distance it gives the percentiles of the errors (50, 90, 95 and the largest), the changes of status, the lost and the gained shots, and the median time of the analysis of one shot. The time is also given relative to the sets of full swings of the same report, thus two computers can be compared.
+- The rules and their limits are the constants at the top of `flopshot/benchmark/vision4_compare.py`. The output tells each limit.
+- A report of before issue #416 has no time for each shot: the time is then "not known", which is not a fault.
+- `--doc` writes the comparison as Markdown, `--json` as JSON.
+- Exit status: 0 no regression; 1 a regression, or a file that cannot be read or written; 2 a bad argument.
+
+A regression that comes with a wanted change of the analysis is not always a fault: read the findings, and put a new full report in the repository with the change. That report is then the baseline. Make it on Linux x86_64, as the scheduled run: the render is not the same on Windows in each pixel.
+
+The workflow `.github/workflows/vision-benchmark.yml` does the full run on GitHub (Linux) on Tuesday and Friday on `main`, and compares it with the committed report. The comparison is in the summary of the run and in the artifact `vision-4-benchmark-full-run`. The run fails for a regression; the check of the targets is only information there. It keeps the sessions in the cache of GitHub: they are made again only after a change of `src/flopshot/synth` or of the versions of Python, NumPy or OpenCV. A run that a person starts by hand also pushes the report to a new branch `benchmark/vision-4-<run number>` and fails if the check of the targets fails. A person opens the pull request.
 
 ### Benchmark of Vision 8 (flopshot-benchmark-v8)
 
