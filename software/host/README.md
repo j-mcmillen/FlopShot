@@ -99,8 +99,8 @@ The Stop button always operates.
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record (the note field) |
 | Ctrl+T | Manual trigger (`trig`) |
-| D | Open the reference panel for the last record (capture mode) |
-| Ctrl+D | "No reading" of the second launch monitor for the last record (capture mode) |
+| D | Open the reference panel for the last record, or for the record of a typed text that is not saved (capture mode) |
+| Ctrl+D | "No reading" of the second launch monitor for the last record, or for the record in the title of the reference panel (capture mode) |
 
 Only R and the Ready button extend the arm time. The other keys and buttons do not extend it. This rule stays until firmware issue #50 (a command that only extends the arm time) is done. Esc and the Stop button never extend it.
 
@@ -127,11 +127,11 @@ To type the reference data in capture mode:
 2. Type each value as the screen of the device shows it: "125.3", "-3.2" or "3.2 L". Tab goes to the next field. Leave a field empty if the device gives no value.
 3. Push Enter. The app saves the values, and the keys of the main window operate again. An orange border tells that a value is not usual for a golf shot: the value is saved, examine it.
 4. If the device did not read the shot, push Ctrl+D.
-5. To undo the last change, push Ctrl+Z in a field of the panel, or push "Undo reference". Again: redo.
+5. To undo the last change, push Ctrl+Z in a field of the panel, or push "Undo reference". Again: redo. This operates only while the title shows the record of the last change. For an older record, use the shot browser.
 
 Esc always stops the strobe, also in a field of the panel. It saves nothing.
 
-The settings are in the start-session window and in the menu "Session", "Reference data settings...": the ball type for the device, the serial number and the versions of the device, its position, the units that you type, the sequence of the fields (the field keys, separated by commas; empty: all the fields), and "Open the reference panel after each record". Set the sequence of the fields to the sequence of the screen of your device. Take away the fields that you do not type.
+The settings are in the start-session window and in the menu "Session", "Reference data settings...": the ball type for the device, the serial number and the versions of the device, its position, the units that you type, the sequence of the fields (the field keys, separated by commas; empty: all the fields), and "Open the panel automatically" (after each record). Set the sequence of the fields to the sequence of the screen of your device. Take away the fields that you do not type.
 
 To change the reference data later, select the record in the shot browser and open the side tab "Reference".
 

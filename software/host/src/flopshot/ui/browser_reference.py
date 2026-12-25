@@ -113,7 +113,8 @@ class ReferenceEditPanel(QGroupBox):
         self.read_again()
 
     def read_again(self, *, replace: bool = False) -> None:
-        """Read the file (worker lane). ``replace``: a text that the user typed goes too."""
+        """Read the file (worker lane). ``replace``: a text that the user typed goes too (after
+        a write, and after a conflict)."""
         summary = self.summary
         if summary is None or self.submit is None:
             return
@@ -224,7 +225,12 @@ class ReferenceEditPanel(QGroupBox):
             else:
                 self.show_message(f"#{number:04d}: {what}. {warnings}".strip())
             self._enable()
-            self.read_again(replace=True)
+            # The new data only after a write and after a conflict. Else the typed texts stay:
+            # the user can push Save again.
+            conflict = any(
+                e.text == edit.CONFLICT_TEXT.format(number=number) for e in result.errors
+            )
+            self.read_again(replace=bool(result.written) or conflict)
 
         def failed(exc: BaseException) -> None:
             self.pending -= 1

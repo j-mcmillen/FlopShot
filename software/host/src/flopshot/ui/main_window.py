@@ -18,6 +18,7 @@ import itertools
 import logging
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +43,16 @@ from PySide6.QtWidgets import (
 
 from flopshot.core import commands as cmd
 from flopshot.core.referencing import CAPTURE_ONLY_TEXT, NO_RECORD_TEXT
-from flopshot.dataset.reference_entry import reading_text
-from flopshot.storage.reference import EMPTY, MODES, Reference, ReferenceSettings
+from flopshot.dataset.reference_entry import range_warning, reading_text
+from flopshot.storage.reference import (
+    EMPTY,
+    FIELDS,
+    MODES,
+    VALUES,
+    Reference,
+    ReferenceSettings,
+    State,
+)
 from flopshot.storage.session import default_data_root
 from flopshot.ui import (
     browser_window,
@@ -90,12 +99,11 @@ RECORDS_IN_MEMORY = 3
 COUNTDOWN_INTERVAL_MS = 250
 #: The size of the window before it is maximised. The window also fits a 1366 x 768 screen.
 DEFAULT_SIZE = (1500, 1000)
-#: The minimum height of the radar plot, and while the reference panel shows: thus the window
-#: fits a 1366 x 768 screen with the panel (design 10.1).
-RADAR_MIN_HEIGHT = 92
-RADAR_MIN_HEIGHT_WITH_PANEL = 32
+#: The space between the rows: the window fits a 1366 x 768 screen (design 10.1).
+ROW_SPACING_PX = 3
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
+END_TEXT = "End the session? The app sends stop to the controller."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
 #: The button bar of design 10.1: (action, text, tooltip). The key is first in the text.
@@ -107,6 +115,17 @@ BUTTONS: tuple[tuple[Action, str, str], ...] = (
     (Action.BAD_CAPTURE, "B  Bad capture", "Toggle the bad-capture report (key B)"),
     (Action.UNDO, "Ctrl+Z  Undo", "Undo the last label change of the last record"),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    """One entry of the reference panel: the texts of its fields, the units of the typed texts,
+    and all its values in a short text."""
+
+    number: int
+    texts: dict[str, str]
+    units: dict[str, str | None]
+    text: str
 
 
 def fault_closed_text(power_off: bool) -> str:
@@ -176,10 +195,14 @@ class MainWindow(QMainWindow):
         self.references: dict[int, Reference] = {}
         self._reference_requests = itertools.count(1)
         self._undo_requests: set[int] = set()
+        #: Request -> the texts of an entry of the panel, until the result of its write.
+        self._entries: dict[int, _Entry] = {}
         #: Request -> the record and its state before the change, until its result.
         self._references_before: dict[int, tuple[int, Reference]] = {}
         #: ``auto_open``: a record that waits until the user is done with a text field.
         self._waiting_record: int | None = None
+        #: The newest record at the last Stop: it does not open the panel automatically.
+        self._no_open_until = 0
         self._build()
         self._build_menus()
         self._connect_events()
@@ -211,7 +234,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(4)
+        layout.setSpacing(ROW_SPACING_PX)
         self.status_row = StatusRow()
         self.session_row = SessionRow()
         self.verdict_bar = VerdictBar()
@@ -246,7 +269,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.history)
         layout.addLayout(self._build_buttons())
         layout.addWidget(self.messages)
-        self.messages.setMaximumHeight(140)
 
     def _build_buttons(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -370,6 +392,7 @@ class MainWindow(QMainWindow):
         panel.undo_requested.connect(self.undo_reference)
         panel.leave_requested.connect(self.on_reference_leave)
         panel.clicked.connect(self.on_reference_clicked)
+        panel.left.connect(self.settle_reference_panel)
         self.opengolfsim.turned_off.connect(
             lambda text: self.messages.add("warning", "opengolfsim", text)
         )
@@ -393,7 +416,7 @@ class MainWindow(QMainWindow):
         route = stop_route(self, obj, event)  # the one Stop path of the windows (stop_path.py)
         if route is StopRoute.OWN:
             self.send_stop()
-            self._waiting_record = None  # no automatic open of the reference panel after Stop
+            self._no_automatic_open()
             focus = QApplication.focusWidget()
             if is_text_field(focus) and focus is not None and focus.window() is self:
                 focus.clearFocus()
@@ -401,6 +424,7 @@ class MainWindow(QMainWindow):
             return True
         if route is StopRoute.DIALOG:
             self.send_stop()  # the dialog gets the key too (for example to close)
+            self._no_automatic_open()
             return False
         if route is StopRoute.OTHER:
             return False
@@ -440,6 +464,7 @@ class MainWindow(QMainWindow):
         """The commands of a key or a button (UserActivity first, except Stop)."""
         if key_action.action is Action.STOP:
             self.send_stop()
+            self._no_automatic_open()
             return
         try:
             commands = self.mapper.commands_for(key_action)
@@ -462,7 +487,7 @@ class MainWindow(QMainWindow):
         elif key_action.action is Action.REFERENCE and all(sent):
             self.open_reference_panel()
         elif key_action.action is Action.NO_READING and all(sent):
-            self.send_no_reading(self.last_number, activity=False)
+            self.send_no_reading(self.reference_number(), activity=False)
 
     def _not_sent_text(self) -> str:
         return ENDING_TEXT if self.proxy.state == "ending" else NO_SESSION_TEXT
@@ -499,31 +524,83 @@ class MainWindow(QMainWindow):
     def reference_settings(self) -> ReferenceSettings:
         return self.proxy.reference_settings or self.prefs.reference
 
-    def open_reference_panel(self, number: int | None = None, key: str | None = None) -> None:
-        """Key D: the panel for the last record (or for ``number``), with the focus in a field."""
+    def reference_number(self) -> int | None:
+        """The record of key D and of key Ctrl+D: the record that the title of the panel shows.
+        This is the last record, but a typed text that is not saved keeps the panel at its
+        record. Without the panel: the last record."""
+        panel = self.reference_panel
+        if panel.isHidden() or panel.number is None:
+            return self.last_number
+        return panel.number
+
+    def _show_reference_row(self, on: bool) -> None:
+        """Show or hide the panel. Its height comes from the list of the messages."""
+        panel = self.reference_panel
+        # ``setVisible`` does the layout at once: the window must not become higher for a moment.
+        if on:
+            self.messages.give_height(panel.minimumSizeHint().height() + ROW_SPACING_PX)
+        panel.setVisible(on)
+        if not on:
+            self.messages.give_height(0)
+
+    def open_reference_panel(self, key: str | None = None) -> None:
+        """Key D: the panel for ``reference_number()``, with the focus in a field."""
         if not self.capture_mode:
             self.messages.add("info", "reference", CAPTURE_ONLY_TEXT)
             return
-        number = self.last_number if number is None else number
+        number = self.reference_number()
         if number is None:
             self.messages.add("info", "reference", NO_RECORD_TEXT)
             return
-        self._waiting_record = None
+        if number == self.last_number:
+            self._waiting_record = None
         self.show_reference(number)
-        self.radar_plot.setMinimumHeight(RADAR_MIN_HEIGHT_WITH_PANEL)
+        self._show_reference_row(True)
         self.reference_panel.open(key)
 
-    def show_reference(self, number: int) -> None:
+    def show_reference(
+        self, number: int, *, keep_typed: bool = True, texts: dict[str, str] | None = None
+    ) -> None:
         reference = self.references.get(number)
         state = None if reference is None else reference.state
-        self.reference_panel.show_record(number, state, self.reference_settings)
+        self.reference_panel.show_record(
+            number, state, self.reference_settings, keep_typed=keep_typed, texts=texts
+        )
+
+    def settle_reference_panel(self) -> None:
+        """A panel without a typed text goes to the last record at once: thus its title, key D
+        and key Ctrl+D always agree."""
+        panel, last = self.reference_panel, self.last_number
+        if panel.isHidden() or panel.typed or last is None or panel.number in (None, last):
+            return
+        active = panel.active
+        self.show_reference(last)
+        if active:
+            panel.open()
+
+    def unsaved_reference_text(self) -> str:
+        """The typed text of the panel that is not saved, for the end of the session, or ``""``."""
+        panel = self.reference_panel
+        if panel.number is None or not panel.typed:
+            return ""
+        return f"record #{panel.number:04d}: {panel.fields.typed_text()}"
 
     def hide_reference_panel(self) -> None:
+        """No session, or not in capture mode: no text stays in the panel."""
+        unsaved = self.unsaved_reference_text()
+        if unsaved:
+            self.messages.add("warning", "reference", f"The typed text was not saved, {unsaved}")
         if self.reference_panel.active:
             self.centralWidget().setFocus()
         self.reference_panel.reset()
-        self.radar_plot.setMinimumHeight(RADAR_MIN_HEIGHT)
+        self._show_reference_row(False)
         self._waiting_record = None
+
+    def _no_automatic_open(self) -> None:
+        """After Stop: the record that waits, and the record of a shot that is in work, do not
+        take the focus. The keys of the main window operate."""
+        self._waiting_record = None
+        self._no_open_until = self.last_number or 0
 
     def on_reference_clicked(self, key: str) -> None:
         """A click on a field: as key D, but the clicked field gets the focus."""
@@ -550,9 +627,11 @@ class MainWindow(QMainWindow):
 
     def save_reference(self, number: int, values: Any) -> None:
         """Enter in the panel: the values go to the record that the title of the panel shows."""
-        request = next(self._reference_requests)
+        request, fields = next(self._reference_requests), self.reference_panel.fields
         if self._send_reference(cmd.EnterReference(values, request, number)):
-            self.reference_panel.fields.mark_sent()
+            text = reading_text(State(VALUES, values=values), limit=len(FIELDS))
+            self._entries[request] = _Entry(number, fields.texts(), fields.typed_units(), text)
+            fields.mark_sent()
             self.leave_reference_panel()
 
     def send_no_reading(self, number: int | None, *, activity: bool = True) -> None:
@@ -568,60 +647,68 @@ class MainWindow(QMainWindow):
             self.leave_reference_panel()
 
     def undo_reference(self) -> None:
-        """Ctrl+Z in a field of the panel (the focus stays in the field), or its button."""
+        """Ctrl+Z in a field of the panel (the focus stays in the field), or its button: for the
+        record that the title of the panel shows."""
         request = next(self._reference_requests)
         self._undo_requests.add(request)
-        self._send_reference(cmd.UndoReference(request))
+        self._send_reference(cmd.UndoReference(request, self.reference_panel.number))
 
     def on_reference_leave(self) -> None:
-        """Enter with all the fields empty: nothing is written."""
+        """Enter with all the fields empty: nothing is written, and the panel hides."""
         self.reference_panel.reset_texts()
         self.reference_panel.set_status(NOTHING_TYPED_TEXT)
-        self.leave_reference_panel()
+        self.messages.add("info", "reference", NOTHING_TYPED_TEXT)
+        self.centralWidget().setFocus()
+        self._show_reference_row(False)
+        self.open_waiting_record()
 
     def leave_reference_panel(self) -> None:
-        """The focus goes back to the main window: the letter keys operate again. A record that
-        waited gets the panel (``auto_open``)."""
+        """The focus goes back to the main window: the letter keys operate again. The panel goes
+        to the last record, and opens for it if a record waited (``auto_open``)."""
         self.centralWidget().setFocus()
+        self.settle_reference_panel()
         self.open_waiting_record()
 
     def open_waiting_record(self) -> None:
+        if self.reference_panel.typed:
+            return  # the record waits until the typed text is saved
         number, self._waiting_record = self._waiting_record, None
         if number is not None and self.capture_mode and self.proxy.state == "running":
-            self.open_reference_panel(number)
+            self.open_reference_panel()
 
     def record_seen(self, number: int) -> None:
-        """A record has its number. A panel in which nobody types goes to the newest record, so
-        that its title and its empty fields are for the shot that the user sees. While the user
-        types, the panel stays at the record of its title."""
+        """A record has its number. A panel without a typed text goes to the newest record, so
+        that its title and its empty fields are for the shot that the user sees. A typed text
+        that is not saved keeps the panel at the record of its title, also without the focus."""
         if self.last_number is not None and number <= self.last_number:
             return
         self.last_number = number
         panel = self.reference_panel
-        if panel.isHidden() or panel.number is None or panel.number >= number:
-            return
-        if panel.busy:
+        if panel.isHidden() or panel.number is None or not panel.typed:
+            self.settle_reference_panel()
+        elif panel.active:
             panel.set_status(
                 f"New record #{number:04d}. Enter saves #{panel.number:04d}.", "warning"
             )
-            return
-        active = panel.active
-        self.show_reference(number)
-        if active:
-            panel.open()
+        else:
+            text = (
+                f"New record #{number:04d}. The typed text of #{panel.number:04d} is not saved: "
+                "push D, then Enter."
+            )
+            panel.set_status(text, "warning")
+            self.messages.add("warning", "reference", text)
 
     def auto_open_reference(self, number: int) -> None:
         """``settings.reference.auto_open``: a record is complete."""
         if not (self.reference_settings.auto_open and self.capture_mode):
             return
-        panel = self.reference_panel
-        if self.proxy.state != "running" or (panel.active and (panel.number or 0) >= number):
+        if self.proxy.state != "running" or number <= self._no_open_until:
             return
-        focus = self.focusWidget()
-        if panel.busy or (is_text_field(focus) and not panel.active):
+        panel, focus = self.reference_panel, self.focusWidget()
+        if panel.typed or (is_text_field(focus) and not panel.active):
             self._waiting_record = number  # the user types: do not take the focus
-            return
-        self.open_reference_panel(number)
+        elif not panel.active:  # else it is at the last record already
+            self.open_reference_panel()
 
     def on_mode_selected(self, mode: str) -> None:
         self.send_with_activity(lambda: cmd.SetMode(mode))
@@ -652,9 +739,33 @@ class MainWindow(QMainWindow):
         self.send_with_activity(lambda: cmd.SetReferenceSettings(settings))
 
     def on_reference_settings(self, _event: Any) -> None:
-        number = self.reference_panel.number
-        if number is not None:
-            self.show_reference(number)
+        """The texts that the user typed stay, but not those of a field that is not there any
+        more. A message tells it, and tells the user to check the texts after a change of the
+        units."""
+        number, fields = self.reference_panel.number, self.reference_panel.fields
+        if number is None:
+            return
+        typed, texts = fields.typed_units(), fields.texts()
+        self.show_reference(number)
+        gone = [
+            f"{FIELDS[k].title.lower()} {texts[k].strip()}"
+            for k in typed
+            if k not in fields.edits and texts[k].strip()
+        ]
+        name = f"#{number:04d}"
+        if gone:
+            text = f"These typed values of {name} are not in the fields now: {', '.join(gone)}."
+            self.messages.add("warning", "reference", text)
+        self._check_units(number, typed)
+        self.settle_reference_panel()
+
+    def _check_units(self, number: int, before: dict[str, str | None]) -> None:
+        """``before``: the units of the typed texts when the user typed them."""
+        now = self.reference_panel.fields.typed_units()
+        if any(k in now and now[k] != unit for k, unit in before.items()):
+            text = f"The units changed: check the typed values of #{number:04d} before you save."
+            self.reference_panel.set_status(text, "warning")
+            self.messages.add("warning", "reference", text)
 
     def on_reference_changed(self, event: Any) -> None:
         """The answer of the core to a change of the reference data (also of the browser)."""
@@ -662,29 +773,20 @@ class MainWindow(QMainWindow):
         undo = event.request in self._undo_requests
         if number is None or not event.ok:
             self._undo_requests.discard(event.request)
-            if number is not None and event.request in self._references_before:
-                # The write failed: the state before it is on the disk. The texts stay, so that
-                # key D and Enter try it again.
-                _, before = self._references_before.pop(event.request)
-                self.references[number] = before
-                for request, (other, _) in self._references_before.items():
-                    if other == number:  # made from the state that was not written
-                        self._references_before[request] = (number, before)
-                if number == panel.number:
-                    panel.fields.load(before.state, self.reference_settings, keep_all=True)
-            panel.set_status(event.text, "error")
+            self._on_reference_failed(event)
             return
         if event.queued:
             state = self.references.get(number, EMPTY)
             self._references_before[event.request] = (number, state)
         else:
             self._references_before.pop(event.request, None)
+            self._entries.pop(event.request, None)
         if event.reference is not None:
             self.references[number] = event.reference
             if number == panel.number:
                 # An undo replaces the typed texts, but not a text that came after it.
-                keep = not (undo and event.queued)
-                panel.fields.load(event.reference.state, self.reference_settings, keep_changed=keep)
+                self.show_reference(number, keep_typed=not (undo and event.queued))
+                self.settle_reference_panel()
         reading = reading_text(self.references[number].state) if number in self.references else ""
         what = "undone, now" if undo else "saved"
         text = f"#{number:04d} {what}: {reading}"
@@ -693,10 +795,49 @@ class MainWindow(QMainWindow):
                 panel.set_status(f"#{number:04d} waits for its record: {reading}")
             return
         self._undo_requests.discard(event.request)
-        if not panel.busy:
-            warnings = panel.warnings() if number == panel.number and event.has_data else ""
+        if not panel.typed:
+            warnings = "" if event.reference is None else self._range_warnings(event.reference)
             panel.set_status(f"{text}. {warnings}".rstrip(". "), "warning" if warnings else "info")
         self.messages.add("info", "reference", text)
+
+    def _range_warnings(self, reference: Reference) -> str:
+        """The range warnings of the values that the panel has fields for."""
+        values = reference.state.values
+        texts = [
+            range_warning(k, values[k]) for k in self.reference_panel.fields.edits if k in values
+        ]
+        return " ".join(text for text in texts if text)
+
+    def _on_reference_failed(self, event: Any) -> None:
+        """A change was refused, or its write failed (the core told the reason in a message). The
+        user gets the typed values back: the panel shows them again for their record, or, when it
+        has a typed text of another record, a message names them."""
+        number, panel = event.number, self.reference_panel
+        entry = self._entries.pop(event.request, None)
+        if event.request in self._references_before:
+            # The state before the change is on the disk.
+            _, before = self._references_before.pop(event.request)
+            self.references[number] = before
+            for request, (other, _) in self._references_before.items():
+                if other == number:  # made from the state that was not written
+                    self._references_before[request] = (number, before)
+        later = any(e.number == number for e in self._entries.values())
+        if entry is not None and not later:  # else the texts of the later entry are newer
+            if self.capture_mode and (panel.number == number or not panel.typed):
+                self.show_reference(number, texts=entry.texts)
+                self._show_reference_row(True)
+                self._check_units(number, entry.units)
+                lost = any(
+                    t.strip() and k not in panel.fields.edits for k, t in entry.texts.items()
+                )
+            else:
+                lost = True
+            if lost:
+                text = f"Not written for record #{number:04d}: {entry.text}. Use the shot browser."
+                self.messages.add("warning", "reference", text)
+        elif number is not None and number == panel.number:
+            self.show_reference(number)
+        panel.set_status(event.text, "error")
 
     # ================================================================== session
 
@@ -756,8 +897,14 @@ class MainWindow(QMainWindow):
             return
         if self._firmware_refuses():
             return
-        if self.confirm("End the session? The app sends stop to the controller."):
+        if self.confirm(self._end_question(END_TEXT)):
             self.end_session()
+
+    def _end_question(self, question: str) -> str:
+        unsaved = self.unsaved_reference_text()
+        if not unsaved:
+            return question
+        return f"{question}\n\nThe typed reference text is not saved, {unsaved}"
 
     def _firmware_refuses(self, text: str = firmware_view.BUSY_CLOSE_TEXT) -> bool:
         """True (and a message) while a firmware update runs: the session must not end and
@@ -822,7 +969,7 @@ class MainWindow(QMainWindow):
                 text = "The session ends. The app closes when the end is complete."
             self.messages.add("info", "", text)
             return
-        if self.confirm("End the session and close the app?"):
+        if self.confirm(self._end_question("End the session and close the app?")):
             self.close_after_end = True
             self.end_session()
 
@@ -877,6 +1024,8 @@ class MainWindow(QMainWindow):
         self.references.clear()
         self._undo_requests.clear()
         self._references_before.clear()
+        self._entries.clear()
+        self._no_open_until = 0
         self.hide_reference_panel()
 
     def on_app_ended(self, event: Any) -> None:

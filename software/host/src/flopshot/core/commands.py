@@ -311,10 +311,13 @@ class EnterReference:
 
 @dataclass(frozen=True, slots=True)
 class UndoReference:
-    """Undo the last ``EnterReference`` of this run (the last change of the reference data of
-    its record). A second one is the redo."""
+    """Undo the last change of the reference panel (``EnterReference``) that was written. A
+    second one is the redo. The core refuses it when the last change was not written, and when
+    the shot browser changed the record after it. ``number``: the record that the panel showed;
+    the core refuses it when the last change is of a different record. None: any record."""
 
     request: int = 0
+    number: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

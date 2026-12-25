@@ -37,9 +37,17 @@ def main(folder: Path) -> int:
         # The widest numbers of the disk badge (review F3: 12000 GB gave five digits): the
         # window fits, and the badge never shows a part of its number.
         filled = filled.expandedTo(assert_disk_badge_shows_whole_numbers(rig))
+        # The reference panel (issue #140): the window also fits while it shows, and the radar
+        # plot keeps its minimum height.
+        rig.window.open_reference_panel()
+        panel = rig.window.reference_panel
+        panel.set_status("a long text of the panel " * 10, "warning")
+        assert panel.isVisible() and panel.fields.edits
+        shown = assert_fits_the_screen(rig.window)
+        assert rig.window.radar_plot.height() >= rig.window.radar_plot.minimumHeight() == 92
     print(
         f"FITS: empty {empty.width()} x {empty.height()}, long texts {filled.width()} x "
-        f"{filled.height()}"
+        f"{filled.height()}, reference panel {shown.width()} x {shown.height()}"
     )
     return 0
 

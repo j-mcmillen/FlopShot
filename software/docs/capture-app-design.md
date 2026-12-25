@@ -594,12 +594,12 @@ The shot data row is below the verdict bar and above the labels (issue #91). It 
 - A new session starts with an empty row ("Shot data: no record yet" and "-" in each tile).
 - When the window is too narrow for all the texts of the row, the texts become shorter in this order: first the unit, the m/s text and the marks of each tile, then the result text at the left. A shorter text shows its start and "...". The tooltip of a tile gives all the texts of its value, and the tooltip of the result text gives all of that text. With the style of the app and a normal font, the short name and the number of each tile are complete down to a window width of 1100 pixels, and all the texts of the row are complete at 1366 pixels. With very wide fonts, the names and the numbers can also become shorter.
 
-The reference panel (issue #140) is a row below the labels. Section 10.3 gives its functions. It is hidden until the first key D (or the automatic open) of the session. Then it stays in the window until the session ends or the mode changes. The code is `flopshot.ui.reference_panel`; the parse rules and the range warnings are in `flopshot.dataset.reference_entry`.
+The reference panel (issue #140) is a row below the labels. Section 10.3 gives its functions. It is hidden until key D (or the automatic open). It hides again when the user leaves it with an empty Enter, when the session ends and when the mode changes. The code is `flopshot.ui.reference_panel`; the parse rules and the range warnings are in `flopshot.dataset.reference_entry`.
 
 - At the left: the title and a status line. In the middle: one field for each field key of the session setting, in that sequence, with a short name and the unit above it. The tooltip gives the full name. At the right: the buttons "No reading" and "Undo reference". The buttons do not take the keyboard focus.
-- While a field has the focus, the panel has a blue frame and the title is "Reference entry for #0042: Enter saves". The letter keys of the main window do not operate then. Without the focus the title is "Reference #0042: D opens".
+- While a field has the focus, the panel has a blue frame and the title is "Reference entry for #0042: Enter saves". The letter keys of the main window do not operate then. Without the focus the title is "Reference #0042: D opens", and with a typed text that is not saved "Reference #0042 not saved: D opens".
 - A text that is not a value has a red border. A value out of the usual range has an orange border. The status line gives the text of the error or of the warning, the text "saved" with the values, or the text of a change that failed.
-- While the panel shows, the minimum height of the radar plot is 32 pixels and not 92 pixels. Thus the window also fits 1366 x 768 pixels with the panel.
+- The height of the panel (approximately 50 pixels) comes from the list of the message area. The images and the radar plot keep their heights. While the panel shows, the message area is lower by this height, and the list hides when less than 36 pixels stay for it (on a screen of 1366 x 768 pixels). The large line of the message area always stays. When the panel hides, the list shows again. Thus the window also fits 1366 x 768 pixels with the panel.
 
 The window fits 1366 x 768 pixels with the shot data row: the minimum height of the images is 84 pixels and the minimum height of the radar plot is 92 pixels. The message area has no height that depends on its width: on a small screen it gives its height to the images. The large line of the message area is always one line, with the height of one line of its font: it is not cut at any window size. A message that is longer than the width shows its start and "..."; the tooltip gives all of the message, and the list below the line has the message too.
 
@@ -612,7 +612,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Window | Contents |
 | --- | --- |
 | Start session | Name, players, current club, ball type, notes (location, light, setup). At the right: the mode of the session and the settings of the reference data (section 10.3). |
-| Reference data settings | The menu "Session", "Reference data settings...": the settings of the reference data of the running session, with the same fields as the start-session window. The window does not block the other windows. "Save" sends `SetReferenceSettings`. The settings apply to the next entries; the stored values do not change. |
+| Reference data settings | The menu "Session", "Reference data settings...": the settings of the reference data of the running session, with the same fields as the start-session window. The window does not block the other windows. "Save" sends `SetReferenceSettings`. The settings apply to the next entries; the stored values do not change. A text that the user typed in the reference panel stays when its field stays. If the unit of a typed text changed, a message tells the user to check the typed values. If the field of a typed text goes, a message gives the text. |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
@@ -687,7 +687,7 @@ The shot browser:
   - The fields have the parse rules, the range warnings and the keys of the reference panel (section 10.3). "Save" (or Enter) writes all the values, "No reading" (or Ctrl+D) marks the record, "Clear" removes the reference data, and "Undo" (or Ctrl+Z) sets the state before the last change of the record again. The history of the file stays.
   - The units and the fields come from the settings of the session of the record. A stored value keeps its unit. A record that has reference data keeps its device and its ball type; a record without it gets those of the settings.
   - A record of the session that this app records: the change goes to the core (command `EditRecordReference`), in the two modes of the session. A record of a different session: the browser writes the file with the session lock, as for a label.
-  - The browser makes the change from the data that it shows. If the file changed after the browser read it, nothing is written: the editor tells it and shows the new data. The editor also shows a change of the reference panel of the main window.
+  - The browser makes the change from the data that it shows. If the file changed after the browser read it, nothing is written: the editor tells it and shows the new data. If the write is refused or fails for a different reason (another app has the session open, the disk is full, the session ended), the editor tells the reason and keeps the typed values: push Save again. The editor also shows a change of the reference panel of the main window.
   - Esc in a field sends `stop`, as in all windows, and saves nothing. The browser does not close while a change waits.
 - Tab "Labels" (task V9-T2, issue #107): the labelling view. A person marks the ball images and the club head images in the frames of the selected record (`annotations.json`, [shot record format](shot-record-format.md), section 5.9). The code is in `ui/label_panel.py`, `ui/label_canvas.py` and `ui/label_model.py`. The rules:
   - The view shows one frame of one camera at a time: camera A first, then camera B, in the frame order. Only a frame with the status `ok` and an image shows. At the last frame, "next frame" selects the next row of the records table; at the first frame, "previous frame" selects the row before it (and shows its last frame). The view gets the record that the tab "Record" read. It reads `annotations.json` only while the tab is shown.
@@ -758,18 +758,19 @@ The entry in the reference panel:
 - **Open.** Key D opens the panel for the last record: the newest record that has a number, as for the reports (section 8.2). The first field gets the focus. The fields show the stored values of the record. A click on a field also opens the panel. With `auto_open`, the panel opens and takes the focus when a record is complete.
 - **Type.** A number with a decimal point or a decimal comma. For a value with a direction: a sign ("-3.2") or a side letter ("3.2 L", "L3.2", "3.2r"), as the screen of the device shows it. The app does not accept a sign together with a side letter, and it does not accept a comma before three digits ("7,100"): it is not clear if this comma is a decimal comma.
 - **Tab and Shift+Tab** go to the next and the previous field, and stay in the panel.
-- **Enter** saves all the fields and leaves the panel: the letter keys operate again. If a text is not a value, nothing is saved, and that field gets the focus. If all the fields are empty, Enter saves nothing and leaves the panel.
-- **No reading**: Ctrl+D in a field, or the button, marks the record of the title. Ctrl+D without a text field active marks the last record.
-- **Undo**: Ctrl+Z in a field, or the button, undoes the last change that the panel made in this run of the app, also if this was a different record: the status line gives the record number. A second undo is the redo. Ctrl+Z without a text field active is the undo of the last label.
+- **Enter** saves all the fields and leaves the panel: the letter keys operate again. If a text is not a value, nothing is saved, and that field gets the focus. If all the fields are empty, Enter saves nothing, and the panel hides.
+- **No reading**: Ctrl+D (in a field, or without a text field active), or the button, marks the record of the title. If the panel is hidden, Ctrl+D marks the last record.
+- **Undo**: Ctrl+Z in a field, or the button, undoes the last change that the panel made in this run of the app and that was written. A second undo is the redo. An Enter that changes nothing does not count. The app refuses the undo with a message, and changes nothing, in these cases: the last change of the panel is of a record that the title does not show; the write of the last change failed; the record changed after it (for example in the shot browser). Then use the shot browser. Ctrl+Z without a text field active is the undo of the last label.
 - **Range warnings.** A value out of the usual range of a golf shot gives a warning. The app saves the value. The ranges are not data of the device.
-- **The record of the title.** The panel sends the number of the record that its title shows, and the core writes to this record only. When a new record starts while the user types, the panel stays at its record, and the status line tells it. With `auto_open`, the panel then opens for the new record after Enter. When nobody types in the panel, it goes to the new record. The automatic open does not take the focus from the note field: the panel opens after the note.
-- **Esc** is Stop (section 11). It saves nothing. A typed text stays for the same record: push D to continue. There is no automatic open after Esc until the next record.
+- **The record of the title.** Key D, Ctrl+D and the buttons of the panel always use the record that its title shows, and the core writes to this record only. A panel without a typed text goes to the last record at once, also after a save. A typed text that is not saved keeps the panel at its record, with and without the focus. When a newer record starts, the panel tells its number (without the focus, also in the message area). Then push D, and Enter to save the text; or remove the text and push Enter. With `auto_open`, the panel opens for the newer record after the save. The automatic open does not take the focus from the note field: the panel opens after the note.
+- **Esc** is Stop (section 11). It saves nothing. A typed text stays for the same record: push D to continue. After Stop there is no automatic open for a record that was there before the Stop, also not for the record of a shot that was in work at the Stop and that is complete later. Thus R operates. The next shot opens the panel again.
+- **The end of the session** does not save a typed text. The question at the end of the session (and at the close of the window) names the record and the text that is not saved. After the end, a message names them again. The same message comes when the mode changes to OpenGolfSim mode. Esc and the Stop button have no question.
 
 The commands of the core: `SetMode`, `SetReferenceSettings`, `EnterReference` (values or "no reading"), `UndoReference` and `EditRecordReference` (the shot browser). They never arm, never extend the arm and never send `stop`. The events: `ModeChanged`, `ReferenceSettingsChanged`, `ReferenceChanged` and `ReferenceCount`.
 
 - The core keeps the newest state of each record that it changed. Thus two changes in a short time are both written, in sequence.
 - An entry for a record that waits for its frames (or for its dump) waits too. The core gives it to the storage writer directly after the record. If the record is not written, the app tells the user that the entry is lost.
-- Each accepted change gives two `ReferenceChanged` events: `queued`, then the result of the write. If a write fails, the app tells it, and the panel keeps the texts: push D and Enter to try again. The core then reads the file before the next change.
+- Each accepted change gives two `ReferenceChanged` events: `queued`, then the result of the write. If a write fails, the app tells the reason. The changes of the same record that were in the queue after it are not written either: one warning tells them all. The panel shows the texts that were not written again, for their record, also when it was at a newer record: push D and Enter to try again. If the panel has a typed text for the newer record, that text stays, and a message gives the record number and the values that were not written: enter them in the shot browser. The core reads the file before the next change.
 - The changes that are in the queue at the session end are written. A change that comes later is refused with a message.
 - The mode changes no arm rule. A change of the mode or of the reference data sends nothing to the controller.
 
@@ -784,7 +785,7 @@ Rules for Esc (safety):
 - Esc in the main window always sends `stop`. This is also true when a text field has the focus.
 - Esc in a dialog of the main window also sends `stop`. Then the dialog gets the key as usual. Example: the setup preview closes.
 - The fault window does not close with Esc. Only its button and the close button of its title bar close it, because the close tells the core that the user read the fault.
-- The reference panel (section 10.3, issue #140) does not change these rules. Esc in a field of the panel sends `stop` one time, with any modifier, also when the field has a typed text and also while the session ends. It sends no user activity before it. The panel is a row of the main window and not a dialog for this reason.
+- The reference panel (section 10.3, issue #140) does not change these rules. Esc in a field of the panel sends `stop`, with any modifier, also when the field has a typed text and also while the session ends. It sends no user activity before it. The panel is a row of the main window and not a dialog for this reason.
 - The Stop button always operates.
 - Stop sends no user extension.
 - Without a session, Esc and the Stop button show "No session: the app cannot send stop."
@@ -798,7 +799,7 @@ Rules for Esc (safety):
 | M | Missed shot |
 | F | False trigger (toggle) on the last record |
 | B | Bad capture (toggle) on the last record |
-| Ctrl+Z | Undo the last label change. In a field of the reference panel: undo the last change of the reference data. |
+| Ctrl+Z | Undo the last label change. In a field of the reference panel: undo the last change of the panel (section 10.3). |
 | 1 to 9, 0 | Select a club from the first 10 clubs of the session list |
 | C, Shift+C | Next club, previous club |
 | T | Ball type: the next value of the list normal, radar, marked, radar-marked (after the last, the first) |
@@ -806,12 +807,12 @@ Rules for Esc (safety):
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record |
 | Ctrl+T | Manual trigger (`trig`) |
-| D | Open the reference panel for the last record, only in capture mode (section 10.3) |
-| Ctrl+D | "No reading" for the last record, only in capture mode. In a field of the reference panel: for the record of its title. |
-| Enter (in a field of the reference panel) | Save the values and leave the panel. All the fields empty: leave the panel. |
+| D | Open the reference panel for the last record (or for the record of a typed text that is not saved), only in capture mode (section 10.3) |
+| Ctrl+D | "No reading" for the record that the title of the reference panel shows, only in capture mode. If the panel is hidden: for the last record. |
+| Enter (in a field of the reference panel) | Save the values and leave the panel. All the fields empty: leave and hide the panel. |
 | Tab, Shift+Tab (in a field of the reference panel) | Next field, previous field |
 
-A held key sends its command one time.
+A held key sends its command one time. Esc is different: a held Esc sends `stop` for each repeat of the key.
 
 Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
 

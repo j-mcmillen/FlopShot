@@ -20,13 +20,13 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from flopshot.dataset.reference_entry import number_text
 from flopshot.storage import reference as ref
 from flopshot.storage.reference import FIELD_KEYS, FIELDS, UNITS, ReferenceSettings
 from flopshot.ui import style
@@ -37,7 +37,7 @@ BALL_CHOICES: tuple[tuple[str, str | None], ...] = (
     ("RPT ball", ref.RPT_BALL),
     ("Other ball", "other"),
 )
-UNIT_TITLES = {"speed": "Speed", "distance": "Distance", "apex": "Apex"}
+UNIT_TITLES = {"speed": "Speed unit", "distance": "Distance unit", "apex": "Apex unit"}
 
 
 def settings_to_text(settings: ReferenceSettings) -> str:
@@ -101,20 +101,18 @@ class ReferenceSettingsForm(QGroupBox):
         self.behind_edit = QLineEdit(_number_text(settings.behind_ball_m))
         self.offset_edit = QLineEdit(_number_text(settings.offset_right_m))
         self.offset_edit.setToolTip(
-            "The offset of the device from the target line, seen from behind the ball. To the "
+            "The offset of the device from the target line (metres), seen from behind the ball. "
+            "To the right: a number more than 0. To the "
             "left: a number less than 0."
         )
         for edit in (self.behind_edit, self.offset_edit):
             edit.setPlaceholderText("not known")
         self.unit_combos: dict[str, QComboBox] = {}
-        units = QHBoxLayout()
-        for group, title in UNIT_TITLES.items():
+        for group in UNIT_TITLES:
             combo = QComboBox()
             combo.addItems(list(UNITS[group]))
             combo.setCurrentText(settings.units.get(group, UNITS[group][0]))
-            combo.setToolTip(f"The unit that you type: {title.lower()}")
-            units.addWidget(QLabel(title))
-            units.addWidget(combo, 1)
+            combo.setToolTip(f"The unit that you type ({group})")
             self.unit_combos[group] = combo
         fields = "" if settings.fields == FIELD_KEYS else ", ".join(settings.fields)
         self.fields_edit = QLineEdit(fields)
@@ -123,7 +121,9 @@ class ReferenceSettingsForm(QGroupBox):
             "The fields that you type, in the sequence of the screen of the device, separated by "
             f"commas. Empty: all the fields.\n{', '.join(FIELD_KEYS)}"
         )
-        self.auto_open_box = QCheckBox("Open the reference panel after each record")
+        # Short texts: the window fits a small screen also with very wide characters.
+        self.auto_open_box = QCheckBox("Open the panel automatically")
+        self.auto_open_box.setToolTip("Open the reference panel after each record")
         self.auto_open_box.setChecked(settings.auto_open)
         form = QFormLayout(self)
         form.addRow("Ball type (device)", self.ball_combo)
@@ -131,8 +131,9 @@ class ReferenceSettingsForm(QGroupBox):
         form.addRow("App version", self.app_edit)
         form.addRow("Firmware version", self.firmware_edit)
         form.addRow("Behind the ball (m)", self.behind_edit)
-        form.addRow("Right of the target line (m)", self.offset_edit)
-        form.addRow("Units", units)
+        form.addRow("Right of the line (m)", self.offset_edit)
+        for group, title in UNIT_TITLES.items():
+            form.addRow(title, self.unit_combos[group])
         form.addRow("Fields", self.fields_edit)
         form.addRow(self.auto_open_box)
 
@@ -167,7 +168,11 @@ class ReferenceSettingsForm(QGroupBox):
 
 
 def _number_text(value: float | None) -> str:
-    return "" if value is None else f"{value:g}"
+    return "" if value is None else number_text(value)
+
+
+#: The smallest width of the window.
+MIN_WIDTH_PX = 640
 
 
 class ReferenceSettingsDialog(QDialog):
@@ -180,10 +185,10 @@ class ReferenceSettingsDialog(QDialog):
     def __init__(self, settings: ReferenceSettings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("FlopShot: reference data settings")
-        self.setMinimumWidth(520)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         layout = QVBoxLayout(self)
+        layout.addStrut(MIN_WIDTH_PX)  # not setMinimumWidth: the texts can need more
         self.form = ReferenceSettingsForm(settings)
         layout.addWidget(self.form)
         note = QLabel("The settings apply to the next entries. The stored values do not change.")
