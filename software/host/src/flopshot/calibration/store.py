@@ -5,8 +5,8 @@ shot-record-format.md section 6.6): the store keeps each camera calibration of
 ``flopshot.calibration.result`` as one file ``<calibration_id>.json`` in the calibration root,
 and ``active.json`` names the active identifier. A file is read with its identifier check
 (``read_calibration``). The store does not keep a refused calibration. The values for the
-analysis come from ``CalibrationResult.camera_calibration(rotations, sizes)``: it refuses frames
-of another rotation or another image size (``CalibrationMismatch``).
+analysis come from ``CalibrationResult.camera_calibration(rotations, sizes, devices)``: it refuses
+frames of another rotation, another image size or another camera (``CalibrationMismatch``).
 
 The store reads a calibration only by its identifier. ``check_camera_id`` is the one check of
 an identifier: the provider of the analysis, ``active.json`` and ``session.json`` give their
@@ -43,6 +43,8 @@ from flopshot.calibration.result import (
     read_calibration,
     write_calibration,
 )
+from flopshot.cameras.identity import CameraIdentity, camera_identity
+from flopshot.cameras.interface import DeviceIdentity
 from flopshot.link.clock import format_utc_us, parse_utc
 from flopshot.storage.fileio import write_json_atomic
 from flopshot.storage.names import CALIBRATIONS_DIR, FIXTURE_JSON, SESSION_JSON
@@ -293,6 +295,30 @@ def record_frames(record: Any) -> tuple[dict[str, int], dict[str, tuple[int, int
             rotation = settings.get("rotation") if isinstance(settings, Mapping) else None
             rotations[cam] = int(rotation or 0)
     return rotations, sizes
+
+
+def record_devices(record: Any) -> dict[str, CameraIdentity | None]:
+    """The identity of each camera of a record (``cameras.<x>.device``, shot-record-format.md
+    section 5.4). A camera without a device and without frames is not in the result."""
+    out: dict[str, CameraIdentity | None] = {}
+    cameras = getattr(record, "cameras", None) or {}
+    for cam in CAMERAS:
+        cam_rec = cameras.get(cam)
+        device = getattr(cam_rec, "device", None)
+        if device is not None or getattr(cam_rec, "frames", None):
+            out[cam] = device_identity(device)
+    return out
+
+
+def device_identity(device: Any) -> CameraIdentity | None:
+    """The identity value of a ``CameraDevice`` of the storage (or None). A value of the file
+    that is not a text counts as not known."""
+    if device is None:
+        return None
+    name, path, serial = (
+        v if isinstance(v, str) else None for v in (device.name, device.path, device.serial)
+    )
+    return camera_identity(DeviceIdentity(name or "", path, serial))
 
 
 def load_fixture_definition(
@@ -705,6 +731,8 @@ class RealCalibrationProvider:
         #: session folder, ``calibration_root_for``), as the app uses it (review F9 of #202).
         self.calibration_root = Path(calibration_root) if calibration_root is not None else None
         self._cam_cache: dict[tuple[Path, str], CalibrationResult | None] = {}
+        # The warnings about the cameras that are in the log already (one time each).
+        self._device_warnings: set[tuple[str | None, str, str | None]] = set()
         self._sc_cache: dict[Path, list[SessionCalibration]] = {}
 
     def store_for(self, session_folder: Path) -> Path:
@@ -737,14 +765,22 @@ class RealCalibrationProvider:
         self, calibration_id: str | None, record: ShotRecord, root: Path | None = None
     ) -> CameraCalibration | None:
         """The camera calibration for the frames of ``record``: the rotation and the image size
-        of each camera must be those of the calibration, else ``CalibrationMismatch`` (the
-        analysis of the record fails with the message; it never uses a calibration of another
-        rotation)."""
+        of each camera must be those of the calibration, and the cameras must be its cameras
+        (``flopshot.calibration.devices``), else ``CalibrationMismatch`` (the analysis of the
+        record fails with the message; it never uses a calibration of another rotation or of
+        exchanged cameras). A warning about the cameras goes into the log."""
         result = self._camera_result(calibration_id, root)
         if result is None:
             return None
         rotations, sizes = record_frames(record)
-        return result.camera_calibration(rotations, sizes)
+        devices = record_devices(record)
+        values = result.camera_calibration(rotations, sizes, devices)
+        for w in result.check_devices(devices).warnings:
+            key = (calibration_id, w.code, w.camera)
+            if key not in self._device_warnings:
+                self._device_warnings.add(key)
+                log.warning("camera calibration %s: %s", calibration_id, w.text)
+        return values
 
     def _session_calibrations(self, session: SessionData) -> list[SessionCalibration]:
         key = Path(session.folder)
