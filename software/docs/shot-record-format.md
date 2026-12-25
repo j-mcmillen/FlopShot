@@ -878,7 +878,7 @@ The object `settings.tee_watch_camera_delay_source` (optional): the source of th
 
 The app writes the delay only in a trigger-mode session with the tee watcher on, and not with the simulated controller. A session uses a delay of the same session or of the newest earlier session in the same data root, but only for the same camera in trigger mode (`mode` and `camera` agree). The app does not examine synthetic sessions for a delay. A delay without a source is not used in another session. When a camera connects again during the session, the app does not use the delay of the file for that camera.
 
-The value `settings.mode` (optional, issue #138): the mode of the session, `"capture"` (capture mode) or `"opengolfsim"` (OpenGolfSim mode). The capture app design, section 10.3, gives the modes. If the field is not there, or if its value is not one of the two values, the mode is `"capture"`. The app tells the user about a value that is not correct. A session of an app before the modes has no `mode`: it can contain shots that went to OpenGolfSim.
+The value `settings.mode` (optional, issue #138): the mode of the session, `"capture"` (capture mode) or `"opengolfsim"` (OpenGolfSim mode). The capture app design, section 10.3, gives the modes. If the field is not there, or if its value is not one of the two values, the mode is `"capture"`. The app tells the user about a value that is not correct. A session of an app before the modes has no `mode`: it can contain shots that went to OpenGolfSim. When the app continues a session with no end, it uses `settings.mode` and `settings.reference` of the file and does not change them.
 
 The object `settings.reference` (optional, issue #138): the settings of the reference data (section 5.10).
 

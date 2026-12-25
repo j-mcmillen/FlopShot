@@ -261,6 +261,8 @@ If the app stopped before the end of a session, the start-session window shows t
 3. If the unit moved, or if the text tells it, do the session calibration again.
 4. Push R to arm the strobe.
 
+The session continues in its own mode and with its own settings of the reference data. The mode and the settings in the start-session window apply only to a new session. The option `--opengolfsim` does not change the mode. If the session is in capture mode, the OpenGolfSim output stays off. To use the output, select OpenGolfSim mode in the menu "Session", "Mode", then push Connect. The reference data that you saved before the crash stays. A typed text that you did not save is lost.
+
 "End the session" asks a question first, then writes the end of the session with the time of its last event or of its last record (the later one). The records stay. If you do nothing, the session stays in the list. When the offer is shown, the start-session window completes the records that only waited for their rename, and the shot browser shows them.
 
 ### End the session
@@ -1172,7 +1174,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--no-cameras` | Do not open the cameras |
 | `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger` needs the hardware trigger of the controller. |
 | `--seconds S` | End the session after S seconds |
-| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. With `--play` it sends the shots only with `--opengolfsim-send-played`. To send recorded shots, use `flopshot-opengolfsim-send`. |
+| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. With `--play` it sends the shots only with `--opengolfsim-send-played`. With `--continue` it sends the shots only if the session is in OpenGolfSim mode; for a session in capture mode a warning tells that the output stays off. To change the mode, continue the session with `flopshot`. To send recorded shots, use `flopshot-opengolfsim-send`. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port. Default: `127.0.0.1` and `3111`. A bad value gives an argument error. |
 | `--opengolfsim-send-played` | With `--play` and `--opengolfsim`: also send the shots of the played session. **OpenGolfSim then plays each synthetic shot as a real shot**: use the practice range. Without this option the tool gives a warning at the start and does not send the played shots. Without `--opengolfsim`, this option gives an argument error. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis") |
