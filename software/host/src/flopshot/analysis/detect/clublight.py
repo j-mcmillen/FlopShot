@@ -157,7 +157,9 @@ def edge_pixels(image: np.ndarray, area: np.ndarray) -> EdgePixels:
     smooth = cv2.GaussianBlur(image.astype(np.float32), (0, 0), EDGE_SMOOTH_PX)
     gx = cv2.Scharr(smooth, cv2.CV_32F, 1, 0) / 32.0
     gy = cv2.Scharr(smooth, cv2.CV_32F, 0, 1) / 32.0
-    size = cv2.magnitude(gx, gy)
+    # Not cv2.magnitude: its last bits depend on the place of the arrays in the memory, thus the
+    # same frame gave different last digits in two runs (issue #323).
+    size = np.sqrt(gx * gx + gy * gy)
     side = 2 * EDGE_REACH_PX + 1
     near = cv2.dilate(area.astype(np.uint8), np.ones((side, side), np.uint8)) != 0
     near[0, :] = near[-1, :] = near[:, 0] = near[:, -1] = False
