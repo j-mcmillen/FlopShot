@@ -116,7 +116,9 @@ ANALYSIS_ERROR_MAX = 0
 #: swings without objects of the same report. The quotient run / baseline of this number must be
 #: this or less. The speed of the computer is not in it. The load is, because the cells run at
 #: different moments: one session can be slower than the next one with the same code. 1.5 is a
-#: choice, not a measured limit: no report with ``analysis_ms`` existed when it was made.
+#: choice: no report with ``analysis_ms`` existed when it was made. Two runs of the same code on
+#: the same 5 sessions of 8 shots, with very different load, gave factors of 0.7 to 1.2 for the time
+#: of a session (full seconds); in the other direction, 0.7 is 1.5.
 TIME_RELATIVE_FACTOR = 1.5
 #: Rule "time", absolute, for the same computer (the keys ``computer``, ``platform`` and ``jobs``
 #: of ``run.json`` are known and equal): the median time run / baseline of the sets of full swings
@@ -139,7 +141,7 @@ TIME_FLOOR_MS = 50.0
 TIME_REFERENCE_SETS: tuple[str, ...] = MILESTONE_SETS
 #: Texts of ``computer.processor`` that name only the type of the processor
 #: (``platform.processor()`` on Linux gives such a text): two different computers have the same one.
-PROCESSOR_TYPES = frozenset({"x86_64", "amd64", "i386", "i686", "x86", "arm", "arm64", "aarch64"})
+PROCESSOR_TYPES = frozenset({"x86_64", "amd64", "i386", "i686", "x86", "arm64", "aarch64"})
 #: Two true values are the same if they differ by this part (or by this number) or less. The file
 #: has 7 digits; the plan of a set gives the same truth on each platform.
 SAME_TRUTH = 1e-4
