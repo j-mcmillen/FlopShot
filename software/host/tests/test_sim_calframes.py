@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import random
+import time
 from typing import Any
 
 import pytest
@@ -354,6 +355,8 @@ def test_the_decision_of_rule_r14() -> None:
     # 250 ms, and a time that goes back.
     assert _flash(starts=[now - 249_999]) == cal.FLASH_PERIOD == _flash(starts=[now + 1])
     assert _flash(starts=[now - 250_000]) is None
+    assert _flash(last_end_us=now + 1) == cal.FLASH_GAP == _flash(last_end_us=now + 10**9)
+    assert _flash(starts=[now + 10**9]) == cal.FLASH_PERIOD
     # 16 in each 60 s: number 17 is permitted when the oldest is 60 s old.
     young = [now - 59_999_999 + k * 1_000_000 for k in range(16)]
     assert _flash(starts=young) == cal.FLASH_WINDOW and _flash(starts=young[1:]) is None
@@ -751,20 +754,62 @@ def test_a_late_step_gives_no_frame_after_the_end_of_the_arm_time() -> None:
     _expect_end(rig, rig.out.take(), 0, 0, REASON_DISARM)
 
 
-def test_a_late_frame_ends_the_command() -> None:
+@pytest.mark.parametrize("late_us", [70_000, 300_000, 2_000_000])
+@pytest.mark.parametrize("at_us", [-6000, -4000, 200_000, 256_000, 1_700_000])
+def test_a_late_step_does_not_end_the_command(late_us: int, at_us: int) -> None:
+    """A busy computer: one step of the simulator comes late. Each frame has its planned time.
+    ``at_us``: the time of the last step before it, from the camera trigger of frame 0."""
     rig = Rig()
-    start = rig.start(8)
-    rig.run_to(start["start_us"] + 200_000)
-    rig.clock.us = start["start_us"] + 255_000 + 62_500  # not too late
+    assert rig.ask("calframes 8")["ok"]
+    if at_us > -5000:  # -6000: also the start of the command waits
+        rig.ctl._step()
+        rig.run(at_us + 5000)
+    rig.clock.us += late_us
     rig.ctl._step()
-    assert len(rig.hook) == 2
-    rig.run_to(start["start_us"] + 500_000)
-    rig.clock.us = start["start_us"] + 510_000 + 62_501
-    rig.ctl._step()
-    end = of(rig.out.take(), "cal")[-1]
-    assert (end["frames"], end["complete"]) == (2, False)
-    assert end["reason"] == "A calibration frame was more than 62500 us late."
-    assert rig.ctl.armed and rig.ctl.seq == "ready"
+    rig.run(2_500_000)
+    start, end = of(rig.out.records(), "cal")
+    assert (end["frames"], end["flashes"], end["complete"]) == (8, 64, True)
+    assert end["reason"] is None and rig.ctl.armed
+    camera = [r["camera_us"] for r in of(rig.out.records(), "calframe")]
+    assert camera == [start["start_us"] + k * 255_000 for k in range(8)]
+    assert [us for us, _, _ in rig.hook] == camera
+
+
+def test_a_busy_computer_does_not_end_the_command() -> None:
+    """The real thread and the real clock: the lock of the simulator is held for 300 ms."""
+    out = Lines()
+    ctl = SimController(out, seed=1)  # type: ignore[arg-type]
+    ctl.start()
+
+    def wait(done: Any) -> None:
+        end = time.monotonic() + 30
+        while not done():
+            assert time.monotonic() < end, out.lines
+            time.sleep(0.005)
+
+    try:
+        for command in ("set ball_gate 1", "ready 60", "calframes 4"):
+            ctl.handle_line(command)
+        wait(lambda: of(out.records(), "calframe"))
+        with ctl._lock:
+            time.sleep(0.3)
+        wait(lambda: len(of(out.records(), "cal")) == 2)
+    finally:
+        ctl.close()
+    end = of(out.records(), "cal")[-1]
+    assert (end["frames"], end["flashes"], end["complete"]) == (4, 32, True)
+
+
+def test_frame_0_is_never_too_late() -> None:
+    rig = Rig(cal_late_us=lambda i: (700_000, 0, 62_500)[i])
+    start = rig.start(3)
+    rig.run(1_800_000)
+    end = of(rig.out.records(), "cal")[-1]
+    assert (end["frames"], end["complete"], end["reason"]) == (3, True, None)
+    camera = [us - start["start_us"] for us, _, _ in rig.hook]
+    assert camera == [700_000, 955_000, 1_272_500]  # the frames after it follow frame 0
+    assert not cal.too_late(0, 0, 10**9) and not cal.too_late(1, 0, 62_500)
+    assert cal.too_late(1, 0, 62_501) and cal.too_late(7, 0, 62_501)
 
 
 def test_the_state_changed_after_the_request() -> None:
@@ -815,3 +860,112 @@ def test_an_extension_during_the_frames(command: str) -> None:
     end = rig.ctl._arm_end_us
     rig.run(2_100_000)
     assert of(rig.out.take(), "cal")[-1]["complete"] and rig.ctl._arm_end_us == end
+
+
+# --- the camera triggers around a command ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("delay_us", range(0, 57_000, 7000))
+def test_the_camera_triggers_around_a_command_are_one_watch_period_apart(delay_us: int) -> None:
+    watch: list[int] = []
+    rig = Rig(*WATCH, on_watch_frame=lambda us, _lit: watch.append(us))
+    rig.run(300_000 + delay_us)
+    asked = rig.clock.us
+    assert rig.finish(2)["complete"]
+    rig.run(300_000)
+    period = 1_000_000 // 19
+    first, last = rig.hook[0][0], rig.hook[-1][0]
+    before = max(us for us in watch if us < first)
+    after = min(us for us in watch if us > last)
+    assert first == of(rig.out.records(), "cal")[0]["start_us"]
+    assert first - before >= period and after - last == period
+    assert first <= max(before + period, asked + 25_000)  # no longer wait than necessary
+    # The start record of the watch frames has the time of its first frame.
+    starts = [r for r in of(rig.out.records(), "watch") if r["ev"] == "start"]
+    assert starts[-1]["start_us"] == after
+    assert min(b - a for a, b in itertools.pairwise(watch)) >= period
+
+
+def test_a_start_of_the_watch_frames_with_no_command_before_it_does_not_move() -> None:
+    assert cal.watch_start_us(5000, None, 52_631) == 5000
+    assert cal.watch_start_us(152_631, 100_000, 52_631) == 152_631
+    assert cal.watch_start_us(152_630, 100_000, 52_631) == 152_631
+    rig = Rig(*WATCH, arm=None)
+    for _ in range(2):  # the start of an arm, also long after a command
+        now = rig.clock.us
+        assert rig.ask("ready 60")["ok"]
+        start = [r for r in of(rig.out.take(), "watch") if r["ev"] == "start"][-1]
+        assert start["start_us"] == now + 5000
+        assert rig.finish(1)["complete"]
+        rig.run(100_000)
+        assert rig.ask("stop")["ok"]
+        rig.run(100_000)
+        rig.out.take()
+
+
+def test_the_start_of_frame_0() -> None:
+    assert cal.start_us(20_000, None, None, 0) == 20_000
+    assert cal.start_us(20_000, None, 0, 52_631) == 52_631
+    assert cal.start_us(60_000, None, 0, 52_631) == 60_000
+    assert cal.start_us(20_000, 10_000, 0, 52_631) == 265_000
+    assert cal.start_us(20_000, 10_000, 0, 1_000_000) == 1_000_000
+
+
+# --- a halt in the last frame ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("frames", [1, 8])
+@pytest.mark.parametrize("how", ["stop", "disarm", "fault", "arm end"])
+@pytest.mark.parametrize("where", ["before the trigger", "before the flashes", "after the flashes"])
+def test_a_halt_in_the_last_frame(frames: int, how: str, where: str) -> None:
+    rig = Rig()
+    camera = rig.start(frames)["start_us"] + (frames - 1) * 255_000
+    at = camera + {"before the trigger": -2000, "before the flashes": 1845}.get(where, 13_000)
+    rig.run_to(at - 100)
+    rig.out.take()
+    if how == "arm end":
+        rig.ctl._arm_end_us = at
+    rig.run_to(at)
+    if how == "fault":
+        rig.ctl.inject_fault("FAULT: test")
+    elif how != "arm end":
+        assert rig.ask(how)["ok"]
+    assert not rig.ctl.armed  # at once, also if the sequencer finds it at the end of the frame
+    rig.run(20_000)
+    records = rig.out.take()
+    end = of(records, "cal")[-1]
+    reason = {"stop": REASON_STOP, "fault": "FAULT: test"}.get(how, REASON_DISARM)
+    n = frames - (where == "before the trigger")
+    lit = frames - (where != "after the flashes")
+    assert end == {
+        "t": "cal", "ev": "end", "cal": 1, "frames": n, "flashes": 8 * lit, "complete": False,
+        "reason": reason,
+    }  # fmt: skip
+    assert records[-1]["state"] == "idle" and records[-1]["reason"] == reason
+    last = of(records, "calframe")
+    assert len(last) == (where != "before the trigger")
+    if where == "after the flashes":
+        # Only stop and disarm end the frame at once.
+        cut = how in ("stop", "disarm")
+        assert len(last[0]["flash_us"]) == 8 and last[0]["flash_error"] is None
+        for sh in (last[0]["shutter_a"], last[0]["shutter_b"]):
+            assert (sh["close_us"] is None) == cut and sh["edges"] == (1 if cut else 2)
+        assert last[0]["flags"]["flashes_in_exposure"] is not cut
+
+
+def test_the_records_of_a_fault_come_at_the_end_of_the_frame() -> None:
+    rig = Rig()
+    camera = rig.start(8)["start_us"]
+    rig.run_to(camera + 13_000)
+    rig.out.take()
+    rig.ctl.inject_fault("FAULT: test")
+    assert kinds(rig.out.records()) == ["fault"] and not rig.ctl.armed
+    # The sequencer is not in IDLE yet: no new arm. 'stop' changes nothing.
+    assert rig.ask("ready 60")["text"] == "Refused: The strobe is not armed."
+    assert rig.ask("stop")["ok"] and not rig.ctl.armed
+    end = camera + 1852 + 200 + 7 * 1500 + 40 + 900 + 100
+    rig.run_to(end + 1000)
+    records = rig.out.take()
+    assert kinds(records) == ["fault", "ack", "ack", "calframe", "cal end", "state idle"]
+    assert records[-1]["fault"] is True and records[-1]["reason"] == "FAULT: test"
+    assert records[3]["shutter_b"]["close_us"] <= end
