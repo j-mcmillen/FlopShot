@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from firmware_source import FirmwareSource, read_texts
 from PySide6.QtCore import QSettings
 
 from flopshot.cameras.identity import CameraIdentity
@@ -266,7 +265,8 @@ def test_an_automatic_exposure_is_a_difference_and_is_not_saved() -> None:
 @pytest.mark.parametrize("proto", sim_controller.PROTOS)
 def test_the_defaults_are_those_of_the_simulated_controller(proto: int) -> None:
     """If this test fails after a new firmware version: give ``firmware_defaults`` the new
-    version and keep the values of the old one."""
+    version and keep the values of the old one. ``test_sim_firmware_agree.py`` compares the
+    version and the defaults of the simulated controller with the firmware source."""
     p = pr.defaults_profile(sim_controller.fw_version(proto))
     assert dict(p.controller) == cfg.default_settings(proto)
     assert not any(p.cameras.values())
@@ -320,17 +320,6 @@ def test_the_defaults_of_firmware_0_7_0_and_0_6_1(version: str) -> None:
     p = pr.defaults_profile(version)
     assert dict(p.controller) == DEFAULTS_0_7_0
     assert p.name == f"Defaults of firmware {version.removesuffix('-sim')}"
-
-
-def test_the_defaults_of_the_present_firmware_are_those_of_its_source() -> None:
-    """The version and each default come from the firmware source, not from the simulator. If
-    this test fails after a new firmware version: give ``firmware_defaults`` an entry for it,
-    and keep the values of the old versions."""
-    source = FirmwareSource(read_texts())
-    version = source.string_define("FW_VERSION")
-    defaults = pr.firmware_defaults(version)
-    assert defaults is not None, f"ui/profiles.py does not know the defaults of {version}"
-    assert defaults == {s.name: s.default for s in source.settings()}
 
 
 # ----- the other parts of the store ------------------------------------------------------------
