@@ -18,7 +18,7 @@ from firmware_source import FirmwareSource, Setting, read_texts
 
 from flopshot.firmware.update import STROBE_FREE, parse_state
 from flopshot.link import protocol
-from flopshot.sim import console, controller, radar, records
+from flopshot.sim import calframes, console, controller, radar, records
 from flopshot.sim import settings as cfg
 from flopshot.sim.controller import SimController
 from flopshot.sim.output import SimFaults, SimOutput
@@ -40,6 +40,14 @@ CONSTANTS: dict[str, float] = {
     "STROBE_BANK_EMPTY_MV": console.BANK_EMPTY_MV,
     "STROBE_BENCH_DROP_MIN_MV": console.BENCH_DROP_MIN_MV,
     "STROBE_BENCH_DROP_PERCENT": console.BENCH_DROP_PERCENT,
+    # 0.8.0, rule R14 (issue #132)
+    "STROBE_CAL_PERIOD_MIN_US": calframes.CAL_PERIOD_MIN_US,
+    "STROBE_CAL_WINDOW_US": calframes.CAL_WINDOW_US,
+    "STROBE_CAL_WINDOW_MAX": calframes.CAL_WINDOW_MAX,
+    # cal_logic.h
+    "CAL_FRAMES_MAX": calframes.CAL_FRAMES_MAX,
+    "CAL_FRAME_PERIOD_US": calframes.CAL_FRAME_PERIOD_US,
+    "CAL_FRAME_LATE_MAX_US": calframes.CAL_FRAME_LATE_MAX_US,
     # watch_logic.h
     "WATCH_LIT_SPACING_MIN_US": cfg.MIN_FLASH_SPACING_US,
     # shot.c
@@ -99,6 +107,29 @@ TEXT_LITERALS = [
     controller.REASON_GATE.removeprefix("Refused: "),
     # 0.7.0, issue #50: the refusal of 'ready extend' in IDLE (strobe_logic.c).
     controller.REASON_EXTEND_ONLY.removeprefix("Refused: "),
+    # 0.8.0, issue #132: rule R14 (strobe_logic.c), the command 'calframes' (cal_logic.c, shot.c)
+    # and the reasons of the 'cal' end record (shot.c).
+    calframes.FLASH_MODE,
+    calframes.FLASH_BUSY,
+    calframes.FLASH_GAP,
+    calframes.FLASH_PERIOD,
+    calframes.FLASH_WINDOW,
+    calframes.REQUEST_NUMBER,
+    calframes.REQUEST_USAGE,
+    calframes.REQUEST_IDLE,
+    calframes.REQUEST_BENCH,
+    calframes.REQUEST_MODE,
+    calframes.REQUEST_NO_GATE,
+    calframes.REQUEST_GATE_OPEN,
+    calframes.REQUEST_SHOT,
+    calframes.REQUEST_BUSY,
+    calframes.REQUEST_LEFT,
+    calframes.REQUEST_NONE_LEFT,
+    calframes.ANSWER + "\n",
+    "Refused: " + calframes.REQUEST_SETTINGS + "%s\n",
+    calframes.END_LATE,
+    calframes.END_REFUSED,
+    calframes.END_NOT_READY,
 ]
 #: The refusals of ``dump`` that the simulator gives. The firmware makes the limit of the time
 #: from ``DUMP_SECONDS_MAX``: the test compares the text that the console sends.
@@ -291,8 +322,8 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
 @pytest.mark.parametrize(
     ("file", "old", "new", "found"),
     [
-        ("link_fmt.h", "DUMP_IGNORED_MAX    30", "DUMP_IGNORED_MAX    31", "DUMP_IGNORED_MAX"),
-        ("link_fmt.h", "LINK_PROTO          5", "LINK_PROTO          6", "LINK_PROTO"),
+        ("link_fmt.h", "DUMP_IGNORED_MAX    28", "DUMP_IGNORED_MAX    29", "DUMP_IGNORED_MAX"),
+        ("link_fmt.h", "LINK_PROTO          6", "LINK_PROTO          7", "LINK_PROTO"),
         ("evring.h", "EVRING_N   64u", "EVRING_N   128u", "EVRING_N"),
         ("strobe_logic.h", "STROBE_WIDTH_MAX_US          40u", "STROBE_WIDTH_MAX_US          47u",
          "setting flash_width_us"),
@@ -347,7 +378,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("shot.c", "argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S,",
          "argv[next], STROBE_ARM_MIN_S, STROBE_AUTO_LIMIT_MAX_S,",
          "number range of static int cmd_ready"),
-        ("main.c", 'FW_VERSION "0.7.0"', 'FW_VERSION "0.7.1"', "FW_VERSION"),
+        ("main.c", 'FW_VERSION "0.8.0"', 'FW_VERSION "0.8.1"', "FW_VERSION"),
     ],
 )  # fmt: skip
 def test_a_change_of_the_firmware_source_is_found(
@@ -411,7 +442,7 @@ def test_a_name_with_two_values_is_an_error(new: str) -> None:
 
 def test_a_define_with_a_space_after_the_sign_is_read() -> None:
     changed = _changed(
-        "link_fmt.h", "#define DUMP_IGNORED_MAX    30", "# define DUMP_IGNORED_MAX 29"
+        "link_fmt.h", "#define DUMP_IGNORED_MAX    28", "# define DUMP_IGNORED_MAX 27"
     )
     assert any(t.startswith("DUMP_IGNORED_MAX:") for t in differences(changed))
 
