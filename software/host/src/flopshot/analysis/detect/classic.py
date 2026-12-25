@@ -234,7 +234,8 @@ DETECTOR_NAME = "classic"
 #: there (the same ball image, ``_replace_same_image``). 1.9.0 (issue #370): less time in step 12:
 #: the start stops early for an area that is not a chain (``overlap._outline_start``). 1.10.0
 #: (issue #327): step 13, the ball images in the light of the club head (``clublight.py``), only in
-#: a frame with a club; the observations of a frame without a club do not change.
+#: a frame with a club; the observations of a frame without a club do not change. Faster steps
+#: 3a, 6a, 9, 10, 12 and 13 with the same bits (issue #323).
 DETECTOR_VERSION = "1.10.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------

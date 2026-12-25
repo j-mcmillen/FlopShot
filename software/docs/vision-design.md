@@ -611,16 +611,16 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
 
    | Scene, distance | Marked: without the club | Marked, with the club: 1.9.0 → 1.10.0 | Plain: without the club | Plain, with the club: 1.9.0 → 1.10.0 |
    | --- | --- | --- | --- | --- |
-   | placed-cover, 0.5 m | 68 of 71 | 29 → 57 | 66 of 71 | 35 → 58 |
+   | placed-cover, 0.5 m | 68 of 71 | 29 → 56 | 66 of 71 | 35 → 58 |
    | placed-late, 0.5 m | 67 of 73 | 32 → 57 | 66 of 73 | 39 → 59 |
    | placed-cover, 0.7 m | 78 of 82 | 43 → 72 | 81 of 82 | 47 → 73 |
    | placed-late, 0.7 m | 77 of 83 | 45 → 69 | 80 of 83 | 46 → 71 |
-   | cover, `study`, 0.5 m | 21 of 21 | 1 → 12 | 21 of 21 | 1 → 12 |
+   | cover, `study`, 0.5 m | 21 of 21 | 1 → 13 | 21 of 21 | 1 → 12 |
    | cover, `measured`, 0.5 m | 19 of 19 | 1 → 11 | 19 of 19 | 1 → 12 |
-   | cover, `study`, 0.7 m | 47 of 47 | 15 → 41 | 47 of 47 | 27 → 40 |
+   | cover, `study`, 0.7 m | 47 of 47 | 15 → 42 | 47 of 47 | 27 → 40 |
    | cover, `measured`, 0.7 m | 46 of 46 | 18 → 40 | 46 of 46 | 31 → 41 |
-   | All moving images | 423 of 442 | 184 → 359 | 426 of 442 | 227 → 366 |
-   | All balls at rest | 105 of 128 | 37 → 63 | 109 of 128 | 44 → 73 |
+   | All moving images | 423 of 442 | 184 → 360 | 426 of 442 | 227 → 366 |
+   | All balls at rest | 105 of 128 | 37 → 62 | 109 of 128 | 44 → 75 |
 
    The step that loses a moving image with the club head (detector 1.9.0):
 
@@ -631,15 +631,44 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
    | 4 to 6 and 10: no circle | 50 | 44 |
    | 6a: the shift | 7 | 3 |
 
-   Thus the cause is the club head, not the marks. The marks make the second line larger. The images that 1.10.0 still loses (83 marked, 76 plain): fewer than 0.35 of the pixels or 0.12 of the sectors are of the ball image alone (71 and 71), a gate (8 and 4), no circle (4 and 1).
+   Thus the cause is the club head, not the marks. The marks make the second line larger. The images that 1.10.0 still loses (82 marked, 76 plain): fewer than 0.35 of the pixels or 0.12 of the sectors are of the ball image alone (72 and 71), a gate (6 and 4), no circle (4 and 1).
 
-   - Error of the found moving images with the club head (the two balls): 424 images, median 0.05 px, 31 more than 1 px wrong → 737 images, median 0.07 px, 24 more than 1 px wrong. The 315 new ones: median 0.15 px, 95 % 0.76 px, largest 3.77 px, 6 more than 3 × their uncertainty; the 55 new balls at rest: median 0.38 px, largest 3.12 px, 1. False observations (at no true ball image): 17 before and after, the same ones. 2 images near the ball at rest that 1.9.0 gave are lost (`club-cover`, 0.7 m, shot 4).
-   - The shots of these scenes with the club (128): the ball speed, VLA and HLA all inside the limits of Vision 4 (1 %, 0.5 degrees) in 57 → 85, at least one outside in 7 → 13, not all three values in 64 → 30. The values outside are `estimated` (no `measured` value is outside its limit, before and after); most are the HLA of one camera. 1 shot is worse (`club-cover`, `study`, 0.7 m, shot 4, plain ball: from inside to an HLA 3.4 degrees wrong, `estimated`). The image reason `club` of the spin step: 0 → 13 images.
-   - `two-images`, `study-7`, 0.5 m and 0.7 m (8 shots each): moving images 34 → 50 (marked) and 37 → 54 (plain) of 60, balls at rest 15 → 23 and 19 → 25 of 32; shots with a ball speed 2 → 23 of 32, all within 1 %.
+   - Error of the found moving images with the club head (the two balls): 424 images, median 0.05 px, 31 more than 1 px wrong → 738 images, median 0.07 px, 24 more than 1 px wrong. The 316 new ones: median 0.15 px, 95 % 0.76 px, largest 3.74 px, 6 more than 3 × their uncertainty; the 56 new balls at rest: median 0.32 px, largest 3.12 px, 1. False observations (at no true ball image): 17 before and after, the same ones. 2 images near the ball at rest that 1.9.0 gave are lost (`club-cover`, 0.7 m, shot 4).
+   - The shots of these scenes with the club (128): the ball speed, VLA and HLA all inside the limits of Vision 4 (1 %, 0.5 degrees) in 57 → 85, at least one outside in 7 → 13, not all three values in 64 → 30. The values outside are `estimated`, and most are the HLA of one camera. One exception: a ball speed `measured` that is 1.02 % wrong (`club-cover`, `study`, 0.7 m, shot 5, marked ball, one camera; limit 1 %); before, no `measured` value was outside. 1 shot is worse (`club-cover`, `study`, 0.7 m, shot 4, plain ball: from inside to an HLA 3.4 degrees wrong, `estimated`). The image reason `club` of the spin step: 0 → 15 images.
+   - `two-images`, `study-7`, 0.5 m and 0.7 m (8 shots each): moving images 34 → 50 (marked) and 37 → 54 (plain) of 60, balls at rest 15 → 23 and 19 → 26 of 32; shots with a ball speed 2 → 23 of 32, all within 1 %.
    - Records without a club: step 13 ran in no frame, and each field of each ball observation, each ball value and each status is the same (`tests/bench_detect_compare.py`, 1.9.0 and 1.10.0 in the same harness): 0 changes in 3428 records. These are the 3000 shots of the part `full` of Vision 4, the 208 shots of the part `full` of Vision 8, the 60 shots of the two parts `ci`, and the 160 records without the club head of the scenes above.
-   - Time of `detect()` for a frame (one process, one thread, no other work on the computer, the smallest of 3 runs, 16 frames of a scene, marked ball): with the club head 0.89 s → 1.48 s (placed-cover, 0.5 m), 0.73 s → 1.11 s (placed-cover, 0.7 m) and 0.90 s → 1.40 s (cover, `study`, 0.5 m), the largest increase 1.02 s; without the club 0.475 s → 0.477 s.
+   - The time: see "The time of the detector by step" below.
 
    **Limits.** A ball image in the light of several driver heads is not found: the frame is saturated there, or no part of the ball image is alone. With the first image after the impact in the contact phase and camera A behind the face plane (`club-cover`), a driver shot at 0.5 m has no more than two moving images, and it frequently still gives no value. A ball image on a uniform light of the club (the body of a driver) is also lost: the search permits only the background level of the frame. The numbers are from synthetic frames: a club head that reflects like a mirror, or a shaft that is not visible (then the step does not run), is not measured.
+
+**The time of the detector by step (issue #323; synthetic frames).** Measured with `tests/bench_detect_profile.py` on a Linux computer with 4 processors and no other work (not the development PC). Before: commit 76a0284, the first 1.10.0 with step 13. After: the same detector, faster. 8 shots with a marked ball and the same 8 shots with a plain ball (the scene `placed-cover` of step 13, profile `measured`), thus 32 frames for each column; the smallest of 3 runs; the linear algebra library with its default number of threads (4). Mean time for a frame (ms), before → after:
+
+| Step | 0.5 m, no club | 0.7 m, no club | 0.5 m, club head | 0.7 m, club head |
+| --- | --- | --- | --- | --- |
+| 1 to 3a: regions | 18 → 10 | 10 → 7 | 44 → 16 | 13 → 9 |
+| 4 to 6: edge points, circle | 20 → 19 | 19 → 18 | 35 → 33 | 31 → 30 |
+| 6a: refinement | 245 → 219 | 147 → 131 | 246 → 213 | 148 → 135 |
+| 9: club head | 38 → 32 | 29 → 24 | 158 → 87 | 99 → 56 |
+| 10: circle search | 19 → 17 | 14 → 12 | 164 → 132 | 149 → 126 |
+| 10: refinements | 55 → 49 | 24 → 20 | 154 → 135 | 150 → 142 |
+| 11: saturated core | - | - | 6 → 6 | 3 → 3 |
+| 12: start | 20 → 19 | 10 → 9 | 61 → 61 | 61 → 63 |
+| 12: joint fit | 52 → 51 | 19 → 19 | 14 → 14 | 137 → 142 |
+| 13: gate (the shaft) | 12 → 0 | 14 → 0 | 66 → 0 | 40 → 0 |
+| 13: edge pixels, votes | - | - | 78 → 62 | 58 → 48 |
+| 13: pixels of the sphere | - | - | 38 → 38 | 37 → 37 |
+| 13: refinements | - | - | 284 → 255 | 200 → 187 |
+| `detect()`, mean | 486 → 420 | 289 → 241 | 1371 → 1060 | 1152 → 989 |
+| `detect()`, median | 477 → 431 | 292 → 247 | 1249 → 1062 | 1069 → 884 |
+| `detect()`, largest | 868 → 717 | 526 → 345 | 2195 → 2068 | 2284 → 2334 |
+
+- The speed of this computer changes by approximately 10 % to 15 % between two runs. With the two versions in turn on the same frames (12 frames for each column, 3 runs): 519 → 438 ms (0.5 m), 293 → 253 ms (0.7 m), with the club head 1310 → 1012 ms and 1135 → 954 ms.
+- **What was made faster.** Steps 6a and 12: the derivatives of an accepted trial use the light of this trial, which was calculated two times before (`shading._shade_pixels`, `later`). Step 3a: each piece is examined in its own box, not in the box of the mat. Step 9: the club pixels before the removal of the balls are made one time for a frame; the opening with the disc runs only in the box of the large parts (`club.open_mask`). Step 13: the gate uses the shafts of step 9 (`club.clubs_and_shaft`); the search of the places with the most votes; the steps of `sphere_pixels` that change nothing. Step 10: no uncertainty for a circle that needs none (`circlefit.circle_only`), and the same candidates are fitted one time.
+- **The output is the same bit for bit**, each field of each ball observation and club observation, the status and the `occluders`: 0 of 7252 frames are different (`tests/bench_detect_compare.py`, `hash` and `same`): Vision 4 `full` (6000 frames) and Vision 8 `full` (416), the two parts `ci` (120), the scenes with and without the club head of step 13 (640) and the core set of the tests (76). This is true with 1 thread and with 4 threads of the linear algebra library. The number of threads must be the same for the two versions: the last bits of a matrix product depend on it, and through the fits some values too. For the 3000 shots of Vision 4 `full`, 1 thread and 4 threads give 119 different values and 4 different statuses in 57 shots. This was so before issue #323 and is not corrected.
+- **A fault of the first 1.10.0, corrected here:** step 13 did not give the same bits in each run of the program, because the last bits of `cv2.magnitude` depend on the place of its arrays in the memory (12 of 24 frames with a club head changed between two processes, some of them visibly: a saturated ball at rest was found or not found). `edge_pixels` does not use it any more, and 64 frames are the same in 4 processes. The comparison above is with 76a0284 with this one correction. Frames without a club were not concerned.
+- **A full shot** (`flopshot-benchmark-v8 run --part full --jobs 1`, no other work, no club head, 104 shots for each distance; two runs of each version in turn, the smaller time of each shot), before → after: marked ball, 0.5 m: median 1.43 s → 1.41 s, 90 % 1.91 s → 1.86 s, largest 2.44 s → 2.25 s, above 2 s 8 → 5 shots; plain ball, 0.5 m: 1.19 s → 1.11 s, 1.67 s → 1.67 s, 2.15 s → 1.99 s, 2 → 0; marked, 0.7 m: 1.24 s → 1.19 s, 1.57 s → 1.48 s, 2.08 s → 1.83 s, 1 → 0; plain, 0.7 m: 0.92 s → 0.85 s, 1.29 s → 1.18 s, 1.74 s → 1.57 s, 0 → 0. In one single run 5 to 13 marked shots at 0.5 m are above 2 s with each version. With the club head (16 shots for each distance, profile run): 0.5 m median 3.47 s → 2.94 s, 90 % 5.63 s → 4.55 s, largest 7.09 s → 6.12 s, above 2 s 15 → 14 of 16; 0.7 m 3.64 s → 3.22 s, 4.42 s → 3.80 s, 6.38 s → 5.43 s, 15 → 15 of 16. **The target of 2 s is not met on this computer, and with the club head by far not.** The owner makes the final check on the Windows development PC.
+- **The two frames in two threads are slower here than one after the other** (`detect_frames` of the pipeline, issue #253): the threads of Python wait for each other. Two frames of a shot, 8 shots of `spin-placed` for each distance, before the changes: 835 ms one after the other, 954 ms in two threads (0.5 m); 520 ms and 777 ms (0.7 m). `tests/bench_detect_profile.py` prints the two times. Windows can behave differently. Not changed (a decision of the owner).
+- Examined and not used: in a frame with a club, the `merged` regions go directly to step 13, without steps 4 to 12. The output is not the same: on the 256 frames with a club head of the table of step 13, the found moving images are 726 → 720, the balls at rest 137 → 129, the false observations 17 → 0, the moving images more than 1 px wrong 24 → 17, the shots with all three values inside the limits 85 → 82 of 128. The mean time of `detect()` is 912 → 665 ms (0.5 m) and 896 → 483 ms (0.7 m) (12 frames each). A decision of the owner.
 
 **A ball with dark marks (version 1.7.0, issue #295).** Detector 1.6.1 found only 25 % / 29 % (0.5 m / 0.7 m) of the flight images of a ball with the dot pattern `a1` in black ink ([ball marking pattern](ball-marking-pattern.md), section 9): the edges of the dots were the maxima of step 4, and the gate of step 6 refused the circle (no circle, not a wrong circle). Version 1.7.0 changes steps 4, 5a, 6 and 6a (above). Measured with the frames of the fragment run of the marking study (`python -m flopshot.synth.study.marking.fragment --patterns a1 --mark-albedo 0.08,0.3,0.5`: the profile `measured`, an iron shot of 60 m/s, the 8 random orientations of seed 102 and the 3 worst orientations, cameras A and B; 56 flight images at 0.5 m and 80 at 0.7 m for each albedo; found: within 0.25 × `r` of the truth). Centre and radius errors against the truth circle of the outline:
 
