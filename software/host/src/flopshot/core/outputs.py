@@ -135,6 +135,33 @@ class ControllerSettings:
     text: str
 
 
+#: "set": the controller has the value. "refused": the controller did not take it. "not_sent":
+#: the app did not send it.
+SettingState = Literal["set", "refused", "not_sent"]
+
+
+@dataclass(frozen=True, slots=True)
+class SettingOutcome:
+    """The result of one value of ``ApplySettings``. ``text``: the reason if not "set"."""
+
+    name: str
+    value: int | float | str
+    state: SettingState
+    text: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsApplied:
+    """The answer to ``ApplySettings``. ``ok``: the controller has each value that was
+    requested. ``text``: why the core stopped or sent nothing (else empty). A
+    ``ControllerSettings`` with the values of the last ``get`` comes before it."""
+
+    t_ns: int
+    ok: bool
+    text: str
+    outcomes: tuple[SettingOutcome, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class SessionCountsEvent:
     """The session row of design 10.1 (critical path stage 3), at the session start (all
@@ -426,6 +453,7 @@ CoreEvent = (
     | FaultRaised
     | FaultCleared
     | ControllerSettings
+    | SettingsApplied
     | SessionCountsEvent
     | TeeEvent
     | OpenGolfSimStatus

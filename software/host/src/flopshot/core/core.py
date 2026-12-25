@@ -75,8 +75,10 @@ from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
 from flopshot.core.safety import Requester, SafeLink
+from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
+from flopshot.core.tee_fw import TEE_ACK_S
 from flopshot.link.client import (
     ClockMeasured,
     ControllerRestart,
@@ -165,6 +167,14 @@ RELEASE_ARMED_TEXT = (
     "update again."
 )
 TAKE_BACK_TEXT = "The app connects to the controller again."
+#: ``ApplySettings`` (issue #427): a group of settings goes only while the strobe is not armed.
+APPLY_ARMED_TEXT = (
+    "The strobe is armed, or an arm command is on its way. Push Stop, then apply the settings "
+    "again."
+)
+APPLY_UNCONFIRMED_TEXT = (
+    "The controller did not confirm its arm state yet. Wait, then apply the settings again."
+)
 #: A settings command while the port is released: nothing goes to the controller.
 RELEASED_SETTINGS_TEXT = (
     "Not sent: the controller port is released for the firmware update. Change the settings "
@@ -1038,6 +1048,8 @@ class Core:
             self._on_settings_read(done)
         elif tag == "settings_change":
             self._on_setting_changed(done)
+        elif tag == "settings_apply":
+            self._on_settings_applied(done)
         elif tag == "dump":
             self.dumps.on_request_done(done.result, done.error)
         elif tag == "get_initial":
@@ -1470,6 +1482,8 @@ class Core:
                 self._write_arm_time()
         elif isinstance(c, cmd.SetPreview):
             self._set_preview(bool(c.open))
+        elif isinstance(c, cmd.ApplySettings):
+            self._apply_settings(dict(c.values))
         elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
             self.warn("controller", RELEASED_SETTINGS_TEXT)
         elif isinstance(c, cmd.ReadSettings):
@@ -1774,6 +1788,62 @@ class Core:
         self._emit_settings(get, set_reply.text if set_reply is not None else "")
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
+
+    def _not_idle_text(self) -> str:
+        """Why the strobe is possibly armed (empty: it is not armed, and no arm command waits).
+        The same conditions as for the tee watcher settings in IDLE (core/tee.py). Only reads:
+        the job of ``ApplySettings`` also calls it, from its thread."""
+        arm = self.arm
+        if arm.armed or arm.arm_jobs_out:
+            return APPLY_ARMED_TEXT
+        if arm.start_unknown or arm.stop_pending:
+            return APPLY_UNCONFIRMED_TEXT
+        return ""
+
+    def _apply_settings(self, values: dict[str, Any]) -> None:
+        """``ApplySettings``: only while the strobe is not armed. One ``SettingsApplied``."""
+        link = self._link
+        reason = ""
+        if self.link_released:
+            reason = RELEASED_SETTINGS_TEXT
+        elif link is None or not self.link_ready:
+            reason = "The controller is not connected."
+        elif text := self._not_idle_text():
+            reason = text
+        if reason or link is None:
+            self._emit_applied(reason, _not_sent(values, reason))
+            return
+
+        def cancel() -> str:
+            return "The session ends." if self.ending else self._not_idle_text()
+
+        lock = self.tee.firmware_lock
+        self._link_jobs.submit(
+            "settings_apply", lambda: apply_settings(link, values, cancel, lock), values=values
+        )
+
+    def _on_settings_applied(self, done: JobDone) -> None:
+        if done.error is not None or not isinstance(done.result, ApplyResult):
+            reason = f"The settings were not changed: {done.error}"
+            self._emit_applied(reason, _not_sent(done.data.get("values") or {}, reason))
+            return
+        result: ApplyResult = done.result
+        self.controller_settings = result.after
+        for outcome in result.outcomes:
+            old, new = result.before.get(outcome.name), result.after.get(outcome.name)
+            if outcome.state == "set" and old != new:
+                self._session_setting(outcome.name, new, old)
+        if result.get_reply is None:
+            self.warn("controller", f"the settings were not read after 'set': {result.get_error}")
+        else:
+            self._emit_settings(result.get_reply, "")
+        self._emit_applied(result.stopped, result.outcomes)
+        self.arm.publish()  # auto_limit_s can change auto_end_ns
+        self.controls.check_exposures()
+
+    def _emit_applied(self, text: str, outcomes: tuple[out.SettingOutcome, ...]) -> None:
+        ok = not text and all(o.state == "set" for o in outcomes)
+        self.emit(out.SettingsApplied(self.clock.now_ns(), ok, text, outcomes))
 
     def _session_setting(self, name: str, new: object, old: object) -> None:
         """A controller setting of the session changed: design 7.2 step 4 restores it."""
@@ -2105,6 +2175,91 @@ def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
         return SettingChange(set_reply, link.request("get"), None, set_error)
     except LinkError as exc:
         return SettingChange(set_reply, None, str(exc), set_error)
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyResult:
+    """``stopped``: why the job did not send all the values (else empty). ``get_reply``: the
+    last ``get``, or None (``get_error``)."""
+
+    before: dict[str, Any]
+    after: dict[str, Any]
+    outcomes: tuple[out.SettingOutcome, ...]
+    stopped: str = ""
+    get_reply: Reply | None = None
+    get_error: str = ""
+
+
+def _not_sent(values: dict[str, Any], reason: str) -> tuple[out.SettingOutcome, ...]:
+    return tuple(out.SettingOutcome(n, v, "not_sent", reason) for n, v in values.items())
+
+
+def apply_settings(
+    link: SafeLink, wanted: dict[str, Any], cancel: Callable[[], str], lock: threading.Lock
+) -> ApplyResult:
+    """``get``, the ``set`` commands of the values that differ and are permitted, then ``get``
+    (``ApplySettings``, issue #427). Link job thread. Only ``get`` and ``set`` go.
+
+    ``cancel`` gives the reason to stop, or an empty text. It is examined before each ``set``,
+    with ``lock``: an arm job from IDLE takes the same lock for the tee watcher settings before
+    its arm command. Thus no ``set`` of this job goes after that arm command.
+    """
+    reply = link.request("get")
+    if not reply.ok or reply.ack.settings is None:
+        raise LinkError(f"'get' gave no settings: {reply.text}")
+    before = dict(reply.ack.settings)
+    after = dict(before)
+    plan = plan_settings(before, setting_ranges(reply.ack.ranges), wanted)
+    results: dict[str, tuple[out.SettingState, str]] = {
+        name: ("not_sent", problem) for name, problem in plan.problems.items()
+    }
+    left = dict(plan.send)
+    stopped = ""
+    unknown: str | None = None  # the setting without an answer to its ``set``
+    while left:
+        name = next_setting(after, left)
+        value = left.pop(name)
+        text = setting_text(value)
+        if not stopped:
+            with lock:
+                stopped = cancel()
+                if not stopped and text is not None:
+                    try:
+                        answer = link.request(f"set {name} {text}", TEE_ACK_S)
+                    except LinkError as exc:
+                        stopped = f"No answer to 'set {name} {text}': {exc}"
+                        unknown = name
+                        continue
+        if stopped or text is None:
+            results[name] = ("not_sent", stopped or f"the value {value!r} is not valid")
+        elif answer.ok:
+            after[name] = value
+            results[name] = ("set", "")
+        else:
+            results[name] = ("refused", answer.text)
+    get_reply: Reply | None = None
+    get_error = ""
+    try:
+        get_reply = link.request("get")
+        if get_reply.ok and get_reply.ack.settings is not None:
+            after = dict(get_reply.ack.settings)
+        else:
+            get_reply, get_error = None, get_reply.text
+    except LinkError as exc:
+        get_error = str(exc)
+    if unknown is not None:
+        taken = get_reply is not None and same_value(after.get(unknown), wanted[unknown])
+        results[unknown] = ("set", "") if taken else ("refused", stopped)
+    for name, (state, _text) in list(results.items()):
+        if state == "set" and not same_value(after.get(name), wanted[name]):
+            results[name] = ("refused", f"the controller has {after.get(name)} after 'set'")
+    outcomes = tuple(
+        out.SettingOutcome(n, v, *results.get(n, ("set", "")))  # no result: it had the value
+        for n, v in wanted.items()
+    )
+    if all(o.state == "set" for o in outcomes):
+        stopped = ""  # the last 'set' had no answer, but the controller has its value
+    return ApplyResult(before, after, outcomes, stopped, get_reply, get_error)
 
 
 _SETTING_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")

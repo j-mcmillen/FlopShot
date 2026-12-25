@@ -9,6 +9,7 @@ real shot only extend an arm that the app started. The runner (flopshot-record) 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -179,6 +180,16 @@ class ChangeSetting:
 
 
 @dataclass(frozen=True, slots=True)
+class ApplySettings:
+    """``set`` for a group of controller settings (a unit profile, issue #427), after the user
+    confirmed it. The core sends it only while the strobe is not armed. It examines the values
+    again with a new ``get`` and selects the order of the commands. The answer is one
+    ``SettingsApplied``."""
+
+    values: Mapping[str, int | float | str]
+
+
+@dataclass(frozen=True, slots=True)
 class SetCameraControls:
     """Exposure, gain and the other controls of one camera. The core answers with
     ``CameraStatus`` and writes the settings to session.json ``cameras.<x>.settings``."""
@@ -292,6 +303,7 @@ Command = (
     | SetPreview
     | ReadSettings
     | ChangeSetting
+    | ApplySettings
     | SetCameraControls
     | Reconnect
     | ReleaseController

@@ -60,6 +60,7 @@ from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.preferences import Preferences
+from flopshot.ui.profile_window import ProfileControl
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.shot_data_row import (
@@ -157,6 +158,9 @@ class MainWindow(QMainWindow):
         # does not arm, does not end the session and does not close.
         self.firmware = FirmwareUpdateControl(proxy, store, self)
         self.close_after_update: str | None = None
+        # The unit profiles (issue #427): at each session start the control compares the
+        # active profile. It sends nothing without a confirmation, and it never arms.
+        self.profiles = ProfileControl(proxy, store, self)
         self._build()
         self._build_menus()
         self._connect_events()
@@ -275,6 +279,9 @@ class MainWindow(QMainWindow):
         self.calibration_action = QAction("Calibration...", self)
         self.calibration_action.triggered.connect(self.open_calibration)
         tools.addAction(self.settings_action)
+        self.profile_action = QAction("Unit profile...", self)
+        self.profile_action.triggered.connect(self.profiles.show_window)
+        tools.addAction(self.profile_action)
         tools.addAction(self.preview_action)
         tools.addAction(self.browser_action)
         tools.addAction(self.calibration_action)
@@ -326,6 +333,9 @@ class MainWindow(QMainWindow):
         self.history.selected.connect(self.show_record)
         self.firmware.report.connect(lambda level, text: self.messages.add(level, "firmware", text))
         self.firmware.finished.connect(self.on_firmware_finished)
+        self.profiles.report.connect(
+            lambda level, text: self.messages.add(level, "unit profile", text)
+        )
 
     # ================================================================== keys and buttons
 
