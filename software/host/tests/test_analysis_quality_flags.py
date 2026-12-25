@@ -350,9 +350,10 @@ def test_an_ambiguous_flash_spacing_gives_no_ball_speed_and_no_launch_time(shot)
     assoc, pos, f, angles = shot[:4]
     clean = quality(assoc, pos, replace(f, n_positions=2), angles)
     q = quality(assoc, pos, _spacing(f), angles)
-    (cause,) = [c for c in q.causes if c.name == SPACING_CAUSE]
-    assert cause.best == "none" and set(cause.keys) == {BS, LAUNCH_KEY, CS, SR, SA}
-    assert "34.4 m/s to 86.1 m/s" in cause.text
+    cause, club = [c for c in q.causes if c.name == SPACING_CAUSE]
+    assert cause.best == "none" and set(cause.keys) == {BS, LAUNCH_KEY, SR, SA}
+    assert club.best == "estimated" and club.keys == (CS,)
+    assert "34.4 m/s to 86.1 m/s" in cause.text and club.text == cause.text
     assert q.values[BS].status == "none" and q.values[BS].value is None
     assert q.launch_status == "none" and clean.launch_status == "measured"
     # The places of the positions give the direction: VLA and HLA keep their status.
@@ -378,14 +379,51 @@ def test_few_ball_images_with_an_ambiguous_flash_spacing(shot):
     flag = _named(_flags(shot, fit=f, association=amb), "few_ball_images")
     assert flag.limits == {BS: "none", VLA: "estimated", HLA: "estimated", SR: "none", SA: "none"}
     assert "34.4 m/s to 86.1 m/s" in flag.text
-    # The club speed only when the club step gave one.
+    # The club speed only when the club step gave one: it keeps its value.
     flag = _named(_flags(shot, fit=f, club=_CLUB), "few_ball_images")
-    assert flag.limits[CS] == "none" and CS in flag.flag().keys
+    assert flag.limits[CS] == "estimated" and CS in flag.flag().keys
     assert CS not in _named(_flags(shot, fit=f, club=ClubResult()), "few_ball_images").limits
     # Without the range of the speeds the text has no number.
     no_range = replace(f, checks=FitChecks(spacing_ambiguous=True))
     text = _named(_flags(shot, fit=no_range), "few_ball_images").text
     assert "None" not in text and not any(c.isdigit() for c in text)
+
+
+def _radar_only(f):
+    """The fit ``f`` with 2 positions, no other possible flash spacing, and a ball speed that
+    contradicts the radar (section 8.4)."""
+    checks = replace(
+        f.checks,
+        radar_ball_difference=1.34,
+        radar_ball_z=22.9,
+        radar_contradiction=True,
+        spacing_alternatives=0,
+        spacing_speed_min_mps=53.62,
+        spacing_speed_max_mps=53.62,
+        spacing_evidence=("radar",),
+        spacing_ambiguous=True,
+    )
+    return replace(f, n_positions=2, checks=checks)
+
+
+def test_a_ball_speed_that_contradicts_the_radar_with_no_other_flash_spacing(shot):
+    assoc, pos, f, angles = shot[:4]
+    g = _radar_only(f)
+    q = quality(assoc, pos, g, angles)
+    assert {c.name for c in q.causes} >= {SPACING_CAUSE, "radar_disagrees"}
+    flags = _flags(shot, fit=g)
+    few, radar = _named(flags, "few_ball_images"), _named(flags, "radar_disagrees")
+    assert few.limits[BS] == "none"
+    assert "53.6 m/s" in few.text and "contradicts the radar" in few.text
+    assert " to " not in few.text and "are possible" not in few.text
+    assert next(c for c in q.causes if c.name == SPACING_CAUSE).text == few.text
+    # The two flags apply: the lower limit decides, and the radar flag stays as information.
+    assert radar.limits == {BS: "estimated"} and radar.value == pytest.approx(1.34)
+    out = with_flags(q, flags)
+    assert out.values[BS].status == "none" and out.values[BS].value is None
+    assert out.values[BS].confidence is None and out.launch_status == "none"
+    assert out.values[VLA].status == out.values[HLA].status == "measured"
+    assert ambiguity_reasons(assoc, g) == (FLASH_SPACING_REASON,)
 
 
 @pytest.mark.parametrize("ambiguous", [None, False])
@@ -422,7 +460,7 @@ def test_the_check_of_the_rivals_does_not_clear_an_ambiguous_flash_spacing(shot)
     assert "34.4 m/s to 86.1 m/s" in flag.text
 
 
-def test_no_spin_and_no_club_speed_with_an_ambiguous_flash_spacing(shot):
+def test_no_spin_and_an_estimated_club_speed_with_an_ambiguous_flash_spacing(shot):
     assoc, pos, f, angles = shot[:4]
     q = quality(assoc, pos, _spacing(f), angles)
     for spin in (
@@ -435,7 +473,14 @@ def test_no_spin_and_no_club_speed_with_an_ambiguous_flash_spacing(shot):
         quality(assoc, pos, f, angles), _CLUB, nominal_lens=False, scale_known=True, settings=S
     )
     assert clean.values[CS].status == "measured"
+    # The club speed keeps its value and its method (the club images give it).
     out = with_club(q, _CLUB, nominal_lens=False, scale_known=True, settings=S)
+    flagged = with_flags(out, _flags(shot, fit=_spacing(f), club=_CLUB))
+    for v in (out.values[CS], flagged.values[CS]):
+        assert v.status == "estimated" and v.method == "stereo"
+        assert v.value == clean.values[CS].value and v.uncertainty == clean.values[CS].uncertainty
+    # A club step without a value stays ``none``.
+    out = with_club(q, ClubResult(), nominal_lens=False, scale_known=True, settings=S)
     assert out.values[CS].status == "none"
 
 

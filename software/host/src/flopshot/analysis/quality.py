@@ -38,9 +38,10 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
 One rule gives the status ``none``, with the flag ``few_ball_images`` (issue #415):
 
 - ``spacing_ambiguous``: the fit of 2 positions permits another flash spacing with another ball
-  speed (``FitChecks.spacing_ambiguous`` is ``True``, section 8.4) for each value that uses the
-  time between the flashes or the launch time: BS, the launch time, the club speed, the spin
-  rate and the spin axis. VLA and HLA come from the places of the positions: no limit.
+  speed, or the radar contradicts its ball speed (``FitChecks.spacing_ambiguous`` is ``True``,
+  section 8.4): BS, the launch time, the spin rate and the spin axis. The same cause gives the
+  club speed the best status ``estimated``: it comes from the club images, and the launch time
+  only selects them. VLA and HLA come from the places of the positions: no limit.
   ``ambiguity_reasons`` gives the ambiguity reason of the result.
 
 ``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
@@ -91,30 +92,37 @@ _BALL = ("ball_speed_mps", "vla_deg", "hla_deg")
 _TIME = ("ball_speed_mps", LAUNCH_KEY)
 
 #: The name of the cause of an ambiguous flash spacing (issue #415), and its keys: the values
-#: that use the time between the flashes or the launch time.
+#: that get no value, and the value that is ``estimated`` at best.
 SPACING_CAUSE = "spacing_ambiguous"
-_SPACING_KEYS = (*_TIME, "club_speed_mps", "spin_rate_rpm", "spin_axis_deg")
+_SPACING_KEYS = (*_TIME, "spin_rate_rpm", "spin_axis_deg")
+_SPACING_ESTIMATED_KEYS = ("club_speed_mps",)
 
 
 def _spacing_ambiguous(fit: BallFit | None) -> bool:
-    """True if the fit found another possible flash spacing (``FitChecks.spacing_ambiguous``,
+    """True if the flash spacing of the fit is ambiguous (``FitChecks.spacing_ambiguous``,
     issue #415). ``None`` (not examined) and ``False`` change nothing."""
     return fit is not None and fit.checks.spacing_ambiguous is True
 
 
 def _spacing_text(fit: BallFit) -> str:
-    """The text of an ambiguous flash spacing, with the range of the possible ball speeds."""
+    """The text of an ambiguous flash spacing, with the range of the possible ball speeds. The
+    range has one speed if no other flash spacing is possible: the cause is then the radar."""
     text = "The time between the ball images is not certain"
     lo, hi = _finite(fit.checks.spacing_speed_min_mps), _finite(fit.checks.spacing_speed_max_mps)
     if lo is None or hi is None:
         return f"{text}: the ball speed is not known."
+    if lo == hi:
+        return (
+            f"The ball speed of the two ball images ({lo:.1f} m/s) contradicts the radar, and no "
+            "possible flash spacing agrees with the radar."
+        )
     return f"{text}: ball speeds from {lo:.1f} m/s to {hi:.1f} m/s are possible."
 
 
 def ambiguity_reasons(association: Association | None, fit: BallFit | None) -> tuple[str, ...]:
     """The ambiguity reasons of the result (``AnalysisResult.ambiguous_reasons``): the reasons
-    of the association, then ``FLASH_SPACING_REASON`` if the fit found another possible flash
-    spacing (issue #415). Each reason one time."""
+    of the association, then ``FLASH_SPACING_REASON`` if the flash spacing of the fit is
+    ambiguous (issue #415). Each reason one time."""
     reasons = tuple(association.reasons) if association is not None else ()
     if _spacing_ambiguous(fit):
         reasons = (*reasons, FLASH_SPACING_REASON)
@@ -160,6 +168,7 @@ def causes_of(
         # the rivals (``count_independent``) does not see the other spacings: it does not clear
         # this cause.
         out.append(StatusCause(SPACING_CAUSE, _SPACING_KEYS, "none", _spacing_text(fit)))
+        add(SPACING_CAUSE, _SPACING_ESTIMATED_KEYS, _spacing_text(fit))
     if (association is not None and association.ambiguous) or positions.ambiguous:
         if count_independent(association, positions, rival_check):
             add(
@@ -529,8 +538,8 @@ def with_club(
       ``ClubResult.text``.
 
     The cause ``spacing_ambiguous`` of ``quality`` (issue #415) also limits the club speed to
-    ``none``: the club step selects the club images and their flash numbers with the launch
-    time of the fit.
+    ``estimated``: the speed comes from the club images, but the club step selects these images
+    and their flash numbers with the launch time of the fit.
 
     Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
     """
@@ -562,8 +571,8 @@ def with_club(
     for cause in causes:
         if rank[cause.best] < rank[best]:
             best = cause.best
-    if _has_spacing_cause(q):
-        best = "none"
+    if _has_spacing_cause(q) and best == "measured":
+        best = "estimated"
     method = club.method if club.method != "none" else None
     values = dict(q.values)
     values["club_speed_mps"] = shot_value(
@@ -818,7 +827,7 @@ def flags_of(
             # club step gave one (it then used the launch time of the fit).
             few_limits.update(_limits((BS, SR, SA), "none"))
             if fit_ok and club_method != "none":
-                few_limits[CS] = "none"
+                few_limits[CS] = "estimated"
         out.append(
             FlagResult(
                 "few_ball_images",

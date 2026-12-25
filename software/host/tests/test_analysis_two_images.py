@@ -30,10 +30,6 @@ from two_image_rig import (
 from flopshot.analysis.types import FLASH_SPACING_REASON, AnalysisInput
 from flopshot.synth.sets.build import launch_us
 
-#: The mark of a test that needed the join of the parts of issue #415. The parts are joined:
-#: no mark. The name stays: it shows the cases that were wrong before the correction.
-NEEDS_JOIN = ()
-
 EVIDENCE = ("nothing", "radar", "microphone")
 
 #: Ball speed of analysis 0.10.1 / true ball speed, status, confidence; ``None``: the result was
@@ -108,10 +104,7 @@ def _params() -> list:
     out = []
     for case, wrong in CASES:
         for evidence, w in zip(EVIDENCE, wrong, strict=True):
-            marks = () if w is None else NEEDS_JOIN
-            out.append(
-                pytest.param(case, evidence, w is not None, id=f"{case.id}-{evidence}", marks=marks)
-            )
+            out.append(pytest.param(case, evidence, w is not None, id=f"{case.id}-{evidence}"))
     return out
 
 
@@ -174,6 +167,24 @@ def test_the_last_two_flashes_with_an_independent_count_keep_the_ball_speed(
     assert FLASH_SPACING_REASON not in o.reasons
 
 
+def test_a_radar_that_excludes_each_flash_spacing_gives_no_ball_speed() -> None:
+    """The fit gives 53.6 m/s for 22.85 m/s. It contradicts the radar, and the radar also excludes
+    each other possible flash spacing. The wrong ball speed must not stay because no other spacing
+    is left (it was ``estimated`` and sent)."""
+    case = Case((2, 4), "a", "touching", 0.33, 2, "study-7", 22.85)
+    o = _analyse(case, "radar")
+    checks = o.result.fit.checks
+    assert o.ratio is not None and o.ratio > 2.0
+    assert checks.radar_contradiction is True and checks.spacing_alternatives == 0
+    _correct_or_none(o, case.speed_mps)
+    _spacing_flagged(o)
+    assert "radar_disagrees" in o.flags
+    (few,) = [f for f in o.result.quality.flags if f.name == "few_ball_images"]
+    assert "contradicts the radar" in few.text
+    # Without the radar the other spacings are possible: no ball speed too.
+    _spacing_flagged(_analyse(case, "nothing"))
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
@@ -209,14 +220,7 @@ def _rendered(rendered: tuple[AnalysisInput, KeepTwo], evidence: str) -> Outcome
     return o
 
 
-@pytest.mark.parametrize(
-    "evidence",
-    [
-        pytest.param("nothing", marks=NEEDS_JOIN),
-        pytest.param("radar", marks=NEEDS_JOIN),
-        "microphone",
-    ],
-)
+@pytest.mark.parametrize("evidence", EVIDENCE)
 def test_the_ball_speed_of_the_rendered_shot_of_the_issue_is_correct_or_none(
     rendered, evidence: str
 ) -> None:

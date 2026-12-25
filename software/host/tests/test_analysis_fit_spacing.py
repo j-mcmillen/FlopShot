@@ -147,6 +147,43 @@ def test_a_radar_speed_near_the_truth_keeps_the_true_spacing_only():
     assert _spacing(f)[0] == 10 and _spacing(f)[3] == ()
 
 
+def test_a_radar_that_excludes_each_pair_makes_the_fit_ambiguous():
+    """The true flashes 1 and 3 of 4 get the numbers 2 and 3: twice the true speed. The first
+    flash (rule 2b) excludes the pair (0, 3), and the radar or the first flash each other pair.
+    The selected fit contradicts the radar too: it is not better than the others, thus the
+    spacing is ambiguous with no other pair."""
+    flashes = _flashes(4)
+    pos, _ = _shot((1, 3), (2, 3), flashes=flashes, lead_m=0.6 * PERIOD_US * 1e-6 * SPEED_MPS)
+    kw = {"flashes": flashes, "rest_count_independent": False}
+    # A radar speed that no pair has.
+    radar = RadarValues(ball_speed_mps=0.5 * SPEED_MPS, ball_speed_sigma_mps=0.5)
+    f = fit(pos, radar=radar, **kw)
+    assert f.ok and f.checks.radar_contradiction is True
+    n, low, high, evidence, ambiguous = _spacing(f)
+    assert (n, evidence, ambiguous) == (0, ("radar",), True)
+    assert low == high == f.ball_speed_mps == pytest.approx(2 * SPEED_MPS)
+    # A radar speed that agrees with the fit excludes the other pairs only.
+    agree = RadarValues(ball_speed_mps=2 * SPEED_MPS, ball_speed_sigma_mps=0.5)
+    f = fit(pos, radar=agree, **kw)
+    assert f.checks.radar_contradiction is False
+    n, _, _, evidence, ambiguous = _spacing(f)
+    assert (n, evidence, ambiguous) == (0, ("radar",), False)
+
+
+def test_a_contradiction_without_the_radar_does_not_make_the_fit_ambiguous():
+    """The same rule does not apply to the microphone and to the launch window: with no other
+    possible pair, the fit is not ambiguous."""
+    flashes = _flashes(2)
+    pos, launch_us = _shot((0, 1), (0, 1), flashes=flashes)
+    f = fit(pos, flashes=flashes, mic_impact_us=launch_us - 5000.0)
+    assert f.checks.mic_contradiction is True and f.checks.radar_contradiction is None
+    assert _spacing(f)[0] == 0 and _spacing(f)[4] is False
+    pos, _ = _shot((6, 7), (6, 7))
+    f = fit(pos, flashes=_flashes(), rest_count_range=(7, 7))
+    assert f.checks.launch_outside_window is True and f.checks.radar_contradiction is None
+    assert _spacing(f)[0] == 0 and _spacing(f)[4] is False
+
+
 def test_an_impact_time_keeps_the_pairs_from_the_true_first_flash():
     """The microphone tells the launch time to approximately one half of a period: only the
     flash 2 can be the first. It does not tell the second flash."""

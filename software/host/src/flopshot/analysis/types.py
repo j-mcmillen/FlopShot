@@ -644,11 +644,14 @@ class FitChecks:
     #: ``"rest_count"`` (rule 2, an independent count), ``"microphone"`` (rule 3) and
     #: ``"radar"`` (rule 4). Empty: no evidence, or not examined.
     spacing_evidence: tuple[str, ...] = ()
-    #: True if ``spacing_alternatives`` is more than 0: the flash spacing of the 2 positions is
-    #: ambiguous, and the ball speed and the launch time can be wrong by a whole factor.
-    #: False if examined with no such pair. ``None`` if not examined. The quality step gives the
-    #: ball speed the status ``none`` and the result gets the ambiguity reason
-    #: ``FLASH_SPACING_REASON`` (section 10.1, the flag ``few_ball_images``).
+    #: True if ``spacing_alternatives`` is more than 0, or if ``radar_contradiction`` of the
+    #: selected fit is True (also with ``spacing_alternatives`` 0: the radar and the other rules
+    #: then exclude each other pair too). The flash spacing of the 2 positions is ambiguous, and the
+    #: ball speed and the launch time can be wrong by a whole factor. A contradiction of the
+    #: microphone (``mic_contradiction``) or of the launch window (``launch_outside_window``) alone
+    #: does not make it True. False if examined and none of the two applies. ``None`` if not
+    #: examined. The quality step gives the ball speed the status ``none`` and the result gets the
+    #: ambiguity reason ``FLASH_SPACING_REASON`` (section 10.1, the flag ``few_ball_images``).
     spacing_ambiguous: bool | None = None
 
 

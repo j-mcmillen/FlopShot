@@ -43,7 +43,9 @@ contradicts the best status ``estimated``.
 residual, and the time between them comes only from their flash numbers. The step fits the same
 two positions with the times of each other pair of flashes of the frame and counts the pairs
 that are physically possible and give another ball speed (``FitChecks.spacing_alternatives``,
-``_examine_spacings``).
+``_examine_spacings``). The flash spacing is ambiguous (``FitChecks.spacing_ambiguous``) if there
+is such a pair, or if the radar contradicts the ball speed of the selected fit: the radar can
+exclude each other pair too, and then no flash spacing agrees with it.
 
 A pure function: arguments in, ``BallFit`` out. No exception for any position values.
 """
@@ -800,7 +802,9 @@ def fit(
         checks["spacing_speed_min_mps"] = min([speed, *others])
         checks["spacing_speed_max_mps"] = max([speed, *others])
         checks["spacing_evidence"] = tuple(name for name, known in evidence.items() if known)
-        checks["spacing_ambiguous"] = len(others) > 0
+        # The selected pair does not get more trust than the others: rule 4 applies to it too. Not
+        # the microphone and not the launch window: most speeds that they contradict are correct.
+        checks["spacing_ambiguous"] = len(others) > 0 or checks["radar_contradiction"] is True
 
     residuals = []
     tau_all = [(float(used[k].t_us) - t_ref) * 1e-6 - sol.t_c for k in keep]  # type: ignore[arg-type]
