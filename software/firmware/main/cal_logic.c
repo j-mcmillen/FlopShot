@@ -53,23 +53,39 @@ const char *cal_check_request(bool seq_idle, bool seq_ready, strobe_mode_t mode,
     return NULL;
 }
 
-int64_t cal_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us)
+/* earliest_us, or distance_us after last_us if there is a last time: the later one. */
+static int64_t not_before(int64_t earliest_us, bool have_last, int64_t last_us, uint32_t distance_us)
 {
-    if (have_last && last_camera_us + (int64_t)CAL_FRAME_PERIOD_US > earliest_us) {
-        return last_camera_us + (int64_t)CAL_FRAME_PERIOD_US;
+    if (have_last && last_us + (int64_t)distance_us > earliest_us) {
+        return last_us + (int64_t)distance_us;
     }
     return earliest_us;
+}
+
+int64_t cal_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us, bool have_watch,
+                     int64_t last_watch_us, uint32_t watch_period_us)
+{
+    int64_t start = not_before(earliest_us, have_last, last_camera_us, CAL_FRAME_PERIOD_US);
+    return not_before(start, have_watch, last_watch_us, watch_period_us);
+}
+
+int64_t cal_watch_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us, uint32_t watch_period_us)
+{
+    return not_before(earliest_us, have_last, last_camera_us, watch_period_us);
 }
 
 int64_t cal_frame_due_us(int64_t start_us, uint32_t k, bool have_last, int64_t last_camera_us)
 {
     /* The planned time, or a full period after the last real camera trigger: the same rule as for frame 0. */
-    return cal_start_us(start_us + (int64_t)k * (int64_t)CAL_FRAME_PERIOD_US, have_last, last_camera_us);
+    return not_before(start_us + (int64_t)k * (int64_t)CAL_FRAME_PERIOD_US, have_last, last_camera_us,
+                      CAL_FRAME_PERIOD_US);
 }
 
-bool cal_frame_too_late(int64_t due_us, int64_t now_us)
+bool cal_frame_too_late(uint32_t k, int64_t due_us, int64_t now_us)
 {
-    return now_us - due_us > (int64_t)CAL_FRAME_LATE_MAX_US;
+    /* Frame 0 is never too late: only the wait for the link at the 'cal' start record comes before it, and the due
+     * times of the frames after it follow its real camera trigger. */
+    return k > 0 && now_us - due_us > (int64_t)CAL_FRAME_LATE_MAX_US;
 }
 
 bool cal_flash_plan(int64_t nominal_us, bool have_last, int64_t last_start_us, int64_t *at_us)
