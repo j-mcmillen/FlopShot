@@ -1,6 +1,6 @@
 # Vision 4 benchmark: ball speed and launch angles
 
-**Versions of this report:** analysis 0.10.1, settings 0.9.0, detector classic 1.9.0 (4000 shots).
+**Versions of this report:** analysis 0.10.2, settings 0.9.0, detector classic 1.9.0 (4000 shots).
 
 This document is the error report of task V4-T7 (issue #89). A command makes it: do not edit it by hand. To make it again, run the command of section 1 (vision-design.md section 12.5.2, `software/host/README.md`). The data tables are in [`vision-benchmark-vision-4/`](vision-benchmark-vision-4/): `shots.csv` (one row for each shot), `cells.csv` (the table of section 2) and `run.json` (the run).
 
@@ -11,16 +11,16 @@ Limit: synthetic shot data proves the calculations only. The images and the trut
 | Item | Value |
 | --- | --- |
 | Part | `full`: The full run: all the shots of the sets of full swings, of the difficult sets and of the sets with the objects of a real swing, full size. |
-| Versions | analysis 0.10.1, settings 0.9.0, detector classic 1.9.0 (4000 shots) |
-| Commit | `b75cb55bbabe3a03f821d13712a4e008517f8f73` |
-| Date (UTC) | 2026-12-25T04:25:37Z |
+| Versions | analysis 0.10.2, settings 0.9.0, detector classic 1.9.0 (4000 shots) |
+| Commit | `2aabc874ad9257c0beed367dc3790e405d86ae0e` |
+| Date (UTC) | 2026-12-25T10:13:02Z |
 | Profiles | `study`, `study-7`, `measured` |
 | Distances | 0.5 m, 0.7 m |
 | Image size | 1280 x 800 |
 | Shots | 4000 |
 | Sessions | 46 of 46 |
 | Sets and seeds (set seed, session seeds) | `full-driver` 72001 (profiles `study`, `study-7`; sessions 720011000, 720011200, 720012000, 720012200); `full-woods` 72002 (profiles `study`, `study-7`; sessions 720021000, 720021200, 720022000, 720022200); `full-hybrids` 72003 (profiles `study`, `study-7`; sessions 720031000, 720031200, 720032000, 720032200); `full-irons` 72004 (profiles `study`, `study-7`; sessions 720041000, 720041200, 720042000, 720042200); `full-wedges` 72005 (profiles `study`, `study-7`; sessions 720051000, 720051200, 720052000, 720052200); `tee-offset` 72102 (profiles `study`, `study-7`; sessions 721021000, 721021200, 721022000, 721022200); `difficult-glare` 72105 (profiles `study`, `study-7`; sessions 721051000, 721051200, 721052000, 721052200); `difficult-round` 72106 (profiles `study`, `study-7`; sessions 721061000, 721061200, 721062000, 721062200); `difficult-out` 72107 (profiles `study`, `study-7`; sessions 721071000, 721071200, 721072000, 721072200); `full-scene` 72112 (profiles `measured`; sessions 721123000, 721123200); `club-cover` 72108 (profiles `study`, `study-7`; sessions 721081000, 721081200, 721082000, 721082200); `two-images` 72109 (profiles `study`, `study-7`; sessions 721091000, 721091200, 721092000, 721092200) |
-| Time | 942 s on 4 processes (analysis 3496 s; render 20869 s, of which 0 s in this run (the other sessions were made by an earlier run: the time is from the index of the work folder); the analysis and the render are sums of the processes) |
+| Time | 1151 s on 4 processes (analysis 4283 s; render 20869 s, of which 0 s in this run (the other sessions were made by an earlier run: the time is from the index of the work folder); the analysis and the render are sums of the processes) |
 | Platform | Linux x86_64, Python 3.13.18 |
 | Computer | Intel(R) Xeon(R) Processor @ 2.30GHz, 4 logical processors |
 | Command | `flopshot-benchmark-v4 run --part full --distance 0.5,0.7 --jobs 4` |
@@ -400,53 +400,53 @@ The time of the analysis of each shot, without the time to read the record (the 
 
 | Profile | D | Set | Shots | Time known | Median, s | 95th percentile, s | Max, s | Above 2 s |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `study` | 0.5 m | `full-driver` | 100 | 100 | 0.59 | 1.09 | 1.19 | 0 |
-| `study` | 0.5 m | `full-woods` | 100 | 100 | 0.59 | 1.04 | 1.15 | 0 |
-| `study` | 0.5 m | `full-hybrids` | 100 | 100 | 0.65 | 1.18 | 1.62 | 0 |
-| `study` | 0.5 m | `full-irons` | 100 | 100 | 0.75 | 1.35 | 2.24 | 1 |
-| `study` | 0.5 m | `full-wedges` | 100 | 100 | 0.86 | 2.18 | 2.48 | 7 |
-| `study` | 0.5 m | `tee-offset` | 100 | 100 | 0.78 | 1.58 | 1.90 | 0 |
-| `study` | 0.5 m | `difficult-glare` | 50 | 50 | 0.80 | 1.51 | 2.05 | 1 |
-| `study` | 0.5 m | `difficult-round` | 50 | 50 | 1.27 | 2.12 | 2.17 | 5 |
-| `study` | 0.5 m | `difficult-out` | 50 | 50 | 0.73 | 1.25 | 1.44 | 0 |
-| `study` | 0.5 m | `club-cover` | 100 | 100 | 1.56 | 2.56 | 5.14 | 19 |
-| `study` | 0.5 m | `two-images` | 100 | 100 | 1.05 | 2.55 | 3.90 | 9 |
-| `study` | 0.5 m | **all full swings** | 600 | 600 | 0.68 | 1.46 | 2.48 | 8 |
-| `study` | 0.7 m | `full-driver` | 100 | 100 | 0.38 | 0.54 | 0.63 | 0 |
-| `study` | 0.7 m | `full-woods` | 100 | 100 | 0.39 | 0.56 | 0.71 | 0 |
-| `study` | 0.7 m | `full-hybrids` | 100 | 100 | 0.42 | 0.58 | 0.68 | 0 |
-| `study` | 0.7 m | `full-irons` | 100 | 100 | 0.45 | 0.71 | 0.82 | 0 |
-| `study` | 0.7 m | `full-wedges` | 100 | 100 | 0.56 | 1.19 | 1.40 | 0 |
-| `study` | 0.7 m | `tee-offset` | 100 | 100 | 0.51 | 0.84 | 1.20 | 0 |
-| `study` | 0.7 m | `difficult-glare` | 50 | 50 | 0.62 | 0.88 | 0.94 | 0 |
-| `study` | 0.7 m | `difficult-round` | 50 | 50 | 1.09 | 1.58 | 2.03 | 1 |
-| `study` | 0.7 m | `difficult-out` | 50 | 50 | 0.45 | 0.66 | 0.80 | 0 |
-| `study` | 0.7 m | `club-cover` | 100 | 100 | 1.44 | 2.72 | 3.48 | 23 |
-| `study` | 0.7 m | `two-images` | 100 | 100 | 1.02 | 2.25 | 4.25 | 9 |
-| `study` | 0.7 m | **all full swings** | 600 | 600 | 0.44 | 0.79 | 1.40 | 0 |
-| `study-7` | 0.5 m | `full-driver` | 100 | 100 | 0.59 | 1.18 | 1.27 | 0 |
-| `study-7` | 0.5 m | `full-woods` | 100 | 100 | 0.56 | 1.18 | 1.35 | 0 |
-| `study-7` | 0.5 m | `full-hybrids` | 100 | 100 | 0.61 | 1.14 | 1.69 | 0 |
-| `study-7` | 0.5 m | `full-irons` | 100 | 100 | 0.71 | 1.16 | 1.59 | 0 |
-| `study-7` | 0.5 m | `full-wedges` | 100 | 100 | 0.71 | 1.59 | 1.95 | 0 |
-| `study-7` | 0.5 m | `tee-offset` | 100 | 100 | 0.74 | 1.32 | 1.89 | 0 |
-| `study-7` | 0.5 m | `difficult-glare` | 50 | 50 | 0.65 | 1.55 | 1.81 | 0 |
-| `study-7` | 0.5 m | `difficult-round` | 50 | 50 | 1.13 | 2.00 | 2.74 | 3 |
-| `study-7` | 0.5 m | `difficult-out` | 50 | 50 | 0.70 | 1.38 | 1.65 | 0 |
-| `study-7` | 0.5 m | `club-cover` | 100 | 100 | 1.61 | 4.18 | 6.19 | 31 |
-| `study-7` | 0.5 m | `two-images` | 100 | 100 | 1.03 | 2.79 | 4.33 | 13 |
-| `study-7` | 0.5 m | **all full swings** | 600 | 600 | 0.64 | 1.25 | 1.95 | 0 |
-| `study-7` | 0.7 m | `full-driver` | 100 | 100 | 0.38 | 0.61 | 0.67 | 0 |
-| `study-7` | 0.7 m | `full-woods` | 100 | 100 | 0.37 | 0.55 | 0.63 | 0 |
-| `study-7` | 0.7 m | `full-hybrids` | 100 | 100 | 0.35 | 0.53 | 0.77 | 0 |
-| `study-7` | 0.7 m | `full-irons` | 100 | 100 | 0.42 | 0.66 | 1.03 | 0 |
-| `study-7` | 0.7 m | `full-wedges` | 100 | 100 | 0.45 | 0.79 | 0.95 | 0 |
-| `study-7` | 0.7 m | `tee-offset` | 100 | 100 | 0.40 | 0.70 | 1.05 | 0 |
-| `study-7` | 0.7 m | `difficult-glare` | 50 | 50 | 0.58 | 0.86 | 1.09 | 0 |
-| `study-7` | 0.7 m | `difficult-round` | 50 | 50 | 1.07 | 1.45 | 2.01 | 1 |
-| `study-7` | 0.7 m | `difficult-out` | 50 | 50 | 0.50 | 0.75 | 0.94 | 0 |
-| `study-7` | 0.7 m | `club-cover` | 100 | 100 | 1.51 | 3.18 | 6.59 | 25 |
-| `study-7` | 0.7 m | `two-images` | 100 | 100 | 1.07 | 2.43 | 4.11 | 14 |
-| `study-7` | 0.7 m | **all full swings** | 600 | 600 | 0.39 | 0.65 | 1.05 | 0 |
-| `measured` | 0.5 m | `full-scene` | 100 | 100 | 1.51 | 2.56 | 2.90 | 22 |
-| `measured` | 0.7 m | `full-scene` | 100 | 100 | 0.83 | 1.52 | 1.77 | 0 |
+| `study` | 0.5 m | `full-driver` | 100 | 100 | 0.84 | 1.63 | 1.91 | 0 |
+| `study` | 0.5 m | `full-woods` | 100 | 100 | 0.89 | 1.57 | 1.97 | 0 |
+| `study` | 0.5 m | `full-hybrids` | 100 | 100 | 0.83 | 1.51 | 1.94 | 0 |
+| `study` | 0.5 m | `full-irons` | 100 | 100 | 0.89 | 1.43 | 1.62 | 0 |
+| `study` | 0.5 m | `full-wedges` | 100 | 100 | 0.94 | 2.39 | 2.74 | 11 |
+| `study` | 0.5 m | `tee-offset` | 100 | 100 | 0.93 | 1.89 | 2.80 | 4 |
+| `study` | 0.5 m | `difficult-glare` | 50 | 50 | 0.90 | 1.69 | 2.20 | 1 |
+| `study` | 0.5 m | `difficult-round` | 50 | 50 | 1.31 | 2.25 | 2.70 | 6 |
+| `study` | 0.5 m | `difficult-out` | 50 | 50 | 0.77 | 1.49 | 1.93 | 0 |
+| `study` | 0.5 m | `club-cover` | 100 | 100 | 1.84 | 3.00 | 4.72 | 36 |
+| `study` | 0.5 m | `two-images` | 100 | 100 | 1.28 | 2.89 | 4.85 | 12 |
+| `study` | 0.5 m | **all full swings** | 600 | 600 | 0.88 | 1.80 | 2.80 | 15 |
+| `study` | 0.7 m | `full-driver` | 100 | 100 | 0.61 | 0.84 | 1.04 | 0 |
+| `study` | 0.7 m | `full-woods` | 100 | 100 | 0.60 | 0.86 | 1.02 | 0 |
+| `study` | 0.7 m | `full-hybrids` | 100 | 100 | 0.55 | 0.85 | 0.94 | 0 |
+| `study` | 0.7 m | `full-irons` | 100 | 100 | 0.54 | 0.91 | 1.09 | 0 |
+| `study` | 0.7 m | `full-wedges` | 100 | 100 | 0.67 | 1.46 | 1.69 | 0 |
+| `study` | 0.7 m | `tee-offset` | 100 | 100 | 0.56 | 1.02 | 1.55 | 0 |
+| `study` | 0.7 m | `difficult-glare` | 50 | 50 | 0.66 | 1.01 | 1.22 | 0 |
+| `study` | 0.7 m | `difficult-round` | 50 | 50 | 1.10 | 1.83 | 3.29 | 2 |
+| `study` | 0.7 m | `difficult-out` | 50 | 50 | 0.52 | 0.78 | 1.00 | 0 |
+| `study` | 0.7 m | `club-cover` | 100 | 100 | 1.76 | 3.65 | 4.35 | 38 |
+| `study` | 0.7 m | `two-images` | 100 | 100 | 1.23 | 2.59 | 3.23 | 15 |
+| `study` | 0.7 m | **all full swings** | 600 | 600 | 0.58 | 1.02 | 1.69 | 0 |
+| `study-7` | 0.5 m | `full-driver` | 100 | 100 | 0.74 | 1.46 | 1.71 | 0 |
+| `study-7` | 0.5 m | `full-woods` | 100 | 100 | 0.73 | 1.48 | 1.65 | 0 |
+| `study-7` | 0.5 m | `full-hybrids` | 100 | 100 | 0.79 | 1.45 | 1.80 | 0 |
+| `study-7` | 0.5 m | `full-irons` | 100 | 100 | 0.79 | 1.44 | 1.70 | 0 |
+| `study-7` | 0.5 m | `full-wedges` | 100 | 100 | 0.88 | 1.56 | 2.44 | 3 |
+| `study-7` | 0.5 m | `tee-offset` | 100 | 100 | 0.76 | 1.39 | 1.72 | 0 |
+| `study-7` | 0.5 m | `difficult-glare` | 50 | 50 | 0.73 | 1.33 | 1.47 | 0 |
+| `study-7` | 0.5 m | `difficult-round` | 50 | 50 | 1.31 | 2.35 | 2.80 | 5 |
+| `study-7` | 0.5 m | `difficult-out` | 50 | 50 | 0.81 | 1.59 | 1.74 | 0 |
+| `study-7` | 0.5 m | `club-cover` | 100 | 100 | 1.86 | 4.10 | 5.13 | 40 |
+| `study-7` | 0.5 m | `two-images` | 100 | 100 | 1.25 | 2.81 | 4.44 | 18 |
+| `study-7` | 0.5 m | **all full swings** | 600 | 600 | 0.78 | 1.48 | 2.44 | 3 |
+| `study-7` | 0.7 m | `full-driver` | 100 | 100 | 0.49 | 0.83 | 1.31 | 0 |
+| `study-7` | 0.7 m | `full-woods` | 100 | 100 | 0.48 | 0.66 | 0.87 | 0 |
+| `study-7` | 0.7 m | `full-hybrids` | 100 | 100 | 0.47 | 0.70 | 0.74 | 0 |
+| `study-7` | 0.7 m | `full-irons` | 100 | 100 | 0.53 | 0.87 | 1.17 | 0 |
+| `study-7` | 0.7 m | `full-wedges` | 100 | 100 | 0.56 | 0.92 | 1.41 | 0 |
+| `study-7` | 0.7 m | `tee-offset` | 100 | 100 | 0.46 | 0.75 | 0.82 | 0 |
+| `study-7` | 0.7 m | `difficult-glare` | 50 | 50 | 0.61 | 0.92 | 1.25 | 0 |
+| `study-7` | 0.7 m | `difficult-round` | 50 | 50 | 1.19 | 1.99 | 2.60 | 3 |
+| `study-7` | 0.7 m | `difficult-out` | 50 | 50 | 0.52 | 0.90 | 0.98 | 0 |
+| `study-7` | 0.7 m | `club-cover` | 100 | 100 | 1.76 | 3.96 | 6.26 | 38 |
+| `study-7` | 0.7 m | `two-images` | 100 | 100 | 1.35 | 2.82 | 4.11 | 14 |
+| `study-7` | 0.7 m | **all full swings** | 600 | 600 | 0.49 | 0.79 | 1.41 | 0 |
+| `measured` | 0.5 m | `full-scene` | 100 | 100 | 1.66 | 3.03 | 3.77 | 37 |
+| `measured` | 0.7 m | `full-scene` | 100 | 100 | 0.92 | 1.60 | 2.49 | 2 |

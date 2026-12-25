@@ -1,13 +1,13 @@
 {
  "command": "flopshot-benchmark-v4 run --part full --distance 0.5,0.7 --jobs 4",
- "commit": "b75cb55bbabe3a03f821d13712a4e008517f8f73",
+ "commit": "2aabc874ad9257c0beed367dc3790e405d86ae0e",
  "complete": true,
  "computer": {
   "cpu_count": 4,
   "processor": "Intel(R) Xeon(R) Processor @ 2.30GHz"
  },
  "count": null,
- "created_utc": "2026-12-25T04:25:37Z",
+ "created_utc": "2026-12-25T10:13:02Z",
  "distances_m": [
   0.5,
   0.7
@@ -180,14 +180,14 @@
   }
  },
  "time_s": {
-  "analysis": 3495.7,
+  "analysis": 4282.6,
   "render": 20869.3,
   "render_in_run": 0.0,
-  "wall": 941.9
+  "wall": 1150.7
  },
  "versions": [
   {
-   "analysis_version": "0.10.1",
+   "analysis_version": "0.10.2",
    "detector": "classic",
    "detector_version": "1.9.0",
    "settings_version": "0.9.0",
