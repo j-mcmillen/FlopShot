@@ -57,6 +57,9 @@ UNABLE_TO_PARSE = b'{"status":400,"error":"Unable to parse payload"}\n'
 WAIT_S = 5.0
 #: The longest time until the accept thread sees a stop (on Linux it sees it at once).
 ACCEPT_SLICE_S = 0.05
+#: The longest time until the reader thread of a connection sees ``end`` (on Linux the
+#: ``shutdown`` wakes it at once; on Windows it does not).
+READ_SLICE_S = 0.05
 THREAD_NAME = "sim-opengolfsim"
 
 
@@ -132,6 +135,9 @@ class _Connection:
         self.number = number
         self._write_lock = threading.Lock()
         self._ended = False
+        #: ``end`` was called. The reader examines it after each wait: on Windows a
+        #: ``shutdown`` from another thread does not wake a ``select`` on the same socket.
+        self._end = threading.Event()
         #: The answers that wait for their time: (time, data, close).
         self._due: deque[tuple[float, bytes, bool]] = deque()
         self.thread = threading.Thread(
@@ -140,6 +146,7 @@ class _Connection:
 
     def end(self) -> None:
         """End the connection from another thread: the reader wakes and closes the socket."""
+        self._end.set()
         with self._write_lock:
             if not self._ended:
                 with contextlib.suppress(OSError):  # the other side was faster
@@ -173,10 +180,14 @@ class _Connection:
                     self.send(data)
                 if close:
                     return
-            wait_s = max(0.0, self._due[0][0] - time.monotonic()) if self._due else None
+            if self._end.is_set():
+                return
+            wait_s = READ_SLICE_S
+            if self._due:
+                wait_s = min(wait_s, max(0.0, self._due[0][0] - time.monotonic()))
             try:
                 if not select.select([self.sock], [], [], wait_s)[0]:
-                    continue  # the time of an answer came
+                    continue  # the time of an answer came, or it is time to look at ``end``
                 chunk = self.sock.recv(65_536)
             except OSError:
                 return
