@@ -200,7 +200,7 @@ def test_the_record_tab_shows_one_camera_failed_and_no_shot_data(browser: Browse
 
 
 def test_the_records_table_has_no_column_for_the_shot_data(browser: Browser) -> None:
-    assert browser.window.model.columnCount() == len(COLUMNS) == 11
+    assert browser.window.model.columnCount() == len(COLUMNS) == 12
     names = " ".join(title for title, _ in COLUMNS).lower()
     for word in ("speed", "spin", "launch", "shot data"):
         assert word not in names
