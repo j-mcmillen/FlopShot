@@ -74,6 +74,7 @@ from flopshot.core.frames import FrameSource
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
+from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
@@ -347,6 +348,11 @@ class Core:
         # The shot records that went to the writer and have no live result yet (the warning of
         # the session end names them).
         self._live_open: set[int] = set()
+        # The mode of the session and the reference data (design 10.3, core/referencing.py).
+        self.reference = ReferenceManager(self, lambda: self._writer)
+        self._ogs_refused_at_start = opengolfsim is not None and self._ogs_refused(opengolfsim)
+        if opengolfsim is not None and self._ogs_refused_at_start:
+            opengolfsim = dataclasses.replace(opengolfsim, enabled=False)
         self.opengolfsim: OpenGolfSimBridge | None = (
             opengolfsim_bridge
             if opengolfsim_bridge is not None
@@ -365,7 +371,7 @@ class Core:
     def put(self, item: object) -> None:
         """Give an input to the core (any thread)."""
         self.inbox.put(item)
-        if self.ended and isinstance(item, cmd.EditRecordAnnotations):
+        if self.ended and isinstance(item, _LATE_COMMANDS):
             self._refuse_late_annotations()  # the core reads the inbox no more
 
     def start(self) -> None:
@@ -374,6 +380,9 @@ class Core:
         self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
         self.calibration.publish()
         self.calibration.warn_at_start()
+        self.reference.publish()
+        if self._ogs_refused_at_start:
+            self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         if self.opengolfsim is not None:
             self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
@@ -435,6 +444,8 @@ class Core:
         if self.ended:
             if isinstance(item, cmd.EditRecordAnnotations):
                 _refuse_after_end(item)
+            elif isinstance(item, _REFERENCE_CHANGES):
+                self.reference.refuse_after_end(item)
             return
         if isinstance(item, LineReceived):
             self._on_line(item)
@@ -728,6 +739,7 @@ class Core:
         """The session row (design 10.1) and the arm (design 9) after each record."""
         self.counts.add(record)
         self.emit(self.counts.event(self.clock.now_ns()))
+        self.reference.record_added(record.number)
         checks = record.checks if isinstance(record, ShotRecord) else None
         self.arm.on_record(record.kind, checks)
 
@@ -739,11 +751,14 @@ class Core:
         """
         record.labels = self.labels.add(record.number, record.kind, record.labels)
         self.calibration.mark_record(record)  # calibration_id in the record (issue #76)
+        problem: str | None = None
         try:
             self._writer.submit(record)
         except Exception as exc:
+            problem = str(exc)
             self.labels.written(record.number, False)
             self.error("storage", f"record {record.number} not given to the writer: {exc}")
+        self.reference.record_given(record.number, problem)  # its reference data follows it
         for consumer in self._consumers:
             try:
                 consumer(record)
@@ -1214,6 +1229,8 @@ class Core:
         (the data is safe in the ``.partial`` folder; the writer tries the rename again), then
         ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``."""
         self._show_warnings(result)
+        if result.kind == "task" and self.reference.on_task(result):
+            return
         if result.kind == "task" and task_number(result.name) is not None:
             self._on_analysis_written(result)
             return
@@ -1245,6 +1262,7 @@ class Core:
             lost = self.labels.written(result.number, result.ok)
             if lost is not None:
                 self.warn("labels", lost)
+            self.reference.record_written(result.number, result.ok)
         text = (
             f"record {result.number} written ({result.seconds:.2f} s)"
             if result.ok
@@ -1484,6 +1502,8 @@ class Core:
             self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
             self.tee.set_tee_watch(c.enabled, c.config)
+        elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
+            self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         elif isinstance(c, cmd.SetOpenGolfSim):
             if self.opengolfsim is None:
                 self.opengolfsim = self._make_opengolfsim(c.config)
@@ -1501,6 +1521,8 @@ class Core:
             self.calibration.run_session_calibration(c)
         elif isinstance(c, cmd.ReloadCameraCalibration):
             self.calibration.reload_camera_calibration(c.calibration_id)
+        else:
+            self._on_reference_command(c)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()
@@ -1641,6 +1663,44 @@ class Core:
         if any(e.number == number for e in self.counts.entries):
             self.counts.labels(number, labels)
             self.emit(self.counts.event(now))
+
+    # ------------------------------------------------------------------ issue #140 commands
+    # Capture mode, OpenGolfSim mode and the reference data (design 10.3, core/referencing.py).
+
+    def _on_reference_command(self, c: cmd.Command) -> None:
+        if isinstance(c, cmd.SetMode):
+            self._set_mode(c.mode)
+        elif isinstance(c, cmd.SetReferenceSettings):
+            self.reference.set_settings(c.settings)
+        elif isinstance(c, cmd.EnterReference):
+            self.reference.enter(c)
+        elif isinstance(c, cmd.UndoReference):
+            self.reference.undo(c)
+        elif isinstance(c, cmd.EditRecordReference):
+            self.reference.edit(c)
+
+    def _set_mode(self, mode: str) -> None:
+        if not self.reference.set_mode(mode):
+            return
+        # No shot of the mode before goes to the simulator after the change.
+        self._ogs_pending.clear()
+        if self.reference.capture_mode and self._ogs_off():
+            self.info("opengolfsim", "The OpenGolfSim output is off in capture mode.")
+
+    def _ogs_refused(self, config: OpenGolfSimConfig) -> bool:
+        return config.enabled and self.reference.capture_mode
+
+    def _ogs_off(self) -> bool:
+        """Turn the OpenGolfSim output off (no wait on the network). True: it was on."""
+        bridge = self.opengolfsim
+        if bridge is None or not bridge.config.enabled:
+            return False
+        bridge.configure(dataclasses.replace(bridge.config, enabled=False))
+        return True
+
+    def jsonl_mode(self, old: str, new: str) -> None:
+        """The ``settings`` event of a change of the mode (format section 6.2)."""
+        self._jsonl("settings", "app", "mode", old, new)
 
     # ------------------------------------------------------------------ milestone 4 commands
 
@@ -1872,6 +1932,8 @@ class Core:
         for item in self._drain():
             if isinstance(item, cmd.EditRecordAnnotations):
                 _refuse_after_end(item)
+            elif isinstance(item, _REFERENCE_CHANGES):
+                self.reference.refuse_after_end(item)
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
@@ -1925,6 +1987,7 @@ class Core:
                 self._calibration_jobs.close(max(0.0, deadline - time.monotonic()))
         # The changes of the image labels that came during the last steps (issue #339).
         self._end_drain(_EndStep.LAST)
+        self.reference.end()  # each change that still waits for its record is told
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -2256,6 +2319,12 @@ _END_INPUTS: dict[type, _EndInput] = {
     cmd.EditRecordLabels: _EndInput(Core._edit_record_labels, _EndStep.CAPTURE),
     # The caller waits for the result (issue #339).
     cmd.EditRecordAnnotations: _EndInput(Core._edit_record_annotations, _EndStep.LAST),
+    # The mode and the reference data (issue #140): an entry of the user is not lost.
+    cmd.SetMode: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.SetReferenceSettings: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.EnterReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.UndoReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.EditRecordReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
     # Each shot gets its message and its status of the output (issue #243).
     _OgsStatus: _EndInput(Core._on_ogs_status, _EndStep.OUTPUT),
     _OgsMessage: _EndInput(Core._on_ogs_message, _EndStep.OUTPUT),
@@ -2264,6 +2333,11 @@ _END_INPUTS: dict[type, _EndInput] = {
     LiveMessage: _EndInput(Core._on_live_message, _EndStep.CAPTURE, live_only=True),
     LiveFailed: _EndInput(Core._on_live_failed, _EndStep.CAPTURE, live_only=True),
 }
+
+#: The changes of the reference data (issue #140), and all the commands that get an answer also
+#: after the session end.
+_REFERENCE_CHANGES = (cmd.EnterReference, cmd.UndoReference, cmd.EditRecordReference)
+_LATE_COMMANDS = (cmd.EditRecordAnnotations, *_REFERENCE_CHANGES)
 
 
 def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:

@@ -47,6 +47,12 @@ from flopshot.link.transport import Transport
 from flopshot.output.integration import OpenGolfSimConfig, ShotAnalyzer
 from flopshot.storage.disk import UsageFunction
 from flopshot.storage.model import SessionInfo, SessionNotes
+from flopshot.storage.reference import (
+    DEFAULT_MODE,
+    ReferenceSettings,
+    with_reference_settings,
+    with_session_mode,
+)
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
 
@@ -67,6 +73,17 @@ class SessionParams:
     #: More fields of session.json at the start of the session (``Session.create``), for
     #: example the synthetic mark of a played session (shot record format section 6.1).
     extra: Mapping[str, Any] = field(default_factory=dict)
+    #: The mode of the session (design 10.3): "capture" or "opengolfsim". None: capture mode.
+    mode: str | None = None
+    #: The settings of the reference data. None: the defaults (they are not written).
+    reference: ReferenceSettings | None = None
+
+    def session_extra(self) -> dict[str, Any]:
+        """``extra`` with ``settings.mode`` and ``settings.reference`` (format section 6.1)."""
+        extra = with_session_mode(self.extra, self.mode or DEFAULT_MODE)
+        if self.reference is not None:
+            extra = with_reference_settings(extra, self.reference)
+        return extra
 
 
 @dataclass
@@ -163,7 +180,7 @@ class CaptureApp:
             players=players,
             notes=notes,
             now=lambda: self.clock.utc_text(self.clock.now_ns()),
-            extra=dict(p.extra) or None,
+            extra=p.session_extra(),
         )
         self.link_log = session.open_link_log(self.clock)
         # The arm guard is always on in the app: only the ArmLink of the arm manager can
@@ -310,6 +327,8 @@ class CaptureApp:
             info, error = finish_session(writer, session, timeout)
             if error is not None:
                 self._end_error(error)
+            for text in core.reference.unwritten():  # issue #140: the user typed this data
+                self._end_error(text)
             core.emit(
                 out.SessionEnded(self.clock.now_ns(), str(session.folder), info.counts.to_json())
             )

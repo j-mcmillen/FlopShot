@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import functools
 import re
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from flopshot.core.safety import (
 )
 from flopshot.link.client import ControllerRestart, LinkDisconnected, LinkReleased
 from flopshot.link.protocol import dumps_record
+from flopshot.storage.reference import ReferenceSettings
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "flopshot"
 ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(ready|bench)\b|\bready\s+(auto|bench)\b", re.IGNORECASE)
@@ -1149,6 +1151,12 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any, monkeypatch: pytest.Mo
         cmd.Reconnect("a"),
         cmd.ReleaseController(True),  # armed (by somebody else): refused
         cmd.ReleaseController(False),
+        cmd.SetMode("opengolfsim"),
+        cmd.SetMode("capture"),
+        cmd.SetReferenceSettings(ReferenceSettings()),
+        cmd.EnterReference(None),
+        cmd.UndoReference(),
+        cmd.EditRecordReference(1, "missed", None, Future(), None),
     ):
         rig.core.handle(command)
         rig.run_jobs()

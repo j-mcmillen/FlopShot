@@ -343,6 +343,7 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         club=args.club,
         ball=args.ball,
         player=args.player,
+        mode="opengolfsim" if args.opengolfsim else None,  # the output needs this mode
     )
     # The listener runs in the core thread: it only puts the event in the queue.
     events: queue.SimpleQueue[Any] = queue.SimpleQueue()

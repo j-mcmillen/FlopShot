@@ -994,6 +994,8 @@ def play_session(
                 spin_if_none=SPIN_IF_NONE_DEFAULT,
             )
         params = played_params(SessionParams(f"live-time-{player.source.name}", data_root), player)
+        if ogs_config is not None:  # the output needs OpenGolfSim mode (issue #140)
+            params = dataclasses.replace(params, mode="opengolfsim")
         if feeder is not None:
             params = dataclasses.replace(params, club=feeder.clubs[0], ball=ball)
         app = CaptureApp(

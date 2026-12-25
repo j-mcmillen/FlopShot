@@ -1359,6 +1359,7 @@ def test_consumer_standalone_on_core_rig(tmp_path: Path) -> None:
 def test_core_managed_opengolfsim_and_analysis_file_delivery(tmp_path: Path) -> None:
     server = _StubServer().start()
     rig = Rig(tmp_path)
+    rig.core.handle(cmd.SetMode("opengolfsim"))  # the output needs this mode (#140)
     try:
         rig.core.handle(
             cmd.SetOpenGolfSim(
@@ -1441,7 +1442,13 @@ def test_capture_app_consumer_and_output_failure_isolation(
     events = Events()
     app = CaptureApp(
         SessionParams(
-            "ogs-fail", tmp_path, players=["Jordan"], club="7i", ball="normal", player="Jordan"
+            "ogs-fail",
+            tmp_path,
+            players=["Jordan"],
+            club="7i",
+            ball="normal",
+            player="Jordan",
+            mode="opengolfsim",
         ),
         TcpTransport("127.0.0.1", sim_setup.server.port),
         sim_setup.cameras,  # type: ignore[arg-type]
