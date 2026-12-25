@@ -101,6 +101,19 @@ The real cameras (OpenCV camera layer, `flopshot/cameras/opencv_layer.py`; statu
 - At the start, the app records the UTC time and the `perf_counter_ns()` value together. It uses them to change each time to UTC for the files.
 - The link measures the relation between the controller clock and the app clock (controller link, section 7.2) each 10 s. The core uses the newest measurement.
 
+### 5.2 Sleep of the computer (issue #428)
+
+A player gives no keyboard input for a long time, so the computer can go to sleep during a session. The module `flopshot.core.power` has two parts for this:
+
+- **The request against the sleep** (`SleepBlock`). On Windows it calls `SetThreadExecutionState` with `ES_CONTINUOUS` and `ES_SYSTEM_REQUIRED`. The app holds the request from the start of the session to its end and releases it on each exit path. The request is for one thread, so one own thread sets it, lives while it is held, and clears it. If the process ends with no release, Windows drops the request. The request is for the system, not for the display: the display can go off. It does not prevent a sleep that the user starts (the lid, the power button, the menu). If the request is not possible, the session continues and a text tells the reason.
+- **The wake watch** (`WakeWatch`). A thread makes a step each 1 s and compares the time between two steps on the monotonic clock and on the wall clock. If one of them shows more than 10 s, the computer probably slept, and the app measures the clock relation of the controller again. A large forward correction of the system time looks the same. The result is only one more measurement.
+
+On Linux and macOS the app does not make a request, and a text tells the user to switch the sleep off in the settings of the system. The wake watch operates on each platform.
+
+After a sleep, the UTC anchor of section 5.1 does not change. On Windows `perf_counter_ns()` continues during the sleep, so the anchor stays correct, apart from the drift between the two clocks. On Linux it does not continue: after a sleep, the UTC times of the files are too early by the time of the sleep.
+
+Not verified on Windows: that the request prevents the sleep, that a real sleep gives a call of the wake watch, and that `perf_counter_ns()` continues during the sleep (the documents of Windows tell it). Also not verified: if OpenGolfSim prevents the sleep already. The tests use a simulated system call and simulated clocks.
+
 ## 6. Threads
 
 | Thread | Work | Must not |
