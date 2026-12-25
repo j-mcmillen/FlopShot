@@ -210,7 +210,41 @@ The capture app (`flopshot`) has the tab "OpenGolfSim" in its settings window. T
 
 ## 10. The device status (issue #425)
 
-Not written yet (part 2 of issue #425).
+The device status tells OpenGolfSim if a shot can start now: `"ready"` or `"busy"` (the message `device` of section 2). One rule gives it. The user decided the rule on 24 December 2026. The code is `flopshot.output.device_status` (`device_status`, a pure function) and `flopshot.core.ogs_device` (`DeviceTracker`, which keeps the inputs of the rule). The rule reads only: it has no effect on the arm, the ball gate or the shot.
+
+The first row that applies gives the status:
+
+| # | Condition | Status | Reason (text for the user) |
+| --- | --- | --- | --- |
+| 1 | The output is off or closed, or it is in per-shot mode (no kept connection) | no device message | "output off", "no device status in per-shot mode" |
+| 2 | No connection to OpenGolfSim | nothing can go; see "The reconnect" below | - |
+| 3 | The controller link is not ready | `busy` | "controller link not ready" |
+| 4 | A fault window is open | `busy` | "fault" |
+| 5 | Not armed (idle, stopped) | `busy` | "not armed"; "stop not confirmed" for the arm state "stopped" |
+| 6 | Bench arm | `busy` | "bench arm" |
+| 7 | Armed, not confirmed ("maybe armed": an arm command got no answer) | `busy` | "arm not confirmed" |
+| 8 | Armed, the tee watcher operates, the ball gate is closed | `busy` | "ball gate closed" |
+| 9 | Armed, the ball gate is open | `ready` | "armed, ball gate open" |
+| 10 | Armed, no gate (the tee watcher is off, or the gate is off) | `ready` | "armed" |
+
+A stop that is not confirmed has the arm state "stopped", thus row 5 applies before row 7. Its reason is not "not armed", because the strobe is possibly armed.
+
+**The inputs** (`DeviceInputs`) come from the events of the core:
+
+| Input | From |
+| --- | --- |
+| The output is on, and its mode | The configuration of the bridge (`DeviceTracker.set_output`) |
+| The controller link | `LinkStatus.ready`. After a lost link the arm state stays "armed" until the end of the arm time, thus row 3 is necessary. |
+| The fault window | `FaultRaised` until `FaultCleared`, or `ArmState.state` "fault" |
+| The arm | `ArmState`: `state`, `armed`, `unconfirmed` |
+| The tee watcher and the ball gate | `TeeEvent`: `enabled`, `gate` |
+
+- **The gate at the start of an arm.** The event "armed" comes before the first event with the gate of this arm. When the tee watcher operates, the firmware holds the gate closed from the start of the arm ([controller-link.md](controller-link.md), rule R12). Thus the tracker takes the gate as closed until the controller tells it (row 8). Without this, OpenGolfSim gets a short `ready` at each arm. If the controller told a gate in this arm and tells later that there is no gate, row 10 applies.
+- **The start.** The first status of an output is `busy`: nothing is known yet.
+- **Only on a change.** The status goes to OpenGolfSim only when it changes. A change of the reason only (for example from "not armed" to "ball gate closed") changes the text for the user, but sends no message.
+- **The reconnect (row 2).** While there is no connection, the output keeps the newest status. After each connect the worker sends the status of now first, before a shot, also when the status did not change.
+- **A shot in work.** The time from the trigger to the outcome of the send is not an input of the rule: a shot in work does not change the status. The ball gate stays an input in this time. With the tee watcher, the firmware closes the gate at the start of the shot (rule R12), thus row 8 gives `busy` until the gate opens for the next ball. Without a gate, the status stays `ready`.
+- **The user interface.** `OpenGolfSimStatus.device_status` and `device_reason` give the status and the reason to the main window. It shows them with the state of the connection (section 11).
 
 ## 11. The state in the main window (issue #425)
 
