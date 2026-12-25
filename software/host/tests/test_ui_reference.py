@@ -861,6 +861,15 @@ def test_new_settings_without_a_change_of_the_typed_unit_give_no_message(rig: Ui
     assert rig.window.messages.entries() == before
 
 
+def test_new_settings_with_only_other_fields_keep_the_focus_in_the_panel(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    rig.emit(out.ReferenceSettingsChanged(1, ReferenceSettings(fields=("carry", "total"))))
+    flush_deleted()
+    assert panel.active and rig.window.focusWidget() is field(rig, "carry") and not panel.typed
+    assert any("ball speed 125" in e for e in rig.window.messages.entries())
+
+
 def test_the_settings_show_a_distance_with_all_its_digits() -> None:
     from flopshot.ui.reference_settings import ReferenceSettingsForm
 

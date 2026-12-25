@@ -168,9 +168,11 @@ class ReferenceFields(QWidget):
         for edit in old_edits.values():
             # Qt deletes the field later: a key or a focus change until then does nothing here.
             edit.blockSignals(True)
-            edit.step = None
+            edit.step = lambda _field, _forward: None
         if had_focus and self.edits:
-            next(iter(self.edits.values())).setFocus(Qt.FocusReason.OtherFocusReason)
+            first = next(iter(self.edits.values()))
+            first.show()  # a new field gets the focus only when it shows
+            first.setFocus(Qt.FocusReason.OtherFocusReason)
         for widget in (*old_titles.values(), *old_edits.values()):
             widget.hide()
             widget.deleteLater()
@@ -429,6 +431,7 @@ class ReferencePanel(QFrame):
         """No session, or not in capture mode."""
         self.number = None
         self.fields.load(None, self.fields.settings)
+        self._show_active()
         self.set_status("")
         self.hide()
 
