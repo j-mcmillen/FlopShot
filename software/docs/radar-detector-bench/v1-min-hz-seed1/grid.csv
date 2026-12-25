@@ -1,0 +1,15 @@
+detector,params,is_default,is_best,in_time,late,early,false,after_impact,missed,swing_runs,lead_min_ms,lead_median_ms,lead_max_ms,other_cases,other_cases_with_detection,other_detections
+v1,"threshold 6, blocks 3, min_hz 1500, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",1,1,159,24,496,0,9,112,800,-5.1792,24.3679,107.0901,101,0,0
+v1,"threshold 6, blocks 3, min_hz 500, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",0,0,122,30,594,32,11,11,800,-5.8042,28.4955,205.1813,101,8,887
+v1,"threshold 6, blocks 3, min_hz 500, max_hz 10000, dir_ratio 2, direction 1, track_hz 800",0,0,115,8,581,32,0,64,800,2.3695,30.1008,205.1813,101,8,887
+v1,"threshold 6, blocks 3, min_hz 750, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",0,0,137,26,611,0,10,16,800,-5.8042,28.5566,161.2321,101,4,276
+v1,"threshold 6, blocks 3, min_hz 750, max_hz 10000, dir_ratio 2, direction 1, track_hz 800",0,0,127,7,600,0,0,66,800,2.3695,29.6931,161.2321,101,4,276
+v1,"threshold 6, blocks 3, min_hz 1000, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",0,0,140,27,552,0,10,71,800,-5.8042,26.2776,135.6617,101,0,0
+v1,"threshold 6, blocks 3, min_hz 1000, max_hz 10000, dir_ratio 2, direction 1, track_hz 800",0,0,133,8,539,0,0,120,800,2.2207,26.8369,135.6617,101,0,0
+v1,"threshold 6, blocks 3, min_hz 1250, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",0,0,141,27,514,0,9,109,800,-5.1792,24.8677,118.3401,101,0,0
+v1,"threshold 6, blocks 3, min_hz 1250, max_hz 10000, dir_ratio 2, direction 1, track_hz 800",0,0,131,8,503,0,0,158,800,2.2207,25.8748,118.3401,101,0,0
+v1,"threshold 6, blocks 3, min_hz 1500, max_hz 10000, dir_ratio 2, direction 1, track_hz 800",0,0,139,8,495,0,0,158,800,2.2207,25.6179,107.0901,101,0,0
+v1,"threshold 6, blocks 3, min_hz 1750, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",0,0,154,21,440,0,9,176,800,-5.1792,21.2863,79.9693,101,0,0
+v1,"threshold 6, blocks 3, min_hz 1750, max_hz 10000, dir_ratio 2, direction 1, track_hz 800",0,0,132,7,440,0,0,221,800,2.3695,23.1699,79.9693,101,0,0
+v1,"threshold 6, blocks 3, min_hz 2000, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",0,0,156,19,430,0,8,187,800,-5.1792,20.6699,78.0499,101,0,0
+v1,"threshold 6, blocks 3, min_hz 2000, max_hz 10000, dir_ratio 2, direction 1, track_hz 800",0,0,135,6,430,0,0,229,800,2.3713,22.5449,78.0499,101,0,0
