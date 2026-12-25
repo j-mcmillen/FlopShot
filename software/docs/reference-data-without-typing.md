@@ -33,7 +33,7 @@ Terms in this document:
 The short result:
 
 1. **The export from R-Cloud is the best candidate, but it is not sure that it exists for the account of the owner.** Rapsodo contradicts itself (section 4.1). A public program of November 2026 reads such an export. Its column list has 14 of the 15 fields of `reference.json`, but no time for each shot.
-2. **Bluetooth and screen reading exist only as programs of other persons.** The terms of Rapsodo have sentences that appear to forbid the two methods (section 7).
+2. **Bluetooth and screen reading exist only as programs of other persons.** The terms of Rapsodo have sentences that can apply to the two methods (section 7).
 3. **Firmware 6.0.6 of 21 December 2026 changes the situation.** It cannot be undone (section 3.3). No public report about a connector with this firmware was found. This document gives no recommendation about the installation: the owner decides (step 17).
 4. Until the check list is done, typing after each shot is the only method that is known to be possible.
 
@@ -121,7 +121,7 @@ The page of the plans tells of a function "Session Detail" with the mark "Coming
 - **Match:** no source gives a column with a time for each shot. The date is in the first line (2024) or in the file name (2026). A shot number exists in 2026. Thus the match is by the sequence of the shots, for each session. A shot that the MLM2PRO did not read is a problem: the PC app 1.18 tells "Failed reads with 0 spin or 0 speed are no longer saved as shots." [S4] Section 8.2 gives a proposal for the match.
 - **Reliability:** the reports are different (section 4.1). A person of [S15] also tells that "Rapsodo saves every export from a day under the same file name".
 - **Cost:** money: no more than the membership. Work (estimate): small to medium. The import is issue #142. The work to keep it: Rapsodo can change the columns. A test of the column names shows this immediately.
-- **Terms and licence:** a function that Rapsodo gives in R-Cloud is made available by Rapsodo. No sentence of the terms against its use was found. A script that signs in and gets the files automatically is a different thing (section 7). FlopShot needs no code of another person for this method.
+- **Terms and licence:** a function that Rapsodo gives in R-Cloud is made available by Rapsodo. No sentence of the terms against its use was found. A script that signs in and gets the files automatically is a different thing. The sentences about the data and its publication stay important (section 7.3). FlopShot needs no code of another person for this method.
 - **Not known:** if the account has the export and with which plan, the current columns, the units, the signs, the digits, a time for each shot, and how the file shows a missed shot or a deleted shot.
 
 ## 5. Method B: Bluetooth
@@ -158,7 +158,7 @@ The help of OpenGolfSim [S21] has pages for the launch monitors OpenLaunch Nova,
 - **A missed shot:** the maintainer of [S17] tells in an answer that data with only zeros is a missed shot of the MLM2PRO (issue 232 of that project, summary of the page). Thus the method can show a "no reading".
 - **Reliability:** public reports of lost connections exist, for example the discussion 116 and the issues 252 and 267 of [S17] (summary of the pages). The README of [S19] tells "Getting a connection can sometimes be unstable".
 - **Cost:** money: the membership. Work (estimate): large to build, and Rapsodo can stop it with an update at each time. The update of 21 December 2026 has "Session Encryption" (section 3.3).
-- **Terms and licence:** section 7. The licences permit the use of the code in FlopShot, the terms of Rapsodo are the problem.
+- **Terms and licence:** section 7. The licences permit the use of the code in FlopShot. The terms of Rapsodo have sentences that can apply to this method.
 - **Not known:** if a connector operates with firmware 6.0.6, and if Rapsodo agrees to such a use.
 
 ## 6. Method C: screen reading, and method D: a partner program
@@ -209,28 +209,69 @@ The comparison data of the method:
 
 ## 7. Terms of use and licences
 
-**This section is a reading of public text by a program. It is not legal advice. The owner decides.** The text is from the page "RAPSODO Product TERMS AND CONDITIONS OF USE" [S6], read on 25 December 2026. The page gives no date of its last change. The user manual also names an "End User License Agreement" [S30]. Its text was not found.
+**This section is a reading of public text by a program. It is not legal advice. The owner decides.** The text is from the page "RAPSODO Product TERMS AND CONDITIONS OF USE" [S6], read on 25 December 2026. The page gives no date of its last change. The user manual also names an "End User License Agreement" [S30]. Its text was not found (step 3).
 
-The terms use the word "System" for the hardware, the apps and the services together. Section 6 of the terms tells what a user agrees not to do.
+### 7.1 The words "Apps" and "System"
 
-| Sentence of the terms (section 6) | Method that it can touch |
+The first paragraph of the terms describes the hardware as sports monitors that measure data of the ball flight. The data "are measured, presented and made accessible via Rapsodo’s applications (the “Apps” and, together with the Hardware and all services made available to you through them or your particular Subscription or Membership, collectively the “System”)".
+
+Thus the "System" is the hardware, the apps and the services together. The values of the MLM2PRO come to the user through the "Apps".
+
+### 7.2 What a user agrees not to do (section 6 of the terms)
+
+| Sentence of the terms | Method that it can touch |
 | --- | --- |
-| "Use data mining, robots, screen scraping or similar data gathering and extraction tools on the System;" | C. Also A, if a program and not a person gets the files from R-Cloud. |
+| "Use data mining, robots, screen scraping or similar data gathering and extraction tools on the System;" | C. Also A and the table of R-Cloud, if a program and not a person gets the data. |
 | "Use, display, mirror or frame the App(s) display;" | C (the mirror of the screen) |
 | "Attempt to decipher, decompile, disassemble or reverse engineer any of the software used to provide the System;" | B |
 | "Avoid, bypass, remove, deactivate, impair, descramble or otherwise circumvent any technological measure implemented by Rapsodo" (the sentence continues) | B |
+| "Attempt to probe, scan, or test the vulnerability of any Rapsodo system or network or breach any security or authentication measures;" | B |
 | "Access, tamper with, or use non-public areas of the App(s), Rapsodo’s computer systems, or the technical delivery systems of Rapsodo’s providers;" | B, where the connector uses a web interface of Rapsodo |
 | "Obtain or attempt to obtain any materials or information through any means not intentionally made available through the System;" | B and C. Not A and D, if Rapsodo gives the function. |
-| "Conduct or attempt to conduct any benchmarking or other performance testing of the App(s);" | Possibly all, also typing. See below. |
+| "Conduct or attempt to conduct any benchmarking or other performance testing of the App(s);" | Possibly all, also typing. See section 7.3. |
+| "Encourage or enable any other individual to do any of the foregoing." | Each method that one of the sentences above touches, if FlopShot publishes it. FlopShot is a public open-source project: other persons can use its code for B or C. |
 
-Other sentences that are important:
+### 7.3 Other sentences that are important
 
-- **Third parties.** The user shall not "provide or allow access to the System, the App(s), or any information contained therein to third parties". The use is "solely for your personal, non-commercial use". This is important if the owner publishes a data set or a report with MLM2PRO values. It is also important for a service that gets a picture or a file (section 6.1).
-- **Benchmarking.** The sentence is about the apps, not about the hardware. The milestone compares the values of the MLM2PRO with the values of FlopShot. If this is "benchmarking" of the apps is a question for the owner and for Rapsodo. It does not depend on the method.
-- **Result.** Rapsodo can "change, suspend, or discontinue your access to the System" if it finds that a user violates the terms.
-- **The own data.** The user declares in the terms to be the "sole or complete owner of all User Content". The terms also tell that Rapsodo collects "Usage Data", which is "made available for review in the App(s) during your Membership period". The privacy policy tells of commitments "to review, correct or delete information" of an account [S31]. A right to get the shot data as a file was not found in the two texts.
+**Benchmarking.** The sentence names the "App(s)" and not the "System". One reading is that it is about the apps and not about the hardware. This is a reading, not a fact. The text is not clear, because the values come through the apps (section 7.1). The milestone compares these values with the values of FlopShot. If this is "benchmarking" of the apps is a question for the owner and for Rapsodo (step 2). It does not depend on the method.
 
-**The licences.** FlopShot has the licence GPL-3.0 (file `LICENSE`). This decides only if FlopShot can use the code of another project. It does not change the terms of Rapsodo.
+**The data of the device (section 9, "Rapsodo Content").**
+
+- The terms use this name for "the data and content generated by, or contained within, the System".
+- The user agrees that it "contains proprietary and confidential information that is protected by applicable intellectual property and other laws".
+- The right to use it is for the time "during your Membership period" and "solely for your personal, non-commercial use".
+- These sentences are the nearest to a published data set or report with MLM2PRO values. If the values of the own shots are "Rapsodo Content", "User Content" or both is not clear in the text.
+- They do not name a method. Thus they can also touch typed values.
+- What applies to a user of the free plan, without a "Membership period", is not clear in the text.
+
+**The content of the user (section 9, "User Content").** Use of the System "may create content (the “User Content”)". The complete sentence about the owner of this content is: "You retain sole responsibility for all User Content, and you represent and warrant that you are the sole or complete owner of all User Content, including any data, information or content therein, or otherwise have the right to grant the rights and licenses set forth herein." Thus the sentence is a declaration of the user to Rapsodo. It does not tell that the user can publish the values.
+
+**Usage Data (section 12).** Rapsodo also collects "Usage Data", which is "made available for review in the App(s) during your Membership period".
+
+**Third parties (section 6).** The user shall not "provide or allow access to the System, the App(s), or any information contained therein to third parties". This is important for a published data set or report. It is also important for a service that gets a picture or a file (section 6.1 of this document).
+
+**The account.** The terms have three sentences about a user who does not obey them:
+
+- Section 3: Rapsodo can "suspend or terminate an Account", for example if "the Registered User violates any of these Terms".
+- Section 6: unauthorized use "may result in the termination of your or your Registered Users’ Account(s) and access to the System and/or the App(s)".
+- Section 10: Rapsodo can "change, suspend, or discontinue your access to the System or any parts thereof at any time, with or without notice". It decides this "in our sole discretion".
+
+Thus the risk of a method is not only that the method stops. The user can also lose the account and the data in it. Section 8.3 has a line for this.
+
+**The end of the membership.** "Upon termination of your Membership, Rapsodo may continue to store your User Content, but you will not be able to access it." (section 9). Section 12 tells that Rapsodo then has no more obligation to store the data or to make it available, except where a law requires it. The check list has step 19 for this.
+
+**A right to a file.** The privacy policy tells of commitments "to review, correct or delete information" of an account [S31]. A right to get the shot data as a file was not found in the two texts (step 2, question 1).
+
+### 7.4 A copy of the R-Cloud table
+
+- **By hand** (a person reads the table and writes the values, or marks and copies it in the browser). No sentence that names this was found. The sentences about "Rapsodo Content", third parties and benchmarking stay important, as for typing.
+- **With a tool** (a script or an extension of the browser reads the page). The sentence about "data mining, robots, screen scraping or similar data gathering and extraction tools" is about tools of this type.
+
+If a sentence applies to a method is a decision of the owner, not of this document.
+
+### 7.5 The licences of the projects
+
+FlopShot has the licence GPL-3.0 (file `LICENSE`). This decides only if FlopShot can use the code of another project. It does not change the terms of Rapsodo.
 
 | Licence | Projects | Use of the code in FlopShot |
 | --- | --- | --- |
@@ -250,7 +291,7 @@ Issue #140 makes the reference panel: the user types the values of the MLM2PRO a
 - **Match:** the panel opens for the last record. No match is necessary. The user also marks "no reading".
 - **Cost:** the time of the user. The target of issue #140 is less than 20 s for each shot. Nobody measured it.
 - **Reliability:** typing errors. The panel shows a warning for a value outside the usual range.
-- **Terms:** a person reads the own screen. Only the sentences about benchmarking and third parties (section 7) apply possibly.
+- **Terms:** a person reads the own screen. The sentences about benchmarking, the "Rapsodo Content" and third parties apply possibly (section 7.3).
 
 ### 8.2 Middle ways
 
@@ -273,7 +314,8 @@ Issue #140 makes the reference panel: the user types the values of the MLM2PRO a
 | Other money | None | None | None | None found | The partner program, for example $250 per year |
 | Work to build (estimate) | Done in issue #140 | Small to medium (issue #142) | Large | Medium | Small to medium (issue #142) |
 | Work to keep (estimate) | None | Small | Large | Large | Small |
-| Terms of Rapsodo | See benchmarking | No sentence against it found | Sentences that appear to forbid it | Sentences that appear to forbid it | The connection is a function of Rapsodo |
+| Terms of Rapsodo (section 7) | Benchmarking, data and third parties: not clear | No sentence against the function found. For the data: as typing. | Six sentences of section 7.2 can apply. For the data: as typing. | Four sentences of section 7.2 can apply. For the data: as typing. | The connection is a function of Rapsodo. For the data: as typing. |
+| Risk for the account (section 7.3) | Only if one of the sentences about the data applies | As typing. More if a script gets the files. | The account can end, if Rapsodo decides that a sentence applies | The account can end, if Rapsodo decides that a sentence applies | As typing |
 
 The fields of `reference.json` in the public sources:
 
@@ -301,7 +343,7 @@ The fields of `reference.json` in the public sources:
 
 1. Type the values, as issue #140 does it. Use the first middle way of section 8.2 if the time is too long.
 2. Do the check list. If R-Cloud has the export (steps 9 to 12), use method A for issue #142, with one typed value for each shot (section 8.2, item 3).
-3. Do not build method B or C. The terms appear to forbid them, Rapsodo can stop them with each update, and they give fewer values than the export. Change this only if Rapsodo agrees in writing (step 2).
+3. Do not build method B or C. The terms have sentences that can apply to them, and the account is possibly at risk (section 7.3). Rapsodo can stop them with each update. They give fewer values than the export. Change this only if Rapsodo agrees in writing (step 2).
 4. Do not buy a partner program only for this. If the owner has one, method D is the second choice for the measured ball values. If this method operates with firmware 6.0.6 is not known (section 3.3).
 
 This recommendation does not include the firmware update. The owner decides about it in step 17.
