@@ -14,7 +14,7 @@
 #include "shot_record.h"
 #include "settings.h"
 
-#define LINK_PROTO          4   /* 0.6.0: section 9 */
+#define LINK_PROTO          5   /* 0.7.0: section 10 */
 #define LINK_LINE_MAX       4000
 /* Characters around the object: "\r\n@" before it, "\r\n" after it. */
 #define LINK_LINE_FRAME     5

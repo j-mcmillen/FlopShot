@@ -1,4 +1,4 @@
-"""The arm manager with its threads, the simulated controller (protocol 2: ready, ready auto,
+"""The arm manager with its threads, the simulated controller (ready, ready extend, ready auto,
 ready bench, stop, state, fault) and the test cameras (synthetic balls: real shots).
 
 These tests use ``arm_sim_setup``: arm commands are permitted, and each test checks the
@@ -75,10 +75,15 @@ def test_arm_extend_auto_stop_and_end(tmp_path: Path, arm_sim_setup: SimSetup) -
         assert state.arm_end_ns is not None and state.auto_end_ns is not None
         assert arm_lines(s) == ["ready 300"]
         push_ready(app)  # R while armed: one user extension
-        wait_for(lambda: len(arm_lines(s)) == 2)
-        app.command(cmd.UserActivity())  # another key: no extension (owner decision 1)
+        # The UserActivity before Ready: its 'ready extend' goes first, or Ready drops it.
+        wait_for(lambda: arm_lines(s).count("ready 300") == 2)
+        n = len(arm_lines(s))
+        assert set(arm_lines(s)) <= {"ready 300", "ready extend 300"}
+        app.command(cmd.UserActivity())  # another key: the extend-only command (issue #50)
+        wait_for(lambda: len(arm_lines(s)) == n + 1)
         time.sleep(0.3)
-        assert arm_lines(s) == ["ready 300"] * 2
+        assert arm_lines(s)[n:] == ["ready extend 300"]  # one, and no plain 'ready'
+        assert ctl.armed and ctl.mode == "normal"
         rec = shot(s, events, 1)
         names = {r["name"]: r["pass"] for r in rec.checks["results"]}
         assert names["ball_seen_a"] and names["ball_seen_b"]
@@ -88,6 +93,7 @@ def test_arm_extend_auto_stop_and_end(tmp_path: Path, arm_sim_setup: SimSetup) -
         arm_state(events, "idle", 2)
         wait_for(lambda: not ctl.armed)
         assert sent(s)[-1] == "stop"
+        assert arm_lines(s).count("ready 300") == 2  # only from the two pushes of R
         first = events.of(out.SessionCountsEvent)[0]
         assert (first.attempts, first.ball_images_in_a_row, first.missed) == (0, 0, 0)
         counts = events.wait(out.SessionCountsEvent, 2)[-1]
