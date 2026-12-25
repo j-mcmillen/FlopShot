@@ -780,6 +780,9 @@ class ConnectionPage(QDialog):
         layout = self.layout()
         if layout is None or not self.isVisible():
             return
+        for inner in (self.cameras_box.layout(), self.content.layout()):
+            if inner is not None:
+                inner.activate()  # else its height is that of the earlier text
         layout.activate()
         height = layout.totalHeightForWidth(self.width())
         if height > self.height():

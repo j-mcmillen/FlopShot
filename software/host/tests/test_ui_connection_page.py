@@ -861,6 +861,15 @@ def test_ctrl_c_during_the_wait_of_connect_starts_nothing(asked: Rig) -> None:
 # --- The layout ----------------------------------------------------------------------------
 
 
+def test_a_long_status_text_does_not_cover_the_images(rig: Rig) -> None:
+    rig.list_errors = ("PnP: RuntimeError: PowerShell exit code 1: access denied",)
+    page = rig.page()
+    process_events()
+    status = page.camera_status
+    assert status.height() > page.live_check.height()  # more than one line
+    assert status.geometry().top() > page.views["a"].geometry().bottom()
+
+
 @pytest.mark.parametrize(
     "options",
     [
