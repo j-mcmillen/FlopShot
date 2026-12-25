@@ -1143,9 +1143,9 @@ Examples:
 
 ### 12.2 What the app does
 
-- A `failed` list with names: one error message with the names, what does not operate, and what to do. It is also an `error` line in `events.jsonl`.
-- `reset` is `brownout`, `panic`, `int_wdt`, `task_wdt` or `wdt`: one warning.
-- One time for each `boot` value in a session: not again at a new connection to the same start-up, but again after a restart.
+- A `failed` list with names: one error message with the names, what does not operate, and what to do. It is also an `error` line in `events.jsonl`. The status row shows the names in red until the controller starts again without a failure or the link is lost.
+- `reset` is `brownout`, `panic`, `int_wdt`, `task_wdt` or `wdt`: one warning. It comes before the error.
+- The messages come one time for each `boot` value in a session: not again at a new connection to the same start-up, but again after a restart.
 - The arm rules of the app do not use the two fields.
 - A field that is absent (version 6 or less) or that has a wrong type: the health is not known, and the app gives no message. A name or a word that the app does not know: the message has the name, and a word gives no message.
 

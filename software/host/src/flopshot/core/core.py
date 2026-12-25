@@ -997,6 +997,7 @@ class Core:
                 f"Controller ready: firmware {hello.fw}.",
                 dict(hello.raw),
                 self.link_port,
+                failed=hello.failed or (),
             )
         )
         if first:
@@ -1013,16 +1014,17 @@ class Core:
 
     def _show_health(self, hello: Hello) -> None:
         """Design section 12: a start failure or a bad reset reason of the controller (protocol
-        7), one time for each start-up. It does not change the arm rules."""
+        7), one time for each start-up. It does not change the arm rules. The error comes last:
+        the large message line of the window shows the newest message."""
         if hello.boot in self._health_shown:
             return
         self._health_shown.add(hello.boot)
-        failed = failed_text(hello.failed)
-        if failed is not None:
-            self.error("controller", failed)
         reset = reset_text(hello.reset)
         if reset is not None:
             self.warn("controller", reset)
+        failed = failed_text(hello.failed)
+        if failed is not None:
+            self.error("controller", failed)
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
@@ -1189,6 +1191,7 @@ class Core:
                     f"Controller ready: firmware {item.hello.fw}.",
                     dict(item.hello.raw),
                     self.link_port,
+                    failed=item.hello.failed or (),
                 )
             )
 

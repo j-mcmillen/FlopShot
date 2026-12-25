@@ -24,7 +24,9 @@ class LinkStatus:
     the firmware update (``ReleaseController``). ``no_answer``: the port was open, but the
     controller gave no answer. The link client closes the port and opens it again; until the
     controller answers, the core sends no other status, and ``connected`` stays False.
-    ``asked``: the app closed the port because the user asked for a new connection."""
+    ``asked``: the app closed the port because the user asked for a new connection.
+    ``failed``: the parts of the controller that did not start (``Hello.failed``, issue #429),
+    only with a ready link; empty also when the health is not known (protocol 6 or less)."""
 
     t_ns: int
     connected: bool
@@ -35,6 +37,7 @@ class LinkStatus:
     released: bool = False
     no_answer: bool = False
     asked: bool = False
+    failed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

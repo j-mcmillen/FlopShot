@@ -79,7 +79,8 @@ def test_a_usual_reset_reason_gives_no_message(rig: Rig, reset: str) -> None:
 def test_one_time_for_each_start_up(rig: Rig) -> None:
     bad = {"reset": "brownout", "failed": ["radar"]}
     ready(rig, hello(BOOT, **bad))
-    assert [level for level, _ in health_messages(rig)] == ["error", "warning"]
+    # The error is the newer one: the large message line shows the newest message.
+    assert [level for level, _ in health_messages(rig)] == ["warning", "error"]
     # A new connection to the same start-up: no new message.
     rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp:test", "the port closed"))
     ready(rig, hello(BOOT, **bad))
@@ -101,6 +102,37 @@ def test_a_restart_gives_the_status_of_the_new_start_up(rig: Rig) -> None:
     restart(rig, BOOT, hello(BOOT + 1, reset="panic", failed=[]))
     last = rig.of(out.LinkStatus)[-1]
     assert last.ready and last.hello["reset"] == "panic" and last.hello["boot"] == BOOT + 1
+
+
+def test_the_status_has_the_failed_parts_until_a_good_start_up(rig: Rig) -> None:
+    """The status row of the window shows ``LinkStatus.failed`` (finding 1 of the review)."""
+
+    def failed() -> tuple[str, ...]:
+        return rig.of(out.LinkStatus)[-1].failed
+
+    ready(rig, hello(reset="power_on", failed=["mic", "radar"]))
+    assert failed() == ("mic", "radar")
+    rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp:test", "the port closed"))
+    assert failed() == ()  # the link is lost
+    ready(rig, hello(reset="power_on", failed=["mic", "radar"]))
+    assert failed() == ("mic", "radar")  # the same start-up: no new message, but the status
+    assert len(health_messages(rig)) == 1
+    restart(rig, BOOT, hello(BOOT + 1, reset="power_on", failed=["radar"]))
+    assert failed() == ("radar",)
+    restart(rig, BOOT + 1, hello(BOOT + 2, reset="power_on", failed=[]))
+    assert rig.of(out.LinkStatus)[-1].ready and failed() == ()
+    ready(rig, hello(BOOT + 3, proto=6))  # not known
+    assert failed() == ()
+
+
+def test_a_restart_without_a_ready_link_gives_no_ready_status(rig: Rig) -> None:
+    ready(rig, hello(reset="power_on", failed=[]))
+    rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp:test", "the port closed"))
+    count = len(rig.of(out.LinkStatus))
+    restart(rig, BOOT, hello(BOOT + 1, reset="power_on", failed=["radar"]))
+    assert len(rig.of(out.LinkStatus)) == count
+    assert not rig.of(out.LinkStatus)[-1].ready
+    assert len(health_messages(rig)) == 1  # the message comes also then
 
 
 def test_protocol_6_gives_no_message(rig: Rig) -> None:
