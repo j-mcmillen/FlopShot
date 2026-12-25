@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from flopshot import __version__
+from flopshot import __version__, applog
 from flopshot.buildinfo import git_commit
 
 DEFAULT_EVERY_S = 15.0
@@ -131,6 +131,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="no analysis of the shots during the session (default: each shot record that is "
         "written gets its analysis.json with the origin live, issue #90)",
+    )
+    p.add_argument(
+        "--log-level",
+        choices=applog.LEVELS,
+        default=applog.DEFAULT_LEVEL,
+        help="level of the log file and of the console lines (default info)",
+    )
+    p.add_argument(
+        "--log-dir", type=Path, help="folder of the log (default %%USERPROFILE%%\\FlopShot\\logs)"
     )
     return p
 
@@ -281,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
         opengolfsim_host=args.opengolfsim_host,
         opengolfsim_port=args.opengolfsim_port,
         live_analysis=args.live_analysis,
+        log_level=args.log_level,
+        log_dir=args.log_dir,
     )
     from flopshot.sim.play import PlayError
 

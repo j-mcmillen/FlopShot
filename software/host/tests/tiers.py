@@ -213,8 +213,10 @@ READ_BY_TESTS = {
         "test_radarbench_v1.py",
     ),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
+    "software/docs/controller-link.md": ("test_problemreport.py",),
     "software/docs/shot-record-format.md": (
         "test_analysis_result.py",
+        "test_problemreport.py",
         "test_storage_annotations.py",
     ),
     # The path comes from the command of the study (``default_out``), not from the test file.

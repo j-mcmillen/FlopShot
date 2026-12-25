@@ -388,8 +388,9 @@ def test_the_uncertainty_of_the_orientation_of_one_image(marked, more) -> None:
     has the same value (not divided by the square root of the number of cameras). The real
     errors (dots moved by 1.5 degrees) agree with it: the median of the angle error divided by
     the uncertainty is near the median of the length of a 3-D Gaussian vector (1.54), and no
-    error is more than 5 uncertainties. A turn common to all images (near-symmetry) is not in
-    the uncertainty; these shots do not have one."""
+    error is more than 5 uncertainties. A turn common to all images (for example from a
+    flash number that is wrong by one in each image, issue #305) is not in the uncertainty;
+    these shots do not have one."""
     st = spin.SpinSettings()
     ratios = []
     for _inp, res, truth in [*marked, *more.values()]:
