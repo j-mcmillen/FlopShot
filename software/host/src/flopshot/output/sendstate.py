@@ -259,8 +259,9 @@ class DeviceInputs:
     ``AcknowledgeFault`` yet). ``tee_enabled``: the tee watcher operates
     (``TeeEvent.enabled``). ``gate``: the ball gate ("open", "closed", None: no gate).
 
-    The defaults are the state before the first event of the core: nothing is known, thus the
-    status is "busy".
+    The defaults are the state before the first event of the core, with the output off: row 1 of
+    the table, thus the status is None (no device message). With a persistent output on
+    (``output_on=True``) the defaults give "busy": nothing is known yet.
     """
 
     output_on: bool = False

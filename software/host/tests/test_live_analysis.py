@@ -291,7 +291,10 @@ class FakeBridge:
         self.written.append((record.number, (Path(record_dir) / "analysis.json").is_file()))
         return True
 
-    def on_tee_gate(self, _gate: Any) -> None:
+    def set_device_status(self, _decision: Any) -> None:
+        pass
+
+    def set_played(self, _played: bool) -> None:
         pass
 
     def flush(self, _timeout_s: float = 2.0) -> bool:

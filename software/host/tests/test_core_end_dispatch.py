@@ -16,9 +16,10 @@ from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.analysis import LiveFailed, LiveMessage
-from flopshot.core.core import _EndStep, _OgsMessage, _OgsStatus
+from flopshot.core.core import _EndStep, _OgsMessage, _OgsSend, _OgsStatus
 from flopshot.core.jobs import JobDone
 from flopshot.output.integration import OpenGolfSimSnapshot
+from flopshot.output.sendstate import SendEvent
 from flopshot.storage import labels as lab
 from flopshot.storage.disk import DiskLevel, DiskStatus
 from flopshot.storage.writer import WriteResult
@@ -36,6 +37,7 @@ def _inputs(rig: Rig) -> dict[str, object]:
         "annotations": cmd.EditRecordAnnotations(1, "shot", None, Future(), folder),
         "ogs status": _OgsStatus(OpenGolfSimSnapshot(False, False, "h", 1, "off", "")),
         "ogs message": _OgsMessage("info", "x"),
+        "ogs send": _OgsSend(SendEvent(1, "sent", "sent")),
         "written": WriteResult("shot", 1, False, None, "x", 0.0),
         "live message": LiveMessage("info", "x"),
         "live failed": LiveFailed(1, "x"),
@@ -49,7 +51,11 @@ def _inputs(rig: Rig) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("step", "live", "handled"),
     [
-        (CAPTURE, False, {"frame", "labels", "annotations", "ogs status", "ogs message"}),
+        (
+            CAPTURE,
+            False,
+            {"frame", "labels", "annotations", "ogs status", "ogs message", "ogs send"},
+        ),
         (
             CAPTURE,
             True,
@@ -59,13 +65,14 @@ def _inputs(rig: Rig) -> dict[str, object]:
                 "annotations",
                 "ogs status",
                 "ogs message",
+                "ogs send",
                 "written",
                 "live message",
                 "live failed",
             },
         ),
-        (OUTPUT, False, {"annotations", "ogs status", "ogs message"}),
-        (OUTPUT, True, {"annotations", "ogs status", "ogs message"}),
+        (OUTPUT, False, {"annotations", "ogs status", "ogs message", "ogs send"}),
+        (OUTPUT, True, {"annotations", "ogs status", "ogs message", "ogs send"}),
         (LAST, False, {"annotations"}),
         (LAST, True, {"annotations"}),
     ],

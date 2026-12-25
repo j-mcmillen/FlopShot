@@ -258,7 +258,8 @@ def _is_shot_response(result: dict[str, object]) -> bool:
     return result.get("type") == "shot" or "Code" in result or "status" in result
 
 
-_NO_ACKNOWLEDGEMENT = SendResult(SendKind.SENT, "sent (no acknowledgement)", "no acknowledgement")
+#: The result of a sent shot that OpenGolfSim did not answer.
+NO_ACKNOWLEDGEMENT = SendResult(SendKind.SENT, "sent (no acknowledgement)", "no acknowledgement")
 _CLOSED = SendResult(SendKind.CLOSED, f"send failed (not sent): {CLOSED_REASON}")
 _DROPPED = SendResult(SendKind.DROPPED, "send warning: queue full, dropped oldest queued shot")
 
@@ -277,7 +278,7 @@ def _failed(exc: Exception) -> SendResult:
 
 def _sent_result(response: dict[str, object] | None) -> SendResult:
     if response is None:
-        return _NO_ACKNOWLEDGEMENT
+        return NO_ACKNOWLEDGEMENT
     if response.get("type") == "shot":
         return SendResult(SendKind.SENT, "sent: shot echoed", "shot echoed")
     message = (
@@ -919,7 +920,7 @@ class OpenGolfSimOutput:
             self._shot_status(token, _refused(exc))
             return written_t
         except (_Lost, _Stop):
-            self._shot_status(token, _NO_ACKNOWLEDGEMENT)
+            self._shot_status(token, NO_ACKNOWLEDGEMENT)
             raise
         self._shot_status(token, _sent_result(response))
         if closed_by_peer:

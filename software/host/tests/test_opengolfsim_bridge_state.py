@@ -672,13 +672,6 @@ def test_a_change_during_the_start_of_an_output_is_not_lost(tmp_path: Path) -> N
     assert rig.output.initial == "busy" and rig.output.statuses == ["ready"]
 
 
-def test_the_tee_gate_call_does_nothing(rig: BridgeRig) -> None:
-    count = len(rig.snaps)
-    rig.bridge.on_tee_gate("open")
-    rig.bridge.on_tee_gate("closed")
-    assert rig.output.statuses == [] and len(rig.snaps) == count
-
-
 def test_the_device_status_on_the_wire_starts_with_busy() -> None:
     server = _StubServer().start()
     bridge = OpenGolfSimBridge(

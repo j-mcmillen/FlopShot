@@ -29,12 +29,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from flopshot.output.opengolfsim import _NO_ACKNOWLEDGEMENT as NO_ACKNOWLEDGEMENT
 from flopshot.output.opengolfsim import (
     DEFAULT_HOST,
     DEFAULT_MAX_QUEUE,
     DEFAULT_PORT,
     DEVICE_BUSY,
+    NO_ACKNOWLEDGEMENT,
     DeviceState,
     OpenGolfSimOutput,
     OpenGolfSimShot,
@@ -495,6 +495,10 @@ class OpenGolfSimBridge:
     the worker thread or from the thread that calls the bridge. ``on_send`` gets one
     ``SendEvent`` for each finished attempt of a record and of the test shot. An exception of a
     listener goes to the log and does not stop the bridge.
+
+    ``device`` and ``played``: the state of now, as ``set_device_status`` and ``set_played``
+    give it later. The output of an enabled configuration starts in the constructor: with these
+    two values its first device status and its first snapshot are correct.
     """
 
     def __init__(
@@ -506,6 +510,8 @@ class OpenGolfSimBridge:
         on_message: Callable[[MessageLevel, str], None] | None = None,
         output_factory: OutputFactory | None = None,
         on_send: Callable[[SendEvent], None] | None = None,
+        device: DeviceDecision | None = None,
+        played: bool = False,
     ) -> None:
         self._config = config or OpenGolfSimConfig()
         self._analyzer = analyzer
@@ -527,8 +533,8 @@ class OpenGolfSimBridge:
         #: The records that OpenGolfSim has or possibly has from one of their attempts: a second
         #: send needs a confirmation, also after a later attempt that did not go.
         self._possibly_there: set[int] = set()
-        self._device: DeviceDecision | None = None
-        self._played = False
+        self._device: DeviceDecision | None = device
+        self._played = bool(played)
         self._played_warned = False
         self._link = LinkState.CONNECTING
         self._connected = False
@@ -553,6 +559,7 @@ class OpenGolfSimBridge:
 
         if self._config.enabled:
             self._start_output(self._config)
+            self._warn_played()
 
     @property
     def config(self) -> OpenGolfSimConfig:
@@ -1031,11 +1038,6 @@ class OpenGolfSimBridge:
             self._emit_send(event)
             self._emit_message("warning", msg)
             return False
-
-    def on_tee_gate(self, gate: str | None) -> None:
-        """This method does nothing (issue #425). The ball gate is one input of the rule of the
-        device status, and ``set_device_status`` gets the result of that rule. The method stays
-        until the core does not call it."""
 
     def set_device_status(self, decision: DeviceDecision) -> None:
         """The device status of now, the result of the rule of docs/opengolfsim-output.md,
