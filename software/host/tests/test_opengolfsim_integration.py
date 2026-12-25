@@ -603,6 +603,14 @@ def test_a_test_shot_that_is_not_sent_gives_its_reason_and_no_last_sent_shot() -
             "error",
             True,
         ),
+        # A refusal is not a sent shot, also when its text starts with "sent".
+        (
+            SendResult(SendKind.REFUSED, "sent shot refused"),
+            "warning",
+            "OpenGolfSim: sent shot refused.",
+            "error",
+            True,
+        ),
         (
             SendResult(SendKind.FAILED, "send failed: OpenGolfSim returned invalid JSON"),
             "warning",
@@ -1330,6 +1338,20 @@ def test_the_last_status_has_the_no_outcome_line_as_its_last_error() -> None:
     assert msgs == [("warning", _no_outcome_line(7))]
     assert snaps[-1].state == "closed"
     assert snaps[-1].last_error == _no_outcome_line(7)
+
+
+def test_a_test_shot_without_an_outcome_at_the_close_has_the_kind_failed() -> None:
+    """The shot is possibly in OpenGolfSim: the kind is not ``NOT_SENT``."""
+    outputs = _FakeOutputs(close_result=False)  # the worker did not end in time
+    bridge, snaps, _msgs = _fake_bridge(outputs)
+    assert bridge.send_test_shot(OpenGolfSimShot(150.0, 12.5)) is True
+    assert bridge.close() is False
+    last = snaps[-1].last_test_shot
+    assert last is not None
+    assert last.result == SendResult(
+        SendKind.FAILED, "no outcome: the send did not end before the output closed (0.5 s)"
+    )
+    assert snaps[-1].last_sent_shot is None
 
 
 def test_the_bridge_is_closed_also_when_the_stop_of_the_output_raises() -> None:

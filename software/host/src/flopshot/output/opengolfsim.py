@@ -171,10 +171,15 @@ class SendKind(StrEnum):
     REFUSED = "refused"
     """OpenGolfSim refused the shot (``ShotRefused``)."""
     FAILED = "failed"
-    """A fault during or after the write, or an answer that is not understood: the shot is
-    possibly in OpenGolfSim."""
+    """The shot is possibly in OpenGolfSim. Both modes: an answer that is not understood.
+    Per-shot mode also: a connection that is reset or aborted, during the write too (in
+    persistent mode this is ``NOT_SENT`` during the write and ``SENT`` after it). The bridge
+    also: no outcome before the output closed."""
     NOT_SENT = "not_sent"
-    """The shot was not sent, for example because there is no connection."""
+    """The shot line did not go out completely, for example because there is no connection. A
+    fault during the write is included: each fault in persistent mode, and in per-shot mode
+    each fault that is not a reset or an abort (for example a time-out). A part of the line is
+    then possibly written."""
     CLOSED = "closed"
     """The shot was not sent because the output closed."""
     DROPPED = "dropped"
