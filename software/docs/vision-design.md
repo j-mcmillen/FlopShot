@@ -46,6 +46,7 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 | - | 17 December 2026 | Issue #302, without a new revision number: detector 1.8.0, the saturated ball (section 7.3, steps 6a, 7 and 10, the limit of a given circle in step 7, and the measurement "The saturated marked ball at rest"); analysis version 0.9.1. Review of pull request #312: the circle of step 5 of a saturated ball is given with a larger bias and a larger limit (step 7), and a refinement with the limit 6 must stay where it is (step 6a). |
 | - | 18 December 2026 | Issue #307, without a new revision number: the flag `saturated` does not limit a measured spin, and the new flag `spin_few_flashes` of the spin step (sections 8.7, 8.7.1 step 10 and 10.1); analysis version 0.10.0, settings version 0.9.0, spin step 1.1.0. |
 | - | 21 December 2026 | Issue #370, without a new revision number: detector 1.9.0, less time in step 12 (section 7.3): the start of the overlap fit stops early for a region that is not a chain; analysis version 0.10.1. |
+| - | 24 December 2026 | Issue #327, without a new revision number: detector 1.10.0, the ball images in the light of the club head (section 7.3, step 13); analysis version 0.11.0. |
 
 Two reviewers examine this document.
 

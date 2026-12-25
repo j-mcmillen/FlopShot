@@ -310,13 +310,25 @@ def same_balls_and_step_11(balls: tuple, loop: tuple) -> None:
     the order of the regions. Version 1.3.0 gave the same tuple (byte for byte). Version 1.4.0
     gives the same tuple and then the balls of step 11 (the saturated core of a lost region):
     each is ``merged`` and not inside a ball of the loop. Version 1.10.0 also gives the balls of
-    step 13 after the same tuple (the light of the club head): each is ``refined``, and its centre
-    is not near a ball of the loop."""
-    assert balls[: len(loop)] == loop
-    for extra in balls[len(loop) :]:
+    step 13 (the light of the club head): each is ``refined``. Such a ball is not near a ball of
+    the loop, or it replaces one that is ``merged`` or not refined and has a larger
+    uncertainty."""
+    kept = [b for b in loop if b in balls]
+    assert list(balls[: len(kept)]) == kept
+    extras = balls[len(kept) :]
+    for b in loop:
+        if b not in kept:
+            near = [
+                x
+                for x in extras
+                if math.hypot(x.x - b.x, x.y - b.y) < clublight.KNOWN_FRACTION * b.r
+            ]
+            assert b.merged or not b.refined
+            assert any(x.refined and x.centre_sigma_px < b.centre_sigma_px for x in near)
+    for extra in extras:
         assert extra.merged or extra.refined
         part = clublight.KNOWN_FRACTION if extra.refined else 1.0
-        assert all(math.hypot(extra.x - b.x, extra.y - b.y) >= part * b.r for b in loop)
+        assert all(math.hypot(extra.x - b.x, extra.y - b.y) >= part * b.r for b in kept)
 
 
 def test_the_ball_observations_are_the_same_as_before_the_club_step(frames) -> None:

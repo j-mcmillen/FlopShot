@@ -2069,16 +2069,26 @@ def lost_area(
     return lost[labels] if lost.any() else None
 
 
+def _moved_by_the_club(ball: BallObservation) -> bool:
+    """Step 13: an observation of steps 4 to 10 that the light of the club can have moved."""
+    return ball.merged or not ball.refined
+
+
 def balls_in_club_light(
     image: np.ndarray,
     context: DetectContext,
     search: RegionSearch,
     balls: Sequence[BallObservation],
-) -> tuple[BallObservation, ...]:
-    """Step 13: the ball images in the regions that ``balls`` do not explain."""
-    area = lost_area(search, balls, context)
+) -> list[BallObservation]:
+    """Step 13: ``balls`` and the ball images in the regions that ``balls`` do not explain. The
+    light of the club can move the circle of a ball image that steps 4 to 10 found (a ``merged``
+    circle), or make its refinement fail (the circle of step 5, ``refined`` false): if step 13
+    finds the same ball image (``clublight.KNOWN_FRACTION``) with a smaller uncertainty, its
+    observation replaces this one (``_moved_by_the_club``)."""
+    # The regions of the circles without a refinement are searched too.
+    area = lost_area(search, [b for b in balls if b.refined], context)
     if area is None:
-        return ()
+        return list(balls)
     assert search.labels is not None
 
     def accept(ball: clublight.ClubLightBall) -> bool:
@@ -2102,11 +2112,42 @@ def balls_in_club_light(
         context.ball_r_max_px,
         context.camera_model,
         accept,
-        [(b.x, b.y, b.r) for b in balls],
+        [(b.x, b.y, b.r) for b in balls if not _moved_by_the_club(b)],
     )
-    circles = [(b.x, b.y, b.r) for b in balls] + [
-        (b.circle.x, b.circle.y, b.circle.r) for b in found
-    ]
+    new = _club_light_observations(image, context, search, balls, found)
+    out = list(balls)
+    for obs in new:
+        same = [
+            k
+            for k, b in enumerate(out)
+            if _moved_by_the_club(b)
+            and b not in new
+            and math.hypot(obs.x - b.x, obs.y - b.y) < clublight.KNOWN_FRACTION * b.r
+        ]
+        if any(out[k].centre_sigma_px <= obs.centre_sigma_px for k in same):
+            continue
+        out = [b for k, b in enumerate(out) if k not in same]
+        out.append(obs)
+    return out
+
+
+def _club_light_observations(
+    image: np.ndarray,
+    context: DetectContext,
+    search: RegionSearch,
+    balls: Sequence[BallObservation],
+    found: Sequence[clublight.ClubLightBall],
+) -> list[BallObservation]:
+    """Step 13: the observations of the ball images ``found`` (steps 7 and 8)."""
+
+    def other(x: float, y: float) -> list[tuple[float, float, float]]:
+        """The circles of the other ball images of the frame."""
+        circles = [(b.x, b.y, b.r) for b in balls] + [
+            (b.circle.x, b.circle.y, b.circle.r) for b in found
+        ]
+        near = clublight.KNOWN_FRACTION
+        return [c for c in circles if math.hypot(c[0] - x, c[1] - y) >= near * c[2]]
+
     out = []
     for ball in found:
         c = ball.circle
@@ -2123,7 +2164,8 @@ def balls_in_club_light(
         rms = max(0.0, ratio - 1.0) if math.isfinite(ratio) else 0.0
         contrast = max(0.0, ball.brightness - search.background_level)
         touches = any(
-            0.0 < math.hypot(c.x - x, c.y - y) < c.r + r + MERGED_OUTSIDE_PX for x, y, r in circles
+            math.hypot(c.x - x, c.y - y) < c.r + r + MERGED_OUTSIDE_PX
+            for x, y, r in other(c.x, c.y)
         )
         out.append(
             BallObservation(
@@ -2144,7 +2186,7 @@ def balls_in_club_light(
                 refined=True,
             )
         )
-    return tuple(out)
+    return out
 
 
 def occluder(region: Region, context: DetectContext) -> ClubObservation | None:
@@ -2212,8 +2254,8 @@ class ClassicDetector:
         # with a club head on its shaft. Before step 11: its circles are refined.
         if _club_in_frame(image, context, search, balls, clubs):
             lit = balls_in_club_light(image, context, search, balls)
-            if lit:
-                balls.extend(lit)
+            if lit != balls:
+                balls = lit
                 clubs = find_clubs(image, search, context, balls, candidates)
         # Step 11 (version 1.4.0): a ball image in the saturated core of a region that is lost,
         # only in a frame with a club head that the club step can use.

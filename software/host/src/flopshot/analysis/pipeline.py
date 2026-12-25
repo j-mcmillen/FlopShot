@@ -135,7 +135,8 @@ log = logging.getLogger(__name__)
 #: spin of the method ``pattern``; the flag ``spin_few_flashes`` (spin step 1.1.0, settings
 #: 0.9.0). A ball that is not marked gives the results of 0.9.1.
 #: 0.10.1: detector 1.9.0, less time in step 12 (issue #370).
-ANALYSIS_VERSION = "0.10.1"
+#: 0.11.0: detector 1.10.0, the ball images in the light of the club head (issue #327).
+ANALYSIS_VERSION = "0.11.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.

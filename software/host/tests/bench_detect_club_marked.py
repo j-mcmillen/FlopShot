@@ -14,6 +14,8 @@ frame or not) are different:
   to 650 us after the impact.
 - ``cover``: the first shots of ``club-cover`` (profiles ``study`` and ``measured``), as it is and
   with a marked ball.
+- ``two``: the first shots of ``two-images`` (profile ``study-7``: the example of fault 2 of
+  issue #244), as it is and with a marked ball.
 
 The marked ball has the pattern ``a1`` with the placement error of ``spin-placed``. A session
 without the club head keeps the contact phase of the shot, thus the ball images are at the same
@@ -63,6 +65,7 @@ SCENES: dict[str, tuple[str, str, tuple[float, float | None] | None]] = {
     "placed-late": ("spin-placed", "measured", (450.0, 650.0)),
     "cover-study": ("club-cover", "study", None),
     "cover-measured": ("club-cover", "measured", None),
+    "two-study-7": ("two-images", "study-7", None),
 }
 BALLS = ("marked", "plain")
 CLUBS = ("club", "none")

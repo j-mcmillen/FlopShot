@@ -428,7 +428,7 @@ def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region(monkeypat
     # Section 7.3 step 11 (version 1.4.0): the ball at rest with the club head on it. The
     # ball loop of steps 1 to 10 finds no ball in the region. Without step 13 (version 1.10.0),
     # which runs before step 11 and finds this ball too (the next test).
-    monkeypatch.setattr(classic, "balls_in_club_light", lambda *_: ())
+    monkeypatch.setattr(classic, "balls_in_club_light", lambda *a: list(a[3]))
     img = _ball_and_head(200)
     ctx = context(36.0, 44.0)
     assert _loop(img, ctx) == ()
