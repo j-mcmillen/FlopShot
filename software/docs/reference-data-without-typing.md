@@ -11,7 +11,8 @@ How to read the facts:
 
 - A mark such as [S1] is the source. Section 11 gives the link, the publisher (Rapsodo or another person) and how the page was read.
 - Text in quotation marks is a copy of the text of the page.
-- "Not found" tells that the sources did not give the fact. The check list then has a step for it.
+- "Not found" tells that the sources did not give the fact. Section 10 lists the open questions that are important for the decision, each with its step of the check list.
+- Some facts that were not found have no step, because they do not change the decision. They are the last activity of [S19], the delay of a connector, the licences of [S15] and [S24], and the swings that the firmware corrects.
 - A sentence with "estimate" or "recommendation" is an opinion of this document, not a fact of a source.
 
 Terms in this document:
@@ -50,18 +51,22 @@ The format of `reference.json` is in [the shot record format](shot-record-format
 
 The FAQ of Rapsodo marks 8 values as "(measured)": the ball speed, the club speed, the launch angle, the launch direction, the spin rate, the spin axis, the club path and the angle of attack [S1]. The other 7 values have no mark. This document calls them "calculated", as section 5.10.3 of the format does.
 
+The FAQ has two lists that do not agree. The part about the MLM2PRO tells "15 metrics", with "Shot Type". The part about the MLM2XPRO tells "The MLM2PRO and the MLM2XPRO provide the same metrics", and its list has 14 names, without "Shot Type" [S1]. The table of the plans has "Shot Type" [S3]. This is important for the field `shot_type`: step 7 examines it.
+
 ### 3.2 Membership, balls and network
 
-These conditions apply to more than one method. All the facts are from Rapsodo.
+These conditions apply to more than one method. The facts are from Rapsodo, if the text does not tell a different source.
 
 | Subject | Fact |
 | --- | --- |
 | Without a membership | The new app shows 11 of the 15 values. "Spin Rate, Spin Axis, Attack Angle and Club Path also need a membership." [S1] [S3] |
 | Price | Core costs $199.99 for 12 months, Studios $399.99 [S3]. "Memberships are billed yearly; there's no monthly payment option." [S1] |
 | Free trial | "The free trial is 21 days." "The trial starts when you choose a plan and complete checkout on the web, not when you first use the device. It can't be paused." It renews automatically if the user does not cancel [S1]. The page of the legacy app in the App Store tells 45 days [S8]. |
-| R-Cloud | The table of the plans marks "R-Cloud Access" for all plans, also for the free plan. The number of saved shots is 100 in the free plan and 10,000 in the paid plans [S3]. |
+| R-Cloud | The table of the plans marks "R-Cloud Access" for all plans, also for the free plan. The number of saved shots is 100 in the free plan and 10,000 in the paid plans [S3]. **Four pages of other persons tell the opposite:** "R-Cloud can only be accessed with an active MLM or MLM2PRO Membership." [S10] A paid membership "is required for R-Cloud access" [S13]. "active membership required" [S14]. "R-Cloud needs an active membership" [S16]. The page [S10] is of 2023, before the new app. Which is correct was not found (step 5). |
 | Partner programs | "A Core membership is required for third-party connections." [S1] |
-| Spin | "A Titleist or Callaway® RPT™ Golf Ball is required to show spin numbers." In the part about the MLM2XPRO, a different model, the FAQ also tells: "Spin is measured only with an RPT ball selected and the Net environment." If this is the same for the MLM2PRO was not found. [S1] |
+| Spin | "A Titleist or Callaway® RPT™ Golf Ball is required to show spin numbers." In the part about the MLM2XPRO, a different model, the FAQ also tells: "Spin is measured only with an RPT ball selected and the Net environment." If this is the same for the MLM2PRO was not found (step 7). [S1] |
+| Shot without a reading | In the general part of the FAQ: "If you see "Invalid Shot", the device couldn't measure that swing." [S1] Firmware 6.0.6: "Failed shots show in the app right away" [S4]. PC app 1.18: "When the device marks spin as not valid, the app shows "-" instead of a misleading number." [S4] What the new app shows for the MLM2PRO is not confirmed (step 7). |
+| End of the membership | The user can lose the access to the data in R-Cloud [S6] [S14]. See section 7.3 and step 19. |
 | Network | "Sessions and shots are saved on your phone and upload the next time a sync runs while you're online." [S1] |
 
 ### 3.3 The firmware of 21 December 2026
@@ -95,8 +100,9 @@ The sources do not agree.
 | Another person, a guide [S13] | 2026 | "as of early 2026 many users report the functionality is inconsistent" |
 | Another person, a guide [S14] | 3 August 2026 | "we found no recent forum or Reddit report of anyone actually exporting a CSV from R-Cloud" |
 | Another person, a program that reads the export [S15] | November 2026 | "Imports Rapsodo MLM2PRO session CSVs exported from R-Cloud". The example of a file name is `session-range-2026-10-12.csv`. |
+| Another person, a program for range sessions [S24] | Read on 25 December 2026 | The program imports "Rapsodo CSV exports" and matches the columns by name. Its examples are "Carry Distance, Flat carry, Side Total (preferred over Side Carry), Descent Angle, Club Speed, Spin Rate". "Average and Std. Dev. rows are skipped." |
 
-**What this shows.** The answers of the FAQ are possibly only about the app, and the product page is about R-Cloud. This is an assumption. The program [S15] is the newest sign that the export exists. Its README tells of tests with "real exports", and it knows a column of the club data that no other source gives. It is not a proof for the account of the owner. The check list examines this (steps 5 and 9 to 12).
+**What this shows.** The answers of the FAQ are possibly only about the app, and the product page is about R-Cloud. This is an assumption. The program [S15] is the newest sign that the export exists. Its README tells of tests with "real exports", and it knows a column of the club data that no other source gives. The program [S24] is one more sign. Its README does not tell which of the names come from a real file of Rapsodo. The two programs are not a proof for the account of the owner. The check list examines this (steps 5 and 9 to 12).
 
 The page of the plans tells of a function "Session Detail" with the mark "Coming Soon" [S3]. What it is was not found (step 3).
 
@@ -117,12 +123,12 @@ The page of the plans tells of a function "Session Detail" with the mark "Coming
 ### 4.3 The comparison data of the method
 
 - **Per shot and live:** one line for each shot, only after the session. The data must first go to R-Cloud (section 3.2).
-- **Needs:** an account, R-Cloud in a browser, a network, and a membership for the four values of section 3.2. If the free plan has the export was not found. No program on a PC other than the browser.
+- **Needs:** an account, R-Cloud in a browser, a network, and a membership for the four values of section 3.2. The sources do not agree if R-Cloud itself needs a membership (section 3.2). If the free plan has the export was not found. No program on a PC other than the browser.
 - **Match:** no source gives a column with a time for each shot. The date is in the first line (2024) or in the file name (2026). A shot number exists in 2026. Thus the match is by the sequence of the shots, for each session. A shot that the MLM2PRO did not read is a problem: the PC app 1.18 tells "Failed reads with 0 spin or 0 speed are no longer saved as shots." [S4] Section 8.2 gives a proposal for the match.
-- **Reliability:** the reports are different (section 4.1). A person of [S15] also tells that "Rapsodo saves every export from a day under the same file name".
+- **Reliability:** the reports are different (section 4.1). The README of [S15] also tells that "Rapsodo saves every export from a day under the same file name". Thus give each file a new name immediately.
 - **Cost:** money: no more than the membership. Work (estimate): small to medium. The import is issue #142. The work to keep it: Rapsodo can change the columns. A test of the column names shows this immediately.
 - **Terms and licence:** a function that Rapsodo gives in R-Cloud is made available by Rapsodo. No sentence of the terms against its use was found. A script that signs in and gets the files automatically is a different thing. The sentences about the data and its publication stay important (section 7.3). FlopShot needs no code of another person for this method.
-- **Not known:** if the account has the export and with which plan, the current columns, the units, the signs, the digits, a time for each shot, and how the file shows a missed shot or a deleted shot.
+- **Not known:** if the account has the export, and with which plan. The current columns, units, signs and digits. If there is a time for each shot. How the file shows a missed shot or a deleted shot.
 
 ## 5. Method B: Bluetooth
 
@@ -146,7 +152,7 @@ All the facts are from other persons, not from Rapsodo.
 
 The help of OpenGolfSim [S21] has pages for the launch monitors OpenLaunch Nova, Garmin Approach R10 and GolfTrak. The MLM2PRO is not in its menu.
 
-**How the projects know the protocol.** The credits of [S20] tell: "This tool stands on the reverse-engineering work of the MLM2PRO community." They also tell that the program uses values that are "Rapsodo's own values" to get the access of a session. The README tells that the shot data is encrypted. The project [S19] tells that the user must give a "web api secret". This document does not describe more than this. Section 7 gives the terms.
+**How the projects know the protocol.** The credits of [S20] tell: "This tool stands on the reverse-engineering work of the MLM2PRO community." They also tell that the program uses values that are "Rapsodo's own values" to get the access of a session. The README tells that the shot data is encrypted. The project [S19] tells that the user must give a "web api secret". This document does not describe how the projects get the access or how they decrypt the data. Section 5.3 gives only which values the programs read, and their scale. Section 7 gives the terms.
 
 ### 5.3 The comparison data of the method
 
@@ -155,8 +161,12 @@ The help of OpenGolfSim [S21] has pages for the launch monitors OpenLaunch Nova,
 - **Per shot and live:** yes, a short time after the shot. The delay was not found.
 - **Needs:** a PC with Bluetooth, a membership, and an authorisation in the Rapsodo app that must be repeated: "every 24 hours" [S20] [S22]. While the PC has the connection, the Rapsodo app is closed: "Once it authenticates successfully close the MLM2Pro application." [S5]
 - **Match:** the PC knows the time when the data comes. This is the best match of all the methods without typing.
-- **A missed shot:** the maintainer of [S17] tells in an answer that data with only zeros is a missed shot of the MLM2PRO (issue 232 of that project, summary of the page). Thus the method can show a "no reading".
-- **Reliability:** public reports of lost connections exist, for example the discussion 116 and the issues 252 and 267 of [S17] (summary of the pages). The README of [S19] tells "Getting a connection can sometimes be unstable".
+- **A missed shot:** the maintainer of [S17] gave an answer about this in issue 232 (summary of the page). Data with only zeros is a missed shot of the MLM2PRO. Thus the method can show a "no reading".
+- **Reliability:** public reports of problems exist. Three examples of [S17] (summary of the pages):
+  - Issue 252: the program does not connect to the MLM2PRO on a new PC.
+  - Discussion 116: one connection closed after a short time. After that, the program did not connect again.
+  - Issue 267: mostly about the connection to GSPro and crashes of the program. One later comment tells of a new connection to the MLM2PRO after nearly every shot.
+  - The README of [S19] also tells "Getting a connection can sometimes be unstable".
 - **Cost:** money: the membership. Work (estimate): large to build, and Rapsodo can stop it with an update at each time. The update of 21 December 2026 has "Session Encryption" (section 3.3).
 - **Terms and licence:** section 7. The licences permit the use of the code in FlopShot. The terms of Rapsodo have sentences that can apply to this method.
 - **Not known:** if a connector operates with firmware 6.0.6, and if Rapsodo agrees to such a use.
@@ -172,7 +182,7 @@ The method: the screen of the phone or tablet is shown in a window of the PC, an
 | [rowengb/GSPro-MLM2PRO-OCR-Connector](https://github.com/rowengb/GSPro-MLM2PRO-OCR-Connector) [S23], MIT, 2023 | Reads six values (ball speed, spin rate, spin axis, launch direction, launch angle, club speed) from the page "Rapsodo Range" of the legacy app. It needs a program that mirrors the screen. The user marks the position of each number. |
 | springbok and OpenGolfSim [S17] [S18], GPL-3.0 | The same six values for the MLM2PRO, with the same method |
 | matthewhong29/KH-golf-shot-tracker [S24], no licence file found | Reads up to eight values from an iPad with the Rapsodo app: carry, total, side, ball speed, launch angle, launch direction, height, descent angle. The test used "pretend Rapsodo screens": "it read 994 of 996 boxes right". "A real screen can differ". |
-| Services with a photo [S13] [S25] | "Screenshot upload to SimSights is the most reliable method to get Rapsodo data imported." This is the text of the seller. The picture goes to the server of the service. |
+| Services with a photo [S13] [S25] | "Screenshot upload to SimSights is the most reliable method to get Rapsodo data imported." This is the text of the seller. The user uploads the picture to the service [S13]. |
 
 The comparison data of the method:
 
@@ -181,7 +191,7 @@ The comparison data of the method:
 - **Per shot and live:** yes, when the numbers on the screen change.
 - **Needs:** the phone or the tablet with the Rapsodo app, a mirror program on the PC, and a stable position of the window. The PC app would show the numbers on a PC without a mirror program (estimate). It needs a Core membership [S1].
 - **Match:** the PC knows the time when the numbers change. Two equal shots one after the other, or a shot without a reading, are possibly not seen.
-- **Reliability:** the user must set the position of each number again when the page of the app changes. The new app had three versions with changes from October to December 2026 [S4]. A wrong number that is possible (for example a lost decimal point) goes into the data without a warning. For reference data this is worse than a missing value.
+- **Reliability:** the user must set the position of each number again when the page of the app changes. The new app had three versions with changes from October to December 2026 [S4]. A wrong number that looks possible can go into the data without a warning. For reference data this is worse than a missing value. Some programs examine this: in [S24], "a decimal point it missed goes back where the dot is", and "a side read without its letter isn't trusted".
 - **Cost:** money: none or the membership. Work (estimate): medium to build, and high to keep.
 - **Terms and licence:** section 7. The terms name "screen scraping" and "mirror".
 - **Not known:** the pages of the new app and of the PC app, and the errors with a real screen.
@@ -194,13 +204,14 @@ The partner program gets the shots through the connection that Rapsodo permits. 
 | --- | --- | --- |
 | GSPro (Windows) | "Click “Export CSV” to create a data spreadsheet" in the practice range. The list of changes of GSPro also names the "practice session CSV export". | [S26], another person; [S27], GSPro |
 | Awesome Golf | "Select the Export CSV button in the top-right corner of the page". The file has "a column for each data parameter". | [S28], Awesome Golf |
-| E6 CONNECT | The program [S15] reads files with the name `shot_data_export_...`. Its test has these columns: course, hole, shot, club type, head speed, total distance, carry distance, apex height, ball speed, back spin, side spin, launch dir, launch angle. The units are in the column names. | [S15], another person. A page of E6 about the export was not found. |
+| E6 CONNECT | The program [S15] reads files with the name `shot_data_export_...`. Its test has these columns: course, hole, shot, club type, head speed, total distance, carry distance, apex height, ball speed, back spin, side spin, launch dir, launch angle. The units are in the column names. | [S15], another person. A page of E6 about the export was not found (step 3). |
 
 The comparison data of the method:
 
-- **Data:** the ball data. Rapsodo answers the question "Does club data pass through to GSPro?" with "No." [S1] For the carry, the total and the other distances, it was not found if they come from Rapsodo or if the partner program calculates them. A distance of the partner program is not reference data of the MLM2PRO.
+- **Data:** the ball data. Rapsodo answers the question "Does club data pass through to GSPro?" with "No." [S1] The source of the distances (carry, total and others) was not found: Rapsodo or the partner program (step 16). A distance of the partner program is not reference data of the MLM2PRO.
+- **The head speed of E6 CONNECT** is possibly not a value of the MLM2PRO. If Rapsodo sends club data to E6 was not found (step 16). The code of [S15] tells: "E6's head speed looks rounded or estimated (exact repeats), so treat it as rougher than Rapsodo's."
 - **Per shot and live:** the data goes live to the partner program, but the file comes after the session.
-- **Needs:** a membership, the program of the partner, the authorisation each 24 hours, a PC with Bluetooth or a tablet. The Rapsodo app is closed during the session (section 5.3). Thus the user cannot see the other values. If these shots go to R-Cloud was not found.
+- **Needs:** a membership, the program of the partner, the authorisation each 24 hours, a PC with Bluetooth or a tablet. The Rapsodo app is closed during the session (section 5.3). Thus the user cannot see the other values. If these shots go to R-Cloud was not found (step 15).
 - **Match:** a time for each shot was not found for a program. The sequence is there. The E6 file has the time of the export in its name [S15].
 - **Reliability:** a guide [S14] calls the GSPro export "currently the dependable route". A guide of another person also tells that the authorisation is "by far the most common fix" for a lost connection [S29].
 - **Cost:** money: the membership and the partner program. GSPro is "$250 per year" on a page of Rapsodo [S5]. The prices of E6 CONNECT and Awesome Golf were not examined. Work (estimate): as method A.
@@ -297,20 +308,21 @@ Issue #140 makes the reference panel: the user types the values of the MLM2PRO a
 
 1. **Type only the values that FlopShot compares.** FlopShot sends five values to OpenGolfSim: the ball speed, the two launch angles, the spin rate and the spin axis ([OpenGolfSim output](opengolfsim-output.md)). With only these values, or without the spin if the ball is not an RPT ball, the user types less. The format permits missing fields. This needs nothing from Rapsodo.
 2. **Type the values after the session from the session history.** Rapsodo tells for the new app: "Session review shows per-shot spin and averages." [S4] It also tells that golfers can "review previous sessions" with the function "Activity" [S32]. The user can then hit without a stop. But the match is by the sequence, and the user must note the shots without a reading. If the history shows all 15 values of each shot, and a time for each shot, was not found.
-3. **Type one value after each shot, and import the other values later.** This is a proposal of this document for method A or D. The user types only the carry (or marks "no reading") after each shot. The import then finds the line of the file with the same carry near the same position in the sequence. The carry is a good value for this: the two sides of the match are from Rapsodo, thus the match does not use a FlopShot value and does not make the comparison look better than it is. One missed shot does not move all the other shots. Issue #142 must decide this. Two shots with the same carry one after the other need the sequence.
+3. **Type one value after each shot, and import the other values later.** This is a proposal of this document for method A or D. The user types only the carry (or marks "no reading") after each shot. The import then finds the line of the file with the same carry near the same position in the sequence. The carry is a good value for this: the two sides of the match are from Rapsodo. The match does not use a FlopShot value, thus it does not make the comparison look better than it is. One missed shot does not move all the other shots. Issue #142 must decide this. Two shots with the same carry one after the other need the sequence. **A fact against this proposal:** the new app 2.2.1 has the correction "Apex and carry now match between the session and Activity." [S4] Thus the carry on the screen and the carry in the history could be different before this version. If they are the same now, also in the export, is not confirmed. Steps 8 and 11 examine it. If they are different, the carry is not a sure key.
+4. **Copy the table of the shots from R-Cloud by hand.** Another person tells of R-Cloud: "your session data appears in table form. Copying the table out of the browser into a spreadsheet is manual and tedious, but it works for a session or two." [S14] A second page tells: "the data is displayed in table format that can be manually captured" [S25]. The match is by the sequence, as in item 2. This needs R-Cloud, possibly with a membership (section 3.2). The columns of the table were not found (step 13). Section 7.4 gives the sentences of the terms for a copy by hand and with a tool.
 
 ### 8.3 Table of the methods
 
 | Subject | Typing | A: R-Cloud export | B: Bluetooth connector | C: screen reading | D: partner program |
 | --- | --- | --- | --- | --- | --- |
-| Exists today | Yes (issue #140) | The sources do not agree | As programs of other persons; firmware 6.0.6 not known | As programs of other persons, for the legacy app; the new app not known | Yes |
+| Exists on 25 December 2026 | Yes (issue #140) | The sources do not agree | As programs of other persons; firmware 6.0.6 not known | As programs of other persons, for the legacy app; the new app not known | Yes; firmware 6.0.6 not known |
 | Measured values (8) | All that the screen shows | 8 in the program of 2026 | 6 (no club path, no attack angle) | 6 or fewer in the projects | Ball data only for GSPro |
 | Calculated values (7) | All that the screen shows | 6 (no shot type) | None | 5 in one project | Not known if they are from Rapsodo |
 | Signs and units | From the screen | Not in the file (units); signs not known | Numbers with a sign in the code; not compared with the screen | From the screen | Of the partner program |
 | Live | Yes | No | Yes | Yes | File after the session |
 | Match | Not necessary | Sequence, no time found | Time | Time of the change | Sequence, time not found |
 | Missed shots | The user marks them | Probably not in the file | Possibly visible | Not visible | Not found |
-| Membership | Only for spin, club path and attack angle | As typing. For the export: not known | Yes, and an authorisation each 24 hours | As typing | Yes, and an authorisation each 24 hours |
+| Membership | Only for spin, club path and attack angle | As typing. For R-Cloud: the sources do not agree. For the export: not known | Yes, and an authorisation each 24 hours | As typing | Yes, and an authorisation each 24 hours |
 | Other money | None | None | None | None found | The partner program, for example $250 per year |
 | Work to build (estimate) | Done in issue #140 | Small to medium (issue #142) | Large | Medium | Small to medium (issue #142) |
 | Work to keep (estimate) | None | Small | Large | Large | Small |
@@ -322,7 +334,7 @@ The fields of `reference.json` in the public sources:
 | Field | A, 2024 [S11] | A, 2026 [S15] | B [S18] [S20] | C, 2023 [S23] | C, [S24] | D, E6 [S15] |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ball_speed` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `club_speed` | Yes | Yes | Yes | Yes | No | Yes ("head speed") |
+| `club_speed` | Yes | Yes | Yes | Yes | No | "head speed": possibly not a value of the MLM2PRO (section 6.2) |
 | `launch_angle` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `launch_direction` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `spin_rate` | No | Yes | Yes | Yes | No | As back spin and side spin |
@@ -342,7 +354,7 @@ The fields of `reference.json` in the public sources:
 **This is a recommendation, not a decision.**
 
 1. Type the values, as issue #140 does it. Use the first middle way of section 8.2 if the time is too long.
-2. Do the check list. If R-Cloud has the export (steps 9 to 12), use method A for issue #142, with one typed value for each shot (section 8.2, item 3).
+2. Do the check list. If R-Cloud has the export (steps 9 to 12), use method A for issue #142, with one typed value for each shot (section 8.2, item 3). This is only good if the carry is the same in the two places.
 3. Do not build method B or C. The terms have sentences that can apply to them, and the account is possibly at risk (section 7.3). Rapsodo can stop them with each update. They give fewer values than the export. Change this only if Rapsodo agrees in writing (step 2).
 4. Do not buy a partner program only for this. If the owner has one, method D is the second choice for the measured ball values. If this method operates with firmware 6.0.6 is not known (section 3.3).
 
@@ -356,7 +368,7 @@ Write the answers in a comment of issue #141. Do not write the name, the e-mail 
 
 A file of an export possibly has the name of the user in the first line (section 4.2). Do not put a real file on GitHub before you removed the name.
 
-**Do not install a firmware update before step 17.** The steps 1 to 16 examine the state before the update, and the update cannot be undone. If the device already has firmware 6.0.6 or a later version, do all the steps with it, but not steps 17 and 18. If the app does not permit a session without the update, write this down and go to step 17 first.
+**Do not install a firmware update before step 17.** The steps 1 to 16 examine the state before the update, and the update cannot be undone. This is only the sequence of the steps, not a recommendation to wait: you can go to step 17 at each time. If the device already has firmware 6.0.6 or a later version, do all the steps with it, but not steps 17 and 18. If the app does not permit a session without the update, write this down and go to step 17 first.
 
 ### Part 1: before the first session
 
@@ -423,7 +435,7 @@ The text:
 | --- | --- | --- | --- |
 | 14 | Open the tab "Play" and look at the list "3rd Party". Do not connect a program that you do not have. | All the names of the list. If OpenGolfSim is there. Each text about other programs, the membership and the 24 hours. | 5.1 |
 | 15 | Only if you have a licence or a free version of a partner program: authorise it in the Rapsodo app and connect it as its guide tells. Hit 5 shots. Keep your list on paper. | What the Rapsodo app shows during the connection. If it can stay open. If the shots are later in R-Cloud. If the connection operates with your firmware (write the version). | 3.3, 5.3, 6.2 |
-| 16 | Only after step 15: export the session of the partner program with its own function. | The column names, the units and a time for each shot. If a shot without a reading is there. If the carry is the same as the carry of Rapsodo in R-Cloud. | 6.2: the source of the distances |
+| 16 | Only after step 15: export the session of the partner program with its own function. | The column names, the units and a time for each shot. If a shot without a reading is there. If the carry and the club speed are the same as the values of Rapsodo in R-Cloud. | 6.2: the source of the distances |
 
 ### Part 5: the decision about the firmware
 
@@ -510,7 +522,7 @@ The facts for step 19:
 | Which partner programs the app names | 14 |
 | If the shots of a partner program go to R-Cloud | 15 |
 | If E6 describes its export | 3 |
-| The columns of a partner program, a time for each shot, and if its distances come from Rapsodo | 16 |
+| The columns of a partner program, a time for each shot, and if its distances and its club speed come from Rapsodo | 16 |
 | If Rapsodo gives an interface or permits a method | 2 (questions 3 and 5) |
 | If the comparison is "benchmarking" in the terms, and if a publication is permitted | 2 (question 4), and the owner |
 | The real time to type the values of a shot | No step: issue #140 |
@@ -545,7 +557,7 @@ All the pages were read on 25 December 2026. "Direct" tells that the program rea
 | [S22] | Awesome Golf | Page about the Rapsodo MLM2PRO app | Direct |
 | [S23] | Another person | rowengb: README, `settings.json`, licence | Direct |
 | [S24] | Another person | matthewhong29: README | Direct |
-| [S25] | Another person | FlushLab, "Rapsodo MLM2PRO Data Explained", March 2026. The page sells a service. | Direct |
+| [S25] | Another person | FlushLab, "Rapsodo MLM2PRO Data Explained", March 2026. The page is of an app with the text "Every feature free". | Direct |
 | [S26] | Another person | SHOTMETRICS, GSPro export. The page sells a service. | Direct |
 | [S27] | GSPro | List of changes | Direct |
 | [S28] | Awesome Golf | "How to Download Your Shot Stats" | Direct |
