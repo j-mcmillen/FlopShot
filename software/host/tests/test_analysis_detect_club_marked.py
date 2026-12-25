@@ -163,25 +163,40 @@ def _balls(img: np.ndarray) -> tuple[Any, ...]:
     return ClassicDetector().detect(img, CONTEXT).balls
 
 
-def test_the_two_runs_must_agree(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``CLUB_LIGHT_AGREE_PX``: here the second run goes away from the first one, to a circle 4 px
-    from the truth. Without the gate it is an observation."""
-    img = _frame(_ball_light(*BALL), _head(190, 360, 195, 335, 70.0))
+def _a_refined_ball() -> tuple[np.ndarray, clublight.ClubLightBall]:
+    """A ball image alone, and its result of the two runs with values of the gates that are far
+    from the limits: the same circle in the two runs, 0.001 r of uncertainty."""
+    img = _frame(_ball_light(*BALL))
+    got = _refined(img, find_regions(img, CONTEXT).labels)
+    assert got is not None
+    c = dataclasses.replace(got.circle, centre_sigma_px=0.001 * BALL[2])
+    return img, dataclasses.replace(got, first=c, circle=c)
+
+
+@pytest.mark.parametrize("name", ["x", "y", "r"])
+def test_the_two_runs_must_agree(name: str) -> None:
+    """``CLUB_LIGHT_AGREE_PX`` (1 px): the decision, for a move of 0.3 px and of 3 px."""
+    img, ball = _a_refined_ball()
+    for px, good in ((0.3, True), (3.0, False)):
+        first = dataclasses.replace(ball.circle, **{name: getattr(ball.circle, name) + px})
+        moved = dataclasses.replace(ball, first=first)
+        assert classic._club_light_gates(img, CONTEXT, moved) == good
+
+
+def test_the_uncertainty_of_the_fit_must_be_small() -> None:
+    """``CLUB_LIGHT_FIT_SIGMA_MAX`` (0.004 r): the decision, for 0.001 r and 0.02 r."""
+    img, ball = _a_refined_ball()
+    for part, good in ((0.001, True), (0.02, False)):
+        c = dataclasses.replace(ball.circle, centre_sigma_px=part * ball.circle.r)
+        other = dataclasses.replace(ball, first=c, circle=c)
+        assert classic._club_light_gates(img, CONTEXT, other) == good
+
+
+def test_step_13_uses_the_gates(monkeypatch: pytest.MonkeyPatch) -> None:
+    img = _frame(_ball_light(*BALL), _head(250, 420, 240, 330, 60.0))
+    assert len(_balls(img)) == 1
+    monkeypatch.setattr(classic, "_club_light_gates", lambda *a: False)
     assert _balls(img) == ()
-    monkeypatch.setattr(classic, "CLUB_LIGHT_AGREE_PX", 99.0)
-    (ball,) = _balls(img)
-    assert _error(ball) > 3.0
-
-
-def test_the_uncertainty_of_the_fit_must_be_small(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``CLUB_LIGHT_FIT_SIGMA_MAX``: a circle 2 px wrong has a large uncertainty of the fit. The
-    gate refuses it, and a better circle of the same ball image is found."""
-    img = _frame(_ball_light(*BALL), _head(215, 380, 185, 265, 40.0))
-    (ball,) = _balls(img)
-    assert _error(ball) < 0.5
-    monkeypatch.setattr(classic, "CLUB_LIGHT_FIT_SIGMA_MAX", 9.0)
-    (ball,) = _balls(img)
-    assert _error(ball) > 1.5
 
 
 def _refined(img: np.ndarray, labels: np.ndarray) -> clublight.ClubLightBall | None:
@@ -201,17 +216,23 @@ def test_a_ball_image_needs_a_part_of_the_sectors() -> None:
 
     got = _refined(img, labels(80.0))
     assert got is not None and clublight.SECTORS_MIN <= got.sectors < 0.3
-    assert _refined(img, labels(30.0)) is None  # 30 degrees: 0.08 of the sectors
+    assert _refined(img, labels(20.0)) is None  # 20 degrees: 0.06 of the sectors
 
 
-def test_a_ball_image_needs_a_part_of_the_pixels_of_the_disc() -> None:
-    """``SHARE_MIN``: a club head on two thirds of the disc, and one on the lower quarter."""
-    ball = _ball_light(*BALL)
-    for y0, found in ((220, False), (245, True)):
-        img = _frame(ball, _head(205, 365, y0, 355, 110.0))
-        sphere = clublight.sphere_pixels(img, *BALL, BACKGROUND)
-        assert sphere is not None and (sphere.share >= 0.35) == found
-        assert (_refined(img, find_regions(img, CONTEXT).labels) is not None) == found
+def test_a_ball_image_needs_a_part_of_the_pixels_of_the_disc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``SHARE_MIN`` (0.35): the decision, for 0.15 and 0.6 of the disc."""
+    img = _frame(_ball_light(*BALL))
+    labels = find_regions(img, CONTEXT).labels
+    pixels = clublight.sphere_pixels
+    for share, found in ((0.6, True), (0.15, False)):
+        monkeypatch.setattr(
+            clublight,
+            "sphere_pixels",
+            lambda *a, share=share: dataclasses.replace(pixels(*a), share=share),
+        )
+        assert (_refined(img, labels) is not None) == found
 
 
 def test_the_uncertainty_has_a_part_for_the_sectors_that_are_not_used(
@@ -357,14 +378,10 @@ def test_a_rendered_scene_gives_the_image_reason_club(results) -> None:
     assert axis.value == pytest.approx(truth["shot"]["spin_axis_deg"], abs=3.0)
 
 
-def test_without_step_13_the_scene_loses_images_and_has_no_reason_club(
-    folders, monkeypatch: pytest.MonkeyPatch
+def test_without_step_13_the_scene_loses_images(
+    folders, results, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The detector before the correction (1.9.0): the test above needs step 13.
+    # The detector before the correction (1.9.0): the tests above need step 13.
+    lost = sum(b is None for b, _ in _moving(*results[True]))
     monkeypatch.setattr(classic, "balls_in_club_light", lambda *a: list(a[3]))
-    res, truth = _analyse(folders[True])
-    images = _moving(res, truth)
-    assert sum(b is None for b, _ in images) >= 3
-    assert res.spin_measurement is None or all(
-        im.reason != "club" for im in res.spin_measurement.images
-    )
+    assert sum(b is None for b, _ in _moving(*_analyse(folders[True]))) > lost

@@ -2150,6 +2150,22 @@ def _moved_by_the_club(ball: BallObservation) -> bool:
     return ball.merged or not ball.refined
 
 
+def _club_light_gates(
+    image: np.ndarray, context: DetectContext, ball: clublight.ClubLightBall
+) -> bool:
+    """Step 13: the gates of a refined circle."""
+    c = ball.circle
+    move = max(math.hypot(c.x - ball.first.x, c.y - ball.first.y), abs(c.r - ball.first.r))
+    saturated = _disc_stats(image, c.x, c.y, c.r)[1]
+    return (
+        context.ball_r_min_px <= c.r <= context.ball_r_max_px
+        and move <= CLUB_LIGHT_AGREE_PX
+        and c.centre_sigma_px <= CLUB_LIGHT_FIT_SIGMA_MAX * c.r
+        and not c.fit_ratio > _fit_ratio_max(saturated)
+        and cut_part(c.x, c.y, c.r, image.shape) <= CUT_PART_MAX
+    )
+
+
 def balls_in_club_light(
     image: np.ndarray,
     context: DetectContext,
@@ -2167,18 +2183,6 @@ def balls_in_club_light(
         return list(balls)
     assert search.labels is not None
 
-    def accept(ball: clublight.ClubLightBall) -> bool:
-        c = ball.circle
-        move = max(math.hypot(c.x - ball.first.x, c.y - ball.first.y), abs(c.r - ball.first.r))
-        saturated = _disc_stats(image, c.x, c.y, c.r)[1]
-        return (
-            context.ball_r_min_px <= c.r <= context.ball_r_max_px
-            and move <= CLUB_LIGHT_AGREE_PX
-            and c.centre_sigma_px <= CLUB_LIGHT_FIT_SIGMA_MAX * c.r
-            and not c.fit_ratio > _fit_ratio_max(saturated)
-            and cut_part(c.x, c.y, c.r, image.shape) <= CUT_PART_MAX
-        )
-
     found = clublight.balls_in_club_light(
         image,
         area,
@@ -2187,7 +2191,7 @@ def balls_in_club_light(
         context.ball_r_min_px,
         context.ball_r_max_px,
         context.camera_model,
-        accept,
+        partial(_club_light_gates, image, context),
         [(b.x, b.y, b.r) for b in balls if not _moved_by_the_club(b)],
     )
     new = _club_light_observations(image, context, search, balls, found)

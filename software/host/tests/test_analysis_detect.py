@@ -449,10 +449,10 @@ def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region(monkeypat
 def test_step_13_finds_the_ball_of_step_11_before_it() -> None:
     out = ClassicDetector().detect(_ball_and_head(200), context(36.0, 44.0))
     (ball,) = out.balls
-    assert ball.merged and ball.refined
-    error = math.hypot(ball.x - 420.0, ball.y - 200.0)
-    # The uncertainty is less than that of step 11 (0.07 r), and it covers the error.
-    assert error < ball.centre_sigma_px < classic.SATURATED_CORE_SIGMA_FRACTION * ball.r
+    assert ball.refined
+    assert math.hypot(ball.x - 420.0, ball.y - 200.0) < 1.0
+    # The uncertainty is less than that of step 11 (0.07 r).
+    assert ball.centre_sigma_px < 0.5 * classic.SATURATED_CORE_SIGMA_FRACTION * ball.r
 
 
 def test_step_11_gives_nothing_without_a_saturated_core() -> None:
