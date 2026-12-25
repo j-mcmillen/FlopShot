@@ -6,7 +6,8 @@
 record format, section 12.3). Thus this module gives the frame to the detector again, through
 the detect step of the analysis (``flopshot.analysis.pipeline.detect_frames``). It gives no
 calibration: the step then uses the default lens (vision-design.md section 11.4). An analysis
-with a calibration uses other radius limits, thus its circles can be different.
+with a calibration uses other radius limits, thus its circles and its counts can be different.
+Each ``Thumb.text`` with a count says that a new detector run found it.
 
 **The drawing.** Each kind has a colour and also a different shape, so that the colour is not
 the only sign (``KIND_COLOURS``, ``KIND_TEXT``):
@@ -23,7 +24,8 @@ frame of 1280 px at 0.6 m, thus 12 px in a small image of 320 px: the circles ca
 
 This module only reads: it does not write into the session folder and it does not read
 ``truth.json``. A frame that has a problem gives a ``Thumb`` with a ``text``; it does not stop
-the report. If the file cannot be read as an image, ``data_uri`` is ``""``.
+the report. If the file cannot be read as an image, ``data_uri`` is ``""``. ``triage.sources``
+opens the file and gives the reason; it refuses the name ``truth.json``.
 """
 
 from __future__ import annotations
@@ -42,9 +44,9 @@ import numpy as np
 
 from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.detect import ClassicDetector
+from flopshot.analysis.detect.regions import background_level, bright_threshold
 from flopshot.analysis.pipeline import detect_frames
 from flopshot.analysis.types import AnalysisInput
-from flopshot.core.ballfind import decode_image
 from flopshot.storage import names
 from flopshot.storage.model import (
     AppInfo,
@@ -54,8 +56,9 @@ from flopshot.storage.model import (
     Labels,
     ShotRecord,
 )
-from flopshot.storage.reader import FormatError, load_frame_image, read_shot
+from flopshot.storage.reader import read_shot
 from flopshot.triage.model import CameraFacts, Circle, RecordTriage, Thumb
+from flopshot.triage.sources import frame_image, no_path
 
 log = logging.getLogger(__name__)
 
@@ -65,9 +68,9 @@ JPEG_QUALITY = 90
 KIND_COLOURS: Mapping[str, str] = {"ball": "#00e5ff", "rest": "#ff4fd8", "club": "#ffa000"}
 #: The text of each kind of circle for the legend of the report.
 KIND_TEXT: Mapping[str, str] = {
-    "ball": "circle: a ball image that the detector found",
+    "ball": "circle: a ball image that the new detector run found",
     "rest": "circle with a cross: the ball at rest of the analysis result",
-    "club": "square: a club head image that the detector found",
+    "club": "square: a club head image that the new detector run found",
 }
 #: The colour of the border of each line (grey level).
 _BORDER = (0, 0, 0)
@@ -100,7 +103,7 @@ def record_thumbs(
         return ()
     record_dir = Path(session_folder) / names.RECORDS_DIR / record.folder
     shot = _shot_record(record_dir, record.number)
-    flashes = Counter(f.frame for f in record_flashes(shot))
+    flashes = _flash_counts(shot)
 
     def one(item: tuple[CameraFacts, int, str]) -> Thumb:
         facts, index, file = item
@@ -132,6 +135,16 @@ def _shot_record(record_dir: Path, number: int) -> ShotRecord:
     )
 
 
+def _flash_counts(shot: ShotRecord) -> Counter[int]:
+    """The number of the flashes of each frame, for the detector. If a time in the record is not
+    a possible number: no flash is known, as for a record that cannot be read."""
+    try:
+        return Counter(f.frame for f in record_flashes(shot))
+    except (ArithmeticError, TypeError, ValueError) as exc:
+        log.warning("record %s: the flash times cannot be used: %s", shot.number, exc)
+        return Counter()
+
+
 def _frame_record(shot: ShotRecord, camera: str, index: int, file: str) -> FrameRecord:
     """The frame object of ``file``. If the record does not have it: a new object, with the
     frame number of the file name (else the place in the list)."""
@@ -156,7 +169,7 @@ def _thumb(
     detect: bool,
 ) -> Thumb:
     file = str(frame.file)
-    image, problem = _load(record_dir, frame)
+    image, problem = frame_image(record_dir, frame)
     if image is None:
         return Thumb(facts.camera, frame.frame, file, "", 0, 0, 0.0, text=problem)
     circles: list[Circle] = []
@@ -185,27 +198,6 @@ def _thumb(
     )
 
 
-def _load(record_dir: Path, frame: FrameRecord) -> tuple[np.ndarray | None, str]:
-    """The grey image, or ``None`` and the reason. The reason has no path of a folder."""
-    try:
-        payload = load_frame_image(record_dir, frame)
-    except FileNotFoundError:
-        return None, "The image file is missing."
-    except OSError as exc:
-        return None, f"The image file cannot be read ({type(exc).__name__})."
-    except FormatError:
-        return None, "The file is not an 8-bit grey image."
-    if payload is None:
-        return None, "The name of the image file is not permitted."
-    try:
-        image = decode_image(payload)
-    except cv2.error:
-        image = None
-    if image is None:
-        return None, "The file is not an image."
-    return image, ""
-
-
 def _detected(
     camera: str,
     frame: FrameRecord,
@@ -230,7 +222,8 @@ def _detected(
         )
     except Exception as exc:  # a fault of the detector must not stop the report
         log.warning("the detector failed on %s", frame.file, exc_info=True)
-        return [], f"No circles: the detector failed ({type(exc).__name__}: {exc})."
+        why = no_path(f"{type(exc).__name__}: {exc}")
+        return [], f"No circles: the detector failed ({why})."
     circles: list[Circle] = []
     status = "no_image"
     for d in detections:
@@ -243,10 +236,16 @@ def _detected(
     if status == "no_image":
         return circles, "No circles: the detector cannot use this image."
     if status == "dark":
-        return circles, "No circles: the detector found no region that is brighter than its limit."
+        # The rule of ``records`` (``white_frame``): no pixel can be above the limit.
+        if bright_threshold(background_level(image)) >= 255:
+            text = "No circles: the image is too bright: nothing is brighter than the background."
+            return circles, text
+        text = "No circles: a new detector run found no region that is brighter than its limit."
+        return circles, text
     balls = sum(c.kind == "ball" for c in circles)
     clubs = len(circles) - balls
-    return circles, f"The detector found {_count(balls, 'ball')} and {_count(clubs, 'club')}."
+    found = f"{_count(balls, 'ball')} and {_count(clubs, 'club')}"
+    return circles, f"A new detector run found {found}."
 
 
 def _count(n: int, word: str) -> str:

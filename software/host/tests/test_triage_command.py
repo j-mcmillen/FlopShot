@@ -16,8 +16,11 @@ import contextlib
 import dataclasses
 import hashlib
 import io
+import os
 import re
 import shutil
+import subprocess
+import sys
 import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -341,6 +344,7 @@ def test_the_images_with_the_circles(report: m.SessionReport, run: Run) -> None:
         x, y, r = facts.rest_circle
         assert min(np.hypot(c.x - x, c.y - y) for c in balls) < r / 4
         assert abs(len(balls) - facts.ball_images) <= 1
+    assert "A new detector run found" in _in_page(run.html, GOOD)
     dark = report.thumbs[DARK_A][0]
     assert dark.mean_level == 0.0 and "found no region" in dark.text
 
@@ -350,15 +354,16 @@ def test_the_conditions(report: m.SessionReport, run: Run) -> None:
     states = {c.id: c.state for c in report.conditions}
     value = {c.id: c.value for c in report.conditions}
     failing = {c.id: c.records for c in report.conditions if c.state == m.FAIL}
-    # The attempts: not the false trigger, and not the record without a trigger source.
+    # The attempts: not the false trigger. The record without a trigger source is not known.
     assert failing["3.1"] == (NO_FRAME_B, DARK_A, MISSED)
     assert failing["3.5"] == (DARK_A,)
     assert failing["5.2"] == (MISSED,)
     # No club head in this session, and only a few shots.
     assert set(failing) == {"3.1", "3.4", "3.5", "3.8", "5.2"}
     assert states["3.3"] == m.PASS and value["3.3"].startswith("5 of 5")
-    assert value["3.2"].startswith("5 of 7")
-    assert value["3.8"] == "6 of 200 (synthetic)"
+    assert value["3.2"].startswith("5 of 8")
+    # The attempts without the record that has no frame of camera B.
+    assert value["3.8"] == "5 of 200 (synthetic)"
     for cid in ("3.6", "3.7", "4.5", "4.6", "5.1"):
         assert states[cid] == m.NOT_KNOWN, cid
     # No live result: the replay tool made the results.
@@ -525,6 +530,50 @@ def test_bad_folders_and_a_bad_output(
     args = [str(small), "--no-images", "--output", str(file / "report.html")]
     assert cli.main(args) == cli.EXIT_NOT_WRITTEN
     assert "cannot be written" in capsys.readouterr().err
+
+
+@pytest.mark.light
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+def test_an_output_that_is_not_a_regular_file_is_refused(
+    small: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "build_report", lambda *_a, **_k: pytest.fail("work was done"))
+    fifo, link = tmp_path / "fifo", tmp_path / "link.html"
+    os.mkfifo(fifo)
+    link.symlink_to(fifo)
+    for output in (fifo, link):
+        assert cli.main([str(small), "--output", str(output)]) == cli.EXIT_BAD_ARGUMENT
+        assert "is not a regular file" in capsys.readouterr().err
+    assert fifo.is_fifo() and link.is_symlink()
+
+
+@pytest.mark.light
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_a_summary_that_cannot_be_written(small: Path, tmp_path: Path) -> None:
+    """The report is written: exit status 0, a message and no traceback."""
+    output = tmp_path / "report.html"
+    command = [sys.executable, "-m", "flopshot.triage.cli", str(small), "--no-images"]
+    with open("/dev/full", "w") as full:
+        done = subprocess.run(
+            [*command, "--output", str(output)], stdout=full, stderr=subprocess.PIPE, text=True
+        )
+    assert done.returncode == cli.EXIT_OK and output.is_file()
+    assert "the report is written, but not the summary" in done.stderr
+    assert "Traceback" not in done.stderr and "Exception" not in done.stderr
+
+
+@pytest.mark.light
+def test_numbers_that_are_not_possible_do_not_stop_the_command(small: Path, tmp_path: Path) -> None:
+    state = '{"utc": "2026-12-20T19:30:05Z", "type": "state", "record": {"state": "ready", '
+    lines = [state + f'"seconds": {v}}}}}' for v in ("Infinity", "1e999", "9" * 400)]
+    (small / names.EVENTS_JSONL).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    shot = _record(small, 1) / names.SHOT_JSON
+    text = shot.read_text(encoding="utf-8")
+    assert "41205431" in text
+    shot.write_text(text.replace("41205431", "9" * 401), encoding="utf-8")
+    output = tmp_path / "report.html"
+    assert cli.main([str(small), "--output", str(output)]) == cli.EXIT_OK
+    assert "Record 1 (shot): all steps pass" in output.read_text(encoding="utf-8")
 
 
 @pytest.mark.light

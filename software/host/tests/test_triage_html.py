@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from flopshot.triage.html import DEFAULT_TITLE, report_html
+from flopshot.triage.html import DEFAULT_TITLE, MARKS_NOTE, report_html
 from flopshot.triage.model import (
     CONDITION_IDS,
     FAIL,
@@ -36,6 +36,7 @@ from flopshot.triage.model import (
     Times,
     ValueFacts,
 )
+from flopshot.triage.thumbs import KIND_TEXT
 
 pytestmark = pytest.mark.light
 
@@ -101,7 +102,7 @@ def _page(report: Report, **kwargs: Any) -> Page:
     """The page, with the rules that apply to each page."""
     text = report_html(report, **kwargs)
     assert text.startswith("<!DOCTYPE html>")
-    assert not re.search(r"https?://|file:|@import|url\(", text)
+    assert not re.search(r"https?://|\bfile:|@import|url\(", text)
     text.encode("utf-8")
     page = Page(text)
     assert ("html", {"lang": "en"}) in page.tags
@@ -285,6 +286,9 @@ def test_two_sessions_have_the_table_of_the_set() -> None:
     assert "Conditions of stages 3, 4 and 5 for all the sessions" in text
     assert "The set contains a synthetic session." in text
     assert "Fit (2)" in text
+    # Two steps with the same count: the table names the two.
+    both = SessionReport(_session(_record(1, "fit"), _record(2, "frames"), _record(3)))
+    assert "Frames (1), Fit (1)" in _page(_report(both, b)).text()
     # One session: no table of the set.
     assert "for all the sessions" not in _page(_report(a, set_conditions=_conditions())).text()
 
@@ -448,6 +452,17 @@ def test_only_a_record_with_all_steps_good_is_folded() -> None:
     assert (tags["s1-r1"], tags["s1-r2"], tags["s1-r3"]) == ("details", "article", "article")
 
 
+def test_a_record_with_a_problem_of_an_image_file_is_not_folded() -> None:
+    warning = _cause("frames", "frame_file:a", "The file is not an image.", "warning")
+    other = _cause("trigger", "mic_trigger", severity="warning")
+    page = _one(_record(1, causes=(warning,)), _record(2, causes=(other,)))
+    tags = {a["id"]: t for t, a in page.tags if "id" in a}
+    assert (tags["s1-r1"], tags["s1-r2"]) == ("article", "details")
+    text = page.text("s1-r1")
+    assert text.startswith("Record 1 (shot): all steps pass, but an image file has a problem")
+    assert "The file is not an image." in text
+
+
 def test_two_records_with_the_same_number() -> None:
     thumbs = {4: (Thumb("a", 0, "cam_a_0.png", URI, 320, 200, 0.25),)}
     session = _session(_record(4, "fit"), _missed(4))
@@ -473,6 +488,42 @@ def test_the_images() -> None:
     assert text.count("No image") == 2 and "The image file is missing." in text
     # The legend of the marks is one time in the report.
     assert page.text().count("circle with a cross") == 1
+
+
+class _Folded(HTMLParser):
+    """The text that a print shows: not the part of ``<details>`` after its summary."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.depth, self.words = 0, ""
+        self.feed(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.depth += tag == "details"
+
+    def handle_endtag(self, tag: str) -> None:
+        self.depth -= tag == "details"
+
+    def handle_data(self, data: str) -> None:
+        self.words += data if self.depth == 0 else ""
+
+
+def test_the_source_of_the_marks_is_not_in_a_folded_part() -> None:
+    thumbs = {1: (Thumb("a", 0, "cam_a_0.png", URI, 320, 200, 0.25),)}
+    session = _session(_record(1, "fit"))
+    text = _Folded(report_html(_report(SessionReport(session, (), thumbs)))).words
+    assert MARKS_NOTE in text and "new run of the detector" in MARKS_NOTE
+    assert text.index(MARKS_NOTE) < text.index("Record 1 (shot)")
+    for kind in KIND_TEXT.values():
+        assert kind in text
+    # Without images there are no marks to explain.
+    assert MARKS_NOTE not in report_html(_report(SessionReport(session)))
+
+
+def test_a_long_word_does_not_make_the_page_wider() -> None:
+    html = report_html(_report())
+    root = html[html.index(".viz-root { background") :]
+    assert "overflow-wrap: break-word" in root[: root.index("}")]
 
 
 # ---------------------------------------------------------------- the texts of the files
@@ -542,6 +593,15 @@ def test_a_number_that_is_not_finite() -> None:
     a = _analysis(radar_ball_difference=math.nan, duration_ms=math.inf, impact_us=math.nan)
     text = _one(_record(1, analysis=a)).text("s1-r1")
     assert "nan" not in text and "inf" not in text
+
+
+def test_a_number_that_is_too_large() -> None:
+    """A whole number of 401 digits: a float cannot have it."""
+    huge = 10**400
+    times = Times(huge, huge, None, None, (huge,), (1, huge))
+    a = _analysis(run=huge, duration_ms=huge)
+    text = _one(_record(1, times=times, analysis=a)).text("s1-r1")
+    assert "Flashes 0.00 to -" in text and "Microphone -" in text
 
 
 def test_the_same_report_gives_the_same_page() -> None:

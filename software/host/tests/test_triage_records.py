@@ -18,6 +18,7 @@ from flopshot.analysis.result import failed_json
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import FormatError
 from flopshot.triage import model as m
+from flopshot.triage.conditions import evaluate
 from flopshot.triage.records import FLAG_RULES, triage_session
 
 pytestmark = pytest.mark.light
@@ -216,11 +217,71 @@ def test_a_saturated_image_is_a_warning(session):
 
 
 @pytest.mark.parametrize("cam", ["a", "b"])
-def test_no_ball_in_one_camera(session, cam):
-    tr.good_shot(session, analysis=False, failed=(f"ball_seen_{cam}",))
+def test_an_image_with_light_and_without_a_ball(session, cam):
+    record = tr.good_shot(session, analysis=False)
+    tr.write_image(record, cam, tr.lit_mat())
+    tr.set_checks(record)
     r = one(session)
     assert r.first_failed == m.BALL_FOUND and fails(r) == [f"check:ball_seen_{cam}"]
-    assert not r.real_shot
+    assert states(r)[m.EXPOSURE] == m.PASS and not r.real_shot
+
+
+def test_an_image_with_nothing_lit(session):
+    """The tool cannot tell an empty view from a view without light: the text names the possible
+    causes, and it tells that the other camera shows the ball."""
+    record = tr.good_shot(session, analysis=False)
+    tr.write_image(record, "b", tr.dark_noise())
+    tr.set_checks(record)
+    r = one(session)
+    assert r.first_failed == m.EXPOSURE and fails(r) == ["dark_frame:b", "check:ball_seen_b"]
+    text = r.causes[0].text
+    for part in (
+        "Nothing is lit in the image of camera B",
+        "no light reached the view of this camera",
+        "its lens is covered",
+        "does not look at the region",
+        "Camera A shows the ball of the same shot",
+        "the cause is at camera B",
+    ):
+        assert part in text
+    tr.write_image(record, "a", tr.dark_noise())
+    tr.set_checks(record)
+    r = one(session)
+    assert fails(r)[:2] == ["dark_frame:a", "dark_frame:b"]
+    assert not any("shows the ball" in c.text for c in r.causes)
+
+
+def test_the_image_level_when_the_analysis_fails_for_a_camera(session):
+    """The capture check passes, but the analysis or the association fails for camera B."""
+    one_camera = rig.ONE_CAMERA_RESULT
+    for number, (images, level, codes) in enumerate(
+        (
+            (0, 255, ["white_frame:b", "ball_images:b"]),
+            (3, 255, ["white_frame:b", "flag:one_camera"]),
+            (3, 3, ["dark_frame:b", "flag:one_camera"]),
+            (3, tr.lit_mat(), ["flag:one_camera"]),
+        ),
+        start=1,
+    ):
+        changes = one_camera | {"cameras": tr.camera_facts(3, images)}
+        record = tr.shot_with_result(session, number, **changes)
+        tr.write_image(record, "b", level)
+        r = triage_session(session).records[-1]
+        assert fails(r) == codes
+        assert states(r)[m.EXPOSURE] == (m.FAIL if len(codes) == 2 else m.PASS)
+
+
+def test_the_image_level_when_the_flash_numbers_are_not_certain(session):
+    """The fault can be in each camera, also in a camera that gave ball positions."""
+    text = "The flash numbers of the ball images are not certain."
+    flags = tr.quality(tr.flag("few_ball_images", text=text, value=3))
+    shot = tr.estimated(*tr.BALL_KEYS)
+    record = tr.shot_with_result(session, result="partial", shot=shot, quality=flags)
+    assert one(session).first_failed == m.ASSOCIATION
+    tr.write_image(record, "a", 255)
+    r = one(session)
+    assert r.first_failed == m.EXPOSURE
+    assert fails(r) == ["white_frame:a", "flag:few_ball_images"]
 
 
 def test_the_analysis_finds_a_ball_that_the_check_does_not_find(session):
@@ -302,6 +363,40 @@ def test_the_flash_numbers(session, text, fail):
     r = one(session)
     assert r.first_failed == (m.ASSOCIATION if fail else None)
     assert [c.code for c in r.causes] == ["flag:few_ball_images"]
+
+
+NOT_CERTAIN = (
+    "The flash numbers of the ball images are not certain. The values do not depend on them."
+)
+
+
+@pytest.mark.parametrize("text", ["The fit uses 2 ball positions.", NOT_CERTAIN])
+def test_too_few_ball_positions_are_the_first_cause_of_the_fit(session, text):
+    """The uncertainty of 2 positions is large: the flag explains it, not the general text."""
+    flags = tr.quality(tr.flag("few_ball_images", text=text, value=2))
+    shot = tr.estimated("ball_speed_mps", "vla_deg")
+    tr.shot_with_result(session, result="partial", shot=shot, quality=flags)
+    r = one(session)
+    assert r.first_failed == m.FIT and states(r)[m.ASSOCIATION] == m.PASS
+    assert fails(r) == ["flag:few_ball_images", "value:ball_speed_mps", "value:vla_deg"]
+    assert "only 2 ball position(s)" in r.causes[0].text and r.causes[0].value == 2
+    assert "ball speed, vertical launch angle" in r.causes[0].text
+    assert r.step(m.FIT).text == r.causes[0].text
+    # The flash numbers are another fact: this warning stays.
+    assert warnings(r) == (["flag:few_ball_images"] if text == NOT_CERTAIN else [])
+
+
+def test_few_ball_images_without_an_effect_is_a_warning(session):
+    # 3 positions are sufficient for the flag: another cause makes the uncertainty large.
+    flags = tr.quality(tr.flag("few_ball_images", text=NOT_CERTAIN, value=3))
+    shot = tr.estimated("ball_speed_mps")
+    tr.shot_with_result(session, result="partial", shot=shot, quality=flags)
+    # 2 positions, and the values are measured.
+    flags = tr.quality(tr.flag("few_ball_images", text="The fit uses 2 ball positions.", value=2))
+    tr.shot_with_result(session, 2, quality=flags)
+    a, b = triage_session(session).records
+    assert fails(a) == ["value:ball_speed_mps"] and warnings(a) == ["flag:few_ball_images"]
+    assert b.ok and warnings(b) == ["flag:few_ball_images"]
 
 
 def test_the_texts_of_few_ball_images_are_those_of_the_analysis():
@@ -401,6 +496,31 @@ def test_no_camera_calibration_is_the_cause_of_one_camera(session):
     assert states(r)[m.ASSOCIATION] == states(r)[m.FIT] == m.PASS
 
 
+def test_no_camera_calibration_is_a_possible_cause_of_an_earlier_step(session):
+    """The sequence of the steps does not change: the earlier step tells the possible cause."""
+    ids = {"calibration_id": None, "session_calibration_id": None}
+    numbers = tr.flag("few_ball_images", text="The flash numbers are not certain.")
+    cases = (
+        (m.BALL_FOUND, {"cameras": tr.camera_facts(1, 3)}, [tr.flag("ball_not_found")]),
+        (m.ASSOCIATION, {}, [numbers]),
+        (m.FIT, {}, [tr.flag("fit_rejected")]),
+    )
+    for number, (_step, changes, flags) in enumerate(cases, start=1):
+        quality = tr.quality(*flags, tr.flag("no_camera_calibration"))
+        tr.shot_with_result(session, number, result="failed", quality=quality, **ids, **changes)
+    tr.shot_with_result(session, 4, result="failed", quality=tr.quality(tr.flag("fit_rejected")))
+    # The user gave the report: the lens is no cause.
+    tr.add_result(tr.good_shot(session, 5, analysis=False, bad_capture=True), **ids)
+    *records, calibrated, report = triage_session(session).records
+    for (step, _, _), r in zip(cases, records, strict=True):
+        assert r.first_failed == step and f"default_lens:{step}" in warnings(r)
+        assert "No camera calibration applies" in r.step(step).text
+        assert "possible cause" in r.step(step).text
+        assert "flag:no_camera_calibration" in fails(r)  # the step "calibration" keeps its fail
+    assert not any("default_lens" in c for c in (*warnings(calibrated), *warnings(report)))
+    assert report.first_failed == m.BALL_FOUND
+
+
 def test_no_calibration_without_a_flag(session):
     ids = {"calibration_id": None, "session_calibration_id": None}
     flags = tr.quality(tr.flag("ball_not_found"))
@@ -485,6 +605,65 @@ def test_an_image_file_that_is_gone_is_a_warning(session):
     (tr.good_shot(session) / "cam_a_0.png").unlink()
     r = one(session)
     assert r.ok and warnings(r) == ["frame_file:a"]
+    assert r.causes[0].text == "1 image file(s) of camera A are not in the record folder."
+
+
+@pytest.mark.parametrize("damage", ["cut", "text", "empty"])
+def test_an_image_file_that_is_damaged_is_a_warning(session, damage):
+    path = tr.good_shot(session) / "cam_a_0.png"
+    data = {"cut": path.read_bytes()[:3000], "text": b"no image", "empty": b""}[damage]
+    path.write_bytes(data)
+    r = one(session)
+    assert r.ok and warnings(r) == ["frame_file:a"]
+    text = "1 image file(s) of camera A cannot be used. cam_a_0.png: The file is not an image."
+    assert (r.causes[0].step, r.causes[0].text) == (m.FRAMES, text)
+
+
+def test_the_truth_file_as_a_frame_is_not_opened(session, monkeypatch):
+    record = tr.good_shot(session, failed=("ball_seen_a",))
+    (record / "TRUTH.json").write_bytes((record / "cam_a_0.png").read_bytes())
+    frame = {"file": "TRUTH.json"}
+    tr.edit_json(record / "shot.json", lambda d: d["cameras"]["a"]["frames"][0].update(frame))
+    opened: list[str] = []
+    real = io.open
+
+    def spy(file, *args, **kwargs):
+        opened.append(str(file))
+        return real(file, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", spy)
+    r = one(session)
+    assert any(name.endswith("cam_b_0.png") for name in opened)
+    assert not [name for name in opened if name.lower().endswith("truth.json")]
+    (cause,) = [c for c in r.causes if c.code == "frame_file:a"]
+    assert "not permitted" in cause.text
+
+
+def test_no_path_of_a_user_folder_from_a_text_of_a_file(session):
+    path = "/home/somebody/data/x.png and C:\\Users\\somebody"
+    record = tr.good_shot(session, analysis=False, failed=("ball_seen_a", "radar_data"))
+    tr.set_check_text(record, "ball_seen_a", path, path)
+    tr.set_check_text(record, "radar_data", path)
+    cameras = tr.camera_facts(3, 3)
+    cameras["a"]["text"] = path
+    flags = tr.quality(
+        tr.flag("mic_disagrees", ["ball_speed_mps"], text=path, value=path),
+        tr.flag("new_flag", text=path),
+    )
+    tr.add_result(record, cameras=cameras, quality=flags, result="failed", error=path)
+    r = one(session)
+    assert r.analysis is not None and "somebody" not in repr(r)
+    assert r.check_texts["radar_data"] == r.cameras["a"].text == "x.png and (path)"
+
+
+@pytest.mark.parametrize("number", [10**17, 10**400, float("inf"), float("nan")])
+def test_a_number_that_is_not_possible_is_not_known(session, number):
+    record = tr.good_shot(session)
+    tr.edit_json(
+        record / "shot.json", lambda d: d["controller_record"]["flash_us"].__setitem__(0, number)
+    )
+    r = one(session)
+    assert len(r.times.flash_us) == 2 and number not in r.times.flash_us
 
 
 def test_a_record_without_checks_is_not_known(session):
@@ -493,6 +672,24 @@ def test_a_record_without_checks_is_not_known(session):
     r = one(session)
     assert r.checks == {} and r.first_failed is None
     assert [states(r)[s] for s in (m.FRAMES, m.EXPOSURE, m.BALL_FOUND)] == [m.NOT_KNOWN] * 3
+    (line,) = [c for c in evaluate(triage_session(session)) if c.id == "3.1"]
+    assert (line.state, line.value) == (m.NOT_KNOWN, "0 of 100")
+
+
+def test_line_31_and_the_step_ball_found_agree(session):
+    def line() -> str:
+        return evaluate(triage_session(session))[0].value
+
+    # The check fails, but the analysis measured the shot from the two cameras.
+    record = tr.good_shot(session, failed=("ball_seen_a",))
+    assert states(one(session))[m.BALL_FOUND] == m.PASS and line() == "1 of 100"
+    # The check passes, but the analysis found no ball image.
+    (record / "analysis.json").unlink()
+    tr.set_checks(record)
+    flags = tr.quality(tr.flag("ball_not_found"))
+    tr.add_result(record, result="failed", cameras=tr.camera_facts(0, 0), quality=flags)
+    r = one(session)
+    assert r.real_shot and states(r)[m.BALL_FOUND] == m.FAIL and line() == "0 of 100"
 
 
 def test_a_folder_that_is_not_a_session(tmp_path):

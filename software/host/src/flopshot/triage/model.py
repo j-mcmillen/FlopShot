@@ -80,7 +80,8 @@ STEP_TITLES: Mapping[str, str] = {
 STEP_MEANING: Mapping[str, str] = {
     TRIGGER: "A trigger of the radar or of the microphone started the record, and it was a shot.",
     FRAMES: "The data of the set arrived: the frames of the two cameras, the flashes, the radar.",
-    EXPOSURE: "The flashes were in the exposure, and the images are not dark or saturated.",
+    EXPOSURE: "The flashes were in the exposure. The images of a camera without a usable ball are "
+    "not dark (nothing is lit) and not white. A saturated ball is only a warning.",
     BALL_FOUND: "Each camera shows the ball.",
     ASSOCIATION: "The ball images have their flash numbers, in the two cameras.",
     FIT: "The fit of the ball path gave a measured ball speed and a measured launch angle.",

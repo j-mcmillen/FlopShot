@@ -16,6 +16,7 @@ import pytest
 from flopshot.link.clock import format_utc_us, parse_utc
 from flopshot.triage import conditions as cond
 from flopshot.triage.model import (
+    BALL_FOUND,
     CONDITION_IDS,
     FAIL,
     NOT_KNOWN,
@@ -81,7 +82,38 @@ def values(**status: str) -> dict[str, ValueFacts]:
 
 def camera(name: str, ball: int | None = 4, club: int | None = 3, rest: bool = True) -> CameraFacts:
     circle = (300.0, 400.0, 40.0) if rest else None
-    return CameraFacts(name, "ok", ball_images=ball, club_images=club, rest_circle=circle)
+    return CameraFacts(
+        name, "ok", frames_ok=1, ball_images=ball, club_images=club, rest_circle=circle
+    )
+
+
+#: The times of a complete set.
+TIMES = Times(
+    radar_us=1000,
+    mic_us=6000,
+    mic_impact_us=5000.0,
+    detection_lead_us=4000.0,
+    flash_us=(6500, 8000),
+)
+
+
+def late(lead_us: float) -> Times:
+    """The times of a complete set, with another lead of the detection."""
+    return replace(TIMES, detection_lead_us=lead_us)
+
+
+def ball_found(fields: dict[str, Any]) -> StepResult:
+    """The step "ball found" as ``records`` gives it for these facts."""
+    a, cams = fields["analysis"], fields["cameras"].values()
+    if fields.get("bad_capture"):
+        state = FAIL
+    elif len(cams) < 2 or any(c.frames_ok == 0 for c in cams):
+        state = NOT_KNOWN
+    elif a is None:
+        state = PASS if fields["real_shot"] else FAIL
+    else:
+        state = FAIL if any(c.ball_images is not None and c.ball_images < 2 for c in cams) else PASS
+    return StepResult(BALL_FOUND, state)
 
 
 def shot(number: int, **changes: Any) -> RecordTriage:
@@ -99,10 +131,12 @@ def shot(number: int, **changes: Any) -> RecordTriage:
         "radar_status": "ok",
         "checks": {"detection_before_impact": True},
         "cameras": {"a": camera("a"), "b": camera("b")},
-        "times": Times(radar_us=1000, mic_us=6000, mic_impact_us=5000.0, detection_lead_us=4000.0),
+        "times": TIMES,
         "analysis": analysis(),
     }
-    return RecordTriage(**(data | changes))
+    data |= changes
+    data.setdefault("steps", (ball_found(data),))
+    return RecordTriage(**data)
 
 
 def missed(number: int) -> RecordTriage:
@@ -111,6 +145,13 @@ def missed(number: int) -> RecordTriage:
 
 def unreadable(number: int) -> RecordTriage:
     return RecordTriage(number, "shot", f"{number:04d}_shot", readable=False, read_error="bad")
+
+
+def lost(number: int, **changes: Any) -> RecordTriage:
+    """The controller record is lost: the trigger and the times are not known."""
+    fields: dict[str, Any] = {"trigger": None, "verdict": "fail", "attempt": False}
+    fields |= {"controller_record": False, "times": Times(), "analysis": None}
+    return shot(number, **(fields | changes))
 
 
 def false_trigger(number: int, seconds: float | None, trigger: str = "mic") -> RecordTriage:
@@ -149,10 +190,10 @@ def one_set(cid: str, *sessions: SessionTriage) -> Condition:
     return dict(zip(CONDITION_IDS, cond.evaluate_set(sessions), strict=True))[cid]
 
 
-def state_event(seconds: float, state: str = "ready", **record: Any) -> dict[str, Any]:
+def state_event(at: float, /, state: str = "ready", **record: Any) -> dict[str, Any]:
     fields = {"mode": "normal", "seconds": 600} if state == "ready" else {"reason": "stop"}
     return {
-        "utc": utc(seconds),
+        "utc": utc(at),
         "type": "state",
         "record": {"t": "state", "state": state} | fields | record,
     }
@@ -231,7 +272,7 @@ def test_31_99_are_not_sufficient_and_not_a_fail() -> None:
     "bad",
     [
         missed(40),
-        shot(40, real_shot=False),
+        shot(40, real_shot=False, analysis=None),
         shot(40, bad_capture=True),
     ],
 )
@@ -263,6 +304,46 @@ def test_31_an_unreadable_record_is_not_known() -> None:
     assert c.state == NOT_KNOWN
     assert "1 record not known" in c.text
     assert one("3.1", session(shots(100, {50: unreadable(50), 60: missed(60)}))).state == FAIL
+
+
+def test_31_uses_the_evidence_of_the_step_ball_found() -> None:
+    """The capture check is only for a record without an analysis result."""
+    # The simple check fails, but the analysis measured the shot from the two cameras.
+    slow = {n: shot(n, real_shot=False) for n in range(1, 101)}
+    assert one("3.1", session(shots(100, slow))).state == PASS
+    # The check passes, but the analysis found no ball image.
+    none = {"a": camera("a", 0, 0, False), "b": camera("b", 0, 0, False)}
+    c = one("3.1", session([shot(n, cameras=none) for n in range(1, 101)]))
+    assert (c.state, c.value) == (FAIL, "0 of 100")
+    # An analysis that stopped examined no image: the check counts.
+    stopped = analysis(result="failed", examined=(), shot={})
+    records = {5: shot(5, analysis=stopped), 6: shot(6, analysis=stopped, real_shot=False)}
+    assert one("3.1", session(shots(100, records))).records == (6,)
+    # A camera without a frame is bad, also if the step is then not known.
+    no_frame = {"a": camera("a"), "b": CameraFacts("b", "missing")}
+    c = one("3.1", session(shots(100, {7: shot(7, cameras=no_frame, real_shot=False)})))
+    assert (c.state, c.records) == (FAIL, (7,))
+
+
+def test_31_a_record_without_checks_is_not_known() -> None:
+    for a in (None, analysis()):
+        bare = shot(50, checks={}, real_shot=False, verdict=None, analysis=a)
+        c = one("3.1", session(shots(100, {50: bare})))
+        assert (c.state, c.value, c.records) == (NOT_KNOWN, "50 of 100", ())
+        assert "1 record not known: no capture checks" in c.text
+
+
+@pytest.mark.parametrize(("cid", "row"), [("3.1", 60), ("3.2", 90), ("4.1", 90)])
+def test_a_lost_controller_record_is_possibly_an_attempt(cid: str, row: int) -> None:
+    """100 good shots with 10 lost records between them: not a pass, and not a fail."""
+    c = one(cid, session(shots(110, {n: lost(n) for n in range(41, 51)})))
+    assert (c.state, c.value) == (NOT_KNOWN, f"{row} of 100")
+    assert "10 records not known: its trigger is not known (a lost controller record)" in c.text
+    # A pass beside them stays.
+    assert one(cid, session(shots(101, {1: lost(1)}))).state == PASS
+    # A false-trigger report tells that it was no shot.
+    c = one(cid, session(shots(101, {50: lost(50, false_trigger=True)})))
+    assert c.state == PASS and "not known" not in c.text
 
 
 # ---------------------------------------------------------------- 3.2
@@ -302,9 +383,16 @@ def test_32_uses_the_100_shots_of_31() -> None:
     assert "do not satisfy line 3.1" in c.text
 
 
-def test_32_tells_the_sets_without_an_impact_time() -> None:
-    c = one("3.2", session(shots(100, {3: shot(3, times=Times(radar_us=1))})))
-    assert "1 complete set without a known impact time" in c.text
+@pytest.mark.parametrize("missing", ["radar_us", "mic_us", "flash_us"])
+def test_32_a_complete_set_needs_the_times(missing: str) -> None:
+    times = replace(TIMES, **{missing: () if missing == "flash_us" else None})
+    c = one("3.2", session([shot(n, times=times) for n in range(1, 101)]))
+    assert (c.state, c.value) == (FAIL, "0 of 100")
+    assert "The count of the app gives 100 complete sets of these 100" in c.text
+    assert "does not examine the times" in c.text
+    five = {n: shot(n, times=times) for n in range(1, 6)}
+    assert one("3.2", session(shots(100, five))).state == PASS
+    assert one("3.2", session(shots(100, five | {6: shot(6, times=times)}))).state == FAIL
 
 
 # ---------------------------------------------------------------- 3.3
@@ -312,19 +400,21 @@ def test_32_tells_the_sets_without_an_impact_time() -> None:
 
 def test_33_pass_fail_and_not_known() -> None:
     assert one("3.3", session(shots(5))).state == PASS
-    late = shot(2, times=Times(detection_lead_us=0.0), checks={"detection_before_impact": False})
-    c = one("3.3", session(shots(5, {2: late})))
+    failed = {"detection_before_impact": False}
+    c = one("3.3", session(shots(5, {2: shot(2, times=late(0.0), checks=failed)})))
     assert (c.state, c.records) == (FAIL, (2,))
-    # The check fails without a microphone time: this is not a late detection.
-    no_mic = shot(2, times=Times(), checks={"detection_before_impact": False})
+    # Without a microphone time, the record is not a complete set. The text tells it.
+    no_mic = shot(2, times=replace(TIMES, mic_us=None, detection_lead_us=None), checks=failed)
     c = one("3.3", session(shots(5, {2: no_mic})))
-    assert (c.state, c.records) == (NOT_KNOWN, ())
-    assert c.value.startswith("4 of 5")
+    assert (c.state, c.records) == (PASS, ())
+    assert c.value.startswith("4 of 4")
+    assert "1 record with the verdict pass did not count: a time is missing." in c.text
+    c = one("3.3", session([no_mic]))
+    assert (c.state, "a time is missing" in c.text) == (NOT_KNOWN, True)
 
 
 def test_33_examines_complete_sets_only() -> None:
-    late = Times(detection_lead_us=-10.0)
-    records = shots(3, {1: shot(1, verdict="fail", times=late)})
+    records = shots(3, {1: shot(1, verdict="fail", times=late(-10.0))})
     assert one("3.3", session(records)).state == PASS
     assert one("3.3", session([shot(1, trigger="mic")])).state == NOT_KNOWN
 
@@ -389,23 +479,45 @@ def test_36_is_never_known() -> None:
 # ---------------------------------------------------------------- 3.7
 
 
+CLEAN = "min without a false trigger"
+
+
 def test_37_29_and_30_minutes() -> None:
     c = one("3.7", session(events=armed(30)))
-    assert (c.state, c.value) == (PASS, "30.0 min, 0 false triggers")
+    assert (c.state, c.value) == (PASS, f"30.0 {CLEAN}, 0 false triggers")
     c = one("3.7", session(events=armed(29)))
-    assert (c.state, c.value) == (NOT_KNOWN, "29.0 min, 0 false triggers")
+    assert (c.state, c.value) == (NOT_KNOWN, f"29.0 {CLEAN}, 0 false triggers")
     c = one("3.7", session(events=armed(29.999)))
-    assert (c.state, c.value) == (NOT_KNOWN, "29.9 min, 0 false triggers")
+    assert (c.state, c.value) == (NOT_KNOWN, f"29.9 {CLEAN}, 0 false triggers")
 
 
 def test_37_two_armed_times_are_added() -> None:
     assert one("3.7", session(events=[*armed(15), *armed(15, 2000)])).state == PASS
 
 
-def test_37_a_false_trigger_in_the_armed_time() -> None:
-    c = one("3.7", session([false_trigger(1, 60)], armed(40)))
-    assert (c.state, c.records) == (FAIL, (1,))
-    assert one("3.7", session([false_trigger(1, 60)], armed(5))).state == FAIL
+def test_37_a_clean_time_anywhere_in_the_session() -> None:
+    # 2 hours, one false trigger at the start: the time after it is clean.
+    c = one("3.7", session([false_trigger(1, 10)], armed(120)))
+    assert (c.state, c.value, c.records) == (PASS, f"119.8 {CLEAN}, 1 false trigger", ())
+    assert "ready for a trigger for 120.0 minutes" in c.text and "119.8 minutes." in c.text
+    # 50 minutes with a false trigger in the middle: no clean 30 minutes.
+    c = one("3.7", session([false_trigger(1, 25 * 60)], armed(50)))
+    assert (c.state, c.value, c.records) == (FAIL, f"25.0 {CLEAN}, 1 false trigger", (1,))
+    # Less than 30 minutes in total: not known.
+    assert one("3.7", session([false_trigger(1, 60)], armed(5))).state == NOT_KNOWN
+
+
+def test_37_the_clean_time_is_added_between_the_false_triggers() -> None:
+    # Two armed times of 20 minutes with a false trigger in the first one, at 5 minutes.
+    events = [*armed(20), *armed(20, 3000)]
+    assert one("3.7", session([false_trigger(1, 300)], events)).state == PASS
+    c = one("3.7", session([false_trigger(1, 300), false_trigger(2, 3600)], events))
+    assert (c.state, c.records) == (FAIL, (1, 2))
+    # The trigger was some seconds before the record was complete: this time does not count.
+    records = [false_trigger(1, 30 * 60 + cond.RECORD_DELAY_S - 1)]
+    assert one("3.7", session(records, armed(31))).state == FAIL
+    records = [false_trigger(1, 30 * 60 + cond.RECORD_DELAY_S)]
+    assert one("3.7", session(records, armed(31))).state == PASS
 
 
 def test_37_a_false_trigger_outside_the_armed_time() -> None:
@@ -417,8 +529,8 @@ def test_37_a_false_trigger_outside_the_armed_time() -> None:
 def test_37_the_record_is_complete_after_the_trigger() -> None:
     # The shot closes the ball gate; the record is complete 2 s later.
     events = [state_event(0, gate="open"), state_event(100, gate="closed")]
-    assert one("3.7", session([false_trigger(1, 102)], events)).state == FAIL
-    assert one("3.7", session([false_trigger(1, 110)], events)).state == NOT_KNOWN
+    assert ", 1 false trigger" in one("3.7", session([false_trigger(1, 102)], events)).value
+    assert ", 0 false triggers" in one("3.7", session([false_trigger(1, 110)], events)).value
 
 
 def test_37_a_manual_trigger_is_not_a_false_trigger() -> None:
@@ -433,7 +545,7 @@ def test_37_a_false_trigger_without_a_time_is_not_known() -> None:
 @pytest.mark.parametrize("record", [{"gate": "closed"}, {"mode": "bench"}])
 def test_37_no_trigger_can_start_a_shot(record: dict[str, Any]) -> None:
     c = one("3.7", session(events=armed(40, **record)))
-    assert (c.state, c.value) == (NOT_KNOWN, "0.0 min, 0 false triggers")
+    assert (c.state, c.value) == (NOT_KNOWN, f"0.0 {CLEAN}, 0 false triggers")
 
 
 def test_37_the_ready_time_ends_without_an_idle_event() -> None:
@@ -443,13 +555,33 @@ def test_37_the_ready_time_ends_without_an_idle_event() -> None:
     for end in (
         {"utc": utc(120), "type": "fault", "record": {}},
         {"utc": utc(120), "type": "controller", "event": "disconnect"},
-        {"utc": utc(120), "type": "session_start", "resume": True},
     ):
         c = one("3.7", session(events=[state_event(0), end, late]))
         assert c.value.startswith("2.0 min")
     # The file stops (the app stopped): up to the last event.
     record = {"utc": utc(60), "type": "record", "record": 1}
     assert one("3.7", session(events=[state_event(0), record])).value.startswith("1.0 min")
+
+
+def test_37_a_restart_of_the_app_ends_the_time_at_the_last_event() -> None:
+    """The app stopped at a time that nobody knows, and started again 2 hours later."""
+    start = {"utc": utc(7200), "type": "session_start", "resume": True}
+    for ready in (state_event(0), state_event(0, seconds=None)):
+        assert one("3.7", session(events=[ready, start])).value.startswith("0.0 min")
+        record = {"utc": utc(120), "type": "record", "record": 1}
+        assert one("3.7", session(events=[ready, record, start])).value.startswith("2.0 min")
+
+
+#: A whole number that a float cannot have.
+HUGE = pytest.param(10**400, id="huge")
+
+
+@pytest.mark.parametrize("seconds", [float("inf"), float("nan"), 1e308, HUGE, "600", True], ids=str)
+def test_37_a_number_that_is_not_possible(seconds: Any) -> None:
+    """The length of the arm time is then not known: up to the next event."""
+    end = {"utc": utc(1200), "type": "session_end"}
+    c = one("3.7", session(events=[state_event(0, seconds=seconds), end]))
+    assert (c.state, c.value) == (NOT_KNOWN, f"20.0 {CLEAN}, 0 false triggers")
 
 
 def test_37_without_state_events() -> None:
@@ -485,6 +617,18 @@ def test_38_what_does_not_count() -> None:
     }
     assert one("3.8", session(shots(203, others))).value == "199 of 200"
     assert one("3.8", session(shots(200, {1: unreadable(1)}))).state == NOT_KNOWN
+    assert one("3.8", session(shots(200, {1: lost(1)}))).state == NOT_KNOWN
+    assert one("3.8", session(shots(200, {1: lost(1, cameras={})}))).state == FAIL
+
+
+def test_38_a_shot_without_the_frames_of_the_two_cameras_does_not_count() -> None:
+    bare = {"verdict": "fail", "real_shot": False, "analysis": None}
+    c = one("3.8", session([shot(n, cameras={}, **bare) for n in range(1, 201)]))
+    assert (c.state, c.value) == (FAIL, "0 of 200")
+    assert "200 recorded shots without the frames of the two cameras" in c.text
+    for b in (CameraFacts("b", "missing"), CameraFacts("b", "ok", frames_expected=2, frames_ok=1)):
+        records = shots(200, {9: shot(9, cameras={"a": camera("a"), "b": b}, **bare)})
+        assert one("3.8", session(records)).value == "199 of 200"
 
 
 # ---------------------------------------------------------------- 4.1
@@ -559,8 +703,8 @@ def test_42(changes: dict[str, Any], state: str) -> None:
 
 
 def test_42_the_detection() -> None:
-    late = shot(2, times=Times(detection_lead_us=-5.0), checks={})
-    assert one("4.2", session([shot(1), late])).state == FAIL
+    after = shot(2, times=late(-5.0), checks={})
+    assert one("4.2", session([shot(1), after])).state == FAIL
     mic = shot(2, trigger="mic", times=Times(mic_us=5), checks={})
     assert one("4.2", session([shot(1), mic])).state == NOT_KNOWN
 
@@ -664,7 +808,7 @@ def test_51_and_52_a_record_that_the_output_refuses() -> None:
 
 def test_the_limit_of_the_records() -> None:
     n = cond.RECORDS_LIMIT + 5
-    s = session([shot(k, times=Times(detection_lead_us=-1.0)) for k in range(1, n + 1)])
+    s = session([shot(k, times=late(-1.0)) for k in range(1, n + 1)])
     c = one("3.3", s)
     assert c.records == tuple(range(1, cond.RECORDS_LIMIT + 1))
     assert f"the first {cond.RECORDS_LIMIT} of {n} records" in c.text
@@ -706,15 +850,30 @@ def test_set_uses_the_best_session_for_a_row() -> None:
 def test_set_uses_the_best_session_for_the_quiet_time() -> None:
     a, b = session(events=armed(20), name="a"), session(events=armed(20), name="b")
     assert one_set("3.7", a, b).state == NOT_KNOWN
-    bad = session([false_trigger(1, 60)], armed(50), name="c")
-    assert one_set("3.7", a, bad).state == FAIL
+    bad = session([false_trigger(1, 25 * 60)], armed(50), name="c")
+    assert one_set("3.7", bad, bad).state == FAIL
     assert one_set("3.7", bad, session(events=armed(31), name="d")).state == PASS
 
 
+def test_set_is_a_fail_only_if_no_session_can_satisfy_the_line() -> None:
+    """Session A fails with a row of 99. Session B has a smaller row, but it is not known."""
+    a = session(shots(199, {100: missed(100)}), name="a")
+    b = session(shots(121, {61: unreadable(61)}), name="b")
+    assert (one("3.1", a).state, one("3.1", b).state) == (FAIL, NOT_KNOWN)
+    for sessions in ((a, b), (b, a)):
+        c = one_set("3.1", *sessions)
+        assert (c.state, c.value) == (NOT_KNOWN, "60 of 100")
+        assert "best session of 2: b" in c.text
+    assert one_set("3.1", a, a).state == FAIL
+    quiet = session(events=armed(20), name="d")
+    bad = session([false_trigger(1, 25 * 60)], armed(50), name="c")
+    assert one_set("3.7", bad, quiet).state == NOT_KNOWN
+
+
 def test_set_names_the_session_of_a_bad_record() -> None:
-    late = Times(detection_lead_us=-1.0)
+    times = late(-1.0)
     a = session(shots(3), name="a")
-    b = session(shots(3, {2: shot(2, times=late), 3: shot(3, times=late)}), name="b")
+    b = session(shots(3, {2: shot(2, times=times), 3: shot(3, times=times)}), name="b")
     c = one_set("3.3", a, b)
     assert (c.state, c.records) == (FAIL, ())
     assert "Records: b: 2, 3." in c.text

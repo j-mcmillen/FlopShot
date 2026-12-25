@@ -14,11 +14,14 @@ sequence for each session:
    each record that has another fault).
 3. The conditions of stages 3, 4 and 5.
 4. The records in the sequence of their numbers (as in the bench notes). A record where all the
-   steps pass is folded.
+   steps pass is folded, but not if one of its image files has a problem (``FRAME_FILE``).
 
 Rules:
 
 - A state is always a text and a sign, not only a colour.
+- The marks in the images come from a new run of the detector: the legend of the marks and the
+  note at the start of the records say so. They are not in a folded part, because a print does
+  not show it.
 - Each text goes through ``_t``: a text of a file can contain HTML, or characters that a page
   cannot have.
 - The same report gives the same page: no time of now, and the times are UTC as in the files.
@@ -58,9 +61,15 @@ from flopshot.triage.model import (
     Times,
     ValueFacts,
 )
+from flopshot.triage.records import FRAME_FILE
 from flopshot.triage.thumbs import KIND_COLOURS, KIND_TEXT
 
 DEFAULT_TITLE = "FlopShot triage report"
+MARKS_NOTE = (
+    "The balls and the clubs that are marked in the images come from a new run of the detector for "
+    "this report, without a calibration. They can differ from the images that the analysis "
+    'counted (the numbers "in the analysis"). The steps use only the numbers of the analysis.'
+)
 
 _CSS = """
 .viz-root {
@@ -78,7 +87,9 @@ _CSS = """
   body { background: #191919; }
 }
 body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
-.viz-root { background: var(--surface-1); color: var(--text-primary); padding: 24px 32px; }
+/* A long word without a space goes to the next line: the page does not become wider. */
+.viz-root { background: var(--surface-1); color: var(--text-primary); padding: 24px 32px;
+  overflow-wrap: break-word; }
 a { color: var(--link); }
 h1 { font-size: 22px; margin: 0 0 4px; }
 h2 { font-size: 18px; margin: 32px 0 4px; border-top: 1px solid var(--grid); padding-top: 16px; }
@@ -189,12 +200,24 @@ def _folder_name(folder: str) -> str:
 
 def _number(v: float | None, decimals: int = 2, unit: str = "") -> str:
     """A number as text, ``"-"`` if it is not known. No negative zero."""
+    try:
+        v = None if v is None else float(v)
+    except OverflowError:  # a whole number with more than 308 digits
+        return "-"
     if v is None or not math.isfinite(v):
         return "-"
     text = f"{v:.{decimals}f}"
     if text.startswith("-") and float(text) == 0.0:
         text = text[1:]
     return text + unit
+
+
+def _ms(v: float | None, zero: float) -> str:
+    """A time in ms from ``zero``, both in microseconds."""
+    try:
+        return _number(None if v is None else (v - zero) / 1000)
+    except OverflowError:
+        return "-"
 
 
 def _state(state: str) -> str:
@@ -478,11 +501,7 @@ def _reference(times: Times) -> tuple[float, str] | None:
 
 def _range(times: Sequence[int], zero: float) -> str:
     """The first and the last time, in ms from ``zero``."""
-    ends = (
-        [_number((v - zero) / 1000) for v in dict.fromkeys((min(times), max(times)))]
-        if times
-        else []
-    )
+    ends = [_ms(v, zero) for v in dict.fromkeys((min(times), max(times)))] if times else []
     return " to ".join(ends) or "-"
 
 
@@ -494,7 +513,7 @@ def _times_table(record: RecordTriage) -> str:
     zero, name = reference
 
     def ms(value: float | None) -> str:
-        return _number(None if value is None else (value - zero) / 1000)
+        return _ms(value, zero)
 
     rows: list[tuple[str, str]] = [
         ("Club detection (radar)", ms(t.radar_us)),
@@ -658,6 +677,9 @@ def _record(s: _Session, anchor: str, record: RecordTriage, thumbs: Sequence[Thu
         PASS: _ALL_PASS,
         NOT_KNOWN: "no step fails, but not all are known",
     }[state]
+    image_problem = any(c.code.startswith(f"{FRAME_FILE}:") for c in record.causes)
+    if state == PASS and image_problem:
+        result += ", but an image file has a problem"
     if not record.readable:
         result = "the record cannot be read"
     kind = "missed shot" if record.kind == "missed" else record.kind
@@ -692,7 +714,7 @@ def _record(s: _Session, anchor: str, record: RecordTriage, thumbs: Sequence[Thu
     body.append(_details(record))
     body.append(f'<p><a href="#{s.anchor}">Back to the summary of the session</a></p>')
     css = f"record has-{state}"
-    if state == PASS:
+    if state == PASS and not image_problem:
         return (
             f'<details class="{css}" id="{anchor}"><summary>{title}</summary>'
             f"{''.join(body)}</details>"
@@ -765,6 +787,8 @@ def _session(s: _Session) -> str:
         f"<h3>Conditions of stages 3, 4 and 5</h3>{_conditions(s.report.conditions, s, 'h4')}"
     )
     out.append("<h3>Records</h3>")
+    if any(s.report.thumbs.values()):
+        out.append(f'<p class="note">{_t(MARKS_NOTE)}</p>')
     if data.records:
         shown: set[int] = set()
         for anchor, r in zip(s.anchors, data.records, strict=True):
@@ -786,8 +810,9 @@ def _sessions_table(sessions: Sequence[_Session]) -> str:
     for s in sessions:
         states = _states(s)
         groups = [_group(r) for r in s.data.records if r.first_failed is not None]
-        most = max(STEPS, key=groups.count) if groups else None
-        text = "-" if most is None else f"{_step_title(most)} ({groups.count(most)})"
+        top = max(map(groups.count, groups), default=0)
+        most = [f"{_step_title(g)} ({top})" for g in STEPS if top and groups.count(g) == top]
+        text = ", ".join(most) or "-"
         rows.append(
             f'<tr><th scope="row"><a href="#{s.anchor}">{_t(_session_title(s.data))}</a>'
             f"<br><code>{_t(_folder_name(s.data.folder))}</code></th>"
@@ -825,11 +850,10 @@ def _legend() -> str:
         for kind, text in KIND_TEXT.items()
     )
     return (
-        f"<h2>How to read this report</h2>{states}<details><summary>The steps and the marks in "
-        f"the images</summary>{_table(('Step', 'What it examines'), [steps])}"
+        f"<h2>How to read this report</h2>{states}"
         f"<p>The marks in the images:</p><ul>{marks}</ul>"
-        "<p>The circles come from a new run of the detector for this report, without a "
-        "calibration. The circles of the analysis can be different.</p></details>"
+        "<details><summary>What each step examines</summary>"
+        f"{_table(('Step', 'What it examines'), [steps])}</details>"
     )
 
 

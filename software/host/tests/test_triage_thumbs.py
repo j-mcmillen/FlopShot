@@ -105,7 +105,7 @@ def test_the_detector_finds_the_ball_images(session: Path) -> None:
         assert _decoded(t).shape == (200, 320, 3)
         assert 5 < (t.mean_level or 0) < 200
         assert 0 < (t.saturated_fraction or 0) < 0.5
-        assert f"found {len(balls)} ball images" in t.text
+        assert t.text.startswith(f"A new detector run found {len(balls)} ball images")
     # The first ball image of camera A is the ball at rest.
     first = _balls(out[0])[0]
     assert math.dist((first.x, first.y), REST_A[:2]) < 3
@@ -187,8 +187,31 @@ def test_a_file_that_is_not_an_image(copy: Path, data: bytes) -> None:
     _frame(copy).write_bytes(data)
     t = _faulty(copy)
     assert t.data_uri == ""
-    assert "not an 8-bit grey image" in t.text
+    assert t.text == "The file is not an image."
     assert str(copy) not in t.text
+
+
+def test_a_colour_image(copy: Path) -> None:
+    _frame(copy).write_bytes(cv2.imencode(".png", np.zeros((20, 30, 3), np.uint8))[1].tobytes())
+    assert _faulty(copy).text == "The file is not an 8-bit grey image."
+
+
+def test_the_truth_file_as_a_frame_is_not_opened(
+    copy: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[str] = []
+    real = io.open
+
+    def spy(file: Any, *args: Any, **kwargs: Any) -> Any:
+        opened.append(str(file))
+        return real(file, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", spy)
+    facts = {"a": CameraFacts("a", frame_files=(names.TRUTH_JSON, "cam_a_0.png"))}
+    bad, good = thumbs.record_thumbs(copy, _record(cameras=facts))
+    assert (bad.data_uri, bad.text) == ("", "The name of the image file is not permitted.")
+    assert good.data_uri and any(p.endswith("cam_a_0.png") for p in opened)
+    assert not [p for p in opened if p.endswith(names.TRUTH_JSON)]
 
 
 def test_a_jpeg_frame_and_a_bad_jpeg_frame(copy: Path) -> None:
@@ -213,7 +236,8 @@ def test_a_black_image_and_a_white_image(copy: Path, level: int, saturated: floa
     assert _decoded(t).shape == (200, 320, 3)
     assert not _balls(t)
     assert (t.mean_level, t.saturated_fraction) == (level, saturated)
-    assert t.text.startswith("No circles")
+    why = "nothing is brighter than the background" if level else "no region that is brighter"
+    assert t.text.startswith("No circles") and why in t.text
 
 
 def test_a_failure_of_the_detector_stops_one_frame_only(
@@ -223,12 +247,12 @@ def test_a_failure_of_the_detector_stops_one_frame_only(
 
     def fail_on_a(inp: Any, *args: Any) -> Any:
         if "a" in inp.record.cameras:
-            raise RuntimeError("injected")
+            raise RuntimeError("injected in /home/somebody/x.py and /home/somebody")
         return real(inp, *args)
 
     monkeypatch.setattr(thumbs, "detect_frames", fail_on_a)
     t = _faulty(session)
-    assert "RuntimeError: injected" in t.text
+    assert "RuntimeError: injected in x.py and (path)" in t.text and "somebody" not in t.text
     assert t.circles == (Circle(*REST_A, kind="rest"),)
     assert _decoded(t).shape == (200, 320, 3)
 

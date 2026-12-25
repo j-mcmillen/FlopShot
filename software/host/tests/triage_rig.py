@@ -10,8 +10,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import cv2
 import dataset_rig as rig
+import numpy as np
 from helpers import EXAMPLE
+
+from flopshot.core.checks import FrameInput, check_ball_seen
 
 PAYLOAD = EXAMPLE / "records" / "0001_shot"
 
@@ -116,14 +120,38 @@ def lose_frame(record: Path, cam: str) -> None:
     (record / f"cam_{cam}_0.png").unlink()
 
 
-def write_image(record: Path, cam: str, level: int) -> None:
-    """Replace the image of a camera with an image of one grey level."""
-    import cv2
-    import numpy as np
-
-    ok, png = cv2.imencode(".png", np.full((800, 1280), level, dtype=np.uint8))
+def write_image(record: Path, cam: str, level: int | np.ndarray) -> None:
+    """Replace the image of a camera with ``level``: one grey level, or an image."""
+    image = np.full((800, 1280), level, np.uint8) if isinstance(level, int) else level
+    ok, png = cv2.imencode(".png", image)
     assert ok
     (record / f"cam_{cam}_0.png").write_bytes(png.tobytes())
+
+
+def dark_noise() -> np.ndarray:
+    """A view with nothing lit: only the noise of the sensor."""
+    noise = np.random.default_rng(0).normal(6, 1.5, (800, 1280))
+    return np.clip(noise, 0, 255).astype(np.uint8)
+
+
+def lit_mat() -> np.ndarray:
+    """A view with light and without a ball: the strobe lights a part of the mat."""
+    image = dark_noise()
+    image[500:760, 200:1100] += 110
+    return image
+
+
+def set_checks(record: Path) -> None:
+    """The ball checks of the core (``checks.check_ball_seen``) on the images of the record."""
+
+    def change(data: dict[str, Any]) -> None:
+        for k, r in enumerate(data["checks"]["results"]):
+            if r["name"].startswith("ball_seen_"):
+                cam = r["name"][-1]
+                frame = FrameInput("ok", (record / f"cam_{cam}_0.png").read_bytes())
+                data["checks"]["results"][k] = dict(check_ball_seen(cam, [frame]))
+
+    edit_json(record / "shot.json", change)
 
 
 def contents(folder: Path) -> dict[str, bytes | None]:

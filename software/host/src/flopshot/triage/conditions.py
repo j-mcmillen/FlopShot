@@ -11,9 +11,12 @@ General rules
   the data shows. If the data to judge a line does not exist, the state is ``NOT_KNOWN``, and the
   text tells which data is missing.
 - An attempt: ``RecordTriage.attempt`` (the rule of ``flopshot.core.counts``). A shot record that
-  cannot be read is possibly an attempt: it is a record that is not known.
-- A complete set: an attempt with the trigger "radar" and the verdict "pass" (the first-trigger
-  count of ``flopshot.core.counts``).
+  cannot be read, or whose trigger is not known (a lost controller record), is possibly an
+  attempt: it is a record that is not known. Thus it is in the row and prevents a certain pass
+  across it. A record with the false-trigger report is no attempt, also without its trigger.
+- A complete set: an attempt with the trigger "radar", the verdict "pass" and the known times of
+  the club detection, the impact (microphone) and the flashes, as line 3.2 of the document
+  tells. The first-trigger count of ``flopshot.core.counts`` does not examine the times.
 - A recorded shot: a shot record that is an attempt, without the bad-capture report (the user
   said that such a record is not usable, shot record format section 5.2).
 - "N of 100" (3.1, 3.2, 4.1): any 100 consecutive attempts (or recorded shots) of the data can
@@ -31,18 +34,23 @@ General rules
 - A synthetic session: the lines are about real shots. The rules are the same (this examines the
   software), but the value ends with "(synthetic)" and the text starts with ``SYNTHETIC_TEXT``.
 - A set: if it has a real session, the synthetic sessions do not count. 3.1, 3.2, 3.7, 5.1 and 5.2
-  use the best session (a ``PASS``, else the largest count). The other lines use the records of
-  all the sessions, in the sequence of the start times.
+  use the best session: a ``PASS``, else a ``NOT_KNOWN`` (that session can still satisfy the
+  line), else a ``FAIL``, and of these the largest count. Thus the set is a ``FAIL`` only if each
+  session is a ``FAIL``. The other lines use the records of all the sessions, in the sequence of
+  the start times.
 
 The lines
 ---------
 
-- 3.1: good: ``real_shot`` and no bad-capture report. Bad: each other attempt, also a missed-shot
-  record (``SessionCounter.event``).
+- 3.1: the evidence of the step "ball found" (``records``), so that the two agree. With an
+  analysis result: good if the step passes, bad if it fails or if a camera gave no frame, else
+  not known. Without one (or with an analysis that stopped): good if ``real_shot`` (the capture
+  checks). Bad: a missed-shot record and a bad-capture report. A record without checks is not
+  known.
 - 3.2: good: a complete set. "These 100 shots" are the 100 of line 3.1: if a window satisfies 3.1,
-  only such windows count. The verdict does not examine the impact time (``core.checks.CHECKS``:
-  ``impact_time`` is not required), but the line asks for it: the text gives the number of the
-  complete sets without it.
+  only such windows count. The text also gives the count by the rule of the app (trigger and
+  verdict): the verdict does not examine the impact time (``core.checks.CHECKS``:
+  ``impact_time`` is not required), but the line asks for it.
 - 3.3: ``times.detection_lead_us`` more than 0, or the check ``detection_before_impact`` passes.
   A check that fails without a value has no impact time (``check_detection_before_impact``): not
   known, not bad.
@@ -64,8 +72,15 @@ The lines
   without a key of the user. A false trigger is a record with the false-trigger report, not from
   a manual trigger. ``created_utc`` is the time when the record was complete, thus a record
   belongs to the time up to ``RECORD_DELAY_S`` before it. A false trigger outside the examined
-  time does not count; the text tells it.
-- 3.8: the recorded shots. The count is known, thus fewer than 200 is a ``FAIL``.
+  time does not count; the text tells it. ``PASS``: a ready time of 30 minutes (added in the
+  same way) without a false trigger in it exists at any place of the session. ``FAIL``: the
+  ready time is 30 minutes or more in total, and no such clean time exists. Else ``NOT_KNOWN``.
+  A clean time ends ``RECORD_DELAY_S`` before ``created_utc`` of a false trigger, and the next one
+  starts at ``created_utc``. At a new ``session_start`` (the app started again), the ready time
+  ends at the last event before it: the app was possibly stopped after that event. A ``seconds``
+  that is not a finite number is not known.
+- 3.8: the recorded shots that have the frames of the two cameras. The count is known, thus fewer
+  than 200 is a ``FAIL``.
 - 4.1: good: ball speed and the two launch angles with the status "measured" (only a measured
   value counts for the targets, section 12.4) and a club speed with a value. Without an analysis
   result: not known.
@@ -95,16 +110,18 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from flopshot.core.config import FRAME_WAIT_S, SHOT_END_TIMEOUT_S
-from flopshot.core.counts import WINDOW
+from flopshot.core.counts import ATTEMPT_TRIGGERS, WINDOW
 from flopshot.link.clock import parse_utc
 from flopshot.storage import events as ev
 from flopshot.triage.model import (
+    BALL_FOUND,
     CONDITION_IDS,
     FAIL,
     NOT_KNOWN,
     OUTPUT,
     PASS,
     AnalysisFacts,
+    CameraFacts,
     Condition,
     RecordTriage,
     SessionTriage,
@@ -222,7 +239,7 @@ def evaluate_set(sessions: Sequence[SessionTriage]) -> tuple[Condition, ...]:
         if cid in _ONE_SESSION:
             results = [(s, _outcome(cid, (s,))) for s in used]
             best, o = max(
-                results, key=lambda r: (r[1].state == PASS, r[1].score, r[1].state != FAIL)
+                results, key=lambda r: (r[1].state == PASS, r[1].state != FAIL, r[1].score)
             )
             if len(used) > 1:
                 extra.append(f"This is the best session of {len(used)}: {_name(best)}.")
@@ -285,29 +302,43 @@ def _unreadable_shot(r: RecordTriage) -> bool:
     return not r.readable and r.kind == "shot"
 
 
+def _unknown_trigger(r: RecordTriage) -> bool:
+    """A shot record that does not tell its trigger, for example a lost controller record."""
+    known = r.trigger == "manual" or r.trigger in ATTEMPT_TRIGGERS
+    return r.kind == "shot" and r.readable and not known and not r.false_trigger
+
+
+def _possible(r: RecordTriage) -> bool:
+    """The record is possibly an attempt, but the data does not tell it."""
+    return _unreadable_shot(r) or _unknown_trigger(r)
+
+
 def _attempts(sessions: Sequence[SessionTriage]) -> list[tuple[SessionTriage, RecordTriage]]:
-    """The attempts, and the shot records that cannot be read (possibly attempts)."""
-    return [(s, r) for s in sessions for r in s.records if r.attempt or _unreadable_shot(r)]
+    """The attempts, and the shot records that are possibly attempts."""
+    return [(s, r) for s in sessions for r in s.records if r.attempt or _possible(r)]
 
 
 def _recorded(sessions: Sequence[SessionTriage]) -> list[tuple[SessionTriage, RecordTriage]]:
-    """The recorded shots, and the shot records that cannot be read."""
-    return [
-        (s, r)
-        for s, r in _attempts(sessions)
-        if r.kind == "shot" and (_unreadable_shot(r) or not r.bad_capture)
-    ]
+    """The recorded shots, and the shot records that are possibly recorded shots."""
+    return [(s, r) for s, r in _attempts(sessions) if r.kind == "shot" and not r.bad_capture]
+
+
+def _counts_in_the_app(r: RecordTriage) -> bool:
+    """The first-trigger count of ``flopshot.core.counts``."""
+    return r.kind == "shot" and r.attempt and r.trigger == "radar" and r.verdict == "pass"
 
 
 def _is_complete(r: RecordTriage) -> bool:
-    return r.kind == "shot" and r.attempt and r.trigger == "radar" and r.verdict == "pass"
+    t = r.times
+    times = t.radar_us is not None and t.mic_us is not None and bool(t.flash_us)
+    return _counts_in_the_app(r) and times
 
 
 def _judged(
     pairs: Iterable[tuple[SessionTriage, RecordTriage]],
     rule: Callable[[RecordTriage], Judgement],
 ) -> list[_Item]:
-    return [_Item(s, r, None if _unreadable_shot(r) else rule(r)) for s, r in pairs]
+    return [_Item(s, r, None if _possible(r) else rule(r)) for s, r in pairs]
 
 
 # ---------------------------------------------------------------- windows and rows
@@ -350,8 +381,17 @@ def _bad(items: Iterable[_Item]) -> tuple[_Item, ...]:
 
 
 def _unknown_text(items: Iterable[_Item], why: str) -> str:
-    n = sum(i.ok is None for i in items)
-    return f"{_n(n, 'record')} not known: {why}." if n else ""
+    """The number of the records that are not known, for each reason. ``why``: the reason of the
+    records that the rule of the line does not know."""
+    records = [i.record for i in items if i.ok is None]
+    unreadable = sum(_unreadable_shot(r) for r in records)
+    trigger = sum(_unknown_trigger(r) for r in records)
+    counts = (
+        (unreadable, "the record cannot be read"),
+        (trigger, "its trigger is not known (a lost controller record), possibly an attempt"),
+        (len(records) - unreadable - trigger, why),
+    )
+    return _join(f"{_n(n, 'record')} not known: {text}." for n, text in counts if n)
 
 
 def _range_text(window: Sequence[_Item], word: str) -> str:
@@ -405,8 +445,26 @@ def _each(
 # ---------------------------------------------------------------- stage 3
 
 
+NO_BALL_DATA = "no capture checks, or no data of the ball images"
+
+
+def _has_frames(facts: CameraFacts | None) -> bool:
+    """Each expected frame of the camera arrived, and there is one or more."""
+    return facts is not None and facts.frames_ok >= max(1, facts.frames_expected or 1)
+
+
 def _ball_images_ok(r: RecordTriage) -> Judgement:
-    return r.kind == "shot" and r.real_shot and not r.bad_capture
+    if r.kind != "shot" or r.bad_capture:
+        return False
+    if not r.checks:
+        return None
+    if r.analysis is None or not _counts_known(r.analysis):
+        return r.real_shot
+    state = r.step(BALL_FOUND).state
+    if state == NOT_KNOWN:
+        facts = (r.cameras.get(c) for c in CAMERAS)
+        return False if any(f is None or f.frames_ok == 0 for f in facts) else None
+    return state == PASS
 
 
 def _c31(sessions: Sequence[SessionTriage]) -> _Outcome:
@@ -423,7 +481,7 @@ def _c31(sessions: Sequence[SessionTriage]) -> _Outcome:
             "a bad-capture report)."
         )
     texts.append(_few_text(len(items), WINDOW, "attempts in a row"))
-    texts.append(_unknown_text(items, "the record cannot be read"))
+    texts.append(_unknown_text(items, NO_BALL_DATA))
     partial = sum(s.partial for s in sessions)
     if partial:
         texts.append(f"{_n(partial, 'record folder')} not complete (.partial): not examined.")
@@ -443,21 +501,18 @@ def _c32(sessions: Sequence[SessionTriage]) -> _Outcome:
     ]
     state, window = _window(items, WINDOW, COMPLETE_TARGET, starts or None)
     good = [i for i in window if i.ok is True]
+    app = sum(_counts_in_the_app(i.record) for i in window)
     texts = [
         f"{len(good)} of {len(window)} attempts started from the radar and gave a complete set "
         f"(target {COMPLETE_TARGET} of {WINDOW}).",
+        f"The count of the app gives {_n(app, 'complete set')} of these {len(window)}: it does "
+        "not examine the times of the club detection, the impact and the flashes.",
         _range_text(window, "attempts"),
         _few_text(len(items), WINDOW, "attempts in a row"),
-        _unknown_text(window, "the record cannot be read"),
+        _unknown_text(window, ""),
     ]
     if len(items) >= WINDOW and not starts:
         texts.append("These attempts do not satisfy line 3.1.")
-    no_impact = sum(i.record.times.mic_us is None for i in good)
-    if no_impact:
-        texts.append(
-            f"{_n(no_impact, 'complete set')} without a known impact time: the verdict does not "
-            "examine it, but the line asks for it."
-        )
     return _Outcome(state, f"{len(good)} of {len(window)}", _join(texts), _bad(window), len(good))
 
 
@@ -479,6 +534,8 @@ def _detection_ok(r: RecordTriage) -> Judgement:
 
 def _c33(sessions: Sequence[SessionTriage]) -> _Outcome:
     items = _complete(sessions, _detection_ok)
+    app = sum(_counts_in_the_app(r) for s in sessions for r in s.records)
+    left_out = app - len(items)
     leads = [
         v for i in items if (v := i.record.times.detection_lead_us) is not None and math.isfinite(v)
     ]
@@ -489,6 +546,9 @@ def _c33(sessions: Sequence[SessionTriage]) -> _Outcome:
         unknown="no microphone time, thus no impact time",
         good_text="the club detection is before the impact",
         bad_text="the club detection is not before the impact",
+        limit=f"{_n(left_out, 'record')} with the verdict pass did not count: a time is missing."
+        if left_out
+        else "",
         detail=f"(shortest lead {min(leads) / 1000:.1f} ms)" if leads else "",
     )
 
@@ -583,6 +643,17 @@ def _utc_us(text: object) -> int | None:
         return None
 
 
+def _finite(v: object) -> float | None:
+    """A number of an event as a finite float that can be calculated with, else ``None``."""
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return None
+    try:
+        number = float(v)
+    except OverflowError:  # a whole number with more than 308 digits
+        return None
+    return number if math.isfinite(number * 1_000_000) else None
+
+
 #: The events that end the time in which the controller was ready.
 _READY_ENDS = frozenset({ev.STATE, ev.FAULT, ev.CONTROLLER, ev.SESSION_START, ev.SESSION_END})
 
@@ -608,7 +679,8 @@ def _ready_times(session: SessionTriage) -> list[tuple[int, int]] | None:
         t = _utc_us(event.get("utc"))
         type_ = event.get("type")
         if type_ in _READY_ENDS:
-            close(last if t is None else t)
+            # A start: nobody knows how long the app operated after the last event before it.
+            close(last if t is None or type_ == ev.SESSION_START else t)
         if t is not None:
             last = t
         if type_ != ev.STATE:
@@ -620,11 +692,30 @@ def _ready_times(session: SessionTriage) -> list[tuple[int, int]] | None:
         ready = record.get("state") == "ready" and record.get("mode") != "bench"
         if ready and record.get("gate") != "closed":
             start = t
-            seconds = record.get("seconds")
-            if isinstance(seconds, int | float) and not isinstance(seconds, bool):
+            seconds = _finite(record.get("seconds"))
+            if seconds is not None:
                 limit = t + round(seconds * 1_000_000)
     close(last)  # the file has no end of the session: up to the last event
     return out if seen else None
+
+
+def _clean_us(times: Sequence[tuple[int, int]], false_us: Iterable[int]) -> int:
+    """The longest ready time without a false trigger in it, in microseconds. ``false_us``: the
+    times when the records of the false triggers were complete. The trigger was at most
+    ``RECORD_DELAY_S`` before that time: this part does not count."""
+    best = 0
+    start: float = -math.inf
+    for t in [*sorted(false_us), None]:
+        end = math.inf if t is None else t - RECORD_DELAY_S * 1_000_000
+        best = max(best, sum(int(max(0, min(b, end) - max(a, start))) for a, b in times))
+        if t is not None:
+            start = t
+    return best
+
+
+def _minutes(us: int) -> str:
+    """Rounded down: 29.99 minutes must not show as 30.0."""
+    return f"{us // 6_000_000 / 10:.1f}"
 
 
 def _c37(sessions: Sequence[SessionTriage]) -> _Outcome:
@@ -632,7 +723,7 @@ def _c37(sessions: Sequence[SessionTriage]) -> _Outcome:
         "Limits: the files do not tell if the room had normal sounds, and the tool knows a false "
         "trigger only from its report."
     )
-    ready_us = 0
+    ready_us = clean_us = 0
     seen = False
     inside: list[_Item] = []
     outside = unknown = 0
@@ -641,6 +732,7 @@ def _c37(sessions: Sequence[SessionTriage]) -> _Outcome:
         seen = seen or times is not None
         times = times or []
         ready_us += sum(b - a for a, b in times)
+        false_us: list[int] = []
         for r in s.records:
             if _unreadable_shot(r):
                 unknown += 1
@@ -651,52 +743,67 @@ def _c37(sessions: Sequence[SessionTriage]) -> _Outcome:
                 unknown += 1
             elif any(a <= t <= b + RECORD_DELAY_S * 1_000_000 for a, b in times):
                 inside.append(_Item(s, r, False))
+                false_us.append(t)
             else:
                 outside += 1
+        clean_us = max(clean_us, _clean_us(times, false_us))
     if not seen:
         text = "The session has no state events: the time in which the unit was armed is not known."
         if outside:
             text += f" {_n(outside, 'record')} with the false-trigger report."
         return _Outcome(NOT_KNOWN, "", _join([text, limit]))
-    minutes = ready_us / 60e6
+    count = _n(len(inside), "false trigger")
     texts = [
-        f"The unit was ready for a trigger for {minutes:.1f} minutes in total (with the ball gate "
-        f"not closed), with {_n(len(inside), 'false trigger')}."
+        f"The unit was ready for a trigger for {_minutes(ready_us)} minutes in total (with the "
+        f"ball gate not closed), with {count}. The longest ready time without a false trigger: "
+        f"{_minutes(clean_us)} minutes."
     ]
-    if inside:
-        state = FAIL
-    elif ready_us < QUIET_TIME_S * 1_000_000:
-        state = NOT_KNOWN
-        texts.append(f"The line needs {QUIET_TIME_S // 60} minutes.")
-    else:
+    target = QUIET_TIME_S * 1_000_000
+    if clean_us >= target:
         state = NOT_KNOWN if unknown else PASS
+    else:
+        state = FAIL if ready_us >= target else NOT_KNOWN
+        texts.append(f"The line needs {QUIET_TIME_S // 60} minutes without a false trigger.")
     if unknown:
         texts.append(f"{_n(unknown, 'record')} without a known report or time.")
     if outside:
         texts.append(f"{_n(outside, 'false trigger')} outside this time did not count.")
-    # Rounded down: 29.99 minutes must not show as 30.0.
-    value = f"{math.floor(minutes * 10) / 10:.1f} min, {_n(len(inside), 'false trigger')}"
-    return _Outcome(state, value, _join([*texts, limit]), tuple(inside), minutes)
+    value = f"{_minutes(clean_us)} min without a false trigger, {count}"
+    return _Outcome(state, value, _join([*texts, limit]), tuple(inside), clean_us / 60e6)
 
 
 def _c38(sessions: Sequence[SessionTriage]) -> _Outcome:
     pairs = _recorded(sessions)
-    shots = [r for _, r in pairs if r.readable]
-    unreadable = len(pairs) - len(shots)
-    n = len(shots)
+    shots = [r for _, r in pairs if not _possible(r)]
+    saved = [r for r in shots if all(_has_frames(r.cameras.get(c)) for c in CAMERAS)]
+    # Possibly recorded shots: the ones that certainly have no frames cannot count.
+    unreadable = sum(_unreadable_shot(r) for _, r in pairs)
+    trigger = sum(
+        _unknown_trigger(r) and all(_has_frames(r.cameras.get(c)) for c in CAMERAS)
+        for _, r in pairs
+    )
+    n = len(saved)
     if n >= SAVED_SHOTS_MIN:
         state = PASS
     else:
-        state = NOT_KNOWN if n + unreadable >= SAVED_SHOTS_MIN else FAIL
+        state = NOT_KNOWN if n + unreadable + trigger >= SAVED_SHOTS_MIN else FAIL
     texts = [
-        f"{_n(n, 'recorded shot')} (radar or microphone trigger, no false-trigger and no "
-        f"bad-capture report); {sum(r.real_shot for r in shots)} of them with the ball in the two "
+        f"{_n(n, 'recorded shot')} with the frames of the two cameras (radar or microphone "
+        f"trigger, no false-trigger and no bad-capture report); "
+        f"{sum(_ball_images_ok(r) is True for r in saved)} of them with the ball in the two "
         "cameras."
     ]
+    if len(shots) > n:
+        texts.append(
+            f"{_n(len(shots) - n, 'recorded shot')} without the frames of the two cameras did "
+            "not count."
+        )
     if state == FAIL:
         texts.append("Other sessions that are not in this report do not count.")
     if unreadable:
         texts.append(f"{_n(unreadable, 'record')} not known: the record cannot be read.")
+    if trigger:
+        texts.append(f"{_n(trigger, 'record')} not known: the trigger is not known.")
     return _Outcome(state, f"{n} of {SAVED_SHOTS_MIN}", _join(texts))
 
 
@@ -870,7 +977,7 @@ def _not_shown(r: RecordTriage) -> Judgement:
 
 
 def _c51(sessions: Sequence[SessionTriage]) -> _Outcome:
-    attempts = [r for _, r in _attempts(sessions)]
+    attempts = [r for _, r in _attempts(sessions) if not _unknown_trigger(r)]
     if not attempts:
         return _Outcome(NOT_KNOWN, "", _join([NO_SEND_RECORD, "The data has no attempt."]))
     n = sum(_accepted(r) for r in attempts)
@@ -900,6 +1007,9 @@ def _c52(sessions: Sequence[SessionTriage]) -> _Outcome:
             "did not show (a missed shot, or a live analysis that failed)."
         )
     texts.append(_few_text(len(items), OUTPUT_ROW, "attempts in a row"))
+    trigger = sum(_unknown_trigger(i.record) for i in items)
+    if trigger:
+        texts.append(f"{_n(trigger, 'record')} with a trigger that is not known in the row.")
     refused = sum(
         r.analysis is not None and r.analysis.origin == "live" and _refused(r.analysis, r)
         for r in (i.record for i in items)

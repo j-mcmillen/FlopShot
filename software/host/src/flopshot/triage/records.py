@@ -37,16 +37,19 @@ trigger        F ``missed_shot``, ``label:false_trigger``. W ``mic_trigger`` (th
                ``manual_trigger``: it is no failure of the hardware, but no sensor was examined.
                N with W ``trigger_not_known``: the record has no trigger source.
 frames         F ``controller_record_lost``; ``check:`` ``frame_a``, ``frame_b``,
-               ``flash_count``, ``radar_data``. W ``frame_file:<camera>``: the frame arrived, but
-               its file is not in the record folder now.
+               ``flash_count``, ``radar_data``. N if one of these checks is missing. W
+               ``frame_file:<camera>``: the frame arrived, but its file is not in the record
+               folder now, or it is not an 8-bit grey image.
 exposure       F ``check:flashes_in_exposure``; ``dark_frame:<camera>`` and
-               ``white_frame:<camera>`` (below). N if the controller record is lost.
+               ``white_frame:<camera>`` (below). N if the controller record is lost or the check
+               is missing.
 ball_found     F ``label:bad_capture``, ``check:ball_seen_a``, ``check:ball_seen_b``,
                ``ball_images:<camera>``, ``flag:ball_not_found``. N for a camera without a frame.
 association    F ``flag:few_ball_images`` when the flash numbers are not certain and the values
                depend on them, ``flag:one_camera`` for the ball, ``cameras_used`` (the same fact
                in a result without examined flags).
-fit            F ``analysis_error``, ``result_failed``, the flags below, ``value:<key>``.
+fit            F ``analysis_error``, ``result_failed``, the flags below, ``value:<key>``,
+               ``flag:few_ball_images`` when too few ball positions explain such a value.
 calibration    F the flags below, ``calibration_id``, ``session_calibration_id``.
 output         F ``output:<reason>`` (the rule of the values, ``shotvalues.REFUSE_*``),
                ``output:record`` (``is_eligible_record`` refuses the record).
@@ -59,9 +62,19 @@ output         F ``output:<reason>`` (the rule of the values, ``shotvalues.REFUS
   find each ball, capture app design, section 13). Else fewer than 2 ball images of the
   analysis are a fail (2 positions, as the check), also if the check passes. Else the check
   decides.
-- Dark and white frames: examined only for a camera whose check ``ball_seen`` failed and which
-  is not in ``cameras_used``. The source is ``core.ballfind.find_balls``: no region above its
-  threshold is a dark frame, a threshold of 255 is a white frame.
+- Dark and white frames: examined for a camera whose ball was not found (the check
+  ``ball_seen`` failed and the camera is not in ``cameras_used``, or the analysis did not find
+  it), and for a camera for which the association failed (flash numbers that are not certain:
+  the two cameras). The source is ``core.ballfind.find_balls``: no region above its threshold is
+  a dark frame, a threshold of 255 is a white frame. Limit: with nothing lit in the image, the
+  tool cannot tell an empty view from a view without light. A frame with light and no ball (the
+  mat is visible) is a fail of "ball found".
+- No camera calibration: if the first failed step is "ball found", "association" or "fit", with
+  a cause from the analysis, that step gets the warning ``default_lens:<step>`` and its text
+  tells it. The missing calibration is then a possible cause. The sequence of the steps stays.
+- A number of a file that is not finite, or a whole number above ``INT_MAX``, is not known.
+- Each text of a file goes through ``sources.no_path``. ``sources.frame_image`` opens the images;
+  it refuses the name ``truth.json``.
 - The output uses the default options of the live output (``OpenGolfSimConfig``), but accepts
   each known origin: a result of the replay tool shows what the output does with these values
   (OpenGolfSim document, section 8.1). A manual trigger is not a reason here.
@@ -83,7 +96,10 @@ Flag                             Step          Severity
 ``saturated``                    exposure      warning (limits only a spin that is not measured)
 ``club_overlap``                 ball_found    warning
 ``few_ball_images``              association   fail if the flash numbers limit the values, else
-                                               warning
+                                               warning. Fail of the step "fit" (its first cause)
+                                               if the fit has fewer than ``POSITIONS_MIN``
+                                               positions and a value is not measured for no other
+                                               reason (a result with values)
 ``one_camera``                   association   fail for the ball. Warning: only the club speed; or
                                                ``no_camera_calibration`` is set (it always gives
                                                one camera, section 11.4); or a camera shows no
@@ -114,15 +130,19 @@ explains is the fail ``value:<key>`` (for example an uncertainty above the limit
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
-import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from flopshot.analysis.result import NO_VALUE_ERROR
-from flopshot.core.ballfind import decode_image, find_balls
+from flopshot.analysis.settings import AnalysisSettings
+from flopshot.core.ballfind import find_balls
 from flopshot.core.checks import check_detection_before_impact, is_real_shot
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.core.counts import SessionCounter
@@ -133,19 +153,24 @@ from flopshot.storage import names
 from flopshot.storage.model import MissedRecord, ShotRecord
 from flopshot.storage.reader import (
     RecordRef,
-    load_frame_image,
     read_missed,
     read_session,
     read_shot,
 )
 from flopshot.storage.results import ORIGINS
 from flopshot.triage import model as m
+from flopshot.triage.sources import MISSING, frame_image, no_path
 
 log = logging.getLogger(__name__)
 
 _FAIL = "fail"
 _WARNING = "warning"
 _CAMERA_NAMES = {"a": "camera A", "b": "camera B"}
+#: The code of the warning for an image file with a problem: ``frame_file:<camera>``. The page
+#: does not fold a record with it.
+FRAME_FILE = "frame_file"
+#: The fit has too few ball positions below this number (the flag ``few_ball_images``).
+POSITIONS_MIN = AnalysisSettings().flag_positions_min
 
 _BS, _VLA, _HLA = "ball_speed_mps", "vla_deg", "hla_deg"
 _VALUE_NAMES = {_BS: "ball speed", _VLA: "vertical launch angle"}
@@ -184,14 +209,25 @@ _FLAGS_NONE = frozenset({"ball_not_found", "fit_rejected"})
 # ---------------------------------------------------------------- helpers
 
 
+#: A whole number of a file above this is damaged data: it is not known. (The times of the
+#: controller and the counts are far below it, and a float has each whole number up to it.)
+INT_MAX = 2**53
+
+
 def _num(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, int | float):
         return None
-    return float(v) if math.isfinite(v) else None
+    try:
+        number = float(v)
+    except OverflowError:  # a whole number with more than 308 digits
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _int(v: Any) -> int | None:
-    return v if isinstance(v, int) and not isinstance(v, bool) else None
+    if not isinstance(v, int) or isinstance(v, bool) or abs(v) > INT_MAX:
+        return None
+    return v
 
 
 def _ints(v: Any) -> tuple[int, ...]:
@@ -206,20 +242,11 @@ def _map(v: Any) -> Mapping[str, Any]:
     return v if isinstance(v, Mapping) else {}
 
 
-#: The folders of a full path (Windows or POSIX), without the file name.
-_FOLDERS = re.compile(r"""(?<![\w.])(?:[A-Za-z]:)?[\\/]+(?:[^\\/:*?"<>|\r\n]+[\\/]+)+""")
-
-
-def _no_path(text: str) -> str:
-    """The text without the folders of a full path: a report has no path of a user folder."""
-    return _FOLDERS.sub("", text)
-
-
 def _error_text(exc: BaseException) -> str:
     if isinstance(exc, OSError) and exc.strerror:
         name = Path(str(exc.filename)).name if exc.filename else ""
         return ": ".join(t for t in (type(exc).__name__, name, exc.strerror) if t)
-    return f"{type(exc).__name__}: {_no_path(str(exc))}"
+    return f"{type(exc).__name__}: {no_path(str(exc))}"
 
 
 # ---------------------------------------------------------------- the facts
@@ -235,7 +262,7 @@ def _checks(record: ShotRecord) -> tuple[dict[str, bool], dict[str, str], dict[s
         name = r.get("name") if isinstance(r, Mapping) else None
         if isinstance(name, str):
             passed[name] = r.get("pass") is True
-            texts[name] = _text(r.get("text"))
+            texts[name] = no_path(_text(r.get("text")))
             values[name] = r.get("value")
     return passed, texts, values
 
@@ -280,10 +307,15 @@ def _analysis(
     """The facts and the JSON object of the best analysis result, the decision of the rule of
     the output, and the notes of the files that do not count."""
     best, notes = _best(ref.path)
+    notes = [no_path(n) for n in notes]
     if best is None or best.data is None:
         return None, {}, None, notes[1:]  # notes[0]: "no analysis result"
     data = best.data
-    row = shot_row(session, ref, mic_distance_m=mic_distance_m)
+    try:
+        row = shot_row(session, ref, mic_distance_m=mic_distance_m)
+    except OverflowError:  # a whole number of the record that a float cannot have
+        row = None
+        notes = [*notes, "a number of the record is too large: the times were not compared"]
     decision = decide_shot(
         data, output_rules(), record_number=ref.number, analysis_file=best.path.name
     )
@@ -293,15 +325,15 @@ def _analysis(
         origin=_text(data.get("origin")) or None,
         analysis_version=_text(data.get("analysis_version")) or None,
         result=_text(data.get("result")),
-        error=_no_path(_text(data.get("error"))) or None,
+        error=no_path(_text(data.get("error"))) or None,
         cameras_used=tuple(c for c in data.get("cameras_used") or () if isinstance(c, str)),
         shot=_value_facts(data.get("shot")),
         radar=_value_facts(data.get("radar")),
-        radar_ball_difference=row.radar_ball_difference,
-        radar_club_difference=row.radar_club_difference,
-        launch_us=row.launch_us,
-        impact_us=row.impact_us,
-        mic_difference_us=row.mic_difference_us,
+        radar_ball_difference=None if row is None else row.radar_ball_difference,
+        radar_club_difference=None if row is None else row.radar_club_difference,
+        launch_us=None if row is None else row.launch_us,
+        impact_us=None if row is None else row.impact_us,
+        mic_difference_us=None if row is None else row.mic_difference_us,
         duration_ms=_num(_map(data.get("times")).get("duration_ms")),
         calibration_id=_text(data.get("calibration_id")) or None,
         session_calibration_id=_text(data.get("session_calibration_id")) or None,
@@ -311,7 +343,7 @@ def _analysis(
         ),
         notes=tuple(notes),
         output_known=True,
-        output_error=None if decision.sent else _no_path(live_reason(decision)),
+        output_error=None if decision.sent else no_path(live_reason(decision)),
     )
     return facts, data, decision, notes
 
@@ -326,7 +358,8 @@ def _times(record: ShotRecord, lead_of_check: Any, mic_distance_m: float | None)
     mic_us = _int(rec.get("mic_us"))
     lead = _num(lead_of_check) if mic_distance_m is None else None
     if lead is None:
-        lead = _num(check_detection_before_impact(rec, distance)["value"])
+        with contextlib.suppress(OverflowError):
+            lead = _num(check_detection_before_impact(rec, distance)["value"])
     triggers = _ints(rec.get("camera_trigger_us"))
     if not triggers:  # protocol version 1: one camera trigger
         triggers = _ints([rec.get("camera_us")])
@@ -362,7 +395,7 @@ def _camera(cam: str, record: ShotRecord, times: m.Times, data: Mapping[str, Any
         flash_us=tuple(t for f in frames for t in _ints(f.flash_us)),
         ball_images=_int(found.get("ball_images")) if examined else None,
         club_images=_int(found.get("club_images")) if examined else None,
-        text=text,
+        text=no_path(text),
         rest_circle=None if None in xyr else (xyr[0], xyr[1], xyr[2]),  # type: ignore[arg-type]
     )
 
@@ -374,6 +407,12 @@ def _is_attempt(record: ShotRecord | MissedRecord) -> bool:
 
 
 # ---------------------------------------------------------------- the rule of the steps
+
+
+def _numbers_text(flag: Mapping[str, Any]) -> bool:
+    """The flag ``few_ball_images`` is about flash numbers that are not certain
+    (``quality.flags_of``: its other text is "The fit uses n ball positions")."""
+    return "not certain" in _text(flag.get("text"))
 
 
 class _Judge:
@@ -395,8 +434,12 @@ class _Judge:
         source: str,
         value: Any = None,
     ) -> None:
-        plain = isinstance(value, int | float | str) and not isinstance(value, bool)
-        self.causes.append(m.Cause(step, severity, code, text, source, value if plain else None))
+        """The text goes through ``no_path``: it can be the text of a file."""
+        if isinstance(value, str):
+            value = no_path(value)
+        elif _int(value) is None:
+            value = _num(value)
+        self.causes.append(m.Cause(step, severity, code, no_path(text), source, value))
 
     def not_known(self, steps: Iterable[str], text: str) -> None:
         """These steps have no data to judge them. The first reason stays. A fail cause of
@@ -489,6 +532,8 @@ class _ShotJudge(_Judge):
         )
         self.flags = {f["name"]: f for f in _flags(data)}
         self.ball = {cam: self._camera_shows_ball(cam) for cam in names.CAMERAS}
+        #: The images of each camera that can be used (``frames`` reads them).
+        self.images: dict[str, list[np.ndarray]] = {cam: [] for cam in names.CAMERAS}
 
         self.trigger()
         self.frames()
@@ -496,6 +541,7 @@ class _ShotJudge(_Judge):
         self.ball_found()
         self.quality_flags()
         self.association()
+        self.image_levels()
         self.calibration()
         self.fit()
         self.output()
@@ -503,7 +549,35 @@ class _ShotJudge(_Judge):
             for step in m.STEPS[m.STEPS.index(m.BALL_FOUND) :]:
                 self.unknown[step] = "False trigger: there was no shot."
 
+    def result(self) -> tuple[tuple[m.StepResult, ...], str | None, tuple[m.Cause, ...]]:
+        """If the analysis had no camera calibration, and the first failed step is an earlier
+        step of the analysis: a warning, and the text of the step tells it."""
+        steps, first, causes = super().result()
+        by_analysis = any(
+            c.step == first and c.severity == _FAIL and c.source == "analysis" for c in causes
+        )
+        if first not in (m.BALL_FOUND, m.ASSOCIATION, m.FIT) or not by_analysis:
+            return steps, first, causes
+        if not self.no_camera_calibration():
+            return steps, first, causes
+        text = (
+            "No camera calibration applies: the analysis used the default lens. This is a "
+            "possible cause of the failure of this step."
+        )
+        self.add(first, _WARNING, f"default_lens:{first}", text, "analysis")
+        steps, first, causes = super().result()
+        steps = tuple(replace(s, text=f"{s.text} {text}") if s.step == first else s for s in steps)
+        return steps, first, causes
+
     # -------------------------------------------------- helpers
+
+    def no_camera_calibration(self) -> bool:
+        """The analysis gave a result with the default lens. An analysis that stopped does not
+        tell it: its identifiers are always null."""
+        a = self.analysis
+        if a is None or self.stopped:
+            return False
+        return a.calibration_id is None or "no_camera_calibration" in self.flags
 
     def check(self, step: str, name: str, severity: str = _FAIL) -> None:
         """A cause if the check failed. A check that is not in the record: not known."""
@@ -543,8 +617,7 @@ class _ShotJudge(_Judge):
         if name == "few_ball_images":
             # ``quality.flags_of``: only this text has a limit. The other texts are "The values
             # do not depend on them" and "The fit uses n ball positions".
-            text = _text(flag.get("text"))
-            return "not certain" in text and "do not depend" not in text
+            return _numbers_text(flag) and "do not depend" not in _text(flag.get("text"))
         if name in _FLAGS_BY_KEY and flag.get("keys"):
             return any(k in limits for k in flag["keys"])
         return bool(limits)
@@ -581,55 +654,87 @@ class _ShotJudge(_Judge):
             self.add(m.FRAMES, _FAIL, "controller_record_lost", text, "record")
         for name in ("frame_a", "frame_b", "flash_count", "radar_data"):
             self.check(m.FRAMES, name)
-        for cam, facts in self.cameras.items():
-            here = [f for f in facts.frame_files if (self.dir / f).is_file()]
-            gone = facts.frames_ok - len(here)
-            if gone:
-                text = f"{gone} image file(s) of {_CAMERA_NAMES[cam]} are not in the record folder."
-                self.add(m.FRAMES, _WARNING, f"frame_file:{cam}", text, "images", gone)
+        for cam in names.CAMERAS:
+            self._frame_files(cam)
         self.passed[m.FRAMES] = "The frames, the flashes and the radar data arrived."
         if self.failed(m.FRAMES):  # a fail is known, also if another check is missing
             self.unknown.pop(m.FRAMES, None)
+
+    def _frame_files(self, cam: str) -> None:
+        """Reads the images of a camera. A warning for the files that are not there, and for
+        those that are not an image: the frame arrived, but nobody can examine it now."""
+        rec = self.record.cameras.get(cam)
+        gone, damaged = 0, []
+        for frame in rec.frames if rec is not None else ():
+            if frame.status != "ok":
+                continue
+            image, problem = frame_image(self.dir, frame)
+            if image is not None:
+                self.images[cam].append(image)
+            elif frame.file is None or problem == MISSING:
+                gone += 1
+            else:
+                damaged.append(f"{frame.file}: {problem}")
+        texts = []
+        if gone:
+            texts.append(
+                f"{gone} image file(s) of {_CAMERA_NAMES[cam]} are not in the record folder."
+            )
+        if damaged:
+            texts.append(
+                f"{len(damaged)} image file(s) of {_CAMERA_NAMES[cam]} cannot be used. "
+                + " ".join(damaged)
+            )
+        if texts:
+            code, n = f"{FRAME_FILE}:{cam}", gone + len(damaged)
+            self.add(m.FRAMES, _WARNING, code, " ".join(texts), "images", n)
 
     def exposure(self) -> None:
         if self.lost:
             text = "The controller record is lost: it is not known if the flashes were in time."
             self.not_known((m.EXPOSURE,), text)
         self.check(m.EXPOSURE, "flashes_in_exposure", _WARNING if self.lost else _FAIL)
+        self.passed[m.EXPOSURE] = "The flashes were in the exposure of the two cameras."
+
+    def image_levels(self) -> None:
+        """The dark and the white images, for each camera that a step names as the fault: the
+        capture check or the analysis did not find its ball, or the association failed for it.
+        This is after ``association``, because the exposure is a possible cause of that fault."""
+        association = self.failed(m.ASSOCIATION)
+        # Without certain flash numbers, the fault can be in each of the cameras.
+        numbers = self.flag_for_ball("few_ball_images")
         for cam in names.CAMERAS:
-            if self.checks.get(f"ball_seen_{cam}") is False and not self.used(cam):
+            if (
+                (self.checks.get(f"ball_seen_{cam}") is False and not self.used(cam))
+                or self.ball[cam] is False
+                or ("ball_not_found" in self.flags and not self.lost)
+                or (association and (numbers or not self.used(cam)))
+            ):
                 self._image_level(cam)
         if self.failed(m.EXPOSURE):  # a fail is known, also without the data of the flashes
             self.unknown.pop(m.EXPOSURE, None)
-        self.passed[m.EXPOSURE] = "The flashes were in the exposure of the two cameras."
 
     def _image_level(self, cam: str) -> None:
         """A cause if no image of the camera has a region above the threshold of the ball
         finder (dark), or if its background is too bright for it (white)."""
-        rec = self.record.cameras.get(cam)
-        dark = white = seen = 0
-        for frame in rec.frames if rec is not None else ():
-            if frame.status != "ok":
-                continue
-            try:
-                payload = load_frame_image(self.dir, frame)
-                image = None if payload is None else decode_image(payload)
-                if image is None:
-                    continue
-                found = find_balls(image)
-            except Exception as exc:  # a damaged image tells nothing about the exposure
-                log.info("%s: camera %s: no image level: %s", self.dir.name, cam, exc)
-                continue
-            seen += 1
-            white += found.threshold >= 255
-            dark += found.threshold < 255 and found.bright_blobs == 0
-        if not seen:
+        found = [find_balls(image) for image in self.images[cam] if image.size]
+        if not found:
             return
         name = _CAMERA_NAMES[cam]
-        if dark == seen:
-            text = f"The image of {name} is dark: it has no bright region."
+        if all(f.threshold < 255 and f.bright_blobs == 0 for f in found):
+            text = (
+                f"Nothing is lit in the image of {name}: it has no bright region. Possible "
+                "causes: no light reached the view of this camera, its lens is covered, or it "
+                "does not look at the region that the strobe lights."
+            )
+            other = next(c for c in names.CAMERAS if c != cam)
+            if self.ball[other]:
+                text += (
+                    f" Camera {other.upper()} shows the ball of the same shot: the strobe gave "
+                    f"light, thus the cause is at {name}."
+                )
             self.add(m.EXPOSURE, _FAIL, f"dark_frame:{cam}", text, "images")
-        elif white == seen:
+        elif all(f.threshold >= 255 for f in found):
             text = f"The image of {name} is too bright: nothing is brighter than the background."
             self.add(m.EXPOSURE, _FAIL, f"white_frame:{cam}", text, "images")
 
@@ -660,6 +765,8 @@ class _ShotJudge(_Judge):
 
     def quality_flags(self) -> None:
         for name, flag in self.flags.items():
+            if name == "few_ball_images" and self.few_positions() and not _numbers_text(flag):
+                continue  # only the number of the positions: ``fit`` has it as a fail
             step = FLAG_RULES[name][0] if name in FLAG_RULES else m.FIT
             fail = self.flag_for_ball(name)
             if name == "one_camera" and (
@@ -750,6 +857,25 @@ class _ShotJudge(_Judge):
             for name, (_, limits) in FLAG_RULES.items()
         )
 
+    def _open_keys(self) -> list[str]:
+        """The values that are not measured and that no flag and no other step explains."""
+        a = self.analysis
+        if a is None or self.stopped:
+            return []
+        status = {k: a.shot.get(k, m.ValueFacts()).status for k in (_BS, _VLA)}
+        return [k for k, s in status.items() if s != "measured" and not self._explained(k, s)]
+
+    def few_positions(self) -> int | None:
+        """The number of the ball positions of the fit, if there are too few and this explains
+        a value that is not measured: the flag ``few_ball_images`` has no limit for the status
+        then, but few positions give a large uncertainty (vision-design.md, section 10.1)."""
+        a, flag = self.analysis, self.flags.get("few_ball_images")
+        if a is None or flag is None or a.result == "failed":
+            return None
+        n = _int(flag.get("value"))
+        few = n is not None and 0 < n < POSITIONS_MIN and bool(self._open_keys())
+        return n if few else None
+
     def fit(self) -> None:
         a = self.analysis
         if a is None:
@@ -761,11 +887,18 @@ class _ShotJudge(_Judge):
         if self.failed(m.FIT):
             return
         status = {k: a.shot.get(k, m.ValueFacts()).status for k in (_BS, _VLA)}
-        open_keys = [k for k, s in status.items() if s != "measured" and not self._explained(k, s)]
+        open_keys = self._open_keys()
         if open_keys and a.result == "failed":
             text = a.error or "The analysis gave no value."
             self.add(m.FIT, _FAIL, "result_failed", text, "analysis")
             return
+        n = self.few_positions()
+        if n is not None:
+            text = (
+                f"The fit has only {n} ball position(s): fewer than {POSITIONS_MIN} give a large "
+                f"uncertainty. Not measured: {', '.join(_VALUE_NAMES[k] for k in open_keys)}."
+            )
+            self.add(m.FIT, _FAIL, "flag:few_ball_images", text, "analysis", n)
         for key in open_keys:
             facts = a.shot.get(key, m.ValueFacts())
             text = (
@@ -949,4 +1082,4 @@ def triage_session(folder: Path, *, mic_distance_m: float | None = None) -> m.Se
     )
 
 
-__all__ = ["FLAG_RULES", "output_rules", "triage_record", "triage_session"]
+__all__ = ["FLAG_RULES", "FRAME_FILE", "output_rules", "triage_record", "triage_session"]

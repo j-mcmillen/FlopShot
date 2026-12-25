@@ -11,17 +11,21 @@ and ``thumbs.record_thumbs`` for each record. ``html.report_html`` makes the pag
 
 The command only reads the sessions. It takes no session lock, writes no file into a session
 folder (an output file in a session folder is refused) and reads no ``truth.json``. It starts no
-analysis: a record without an analysis result is shown as such.
+analysis: a record without an analysis result is shown as such. ``--output`` replaces only a
+regular file: a folder or a device is refused before the work.
 
 Exit status (the values of ``flopshot-compare``, but a record without a result is not an error:
-the report shows it): 0 when the report is written, 1 when it cannot be written, 2 for a bad
+the report shows it): 0 when the report is written (also when the summary cannot be written to
+the standard output: the error output then tells it), 1 when it cannot be written, 2 for a bad
 argument, 3 when a session cannot be read (then no file is written), 130 after Ctrl-C.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
+import os
 import shlex
 import sys
 from collections.abc import Callable, Iterable, Sequence
@@ -220,7 +224,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=DEFAULT_OUTPUT,
         metavar="FILE",
-        help=f"the HTML file, not in a session folder (./{DEFAULT_OUTPUT})",
+        help="the HTML file, not in a session folder; an earlier file is replaced, but not a "
+        f"folder or a device (./{DEFAULT_OUTPUT})",
     )
     p.add_argument(
         "--mic-distance-m",
@@ -300,6 +305,25 @@ def _fail(text: str, status: int) -> int:
     return status
 
 
+def _print_summary(text: str) -> None:
+    """The summary on the standard output. If it cannot be written (a full disk, a closed pipe),
+    the report exists: a message, no failure."""
+    try:
+        print(text, flush=True)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            print(
+                f"{PROG}: the report is written, but not the summary on the standard output: "
+                f"{exc.strerror or type(exc).__name__}",
+                file=sys.stderr,
+            )
+        # Python writes the rest of the buffer again at its end: without this it fails again.
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, sys.stdout.fileno())
+            os.close(null)
+
+
 def _run(args: argparse.Namespace) -> int:
     inside = session_folder_of(args.output)
     if inside is not None:
@@ -311,6 +335,12 @@ def _run(args: argparse.Namespace) -> int:
     if args.output.is_dir():
         return _fail(
             f"--output {args.output} is a folder: give the name of the HTML file",
+            EXIT_BAD_ARGUMENT,
+        )
+    if args.output.exists() and not args.output.is_file():
+        return _fail(
+            f"--output {args.output} is not a regular file (for example a device): the command "
+            "does not replace it",
             EXIT_BAD_ARGUMENT,
         )
     try:
@@ -339,8 +369,7 @@ def _run(args: argparse.Namespace) -> int:
         write_bytes_atomic(args.output, data, budget_s=5.0)
     except OSError as exc:
         return _fail(f"the report cannot be written: {exc}", EXIT_NOT_WRITTEN)
-    print(summary_text(report))
-    print(f"Report: {args.output}")
+    _print_summary(f"{summary_text(report)}\nReport: {args.output}")
     return EXIT_OK
 
 
