@@ -441,6 +441,47 @@ def test_an_estimated_value_that_goes_outside_the_limit(tmp_path):
     assert "measured outside" not in _rules(c)
 
 
+def test_outside_a_limit_and_without_a_value_are_two_counts(tmp_path):
+    # Issue #415: no ball speed any more (records 5 and 6). Record 7 goes outside a limit, and
+    # record 8 too, with no ball speed: it is only in the first count.
+    no_speed = {"ball_speed_mps_status": "none", "ball_speed_mps_error": ""}
+
+    def change(r: Row) -> None:
+        _set(_of(range(5, 7)), **no_speed)(r)
+        _set(_of(7), hla_deg_error="-0.5")(r)
+        _set(_of(8), hla_deg_error="0.6", **no_speed)(r)
+        _set(_of(3, "club-cover"), **no_speed)(r)
+
+    c = _compare(tmp_path, change)
+    cells = {x.cell.set_name: x for x in c.cells}
+    driver, cover = cells["full-driver"], cells["club-cover"]
+    assert (driver.outside, driver.outside_limit) == ((5, 6, 7, 8), (7, 8))
+    assert (driver.value_lost, driver.value_lost_keys) == ((5, 6), {"ball_speed_mps": 2})
+    assert (cover.outside, cover.outside_limit, cover.value_lost) == ((3,), (), (3,))
+    text = {f.where: f.text for f in c.findings if f.rule == "outside"}
+    rule = "from inside the three limits to outside or without a value"
+    assert text == {
+        "study 0.50 m full-driver": f"{rule}: 4 of 40 shots, permitted 0 (records 5, 6, 7, 8); "
+        "outside a limit: 2, without a value: 2 (speed: 2)",
+        "study 0.50 m club-cover": f"{rule}: 1 of 40 shots, permitted 0 (records 3); "
+        "outside a limit: 0, without a value: 1 (speed: 1)",
+    }
+    assert any(t.startswith("outside: ") and rule in t for t in vc.limit_lines())
+    data = {x["cell"]["set_name"]: x for x in json.loads(vc.json_output(c))["cells"]}
+    assert data["full-driver"]["outside_limit"] == [7, 8]
+    assert data["full-driver"]["value_lost"] == [5, 6]
+    doc = vc.markdown(c)
+    assert "| study | 0.50 | full-driver | outside a limit | 7, 8 |" in doc
+    assert "| study | 0.50 | full-driver | without a value | 5, 6 |" in doc
+
+
+def test_a_shot_that_only_goes_outside_a_limit_has_no_lost_value(tmp_path):
+    c = _compare(tmp_path, _set(_of(7), vla_deg_error="0.6"))
+    assert (c.cells[0].outside_limit, c.cells[0].value_lost) == ((7,), ())
+    (text,) = (f.text for f in c.findings if f.rule == "outside")
+    assert text.endswith("(records 7); outside a limit: 1, without a value: 0")
+
+
 def test_a_lost_shot_and_a_gained_shot(tmp_path):
     none = {f"{k}_{f}": v for k in KEYS for f, v in (("status", "none"), ("error", ""))}
     bad = {"two_cameras": "no", "result": "failed", **none}

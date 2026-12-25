@@ -115,7 +115,9 @@ MEASURED_OUTSIDE_MAX = 0
 #: without it now. 0: measured 0 of 2984, also with the sessions of another platform.
 LOST_MAX = 0
 #: Rule "outside": the permitted number of shots from the two cameras (before and now) whose three
-#: errors were inside the limits and are not now, whatever the status. 0: measured 0 of 2980. The
+#: errors were inside the limits and are not now, whatever the status: an error is outside its limit
+#: now, or a value is not there now (for example no ball speed because the flash spacing is
+#: ambiguous, issue #415). The finding gives the two counts apart. 0: measured 0 of 2980. The
 #: percentiles do not see such a shot well: 5 of 100 shots are above the 95th percentile.
 OUTSIDE_MAX = 0
 #: Rule "analysis error": the permitted number of shots with an error of the analysis (an
@@ -168,6 +170,9 @@ NOT_COMPARED = (
     "count of the results from the two cameras show a change there"
 )
 
+#: The text of the rule "outside".
+OUTSIDE_TEXT = "from inside the three limits to outside or without a value"
+
 _STATUS_RANK = {"measured": 2, "estimated": 1}
 _UNITS = {k: TARGETS[k].unit for k in KEYS}
 
@@ -191,7 +196,7 @@ def limit_lines() -> list[str]:
         "`measured` value outside its limit",
         f"lost: more than {LOST_MAX} shots of a cell without the result from the two cameras "
         "that they had",
-        f"outside: more than {OUTSIDE_MAX} shots of a cell from inside the three limits to outside",
+        f"outside: more than {OUTSIDE_MAX} shots of a cell {OUTSIDE_TEXT}",
         f"analysis error: more than {ANALYSIS_ERROR_MAX} shots of a cell with a new error of the "
         "analysis",
         f"time, relative: the median time of a cell against the sets of full swings of the same "
@@ -253,6 +258,17 @@ class ReportShot:
             e is not None and abs(e) < TARGETS[k].limit
             for k, e in zip(KEYS, self.errors, strict=True)
         )
+
+    def outside_limit(self) -> bool:
+        """One of the errors is not inside its limit, whatever the status."""
+        return any(
+            e is not None and abs(e) >= TARGETS[k].limit
+            for k, e in zip(KEYS, self.errors, strict=True)
+        )
+
+    def absent(self) -> tuple[str, ...]:
+        """The keys without a value."""
+        return tuple(k for k, e in zip(KEYS, self.errors, strict=True) if e is None)
 
     def measured_outside(self) -> tuple[str, ...]:
         """The keys with a ``measured`` value outside its limit (rule 1 of the check)."""
@@ -371,7 +387,15 @@ class CellCompare:
     status_lost: tuple[int, ...]
     status_gained: tuple[int, ...]
     measured_outside: tuple[int, ...]
+    #: The shots of the rule "outside": ``outside_limit`` and ``value_lost`` together.
     outside: tuple[int, ...]
+    #: The shots of ``outside`` with an error outside its limit now (also if another value is not
+    #: there now).
+    outside_limit: tuple[int, ...]
+    #: The other shots of ``outside``: a value is not there now, and no error is outside its limit.
+    value_lost: tuple[int, ...]
+    #: The number of the shots of ``value_lost`` for each value that is not there now.
+    value_lost_keys: dict[str, int]
     analysis_errors: tuple[int, ...]
     time: TimeRow
 
@@ -484,6 +508,10 @@ def _cell_compare(cell: CellKey, pairs: Sequence[Pair], reference: float | None)
     def lower(a: ReportShot, b: ReportShot) -> bool:
         return any(_rank(y) < _rank(x) for x, y in zip(a.statuses, b.statuses, strict=True))
 
+    def outside(a: ReportShot, b: ReportShot) -> bool:
+        return b.two_cameras and a.inside() and not b.inside()
+
+    absent = [k for a, b in pairs if outside(a, b) and not b.outside_limit() for k in b.absent()]
     return CellCompare(
         cell=cell,
         shots=len(pairs),
@@ -496,7 +524,10 @@ def _cell_compare(cell: CellKey, pairs: Sequence[Pair], reference: float | None)
         measured_outside=records(
             lambda a, b: bool(set(b.measured_outside()) - set(a.measured_outside()))
         ),
-        outside=records(lambda a, b: b.two_cameras and a.inside() and not b.inside()),
+        outside=records(outside),
+        outside_limit=records(lambda a, b: outside(a, b) and b.outside_limit()),
+        value_lost=records(lambda a, b: outside(a, b) and not b.outside_limit()),
+        value_lost_keys={k: absent.count(k) for k in KEYS if k in absent},
         analysis_errors=records(lambda a, b: bool(b.analysis_error) and not a.analysis_error),
         time=_time_row(pairs, reference),
     )
@@ -545,10 +576,18 @@ def _error_findings(c: CellCompare) -> list[Finding]:
     return out
 
 
+def _outside_counts(c: CellCompare) -> str:
+    """The two counts of the rule "outside", with the names of the values that are not there."""
+    names = ", ".join(f"{KEY_NAMES[k]}: {n}" for k, n in c.value_lost_keys.items())
+    return f"; outside a limit: {len(c.outside_limit)}, without a value: {len(c.value_lost)}" + (
+        f" ({names})" if names else ""
+    )
+
+
 def _count_findings(c: CellCompare) -> list[Finding]:
     rules = (
         ("lost", c.lost, LOST_MAX, "no result from the two cameras any more"),
-        ("outside", c.outside, OUTSIDE_MAX, "from inside the three limits to outside"),
+        ("outside", c.outside, OUTSIDE_MAX, OUTSIDE_TEXT),
         (
             "measured outside",
             c.measured_outside,
@@ -567,7 +606,8 @@ def _count_findings(c: CellCompare) -> list[Finding]:
         Finding(
             rule,
             c.cell.text(),
-            f"{text}: {len(records)} of {c.shots} shots, permitted {allowed} ({_records(records)})",
+            f"{text}: {len(records)} of {c.shots} shots, permitted {allowed} ({_records(records)})"
+            + (_outside_counts(c) if rule == "outside" else ""),
         )
         for rule, records, allowed, text in rules
         if len(records) > allowed
@@ -884,14 +924,17 @@ def markdown(c: Comparison) -> str:
         "",
         "Lost and gained: the result from the two cameras. Status: the shots with a lower or a "
         "higher status in one of the three values. Time: the median time of the analysis of one "
-        "shot, run / baseline; relative: against the sets of full swings of the same report.",
+        "shot, run / baseline; relative: against the sets of full swings of the same report. "
+        'Outside a limit, without a value: the two parts of the rule "outside" (a shot of the two '
+        "parts is only in the first).",
         "",
     ]
     cells = [(x, (x.cell.profile, f"{x.cell.distance_m:.2f}", x.cell.set_name)) for x in c.cells]
     lines += _table(
         (
             *("Profile", "Distance m", "Set", "Shots", "Lost", "Gained", "Status lower"),
-            *("Status higher", "Measured outside", "Outside", "Analysis errors", "Time"),
+            *("Status higher", "Measured outside", "Outside a limit"),
+            *("Without a value", "Analysis errors", "Time"),
         ),
         [
             (
@@ -902,7 +945,8 @@ def markdown(c: Comparison) -> str:
                 len(x.status_lost),
                 len(x.status_gained),
                 len(x.measured_outside),
-                len(x.outside),
+                len(x.outside_limit),
+                len(x.value_lost),
                 len(x.analysis_errors),
                 _time_text(x.time),
             )
@@ -945,7 +989,8 @@ def markdown(c: Comparison) -> str:
             ("lost", x.lost),
             ("status lower", x.status_lost),
             ("measured outside", x.measured_outside),
-            ("outside", x.outside),
+            ("outside a limit", x.outside_limit),
+            ("without a value", x.value_lost),
             ("analysis error", x.analysis_errors),
         )
         if records
