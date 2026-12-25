@@ -8,6 +8,7 @@ thread, no sleep. The simulator is not the firmware.
 from __future__ import annotations
 
 import itertools
+import random
 from typing import Any
 
 import pytest
@@ -379,7 +380,16 @@ def test_a_flash_some_hundred_us_early_passes_r14(early_us: int) -> None:
     assert min(gaps) == 255_000 - early_us and min(gaps) >= 250_000
 
 
-def test_a_sequence_249999_us_after_the_last_one_is_refused() -> None:
+def _nominal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fault of the sequencer: ``flash_plan`` does not move and does not stop a sequence."""
+    monkeypatch.setattr(cal, "flash_plan", lambda nominal_us, _last: nominal_us)
+
+
+def test_a_sequence_249999_us_after_the_last_one_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R14 does not depend on the plan of the sequencer."""
+    _nominal(monkeypatch)
     rig = Rig()
     start = rig.start(8)
     first = start["start_us"] + 1852 + 200 + 37
@@ -395,6 +405,129 @@ def test_a_sequence_249999_us_after_the_last_one_is_refused() -> None:
     assert (end["frames"], end["flashes"], end["complete"]) == (2, 8, False)
     assert end["reason"] == "The strobe module refused the calibration flashes."
     assert len(rig.hook) == 2 and rig.ctl.seq == "ready" and rig.ctl.armed
+
+
+def test_the_plan_of_a_sequence() -> None:
+    assert (cal.CAL_FLASH_MARGIN_US, cal.CAL_FLASH_WAIT_MAX_US) == (1000, 5000)
+    last = 1_000_000
+    assert cal.flash_plan(5, None) == 5
+    for nominal, at in [
+        (1_251_000, 1_251_000), (9_000_000, 9_000_000),  # no wait
+        (1_250_999, 1_251_000), (1_246_000, 1_251_000),  # a wait of 5000 us or less
+        (1_245_999, None), (999_999, None),  # no flash
+    ]:  # fmt: skip
+        assert cal.flash_plan(nominal, last) == at
+        assert at is None or _flash(now_us=at, starts=[last]) is None
+
+
+def test_the_due_time_of_a_frame() -> None:
+    assert cal.frame_due_us(7_000_000, 0, None) == 7_000_000
+    assert cal.frame_due_us(7_000_000, 2, 7_255_000) == 7_510_000
+    assert cal.frame_due_us(7_000_000, 2, 7_254_000) == 7_510_000  # never early
+    assert cal.frame_due_us(7_000_000, 2, 7_315_000) == 7_570_000
+
+
+@pytest.mark.parametrize("late", [[0, 0, 30_000], [60_000], [0, 62_500, 5001, 0, 62_500]])
+def test_a_late_frame_moves_the_frames_after_it(late: list[int]) -> None:
+    rig = Rig(cal_late_us=lambda i: late[i] if i < len(late) else 0)
+    end = rig.finish(8)
+    assert (end["frames"], end["flashes"], end["complete"]) == (8, 64, True)
+    assert end["reason"] is None
+    start = of(rig.out.records(), "cal")[0]
+    frames = of(rig.out.records(), "calframe")
+    camera = [r["camera_us"] for r in frames]
+    delays = late + [0] * (8 - len(late))
+    # Each delay stays in the times of all the frames after it. The start record has the plan.
+    assert start["period_us"] == 255_000
+    assert camera == [start["start_us"] + k * 255_000 + sum(delays[: k + 1]) for k in range(8)]
+    assert [us for us, _, _ in rig.hook] == camera
+    flashes = [r["flash_us"][0] for r in frames]
+    assert all(b - a >= 255_000 for a, b in itertools.pairwise(flashes))
+    # The next command keeps its distance to the last real camera trigger.
+    assert rig.finish(8)["complete"]
+    second = of(rig.out.records(), "calframe")[8]
+    assert second["camera_us"] - camera[-1] >= 255_000
+
+
+def test_a_frame_62501_us_after_its_due_time_ends_the_command() -> None:
+    rig = Rig(cal_late_us=lambda i: (0, 62_500, 62_501)[i])
+    end = rig.finish(8)
+    assert (end["frames"], end["complete"], end["reason"]) == (2, False, cal.END_LATE)
+    assert len(rig.hook) == 2 and rig.ctl.armed
+
+
+def test_random_late_frames_and_shutters_never_give_a_refusal() -> None:
+    """The model of the host tests of the firmware, with the records of the simulator."""
+    rnd = random.Random(132)
+    rig = Rig(arm="ready 600", cal_late_us=lambda _i: late[0])
+    late = [0]
+    trigger = rig.ctl._cal_trigger
+
+    def with_jitter(run: cal.CalRun, camera_us: int) -> None:
+        rig.ctl.settings["flash_delay_us"] = rnd.randint(0, 4000)
+        trigger(run, camera_us)
+        late[0] = rnd.randint(0, 60_000)
+
+    rig.ctl._cal_trigger = with_jitter  # type: ignore[method-assign]
+    for _ in range(6):
+        end = rig.finish(8)
+        assert end["complete"] is True and end["flashes"] == 64
+        if len(rig.ctl._cal_starts) == 16:
+            rig.run(61_000_000, step=1_000_000)
+        assert rig.ctl.armed
+    records = of(rig.out.records(), "calframe")
+    starts = [r["flash_us"][0] for r in records]
+    camera = [r["camera_us"] for r in records]
+    assert all(b - a >= 250_000 for a, b in itertools.pairwise(starts))
+    assert all(b - a >= 255_000 for a, b in itertools.pairwise(camera))
+
+
+def _late_sequences(rig: Rig, delays: list[int]) -> None:
+    """``flash_delay_us`` of each frame: the sequence of a frame starts late (as with a late
+    shutter)."""
+    trigger = rig.ctl._cal_trigger
+
+    def with_delay(run: cal.CalRun, camera_us: int) -> None:
+        rig.ctl.settings["flash_delay_us"] = delays[min(run.triggered, len(delays) - 1)]
+        trigger(run, camera_us)
+
+    rig.ctl._cal_trigger = with_delay  # type: ignore[method-assign]
+
+
+def test_a_sequence_too_near_waits_5_ms_or_gives_no_flash() -> None:
+    rig = Rig()
+    # Frame 2 after frame 1: 246000 us (a wait of 5000 us). Frame 4 after frame 3: 245999 us.
+    _late_sequences(rig, [200, 9200, 200, 9201, 200, 200])
+    end = rig.finish(6)
+    assert (end["frames"], end["flashes"], end["complete"]) == (6, 40, False)
+    assert end["reason"] is None  # the frames after it come
+    frames = of(rig.out.records(), "calframe")
+    starts = [r["flash_us"][0] if r["flash_us"] else None for r in frames]
+    assert starts[1] and starts[2] == starts[1] + 251_000
+    assert [b - a for a, b in itertools.pairwise(frames[2]["flash_us"])] == [1500] * 7
+    assert [r["flash_error"] for r in frames] == [None] * 4 + [cal.FLASH_NEAR, None]
+    assert cal.FLASH_NEAR == (
+        "The calibration flashes would start less than 250 ms after the last calibration frame."
+    )
+    assert frames[4]["flash_us"] == [] and not frames[4]["flags"]["flashes_in_exposure"]
+    assert not frames[4]["flags"]["shutter_timeout"] and frames[4]["flags"]["shutter_a_seen"]
+    assert len(rig.ctl._cal_starts) == 5  # the frame with no flash uses no budget
+
+
+@pytest.mark.parametrize(("how", "error"), [("stop", REASON_STOP), ("disarm", REASON_DISARM)])
+def test_a_stop_in_the_wait_before_a_sequence(how: str, error: str) -> None:
+    rig = Rig()
+    _late_sequences(rig, [9200, 200])
+    camera = rig.start(8)["start_us"] + 255_000
+    rig.run_to(camera + 4000)  # the nominal start of the sequence was at 2089 us
+    assert rig.ctl._cal is not None and rig.ctl._cal.triggered == 2
+    rig.out.take()
+    assert rig.ask(how)["ok"]
+    rig.run(20_000)
+    records = rig.out.take()
+    frame = of(records, "calframe")[0]
+    assert frame["flash_us"] == [] and frame["flash_error"] == error
+    _expect_end(rig, records, 2, 8, error)
 
 
 def test_a_second_command_at_once_waits_for_its_first_frame() -> None:

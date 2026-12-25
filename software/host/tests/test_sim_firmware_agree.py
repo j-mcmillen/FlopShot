@@ -48,6 +48,8 @@ CONSTANTS: dict[str, float] = {
     "CAL_FRAMES_MAX": calframes.CAL_FRAMES_MAX,
     "CAL_FRAME_PERIOD_US": calframes.CAL_FRAME_PERIOD_US,
     "CAL_FRAME_LATE_MAX_US": calframes.CAL_FRAME_LATE_MAX_US,
+    "CAL_FLASH_MARGIN_US": calframes.CAL_FLASH_MARGIN_US,
+    "CAL_FLASH_WAIT_MAX_US": calframes.CAL_FLASH_WAIT_MAX_US,
     # watch_logic.h
     "WATCH_LIT_SPACING_MIN_US": cfg.MIN_FLASH_SPACING_US,
     # shot.c
@@ -130,6 +132,7 @@ TEXT_LITERALS = [
     calframes.END_LATE,
     calframes.END_REFUSED,
     calframes.END_NOT_READY,
+    calframes.FLASH_NEAR,
 ]
 #: The refusals of ``dump`` that the simulator gives. The firmware makes the limit of the time
 #: from ``DUMP_SECONDS_MAX``: the test compares the text that the console sends.

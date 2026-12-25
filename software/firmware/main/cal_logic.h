@@ -16,16 +16,21 @@
 /* The most calibration frames of one command. */
 #define CAL_FRAMES_MAX         8u
 /*
- * The camera triggers of one command are this far apart. It is 5 ms more than the 250 ms of R14 (a): the flashes
+ * Two calibration camera triggers are this far apart, or more. It is 5 ms more than the 250 ms of R14 (a): the flashes
  * follow the shutter signals (camera_sync strobe), and the strobe module knows the start of the last sequence only as
  * an estimate that is never early. With triggers exactly 250 ms apart, R14 (a) refuses a frame whose shutters open
  * some microseconds earlier than those of the frame before. First value: nobody measured the shutter jitter.
  */
 #define CAL_FRAME_PERIOD_US    255000u
-/* A calibration frame that is late by more than this is not triggered: the frames end (first value). */
+/* A calibration frame that is later than its due time by more than this is not triggered: the frames end (first
+ * value). */
 #define CAL_FRAME_LATE_MAX_US  62500u
+/* The sequencer starts a calibration sequence 250 ms plus this margin after the start of the last one, or later. */
+#define CAL_FLASH_MARGIN_US    1000u
+/* The longest time that the sequencer moves a calibration sequence for this. More: the frame gets no flash. */
+#define CAL_FLASH_WAIT_MAX_US  5000u
 
-_Static_assert(CAL_FRAME_PERIOD_US >= STROBE_CAL_PERIOD_MIN_US + 1000u,
+_Static_assert(CAL_FRAME_PERIOD_US >= STROBE_CAL_PERIOD_MIN_US + CAL_FLASH_MARGIN_US,
                "the calibration frames need a margin of 1000 us or more to R14 (a)");
 
 /* Texts that more than one place uses, or that only shot.c uses (the reasons of the 'cal' end record). */
@@ -33,6 +38,8 @@ _Static_assert(CAL_FRAME_PERIOD_US >= STROBE_CAL_PERIOD_MIN_US + 1000u,
 #define CAL_TEXT_NOT_READY  "The sequencer was not in READY with the closed ball gate."
 #define CAL_TEXT_LATE       "A calibration frame was more than 62500 us late."
 #define CAL_TEXT_REFUSED    "The strobe module refused the calibration flashes."
+/* The 'flash_error' of a frame whose sequence cal_flash_plan() does not permit. */
+#define CAL_TEXT_TOO_NEAR   "The calibration flashes would start less than 250 ms after the last calibration frame."
 
 /*
  * Section 11.3: the decision for the command 'calframes'. seq_idle: the sequencer is IDLE. seq_ready: it is READY
@@ -54,8 +61,24 @@ const char *cal_check_request(bool seq_idle, bool seq_ready, strobe_mode_t mode,
  */
 int64_t cal_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us);
 
-/* Section 11.3: the planned camera trigger of frame k (from 0): start_us + k x CAL_FRAME_PERIOD_US. */
-int64_t cal_frame_due_us(int64_t start_us, uint32_t k);
+/*
+ * Section 11.3: the due time of the camera trigger of frame k (from 0): its planned time start_us +
+ * k x CAL_FRAME_PERIOD_US, or CAL_FRAME_PERIOD_US after the real camera trigger of the last calibration frame of any
+ * command (have_last, last_camera_us), the later one. Thus a late frame moves the frames after it, two camera triggers
+ * are never less than CAL_FRAME_PERIOD_US apart, and no frame comes before its planned time.
+ */
+int64_t cal_frame_due_us(int64_t start_us, uint32_t k, bool have_last, int64_t last_camera_us);
 
-/* True if a frame with the planned time due_us is late by more than CAL_FRAME_LATE_MAX_US at now_us. */
+/* True if a frame with the due time due_us (cal_frame_due_us()) is late by more than CAL_FRAME_LATE_MAX_US at now_us. */
 bool cal_frame_too_late(int64_t due_us, int64_t now_us);
+
+/*
+ * Section 11.3: the start of the calibration sequence of a frame, in the form of watch_flash_plan(). nominal_us: the
+ * planned start from the camera timing (both shutters open + flash_delay_us, or the camera trigger + camera_delay_us).
+ * If a calibration sequence started at last_start_us (have_last true), the start must be at last_start_us + 250 ms +
+ * CAL_FLASH_MARGIN_US or later. If that is more than CAL_FLASH_WAIT_MAX_US after nominal_us, the frame gets no flash:
+ * returns false. Else returns true and *at_us is the later of the two times.
+ * This is not the protection: strobe_check_cal_flash() decides each sequence (R14).
+ * Preconditions: at_us is not NULL.
+ */
+bool cal_flash_plan(int64_t nominal_us, bool have_last, int64_t last_start_us, int64_t *at_us);

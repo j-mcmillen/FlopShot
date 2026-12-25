@@ -41,10 +41,10 @@ never changes the end of the arm time and never opens the ball gate. The simulat
 older protocols do not know the command and do not have its settings and records.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
-``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame`` and
-``watch_late_us``, and the session player (``player``, ``flopshot.sim.play``, task V2-T7) are
-not functions of the firmware. The simulator has no strobe: a watch flash is only a count and
-the ``lit`` argument of ``on_watch_frame``.
+``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
+``watch_late_us`` and ``cal_late_us``, and the session player (``player``,
+``flopshot.sim.play``, task V2-T7) are not functions of the firmware. The simulator has no
+strobe: a watch flash is only a count and the ``lit`` argument of ``on_watch_frame``.
 
 Protocol 3 follows the order of firmware 0.5.0 (controller link 8.6): at the start of an arm,
 after the lock-out, ``ball absent`` and the end of ``ball_hold_s`` the ``state`` record comes
@@ -250,6 +250,7 @@ class SimController:
         on_cal_frame: Callable[[int, int, int], None] | None = None,
         proto: int = PROTO,
         watch_late_us: Callable[[int], int] | None = None,
+        cal_late_us: Callable[[int], int] | None = None,
         stop_records_delay_s: float = STOP_RECORDS_DELAY_S,
         stop_shot_before_ack: bool = False,
         player: SessionPlayer | None = None,
@@ -275,6 +276,10 @@ class SimController:
         camera trigger of watch frame i. A frame later than a quarter period is skipped (as
         the firmware does): for example ``lambda i: 10**6 if i == 0 else 0`` drops frame 0.
 
+        ``cal_late_us``: a test hook (NOT A FIRMWARE FUNCTION): the lateness (us) of the
+        camera trigger of calibration frame i, from its due time. It moves the frames after
+        it. A frame later than 62500 us is not triggered and ends the frames.
+
         ``stop_records_delay_s``: the time from the ack of ``stop`` to the last records.
 
         ``stop_shot_before_ack``: if True, a ``stop`` during a shot sends its ``ack`` after
@@ -295,6 +300,7 @@ class SimController:
         self.on_watch_frame = on_watch_frame
         self.on_cal_frame = on_cal_frame
         self.watch_late_us = watch_late_us
+        self.cal_late_us = cal_late_us
         self.stop_records_delay_s = stop_records_delay_s
         self.stop_shot_before_ack = stop_shot_before_ack
         self.output = output
@@ -704,25 +710,35 @@ class SimController:
                 if run.triggered == run.frames:
                     self._end_cal(None)
                     return
-                due = run.start_us + run.triggered * cal.CAL_FRAME_PERIOD_US
-                if now < due:
+                # A late frame moves the frames after it (firmware cal_frame_due_us).
+                due = cal.frame_due_us(run.start_us, run.triggered, self._last_cal_camera_us)
+                hook = self.cal_late_us
+                late = 0
+                if hook is not None:
+                    with contextlib.suppress(Exception):
+                        late = max(0, int(hook(run.triggered)))
+                at = max(due + late, run.free_us)
+                if now < at:
                     return
-                if now - due > cal.CAL_FRAME_LATE_MAX_US:
+                if max(at, now - late) - due > cal.CAL_FRAME_LATE_MAX_US:
                     self._end_cal(cal.END_LATE)
                     return
-                self._cal_trigger(run, max(due, run.free_us))
+                self._cal_trigger(run, at)
                 continue
             if frame.flash_at_us is not None and not frame.decided:
                 if now < frame.flash_at_us:
                     return
                 frame.decided = True
-                frame.error = self._cal_flash(run, frame.flash_at_us)
+                if frame.near:  # firmware cal_flash_plan(): no flash, and the next frames come
+                    frame.error = cal.FLASH_NEAR
+                else:
+                    frame.error = self._cal_flash(run, frame.flash_at_us)
                 frame.fired = frame.error is None
             if now < frame.end_us:
                 return
             run.free_us = frame.end_us
             self._send_cal_frame(run)
-            if frame.error is not None:
+            if frame.error is not None and not frame.near:
                 self._end_cal(cal.END_REFUSED)
                 return
 
@@ -761,7 +777,13 @@ class SimController:
 
     def _cal_trigger(self, run: cal.CalRun, camera_us: int) -> None:
         run.frame = cal.begin_frame(
-            run, camera_us, self.settings, self.bank_mv, cameras=self.cameras, proto=self.proto
+            run,
+            camera_us,
+            self.settings,
+            self.bank_mv,
+            cameras=self.cameras,
+            proto=self.proto,
+            last_start_us=self._cal_starts[-1] if self._cal_starts else None,
         )
         run.triggered += 1
         self._last_cal_camera_us = camera_us
