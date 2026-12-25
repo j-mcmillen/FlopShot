@@ -17,7 +17,11 @@ gives a different value and ``read_calibration`` refuses it.
 a result with the status ``"refused"``, and a use with a rotation or an image size that is not
 the rotation or the size of the calibration (shot-record-format.md section 5.4: the frames of
 a camera with the rotation 180 are turned images; the lens data of the turned image is not the
-lens data of the image that is not turned).
+lens data of the image that is not turned). It also refuses cameras that are not the cameras of
+the calibration (``devices``, issue #422; the rules are in ``flopshot.calibration.devices``).
+
+``devices`` is an optional field of version 1: a file without it (made before issue #422) keeps
+its identifier, also when it is written again.
 """
 
 from __future__ import annotations
@@ -34,6 +38,13 @@ import numpy as np
 
 from flopshot.calibration.board import BoardSpec
 from flopshot.calibration.budget import StereoModel
+from flopshot.calibration.devices import (
+    DeviceCheck,
+    compare_devices,
+    devices_from_json,
+    devices_json,
+)
+from flopshot.cameras.identity import CameraIdentity
 
 FORMAT = "flopshot-camera-calibration"
 FORMAT_VERSION = 1
@@ -53,8 +64,8 @@ CAMERAS: tuple[str, str] = ("a", "b")
 
 
 class CalibrationMismatch(ValueError):
-    """A calibration was given for frames that it does not apply to (rotation, image size),
-    or a result that was refused."""
+    """A calibration was given for frames that it does not apply to (rotation, image size,
+    another camera), or a result that was refused."""
 
 
 class CalibrationFileError(ValueError):
@@ -334,6 +345,9 @@ class CalibrationResult:
     #: Free information about the pictures (for example the capture mode of the cameras).
     capture: dict[str, Any] = field(default_factory=dict)
     calibration_id: str = ""
+    #: The identity of camera A and of camera B at the pictures (None for a camera: it is not
+    #: known). None: the file has no such field (a file from before issue #422).
+    devices: dict[str, CameraIdentity | None] | None = None
 
     # ------------------------------------------------------------------ properties
 
@@ -366,9 +380,14 @@ class CalibrationResult:
         self,
         rotations: Mapping[str, int] | None = None,
         sizes: Mapping[str, tuple[int, int]] | None = None,
+        devices: Mapping[str, CameraIdentity | None] | None = None,
     ) -> None:
         """Raise ``CalibrationMismatch`` if the calibration does not apply to frames with these
-        rotations and sizes ``(width, height)`` (None: not checked)."""
+        rotations and sizes ``(width, height)`` from these cameras (None: not checked).
+        ``check_devices`` also gives the warnings about the cameras."""
+        problem = None if devices is None else self.check_devices(devices).problem
+        if problem is not None:
+            raise CalibrationMismatch(problem)
         for cam, value in (rotations or {}).items():
             if cam not in self.rotation:
                 continue
@@ -386,15 +405,21 @@ class CalibrationResult:
                     f"{lens.height_px} px, the frames are {w} x {h} px."
                 )
 
+    def check_devices(self, devices: Mapping[str, CameraIdentity | None]) -> DeviceCheck:
+        """Compare the cameras of the calibration with the present cameras
+        (``flopshot.calibration.devices.compare_devices``)."""
+        return compare_devices(self.devices, devices)
+
     def camera_calibration(
         self,
         rotations: Mapping[str, int] | None = None,
         sizes: Mapping[str, tuple[int, int]] | None = None,
+        devices: Mapping[str, CameraIdentity | None] | None = None,
     ) -> Any:
         """The ``CameraCalibration`` of the analysis (vision-design.md section 6.5).
 
         Raises ``CalibrationMismatch`` for a refused result, a result without the position of
-        camera B, or frames of another rotation or size (``check_frames``).
+        camera B, or frames of another rotation, size or camera (``check_frames``).
         """
         from flopshot.analysis.calibration import CameraCalibration, CameraModel
 
@@ -402,7 +427,7 @@ class CalibrationResult:
             raise CalibrationMismatch("the calibration was refused: " + _texts(self.refusals()))
         if self.stereo is None or set(self.cameras) != set(CAMERAS):
             raise CalibrationMismatch("the calibration has no position of camera B")
-        self.check_frames(rotations, sizes)
+        self.check_frames(rotations, sizes, devices)
         models = {
             cam: CameraModel(
                 fx_px=lens.fx_px,
@@ -427,7 +452,7 @@ class CalibrationResult:
 
     def document(self) -> dict[str, Any]:
         """The content of the file without ``calibration_id``."""
-        return {
+        doc: dict[str, Any] = {
             "format": FORMAT,
             "format_version": FORMAT_VERSION,
             "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
@@ -446,6 +471,9 @@ class CalibrationResult:
             "settings": dict(self.settings),
             "capture": dict(self.capture),
         }
+        if self.devices is not None:  # no field: an old file keeps its identifier
+            doc["devices"] = devices_json(self.devices)
+        return doc
 
     def json(self) -> dict[str, Any]:
         doc = self.document()
@@ -496,6 +524,7 @@ class CalibrationResult:
                 created_utc=str(data["created_utc"]),
                 capture=dict(data.get("capture") or {}),
                 calibration_id=cal_id,
+                devices=devices_from_json(data["devices"]) if "devices" in data else None,
             )
         except CalibrationFileError:
             raise

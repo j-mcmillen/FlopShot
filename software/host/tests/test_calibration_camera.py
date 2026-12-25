@@ -50,6 +50,7 @@ from flopshot.calibration.store import (
     set_active_camera_calibration,
     update_session_calibration_info,
 )
+from flopshot.cameras.identity import CameraIdentity
 from flopshot.link.clock import format_utc_us
 from flopshot.storage.model import (
     AppInfo,
@@ -82,11 +83,12 @@ class FakeStore:
         return self.values.get(key, defaultValue)
 
 
-def _exact(created: str = "2026-12-20T10:00:00.000000Z", rotation=None):
+def _exact(created: str = "2026-12-20T10:00:00.000000Z", rotation=None, devices=None):
     return exact_result(
         synthetic_camera_calibration(stereo_rig(0.25), calibration_id="truth"),
         rotation=rotation,
         created_utc=created,
+        devices=devices,
     )
 
 
@@ -636,7 +638,8 @@ def test_the_core_links_the_calibration_when_the_rotation_agrees(
 ) -> None:
     import core_rig
 
-    res = _exact(rotation={"a": 180, "b": 180})
+    devices = {c: CameraIdentity("usb-path", c) for c in ("a", "b")}  # those of _connect
+    res = _exact(rotation={"a": 180, "b": 180}, devices=devices)
     save_camera_calibration(res, home_store)
     rig = core_rig.Rig(tmp_path / "rig")
     _connect(rig, "a", {**(rig.frames.settings("a") or {}), "rotation": 180})
@@ -645,10 +648,13 @@ def test_the_core_links_the_calibration_when_the_rotation_agrees(
     assert not [m for m in rig.messages("warning") if "calibration" in m.lower()]
 
     # Camera B connects later with another rotation: the warning says that the link stays
-    # and that the analysis refuses the records of the other rotation.
+    # and what the live analysis and flopshot-analyse do with the records of the other
+    # rotation (issue #411).
     _connect(rig, "b", {**(rig.frames.settings("b") or {}), "rotation": 0})
     (warning,) = [m for m in rig.messages("warning") if "does not apply" in m]
     assert "camera B" in warning and "the link stays" in warning
+    assert "live analysis uses the nominal calibration" in warning
+    assert "flopshot-analyse gives a failed result" in warning
 
 
 def test_the_core_gives_the_reason_when_the_active_calibration_cannot_be_read(

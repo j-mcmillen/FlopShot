@@ -61,6 +61,7 @@ from flopshot.blasthreads import one_blas_thread
 from flopshot.calibration.board import BoardSpec
 from flopshot.calibration.budget import StereoModel, effects
 from flopshot.calibration.detect import DEFAULT_DETECT, Detection, DetectSettings, detect_board
+from flopshot.calibration.devices import names_text
 from flopshot.calibration.result import (
     CAMERAS,
     CalibrationResult,
@@ -70,6 +71,7 @@ from flopshot.calibration.result import (
     Reason,
     StereoResult,
 )
+from flopshot.cameras.identity import CameraIdentity
 from flopshot.rotation import angle_deg, skew
 
 #: The distortion models: the name and the flags of OpenCV. The analysis takes 5 coefficients
@@ -558,6 +560,7 @@ def calibrate(
     exclude: Iterable[str] = (),
     capture: Mapping[str, Any] | None = None,
     jackknife: bool = True,
+    devices: Mapping[str, CameraIdentity | None] | None = None,
 ) -> CalibrationResult:
     """The camera calibration from the detections of the pictures (see the module text).
 
@@ -565,6 +568,9 @@ def calibrate(
     ``exclude``: the names of pictures that the calculation must not use (an outlier that the
     user removed). ``jackknife`` False: no uncertainty of the position of camera B and of the
     shot values (faster; the status then has the warning ``no_uncertainty``).
+    ``devices``: the identity of each camera at the pictures. A camera with None (or not there)
+    gives the warning ``no_camera_identity``. ``devices`` None: the result has no field
+    ``devices`` and no warning (for pictures that have no camera, for example synthetic data).
 
     The calculation uses one BLAS thread (``flopshot.blasthreads``): the matrices are small.
     """
@@ -879,6 +885,19 @@ def calibrate(
             )
         )
 
+    unknown = [c for c in CAMERAS if devices is not None and devices.get(c) is None]
+    if unknown:
+        reasons.append(
+            Reason(
+                "warning",
+                "no_camera_identity",
+                f"the pictures have no identity of {names_text(unknown)}: the app cannot check "
+                "later that camera A and camera B did not change places. Take the pictures with "
+                "flopshot-calibrate capture",
+                camera=unknown[0] if len(unknown) == 1 else None,
+            )
+        )
+
     status = "ok"
     if any(r.level == "refuse" for r in reasons):
         status = "refused"
@@ -900,6 +919,7 @@ def calibrate(
         settings=settings.json(),
         created_utc=when.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         capture=capture_out,
+        devices=None if devices is None else {c: devices.get(c) for c in CAMERAS},
     )
     return result.with_identifier()
 

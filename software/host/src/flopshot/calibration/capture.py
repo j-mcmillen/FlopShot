@@ -26,9 +26,10 @@ new frame (some camera modes repeat a frame). The two latest frames must also be
 **The folder.** ``<name>_a.png`` and ``<name>_b.png`` for each picture (8-bit grey PNG, the
 frames as the camera layer gave them, after the rotation); the capture command uses the names
 ``pair_0001``, ``pair_0002`` and so on. A picture that only one camera has is one file. The
-file ``capture.json`` records the board, the rotation, the optics state, the camera settings
-and the time of each frame. The ``solve`` command reads such a folder; it also reads a folder
-of pictures from another program if the file names follow the rule.
+file ``capture.json`` records the board, the rotation, the optics state, the camera settings,
+the identity of each camera (``devices``) and the time of each frame. The ``solve`` command
+reads such a folder; it also reads a folder of pictures from another program if the
+file names follow the rule.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ import numpy as np
 
 from flopshot.calibration.board import BoardSpec
 from flopshot.calibration.detect import DEFAULT_DETECT, Detection, DetectSettings, detect_board
+from flopshot.calibration.devices import devices_from_json, devices_json
 from flopshot.calibration.guidance import (
     DEFAULT_GUIDANCE,
     Guidance,
@@ -57,6 +59,7 @@ from flopshot.calibration.guidance import (
 )
 from flopshot.calibration.result import CAMERAS, Optics, rotation_from_json
 from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
+from flopshot.cameras.identity import CameraIdentity
 
 CAPTURE_FILE = "capture.json"
 CAPTURE_FORMAT = "flopshot-calibration-pictures"
@@ -313,7 +316,7 @@ class PictureFolder:
 def read_capture_info(folder: Path) -> dict[str, Any]:
     """The content of ``capture.json`` of a folder, or an empty dict. Raises ``ValueError``
     with a clear text for a file that is not valid: not JSON, another format, a rotation that
-    is not 0 or 180, or board numbers that are missing or not valid."""
+    is not 0 or 180, or board numbers or camera identities that are not valid."""
     path = Path(folder) / CAPTURE_FILE
     if not path.is_file():
         return {}
@@ -333,7 +336,21 @@ def read_capture_info(folder: Path) -> dict[str, Any]:
             BoardSpec.from_json(data["board"])
         except ValueError as exc:
             raise ValueError(f"{path}: {exc}") from exc
+    if "devices" in data:
+        try:
+            devices_from_json(data["devices"])
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
     return data
+
+
+def capture_devices(info: Mapping[str, Any]) -> dict[str, CameraIdentity | None]:
+    """The identity of each camera in ``capture.json`` (its content ``info``). A folder without
+    this information (pictures from another program, an old file) gives None for each camera:
+    the calculation then adds the warning ``no_camera_identity``."""
+    if "devices" not in info:
+        return {c: None for c in CAMERAS}
+    return devices_from_json(info["devices"])
 
 
 #: A 16-bit picture whose largest value is less than this is read as almost black: the hint
@@ -465,9 +482,11 @@ def capture_info(
     optics: Optics,
     cameras: Mapping[str, Mapping[str, Any]] | None = None,
     note: str = "",
+    devices: Mapping[str, CameraIdentity | None] | None = None,
 ) -> dict[str, Any]:
-    """The information of ``capture.json`` (without the list of the pictures)."""
-    return {
+    """The information of ``capture.json`` (without the list of the pictures). ``devices``: the
+    identity of each camera from the camera layer (None: the field is not written)."""
+    info: dict[str, Any] = {
         "board": board.json(),
         "rotation": {c: int(v) for c, v in sorted(rotation.items())},
         "optics": optics.json(),
@@ -475,6 +494,9 @@ def capture_info(
         "camera_settings": {c: dict(v) for c, v in sorted((cameras or {}).items())},
         "note": note,
     }
+    if devices is not None:
+        info["devices"] = devices_json(devices)
+    return info
 
 
 __all__ = [
@@ -485,6 +507,7 @@ __all__ = [
     "CaptureSettings",
     "CaptureStep",
     "PictureFolder",
+    "capture_devices",
     "capture_info",
     "frame_image",
     "motion_px",
