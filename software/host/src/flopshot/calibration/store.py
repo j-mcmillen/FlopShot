@@ -724,12 +724,21 @@ def select_session_calibration_for_time(
 
 
 class RealCalibrationProvider:
-    """``CalibrationProvider`` for real sessions stored on disk (V3-T2, V3-T5, V3-T7)."""
+    """``CalibrationProvider`` for real sessions stored on disk (V3-T2, V3-T5, V3-T7).
 
-    def __init__(self, calibration_root: Path | None = None) -> None:
+    ``cache`` True (``flopshot-analyse``: the session does not change during the run): the
+    provider reads the session calibrations of a session and each camera calibration one time,
+    and it also keeps "not in the store". ``cache`` False (the live analysis, issue #411: the
+    app makes calibrations during the session): the provider keeps nothing. It reads the
+    session calibrations and the camera calibration again for each record, thus a new, a
+    removed or a changed file applies to the next record (the camera file is some kilobytes).
+    """
+
+    def __init__(self, calibration_root: Path | None = None, *, cache: bool = True) -> None:
         #: The store. None: the store of the data root of each session (the folder above the
         #: session folder, ``calibration_root_for``), as the app uses it (review F9 of #202).
         self.calibration_root = Path(calibration_root) if calibration_root is not None else None
+        self.cache = cache
         self._cam_cache: dict[tuple[Path, str], CalibrationResult | None] = {}
         # The warnings about the cameras that are in the log already (one time each).
         self._device_warnings: set[tuple[str | None, str, str | None]] = set()
@@ -752,14 +761,16 @@ class RealCalibrationProvider:
             return None
         base = root if root is not None else (self.calibration_root or default_calibration_root())
         key = (base, calibration_id)
-        if key not in self._cam_cache:
-            path = camera_calibration_file(calibration_id, base)
-            if path.is_file():
-                self._cam_cache[key] = load_calibration_result(calibration_id, base)
-            else:
-                log.warning("the camera calibration %s is not in the store", calibration_id)
-                self._cam_cache[key] = None
-        return self._cam_cache[key]
+        if self.cache and key in self._cam_cache:
+            return self._cam_cache[key]
+        result: CalibrationResult | None = None
+        if camera_calibration_file(calibration_id, base).is_file():
+            result = load_calibration_result(calibration_id, base)
+        else:
+            log.warning("the camera calibration %s is not in the store", calibration_id)
+        if self.cache:
+            self._cam_cache[key] = result
+        return result
 
     def _camera_calibration(
         self, calibration_id: str | None, record: ShotRecord, root: Path | None = None
@@ -784,20 +795,22 @@ class RealCalibrationProvider:
 
     def _session_calibrations(self, session: SessionData) -> list[SessionCalibration]:
         key = Path(session.folder)
-        if key not in self._sc_cache:
-            loaded = load_session_calibrations(key)
-            if not loaded:
-                raw = session.info.extra.get("session_calibrations")
-                if isinstance(raw, list):
-                    for item in raw:
-                        if isinstance(item, Mapping):
-                            try:
-                                loaded.append(session_calibration_from_json(item))
-                            except Exception:
-                                continue
-            loaded.sort(key=lambda s: (s.created_utc, s.session_calibration_id))
+        if self.cache and key in self._sc_cache:
+            return self._sc_cache[key]
+        loaded = load_session_calibrations(key)
+        if not loaded:
+            raw = session.info.extra.get("session_calibrations")
+            if isinstance(raw, list):
+                for item in raw:
+                    if isinstance(item, Mapping):
+                        try:
+                            loaded.append(session_calibration_from_json(item))
+                        except Exception:
+                            continue
+        loaded.sort(key=lambda s: (s.created_utc, s.session_calibration_id))
+        if self.cache:
             self._sc_cache[key] = loaded
-        return self._sc_cache[key]
+        return loaded
 
     @staticmethod
     def _record_utc(record: ShotRecord) -> datetime | None:
@@ -809,17 +822,45 @@ class RealCalibrationProvider:
                 return None
         return None
 
-    def calibration(
-        self, session: SessionData, record_dir: Path, record: ShotRecord
-    ) -> RecordCalibration:
+    def selection(
+        self, session: SessionData, record: ShotRecord | None
+    ) -> tuple[SessionCalibration | None, str | None]:
+        """The newest session calibration at the time of ``record`` (also one with the status
+        ``"fail"``: ``applicable_session_calibration`` decides if it applies), and the
+        identifier of the camera calibration: that of the session calibration, else that of
+        ``session.json``, else None. ``record`` None: the newest session calibration, as the
+        next record gets it."""
         scals = self._session_calibrations(session)
-        scal = select_session_calibration_for_time(scals, self._record_utc(record))
-        cid = (
-            scal.calibration_id
-            if scal is not None
-            else read_session_calibration_id(session.info.extra)
-        )
-        cam_cal = self._camera_calibration(cid, record, self.store_for(Path(session.folder)))
+        utc = None if record is None else self._record_utc(record)
+        scal = select_session_calibration_for_time(scals, utc)
+        if scal is not None:
+            return scal, scal.calibration_id
+        return None, read_session_calibration_id(session.info.extra)
+
+    def stored_camera_calibration(
+        self,
+        session: SessionData,
+        calibration_id: str | None,
+        rotations: Mapping[str, int] | None = None,
+        sizes: Mapping[str, tuple[int, int]] | None = None,
+    ) -> CameraCalibration | None:
+        """The camera calibration without a record, or None if it is not in the store. It raises
+        as ``calibration``. ``rotations`` and ``sizes``: what the caller knows about the frames
+        (None, or a camera that is not there: not checked)."""
+        result = self._camera_result(calibration_id, self.store_for(Path(session.folder)))
+        return None if result is None else result.camera_calibration(rotations, sizes)
+
+    def selected_calibration(
+        self,
+        session: SessionData,
+        record_dir: Path,
+        record: ShotRecord,
+        scal: SessionCalibration | None,
+        calibration_id: str | None,
+    ) -> RecordCalibration:
+        """The calibration values of ``record`` for a result of ``selection``."""
+        root = self.store_for(Path(session.folder))
+        cam_cal = self._camera_calibration(calibration_id, record, root)
         mv = load_record_movement(record_dir)
         if mv is None and scal is not None:
             mv = MovementStatus("not_run", session_calibration_id=scal.session_calibration_id)
@@ -830,3 +871,9 @@ class RealCalibrationProvider:
             session_calibration=scal,
             movement=mv,
         )
+
+    def calibration(
+        self, session: SessionData, record_dir: Path, record: ShotRecord
+    ) -> RecordCalibration:
+        scal, cid = self.selection(session, record)
+        return self.selected_calibration(session, record_dir, record, scal, cid)

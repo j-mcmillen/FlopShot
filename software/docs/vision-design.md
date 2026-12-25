@@ -347,6 +347,8 @@ Tasks V3-T6 and V3-T7 give the movement check and the flag in each record. The a
 | `movement` | text | `"not_moved"`: the check found no turn and no tilt after the session calibration. `"moved"`: the check found a turn or a tilt. `"not_known"`: the frames did not show a background. `"not_run"`: no check was done for this record. |
 | `session_calibration_id` | text or `None` | The session calibration that the check used as its reference |
 
+In the app, the movement check of a record and the live analysis of that record run in different threads. The live analysis of a record starts after its movement check is settled, with a time limit (owner decision of 25 December 2026, issue #411; [capture app design](capture-app-design.md), section 16.1). Thus the first record after a movement has `"moved"`. At the time limit the record goes to the live analysis without the check. The live analysis uses `"not_run"` if `movement.json` is still not there when it reads the record. A later replay reads a `movement.json` that came after that, and its result can be different.
+
 ### 6.8 Movement check method
 
 Task V3-T6 (issue #80), `flopshot.calibration.movement`. The check compares the background of a frame with light (a watch frame or the first frame of a shot) with the reference frames of the session calibration.
@@ -2181,13 +2183,16 @@ A spin rate from the model has more than 3 targets (30 %) in 27 of 48 values of 
 
 ### 11.1 Which calibration applies
 
-- **Camera calibration.** The calibration with the `calibration_id` that the session and the record give (task V3-T2). The analysis uses the lens data of each camera (section 8.3) and the position of camera B (`R_unit_cam_b`, `t_unit_cam_b`). With a session calibration, the analysis uses `t_unit_cam_b` of the session calibration (section 6.6).
+- **Camera calibration.** The calibration with the `calibration_id` that the session calibration of the record names (the newest one before the record, the next rule). If there is no session calibration before the record, the calibration with the `calibration_id` of the session (task V3-T2). Thus the two calibrations agree: the aim and the level of a session calibration were calculated with the lens data of the camera calibration that it names. The analysis uses the lens data of each camera (section 8.3) and the position of camera B (`R_unit_cam_b`, `t_unit_cam_b`). With a session calibration, the analysis uses `t_unit_cam_b` of the session calibration (section 6.6).
 - **Session calibration.** The newest session calibration of the session with `created_utc` before the record. A session calibration after the record does not apply to it in the first version (owner decision).
   - If that session calibration has the status `"fail"`, no session calibration applies to the record. The analysis does not use an older one, because the unit can have moved.
-  - If it used a different `calibration_id` than the record, no session calibration applies. The analysis writes a warning in the log.
+  - If it used a different `calibration_id` than the camera calibration that the analysis gets, no session calibration applies. The analysis writes a warning in the log. With the rule for the camera calibration above this does not occur for the stored calibrations.
+  - When a new camera calibration becomes the calibration of the session after a session calibration, the app solves the session calibration again with the new camera calibration, if it can (owner decision of 25 December 2026, issue #411; [capture app design](capture-app-design.md), section 16.1). The result is a new session calibration, and the two rules above select it for the next records. If the app cannot do this, a warning tells the user to do the session calibration again.
 - **Movement status.** The value of the record (section 6.7), relative to the session calibration that applies.
 
 The analysis result records `calibration_id`, `session_calibration_id`, `level_reference` and `pointing_sigma_deg` (section 8.9).
+
+The live analysis (section 12.3) and `flopshot-analyse` (section 12.4) use these rules for each record. They are different when the camera calibration cannot be used for the record (another rotation or image size, a refused calibration, or a damaged file). `flopshot-analyse` gives a failed result with the message. The live analysis uses no calibration for that record (section 11.4), and the app shows a warning (owner decision of 25 December 2026, issue #411).
 
 ### 11.2 What the analysis uses from the session calibration
 
@@ -2318,8 +2323,8 @@ The time of the steps for one full-size shot (task V4-T4, one CPU thread of the 
 
 The code is `flopshot.core.analysis` (`LiveAnalysis`). [The capture app design](capture-app-design.md), section 16.1, gives the full rules (the queue limits, the session end, the warm-up of the spin step).
 
-1. The live analysis is not a consumer of the completed record. The core calls `LiveAnalysis.submit` in the core thread when the storage writer finished the shot record on the disk (`WriteResult` `WRITTEN`). `submit` puts the job in a queue and returns at once.
-2. One analysis thread (`core-live-analysis`) takes the jobs from the queue. It reads the record from the disk (`flopshot.storage.reader`) and runs the same steps as `flopshot-analyse` (`record_input`, `analyse_record`, `to_json`). Thus it uses the labels of the record as they are on the disk at that time. A later change of the labels does not change this result. A replay gives a new result file.
+1. The live analysis is not a consumer of the completed record. The core calls `LiveAnalysis.submit` in the core thread when the storage writer finished the shot record on the disk (`WriteResult` `WRITTEN`) and the movement check of the record is settled (section 6.7). `submit` puts the job in a queue and returns at once.
+2. One analysis thread (`core-live-analysis`) takes the jobs from the queue. It selects the calibration of the record (section 11.1; a session with the synthetic mark uses the synthetic calibration). A session calibration that is made during the session is used from the next shot; a new camera calibration is used from the next shot if the session has no session calibration, else after the app solved the session calibration again (section 11.1). It reads the record from the disk (`flopshot.storage.reader`) and runs the same steps as `flopshot-analyse` (`record_input`, `analyse_record`, `to_json`). Thus it uses the labels of the record as they are on the disk at that time. A later change of the labels does not change this result. A replay gives a new result file.
 3. The analysis thread gives the write to the storage writer as a task (`submit_task`). The writer writes the file with `flopshot.storage.results.write_analysis_file`. Thus the storage writer, which has the session lock, is the only writer of the session folder. No program writes into a `.partial` folder. If the app stops first, the record has no result file, and the replay tool does the analysis again.
 4. The file is `analysis.json` with `origin` `"live"` (shot record format, section 12). After an exception, or for a record that cannot be read, the analysis gives a failed result (`result` `"failed"`, the reason in `error`).
 5. The output (OpenGolfSim) and the user interface get the result only after `analysis.json` is on the disk (owner decision). The writer gives the result of the task to the core, and the core gives the event `AnalysisWritten`. The user interface changes it to a Qt signal in `flopshot.ui`, not in `flopshot.analysis`.
