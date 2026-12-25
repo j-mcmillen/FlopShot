@@ -337,6 +337,18 @@ def test_a_value_that_no_flag_explains(session):
     assert r.first_failed == m.FIT and fails(r) == ["value:vla_deg"]
 
 
+def test_a_value_that_is_missing_beside_a_value_that_exists(session):
+    """The fit had ball images: it gave the launch angle. The ball speed is then a fail, not a
+    step without data."""
+    shot = tr.estimated("vla_deg") | {"ball_speed_mps": rig.value_object(None)}
+    one_camera = {"cameras_used": ["a"], "quality": tr.quality(tr.flag("one_camera", value="a"))}
+    no_radar = {"radar_ball_difference": None, "radar_club_difference": None}
+    tr.shot_with_result(session, result="partial", shot=shot, comparison=no_radar, **one_camera)
+    r = one(session)
+    assert r.first_failed == m.ASSOCIATION and states(r)[m.FIT] == m.FAIL
+    assert "value:ball_speed_mps" in fails(r)
+
+
 def test_a_failed_result_that_no_flag_explains(session):
     tr.shot_with_result(session, result="failed", error="The analysis gave no value. Why.")
     r = one(session)

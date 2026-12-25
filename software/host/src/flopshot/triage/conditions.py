@@ -1,7 +1,8 @@
 """The "complete when" lines of the critical path, stages 3, 4 and 5 (issue #420).
 
 ``evaluate`` examines one session and ``evaluate_set`` a set of sessions. The module reads only
-the model (``flopshot.triage.model``): it opens no file.
+the model (``flopshot.triage.model``): it opens no file. ``software/docs/triage-report.md``
+(section 6) has the same rules for the user: change the two together.
 
 General rules
 -------------

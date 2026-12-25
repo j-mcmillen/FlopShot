@@ -3,7 +3,8 @@
 ``triage_session`` reads a session folder and gives a ``SessionTriage`` (``triage.model``):
 the facts of each record, the state of each step of ``model.STEPS``, the first failed step and
 the ranked causes. It only reads. It does not write into the session folder, it sends nothing,
-and it does not read ``truth.json``.
+and it does not read ``truth.json``. ``software/docs/triage-report.md`` (sections 4 and 5) has
+the same rules for the user: change the two together.
 
 Sources of the facts: ``storage.reader``, the best analysis result (``dataset.comparison``:
 the full check of the fields and the notes of the files that do not count), ``core.counts``
@@ -774,7 +775,7 @@ class _ShotJudge(_Judge):
                 "uncertainty is possibly above the limit."
             )
             self.add(m.FIT, _FAIL, f"value:{key}", text, "analysis", facts.uncertainty)
-        if "none" in status.values():
+        if "none" in status.values() and not open_keys:
             self.not_known((m.FIT,), "There are no ball images that the fit can use.")
         elif any(s != "measured" for s in status.values()):
             text = "The fit gave the values. They are only estimated because of another step."

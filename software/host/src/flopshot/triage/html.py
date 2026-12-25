@@ -788,7 +788,8 @@ def _sessions_table(sessions: Sequence[_Session]) -> str:
         most = max(STEPS, key=groups.count) if groups else None
         text = "-" if most is None else f"{_step_title(most)} ({groups.count(most)})"
         rows.append(
-            f'<tr><th scope="row"><a href="#{s.anchor}">{_t(_session_title(s.data))}</a></th>'
+            f'<tr><th scope="row"><a href="#{s.anchor}">{_t(_session_title(s.data))}</a>'
+            f"<br><code>{_t(_folder_name(s.data.folder))}</code></th>"
             f"<td>{_t(s.data.start_utc or '-')}</td>"
             f'<td class="num">{len(s.data.records)}</td><td class="num">{states[FAIL]}</td>'
             f'<td class="num">{states[PASS]}</td><td class="num">{states[NOT_KNOWN]}</td>'
