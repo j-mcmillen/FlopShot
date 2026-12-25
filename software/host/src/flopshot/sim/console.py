@@ -11,7 +11,7 @@ give text and send nothing.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,6 +22,10 @@ LINE_TOO_LONG = "Refused: The line is longer than 127 characters."
 BAD_REQUEST = "Refused: A request must be '@<number> <command>' with a number from 1 to 999999."
 NO_COMMAND = "Refused: The request has no command."
 UNKNOWN_COMMAND = "Refused: The command '%s' is not known. Type 'help'."
+#: The options of ``help`` (ESP-IDF 5.5, components/console/commands.c): one time, 0 or 1.
+_HELP_VERBOSE = re.compile(r"(?:^| )(?:-v ?|--verbose[ =])[01](?= |$)")
+#: The console text of ``help`` with a wrong argument (a text of the simulator).
+HELP_WRONG = "help: The arguments are not correct. Type 'help' for the commands."
 
 #: cmdreq.h: the longest line, the longest word of the field ``cmd``, and the limits of the field
 #: ``text`` of the ``ack`` record: its characters, and its characters after the JSON escapes.
@@ -108,6 +112,17 @@ BENCH_DROP_PERCENT = 15
 _REQUEST = re.compile(r"@([0-9]{1,6})(?: +(.*)|)", re.S)
 
 
+#: The control characters that the line reader ignores (cmdreq.c ``edit``), for example a tab. Not
+#: here: the line ends, and the keys of the line editor that the simulator does not have (Ctrl-C,
+#: backspace, ESC and DEL).
+_IGNORED = re.compile(r"[\x00-\x02\x04-\x07\t\x0b\x0c\x0e-\x1a\x1c-\x1f]")
+
+
+def without_ignored(line: str) -> str:
+    """The line as the line reader of the firmware keeps it: a tab is not a space."""
+    return _IGNORED.sub("", line)
+
+
 def read_line(line: str) -> tuple[int | None, str]:
     """The request number and the command of a line (cmdreq.c ``cmdreq_parse``). The number is
     None for a line of a person (no ``@``) and 0 for a request that is not correct. The command
@@ -116,6 +131,12 @@ def read_line(line: str) -> tuple[int | None, str]:
         return None, line
     m = _REQUEST.fullmatch(line)
     return (int(m.group(1)), m.group(2) or "") if m else (0, "")
+
+
+def help_ok(args: list[str], names: Collection[str]) -> bool:
+    """The result of ``help``: at most one name, and it must be a command."""
+    rest = _HELP_VERBOSE.sub("", " ".join(args), count=1).split()
+    return not rest or (len(rest) == 1 and rest[0] in names)
 
 
 def ack_text(answer: str) -> str:

@@ -1008,6 +1008,7 @@ class SimController:
                         self._console_active = False
 
     def _handle(self, line: str) -> None:
+        line = console.without_ignored(line)
         # Firmware cmdline.c line_done(): of a line that is too long, only the first 127
         # characters are read, for the request number.
         req, command = console.read_line(line[:MAX_LINE])
@@ -1104,7 +1105,15 @@ class SimController:
     def _do(self, command: str) -> _Result:
         words = command.split()
         name, args = words[0], words[1:]
-        handler = {
+        handler = self._handlers().get(name)
+        if handler is None:
+            if name in FIRMWARE_COMMANDS:
+                return _Result(False, FIRMWARE_ONLY % name)
+            return _Result(False, console.UNKNOWN_COMMAND % name[: console.MAX_WORD])
+        return handler(args)
+
+    def _handlers(self) -> dict[str, Callable[[list[str]], _Result]]:
+        return {
             "info": self._cmd_info,
             "ready": self._cmd_ready,
             "stop": self._cmd_stop,
@@ -1119,12 +1128,7 @@ class SimController:
             "help": self._cmd_help,
             "ball": self._cmd_ball,
             "calframes": self._cmd_calframes,
-        }.get(name)
-        if handler is None:
-            if name in FIRMWARE_COMMANDS:
-                return _Result(False, FIRMWARE_ONLY % name)
-            return _Result(False, console.UNKNOWN_COMMAND % name[: console.MAX_WORD])
-        return handler(args)
+        }
 
     def _cmd_info(self, args: list[str]) -> _Result:
         if args:
@@ -1137,7 +1141,15 @@ class SimController:
         )
 
     def _cmd_help(self, args: list[str]) -> _Result:
-        """The list goes to the console, not into the ``ack`` (controller link 7.10)."""
+        """The list goes to the console, not into the ``ack`` (controller link 7.10). ``ok`` is
+        false for a wrong argument (ESP-IDF 5.5, components/console/commands.c)."""
+        names = {*self._handlers(), *FIRMWARE_COMMANDS}
+        if self.proto < 6:
+            names.discard("calframes")
+        if self.proto < 3:
+            names.discard("ball")
+        if not console.help_ok(args, names):
+            return _Result(False, "", console=console.HELP_WRONG)
         return _Result(
             True,
             "",
