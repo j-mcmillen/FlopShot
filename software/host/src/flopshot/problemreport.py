@@ -34,6 +34,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from flopshot.secretnames import (
+    SECRET_TEXT,
+    has_secret_name,
+    is_secret_name,
+    looks_like_json,
+    without_secrets,
+)
 from flopshot.storage import names
 from flopshot.storage.fileio import json_text, rename_with_retry
 from flopshot.storage.model import AppInfo
@@ -57,7 +64,6 @@ DEFAULT_RUNS = 3
 
 USER_TEXT = "<user>"
 HOME_TEXT = "<home>"
-SECRET_TEXT = "<set>"
 COMPUTER_TEXT = "computer"
 LOCATION_TEXT = "<location>"
 
@@ -124,11 +130,6 @@ _CODE_KEYS = frozenset(
         "type",
         "verdict",
     ]  # t: controller lines
-)
-_SECRET_KEY_RE = re.compile(
-    r"api[_\- ]?key|access[_\- ]?key|private[_\- ]?key|passw|passphrase|secret|credential"
-    r"|token(?!s)|authori[sz]ation",
-    re.IGNORECASE,
 )
 #: The text is changed in blocks of this length: one call of ``re`` keeps the Python lock, and
 #: a long call would stop the window.
@@ -433,7 +434,7 @@ class Scrubber:
     def _value(self, text: str, key: str, label_field: str) -> str:
         if not text:
             return text
-        if _SECRET_KEY_RE.search(key):
+        if is_secret_name(key):
             return SECRET_TEXT
         if key == "computer":
             return COMPUTER_TEXT
@@ -445,11 +446,11 @@ class Scrubber:
             return self._player_field(text)
         if key in _CODE_KEYS:
             return self._paths.sub(self._replace, text)
-        if text[0] in "{[":  # a setting that is a JSON text itself
+        if looks_like_json(text):  # a setting that is a JSON text itself
             try:
                 json.loads(text)
             except (ValueError, RecursionError):
-                return self.text(text)
+                return SECRET_TEXT if has_secret_name(text) else self.text(text)
             return self.json_text(text)
         return self.text(text)
 
@@ -568,22 +569,6 @@ def _players_of_settings(settings: Mapping[str, object] | None) -> list[str]:
         elif isinstance(value, list | tuple):
             found += [str(v) for v in value]
     return _unique(found)
-
-
-def _without_secrets(value: object, found: list[str], key: str = "") -> object:
-    """A copy with ``<set>`` for each value that can be a secret; ``found`` gets the secrets."""
-    if key and _SECRET_KEY_RE.search(key) and value not in (None, "", b"", False):
-        if not isinstance(value, bool):
-            found.append(value if isinstance(value, str) else str(value))
-        return SECRET_TEXT
-    if isinstance(value, Mapping):
-        return {str(k): _without_secrets(v, found, str(k)) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [_without_secrets(v, found) for v in value]
-    if isinstance(value, str) and value[:1] in ("{", "["):
-        with contextlib.suppress(ValueError, RecursionError):
-            _without_secrets(json.loads(value), found)  # Scrubber._value changes the text
-    return value
 
 
 # ================================================================== sessions, records, logs
@@ -828,7 +813,7 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
                 serials.setdefault(serial, _camera_label(camera, index))
 
     secrets: list[str] = []
-    settings = _without_secrets(dict(options.settings or {}), secrets)
+    settings = without_secrets(dict(options.settings or {}), found=secrets)
     if isinstance(settings, dict) and settings.get("location"):
         settings["location"] = LOCATION_TEXT
     computers = [computer_name()] if options.computers is None else list(options.computers)

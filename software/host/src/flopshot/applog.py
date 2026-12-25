@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import contextlib
 import faulthandler
-import json
 import logging
 import os
 import platform
@@ -31,6 +30,8 @@ from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
+
+from flopshot import secretnames
 
 #: The files of all the runs in the log folder: the log files, their old parts, the fault files.
 LOG_FILE_GLOB = "flopshot-*.log*"
@@ -51,10 +52,6 @@ UNEXPECTED = "flopshot.unexpected"
 DEBUG_LOGGERS = ("flopshot", "qt")
 
 _RUN_FILE = re.compile(r"flopshot-(\d{8}T\d{6}Z)-p(\d+)(\.fault)?\.log(?:\.(\d+))?")
-_SECRET_NAME = re.compile(
-    r"api.?key|access.?key|private.?key|(^|[^a-z])key$|passw|passphrase|secret|token|credential",
-    re.IGNORECASE,
-)
 
 _current: AppLog | None = None
 
@@ -246,26 +243,11 @@ def _safe_repr(value: object) -> str:
 
 
 def without_secrets(values: Mapping[str, object]) -> dict[str, object]:
-    """The values, with ``<set>`` or ``<not set>`` for each key whose name tells an API key, a
-    password or a token. Mappings and JSON texts in the values are examined too: the settings
-    store keeps some settings as a JSON text."""
-    return {str(k): _without_secret(str(k), v) for k, v in values.items()}
-
-
-def _without_secret(name: str, value: object) -> object:
-    if _SECRET_NAME.search(name):
-        return "<set>" if value else "<not set>"
-    if isinstance(value, Mapping):
-        return without_secrets(value)
-    if isinstance(value, list | tuple):
-        return [_without_secret("", item) for item in value]
-    if isinstance(value, str) and value.lstrip()[:1] in ("{", "["):
-        try:
-            inner = json.loads(value)
-        except (ValueError, RecursionError):
-            return value
-        return json.dumps(_without_secret("", inner), ensure_ascii=False)
-    return value
+    """The values, with ``<set>`` or ``<not set>`` for each key whose name tells a secret
+    (``flopshot.secretnames``, the same rule as the problem report)."""
+    return {
+        str(k): secretnames.without_secrets(v, str(k), empty="<not set>") for k, v in values.items()
+    }
 
 
 def _header_lines(level: str, header: Mapping[str, object]) -> list[str]:
