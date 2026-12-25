@@ -174,7 +174,7 @@ def solve_picture_folder(
     calibration. Raises ValueError for a folder that is not valid.
     """
     from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec, read_board
-    from flopshot.calibration.capture import read_capture_info, read_folder
+    from flopshot.calibration.capture import capture_devices, read_capture_info, read_folder
     from flopshot.calibration.result import Optics, write_calibration
     from flopshot.calibration.solve import calibrate_images
     from flopshot.cameras.rotation import check_rotation
@@ -219,6 +219,7 @@ def solve_picture_folder(
         rotation=rotations,
         optics=optics if optics is not None else Optics(),
         capture=capture,
+        devices=capture_devices(info),
         jackknife=jackknife,
     )
     result = result.with_identifier()
@@ -494,11 +495,14 @@ class CalibrationWindow(QDialog):
             "1. Put the 4-ball calibration fixture on the mat within 0.50 m to 0.70 m, "
             "pointed along the target line.\n"
             "2. Check if you made the mat level with the fixture spirit level.\n"
-            "3. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
+            "3. The cameras must be in the trigger mode (start option --camera-mode trigger). "
+            "The session calibration needs the lit watch frames of the trigger mode. The stream "
+            "mode (the default) gives no lit watch frames.\n"
+            "4. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
             "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
             "command to the controller for it: there are no calibration flashes yet "
             "(issues #79 and #132).\n"
-            "4. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
+            "5. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
             "is not armed. Keep hands and eyes clear of the strobe emitters."
         )
         notice.setWordWrap(True)

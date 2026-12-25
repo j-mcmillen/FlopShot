@@ -21,7 +21,7 @@ import threading
 import time
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -29,6 +29,7 @@ from flopshot.analysis import cli as analysis_cli
 from flopshot.analysis.spinmodel import MODEL_SIGMA_RATIO, model_spin
 from flopshot.output import session_send
 from flopshot.output.integration import MPS_PER_MPH
+from flopshot.output.opengolfsim import OpenGolfSimOutput, OpenGolfSimShot, ShotRefused
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE, SessionLock
 from flopshot.storage.reader import read_labels
@@ -736,17 +737,34 @@ def test_the_reason_texts_of_is_eligible_record_are_the_ones_this_command_reads(
 
 
 def test_a_refusal_of_opengolfsim_is_told_from_a_connection_that_failed() -> None:
-    class Refused(ConnectionError):
-        pass
+    """The type ``ShotRefused`` tells it, not the ``errno`` and not the text."""
 
-    assert session_send.is_refusal(ConnectionError("Unable to parse payload"))
-    assert session_send.is_refusal(Refused("a subclass without errno"))
-    assert not session_send.is_refusal(ConnectionRefusedError(10061, "refused"))
-    assert not session_send.is_refusal(ConnectionResetError())
-    assert not session_send.is_refusal(ConnectionAbortedError(10053, "aborted"))
-    assert not session_send.is_refusal(ConnectionError(10054, "with an errno"))
-    assert not session_send.is_refusal(TimeoutError("timed out"))
-    assert not session_send.is_refusal(OSError("other"))
+    class Output:
+        def __init__(self, error: Exception) -> None:
+            self.error = error
+
+        def send_now(self, shot: OpenGolfSimShot) -> None:
+            raise self.error
+
+    def send(error: Exception) -> tuple[bool, str, str]:
+        shot = OpenGolfSimShot(150.0, 12.5)
+        line = session_send.RecordLine(1, session_send.SENT, "the values", shot)
+        go_on = session_send._send(cast(OpenGolfSimOutput, Output(error)), line)
+        return go_on, line.outcome, line.text
+
+    not_sent = session_send.NOT_SENT
+    refused = "OpenGolfSim refused the shot: Bad shot; the values"
+    assert send(ShotRefused("Bad shot")) == (True, not_sent, refused)
+    # Each other error is a connection that failed: the command does not try the next records.
+    for error in (
+        ConnectionError("no errno"),
+        ConnectionError(10054, "with an errno"),
+        ConnectionRefusedError(10061, "refused"),
+        ConnectionResetError(),
+        TimeoutError("timed out"),
+        OSError("other"),
+    ):
+        assert send(error) == (False, not_sent, f"send failed: {error}; the values")
 
 
 def test_spin_if_none_accepts_0_to_15000_rpm_only(
