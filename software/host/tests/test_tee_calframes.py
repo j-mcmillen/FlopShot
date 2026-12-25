@@ -254,9 +254,13 @@ def line(
     records: str = "before",
     skip: tuple[tuple[str, int], ...] = (),
     late_s: float = 0.0,
+    lost: tuple[int, ...] = (),
+    end: bool = True,
+    late_frame_s: float = 0.0,
 ) -> Timeline:
     """A complete command after a watch run. ``skip``: the calibration images that are lost;
-    ``late_s``: the last watch image of camera B arrives late."""
+    ``late_s``: the last watch image of camera B arrives late; ``lost``: the ``calframe`` records
+    that are lost; ``end``: the ``cal`` end record comes; ``late_frame_s``: frame 7 is late."""
     t = CalRig(tmp_path, monkeypatch, arm=False)
     t.gap_s = gap_s
     tl = Timeline(t, {"a": delays[0] / 1e3, "b": delays[1] / 1e3})
@@ -283,15 +287,17 @@ def line(
     tl.at(last + 0.001, t.run)
     tl.start(first, records_s)
     for k in range(8):
-        trigger = first + k * CAL_PERIOD_S
+        trigger = first + k * CAL_PERIOD_S + (late_frame_s if k == 7 else 0.0)
         for camera in "ab":
             if (camera, k) not in skip:
                 tl.image(trigger, camera, k)
-        tl.calframe(k, trigger, records_s)
-    end = first + 7 * CAL_PERIOD_S
-    tl.at(end + 0.015, t.end)
-    tl.watch_run(end + max(gap_s, 0.018), 10)
-    tl.at(end + 6.5, lambda: None)  # the images that nobody took leave the rings
+        if k not in lost:
+            tl.calframe(k, trigger, records_s)
+    last = first + 7 * CAL_PERIOD_S + late_frame_s
+    if end:
+        tl.at(last + 0.015, t.end)
+    tl.watch_run(last + max(gap_s, 0.018), 10)
+    tl.at(last + 6.5, lambda: None)  # the images that nobody took leave the rings
     return tl
 
 
@@ -321,6 +327,47 @@ def test_a_lost_image_takes_no_image_of_another_frame(
     came = [k for k in range(8) if k not in lost]
     assert tl.t.solves == [(1, came, came)]
     tl.check()
+
+
+@pytest.mark.parametrize("delay_ms", [30, 45, 200])
+@pytest.mark.parametrize("gap_s", GAPS, ids=lambda g: f"{g * 1000:.0f}ms")
+@pytest.mark.parametrize(
+    ("lost", "end", "late_frame_s"),
+    [((7,), True, 0.0), ((7,), False, 0.0), ((7,), True, 0.06), ((5, 6, 7), True, 0.0)],
+    ids=["record 7", "record 7 and the end", "record 7 of a late frame", "records 5 to 7"],
+)
+def test_a_lost_last_record_gives_no_image_to_the_tee_watcher(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delay_ms: int,
+    gap_s: float,
+    lost: tuple[int, ...],
+    end: bool,
+    late_frame_s: float,
+) -> None:
+    """Review finding C3: the images of the last calibration frames come, but not their records.
+    The tee watcher gets none of them, and it gets each watch image after them. (With a delay of
+    200 ms, the last watch image before the frames comes too late for its run, also when each
+    record comes: ``UNKNOWN_DELAY_MAX_PERIODS``.)"""
+    tl = line(
+        tmp_path,
+        monkeypatch,
+        "run",
+        (delay_ms, delay_ms),
+        gap_s,
+        lost=lost,
+        end=end,
+        late_frame_s=late_frame_s,
+    )
+    tl.play()
+    feeds = {(c, round(x * 1e6)) for _, c, x, _ in tl.t.w.feeds()}
+    assert feeds <= tl.watch
+    assert {e for e in tl.watch - feeds if e[1] > 3_000_000 or delay_ms < 200} == set()
+    came = [k for k in range(8) if k not in lost]
+    assert tl.t.solves == [(1, came, came)]
+    tl.t.tick(tl.t.now + 1.0)  # the images that nobody took leave the rings
+    nobody = [o for o in tl.t.rig.writer.orphans if o.image.shape != DARK.shape]
+    assert len(nobody) == 2 * len(lost)
 
 
 @pytest.mark.parametrize("gap_s", GAPS)

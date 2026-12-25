@@ -203,6 +203,11 @@ CAL_MAX_DELAY_NS = 235_000_000
 #: A watch run gives the camera delay for the calibration frames from this many images on (one
 #: image can arrive late).
 CAL_MIN_IMAGES = 4
+#: A calibration frame whose record was lost can be this much (us) later than its planned time:
+#: ``CAL_FRAME_LATE_MAX_US`` (62500 us) and ``CAL_FLASH_WAIT_MAX_US`` (5000 us) of the firmware.
+CAL_LATE_US = 67_500
+#: The first watch trigger comes this time (us) or more after the last calibration frame.
+CAL_TO_WATCH_US = 18_000
 #: The limits of the calibration frames change when the measured camera delay changes by this.
 CAL_DELAY_STEP_NS = 500_000
 #: ``radar_post_ms`` and ``lockout_ms`` if the settings do not give them (firmware defaults).
@@ -334,9 +339,13 @@ class CalCommand:
     number: int | None  # the field ``cal``
     start_us: int  # the planned camera trigger of frame 0
     before: WatchRun | None  # the watch run before the frames
+    #: The frames of the command (then those of the end record), and the time between them.
+    frames: int = 0
+    period_us: int = 0
     after: WatchRun | None = None  # the first watch run after them
     #: The camera triggers of the ``calframe`` records that came (controller time).
     triggers_us: list[int] = field(default_factory=list)
+    last_frame: int = -1  # the index of the last record that came
     #: The camera delay (ns) of each camera. No entry: not known yet; then nobody takes a
     #: frame that can be a watch frame or a calibration frame.
     delay: dict[CameraId, float] = field(default_factory=dict)
@@ -1002,13 +1011,21 @@ class TeeManager:
         if isinstance(rec, CalFrame):
             if cal is not None and rec.cal == cal.number and rec.camera_us is not None:
                 cal.triggers_us.append(rec.camera_us)
+                cal.last_frame = cal.last_frame + 1 if rec.frame is None else rec.frame
             self.collect()
             return
         run = self.runs[-1] if self.runs else None
         if rec.ev == "start" and rec.start_us is not None:
             self._close_runs(t_ns, hold=True)  # no watch frame comes during the frames
             self.watch = False
-            self._cal = cal = CalCommand(self.core.boot_id, rec.cal, rec.start_us, run)
+            self._cal = cal = CalCommand(
+                self.core.boot_id,
+                rec.cal,
+                rec.start_us,
+                run,
+                frames=rec.frames or 0,
+                period_us=rec.period_us or 0,
+            )
             if run is not None:
                 cal.split_ns = dict(run.split_ns)
             for camera in CAMERA_IDS:
@@ -1021,6 +1038,8 @@ class TeeManager:
                 self._cal_limit(cal, camera)
         elif rec.ev == "end" and cal is not None and rec.cal == cal.number:
             cal.ended = True
+            if rec.frames is not None:
+                cal.frames = rec.frames
         if run is not None and run.hold:
             run.resolved = True  # also an end without a start: the frames are watch frames
         self.collect()
@@ -1109,9 +1128,9 @@ class TeeManager:
         if delay is not None:
             cal.from_ns[camera] = limit
         run = cal.after
-        if run is None or not cal.triggers_us:
+        last = None if run is None else self._cal_last_us(cal, run)
+        if run is None or last is None:
             return
-        last = cal.triggers_us[-1]
         if delay is None:  # each of these frames can be the last calibration frame
             run.from_ns[camera] = relation.to_app_ns(last) + CAL_MAX_DELAY_NS
             return
@@ -1121,6 +1140,21 @@ class TeeManager:
         latest = relation.to_app_ns(last) + CAL_MAX_DELAY_NS
         run.from_ns[camera] = middle if sure else latest
         run.cursor.pop(camera, None)  # the limit can be earlier than before
+
+    @staticmethod
+    def _cal_last_us(cal: CalCommand, run: WatchRun) -> int | None:
+        """The camera trigger of the last calibration frame (controller time) for the limit of
+        the watch run after the frames, or None (no frame). When the last ``calframe`` records
+        are lost: the latest time that the frame can have."""
+        came = cal.triggers_us[-1] if cal.triggers_us else None
+        lost = cal.frames - 1 - cal.last_frame
+        if lost <= 0:
+            return came
+        latest = cal.start_us + (cal.frames - 1) * cal.period_us
+        if came is not None:  # a late frame moves the frames after it
+            latest = max(latest, came + lost * cal.period_us)
+        latest = min(latest + lost * CAL_LATE_US, run.start_us - CAL_TO_WATCH_US)
+        return latest if came is None else max(latest, came)
 
     def _find_cal_delays(self) -> None:
         """The camera delays from the calibration frames themselves (``common_delay``), for each
