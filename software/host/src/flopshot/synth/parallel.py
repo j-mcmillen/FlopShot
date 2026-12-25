@@ -208,15 +208,19 @@ class _HoldCtrlC:
 
 class RenderFuture(Future[_Images]):
     """The ``Future`` of a task of ``RenderPool.submit``. Ctrl+C in the main thread stops
-    ``result``, and it does not leave a lock of the future closed."""
+    ``result``, and it does not leave a lock of the future closed. ``result`` of a cancelled
+    task raises ``CancelledError``, as that of ``Future``."""
 
     def result(self, timeout: float | None = None) -> _Images:
         end = None if timeout is None else time.monotonic() + timeout
         with _HoldCtrlC() as ctrl_c:
             while not ctrl_c.pressed:
                 left = _WAIT_S if end is None else min(_WAIT_S, end - time.monotonic())
-                if wait([self], timeout=max(0.0, left)).done or left <= 0:
+                # ``wait`` does not see a cancelled task that the pool did not notify: ``done``
+                # is examined before each step.
+                if self.done() or left <= 0:
                     return super().result(timeout=0)
+                wait([self], timeout=left)
         raise KeyboardInterrupt  # not reached: the end of the block raises it
 
     def cancel(self) -> bool:

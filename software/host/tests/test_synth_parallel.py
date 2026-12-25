@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from concurrent.futures import BrokenExecutor, Future
+from concurrent.futures import BrokenExecutor, CancelledError, Future
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import replace
 from pathlib import Path
@@ -366,6 +366,92 @@ def test_a_render_future_gives_the_time_limit_and_the_error() -> None:
     future.set_exception(ValueError("a test"))
     with pytest.raises(ValueError, match="a test"):
         future.result()
+
+
+#: The time limit, s, for ``result`` of a cancelled task. It is a limit against a block (a
+#: blocked call never ends), not a measurement.
+CANCELLED_LIMIT_S = 60.0
+
+
+class _ResultInThread:
+    """``future.result()`` in another thread: a blocked call does not block the test run."""
+
+    def __init__(self, future: Future[object]) -> None:
+        self.future = future
+        self.error: BaseException | None = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        try:
+            self.future.result()
+        except BaseException as exc:
+            self.error = exc
+
+    def check_cancelled(self) -> None:
+        self.thread.join(timeout=CANCELLED_LIMIT_S)
+        ended = not self.thread.is_alive()
+        if not ended:  # only after a failure: this ends the wait of the thread
+            self.future.set_running_or_notify_cancel()
+        assert ended, "result() of a cancelled task waits"
+        assert isinstance(self.error, CancelledError)
+
+
+def _a_task() -> CameraTask:
+    spec = small_spec(shots=1)
+    rec = spec.items[0]
+    scene = build_scene(rec.shot, spec.geometry)
+    return camera_tasks(scene, spec.rig, rec.pattern.flashes(), seed=1, settings=RenderSettings())[
+        0
+    ]
+
+
+def test_the_result_of_a_cancelled_task_does_not_wait() -> None:
+    future: Future[object] = RenderFuture()
+    assert future.cancel()
+    _ResultInThread(future).check_cancelled()
+
+
+def test_the_result_of_a_task_that_the_stop_cancelled_does_not_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = _a_task()
+    pool = RenderPool(1)
+    futures = [pool.submit(task) for _ in range(6)]
+    # The pool gives the first tasks to the worker. The last task does not start.
+    last = futures[-1]
+    real = parallel._stop_workers
+
+    def stop(*args: object) -> None:
+        # The thread of the pool cancels the tasks. If the workers end before it does this, the
+        # tasks get ``BrokenProcessPool``: the test waits for the cancel.
+        end = time.monotonic() + CANCELLED_LIMIT_S
+        while not last.cancelled() and time.monotonic() < end:
+            time.sleep(0.01)
+        real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parallel, "_stop_workers", stop)
+    pool.close(abort=True)
+    assert last.cancelled()
+    _ResultInThread(last).check_cancelled()  # type: ignore[arg-type]
+
+
+def test_a_cancel_from_another_thread_ends_the_wait_for_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits = threading.Event()
+    real = parallel.wait
+
+    def wait(*args: object, **kw: object) -> object:
+        waits.set()
+        return real(*args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parallel, "wait", wait)
+    future: Future[object] = RenderFuture()
+    result = _ResultInThread(future)
+    assert waits.wait(timeout=CANCELLED_LIMIT_S)
+    assert future.cancel()
+    result.check_cancelled()
 
 
 def _part_of_a_result(started: str) -> None:
