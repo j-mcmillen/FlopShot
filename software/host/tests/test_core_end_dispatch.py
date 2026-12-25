@@ -1,5 +1,5 @@
 """The dispatch of the session end (``Core._end_dispatch``): which input is handled in which
-step. The sequence of the steps has its own tests (issues #243, #293 and #339)."""
+step. The sequence of the steps has its own tests (issues #243, #293, #339 and #406)."""
 
 from __future__ import annotations
 
@@ -71,10 +71,10 @@ def _inputs(rig: Rig) -> dict[str, object]:
                 "live failed",
             },
         ),
-        (OUTPUT, False, {"annotations", "ogs status", "ogs message", "ogs send"}),
-        (OUTPUT, True, {"annotations", "ogs status", "ogs message", "ogs send"}),
-        (LAST, False, {"annotations"}),
-        (LAST, True, {"annotations"}),
+        (OUTPUT, False, {"labels", "annotations", "ogs status", "ogs message", "ogs send"}),
+        (OUTPUT, True, {"labels", "annotations", "ogs status", "ogs message", "ogs send"}),
+        (LAST, False, {"labels", "annotations"}),
+        (LAST, True, {"labels", "annotations"}),
     ],
 )
 def test_the_inputs_that_a_step_handles(
