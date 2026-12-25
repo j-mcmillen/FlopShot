@@ -106,7 +106,7 @@ LEVEL_CONFIRMED = "spirit_level_adjusted"
 LEVEL_KEYS = ("vla_deg", "hla_deg", "spin_axis_deg")
 
 GROUPS = ("session", "club", "session_club", "all")
-"""The values of the column ``group`` of the summary, in the sequence of the file."""
+"""The values of the column ``group`` of ``reference_summary.csv``, in the sequence of the file."""
 
 
 # ---------------------------------------------------------------- one record
@@ -474,9 +474,10 @@ svg .bias { stroke: var(--series-2); stroke-width: 3; }
 """
 
 _LEGEND = (
-    '<p class="meta"><span style="color: var(--series-1)">&#9679;</span> the difference counts '
-    "&nbsp; a hollow mark: it does not count, because one of the two values is not measured "
-    "&nbsp; {more}</p>"
+    '<p class="meta"><span style="color: var(--series-1)">&#9679;</span> a shot whose difference '
+    "counts &nbsp; a hollow mark: the difference does not count, because one of the two values is "
+    'not measured &nbsp; <span style="color: var(--series-2)">|</span> the mean (bias) of the club '
+    "&nbsp; dashed line: equal values</p>"
 )
 _NO_PAIR = (
     '<p class="empty">No value to show: no shot record has a FlopShot value and a reference value '
@@ -546,7 +547,7 @@ def value_chart(shots: Sequence[ReferenceShot], key: str) -> str:
         f"FlopShot ({unit})",
         min(digits, 1),
     )
-    return _figure(title, svg + _LEGEND.format(more="dashed line: equal values"))
+    return _figure(title, svg)
 
 
 def club_chart(shots: Sequence[ReferenceShot], key: str) -> str:
@@ -557,7 +558,7 @@ def club_chart(shots: Sequence[ReferenceShot], key: str) -> str:
         return _figure(title, _NO_PAIR)
     unit, digits = FILE_UNITS[key]
     clubs = _clubs(s for s, _ in points)
-    left, right, plot, row_h, top = 96, 24, 340, 26, 8
+    left, right, plot, row_h, top = 96, 40, 340, 26, 8
     width, bottom = left + plot + right, top + row_h * len(clubs)
     height = bottom + 24
     span = max(abs(p.difference or 0.0) for _, p in points) * 1.1 or 1.0
@@ -599,15 +600,16 @@ def club_chart(shots: Sequence[ReferenceShot], key: str) -> str:
             f"{t:.{min(digits, 1)}f} {unit}</text>"
         )
     parts.append("</svg>")
-    more = '<span style="color: var(--series-2)">|</span> the mean (bias) of the club'
-    return _figure(title, "".join(parts) + _LEGEND.format(more=more))
+    return _figure(title, "".join(parts))
 
 
+#: The sequence of the tables of the page.
+_TABLES = ("all", "session", "club", "session_club")
 _GROUP_TITLES = {
     "session": "By session",
     "club": "By club",
     "session_club": "By session and club",
-    "all": "All",
+    "all": "All sessions and clubs",
 }
 
 
@@ -673,9 +675,12 @@ def _part(
     head = f'<h2>{_e(title)}</h2><p class="meta">{_e(note)}</p>'
     if not shots:
         return head + '<p class="empty">No shot record has reference values.</p>'
-    tables = "".join(_summary_table(g, [r for r in summary if r.group == g]) for g in GROUPS)
-    charts = "".join(value_chart(shots, k) + club_chart(shots, k) for k in KEY_NAMES)
-    return f'{head}{tables}<div class="charts">{charts}</div>'
+    tables = "".join(_summary_table(g, [r for r in summary if r.group == g]) for g in _TABLES)
+    charts = "".join(
+        f'<div class="charts">{value_chart(shots, k)}{club_chart(shots, k)}</div>'
+        for k in KEY_NAMES
+    )
+    return f"{head}{tables}{_LEGEND}{charts}"
 
 
 def _rule_text(key: str) -> str:
@@ -800,10 +805,11 @@ def _shot_table(shots: Sequence[ReferenceShot]) -> str:
 
     def cell(s: ReferenceShot, p: Pair) -> str:
         shown = s.state.values.get(REFERENCE_FIELDS[p.key])
-        device = "" if shown is None else f" ({_e(value_text(shown, with_unit=True))})"
+        device = "" if shown is None else f", device: {_e(value_text(shown, with_unit=True))}"
         status = "" if p.flopshot is None else f" ({_e(p.status)})"
         kind = "" if p.kind is None else f" ({_e(p.kind)})"
-        use = f"<br><small>{_e(REASON_TEXTS[p.reason])}</small>" if s.in_statistics else ""
+        left_out = s.in_statistics and p.reason in (ESTIMATED, REFERENCE_CALCULATED)
+        use = f"<br><small>{_e(REASON_TEXTS[p.reason])}</small>" if left_out else ""
         return (
             f"FlopShot: {_value(p.key, p.flopshot)}{status}<br>"
             f"Reference: {_value(p.key, p.reference)}{kind}{device}<br>"
