@@ -44,6 +44,10 @@ flopshot-calibrate = "flopshot.calibration.cli:main"
 flopshot-firmware-update = "flopshot.firmware.cli:main"
 flopshot-radar-bench = "flopshot.radarbench.cli:main"
 
+[project.gui-scripts]
+# The capture app with no terminal (Windows, issue #422): the same options as flopshot.
+flopshot-app = "flopshot.gui:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",
