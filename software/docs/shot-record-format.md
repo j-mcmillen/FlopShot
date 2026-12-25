@@ -1175,7 +1175,7 @@ Fields of `times`:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `flash_us` | list | The flash times that the analysis used for the positions, in controller time (from `cameras.<x>.frames[].flash_us` of `shot.json`) |
-| `launch_us` | number | The time when the path of the ball passes the centre of the ball at rest, in controller time. `null` without a ball at rest. |
+| `launch_us` | number | The time when the path of the ball passes the centre of the ball at rest, in controller time. `null` without a ball at rest, and when the time between the two ball images of the result is not certain (`few_ball_images`, below). |
 | `impact_us` | number | The time of the impact from the images, in controller time. `null` if not known. |
 | `impact_utc` | time | The same time, changed to computer time (section 5.3). `null` if not known. |
 | `mic_difference_us` | number | `impact_us` minus the microphone time of the impact (`mic_us` of the controller record minus the sound delay), in microseconds. `null` if one of these times is not known. |
@@ -1226,7 +1226,7 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `ball_not_found` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg` |
 | `one_camera` | `ball_speed_mps`, `vla_deg`, `hla_deg` (the ball positions of one camera); `club_speed_mps` (the club points of one camera) |
 | `no_camera_calibration` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps` |
-| `few_ball_images` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
+| `few_ball_images` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg`; also `club_speed_mps` when the time between the two ball images is not certain (issue #415, see below) |
 | `club_overlap` | All six keys |
 | `saturated` | `ball_speed_mps`, `vla_deg`, `hla_deg`; also `spin_rate_rpm`, `spin_axis_deg` when the spin is not measured from a marked ball (a spin of the method `pattern` has not these two keys, `analysis_version` 0.10.0 or later, issue #307) |
 | `fit_rejected` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
@@ -1244,6 +1244,8 @@ The names of the quality flags are in the table below, in the sequence of the vi
 | `spin_few_flashes` | `spin_rate_rpm`, `spin_axis_deg` |
 
 The five names from `radius_contradiction` to `club_not_found` are additions of task V4-T5 (issue #87). `spin_few_flashes` is an addition of issue #307 (`analysis_version` 0.10.0): an older analysis did not examine it. An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
+
+**`few_ball_images` with no ball speed** (issue #415). When a result comes from two ball images only, their flash numbers alone give the time between them. If another time is possible, or if the radar contradicts the ball speed of the two images, `ball_speed_mps`, `spin_rate_rpm` and `spin_axis_deg` have the status `"none"`, and `times.launch_us` and `times.impact_us` are `null`. `vla_deg` and `hla_deg` keep their values, thus `result` is `"partial"`. `club_speed_mps` keeps its value and its method, with the status `"estimated"` at best. The `text` of the flag gives the range of the possible ball speeds, or it tells that no possible time agrees with the radar. The file has no field for the reasons of an ambiguous result: `ambiguous_reasons` is in the memory only (vision design, sections 8.8 and 12.2). An older analysis gave such a ball speed the status `"estimated"`.
 
 An author that needs a new flag adds its rule to the vision design and its name and keys to this table.
 
