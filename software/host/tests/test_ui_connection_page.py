@@ -357,6 +357,26 @@ def test_the_exchange_changes_a_and_b(rig: Rig) -> None:
     assert "exchange is not possible" in page.message.text()
 
 
+def test_the_real_layers_find_the_selected_devices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default sources with a fake list of the system. No layer is opened."""
+    finders: list[Any] = []
+
+    def make_finder() -> Any:
+        finders.append(lambda: list(CAMERAS))
+        return finders[-1]
+
+    monkeypatch.setattr(cp, "DeviceFinder", make_finder)
+    real = cp.RealCameras()
+    assert real.devices() == CAMERAS
+    layers: dict[str, Any] = real.layers(PATH_4, PATH_3)
+    assert (layers["a"]._locate(), layers["b"]._locate()) == (CAMERAS[1], CAMERAS[0])
+    assert len(finders) == 1  # PowerShell does not start again for the live images
+    layers = real.layers(None, PATH_3)  # "automatic" gets the camera that is free
+    assert layers["a"]._locate() == CAMERAS[1]
+    assert not any(layer.is_open for layer in layers.values())
+    assert all(layer.config.restore_stream_on_close for layer in layers.values())
+
+
 # --- The live images: each camera is closed again ------------------------------------------
 
 
