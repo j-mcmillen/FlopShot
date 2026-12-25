@@ -696,6 +696,41 @@ def test_an_armed_controller_gets_no_set(
         app.close()
 
 
+def test_a_restart_during_the_apply_shows_the_true_values(
+    sim_app: EndToEnd, questions: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of pull request #467, finding 2: the window told that values were applied."""
+    app, control = sim_app, sim_app.window.profiles
+    wanted = {"mic_wait_ms": 60, "flash_count": 4, "radar_blocks": 5, "lockout_ms": 700}
+    profile = UnitProfile("Unit 1", {**cfg.default_settings(), **wanted})
+    pr.save_profile(app.store, profile)
+    pr.set_active(app.store, "Unit 1")
+    app.start_from_the_dialog()
+    app.wait(lambda: len(control.differences()) == 4, what="the differences")
+    before = dict(app.ctl.settings)  # the session values
+    answers: list[Any] = []
+    app.proxy.events.settings_applied.connect(answers.append)
+    inner, sets = app.ctl.handle_line, []
+
+    def handle_line(line: str) -> None:
+        inner(line)
+        if " set " in f" {line}":
+            sets.append(line)
+            if len(sets) == 2:
+                app.sim.server.restart()
+
+    monkeypatch.setattr(app.ctl, "handle_line", handle_line)
+    assert control.window is not None
+    control.window.apply_button.click()
+    app.wait(lambda: bool(answers), what="the answer")
+    assert {o.state for o in answers[0].outcomes} == {"not_known"}
+    app.wait(lambda: not control.values_lost, what="the values are read again")
+    app.settle(0.3)
+    assert app.ctl.settings == before == control.values
+    assert {d.name for d in control.differences()} == set(wanted)
+    assert control.window.apply_button.isEnabled()
+
+
 def test_the_exposure_of_the_profile_waits_for_the_new_flash_sequence(
     rig: UiRig, questions: list[str]
 ) -> None:
