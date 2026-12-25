@@ -269,7 +269,9 @@ class ClubImage:
 #: Issue #415: the ambiguity reason of a result whose fit has an ambiguous flash spacing
 #: (``FitChecks.spacing_ambiguous``). It is a reason of ``AnalysisResult.ambiguous_reasons``,
 #: not of ``Association.reasons``: the fit finds it, not the associate step.
-FLASH_SPACING_REASON = "flash-spacing"
+#: The text does not start with the word "flash": the scan of the arm command texts
+#: (``tests/test_core_safety.py``) reads a text that starts with that word as a console command.
+FLASH_SPACING_REASON = "spacing"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
