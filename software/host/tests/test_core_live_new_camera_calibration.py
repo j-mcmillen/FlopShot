@@ -422,6 +422,22 @@ def test_a_repeated_solve_that_stops_with_an_error(world: World) -> None:
     assert world.state().reason_code == ""
 
 
+def test_another_selection_during_a_repeated_solve_that_stops_with_an_error(world: World) -> None:
+    """The error is of the earlier selection: the newest one gets its own solve."""
+    world.calibrated()
+    third = changed_camera_result(world.first, 0.999)
+    world.solve_error = RuntimeError("the solver stopped (test)")
+    world.select(world.second)
+    world.select(third)
+    (done,) = [d for d in world.rig.calibration_jobs.run() if d.tag == TAG_CAL_SOLVE]
+    world.solve_error = None
+    world.rig.core.handle(done)
+    world.finish()
+    ids = [r.calibration_id for r in (world.first, world.second, third)]
+    assert world.solves == ids
+    assert (world.state().calibration_id, world.state().reason_code) == (ids[2], "")
+
+
 # ---------------------------------------------------------------- the movement check
 
 
