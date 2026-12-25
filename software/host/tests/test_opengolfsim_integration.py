@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import socket
 import threading
@@ -36,7 +37,7 @@ from flopshot.output import (
     shot_result_from_analysis,
     shotvalues,
 )
-from flopshot.output.integration import live_reason
+from flopshot.output.integration import capture_check_note, failed_capture_checks, live_reason
 from flopshot.output.opengolfsim import MIN_MESSAGE_GAP_S, SendKind, SendResult
 from flopshot.output.shotvalues import ValueRules, decide_shot
 from flopshot.runner import cli as runner_cli
@@ -60,13 +61,14 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _passing_checks(*, ball_a: bool = True, ball_b: bool = True) -> dict[str, Any]:
+def _checks(*, radar: bool = True, ball_a: bool = True, ball_b: bool = True) -> dict[str, Any]:
     return {
         "version": 1,
-        "verdict": "pass",
+        "verdict": "pass" if radar else "fail",
         "results": [
             {"name": "frame_a", "pass": True, "required": True, "value": None, "text": "ok"},
             {"name": "frame_b", "pass": True, "required": True, "value": None, "text": "ok"},
+            {"name": "radar_data", "pass": radar, "required": True, "value": 16, "text": "ok"},
             {"name": "ball_seen_a", "pass": ball_a, "required": False, "value": 3, "text": "ok"},
             {"name": "ball_seen_b", "pass": ball_b, "required": False, "value": 3, "text": "ok"},
         ],
@@ -77,15 +79,13 @@ def _shot_record(
     number: int = 1,
     *,
     trigger: str = "radar",
-    verdict: str = "pass",
+    radar: bool = True,
     false_trigger: bool = False,
     bad_capture: bool = False,
     ball_a: bool = True,
     ball_b: bool = True,
     lost_controller: bool = False,
 ) -> ShotRecord:
-    checks = _passing_checks(ball_a=ball_a, ball_b=ball_b)
-    checks["verdict"] = verdict
     return ShotRecord(
         number=number,
         session_id="sess-1",
@@ -97,7 +97,7 @@ def _shot_record(
         controller_record=None
         if lost_controller
         else {"t": "shot", "id": number, "trigger": trigger},
-        checks=checks,
+        checks=_checks(radar=radar, ball_a=ball_a, ball_b=ball_b),
         labels=Labels(false_trigger=false_trigger, bad_capture=bad_capture),
         radar=RadarInfo(status="ok"),
     )
@@ -659,7 +659,62 @@ def test_the_bridge_reads_the_kind_of_the_result(
         bridge.close()
 
 
-def test_a_record_without_analysis_and_a_failed_check_are_told_but_a_label_is_quiet(
+def _write_analysis(folder: Path, **values: Any) -> Path:
+    folder.mkdir()
+    (folder / "analysis.json").write_text(json.dumps(_analysis(**values)), encoding="utf-8")
+    return folder
+
+
+def test_a_failed_capture_check_does_not_stop_a_shot_and_the_texts_name_it(tmp_path: Path) -> None:
+    """Issue #432: the result of the analysis is the gate, not the verdict of the checks."""
+    server = _StubServer().start()
+    bridge, _snaps, msgs = _bridge_with_messages(server.port)
+    record = _shot_record(1, radar=False, ball_b=False)
+    note = "capture check failed: radar_data, ball_seen_b"
+    try:
+        bridge(record)  # the record comes before its analysis.json: nothing is told yet
+        assert [m for m in msgs if "record 1" in m[1]] == []
+        folder = _write_analysis(tmp_path / "0001_shot", hla_deg=(None, "none"))
+        assert bridge.on_analysis_written(record, folder) is True
+        server.wait_shots(1)
+        assert _wait(lambda: bridge.snapshot().last_sent_record == 1, 2.0)
+        snap = bridge.snapshot()
+        sent = snap.last_sent_shot
+        assert sent is not None
+        # The notes of the rule of the values come first, then the note of the checks.
+        assert "direction not measured: sent as 0" in sent.notes[:-1]
+        assert sent.notes[-1] == note
+        assert snap.notes == sent.notes
+        assert snap.text.endswith(f"; {note}.")
+        assert ("info", snap.text) in msgs
+
+        # Not sent for its values: the text has the reason and the failed checks.
+        folder = _write_analysis(tmp_path / "0002_shot", ball_speed_mps=(None, "none"))
+        assert bridge.on_analysis_written(_shot_record(2, ball_a=False), folder) is False
+        text = (
+            "OpenGolfSim record 2 not sent: the ball speed is none; "
+            "capture check failed: ball_seen_a."
+        )
+        assert ("warning", text) in msgs
+        assert bridge.snapshot().last_refusal == text
+        assert len(server.shots()) == 1
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_the_names_of_the_failed_capture_checks() -> None:
+    assert failed_capture_checks(_shot_record()) == ()
+    assert capture_check_note(_shot_record()) is None
+    failed = _shot_record(radar=False, ball_a=False)
+    assert failed_capture_checks(failed) == ("radar_data", "ball_seen_a")
+    assert capture_check_note(failed) == "capture check failed: radar_data, ball_seen_a"
+    for checks in (None, {}, {"verdict": "fail"}, {"results": None}, {"results": ["frame_a"]}):
+        damaged = dataclasses.replace(_shot_record(), checks=checks)  # type: ignore[arg-type]
+        assert failed_capture_checks(damaged) == ()
+
+
+def test_a_record_without_analysis_is_told_but_a_label_is_quiet(
     tmp_path: Path,
 ) -> None:
     bridge, _snaps, msgs = _bridge_with_messages(free_port())
@@ -668,11 +723,6 @@ def test_a_record_without_analysis_and_a_failed_check_are_told_but_a_label_is_qu
         assert (
             "info",
             "OpenGolfSim record 3 not sent: no live analysis result (analysis.json).",
-        ) in msgs
-        bridge(_shot_record(4, verdict="fail"))
-        assert (
-            "warning",
-            "OpenGolfSim record 4 not sent: capture checks failed.",
         ) in msgs
         before = len(msgs)
         bridge(_shot_record(5, false_trigger=True))
@@ -716,11 +766,9 @@ def test_record_eligibility_rules() -> None:
     assert is_eligible_record(_shot_record(trigger="manual"), allow_manual=True)[0] is True
     assert is_eligible_record(_shot_record(false_trigger=True)) == (False, "false trigger")
     assert is_eligible_record(_shot_record(bad_capture=True)) == (False, "bad capture")
-    assert is_eligible_record(_shot_record(verdict="fail")) == (False, "capture checks failed")
-    assert is_eligible_record(_shot_record(ball_a=False)) == (
-        False,
-        "ball not seen in both cameras",
-    )
+    # The capture checks are not a gate (issue #432).
+    assert is_eligible_record(_shot_record(radar=False)) == (True, "")
+    assert is_eligible_record(_shot_record(ball_a=False, ball_b=False)) == (True, "")
     assert is_eligible_record(_shot_record(lost_controller=True)) == (
         False,
         "incomplete controller record",
@@ -1593,6 +1641,60 @@ def test_capture_app_direct_consumer_sends_to_receiver(tmp_path: Path, sim_setup
         app.end()
         bridge.close()
         server.close()
+
+
+def test_a_shot_with_a_lost_radar_record_is_sent_and_the_message_names_the_check(
+    tmp_path: Path, sim_setup: SimSetup
+) -> None:
+    """Issue #432, with the simulated controller: the link loses one ``radar`` line."""
+    sim_setup.server.faults.drop_nth = {"radar": {3}}
+    server = _StubServer().start()
+    events = Events()
+    app = CaptureApp(
+        SessionParams(
+            "ogs-radar", tmp_path, players=["Jordan"], club="7i", ball="normal", player="Jordan"
+        ),
+        TcpTransport("127.0.0.1", sim_setup.server.port),
+        sim_setup.cameras,  # type: ignore[arg-type]
+        config=CoreConfig(),
+        listeners=[events],
+        link_options={"reconnect_s": 0.2},
+        opengolfsim=OpenGolfSimConfig(
+            enabled=True, host="127.0.0.1", port=server.port, timeout_s=1.0
+        ),
+        shot_analyzer=lambda rec: ShotResult(
+            ball_speed_mps=55.0, vla_deg=14.0, record_number=rec.number
+        ),
+    )
+    app.start()
+    try:
+        events.wait(out.LinkStatus, pred=lambda e: e.ready)
+        events.wait(out.ArmState, pred=lambda e: e.state != "stopped" and not e.unconfirmed)
+        events.wait(out.CameraStatus, 2, pred=lambda e: e.connected)
+        sim_setup.server.controller.test_ready()
+        assert sim_setup.server.controller.inject_shot() is True
+        events.wait(out.RecordWritten, pred=lambda e: e.number == 1 and e.ok)
+        assert len(server.wait_shots(1)) == 1
+        (status, *_) = events.wait(
+            out.OpenGolfSimStatus, pred=lambda e: e.last_sent_shot is not None
+        )
+        assert status.last_sent_shot.record == 1
+        assert "capture check failed: radar_data" in status.last_sent_shot.notes
+        events.wait(
+            out.Message,
+            pred=lambda e: (
+                e.source == "opengolfsim"
+                and e.text.startswith("OpenGolfSim record 1: sent")
+                and "capture check failed: radar_data" in e.text
+            ),
+        )
+    finally:
+        app.end()
+        server.close()
+    rec = read_shot(session_folder(tmp_path) / "records" / "0001_shot")
+    assert rec.radar.status == "incomplete"
+    assert rec.checks["verdict"] == "fail"  # the verdict of the dataset does not change
+    assert failed_capture_checks(rec) == ("radar_data",)
 
 
 def test_runner_cli_opengolfsim_flags_and_describe() -> None:

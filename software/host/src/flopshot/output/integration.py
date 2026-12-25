@@ -7,6 +7,10 @@ The rule of the values (what is sent for each value status, the plausible ranges
 ``flopshot.output.shotvalues``; ``OpenGolfSimConfig`` gives its options for the live output.
 A shot record that is not sent for its values gives one status text and one message with the
 reason (docs/opengolfsim-output.md, section 4).
+
+The capture checks of the record are not a gate (issue #432): the analysis examined the images,
+and the value status of the result is the gate. A failed capture check gives a note
+(``capture_check_note``) in the texts of the shot.
 """
 
 from __future__ import annotations
@@ -21,7 +25,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from flopshot.core.checks import is_real_shot
 from flopshot.output.opengolfsim import (
     DEFAULT_HOST,
     DEFAULT_MAX_QUEUE,
@@ -72,7 +75,9 @@ __all__ = [
     "ShotDecision",
     "ShotResult",
     "ValueRules",
+    "capture_check_note",
     "decide_shot",
+    "failed_capture_checks",
     "is_eligible_record",
     "live_reason",
     "load_live_analysis",
@@ -259,7 +264,8 @@ class OpenGolfSimShotOutcome:
     ``shot``: the values of the payload exactly as the bridge gave them to the output (mph,
     degrees, rpm), after the rule of the values (for example HLA 0 or the default spin).
     ``record``: the record number, None for the test shot. ``test_number``: the number of the
-    test shot in the bridge (1, 2, ...), 0 for a record. ``notes``: the notes of this shot.
+    test shot in the bridge (1, 2, ...), 0 for a record. ``notes``: the notes of this shot (the
+    notes of the rule of the values, then the note of the failed capture checks).
     ``result``: the ``SendResult`` of this shot, from the output or from the bridge.
     ``sent``: the output wrote the shot. ``outcome``: the text of the result, for example
     ``"sent: shot echoed"`` or ``"send failed (not sent): timed out"``."""
@@ -291,7 +297,8 @@ class OpenGolfSimShotOutcome:
 class OpenGolfSimSnapshot:
     """Latest OpenGolfSim output status for core events and UI.
 
-    ``notes``: the notes of the last sent shot (what the rule of the values replaced).
+    ``notes``: the notes of the last sent shot (what the rule of the values replaced, and the
+    failed capture checks).
     ``last_refusal``: the text of the last shot record that was not sent, with its reason.
     ``last_sent_shot``: the last shot that the output sent (a record or the test shot), with
     the values that went and the notes of that shot. The UI shows these values: they belong to
@@ -326,7 +333,9 @@ class OpenGolfSimSnapshot:
 
 
 def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[bool, str]:
-    """Check whether a completed record may be sent to OpenGolfSim."""
+    """Check whether a completed record may be sent to OpenGolfSim.
+
+    The capture checks (``checks``) are not a gate: refer to ``failed_capture_checks``."""
     if isinstance(record, MissedRecord):
         return False, "missed record"
     if not isinstance(record, ShotRecord):
@@ -342,12 +351,30 @@ def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[b
     )
     if trigger == "manual" and not allow_manual:
         return False, "manual trigger"
-    checks = record.checks
-    if not isinstance(checks, Mapping) or checks.get("verdict") != "pass":
-        return False, "capture checks failed"
-    if not is_real_shot(checks):
-        return False, "ball not seen in both cameras"
     return True, ""
+
+
+def failed_capture_checks(record: ShotRecord) -> tuple[str, ...]:
+    """The names of the failed capture checks of ``record``, in the order of ``checks.results``.
+
+    Each stored check whose ``pass`` is not ``True`` is in the list: the checks that are
+    required for the verdict (``required`` true, for example ``radar_data``) and the other
+    checks (for example ``ball_seen_a``, ``impact_time``). A check that is not in ``results``
+    is not in the list. Empty if all checks pass, or if the record has no checks."""
+    checks = record.checks
+    results = checks.get("results") if isinstance(checks, Mapping) else None
+    if not isinstance(results, list):
+        return ()
+    return tuple(
+        str(r.get("name")) for r in results if isinstance(r, Mapping) and r.get("pass") is not True
+    )
+
+
+def capture_check_note(record: ShotRecord) -> str | None:
+    """One note with the names of all the failed capture checks of ``record``, for example
+    ``"capture check failed: radar_data, ball_seen_a"``; None if no check failed."""
+    failed = failed_capture_checks(record)
+    return f"capture check failed: {', '.join(failed)}" if failed else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -585,7 +612,7 @@ class OpenGolfSimBridge:
         if raw is None:
             return
         decision = self._coerce_result(raw, record.number, cfg)
-        self._deliver(decision, record.number)
+        self._deliver(decision, record)
 
     def on_analysis_written(self, record: ShotRecord, record_folder: Path) -> bool:
         """Send shot data from ``analysis.json`` after it is written to disk."""
@@ -598,7 +625,7 @@ class OpenGolfSimBridge:
         if not self._eligible(record, cfg):
             return False
         decision = load_live_analysis(record_folder, cfg.value_rules(), record_number=record.number)
-        return self._deliver(decision, record.number)
+        return self._deliver(decision, record)
 
     def _decided(self, number: int) -> bool:
         """The record was sent or reported as not sent (the caller holds the lock)."""
@@ -615,14 +642,19 @@ class OpenGolfSimBridge:
             self._report_not_sent(number, reason, "warning")
         return False
 
-    def _deliver(self, decision: ShotDecision, record_number: int) -> bool:
+    def _deliver(self, decision: ShotDecision, record: ShotRecord) -> bool:
+        """Send the shot, or report the reason. The two texts name the failed capture checks."""
+        record_number = record.number
+        note = capture_check_note(record)
+        check_notes = () if note is None else (note,)
         if decision.debug_notes:
             log.debug("opengolfsim: record %s: %s", record_number, "; ".join(decision.debug_notes))
         if decision.result is None:
             level: MessageLevel = "info" if decision.refusal == "no file" else "warning"
-            self._report_not_sent(record_number, live_reason(decision), level)
+            reason = "; ".join((live_reason(decision), *check_notes))
+            self._report_not_sent(record_number, reason, level)
             return False
-        return self._submit_result(decision.result, record_number)
+        return self._submit_result(decision.result, record_number, check_notes)
 
     def _report_not_sent(self, record_number: int, reason: str, level: MessageLevel) -> None:
         """One status text and one message for a shot record that is not sent."""
@@ -782,10 +814,13 @@ class OpenGolfSimBridge:
             return decide_shot(raw, rules, record_number=record_number, analysis_file=None)
         return ShotDecision(None, reason="the analysis gave no shot result", refusal="type")
 
-    def _submit_result(self, result: ShotResult, record_number: int) -> bool:
+    def _submit_result(
+        self, result: ShotResult, record_number: int, check_notes: tuple[str, ...] = ()
+    ) -> bool:
         problem = check_result(result)
         if problem is not None:
-            self._report_not_sent(record_number, live_reason(problem), "warning")
+            reason = "; ".join((live_reason(problem), *check_notes))
+            self._report_not_sent(record_number, reason, "warning")
             return False
         payload = result.to_opengolfsim()
 
@@ -795,7 +830,8 @@ class OpenGolfSimBridge:
             if record_number in self._sent_records:
                 return False
             self._sent_records.add(record_number)
-            token = self._add_pending_locked(_Pending(payload, record_number, tuple(result.notes)))
+            notes = (*result.notes, *check_notes)
+            token = self._add_pending_locked(_Pending(payload, record_number, notes))
             out = self._output
 
         try:
@@ -886,7 +922,7 @@ class OpenGolfSimBridge:
                 self._last_test_shot = entry.outcome(result)
             level: MessageLevel
             if result.kind is SendKind.SENT:
-                # The notes of the rule of the values go into the text and the message.
+                # The notes of the shot go into the text and the message.
                 tail = "".join(f"; {note}" for note in notes)
                 msg = f"{prefix}: {text}{tail}."
                 level = "info"
