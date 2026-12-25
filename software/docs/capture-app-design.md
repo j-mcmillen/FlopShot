@@ -599,7 +599,7 @@ The reference panel (issue #140) is a row below the labels. Section 10.3 gives i
 - At the left: the title and a status line. In the middle: one field for each field key of the session setting, in that sequence, with a short name and the unit above it. The tooltip gives the full name. At the right: the buttons "No reading" and "Undo reference". The buttons do not take the keyboard focus.
 - While a field has the focus, the panel has a blue frame and the title is "Reference entry for #0042: Enter saves". The letter keys of the main window do not operate then. Without the focus the title is "Reference #0042: D opens".
 - A text that is not a value has a red border. A value out of the usual range has an orange border. The status line gives the text of the error or of the warning, the text "saved" with the values, or the text of a change that failed.
-- While the panel shows, the minimum height of the radar plot is 44 pixels and not 92 pixels. Thus the window also fits 1366 x 768 pixels with the panel.
+- While the panel shows, the minimum height of the radar plot is 32 pixels and not 92 pixels. Thus the window also fits 1366 x 768 pixels with the panel.
 
 The window fits 1366 x 768 pixels with the shot data row: the minimum height of the images is 84 pixels and the minimum height of the radar plot is 92 pixels. The message area has no height that depends on its width: on a small screen it gives its height to the images. The large line of the message area is always one line, with the height of one line of its font: it is not cut at any window size. A message that is longer than the width shows its start and "..."; the tooltip gives all of the message, and the list below the line has the message too.
 

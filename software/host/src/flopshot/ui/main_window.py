@@ -93,7 +93,7 @@ DEFAULT_SIZE = (1500, 1000)
 #: The minimum height of the radar plot, and while the reference panel shows: thus the window
 #: fits a 1366 x 768 screen with the panel (design 10.1).
 RADAR_MIN_HEIGHT = 92
-RADAR_MIN_HEIGHT_WITH_PANEL = 44
+RADAR_MIN_HEIGHT_WITH_PANEL = 32
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."

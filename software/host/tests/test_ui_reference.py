@@ -792,30 +792,38 @@ def assert_inside(window: QWidget, widget: QWidget) -> None:
     assert widget.height() >= widget.minimumSizeHint().height()
 
 
-#: The child process of the test below: no fonts, thus each character is a box of 1 em, as on
-#: the Windows runner of CI (tests/fit_without_fonts.py gives the reason).
-NO_FONTS_CHILD = """
+#: The child process of the test below. "style": the dark style of the app (``run_app``), which
+#: has larger rows than the style of the tests. "no fonts": each character is a box of 1 em, as
+#: on the Windows runner of CI (tests/fit_without_fonts.py gives the reason).
+FIT_CHILD = """
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+from flopshot.ui.style import apply_dark_style
 from test_ui_reference import panel_in_a_full_window
-from ui_rig import font_boxes
-assert font_boxes()[0]
+from ui_rig import font_boxes, qapp
+if sys.argv[3] == "style":
+    apply_dark_style(qapp())
+else:
+    assert font_boxes()[0]
 panel_in_a_full_window(Path(sys.argv[2]))
 print("FITS")
 """
 
 
-def test_the_window_with_the_panel_fits_with_one_em_for_each_character(tmp_path: Path) -> None:
+@pytest.mark.parametrize("case", ["style", "no fonts"])
+def test_the_window_with_the_panel_fits_in_a_child_process(tmp_path: Path, case: str) -> None:
     (tmp_path / "fonts").mkdir()
     (tmp_path / "rig").mkdir()
     conf = tmp_path / "fonts.conf"
     text = NO_FONTS_CONF.format(fonts=tmp_path / "fonts", cache=tmp_path / "cache")
     conf.write_text(text, encoding="utf-8", newline="\n")
-    env = {**os.environ, "FONTCONFIG_FILE": str(conf), "QT_QPA_PLATFORM": "offscreen"}
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    if case == "no fonts":
+        env["FONTCONFIG_FILE"] = str(conf)
     tests = str(Path(__file__).resolve().parent)
     result = subprocess.run(
-        [sys.executable, "-c", NO_FONTS_CHILD, tests, str(tmp_path / "rig")],
+        [sys.executable, "-c", FIT_CHILD, tests, str(tmp_path / "rig"), case],
         env=env,
         capture_output=True,
         text=True,
