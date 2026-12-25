@@ -237,7 +237,7 @@ def test_the_check_of_the_small_part(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vision4, "CI_MEASURED_MIN", 40)
     lines = check(_ci_shots(), "ci")
     assert [line.rule for line in lines] == ["0", "1", "2", "3"] and all(line.ok for line in lines)
-    assert lines[0].text == "the shots of the part: 64 of 64"
+    assert lines[0].text == "the shots of the part: 68 of 68"
     # Rule 2: "95 of 100" of 48 shots is 46: 2 shots outside pass, 3 fail.
     assert check(_ci_shots(bad_a=2), "ci")[2].ok
     lines = check(_ci_shots(bad_a=3), "ci")
@@ -273,7 +273,7 @@ def test_the_check_requires_each_set_profile_distance_and_shot_of_the_part() -> 
     assert "40 of 48" in lines[2].text and "46 required" in lines[2].text
     # A missing shot.
     lines = check(shots[1:], "ci")
-    assert not lines[0].ok and "63 of 64" in lines[0].text and "1 of 2 shots" in lines[0].text
+    assert not lines[0].ok and "67 of 68" in lines[0].text and "1 of 2 shots" in lines[0].text
     # A missing profile.
     assert not check([s for s in shots if s.profile == "study"], "ci")[0].ok
     # A shot that is not in the part (another set).
@@ -371,7 +371,7 @@ def test_the_check_of_the_full_run_is_the_complete_when() -> None:
     # each of the 12 cells at 0.5 m.
     assert [line.rule for line in lines] == ["0", "1"] + ["2"] * 24 + ["3"] * 12 + ["4"] * 12
     assert all(line.ok for line in lines)
-    assert lines[0].text == "the shots of the part: 3800 of 3800"
+    assert lines[0].text == "the shots of the part: 4000 of 4000"
     irons = next(line for line in lines if "study 0.70 m full-irons" in line.text)
     assert "reading (b) 95 of 100, 95 required (reading (a) 100)" in irons.text
     lines = check(_full_shots({("study", 0.7, "full-irons"): 6}), "full")

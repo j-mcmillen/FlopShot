@@ -69,10 +69,10 @@ DIFFICULT_SETS: tuple[str, ...] = ("difficult-glare", "difficult-round", "diffic
 #: The scene sets: the sets with the objects of a real swing in the images (issue #416). The
 #: report gives their results in its own section. They are not in the "Complete when" and only
 #: rule 0 of the check counts them.
-SCENE_SETS: tuple[str, ...] = ("club-cover", "two-images")
+SCENE_SETS: tuple[str, ...] = ("full-scene", "club-cover", "two-images")
 #: The profiles of each set that does not use ``PROFILES`` (``profiles_of``). Only a scene set
 #: can be here: the rules of the sets of full swings are for ``PROFILES``.
-SET_PROFILES: dict[str, tuple[str, ...]] = {}
+SET_PROFILES: dict[str, tuple[str, ...]] = {"full-scene": ("measured",)}
 #: The "measured" limit of the standard uncertainty of each value, vision-design.md section 10.2
 #: (``relative``: a part of the value). The report uses it only to name a cause.
 MEASURED_SIGMA: dict[str, tuple[float, bool]] = {
