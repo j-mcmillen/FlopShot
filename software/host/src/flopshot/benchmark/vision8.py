@@ -1379,8 +1379,7 @@ def markdown(
                 _f(_med(errs)),
                 _f(_pct(errs, 95)),
                 _f(max(errs) if errs else None),
-                _f(max(given) if given else None),
-                lost if known else "-",
+                *((_f(max(given) if given else None), lost) if known else ()),
                 ", ".join(f"{k} {v}" for k, v in sorted(rc.items()) if k != "used") or "-",
             )
         )
@@ -1394,8 +1393,7 @@ def markdown(
             "Median (deg)",
             "95 % (deg)",
             "Largest (deg)",
-            "Largest against the flash given (deg)",
-            "No true flash",
+            *(("Largest against the flash given (deg)", "No true flash") if known else ()),
             "Reasons",
         ),
         rows,
