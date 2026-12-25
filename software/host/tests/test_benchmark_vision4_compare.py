@@ -56,7 +56,10 @@ def _rows(count: int = 40, sets: tuple[str, ...] = ("full-driver", "club-cover")
 def _write(folder: Path, rows: list[Row], *, times: bool = True, **meta: Any) -> Path:
     """``times`` False: a report of before issue #416 (no ``analysis_ms`` and no ``computer``)."""
     folder.mkdir(parents=True, exist_ok=True)
-    columns = [*SHOT_COLUMNS, "analysis_ms"] if times else list(SHOT_COLUMNS)
+    # ``SHOT_COLUMNS`` has ``analysis_ms`` at its end since issue #416: a report of before does
+    # not have the column.
+    old = [c for c in SHOT_COLUMNS if c != "analysis_ms"]
+    columns = [*old, "analysis_ms"] if times else old
     with (folder / "shots.csv").open("w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, columns, lineterminator="\n", extrasaction="ignore")
         w.writeheader()
