@@ -2,10 +2,10 @@
 difficult images, no value with a good confidence (``quality.GOOD_CONFIDENCE`` or more) has an
 error of more than 3 times its target (``flopshot.benchmark.targets.TARGETS``).
 
-The sets: ``difficult-glare``, ``difficult-round``, ``difficult-out``, ``club-cover`` and
-``two-images`` (vision-plan.md section 4.8.1). The test compares with ``truth.json``; the
-analysis does not read it. The club speed counts only for a shot with the object ``club`` in
-its truth (as the benchmark, vision-design.md section 12.5).
+The sets: ``difficult-glare``, ``difficult-round``, ``difficult-out``, ``club-cover``,
+``two-images`` and ``difficult-player`` (vision-plan.md section 4.8.1). The test compares with
+``truth.json``; the analysis does not read it. The club speed counts only for a shot with the
+object ``club`` in its truth (as the benchmark, vision-design.md section 12.5).
 
 The size runs in the test suite by default: the size ``ci`` (320 x 200), the profile ``study``,
 0.5 m and 0.7 m. The environment changes it, for the measurement on the larger size:
@@ -36,6 +36,17 @@ values, on ``ci`` and on ``full`` (vision-design.md section 10.4, the table). Me
 
 For these two sets the test asserts only that no good value has an error of more than 3
 targets; with 0 good values that is not a proof.
+
+**The flash spacing (issue #415).** On ``difficult-player`` the detector loses ball images in front
+of the legs. With two moving images left, wrong flash numbers give a ball speed that is wrong by a
+whole factor, with a small confidence: the condition of issue #87 does not see it. A second test
+asserts for ``difficult-player`` that no ball speed with a status other than ``none`` has an error
+of more than 12 % (the smallest error of a wrong flash spacing of 8 flashes is 1/7 or 1/6). Its
+default case is ``PLAYER_CASE``: a part of the set with two shots that analysis 0.10.1 gave wrong.
+Measured with analysis 0.10.1 (``ci``, ``study`` and ``study-7``, 0.5 m, 0.6 m, 0.7 m, 40 shots for
+each case, 240 shots): 118 ball speeds, 20 of them wrong by 59 % to 200 %, all ``estimated`` with a
+confidence of 0.19 to 0.45. One of the 20 has a fit of 3 positions (``study-7``, 0.7 m, record 33,
++59 %): the examination of the spacing of 2 positions does not see that one.
 """
 
 from __future__ import annotations
@@ -51,10 +62,26 @@ from flopshot.analysis.quality import GOOD_CONFIDENCE
 from flopshot.benchmark.targets import PERCENT, TARGETS
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
-from flopshot.synth.sets.build import jobs, write_job
+from flopshot.synth.sets.build import Job, jobs, write_job
 from flopshot.synth.truth import read_truth
 
-SETS = ["difficult-glare", "difficult-round", "difficult-out", "club-cover", "two-images"]
+#: The mark of a test of the corrected behaviour. At the join of the parts of issue #415:
+#: ``NEEDS_JOIN = ()``.
+NEEDS_JOIN = (
+    pytest.mark.xfail(
+        strict=True, raises=AssertionError, reason="issue #415: needs the join of the parts"
+    ),
+)
+
+PLAYER_SET = "difficult-player"
+SETS = [
+    "difficult-glare",
+    "difficult-round",
+    "difficult-out",
+    "club-cover",
+    "two-images",
+    PLAYER_SET,
+]
 SIZE = os.environ.get("FLOPSHOT_DIFFICULT_SIZE", "ci")
 COUNT = (
     int(os.environ["FLOPSHOT_DIFFICULT_COUNT"])
@@ -80,6 +107,13 @@ DEFAULT_CASE = (
     and "FLOPSHOT_DIFFICULT_COUNT" not in os.environ
 )
 
+#: The largest error of a ball speed of ``difficult-player`` (a part of the true value).
+SPEED_ERROR_MAX = 0.12
+#: The default case of the test of the flash spacing (profiles, distances, shots). Analysis 0.10.1:
+#: record 5 gave 55.1 m/s for 27.6 m/s (confidence 0.40), record 8 gave 80.7 m/s for 26.9 m/s
+#: (confidence 0.39).
+PLAYER_CASE = (["study-7"], [0.5], 8)
+
 
 def _error_in_targets(key: str, value: float, truth: float) -> float:
     target = TARGETS[key]
@@ -90,12 +124,22 @@ def _error_in_targets(key: str, value: float, truth: float) -> float:
 
 
 @pytest.fixture(scope="module")
-def values(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
+def folder_of_the_sessions(tmp_path_factory: pytest.TempPathFactory) -> Path:
     given = os.environ.get("FLOPSHOT_DIFFICULT_SESSIONS")
-    root = Path(given) if given else tmp_path_factory.mktemp("difficult")
+    return Path(given) if given else tmp_path_factory.mktemp("difficult")
+
+
+@pytest.fixture(scope="module")
+def values(folder_of_the_sessions: Path) -> list[dict]:
+    todo = jobs(sets=SETS, profiles=PROFILES, distances=DISTANCES, size=SIZE, count=COUNT)
+    return _values(todo, folder_of_the_sessions)
+
+
+def _values(todo: list[Job], root: Path) -> list[dict]:
+    """The values with a status other than ``none`` of the sessions of ``todo``."""
     provider = SyntheticCalibrationProvider()
     out: list[dict] = []
-    for job in jobs(sets=SETS, profiles=PROFILES, distances=DISTANCES, size=SIZE, count=COUNT):
+    for job in todo:
         folder = root / job.key.replace("/", "_")
         done = folder / "session.txt"
         if not done.exists():
@@ -120,6 +164,8 @@ def values(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
                         "status": v.status,
                         "confidence": v.confidence,
                         "error": _error_in_targets(key, v.value, t),
+                        "value": v.value,
+                        "truth": t,
                         "flags": [f.name for f in res.quality.flags],
                     }
                 )
@@ -148,7 +194,7 @@ def test_no_value_with_a_good_confidence_has_an_error_of_more_than_3_targets(val
     for name in SETS:
         rows = [v for v in values if v["set"] == name]
         g = [v for v in rows if v["confidence"] >= GOOD_CONFIDENCE]
-        shown = "condition shown" if name in GOOD_MIN else "condition NOT shown (open item 18)"
+        shown = "condition shown" if name in GOOD_MIN else "condition NOT shown"
         print(f"  set {name}: {len(rows)} values, {len(g)} good ({shown})")
     bad = [v for v in good if abs(v["error"]) > TARGETS_MAX]
     assert not bad, bad
@@ -156,3 +202,35 @@ def test_no_value_with_a_good_confidence_has_an_error_of_more_than_3_targets(val
     for name, n in GOOD_MIN.items():
         g = [v for v in good if v["set"] == name]
         assert len(g) >= (n if DEFAULT_CASE else 1), (name, len(g))
+
+
+@pytest.fixture(scope="module")
+def player_values(folder_of_the_sessions: Path, values: list[dict]) -> list[dict]:
+    """The values of ``difficult-player``: of ``PLAYER_CASE``, or of the case of the
+    environment."""
+    rows = values
+    if DEFAULT_CASE:
+        profiles, distances, count = PLAYER_CASE
+        todo = jobs(
+            sets=[PLAYER_SET], profiles=profiles, distances=distances, size=SIZE, count=count
+        )
+        rows = _values(todo, folder_of_the_sessions)
+    return [v for v in rows if v["set"] == PLAYER_SET]
+
+
+@pytest.mark.parametrize("limit", [pytest.param(SPEED_ERROR_MAX, marks=NEEDS_JOIN)])
+def test_no_ball_speed_with_the_player_is_wrong_by_a_flash_spacing(
+    player_values: list[dict], limit: float
+) -> None:
+    """Issue #415: with any confidence, a ball speed that the result gives is not wrong by the
+    ratio of two flash spacings."""
+    speeds = [v for v in player_values if v["key"] == "ball_speed_mps"]
+    bad = [v for v in speeds if abs(v["value"] / v["truth"] - 1.0) > limit]
+    print(f"\n{PLAYER_SET}: {len(speeds)} ball speeds, {len(bad)} wrong by > {limit:.0%}")
+    assert not bad, bad
+
+
+def test_the_shots_with_the_player_have_a_fit(player_values: list[dict]) -> None:
+    """The test above does not pass because the analysis finds no ball: some shots have a fit,
+    and thus a VLA. The VLA does not depend on the flash spacing."""
+    assert any(v["key"] == "vla_deg" for v in player_values)

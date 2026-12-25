@@ -312,7 +312,7 @@ def test_the_manifest_has_the_sessions_of_the_measured_profiles() -> None:
     manifest = load_manifest()
     base = manifest_base()
     for name in MEASURED:
-        for size, count in (("ci", 42), ("full", 96)):
+        for size, count in (("ci", 45), ("full", 99)):
             todo = jobs(profiles=[name], size=size)
             assert len(todo) == count
             for job in todo:
@@ -320,7 +320,9 @@ def test_the_manifest_has_the_sessions_of_the_measured_profiles() -> None:
                 assert entry["spec"] == spec_digest(job) == base["sessions"][job.key]["spec"]
                 linux = "linux-x86_64"
                 assert (linux in (entry.get("pixels") or {})) == (size == "ci"), job.key
-                assert (linux in (entry.get("files") or {})) == (size == "ci"), job.key
+                # ``NO_FILES_HASH`` of test_synth_sets.py gives the reason.
+                if job.set_name != "difficult-player":
+                    assert (linux in (entry.get("files") or {})) == (size == "ci"), job.key
 
 
 # ---------------------------------------------------------------- sessions from the command
