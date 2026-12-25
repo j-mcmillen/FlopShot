@@ -14,7 +14,8 @@ compares the spin and the orientation of each image with the truth, writes the d
 (``shots.csv``, ``images.csv``, ``cells.csv``, ``run.json``) after each session and, with
 ``--doc``, the Markdown report. A session that the index of the work folder has with the same
 size, count and spec hash is not made again (as ``flopshot-benchmark-v4``). ``report`` makes
-``cells.csv`` and the report again from the data tables. ``check`` is ``vision8.check``.
+``cells.csv`` and the report again from the data tables (it does not change the other tables).
+``check`` is ``vision8.check``.
 
 ``--profile``: the profiles of the run; the default is the profiles of the part (``measured``
 for the parts ``ci`` and ``full``, ``vision8.ALL_PROFILES`` for the part ``profiles``, issue
@@ -325,7 +326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if args.command == "report":
         try:
-            vision8.write_data(args.data, shots, images, meta)
+            vision8.write_cells(args.data, shots)
             _write_doc(args.data, args.doc, shots, images, meta)
         except OSError as exc:
             print(f"flopshot-benchmark-v8: a file cannot be written: {exc}", file=sys.stderr)

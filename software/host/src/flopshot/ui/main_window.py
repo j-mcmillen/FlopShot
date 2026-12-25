@@ -21,8 +21,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot import problemreport
 from flopshot.core import commands as cmd
 from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.storage.session import default_data_root
@@ -63,6 +64,7 @@ from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.preferences import Preferences
+from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.shot_data_row import (
@@ -136,6 +138,7 @@ class MainWindow(QMainWindow):
         store: QSettings | None = None,
         data_root: Path | None = None,
         offer_open_sessions: bool = False,
+        log_dir: Path | None = None,
         parent: QWidget | None = None,
     ) -> None:
         """``offer_open_sessions``: the start-session window offers to continue a session with
@@ -147,6 +150,15 @@ class MainWindow(QMainWindow):
         self.store = store
         self.data_root = data_root
         self.offer_open_sessions = offer_open_sessions
+        #: The folder of the app log (menu Help), or None: this app writes no log file.
+        self.log_dir = log_dir
+        #: The data of the app for the problem report. The start of the app can replace a
+        #: function, for example to give the log files of this run.
+        self.report_sources = ReportSources(
+            log_files=self._report_log_files,
+            settings=self._report_settings,
+            cameras=self._report_cameras,
+        )
         self.mapper = ActionMapper(proxy.now_ns, self.prefs.clubs, self.prefs.players)
         self.records: OrderedDict[int, Any] = OrderedDict()  # newest last
         self.checks_of: dict[int, dict[str, Any] | None] = {}
@@ -317,6 +329,14 @@ class MainWindow(QMainWindow):
         connection.setToolTipsVisible(True)  # the tooltip tells why it is not possible
         self.opengolfsim.changed.connect(self._show_ogs_again)
         self._show_ogs_again()
+        help_menu = bar.addMenu("&Help")
+        self.log_folder_action = QAction("Open the log folder", self)
+        self.log_folder_action.setEnabled(self.log_dir is not None)
+        self.log_folder_action.triggered.connect(self.open_log_folder)
+        self.problem_report_action = QAction("Save a problem report...", self)
+        self.problem_report_action.triggered.connect(self.open_problem_report)
+        help_menu.addAction(self.log_folder_action)
+        help_menu.addAction(self.problem_report_action)
 
     def _connect_events(self) -> None:
         ev = self.proxy.events
@@ -560,6 +580,14 @@ class MainWindow(QMainWindow):
             browser.show()
             browser.raise_()
             return
+        report = saving_report(self)
+        if report is not None:
+            event.ignore()
+            self.close_after_end = False
+            self.messages.add("info", "", CLOSE_TEXT)
+            report.show()
+            report.raise_()
+            return
         if self._firmware_refuses():
             event.ignore()
             self.close_after_end = False
@@ -709,6 +737,60 @@ class MainWindow(QMainWindow):
         calibration_window.open_calibration(
             self, self.proxy, self.store, calibration_root=calibration_root_for(self.data_root)
         )
+
+    # ------------------------------------------------------------------ menu Help (#423)
+
+    def open_log_folder(self) -> None:
+        if self.log_dir is None:
+            return
+        try:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.messages.add("error", "app", f"The log folder did not open: {exc}")
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.log_dir))):
+            self.messages.add("warning", "app", f"Open this folder yourself: {self.log_dir}")
+
+    def open_problem_report(self) -> None:
+        root = self.data_root if self.data_root is not None else default_data_root()
+        folder = getattr(self.proxy.session, "folder", None)
+        try:
+            open_problem_report(
+                self,
+                root,
+                session_dir=Path(folder) if folder else None,
+                sources=self.report_sources,
+            )
+        except Exception as exc:  # the capture continues
+            log.exception("problem report")
+            self.messages.add("error", "app", f"The problem report did not open: {exc}")
+
+    def _report_log_files(self) -> list[Path]:
+        return [] if self.log_dir is None else problemreport.select_log_files(self.log_dir)
+
+    def _report_settings(self) -> dict[str, object]:
+        store = self.store
+        return {} if store is None else {key: store.value(key) for key in store.allKeys()}
+
+    def _report_cameras(self) -> list[dict[str, object]]:
+        """The cameras of the session that runs: the identification (``session.json``) and the
+        settings that the camera layer reads now. Without a session the list is empty, and the
+        report uses the ``session.json`` of the selected session."""
+        info = getattr(self.proxy.session, "info", None)
+        cameras: list[dict[str, object]] = []
+        for name in ("a", "b"):
+            device = (getattr(info, "cameras", None) or {}).get(name)
+            settings = self.proxy.camera_settings(name)
+            status = self.proxy.camera_status(name)
+            if device is None and not settings and status is None:
+                continue
+            camera: dict[str, object] = {"camera": name}
+            for field in ("name", "path", "serial"):
+                camera[field] = getattr(device, field, None)
+            if status is not None:
+                camera |= {"connected": status.connected, "mode": status.mode}
+            cameras.append({**camera, "settings": settings})
+        return cameras
 
     def on_calibration_status(self, event: Any) -> None:
         self.status_row.set_calibration(event)
