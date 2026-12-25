@@ -150,6 +150,7 @@ jobs:
           uv run --no-project --python 3.13 python tools/wheel_smoke.py
           "dist/flopshot-$VERSION-py3-none-any.whl"
           --requirements "dist/flopshot-$VERSION-requirements.txt"
+          --source src/flopshot
           --work "$RUNNER_TEMP/wheel-smoke"
           --expect-commit "$COMMIT"
           --require-commit

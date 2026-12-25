@@ -1190,21 +1190,23 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 ## The check of the wheel in CI
 
-The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package: a file that is not in the wheel, or a package that is not in the dependencies, makes it fail. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
 
 The script `tools/wheel_smoke.py` does the check:
 
-1. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
-2. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
-3. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
-4. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
-5. It compares the commit in the wheel and in the records with the commit of the build (`--expect-commit`). If there is no commit, it shows a notice; with `--require-commit`, this is an error.
+1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) is the one permitted extra file. Without `--source` (no checkout), the script tells that it skipped this step.
+2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
+4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
+5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
+6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
+7. It compares the commit in the wheel and in the records with the commit of the build (`--expect-commit`). If there is no commit, it shows a notice; with `--require-commit`, this is an error.
 
-The script uses only the simulated controller. The commands get a home folder in the work folder, and none of them reads the settings of the app. To run the check by hand, in this folder (Windows PowerShell; the work folder must be new or empty):
+The script uses only the simulated controller. The commands get a home folder in the work folder, and none of them reads the settings of the app. A command that does not end is stopped at a time limit with all the processes that it started, and the script shows its output. To run the check by hand, in this folder (Windows PowerShell; the work folder must be new or empty):
 
     uv build --out-dir dist
     uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt --output-file dist\requirements.txt
-    uv run --no-project --python 3.13 python tools\wheel_smoke.py (Get-Item dist\*.whl) --requirements dist\requirements.txt --work $env:TEMP\wheel-smoke
+    uv run --no-project --python 3.13 python tools\wheel_smoke.py (Get-Item dist\*.whl) --requirements dist\requirements.txt --source src\flopshot --work $env:TEMP\wheel-smoke
 
 Delete the folders `dist` and `wheel-smoke` after the check.
 

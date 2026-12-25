@@ -6,6 +6,10 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
+import sys
+import time
+import zipfile
 from pathlib import Path
 from types import ModuleType
 
@@ -153,3 +157,97 @@ def test_a_missing_wheel_is_an_error(tmp_path: Path) -> None:
     args = argparse.Namespace(wheel=tmp_path / "a.whl", requirements=tmp_path / "r.txt")
     with pytest.raises(smoke.SmokeError):
         smoke.smoke(args)
+
+
+SOURCE = TOOLS.parent / "src" / "flopshot"
+#: Files that no other step of the check needs: data files, and modules that a function imports.
+NOT_LOADED = (
+    ("synth/sets/manifest.json",),
+    ("analysis/patterns/dot-pattern-a1.json", "synth/objects/dot-pattern-a1.json"),
+    ("calibration/capture.py",),
+    ("vlm/claude_api.py",),
+)
+
+
+def _wheel(path: Path, files: set[str]) -> Path:
+    """A file with the names of a wheel (the comparison reads only the names)."""
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in sorted(files):
+            archive.writestr(name, "")
+        archive.writestr("flopshot-0.1.0.dist-info/RECORD", "")
+    return path
+
+
+def test_the_wheel_has_the_files_that_git_tracks(tmp_path: Path) -> None:
+    files = smoke.tracked_files(SOURCE)
+    assert "flopshot/__init__.py" in files
+    commit = {f"flopshot/{smoke.COMMIT_FILE}"}
+    for good in (files, files | commit):
+        assert smoke.check_files(_wheel(tmp_path / "good.whl", good), SOURCE) == len(files)
+    for names in NOT_LOADED:
+        gone = {f"flopshot/{name}" for name in names}
+        assert gone <= files
+        with pytest.raises(smoke.SmokeError, match="not in the wheel") as caught:
+            smoke.check_files(_wheel(tmp_path / "missing.whl", (files | commit) - gone), SOURCE)
+        assert all(name in str(caught.value) for name in gone)
+    with pytest.raises(smoke.SmokeError, match="does not track: flopshot/notes.txt$"):
+        smoke.check_files(_wheel(tmp_path / "extra.whl", files | {"flopshot/notes.txt"}), SOURCE)
+
+
+def test_a_source_folder_without_git_is_an_error(tmp_path: Path) -> None:
+    (tmp_path / "flopshot").mkdir()
+    with pytest.raises(smoke.SmokeError, match="git gives no files"):
+        smoke.tracked_files(tmp_path / "flopshot")
+
+
+def _import_all(folder: Path) -> str:
+    env = {**os.environ, "PYTHONPATH": str(folder), "QT_QPA_PLATFORM": "offscreen"}
+    command = [sys.executable, "-c", smoke.IMPORT_ALL]
+    return smoke.run(command, cwd=folder, env=env, limit_s=120)
+
+
+def test_the_check_imports_each_module(tmp_path: Path) -> None:
+    """With a small package in place of the app. The app itself: the workflow of the wheel."""
+    files = {
+        "__init__.py": "",
+        "__main__.py": "if __name__ == '__main__':\n    raise SystemExit(3)\n",
+        "cameras/__init__.py": "def prepare_environment():\n    pass\n",
+        "vlm/__init__.py": "",
+        "vlm/api.py": "def call():\n    import a_package_that_is_not_there\n",
+        "no_init/module.py": "",
+    }
+    for name, text in files.items():
+        path = tmp_path / "flopshot" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    assert "import  6 of 6 modules" in _import_all(tmp_path)
+    (tmp_path / "flopshot" / "first.py").write_text("import flopshot.gone\n", encoding="utf-8")
+    (tmp_path / "flopshot" / "no_init" / "second.py").write_text("exit(0)\n", encoding="utf-8")
+    with pytest.raises(smoke.SmokeError) as caught:
+        _import_all(tmp_path)
+    text = str(caught.value)
+    assert "flopshot.first fails: ModuleNotFoundError: No module named 'flopshot.gone'" in text
+    assert "flopshot.no_init.second fails: SystemExit" in text
+    assert "import  6 of 8 modules" in text
+
+
+def test_the_time_limit_stops_the_child_that_holds_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(smoke, "STOP_LIMIT_S", 30)
+    alive = tmp_path / "alive"
+    child = (
+        "import time\nfor _ in range(1200):\n"
+        f"    open({str(alive)!r}, 'a').write('x')\n    time.sleep(0.1)\n"
+    )
+    code = (
+        "import subprocess, sys\nprint('before', flush=True)\n"
+        f"subprocess.run([sys.executable, '-c', {child!r}])\n"
+    )
+    start = time.monotonic()
+    with pytest.raises(smoke.SmokeError, match="no end after 4 s(.|\n)*before"):
+        smoke.run([sys.executable, "-c", code], cwd=tmp_path, env=dict(os.environ), limit_s=4)
+    assert time.monotonic() - start < 30  # the output ended because the child ended
+    size = alive.stat().st_size
+    time.sleep(0.5)
+    assert alive.stat().st_size == size

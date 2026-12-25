@@ -1,10 +1,13 @@
 name: Capture app wheel
 
-# Builds the wheel of the capture app, installs it in an empty environment out of the checkout and
-# tests that it starts: each command with --help, the load of the window code, and a short session
-# with the simulated controller and no screen (issue #430). The other checks (host.yml) run the app
-# from the checkout: they do not find a file that is not in the wheel. A person can run the same
-# check: software/host/README.md, section "The check of the wheel in CI".
+# Builds the wheel of the capture app and compares its files with the files of src/flopshot that git
+# tracks: a missing file (also a data file) and an extra file are errors. Then it installs the wheel
+# in an empty environment out of the checkout and tests that it starts: each command with --help,
+# the import of each module, the load of the window code, and a short session with the simulated
+# controller and no screen (issue #430). The imports find a package that is not in the dependencies,
+# but not an import in a function that no step calls. The other checks (host.yml) run the app from
+# the checkout: they find none of these faults. A person can run the same check:
+# software/host/README.md, section "The check of the wheel in CI".
 
 on:
   pull_request:
@@ -73,6 +76,7 @@ jobs:
         run: >-
           uv run --no-project --python 3.13 python tools/wheel_smoke.py dist/*.whl
           --requirements dist/requirements.txt
+          --source src/flopshot
           --work "$RUNNER_TEMP/wheel-smoke"
           --expect-commit "$COMMIT"
           --require-commit

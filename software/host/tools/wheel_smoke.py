@@ -1,7 +1,8 @@
 """Install the wheel of the capture app in an empty environment and test that it starts.
 
     python tools/wheel_smoke.py dist/flopshot-<version>-py3-none-any.whl \\
-        --requirements requirements.txt --work <new folder out of the checkout>
+        --requirements requirements.txt --source src/flopshot \\
+        --work <new folder out of the checkout>
 
 ``requirements.txt`` is the file of the locked dependencies with their hashes::
 
@@ -12,12 +13,16 @@ the script), ``pip install --require-hashes`` for the locked dependencies, then 
 ``--no-deps``. ``pip check`` then tells if the wheel needs something that is not in the lock. All
 commands run in the work folder, thus a file that is only in the checkout cannot help them:
 
-1. each command of the distribution with ``--help`` (the list comes from its entry points);
-2. ``flopshot --version`` (compared with the version of the distribution) and ``flopshot --env``;
-3. the load of the window code (``flopshot.ui.app``) and a ``QApplication`` with no screen;
-4. a short session of ``flopshot-record --sim``: it must write ``session.json`` and at least one
+1. before the installation: the files of the package in the wheel are the files that git tracks in
+   the source folder (``--source``, a folder of a checkout). A missing file and an extra file are
+   errors. Without ``--source``, the script tells that it skipped this step;
+2. each command of the distribution with ``--help`` (the list comes from its entry points);
+3. ``flopshot --version`` (compared with the version of the distribution) and ``flopshot --env``;
+4. the import of each module of the installed package, in one process;
+5. the load of the window code (``flopshot.ui.app``) and a ``QApplication`` with no screen;
+6. a short session of ``flopshot-record --sim``: it must write ``session.json`` and at least one
    record with ``shot.json``;
-5. the commit of the build, if ``--expect-commit`` is given.
+7. the commit of the build, if ``--expect-commit`` is given.
 
 THE SCRIPT USES ONLY THE SIMULATED CONTROLLER: no serial port, no camera, no OpenGolfSim. The
 commands get a home folder in the work folder. None of them reads the settings of the app
@@ -27,12 +32,15 @@ commands get a home folder in the work folder. None of them reads the settings o
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
 import venv
+import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -40,6 +48,8 @@ CHECKOUT = Path(__file__).resolve().parents[3]
 WINDOWS = sys.platform == "win32"
 INSTALL_LIMIT_S = 900
 COMMAND_LIMIT_S = 120
+#: The time for the end of the output of a command after the script stopped its processes.
+STOP_LIMIT_S = 10
 #: The time from one trigger of the simulated controller to the next, and the time after the last.
 SHOT_EVERY_S = 3.0
 SESSION_EXTRA_S = 2.0
@@ -55,6 +65,33 @@ print(json.dumps({
     "folder": str(pathlib.Path(flopshot.__file__).resolve().parent),
     "commands": sorted(e.name for e in dist.entry_points if e.group == "console_scripts"),
 }))
+"""
+
+#: Runs in the new environment with the Qt platform "offscreen": imports the module of each ``.py``
+#: file of the package. An import starts no window, no thread and no hardware access: the modules
+#: do their work in functions, and each ``__main__`` module has the ``__name__`` guard. Thus no
+#: module is left out. A module must not need the packages of an optional extra for its import (the
+#: app runs without them: ``flopshot.vlm`` imports the SDKs in functions), so there is no exception
+#: for them. The names come from the files: a folder without ``__init__.py`` hides no module.
+IMPORT_ALL = """
+import importlib, pathlib, sys
+from flopshot.cameras import prepare_environment
+prepare_environment()
+import flopshot
+root = pathlib.Path(flopshot.__file__).resolve().parent
+names = []
+for file in sorted(root.rglob("*.py")):
+    parts = file.relative_to(root.parent).with_suffix("").parts
+    names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+failed = 0
+for name in names:
+    try:
+        importlib.import_module(name)
+    except (Exception, SystemExit) as exc:
+        failed += 1
+        print(f"the import of {name} fails: {type(exc).__name__}: {exc}")
+print(f"import  {len(names) - failed} of {len(names)} modules")
+sys.exit(1 if failed else 0)
 """
 
 #: Runs in the new environment with the Qt platform "offscreen". It makes no main window: the
@@ -82,6 +119,25 @@ def notice(text: str) -> None:
     say(f"::notice::{text}" if os.environ.get("GITHUB_ACTIONS") == "true" else f"NOTICE  {text}")
 
 
+def stop_tree(process: subprocess.Popen[str]) -> None:
+    """Stop a command and the processes that it started. A program of the environment on Windows
+    is a small ``.exe`` that starts Python: that child holds the pipe of the output open."""
+    if WINDOWS:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=STOP_LIMIT_S,
+            )
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)  # run() gives the command its own group
+    with contextlib.suppress(OSError):
+        process.kill()  # if the command above did not stop it
+
+
 def run(
     args: Sequence[str | Path],
     *,
@@ -92,9 +148,10 @@ def run(
 ) -> str:
     """The output (stdout and stderr) of a command that must end with the exit code 0."""
     command = [str(a) for a in args]
-    name = " ".join([Path(command[0]).stem, *command[1:]]) if len(command) < 12 else command[0]
+    words = [Path(command[0]).stem, *("<code>" if "\n" in word else word for word in command[1:])]
+    name = " ".join(words) if len(command) < 12 else command[0]
     try:
-        done = subprocess.run(
+        process = subprocess.Popen(
             command,
             cwd=cwd,
             env=env,
@@ -103,19 +160,27 @@ def run(
             stderr=subprocess.STDOUT,
             encoding="utf-8",
             errors="replace",
-            timeout=limit_s,
+            start_new_session=not WINDOWS,
         )
-    except subprocess.TimeoutExpired as exc:
-        output = exc.output or b""
-        text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
-        raise SmokeError(f"no end after {limit_s:.0f} s: {name}\n{text}") from exc
     except OSError as exc:
         raise SmokeError(f"does not start: {name}: {exc}") from exc
-    if done.returncode != 0:
-        raise SmokeError(f"exit code {done.returncode}: {name}\n{done.stdout}")
+    try:
+        text, _ = process.communicate(timeout=limit_s)
+    except subprocess.TimeoutExpired as exc:
+        stop_tree(process)
+        try:
+            text, _ = process.communicate(timeout=STOP_LIMIT_S)
+        except subprocess.TimeoutExpired:  # a process that is not in the tree holds the pipe
+            text = "(the output is not available)"
+        raise SmokeError(f"no end after {limit_s:.0f} s: {name}\n{text}") from exc
+    except BaseException:  # for example Ctrl+C: the command is not in the group of the terminal
+        stop_tree(process)
+        raise
+    if process.returncode != 0:
+        raise SmokeError(f"exit code {process.returncode}: {name}\n{text}")
     if show:
-        say(done.stdout.rstrip())
-    return done.stdout
+        say(text.rstrip())
+    return text
 
 
 def prepare_work(work: Path) -> Path:
@@ -127,6 +192,39 @@ def prepare_work(work: Path) -> Path:
         raise SmokeError(f"the work folder is not empty: {work}")
     work.mkdir(parents=True, exist_ok=True)
     return work
+
+
+def tracked_files(source: Path) -> set[str]:
+    """The files that git tracks in the source folder of the package, relative to its parent."""
+    command = ["git", "ls-files", "-z"]
+    try:
+        done = subprocess.run(command, cwd=source, capture_output=True, encoding="utf-8")
+    except OSError as exc:
+        raise SmokeError(f"git ls-files does not run in {source}: {exc}") from exc
+    files = {f"{source.name}/{name}" for name in done.stdout.split("\0") if name}
+    if done.returncode != 0 or not files:
+        raise SmokeError(f"git gives no files of {source}: {done.stderr.strip()}")
+    return files
+
+
+def check_files(wheel: Path, source: Path) -> int:
+    """The files of the package in the wheel must be the files that git tracks in ``source``. The
+    file of the commit is the one permitted extra file. Returns the number of the files."""
+    source = source.resolve()
+    tracked = tracked_files(source)
+    with zipfile.ZipFile(wheel) as archive:
+        names = {n for n in archive.namelist() if not n.endswith("/")}
+    packed = {n for n in names if n.startswith(f"{source.name}/")}
+    missing = sorted(tracked - packed)
+    extra = sorted(packed - tracked - {f"{source.name}/{COMMIT_FILE}"})
+    parts = []
+    if missing:
+        parts.append("files of git that are not in the wheel: " + ", ".join(missing))
+    if extra:
+        parts.append("files in the wheel that git does not track: " + ", ".join(extra))
+    if parts:
+        raise SmokeError("; ".join(parts))
+    return len(tracked)
 
 
 def outside_environment() -> dict[str, str]:
@@ -216,6 +314,10 @@ def smoke(args: argparse.Namespace) -> None:
     work = prepare_work(args.work)
     env = outside_environment()
     say(f"wheel   {wheel.name}, Python {sys.version.split()[0]}, {sys.platform}")
+    if args.source is None:
+        notice("The comparison of the wheel with the files of git is skipped (no --source).")
+    else:
+        say(f"files   {check_files(wheel, args.source)} files of git are in the wheel")
     environment = install(work, wheel, requirements, env)
     say(f"install {time.monotonic() - start:.1f} s")
 
@@ -248,6 +350,7 @@ def smoke(args: argparse.Namespace) -> None:
         raise SmokeError(f"flopshot --version gives {version!r}, the wheel has {info['version']}")
     say(f"version {version}")
     app(flopshot, "--env", show=True)
+    app(python, "-c", IMPORT_ALL, show=True)
     app(python, "-c", LOAD_WINDOW, show=True)
 
     seconds = SHOT_EVERY_S * args.shots + SESSION_EXTRA_S
@@ -283,6 +386,11 @@ def main(argv: list[str] | None = None) -> int:
         "--requirements", type=Path, required=True, help="the locked dependencies with their hashes"
     )
     p.add_argument("--work", type=Path, required=True, help="a new folder out of the checkout")
+    p.add_argument(
+        "--source",
+        type=Path,
+        help="the folder src/flopshot of a checkout: the wheel must have the files that git tracks",
+    )
     p.add_argument("--shots", type=int, default=3, help="triggers of the short session (default 3)")
     p.add_argument("--expect-commit", help="the commit that the wheel and its records must have")
     p.add_argument(
