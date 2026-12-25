@@ -179,3 +179,20 @@ def test_the_client_guard_lets_other_commands_pass(line: str) -> None:
     for send in CLIENT.values():
         with pytest.raises(NotConnectedNotSent):  # the guard passed; the client has no port
             send(line)
+
+
+@pytest.mark.parametrize("line", ["calframes 8", "calframes", "@7 calframes 1", "  calframes 8"])
+@pytest.mark.parametrize("name", sorted(GUARDS))
+def test_each_guard_refuses_the_calibration_frames(name: str, line: str) -> None:
+    """Issue #132: ``calframes`` makes the strobe flash. Only the holder of the arm key of the
+    link client can send it."""
+    with pytest.raises(REFUSED):
+        GUARDS[name](line)
+
+
+def test_only_the_arm_key_permits_the_calibration_frames() -> None:
+    client = _client()
+    with pytest.raises(CommandRefused):
+        client.request("calframes 8", arm_key=object())
+    with pytest.raises(NotConnectedNotSent):  # the guard permits it; the port is not open
+        client.request("calframes 8", arm_key=client.arm_key())

@@ -9,9 +9,10 @@ Two paths to the controller:
   (core/arm.py) creates the only one, for its own use. It lets through only ``ready <s>``,
   ``ready extend <s>`` (protocol 5: extends only), ``ready auto <s>`` and ``ready bench <s>``
   with 1 to 600 s (firmware rule R5), and the gate command of protocol 3 that lets a trigger
-  start a shot (issues #53 and #54), nothing else. ``stop`` never goes through it: ``stop``
-  must not wait for its send lock. ``ball absent`` (close the gate) is on the ``SafeLink``
-  list: anybody may close it.
+  start a shot (issues #53 and #54), and the command of protocol 6 for 1 to 8 calibration
+  frames with calibration flashes (issue #132: it never arms), nothing else. ``stop`` never
+  goes through it: ``stop`` must not wait for its send lock. ``ball absent`` (close the gate)
+  is on the ``SafeLink`` list: anybody may close it.
   After ``close()`` (session end) it refuses all commands. ``close()`` waits for an arm
   command that is in progress, so no arm command can reach the controller after it. It does
   not wait for the gate command (its ack can take seconds): the core sends ``stop`` at once,
@@ -46,6 +47,8 @@ GATE_OPEN_COMMAND = "ball present"
 #: Firmware rule R5: the arm time of one command is 1 s to 600 s.
 FIRMWARE_ARM_MIN_S = 1
 FIRMWARE_ARM_MAX_S = 600
+#: The most calibration frames of one command (protocol 6, controller link 11.3).
+CAL_FRAMES_MAX = 8
 
 
 class SafetyError(RuntimeError):
@@ -72,13 +75,20 @@ def is_gate_open_command(command: str) -> bool:
 
 
 def check_arm_command(command: str) -> str:
-    """The command, stripped, if it is one of the four arm commands of the arm manager.
+    """The command, stripped, if it is one of the four arm commands of the arm manager, or
+    its command for calibration frames (exactly two words, 1 to ``CAL_FRAMES_MAX`` frames).
 
     Accepted: the arm word with the seconds; with ``extend``, ``auto`` or ``bench`` and the
     seconds. The seconds are a whole number from 1 to 600. Raises ``SafetyError`` if not.
     """
     text = command.strip()
     words = text.split()
+    if words and words[0] == "calframes":
+        if len(words) != 2 or words[1] not in {str(n) for n in range(1, CAL_FRAMES_MAX + 1)}:
+            raise SafetyError(
+                f"the calibration frames must be a number from 1 to {CAL_FRAMES_MAX}: {text!r}"
+            )
+        return " ".join(words)
     if len(words) not in (2, 3) or words[0] != "ready":
         raise SafetyError(f"not an arm command of the arm manager: {text!r}")
     if len(words) == 3 and words[1] not in ("auto", "bench", "extend"):
@@ -136,9 +146,9 @@ class ArmLink:
         timeout: float | None = None,
         check: Callable[[], object] | None = None,
     ) -> Reply:
-        """Send one arm command or the gate command. ``check`` (the arm manager): called with
-        the send lock held, just before the send; it raises if the rules do not permit the
-        command now (a command can wait here for the ack of the one before it)."""
+        """Send one command of ``check_arm_command`` or the gate command. ``check`` (the arm
+        manager): called with the send lock held, just before the send; it raises if the rules do
+        not permit the command now (a command can wait here for the ack of the one before it)."""
         gate = is_gate_open_command(command)
         text = " ".join(command.split()) if gate else check_arm_command(command)
         with self._send_lock:

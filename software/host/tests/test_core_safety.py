@@ -44,6 +44,9 @@ CONSOLE_ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(arm|flash|flashtest|hold|selftest
 #: Protocol 3 (issues #53 and #54): the command that opens the ball gate, so that a trigger
 #: can fire the strobe. Only the arm manager sends it (through its ArmLink).
 GATE_TEXT = re.compile(r"^\s*(@\d+\s+)?ball\s+present\b", re.IGNORECASE)
+#: Protocol 6 (issue #132): the calibration frames make the strobe flash. The same rule: only
+#: the arm manager has the text (anywhere in a text) and sends it.
+CAL_FRAMES_TEXT = re.compile(r"\bcalframes\b", re.IGNORECASE)
 #: Word constants that are not commands. Exact text, file by file: "flash 1" is still found.
 #: The data key ``flash`` of the records (controller-link.md section 4.3, shot record format
 #: sections 5.9.3 and 13) has its text in ONE module, storage/fields.py (owner decision of
@@ -60,7 +63,17 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
     "core/checks.py": frozenset({"flash"}),
     "ui/radar_plot.py": frozenset({"flash"}),
     "link/client.py": frozenset(
-        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
+        {
+            "flash",
+            "flashtest",
+            "hold",
+            "selftest",
+            "ready",
+            "bench",
+            "arm",
+            "ball present",
+            "calframes",
+        }
     ),
     "core/safety.py": frozenset({"ball present"}),
     "output/opengolfsim.py": frozenset({"ready"}),
@@ -79,6 +92,7 @@ def is_arm_command(line: str) -> bool:
         ARM_TEXT.search(line) is not None
         or CONSOLE_ARM_TEXT.search(line) is not None
         or GATE_TEXT.search(line) is not None
+        or CAL_FRAMES_TEXT.search(line) is not None
     )
 
 
@@ -100,6 +114,9 @@ def is_arm_command(line: str) -> bool:
         "selftest",
         "arm",
         "ball present",
+        "calframes",
+        "calframes 8",
+        "@5 calframes 8",
         "",
     ],
 )
@@ -109,7 +126,9 @@ def test_arm_and_flash_commands_are_refused(command: str) -> None:
 
 
 def test_allowed_commands() -> None:
-    assert {"ready", "bench", "arm", "flash", "flashtest", "hold"}.isdisjoint(ALLOWED_COMMANDS)
+    assert {"ready", "bench", "arm", "flash", "flashtest", "hold", "calframes"}.isdisjoint(
+        ALLOWED_COMMANDS
+    )
     for command in ("stop", "dump 10", "get", "set flash_count 4", "trig", "clock"):
         assert check_command(command) == command
 
@@ -123,7 +142,7 @@ def test_allowed_commands() -> None:
     rec = Recorder()
     link = SafeLink(rec)
     link.request("stop")
-    for refused in ("ready 300", "ready extend 300"):
+    for refused in ("ready 300", "ready extend 300", "calframes 8"):
         with pytest.raises(SafetyError):
             link.request(refused)
     assert rec.sent == ["stop"]
@@ -451,8 +470,18 @@ DECIDED_ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
     "core/checks.py": frozenset({"flash"}),  # the user text "1 flash of 3"
     "ui/radar_plot.py": frozenset({"flash"}),  # the marker name of the radar plot
     "link/client.py": frozenset(
-        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
-    ),  # the runtime guard and the ack time-outs
+        {
+            "flash",
+            "flashtest",
+            "hold",
+            "selftest",
+            "ready",
+            "bench",
+            "arm",
+            "ball present",
+            "calframes",
+        }
+    ),  # the runtime guard and the ack time-outs; "calframes" (issue #132): a word of the guard
     "core/safety.py": frozenset({"ball present"}),  # the ArmLink guard
     "output/opengolfsim.py": frozenset(
         {"ready"}
@@ -713,6 +742,7 @@ def test_the_arm_manager_has_the_four_arm_commands() -> None:
     texts = [t for _, t in _string_constants(ARM_MODULE)]
     for prefix in ("ready ", "ready extend ", "ready auto ", "ready bench "):
         assert prefix in texts
+    assert "calframes " in texts
     assert "ball present" in texts  # the gate command: only the arm manager has its text
     # The manager sends them only through its ArmLink: no other module makes one.
     makers = []
@@ -760,6 +790,20 @@ def test_the_arm_manager_has_the_four_arm_commands() -> None:
         ("ready 0", False),
         ("ready 601", False),
         ("ready", False),
+        ("calframes 1", True),
+        ("calframes 8", True),
+        (" calframes  8 ", True),
+        ("calframes", False),
+        ("calframes 0", False),
+        ("calframes 9", False),
+        ("calframes 08", False),
+        ("calframes 8 x", False),
+        ("calframes -1", False),
+        ("calframes 1.0", False),
+        ("calframes auto 8", False),
+        ("Calframes 8", False),
+        ("ready calframes 8", False),
+        ("ready 8 calframes", False),
         ("ready auto", False),
         ("ready normal 30", False),
         ("ready 30 30", False),
@@ -1039,6 +1083,9 @@ def _client(guard: bool) -> Any:
         "hold",
         "selftest",
         "@4 ready 30",
+        "calframes 8",
+        "CALFRAMES 8",
+        "@4 calframes",
     ],
 )
 def test_the_link_guard_refuses_arm_words_without_the_key(command: str) -> None:
@@ -1062,10 +1109,14 @@ def test_the_link_guard_lets_the_arm_link_send_ready_only() -> None:
         client.arm_key()  # nobody else gets it
     with pytest.raises(LinkNotConnected):
         arm.request("ready 300")  # the guard let it through: the port is not open
+    with pytest.raises(LinkNotConnected):
+        arm.request("calframes 8")
+    with pytest.raises(SafetyError):
+        SafeLink(client).request("calframes 8")  # refused before the client
     key = arm._key
     for command in ("flash 1", "hold", "arm 30"):
         with pytest.raises(CommandRefused):
-            client.request(command, arm_key=key)  # the key permits only 'ready'
+            client.request(command, arm_key=key)  # only 'ready' and 'calframes'
     with pytest.raises(LinkNotConnected):
         client.request("stop")  # other words: no key needed
     with pytest.raises(LinkNotConnected):

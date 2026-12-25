@@ -18,7 +18,7 @@ from flopshot.link.client import (
     NotConnectedNotSent,
 )
 from flopshot.link.transport import TcpTransport, TransportError
-from flopshot.sim import SimServer
+from flopshot.sim import SimServer, controller
 
 
 class GuardTransport(TcpTransport):
@@ -99,7 +99,7 @@ def test_resume_opens_the_port_and_does_the_handshake_again(guarded, sim: SimSer
     assert not client.released
     wait_item(client.items, lambda i: isinstance(i, LinkConnected), timeout=2.0)
     ready = wait_item(client.items, lambda i: isinstance(i, LinkReady), timeout=5.0)
-    assert ready.hello.fw == "0.7.0-sim"
+    assert ready.hello.fw == controller.FW_VERSION
     assert client.request("get").ok
 
 

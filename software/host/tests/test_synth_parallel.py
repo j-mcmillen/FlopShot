@@ -7,11 +7,21 @@ images and few shots, and at most 2 workers.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import multiprocessing
+import os
 import pickle
+import platform
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import threading
 import time
-from concurrent.futures import BrokenExecutor, Future
+from collections.abc import Iterator
+from concurrent.futures import BrokenExecutor, CancelledError, Future
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import replace
 from pathlib import Path
@@ -29,7 +39,13 @@ from flopshot.synth.objects import (
     PlayerOptions,
     SceneOptions,
 )
-from flopshot.synth.parallel import CameraTask, RenderPool, camera_tasks, render_camera
+from flopshot.synth.parallel import (
+    CameraTask,
+    RenderFuture,
+    RenderPool,
+    camera_tasks,
+    render_camera,
+)
 from flopshot.synth.render import RenderSettings
 from flopshot.synth.session import SessionRenders, record_seed, write_session
 from flopshot.synth.sets import build
@@ -261,7 +277,9 @@ def test_the_main_process_uses_one_blas_thread_while_it_writes(tmp_path: Path) -
 
 
 def test_ctrl_c_in_the_main_process_stops_the_workers(tmp_path: Path) -> None:
-    """A KeyboardInterrupt (Ctrl+C) while the records are written: no worker stays."""
+    """A KeyboardInterrupt (Ctrl+C) while the records are written: no worker stays, and also
+    the thread of the pool is at its end (issue #400)."""
+    threads = set(threading.enumerate())
 
     def stop(_rec: object) -> None:
         raise KeyboardInterrupt
@@ -269,6 +287,330 @@ def test_ctrl_c_in_the_main_process_stops_the_workers(tmp_path: Path) -> None:
     with pytest.raises(KeyboardInterrupt):
         write_session(small_spec(), tmp_path / "data", on_record=stop, workers=2)
     assert multiprocessing.active_children() == []
+    assert set(threading.enumerate()) <= threads
+
+
+@pytest.fixture
+def python_ctrl_c() -> Iterator[None]:
+    """The handler of Python for Ctrl+C, also when the test run started with SIGINT ignored (a
+    shell does this for a command in the background). A child process gets the default."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+def _once_with_ctrl_c(monkeypatch: pytest.MonkeyPatch, owner: type, name: str) -> list[int]:
+    """The next call of the method ``name`` of ``owner`` in this thread gets a SIGINT at its
+    end. The list has one entry after it."""
+    real = getattr(owner, name)
+    sent: list[int] = []
+
+    def method(self: object, *args: object) -> object:
+        result = real(self, *args)
+        if not sent and threading.current_thread() is threading.main_thread():
+            sent.append(1)
+            signal.raise_signal(signal.SIGINT)
+        return result
+
+    monkeypatch.setattr(owner, name, method)
+    return sent
+
+
+@pytest.mark.usefixtures("python_ctrl_c")
+def test_ctrl_c_during_the_start_of_a_worker_does_not_lose_the_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The SIGINT comes when the process runs and the pool did not record it. A worker that the
+    pool does not know never stops, and the main process then waits for it without an end."""
+    spec = small_spec(shots=1)
+    rec = spec.items[0]
+    scene = build_scene(rec.shot, spec.geometry)
+    task = camera_tasks(scene, spec.rig, rec.pattern.flashes(), seed=1, settings=RenderSettings())[
+        0
+    ]
+    process = multiprocessing.get_context("spawn").Process
+    sent = _once_with_ctrl_c(monkeypatch, process, "start")
+    try:
+        with pytest.raises(KeyboardInterrupt), RenderPool(1) as pool:
+            pool.submit(task)
+        assert sent == [1]
+        assert multiprocessing.active_children() == []
+    finally:
+        for p in multiprocessing.active_children():  # only after a failure
+            p.terminate()
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+@pytest.mark.usefixtures("python_ctrl_c")
+@pytest.mark.parametrize("call", ["result", "cancel"])
+def test_ctrl_c_does_not_leave_the_lock_of_a_future_closed(
+    call: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The SIGINT comes when the main thread has closed the lock of the future."""
+    future: Future[object] = RenderFuture()
+    with monkeypatch.context() as patch:
+        sent = _once_with_ctrl_c(patch, threading.Condition, "__enter__")
+        with pytest.raises(KeyboardInterrupt):
+            getattr(future, call)()
+        assert sent == [1]
+    # Another thread (that of the pool) can use the future.
+    other = threading.Thread(target=future.cancelled, daemon=True)
+    other.start()
+    other.join(timeout=30)
+    assert not other.is_alive()
+
+
+def test_a_render_future_gives_the_time_limit_and_the_error() -> None:
+    future: Future[object] = RenderFuture()
+    with pytest.raises(TimeoutError):
+        future.result(timeout=0.01)
+    future.set_exception(ValueError("a test"))
+    with pytest.raises(ValueError, match="a test"):
+        future.result()
+
+
+#: The time limit, s, for ``result`` of a cancelled task. It is a limit against a block (a
+#: blocked call never ends), not a measurement.
+CANCELLED_LIMIT_S = 60.0
+
+
+class _ResultInThread:
+    """``future.result()`` in another thread: a blocked call does not block the test run."""
+
+    def __init__(self, future: Future[object]) -> None:
+        self.future = future
+        self.error: BaseException | None = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        try:
+            self.future.result()
+        except BaseException as exc:
+            self.error = exc
+
+    def check_cancelled(self) -> None:
+        self.thread.join(timeout=CANCELLED_LIMIT_S)
+        ended = not self.thread.is_alive()
+        if not ended:  # only after a failure: this ends the wait of the thread
+            self.future.set_running_or_notify_cancel()
+        assert ended, "result() of a cancelled task waits"
+        assert isinstance(self.error, CancelledError)
+
+
+def _a_task() -> CameraTask:
+    spec = small_spec(shots=1)
+    rec = spec.items[0]
+    scene = build_scene(rec.shot, spec.geometry)
+    return camera_tasks(scene, spec.rig, rec.pattern.flashes(), seed=1, settings=RenderSettings())[
+        0
+    ]
+
+
+def test_the_result_of_a_cancelled_task_does_not_wait() -> None:
+    future: Future[object] = RenderFuture()
+    assert future.cancel()
+    _ResultInThread(future).check_cancelled()
+
+
+def test_the_result_of_a_task_that_the_stop_cancelled_does_not_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = _a_task()
+    pool = RenderPool(1)
+    futures = [pool.submit(task) for _ in range(6)]
+    # The pool gives the first tasks to the worker. The last task does not start.
+    last = futures[-1]
+    real = parallel._stop_workers
+
+    def stop(*args: object) -> None:
+        # The thread of the pool cancels the tasks. If the workers end before it does this, the
+        # tasks get ``BrokenProcessPool``: the test waits for the cancel.
+        end = time.monotonic() + CANCELLED_LIMIT_S
+        while not last.cancelled() and time.monotonic() < end:
+            time.sleep(0.01)
+        real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parallel, "_stop_workers", stop)
+    pool.close(abort=True)
+    assert last.cancelled()
+    _ResultInThread(last).check_cancelled()  # type: ignore[arg-type]
+
+
+def test_a_cancel_from_another_thread_ends_the_wait_for_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits = threading.Event()
+    real = parallel.wait
+
+    def wait(*args: object, **kw: object) -> object:
+        waits.set()
+        return real(*args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parallel, "wait", wait)
+    future: Future[object] = RenderFuture()
+    result = _ResultInThread(future)
+    assert waits.wait(timeout=CANCELLED_LIMIT_S)
+    assert future.cancel()
+    result.check_cancelled()
+
+
+@pytest.mark.parametrize(
+    "name", ["_processes", "_executor_manager_thread", "_result_queue", "_writer"]
+)
+def test_a_missing_private_name_of_python_gives_a_clear_error(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``close`` uses private names of ``concurrent.futures``. Without one of them it tells the
+    name and the version of Python, and a second ``close`` can stop the workers."""
+    pool = RenderPool(1)
+    pool.submit(_a_task())
+    executor = pool._executor
+    assert executor is not None
+    owner = executor._result_queue if name == "_writer" else executor
+    try:
+        with monkeypatch.context() as patch:
+            patch.delattr(owner, name)
+            with pytest.raises(RuntimeError) as error:
+                pool.close(abort=True)
+        assert f"attribute {name} " in str(error.value)
+        assert platform.python_version() in str(error.value)
+        assert pool._executor is executor
+        pool.close(abort=True)
+        assert multiprocessing.active_children() == []
+    finally:
+        for p in multiprocessing.active_children():  # only after a failure
+            p.terminate()
+
+
+def _part_of_a_result(started: str) -> None:
+    """In a worker: send the first bytes of a result, make the file ``started``, then wait."""
+    frame = sys._getframe()
+    while "result_queue" not in frame.f_locals:
+        assert frame.f_back is not None
+        frame = frame.f_back
+    pipe = frame.f_locals["result_queue"]._writer
+    os.write(pipe.fileno(), struct.pack("!i", 1000) + b"part")
+    Path(started).touch()
+    time.sleep(600)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pipe of Windows gives complete messages")
+def test_a_stop_while_a_worker_sends_a_result_ends_the_thread_of_the_pool(tmp_path: Path) -> None:
+    """The thread of the pool waits for the other part of the result. That part never comes."""
+    started = tmp_path / "started"
+    pool = RenderPool(1)
+    executor = pool._pool()
+    executor.submit(_part_of_a_result, str(started))
+    manager, results = executor._executor_manager_thread, executor._result_queue
+    try:
+        end = time.monotonic() + 120
+        while not started.exists() and time.monotonic() < end:
+            time.sleep(0.02)
+        assert started.exists()
+        pool.close(abort=True)
+        assert not manager.is_alive()
+        assert multiprocessing.active_children() == []
+    finally:
+        with contextlib.suppress(OSError):  # after a failure: the test run can end
+            results._writer.close()
+
+
+#: The time limit, s, for each wait of the test of a real SIGINT. It is a limit against a block
+#: (a blocked command never ends), not a measurement: a stop needs less than 1 s.
+SIGINT_LIMIT_S = 180.0
+
+
+def _children(pid: int) -> dict[tuple[int, str], str]:
+    """The child processes of ``pid`` that run (Linux): (process id, start time) and the
+    command line."""
+    found = {}
+    for folder in Path("/proc").iterdir():
+        if folder.name.isdigit():
+            with contextlib.suppress(OSError):
+                stat = (folder / "stat").read_text().rpartition(")")[2].split()
+                if int(stat[1]) == pid and stat[0] != "Z":
+                    line = (folder / "cmdline").read_bytes().replace(b"\0", b" ").decode()
+                    found[int(folder.name), stat[19]] = line
+    return found
+
+
+def _runs(process: tuple[int, str]) -> bool:
+    try:
+        stat = Path(f"/proc/{process[0]}/stat").read_text().rpartition(")")[2].split()
+    except OSError:
+        return False
+    return stat[19] == process[1] and stat[0] != "Z"
+
+
+@pytest.mark.usefixtures("python_ctrl_c")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="Windows cannot send Ctrl+C to one child process; the list of the workers is /proc",
+)
+def test_a_real_sigint_stops_the_command_sets_and_its_workers(tmp_path: Path) -> None:
+    """``flopshot-synth sets --workers 2`` gets a SIGINT while the workers render (issue #400).
+    The command ends, no worker stays, and a later run continues.
+
+    The first session (no objects in the scene) is complete after some seconds. The sessions of
+    ``club-cover`` need much more time: without the signal, the command renders for some tens
+    of seconds more. Thus the signal comes in time also when this process has a pause."""
+    out = tmp_path / "sets"
+    command = [sys.executable, "-u", "-m", "flopshot.synth.cli", "sets", str(out)]
+    command += ["--size", "ci", "--set", "full-irons,club-cover", "--distance", "0.5,0.6"]
+    command += ["--workers", "2"]
+
+    def log() -> str:
+        return (tmp_path / "log.txt").read_text(encoding="utf-8")
+
+    with (tmp_path / "log.txt").open("w", encoding="utf-8") as file:
+        proc = subprocess.Popen([*command, "--count", "20"], stdout=file, stderr=subprocess.STDOUT)
+    children: dict[tuple[int, str], str] = {}
+    try:
+        # The first line comes at the end of the first session. The workers then have the
+        # tasks of the second session.
+        end = time.monotonic() + SIGINT_LIMIT_S
+        while " shots, " not in log() and proc.poll() is None and time.monotonic() < end:
+            time.sleep(0.02)
+        children = _children(proc.pid)
+        workers = [p for p, line in children.items() if "multiprocessing.spawn" in line]
+        assert len(workers) == 2, (log(), children)
+        proc.send_signal(signal.SIGINT)
+        proc.wait(timeout=SIGINT_LIMIT_S)
+        assert [p for p in workers if _runs(p)] == []
+        # The other child is the resource tracker of Python: it ends after the main process.
+        end = time.monotonic() + SIGINT_LIMIT_S
+        while any(map(_runs, children)) and time.monotonic() < end:
+            time.sleep(0.02)
+        assert not any(map(_runs, children))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for process in filter(_runs, children):
+            os.kill(process[0], signal.SIGKILL)
+    # Python ends as each program that a SIGINT stops (a shell shows 130).
+    assert proc.returncode == -signal.SIGINT, log()
+    assert log().rstrip().endswith("KeyboardInterrupt")
+    index = json.loads((out / "sets.json").read_text(encoding="utf-8"))["sessions"]
+    assert 1 <= len(index) < 4
+
+    # As the README tells: remove the session that is not in the index, then start the command
+    # again. The sessions of the index are not made again. One shot for each other session: the
+    # key of a session does not have the number of shots, and the run needs less time.
+    complete = {(out / entry["folder"]).resolve() for entry in index.values()}
+    for path in list(out.rglob("session.json")):
+        if path.parent.resolve() not in complete:
+            shutil.rmtree(path.parent)
+    again = subprocess.run(
+        [*command, "--count", "1"], capture_output=True, text=True, timeout=SIGINT_LIMIT_S * 2
+    )
+    assert again.returncode == 0, again.stderr
+    for key in index:
+        assert f"{key}: in the index, not written again" in again.stdout
+    after = json.loads((out / "sets.json").read_text(encoding="utf-8"))["sessions"]
+    assert len(after) == 4
+    assert {key: after[key] for key in index} == index
 
 
 # ---------------------------------------------------------------- the look-ahead (issue #380)

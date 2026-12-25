@@ -1,6 +1,6 @@
 /*
  * FlopShot: the JSON objects of the link records (controller-link.md, protocol version 3 since 0.5.0, protocol
- * version 4 since 0.6.0).
+ * version 4 since 0.6.0, protocol version 5 since 0.7.0, protocol version 6 since 0.8.0).
  * Pure code: no hardware access, no lock, no allocation. link.c sends the lines.
  * test/run_host_tests.sh builds each record with its worst values and checks that the line fits.
  *
@@ -14,7 +14,7 @@
 #include "shot_record.h"
 #include "settings.h"
 
-#define LINK_PROTO          5   /* 0.7.0: section 10 */
+#define LINK_PROTO          6   /* 0.8.0: section 11 */
 #define LINK_LINE_MAX       4000
 /* Characters around the object: "\r\n@" before it, "\r\n" after it. */
 #define LINK_LINE_FRAME     5
@@ -77,7 +77,7 @@ typedef struct {
 
 /* Caps of the lists of the 'dump' record. The host test and a static assert in link_fmt.c check the line. */
 #define DUMP_MIC_MAX        64     /* all events of the microphone ring */
-#define DUMP_IGNORED_MAX    30     /* the newest ignored triggers of the window (the ring has 64); 0.6.0: 31, 0.5.0: 32 */
+#define DUMP_IGNORED_MAX    28     /* the newest ignored triggers of the window (the ring has 64); 0.6.1: 30, 0.6.0: 31 */
 #define DUMP_SHOTS_MAX      24     /* the newest shots of the window */
 /* 0.5.0 (section 8.5): the gated triggers of the window in the record 'dump_gated': at most 64 (the ring). */
 #define DUMP_GATED_MAX      64
@@ -138,7 +138,24 @@ void linkf_dump_gated(jsonw_t *w, const int64_t *us, const uint32_t *src, uint32
 void linkf_dump_end(jsonw_t *w, uint32_t dump, bool complete, const char *reason, uint32_t radar_chunks,
                     uint32_t det_chunks, uint32_t send_ms);
 
-/* 0.5.0, section 8.5: the 'watch' records. why: "ball present", "disarm", "stop" or "fault". */
+/* 0.5.0, section 8.5: the 'watch' records. why: "ball present", "disarm", "stop", "fault" or "calibration" (0.8.0). */
 void linkf_watch_start(jsonw_t *w, int64_t start_us, uint32_t period_us, uint32_t flash_div, uint32_t width_us);
 void linkf_watch_tick(jsonw_t *w, const link_watch_counts_t *c);
 void linkf_watch_stop(jsonw_t *w, const link_watch_counts_t *c, const char *why);
+
+/*
+ * 0.8.0, section 11.4: the records of the command 'calframes'.
+ * 'cal' start: cal: the number of the command; frames: the frames that it asked for; start_us: the planned camera
+ * trigger of frame 0; count, width_us, period_us: the flashes of each frame; used: the calibration sequences of the
+ * last 60 s before this command.
+ * 'cal' end: frames: the frames that the firmware triggered; flashes: the calibration flashes that it gave;
+ * reason: NULL (null), or why the frames stopped.
+ * 'calframe': frame (from 0) of 'of'. r has the values of this frame: t_camera_us, shutter, n_flash, flash_us,
+ * flash_error, bank_mv, bank_t_us, flashes_in_exposure, shutter_timeout and set. In r->set, flash_count,
+ * flash_width_us and flash_period_us are the three calibration settings; flash_delay_us and camera_sync are the
+ * settings of the shot. The other fields of r are not used.
+ */
+void linkf_cal_start(jsonw_t *w, uint32_t cal, uint32_t frames, int64_t start_us, uint32_t count, uint32_t width_us,
+                     uint32_t period_us, uint32_t used);
+void linkf_cal_end(jsonw_t *w, uint32_t cal, uint32_t frames, uint32_t flashes, bool complete, const char *reason);
+void linkf_calframe(jsonw_t *w, uint32_t cal, uint32_t frame, uint32_t of, const shot_record_t *r);

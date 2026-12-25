@@ -1,0 +1,49 @@
+# Versions that operate together
+
+This document tells which versions of the capture app, the controller firmware, the controller link protocol and the file formats operate together.
+The text obeys the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine the text.
+
+## 1. The table
+
+The newest app version is the first row. A row gives the values of the repository at the commit of that app version.
+
+| App | Firmware | Protocol | Protocols that the app accepts | Shot record format | Analysis result format | Image label format | Data set export format |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.1.0 (not released yet) | 0.8.0 | 6 | 2 to 6 | 1 | 1 | 1 | 1 |
+
+| Column | Source in the code |
+| --- | --- |
+| App | `__version__` in `software/host/src/flopshot/__init__.py`, without the part `.devN` |
+| Firmware | `FW_VERSION` in `software/firmware/main/main.c` |
+| Protocol | `LINK_PROTO` in `software/firmware/main/link_fmt.h`. The simulated controller has the same version (`PROTO` in `flopshot/sim/controller.py`). |
+| Protocols that the app accepts | `SUPPORTED_PROTOCOLS` in `flopshot/firmware/update.py`: the lowest protocol of the link client, to the highest protocol that the app knows |
+| Shot record format | `FORMAT_VERSION` in `flopshot/storage/model.py`: `session.json`, `shot.json`, `dump.json`, `labels.json` ([the shot record format](shot-record-format.md)) |
+| Analysis result format | `ANALYSIS_FORMAT_VERSION` in `flopshot/storage/results.py`: `analysis.json` |
+| Image label format | `FORMAT_VERSION` in `flopshot/storage/annotations.py`: `annotations.json` |
+| Data set export format | `EXPORT_FORMAT_VERSION` in `flopshot/dataset/export.py` ([the data set export](dataset-export.md)) |
+
+## 2. Which firmware the app accepts
+
+The app examines the protocol version in the `hello` record of the controller. It does not examine the firmware version.
+
+| Firmware | Protocol | What the app does |
+| --- | --- | --- |
+| 0.1.0, 0.2.0 | none (no `hello` record) | It cannot connect. |
+| 0.3.0 | 1 | It refuses the controller and tells the user to load the firmware again. Only the tools `flopshot-link-check` and `flopshot-firmware-update` talk to it. |
+| 0.4.0 | 2 | It accepts the controller. The tee watcher is off: it needs protocol version 3. |
+| 0.5.0 | 3 | It accepts the controller. |
+| 0.6.0, 0.6.1 | 4 | It accepts the controller. |
+| 0.7.0 | 5 | It accepts the controller. |
+| 0.8.0 | 6 | It accepts the controller. |
+| A later firmware | 7 or more | The capture app accepts the controller and gives no message (`LinkClient` examines only the lowest version). Issue #429 adds a check at the connection. The firmware update does not accept a protocol version that it does not know as a good result. |
+
+[The controller link](controller-link.md) gives the records and the commands of each protocol version.
+
+## 3. Rules
+
+- The first row is the version of the current `main`. It has the text `(not released yet)` until its release.
+- A pull request that changes one of the versions of the table changes the first row in the same pull request. It does not change the row of a released version.
+- A new firmware or protocol version also gets its place in the table of section 2.
+- A release of the app removes the text `(not released yet)`. The pull request that sets the next development version adds a new first row for it. [The README of the capture app](../host/README.md), section "How to make a release", gives all the steps.
+- The test `software/host/tests/test_release.py` compares the first row with the code. It fails when they are different.
