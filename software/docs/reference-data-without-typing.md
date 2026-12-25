@@ -61,7 +61,7 @@ These conditions apply to more than one method. All the facts are from Rapsodo.
 | Free trial | "The free trial is 21 days." "The trial starts when you choose a plan and complete checkout on the web, not when you first use the device. It can't be paused." It renews automatically if the user does not cancel [S1]. The page of the legacy app in the App Store tells 45 days [S8]. |
 | R-Cloud | The table of the plans marks "R-Cloud Access" for all plans, also for the free plan. The number of saved shots is 100 in the free plan and 10,000 in the paid plans [S3]. |
 | Partner programs | "A Core membership is required for third-party connections." [S1] |
-| Spin | "A Titleist or Callaway® RPT™ Golf Ball is required to show spin numbers." [S1] |
+| Spin | "A Titleist or Callaway® RPT™ Golf Ball is required to show spin numbers." In the part about the MLM2XPRO, a different model, the FAQ also tells: "Spin is measured only with an RPT ball selected and the Net environment." If this is the same for the MLM2PRO was not found. [S1] |
 | Network | "Sessions and shots are saved on your phone and upload the next time a sync runs while you're online." [S1] |
 
 ### 3.3 The firmware of 21 December 2026
@@ -94,7 +94,7 @@ The sources do not agree.
 | Another person, a guide [S14] | 3 August 2026 | "we found no recent forum or Reddit report of anyone actually exporting a CSV from R-Cloud" |
 | Another person, a program that reads the export [S15] | November 2026 | "Imports Rapsodo MLM2PRO session CSVs exported from R-Cloud". The example of a file name is `session-range-2026-10-12.csv`. |
 
-**What this shows.** The answers of the FAQ are possibly only about the app, and the product page is about R-Cloud. This is an assumption. The program [S15] is the newest sign that the export exists. Its author wrote it for own files, and it knows a column of the club data that no other source gives. It is not a proof for the account of the owner. The check list decides (steps 9 to 12).
+**What this shows.** The answers of the FAQ are possibly only about the app, and the product page is about R-Cloud. This is an assumption. The program [S15] is the newest sign that the export exists. Its README tells of tests with "real exports", and it knows a column of the club data that no other source gives. It is not a proof for the account of the owner. The check list decides (steps 9 to 12).
 
 The page of the plans tells of a function "Session Detail" with the mark "Coming Soon" [S3]. What it is was not found.
 
@@ -126,7 +126,7 @@ The page of the plans tells of a function "Session Detail" with the mark "Coming
 
 ### 5.1 The two types
 
-1. **Partner programs.** Rapsodo gives a connection to "GSPro, E6 CONNECT, Awesome Golf and The Stack System" [S1]. OpenGolfSim is not in this list. Section 6.2 examines the export of these programs as a separate method.
+1. **Partner programs.** Rapsodo gives a connection to "GSPro, E6 CONNECT, Awesome Golf and The Stack System" [S1]. The product page of the MLM2PRO names "GSPRO, E6 and Awesome Golf" [S2]. OpenGolfSim is not in this list. Section 6.2 examines the export of these programs as a separate method.
 2. **Connectors of other persons.** They connect a PC directly to the MLM2PRO.
 
 A public interface of Rapsodo for other programs (an API, an SDK or a description of the protocol) was not found. The guide [S16] also tells: "We found no official open API from Rapsodo."
@@ -226,7 +226,7 @@ Other sentences that are important:
 - **Third parties.** The user shall not "provide or allow access to the System, the App(s), or any information contained therein to third parties". The use is "solely for your personal, non-commercial use". This is important if the owner publishes a data set or a report with MLM2PRO values. It is also important for a service that gets a picture or a file (section 6.1).
 - **Benchmarking.** The sentence is about the apps, not about the hardware. The milestone compares the values of the MLM2PRO with the values of FlopShot. If this is "benchmarking" of the apps is a question for the owner and for Rapsodo. It does not depend on the method.
 - **Result.** Rapsodo can "change, suspend, or discontinue your access to the System" if it finds that a user violates the terms.
-- **The own data.** The terms tell that the user is the owner of the "User Content". They also tell that Rapsodo collects "Usage Data", which is "made available for review in the App(s) during your Membership period". A right to get the shot data as a file was not found in the terms or in the privacy policy [S31].
+- **The own data.** The user declares in the terms to be the "sole or complete owner of all User Content". The terms also tell that Rapsodo collects "Usage Data", which is "made available for review in the App(s) during your Membership period". The privacy policy tells of commitments "to review, correct or delete information" of an account [S31]. A right to get the shot data as a file was not found in the two texts.
 
 **The licences.** FlopShot has the licence GPL-3.0 (file `LICENSE`). This decides only if FlopShot can use the code of another project. It does not change the terms of Rapsodo.
 
@@ -263,7 +263,7 @@ Issue #140 makes the reference panel: the user types the values of the MLM2PRO a
 | Exists today | Yes (issue #140) | The sources do not agree | As programs of other persons; firmware 6.0.6 not known | As programs of other persons, for the legacy app; the new app not known | Yes |
 | Measured values (8) | All that the screen shows | 8 in the program of 2026 | 6 (no club path, no attack angle) | 6 or fewer in the projects | Ball data only for GSPro |
 | Calculated values (7) | All that the screen shows | 6 (no shot type) | None | 5 in one project | Not known if they are from Rapsodo |
-| Signs and units | From the screen | Not in the file (units); signs not known | Signs in the code; not compared with the screen | From the screen | Of the partner program |
+| Signs and units | From the screen | Not in the file (units); signs not known | Numbers with a sign in the code; not compared with the screen | From the screen | Of the partner program |
 | Live | Yes | No | Yes | Yes | File after the session |
 | Match | Not necessary | Sequence, no time found | Time | Time of the change | Sequence, time not found |
 | Missed shots | The user marks them | Probably not in the file | Possibly visible | Not visible | Not found |
@@ -315,17 +315,17 @@ Do part 1 before you install an update.
 | Step | Do this | Write down | Question that it answers |
 | --- | --- | --- | --- |
 | 1 | Before you update something, find the firmware version. The FAQ tells for the new app: "Settings → App Settings: your app and firmware versions are at the bottom" [S1]. In the legacy app it is on the page of the device. | The app that you use, its version, and the firmware version | 3.3: which connection the device has |
-| 2 | If the app offers a firmware update, read its text first. The update to 6.0.6 cannot be undone (section 3.3). Decide if you install it. The document recommends the new firmware: it corrects the ball speed, and the legacy app gets no more versions. The connectors are not a reason to wait (section 8.4). | The version that the app offers; if the app permits a session without the update; your decision | 3.3 |
+| 2 | If the app offers a firmware update, read its text first. The update to 6.0.6 cannot be undone (section 3.3). Decide if you install it. Recommendation: install it, because it corrects the ball speed and the legacy app has its final version. The connectors are not a reason to wait (section 8.4). | The version that the app offers; if the app permits a session without the update; your decision | 3.3 |
 | 3 | Open the terms of use and the licence agreement in the app and on the page [S6]. Search for "screen scraping", "benchmarking", "export" and "third parties". | The date of the text, if there is one. Each difference from section 7. | 7: is the text for your account the same |
-| 4 | Before you start the trial: look at the plan in the app and in R-Cloud. The trial is 21 days, it starts with the checkout, and it cannot be paused. Start it only when you have the time for parts 2 to 4. Note the day to cancel, if you do not want the membership. | The plan, the length and the end of the trial, the price | 3.2 |
-| 5 | Without a membership (before the trial): sign in to R-Cloud (`https://golf-cloud.rapsodo.com`) with the browser of a PC. Look if a session page and an export function are there. If you have no session, do this step again after part 2 only if the trial did not start. | R-Cloud opens without a membership: yes or no. Export function: yes, no or locked. | 3.2 and 4.3: which plan has the export |
+| 4 | Look at the plan of your account in the app, but do not start the trial before step 5 is done. The trial starts with the checkout, and it cannot be paused. Start it only when you have the time for parts 2 to 4. It renews automatically: note the last day to cancel, if you do not want the membership. | The plan, the length and the end of the trial, the price | 3.2 |
+| 5 | Without a membership (before the trial): hit 3 shots in the practice mode, which is free [S1]. Wait for the upload. Sign in to R-Cloud (`https://golf-cloud.rapsodo.com`) with the browser of a PC. Look if the session and an export function are there. Then start the trial or the membership. | R-Cloud opens without a membership: yes or no. Export function: yes, no or locked. | 3.2 and 4.3: which plan has the export |
 
 ### Part 2: one test session with a list on paper
 
 | Step | Do this | Write down | Question that it answers |
 | --- | --- | --- | --- |
 | 6 | Look at the settings of the app: the unit system, the ball type, net or range. Set the ball type to RPT for the RPT balls. | Each setting and the units that you can select for the speed, the distance and the apex | 4.2: the units of the file |
-| 7 | Hit 10 shots with an RPT ball, and then 5 shots with a normal ball and the correct ball type. Use two clubs. Try to have shots that start left and right and that curve left and right. After each shot, write the time of a clock with seconds and all the values, as the screen shows them. If the device does not read a shot, write "no reading" with the time. | For each value: the number of digits, the unit, and a minus sign or the letter L or R. What the spin fields show with a normal ball. What the app shows for a shot without a reading. The number of values that you see at the same time. The time between the shot and the numbers. | 6.1 and the open signs of section 5.10.6 of the format |
+| 7 | Select the net setting and hit into a net. Hit 10 shots with an RPT ball, and then 5 shots with a normal ball and the correct ball type. Use two clubs. Try to have shots that start left and right and that curve left and right. After each shot, write the time of a clock with seconds and all the values, as the screen shows them. If the device does not read a shot, write "no reading" with the time. | For each value: the number of digits, the unit, and a minus sign or the letter L or R. What the spin fields show with a normal ball. What the app shows for a shot without a reading. The number of values that you see at the same time. The time between the shot and the numbers. | 6.1 and the open signs of section 5.10.6 of the format |
 | 8 | End the session. Open the session history of the app (in the new app: "Activity"). Compare five shots with your list. | If each shot has all 15 values. If each shot has a number or a time, and if the time has seconds. If the shots without a reading are there. If a value is different from your list. If you can type from this page more quickly than after each shot. | 8.2, item 2 |
 
 ### Part 3: the export
