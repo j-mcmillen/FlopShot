@@ -103,6 +103,13 @@ class AppOptions:
     log_level: str = applog.DEFAULT_LEVEL
     log_dir: Path | None = None
 
+    @property
+    def offer_open_sessions(self) -> bool:
+        """The start-session window offers to continue a session with no end (issue #428). Not
+        with the simulated controller: its shots must not go into a session of real shots, and
+        a played session is always a new session."""
+        return not self.sim and self.play is None
+
 
 def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
     """The OpenCV cameras in the mode of ``camera_mode`` (default stream, as
@@ -354,6 +361,7 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConn
         Preferences.load(store),
         store=store,
         data_root=options.data_root,
+        offer_open_sessions=options.offer_open_sessions,
         log_dir=None if run is None else run.log_dir,
     )
     if run is not None:
