@@ -97,6 +97,8 @@ TEXT_LITERALS = [
     controller.REASON_STOP,
     controller.REASON_STOP_SHOT,
     controller.REASON_GATE.removeprefix("Refused: "),
+    # 0.7.0, issue #50: the refusal of 'ready extend' in IDLE (strobe_logic.c).
+    controller.REASON_EXTEND_ONLY.removeprefix("Refused: "),
 ]
 #: The refusals of ``dump`` that the simulator gives. The firmware makes the limit of the time
 #: from ``DUMP_SECONDS_MAX``: the test compares the text that the console sends.
@@ -107,8 +109,17 @@ DUMP_TEXTS = [
 ]
 #: The number arguments of the simulator: the function of the firmware and its limits.
 NUMBER_RANGES = {
-    ("shot.c", "static int cmd_ready"): (controller.MIN_ARM_S, controller.MAX_ARM_S),
+    ("strobe_logic.c", "const char *strobe_ready_parse"): (
+        controller.MIN_ARM_S,
+        controller.MAX_ARM_S,
+    ),
     ("dump.c", "static int cmd_dump"): (1, controller.DUMP_MAX_S),
+}
+#: The words of the forms of ``ready`` and the kind that the parser gives for each.
+READY_KINDS = {
+    "bench": "STROBE_READY_BENCH",
+    "auto": "STROBE_READY_AUTO",
+    "extend": "STROBE_READY_EXTEND",
 }
 #: The line of ``ball`` that the simulator never gives: it has no refused watch flash.
 NOT_IN_THE_SIMULATOR = {"Watch flash refused  %u times. Last reason: %s"}
@@ -162,6 +173,32 @@ def _settings(specs: tuple[cfg.SettingSpec, ...]) -> list[Setting]:
     return out
 
 
+def _ready_wiring(fw: FirmwareSource, parse: str) -> list[str]:
+    """The path from the text of ``ready`` to the strobe module. No host test compiles
+    ``shot.c`` (it needs ESP-IDF), thus these lines are compared as text. A wrong kind for the
+    word ``extend`` arms the strobe in IDLE (issue #50)."""
+    out = []
+    kinds = re.findall(r'strcmp\(argv\[1\], "([^"]*)"\) == 0\) \{\s*\*kind = (\w+);', parse)
+    if dict(kinds) != READY_KINDS or len(kinds) != len(READY_KINDS):
+        out.append(f"kinds of 'ready' in the parser: {kinds!r}, not {READY_KINDS!r}")
+    ready = fw.body("shot.c", "static int cmd_ready")
+    if ready.count("strobe_ready_parse(argc, argv, &kind, &seconds);") != 1:
+        out.append("'ready' does not use the parser strobe_ready_parse()")
+    if re.search(r"\bargv\[|\bstrcmp\s*\(", ready):
+        out.append("'ready' reads its arguments itself, not only with the parser")
+    if re.findall(r"\bkind\s*=(?!=)\s*(\w+)", ready) != ["STROBE_READY_NORMAL"]:
+        out.append("'ready' changes the kind of the parser")
+    if ready.count("strobe_ready_decide(s_state == SQ_IDLE, s_ready_mode, kind, &why);") != 1:
+        out.append("'ready' does not use the decision strobe_ready_decide()")
+    extend = fw.body("shot.c", "static int extend")
+    if (
+        extend.count("bool user = (kind != STROBE_READY_AUTO);") != 1
+        or extend.count("strobe_extend(seconds, user, s.auto_limit_s, &granted);") != 1
+    ):
+        out.append("user extension of 'ready': not each kind other than STROBE_READY_AUTO")
+    return out
+
+
 def differences(fw: FirmwareSource) -> list[str]:
     """Each difference between the firmware source and the simulator, in words."""
     out: list[str] = []
@@ -195,8 +232,10 @@ def differences(fw: FirmwareSource) -> list[str]:
     for (file, function), limits_of in NUMBER_RANGES.items():
         compare(f"number range of {function}", fw.number_ranges(file, function), [limits_of])
     refusal = controller.REASON_ARM_TIME.removeprefix("Refused: ")
-    if f'"{refusal}"' not in fw.body("shot.c", "static int cmd_ready"):  # not a text of 'arm'
+    parse = fw.body("strobe_logic.c", "const char *strobe_ready_parse")
+    if f'"{refusal}"' not in parse:  # not a text of 'arm'
         out.append(f"arm time refusal of 'ready': not {refusal!r}")
+    out += _ready_wiring(fw, parse)
     rows = [
         tuple(part.removesuffix("\n") for part in row)
         for row in fw.print_calls("main.c", "static int cmd_status")
@@ -290,7 +329,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
     ("file", "old", "new", "found"),
     [
         ("link_fmt.h", "DUMP_IGNORED_MAX    30", "DUMP_IGNORED_MAX    31", "DUMP_IGNORED_MAX"),
-        ("link_fmt.h", "LINK_PROTO          4", "LINK_PROTO          5", "LINK_PROTO"),
+        ("link_fmt.h", "LINK_PROTO          5", "LINK_PROTO          6", "LINK_PROTO"),
         ("evring.h", "EVRING_N   64u", "EVRING_N   128u", "EVRING_N"),
         ("strobe_logic.h", "STROBE_WIDTH_MAX_US          40u", "STROBE_WIDTH_MAX_US          47u",
          "setting flash_width_us"),
@@ -321,7 +360,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("main.c", "    shot_print_ball();   /* 0.5.0", "    /* 0.5.0", "lines of 'status'"),
         ("main.c", "    shot_print_ball();   /* 0.5.0",
          '    printf("New\\n"); shot_print_ball();   /* 0.5.0', "lines of 'status'"),
-        ("shot.c", "The arm time must be a whole number", "The time must be a whole number",
+        ("strobe_logic.c", "The arm time must be a whole number", "The time must be a whole number",
          "arm time refusal of 'ready'"),
         ("main.c", '"State          %s\\n"', '"State:         %s\\n"', "lines of 'status'"),
         ("shot.c", '"Sequencer state      %s\\n"', '"Sequencer            %s\\n"',
@@ -342,10 +381,30 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "not a text of 'dump': 'Refused: A dump"),
         ("dump.c", "argv[1], 1, DUMP_SECONDS_MAX,", "argv[1], 0, DUMP_SECONDS_MAX,",
          "number range of static int cmd_dump"),
-        ("shot.c", "argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S,",
+        ("strobe_logic.c", "argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S,",
          "argv[next], STROBE_ARM_MIN_S, STROBE_AUTO_LIMIT_MAX_S,",
-         "number range of static int cmd_ready"),
-        ("main.c", 'FW_VERSION "0.6.1"', 'FW_VERSION "0.6.2"', "FW_VERSION"),
+         "number range of const char *strobe_ready_parse"),
+        # Issue #50: 'ready extend' must not become a form that arms.
+        ("strobe_logic.c", "*kind = STROBE_READY_EXTEND;", "*kind = STROBE_READY_NORMAL;",
+         "kinds of 'ready' in the parser"),
+        ("strobe_logic.c", "*kind = STROBE_READY_EXTEND;", "*kind = STROBE_READY_AUTO;",
+         "kinds of 'ready' in the parser"),
+        ("strobe_logic.c", 'argv[1], "extend")', 'argv[1], "extnd")',
+         "kinds of 'ready' in the parser"),
+        ("shot.c", "strobe_ready_parse(argc, argv, &kind, &seconds);", "NULL;",
+         "'ready' does not use the parser"),
+        ("shot.c", "strobe_ready_parse(argc, argv, &kind, &seconds);",
+         "strobe_ready_parse(argc, argv, &kind, &seconds);\n"
+         '    if (argc >= 2 && strcmp(argv[1], "extend") == 0) seconds = 30;',
+         "'ready' reads its arguments itself"),
+        ("shot.c", "strobe_ready_parse(argc, argv, &kind, &seconds);",
+         "strobe_ready_parse(argc, argv, &kind, &seconds);\n    kind = STROBE_READY_NORMAL;",
+         "'ready' changes the kind"),
+        ("shot.c", "s_state == SQ_IDLE, s_ready_mode, kind, &why)",
+         "false, s_ready_mode, kind, &why)", "'ready' does not use the decision"),
+        ("shot.c", "bool user = (kind != STROBE_READY_AUTO);",
+         "bool user = (kind == STROBE_READY_NORMAL);", "user extension of 'ready'"),
+        ("main.c", 'FW_VERSION "0.7.0"', 'FW_VERSION "0.7.1"', "FW_VERSION"),
     ],
 )  # fmt: skip
 def test_a_change_of_the_firmware_source_is_found(

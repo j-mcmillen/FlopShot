@@ -1,0 +1,3 @@
+detector,params,is_default,is_best,in_time,late,early,false,after_impact,missed,swing_runs,lead_min_ms,lead_median_ms,lead_max_ms,other_cases,other_cases_with_detection,other_detections
+v0,"threshold 6, blocks 3",1,1,0,0,0,699,64,37,800,-69.108,-20.3565,-9.9129,101,61,17546
+v1,"threshold 6, blocks 3, min_hz 1500, max_hz 10000, dir_ratio 2, direction 1, track_hz 0",1,1,93,35,534,0,14,124,800,-5.2022,28.908,119.9351,101,0,0

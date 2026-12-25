@@ -286,17 +286,18 @@ def test_reconnect(tmp_path: Path) -> None:
     assert any("tries to connect to the controller now" in m for m in rig.messages("info"))
 
 
-def test_reconnect_when_already_connected_says_so(tmp_path: Path) -> None:
-    """core-controls F7: no "tries to connect now" for a link or camera that is connected."""
+def test_reconnect_when_already_connected(tmp_path: Path) -> None:
+    """core-controls F7: no "tries to connect now" for a camera that is connected. A ready
+    controller link that is not armed closes and opens again (issue #426)."""
     rig = Rig(tmp_path)
     rig.ready()
-    calls: list[int] = []
-    rig.core._reconnect_link = lambda: calls.append(1)
+    calls: list[bool] = []
+    rig.core._reconnect_link = lambda force=False: calls.append(force)
     rig.core.handle(cmd.Reconnect("controller"))
     rig.core.handle(cmd.Reconnect("a"))
-    assert calls == [] and rig.frames.reconnects == []
+    assert calls == [True] and rig.frames.reconnects == []
     info = rig.messages("info")
-    assert any("The controller is connected" in m for m in info)
+    assert any("closes the controller port and opens it again" in m for m in info)
     assert any("Camera A is connected" in m for m in info)
     assert not any("tries to" in m for m in info)
 
