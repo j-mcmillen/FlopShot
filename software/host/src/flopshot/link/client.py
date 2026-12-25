@@ -122,10 +122,13 @@ class CommandRefused(LinkError):
 
 # --- The arm guard (capture app design 9.1) -----------------------------------------------
 #: The first words of the firmware commands that arm the strobe or fire the emitters
-#: (controller link 7.4; the firmware console: arm, flash, flashtest, hold, selftest).
-ARM_WORDS = frozenset({"ready", "bench", "arm", "flash", "flashtest", "hold", "selftest"})
+#: (controller link 7.4; the firmware console: arm, flash, flashtest, hold, selftest; protocol
+#: 6: calframes, the calibration frames, controller link 11.3).
+ARM_WORDS = frozenset(
+    {"ready", "bench", "arm", "flash", "flashtest", "hold", "selftest", "calframes"}
+)
 #: The arm words that the holder of the arm key may send (the ArmLink of the arm manager).
-KEY_WORDS = frozenset({"ready"})
+KEY_WORDS = frozenset({"ready", "calframes"})
 #: Protocol 3 (issues #53 and #54): ``ball present`` opens the ball gate, so that a radar or
 #: microphone trigger can fire the strobe. Only the holder of the arm key may send it, and only
 #: as exactly these two words. The other ``ball`` lines that anybody may send: ``ball`` (show
@@ -177,8 +180,8 @@ def needs_arm_key(command: str) -> bool:
 
 
 def key_may_send(command: str) -> bool:
-    """True for the guarded lines that the holder of the arm key may send: ``ready ...`` and
-    exactly ``ball present``."""
+    """True for the guarded lines that the holder of the arm key may send: ``ready ...``,
+    ``calframes ...`` and exactly ``ball present``."""
     words = command_words(command)
     return bool(words) and (words[0] in KEY_WORDS or words == GATE_OPEN)
 
@@ -352,8 +355,8 @@ class LinkClient:
 
         ``arm_guard`` (the capture app sets it): ``request`` refuses the words of
         ``ARM_WORDS`` and the ``ball`` lines other than ``ball`` and ``ball absent`` unless the
-        call gives the arm key (``arm_key()``, one holder only), and then only ``ready`` and
-        ``ball present``. ``send_console`` refuses them always.
+        call gives the arm key (``arm_key()``, one holder only), and then only ``ready``,
+        ``calframes`` and ``ball present``. ``send_console`` refuses them always.
 
         ``silent_after``: the client closes the port and opens it again after this number of
         failed clock measurements one after the other (a ready link), or of failed handshakes

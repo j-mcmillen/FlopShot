@@ -10,7 +10,8 @@ not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us
 9.5) adds ``mic_blank`` and changes three defaults: 8 flashes, 1750 us apart, and
 ``mic_blank_after_us`` 0. The simulators of protocol 3 and 2 keep the flash pattern of their
 firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``). Protocol 5 (firmware 0.7.0) has the
-settings of protocol 4.
+settings of protocol 4. Protocol 6 (firmware 0.8.0, issue #132, section 11) adds the three
+settings of the calibration flashes (``CAL_SPECS``).
 """
 
 from __future__ import annotations
@@ -146,19 +147,31 @@ MIC_BLANK_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec("mic_blank_after_us", 0, int, (0, 20_000)),
     SettingSpec("mic_blank", 0, int, (0, 1)),
 )
+#: Protocol 6 (issue #132): the calibration flashes of one calibration frame. The limits are
+#: those of ``flash_count``, ``flash_width_us`` and ``flash_period_us``.
+CAL_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec("cal_flash_count", 8, int, (1, 16)),
+    SettingSpec("cal_flash_width_us", 40, int, (1, 40)),
+    SettingSpec("cal_flash_period_us", 1500, int, (401, 100_000)),
+)
+CAL_NAMES = tuple(s.name for s in CAL_SPECS)
+#: The latest protocol version (``controller.PROTO``).
+LATEST = 6
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000
 WATCH_IDLE_ONLY = "Refused: change the watch settings while the strobe is disarmed."
 
 
-def specs(proto: int = 4) -> tuple[SettingSpec, ...]:
+def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
+    if proto >= 6:
+        return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS
     if proto >= 4:
         return SPECS + WATCH_SPECS + MIC_BLANK_SPECS
     return SPECS + WATCH_SPECS if proto >= 3 else SPECS
 
 
-SPEC_BY_NAME = {s.name: s for s in specs(4)}
+SPEC_BY_NAME = {s.name: s for s in specs()}
 
 
 #: The default flash pattern of firmware 0.5.0 and 0.4.0 (and 0.6.0): the simulators of
@@ -166,14 +179,14 @@ SPEC_BY_NAME = {s.name: s for s in specs(4)}
 OLD_PATTERN: dict[str, int] = {"flash_count": 3, "flash_period_us": 1500}
 
 
-def default_settings(proto: int = 4) -> dict[str, Any]:
+def default_settings(proto: int = LATEST) -> dict[str, Any]:
     values = {s.name: s.default for s in specs(proto)}
     if proto < 4:
         values.update(OLD_PATTERN)
     return values
 
 
-def ranges(proto: int = 4) -> dict[str, list[Any]]:
+def ranges(proto: int = LATEST) -> dict[str, list[Any]]:
     return {s.name: s.range_value() for s in specs(proto)}
 
 
@@ -213,5 +226,7 @@ def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float
     if "watch_hz" in trial:
         check_watch_rate(int(trial["watch_hz"]), int(trial["watch_flash_div"]))
     check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
+    if "cal_flash_count" in trial:
+        check_flash_pattern(*(trial[n] for n in CAL_NAMES))
     settings[name] = value
     return value

@@ -9,7 +9,9 @@
 - ``fsync_dir``: make a rename or a new file in a folder durable. Windows cannot open a folder
   for fsync from Python; NTFS journals the folder data, so this is a no-op there.
 - ``rename_with_retry``: Windows refuses a rename while another program (an antivirus or the
-  search indexer) has a file of the folder open. Retry with a capped backoff for about 20 s.
+  search indexer) has a file of the folder open. Retry with a capped backoff for about 20 s
+  (``RENAME_BUDGET_S``), or for the time that the caller gives. The storage writer thread gives
+  0.2 s for the folder of a record (``RENAME_FIRST_BUDGET_S``): the next shots wait for it.
 - ``json_text`` / ``json_line``: the JSON of the format files and of events.jsonl. A number
   that is not finite (NaN, infinity) becomes ``null``; JSON has no value for it.
 """
@@ -35,6 +37,9 @@ RENAME_MAX_WAIT_S = 0.5
 """The longest wait between two tries of a rename."""
 RENAME_BUDGET_S = 20.0
 """The total wait of ``rename_with_retry`` before it gives up (Windows antivirus locks)."""
+RENAME_FIRST_BUDGET_S = 0.2
+"""The total wait of the storage writer thread for the rename of a record folder, before the
+record goes to its "rename pending" list (issue #433). The next shots wait for this time."""
 
 
 def json_default(obj: object) -> Any:
