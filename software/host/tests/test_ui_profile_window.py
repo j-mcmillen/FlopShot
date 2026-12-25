@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
 from test_core_safety import is_arm_command
 from test_ui_end_to_end import EndToEnd
 from ui_rig import UiRig, process_events
@@ -59,6 +61,12 @@ def link(ready: bool = True, fw: str = "0.6.1") -> out.LinkStatus:
 
 def settings(**changes: Any) -> out.ControllerSettings:
     return out.ControllerSettings(0, {**cfg.default_settings(), **changes}, RANGES, "")
+
+
+def answer_read(rig: UiRig, **changes: Any) -> out.ControllerSettings:
+    """The answer of the core to the last ``ReadSettings``."""
+    request = commands(rig, cmd.ReadSettings)[-1].request
+    return dataclasses.replace(settings(**changes), request=request)
 
 
 def camera(name: str, connected: bool = True) -> out.CameraStatus:
@@ -311,7 +319,7 @@ def test_save_select_and_delete(rig: UiRig, questions: list[str]) -> None:
     window.save_button.click()
     # The controller settings are read again first: the values are those of the controller.
     assert len(commands(rig, cmd.ReadSettings)) == 1 and pr.profile_names(rig.store) == []
-    rig.emit(settings(flash_count=5))
+    rig.emit(answer_read(rig, flash_count=5))
     saved = pr.load_profile(rig.store, "Bay 2")
     assert dict(saved.controller) == {**cfg.default_settings(), "flash_count": 5}
     assert dict(saved.cameras["a"]) == {"exposure": -8.0, "gain": 0.0}
@@ -322,7 +330,7 @@ def test_save_select_and_delete(rig: UiRig, questions: list[str]) -> None:
     rig.fake_app.settings["a"]["gain"] = 9.0
     window.save_button.click()
     assert "Replace" in questions[-1]
-    rig.emit(settings(flash_count=6))
+    rig.emit(answer_read(rig, flash_count=6))
     saved = pr.load_profile(rig.store, "Bay 2")
     assert saved.controller["flash_count"] == 6 and saved.cameras["a"]["gain"] == 0.0
     # Select "no profile", then the profile again.
@@ -342,7 +350,7 @@ def test_a_save_without_an_answer_of_the_controller_saves_nothing_later(rig: UiR
     control = rig.window.profiles
     assert control.save_present("Bay 2")
     control._save_not_done()  # the time ended
-    rig.emit(settings())
+    rig.emit(answer_read(rig))
     assert pr.profile_names(rig.store) == []
     assert not control.save_present("a/b")
 
@@ -391,6 +399,157 @@ def test_the_window_without_a_session(rig: UiRig) -> None:
     assert pw.NO_SESSION_TEXT in window.summary.text()
     for button in (window.apply_button, window.save_button, window.read_button):
         assert not button.isEnabled()
+
+
+# ----- the review of pull request #467 --------------------------------------------------------
+
+
+def press(key: Qt.Key) -> None:
+    """The key goes to the widget that has the focus, as the platform gives it."""
+    widget = QApplication.focusWidget() or QApplication.activeWindow()
+    assert widget is not None
+    QTest.keyClick(widget, key)
+    process_events()
+
+
+def test_the_window_of_the_session_start_does_not_take_the_keys(rig: UiRig) -> None:
+    """Finding 1: the key R selected the profile "Range" and did not arm."""
+    for name in ("Mat", "Range", "Bay"):
+        pr.save_profile(rig.store, UnitProfile(name, cfg.default_settings()))
+    store_profile(rig, flash_count=4)
+    start(rig, settings(), camera("a"), camera("b"))
+    window = shown(rig)
+    assert window is not None
+    assert QApplication.activeWindow() is rig.window
+    assert window.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    press(Qt.Key.Key_M)
+    press(Qt.Key.Key_R)
+    assert pr.active_name(rig.store) == "Unit 1"
+    assert len(commands(rig, cmd.Ready)) == 1  # the main window has the key R
+    # The user opens it: it is the active window, but the profile list does not get the keys.
+    rig.window.profile_action.trigger()
+    process_events()
+    assert QApplication.activeWindow() is window
+    assert QApplication.focusWidget() is window.tree
+    for key in (Qt.Key.Key_R, Qt.Key.Key_M, Qt.Key.Key_B):
+        press(key)
+    assert pr.active_name(rig.store) == "Unit 1"
+
+
+def test_the_confirmation_names_the_profile(rig: UiRig, questions: list[str]) -> None:
+    store_profile(rig, flash_count=4)
+    start(rig, settings())
+    window = shown(rig)
+    assert window is not None
+    window.apply_button.click()
+    assert questions[-1].startswith("The unit profile: Unit 1\n")
+    rig.emit(settings(flash_count=4), out.SettingsApplied(0, True, ""))
+    window.defaults_button.click()
+    window.apply_button.click()
+    assert questions[-1].startswith("The firmware defaults: Defaults of firmware 0.6.1\n")
+
+
+def lost_apply(rig: UiRig) -> pw.ProfileWindow:
+    """An apply: one value set, one without an answer, and no final ``get``."""
+    store_profile(rig, flash_count=4, lockout_ms=700)
+    start(rig, settings())
+    window = shown(rig)
+    assert window is not None
+    window.apply_button.click()
+    rig.emit(
+        link(False),
+        out.SettingsApplied(
+            0,
+            False,
+            "No answer to 'set lockout_ms 700'",
+            (
+                out.SettingOutcome("flash_count", 4, "set"),
+                out.SettingOutcome("lockout_ms", 700, "not_known", "The controller possibly ..."),
+            ),
+            values_known=False,
+        ),
+    )
+    return window
+
+
+def test_after_a_lost_link_the_values_are_not_known_and_read_again(
+    rig: UiRig, questions: list[str]
+) -> None:
+    """Findings 3 and 6."""
+    window = lost_apply(rig)
+    found = rows(window)
+    assert found["STROBE"][0][:3] == ("flash_count", "not known", "4")
+    lockout = found["Other controller settings"][0]
+    assert lockout == ("lockout_ms", "not known", "700", "not known: The controller possibly ...")
+    assert pw.NOT_READ_TEXT in window.summary.text()
+    assert not window.apply_button.isEnabled()
+    window.ask_apply()
+    assert len(questions) == 1 and len(commands(rig, cmd.ApplySettings)) == 1
+    n = len(commands(rig, cmd.ReadSettings))
+    rig.emit(link())
+    assert len(commands(rig, cmd.ReadSettings)) == n + 1
+    rig.emit(answer_read(rig, flash_count=4))
+    found = rows(window)
+    assert "STROBE" not in found  # the controller has it
+    assert found["Other controller settings"] == [("lockout_ms", "500", "700", "not applied")]
+    assert window.apply_button.isEnabled()
+
+
+def test_a_ready_link_reads_again_at_once(rig: UiRig, questions: list[str]) -> None:
+    """The controller restarted, but the port stayed open: no new link status comes."""
+    store_profile(rig, flash_count=4)
+    start(rig, settings())
+    window = shown(rig)
+    assert window is not None
+    window.apply_button.click()
+    n = len(commands(rig, cmd.ReadSettings))
+    outcome = out.SettingOutcome("flash_count", 4, "not_known", "restart")
+    rig.emit(out.SettingsApplied(0, False, "restart", (outcome,), values_known=False))
+    assert len(commands(rig, cmd.ReadSettings)) == n + 1
+
+
+def test_a_later_camera_is_compared_with_the_active_profile(rig: UiRig) -> None:
+    """Finding 7: the window shows the firmware defaults when the camera connects."""
+    store_profile(rig)
+    start(rig, settings())
+    rig.window.profiles.show_window()
+    window = shown(rig)
+    assert window is not None
+    window.defaults_button.click()
+    window.close()
+    rig.emit(camera("a"))
+    assert shown(rig) is window
+    (text,) = [m for m in rig.window.messages.entries() if "1 difference between" in m]
+    assert "'Unit 1'" in text and pw.SHOWS_DEFAULTS_TEXT in text
+    assert "Defaults of firmware" in window.summary.text()  # the reference does not change
+    window.read_button.click()
+    assert [r[:3] for r in rows(window)["Camera A"]] == [("gain", "0.0", "3")]
+
+
+def test_the_save_uses_the_answer_to_its_own_read(rig: UiRig) -> None:
+    """Finding 8: two changes were in the queue before the save."""
+    start(rig)
+    assert rig.window.profiles.save_present("Bay 2")
+    rig.emit(settings(flash_count=4))
+    assert pr.profile_names(rig.store) == []
+    rig.emit(settings(flash_count=4, flash_period_us=2000))
+    assert pr.profile_names(rig.store) == []
+    rig.emit(answer_read(rig, flash_count=4, flash_period_us=2000))
+    saved = pr.load_profile(rig.store, "Bay 2")
+    assert (saved.controller["flash_count"], saved.controller["flash_period_us"]) == (4, 2000)
+
+
+def test_a_second_apply_during_the_first_one_is_refused(rig: UiRig, questions: list[str]) -> None:
+    """Finding 10."""
+    store_profile(rig, flash_count=4)
+    start(rig, settings())
+    control = rig.window.profiles
+    found = control.differences()
+    assert control.apply(found)
+    assert not control.apply(found)
+    assert len(commands(rig, cmd.ApplySettings)) == 1
+    rig.emit(out.SettingsApplied(0, False, "", (out.SettingOutcome("flash_count", 4, "refused"),)))
+    assert control.apply(found)  # after the answer it operates again
 
 
 # ----- with the core and the simulated controller ----------------------------------------------

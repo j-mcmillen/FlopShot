@@ -127,12 +127,14 @@ class ControllerSettings:
     ``ranges``: for each setting ``{"min": a, "max": b}`` (numbers) or ``{"values": [...]}``
     (the permitted values), from the ``[minimum, maximum]`` or the list of the firmware.
     ``text``: the firmware answer of the last ``set`` (empty after ``ReadSettings``).
+    ``request``: the number of the ``ReadSettings`` that this event answers (0: none).
     """
 
     t_ns: int
     values: dict[str, object]
     ranges: dict[str, dict]
     text: str
+    request: int = 0
 
 
 #: "set": the controller has the value. "refused": the controller did not take it. "not_sent":

@@ -166,7 +166,12 @@ class SetPreview:
 
 @dataclass(frozen=True, slots=True)
 class ReadSettings:
-    """``get`` (controller link 7.3): the core answers with ``ControllerSettings``."""
+    """``get`` (controller link 7.3): the core answers with ``ControllerSettings``.
+
+    ``request``: a number that the answer gives back, for a caller that must know the answer to
+    its own command (0: not used)."""
+
+    request: int = 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -19,12 +19,14 @@ closes it, as each dialog of the main window.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Mapping
 from typing import Any
 
 import shiboken6
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -51,7 +53,15 @@ CAMERA_WAIT_MS = 3000
 
 NO_PROFILE_TEXT = "(no profile)"
 NO_SESSION_TEXT = "No session. Start a session to compare or save the values."
-NOT_READ_TEXT = "The controller settings are not known yet."
+NOT_READ_TEXT = (
+    "The controller settings are not known. The app reads them again when the link is ready. "
+    'You can also push "Compare again".'
+)
+SHOWS_DEFAULTS_TEXT = (
+    'The window shows the firmware defaults now: push "Compare again" to see these differences.'
+)
+#: The results of the core (``SettingOutcome.state``) in the notes of the window.
+STATE_TEXTS = {"refused": "refused", "not_sent": "not sent", "not_known": "not known"}
 NO_STORE_TEXT = "No preference store: the app cannot keep unit profiles here."
 ARMED_TEXT = "The strobe is armed. Push Stop, then apply the differences. Nothing is sent."
 UNCONFIRMED_TEXT = (
@@ -102,16 +112,24 @@ class ProfileControl(QObject):
         self.window: ProfileWindow | None = None
         #: The values that the window compares: the active profile, or the defaults.
         self.reference: pr.UnitProfile | None = None
+        #: The active profile. The session start compares this one, also while the window shows
+        #: the defaults.
+        self.active: pr.UnitProfile | None = None
         self.reference_error = ""
         #: The last ``ControllerSettings`` of the session.
         self.values: dict[str, Any] | None = None
         self.ranges: dict[str, Any] = {}
+        #: The last apply had no final ``get``: the present values are not those of ``values``.
+        self.values_lost = False
         self.applying = False
         #: Why a value of the last apply did not go: (group, name) -> text.
         self.failures: dict[tuple[str, str], str] = {}
+        self._not_known: set[tuple[str, str]] = set()  # the failures with an unknown result
         self._to_compare: set[str] = set()  # the parts that this session start did not compare
         self._read_sent = False
+        self._request = 0  # the number of the last ReadSettings
         self._save_name: str | None = None
+        self._save_request = 0  # the ReadSettings of the save: only its answer is saved
         self._cameras_next: dict[str, dict[str, float]] = {}  # after the controller values
         self._cameras_sent: dict[str, dict[str, float]] = {}
         self._save_timer = self._timer(SAVE_WAIT_MS, self._save_not_done)
@@ -137,15 +155,25 @@ class ProfileControl(QObject):
 
     def use_active(self) -> None:
         """Compare with the active profile of the store."""
-        self.reference, self.reference_error = None, ""
-        self.failures.clear()
+        self.active, self.reference_error = None, ""
+        self._clear_failures()
         name = pr.active_name(self.store)
         if name is not None:
             try:
-                self.reference = pr.load_profile(self.store, name)
+                self.active = pr.load_profile(self.store, name)
             except pr.ProfileError as exc:
                 self.reference_error = str(exc)
+        self.reference = self.active
         self.changed.emit()
+
+    @property
+    def shows_defaults(self) -> bool:
+        """The reference is the defaults of the firmware, not the active profile."""
+        return self.reference is not None and self.reference is not self.active
+
+    def _clear_failures(self) -> None:
+        self.failures.clear()
+        self._not_known.clear()
 
     def select(self, name: str | None) -> None:
         """Make this profile the active one (None: no profile)."""
@@ -163,7 +191,7 @@ class ProfileControl(QObject):
         if not hello:
             self.report.emit("warning", "The controller is not connected.")
             return
-        self.failures.clear()
+        self._clear_failures()
         try:
             self.reference = pr.defaults_profile(hello.get("fw"))
             self.reference_error = ""
@@ -178,9 +206,14 @@ class ProfileControl(QObject):
 
     # ----- the differences --------------------------------------------------------------------
 
-    def differences(self) -> list[pr.Difference]:
-        """All the differences that are known now, the strobe values first."""
-        profile = self.reference
+    def refusal(self) -> str:
+        """Why the control must not apply values now (empty: it can)."""
+        return apply_refusal(self.proxy) or (NOT_READ_TEXT if self.values_lost else "")
+
+    def differences(self, profile: pr.UnitProfile | None = None) -> list[pr.Difference]:
+        """All the differences that are known now, the strobe values first. ``profile``: compare
+        this one, not the reference of the window."""
+        profile = profile or self.reference
         if profile is None:
             return []
         found: list[pr.Difference] = []
@@ -188,6 +221,8 @@ class ProfileControl(QObject):
         if self.values is not None:
             found = pr.controller_differences(profile, self.values, self.ranges)
             after = {**self.values, **{d.name: d.wanted for d in found if not d.problem}}
+            if self.values_lost:  # the old values only tell which settings the apply had
+                found = [dataclasses.replace(d, present=None) for d in found]
         for camera in pr.CAMERAS:
             settings = self.camera_settings(camera)
             if settings:
@@ -206,7 +241,8 @@ class ProfileControl(QObject):
         profile = self.reference
         if profile is None:
             return []
-        parts = ["the controller"] if self.values is None and profile.controller else []
+        no_values = self.values is None or self.values_lost
+        parts = ["the controller"] if no_values and profile.controller else []
         return parts + [
             f"camera {c.upper()}"
             for c in pr.CAMERAS
@@ -214,8 +250,10 @@ class ProfileControl(QObject):
         ]
 
     def read(self) -> bool:
-        """Read the controller settings again. The answer is a ``ControllerSettings``."""
-        return bool(self.proxy.command(cmd.ReadSettings()))
+        """Read the controller settings again. The answer is a ``ControllerSettings`` with the
+        number of this request."""
+        self._request += 1
+        return bool(self.proxy.command(cmd.ReadSettings(self._request)))
 
     # ----- the session start ------------------------------------------------------------------
 
@@ -236,8 +274,9 @@ class ProfileControl(QObject):
 
     def _forget_session(self) -> None:
         self.values, self.ranges = None, {}
+        self.values_lost = False
         self.applying = False
-        self.failures.clear()
+        self._clear_failures()
         self._to_compare = set()
         self._read_sent = False
         self._save_name = None
@@ -251,13 +290,21 @@ class ProfileControl(QObject):
         self._read_at_start()
 
     def _read_at_start(self) -> None:
+        """Read when the link is ready: at the session start, and when an apply had no final
+        ``get``."""
         status = self.proxy.link_status
-        if "controller" in self._to_compare and not self._read_sent and status and status.ready:
+        necessary = "controller" in self._to_compare or self.values_lost
+        if necessary and not self._read_sent and status and status.ready:
             self._read_sent = self.read()
 
     def _on_controller_settings(self, event: Any) -> None:
         self.values, self.ranges = dict(event.values), dict(event.ranges)
-        if self._save_name is not None:
+        if self.values_lost:
+            self.values_lost = False
+            for key in self._not_known:  # now the present value tells the result
+                self.failures[key] = "not applied"
+            self._not_known.clear()
+        if self._save_name is not None and event.request == self._save_request:
             self._save_now()
         self._compare_at_start()
         self.changed.emit()
@@ -271,8 +318,8 @@ class ProfileControl(QObject):
     def _compare_at_start(self) -> None:
         """Compare each part one time for each session start: a change that the user makes later
         in the settings window does not open this window."""
-        profile = self.reference
-        if not self._to_compare or profile is None or self.values is None:
+        profile = self.active  # also while the window shows the defaults
+        if not self._to_compare or profile is None or self.values is None or self.values_lost:
             return  # the cameras wait for the controller: their exposure needs its values
         now = {c for c in pr.CAMERAS if c in self._to_compare and self.camera_settings(c)}
         now |= self._to_compare & {"controller"}
@@ -282,14 +329,15 @@ class ProfileControl(QObject):
         groups = {pr.CAMERA_GROUPS[c] for c in now if c in pr.CAMERA_GROUPS}
         if "controller" in now:
             groups |= {pr.STROBE_GROUP, pr.CONTROLLER_GROUP}
-        found = self.differences()
+        found = self.differences(profile)
         if any(d.group in groups for d in found):
             self.report.emit(
                 "warning",
                 f"{_count(len(found))} between the unit profile '{profile.name}' and the present "
-                "values. Nothing is sent before you apply them in the unit profile window.",
+                "values. Nothing is sent before you apply them in the unit profile window."
+                + (f" {SHOWS_DEFAULTS_TEXT}" if self.shows_defaults else ""),
             )
-            self.show_window()
+            self.show_window(by_user=False)
         elif "controller" in now:
             self.report.emit(
                 "info", f"The controller has the values of the unit profile '{profile.name}'."
@@ -311,7 +359,7 @@ class ProfileControl(QObject):
         if not self.read():
             self.report.emit("warning", NO_SESSION_TEXT)
             return False
-        self._save_name = name
+        self._save_name, self._save_request = name, self._request
         self._save_timer.start()
         return True
 
@@ -366,7 +414,7 @@ class ProfileControl(QObject):
     def apply(self, found: list[pr.Difference]) -> bool:
         """Send the values of ``found`` that have no problem. The caller has the confirmation
         of the user. False: nothing was sent (a message gives the reason)."""
-        reason = apply_refusal(self.proxy)
+        reason = self.refusal()
         if self.applying:
             reason = "The app sends values now. Wait for the result."
         if reason:
@@ -385,7 +433,7 @@ class ProfileControl(QObject):
         if not controller and not cameras:
             self.report.emit("info", "There is no value that the app can send.")
             return False
-        self.failures.clear()
+        self._clear_failures()
         self._cameras_next = cameras
         if not controller:
             self._send_cameras()
@@ -405,8 +453,9 @@ class ProfileControl(QObject):
         failed = [o for o in event.outcomes if o.state != "set"]
         for o in failed:
             group = pr.STROBE_GROUP if o.name in pr.STROBE_SETTINGS else pr.CONTROLLER_GROUP
-            state = "refused" if o.state == "refused" else "not sent"
-            self.failures[group, o.name] = f"{state}: {o.text}"
+            self.failures[group, o.name] = f"{STATE_TEXTS[o.state]}: {o.text}"
+            if o.state == "not_known":
+                self._not_known.add((group, o.name))
         done = len(event.outcomes) - len(failed)
         text = f"{_count(done, 'controller setting')} applied."
         if failed:
@@ -419,6 +468,10 @@ class ProfileControl(QObject):
                     self.failures[pr.CAMERA_GROUPS[camera], name] = "not sent"
             self._cameras_next = {}
         self._send_cameras()
+        if not event.values_known:
+            self.values_lost = True
+            self._read_sent = False
+            self._read_at_start()  # at once, or when the link is ready again
         self.changed.emit()
 
     def _send_cameras(self) -> None:
@@ -465,14 +518,28 @@ class ProfileControl(QObject):
 
     # ----- the window -------------------------------------------------------------------------
 
-    def show_window(self) -> None:
-        """Open the window, or bring the open one to the front."""
+    def show_window(self, *, by_user: bool = True) -> None:
+        """Open the window, or bring the open one to the front.
+
+        ``by_user`` False: the app opens it at the session start. Then it does not become the
+        active window: the keys (for example R) stay with the window that had them."""
         window = self.window
         if window is None or not shiboken6.isValid(window):
             window = self.window = ProfileWindow(self, self._parent)
         window.refresh()
+        if not window.isVisible():
+            window.tree.setFocus()  # not the profile list: there a letter selects a profile
+        window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not by_user)
+        if by_user:
+            window.show()
+            window.raise_()
+            window.activateWindow()
+            return
+        before = QApplication.activeWindow()
         window.show()
-        window.raise_()
+        if before is not None and before is not window:
+            # For a platform that does not use the attribute. No effect if it is still active.
+            before.activateWindow()
 
 
 class ProfileWindow(QDialog):
@@ -566,7 +633,7 @@ class ProfileWindow(QDialog):
         found = control.differences()
         self._show_differences(found)
         self.summary.setText(self._summary(found))
-        reason = apply_refusal(control.proxy)
+        reason = control.refusal()
         self.apply_button.setEnabled(
             not reason and not control.applying and any(not d.problem for d in found)
         )
@@ -587,7 +654,7 @@ class ProfileWindow(QDialog):
         left = control.not_compared()
         if left:
             text += f" Not compared, no values yet: {', '.join(left)}."
-        reason = apply_refusal(control.proxy)
+        reason = control.refusal()
         return f"{text} {reason}" if reason and found else text
 
     def _show_differences(self, found: list[pr.Difference]) -> None:
@@ -656,8 +723,14 @@ class ProfileWindow(QDialog):
             self.control.delete(name)
 
     def confirm_text(self, found: list[pr.Difference]) -> str:
-        """The text of the confirmation: the strobe values first, in their own group."""
+        """The text of the confirmation: the profile, then the values. The strobe values are
+        first, in their own group."""
+        control = self.control
         lines: list[str] = []
+        if control.reference is not None:
+            name = control.reference.name
+            kind = "The firmware defaults" if control.shows_defaults else "The unit profile"
+            lines += [f"{kind}: {name}", ""]
         for group, title in GROUP_TITLES.items():
             rows = [d for d in found if d.group == group and not d.problem]
             if rows:
@@ -675,7 +748,7 @@ class ProfileWindow(QDialog):
     def ask_apply(self) -> None:
         """The confirmation, then the apply. Nothing goes without the answer "Yes"."""
         self.status.clear()
-        reason = apply_refusal(self.control.proxy)
+        reason = self.control.refusal()
         if reason:
             self.show_status("warning", reason)
             return

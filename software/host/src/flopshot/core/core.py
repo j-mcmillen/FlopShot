@@ -1502,7 +1502,7 @@ class Core:
         elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
             self.warn("controller", RELEASED_SETTINGS_TEXT)
         elif isinstance(c, cmd.ReadSettings):
-            self._link_job("settings_read", "get")
+            self._link_job("settings_read", "get", request=c.request)
         elif isinstance(c, cmd.ChangeSetting):
             self._change_setting(c.name, c.value)
         elif isinstance(c, cmd.SetCameraControls):
@@ -1754,7 +1754,7 @@ class Core:
         self.controller_settings = dict(reply.ack.settings)
         if self.session_settings is None:
             self.session_settings = dict(reply.ack.settings)
-        self._emit_reply(reply, "")
+        self._emit_reply(reply, "", int(done.data.get("request", 0)))
         self.arm.publish()
         self.controls.check_exposures()
 
@@ -1881,15 +1881,14 @@ class Core:
         self.session_settings[name] = new
         self._jsonl("settings", "controller", name, old, new)
 
-    def _emit_reply(self, reply: Reply, text: str) -> None:
-        self._emit_settings(reply.ack.settings or {}, reply.ack.ranges, text)
+    def _emit_reply(self, reply: Reply, text: str, request: int = 0) -> None:
+        self._emit_settings(reply.ack.settings or {}, reply.ack.ranges, text, request)
 
     def _emit_settings(
-        self, values: dict[str, Any], ranges: dict[str, Any] | None, text: str
+        self, values: dict[str, Any], ranges: dict[str, Any] | None, text: str, request: int = 0
     ) -> None:
-        self.emit(
-            out.ControllerSettings(self.clock.now_ns(), dict(values), setting_ranges(ranges), text)
-        )
+        now = self.clock.now_ns()
+        self.emit(out.ControllerSettings(now, dict(values), setting_ranges(ranges), text, request))
 
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""

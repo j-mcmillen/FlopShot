@@ -348,3 +348,12 @@ def test_a_released_port_refuses_the_apply(tmp_path: Path) -> None:
     answer = apply(rig, flash_count=4)
     assert answer.text == RELEASED_SETTINGS_TEXT and states(answer) == {"flash_count": "not_sent"}
     assert rig.link.commands == []
+
+
+def test_the_answer_of_a_read_has_its_number(tmp_path: Path) -> None:
+    """Finding 8: a save knows the answer to its own ``ReadSettings``."""
+    rig = ready_rig(tmp_path)
+    rig.core.handle(cmd.ChangeSetting("lockout_ms", 700))
+    rig.core.handle(cmd.ReadSettings(7))
+    rig.run_jobs()
+    assert [e.request for e in rig.of(out.ControllerSettings)] == [0, 7]
