@@ -872,7 +872,87 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Camera exposure cannot be set or read for the flash sequence, or `exposure_unit` is unknown | Shows one warning until flash settings change or the camera connects again, without looping. Does not block the arm. |
 | User requests a camera exposure below the minimum for the flash sequence | Refuses the command, shows an error message with the minimum, and refreshes the camera controls in the window. |
-| Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
+| Error in the app | Writes it to the app log (section 12.1) and to `events.jsonl`. Shows it. The capture continues if possible. |
+| Unexpected error (an exception that no code of the app catches) | Writes it to the app log with the traceback (section 12.1). An exception in a Qt slot or in a Qt event handler does not stop the app. |
+| Crash of the process (for example in a library) | The fault file of the run has the stack of each Python thread (section 12.1). |
+| The log folder cannot be written | Shows one warning on the console. The app continues. If the error occurs during the run, the app tries again later (section 12.1). |
+
+### 12.1 App log
+
+The command `flopshot` writes a log file for each run (issue #423, `flopshot/applog.py`). The other commands write their log lines only to the console.
+
+- **Folder:** `FlopShot/logs` in the user folder (on Windows `%USERPROFILE%\FlopShot\logs`). It does not move with `--data-root`. The option `--log-dir` gives another folder (the app makes an absolute path of a relative folder).
+- **Name:** `flopshot-<YYYYMMDD>T<HHMMSS>Z-p<process id>.log`, with the start time of the run in UTC.
+- **Rotation:** at 5 MB the file gets the suffix `.1` and a new file starts. A run keeps at most 3 old parts (`.1` is the newest of them, `.3` the oldest). At the start the app keeps the files of the newest 20 runs, with the new run, and deletes the files of the older runs. If a part cannot get its new name (on Windows, when another program has the file open), all the parts keep their names, and the lines continue in the same part. The app tries again each time that the part is 100 kB larger. Thus a part can be larger than 5 MB, and no part is lost.
+- **Errors of the disk:** if the app cannot write a line (for example the disk is full or the drive is gone), the console gets one warning for the run, and the app continues. The app tries again for a line after 30 s, and it makes the folder again if it is gone. A line of the level CRITICAL (an unexpected error) does not wait: the app tries it at once. When the log continues, a line tells the number of the missing lines, before the next line. The start of a missing line can stay in the file; the next line then starts on a new line. An error in the text of a log line (a fault in the code) is not an error of the disk: the console gets its traceback, and the next lines are written. On Linux, if a person deletes the log folder while the files are open, the lines up to the next rotation (or up to the end of the run) are lost without a message: the system gives no error. Windows refuses this deletion. An error at the end of the run gives a warning, not a different exit code.
+- **Line:** `<time> <level> <thread> <logger>: <text>`. The time is UTC with milliseconds. The file is UTF-8, with the line end of the system (`\r\n` on Windows).
+- **Level:** `--log-level debug`, `info` (default), `warning` or `error`, for the file and for the console. `debug` applies to the app and to the Qt messages. The other packages stay at `info`, because their debug lines can have complete requests.
+- **Header:** the first lines of the run, at each level: the version and the commit of the app, Python, the operating system, the log level, the options of the command line and the values of the settings store. For a key whose name tells a secret, the header has only `<set>` or `<not set>`. The rule for these names is in `flopshot/secretnames.py`; the problem report (section 12.2) uses the same rule. The names: a name with an API key, an access key, a private key, a password, a passphrase, a secret, a token, a credential or an authorization in it, the name `key`, and a name that ends with `key` after a character that is not a letter (`gemini_key`, but not `hotkey` or `keys`). The rule also applies in a setting that is a JSON text. A damaged JSON text with such a name in it becomes `<set>` as a whole.
+- **Unexpected errors:** the logger `flopshot.unexpected` writes them at the level CRITICAL with the traceback: an error of the main thread (`sys.excepthook`; PySide6 also calls it for an error in a slot or in an event handler), of another thread (`threading.excepthook`), and an error that Python cannot raise, for example in `__del__` (`sys.unraisablehook`). The earlier hook runs after that and prints the error on the console. Ctrl+C is not an unexpected error.
+- **Qt messages:** the logger `qt` (`flopshot/ui/qtlog.py`). A Qt "critical" message has the level ERROR, a "fatal" message has the level CRITICAL.
+- **Fault file:** `flopshot-<time>-p<process id>.fault.log`, the output of `faulthandler`. A normal end deletes it if it is empty. On Windows, `faulthandler` also writes some errors that a library handles itself: a fault file with text does not always tell that the app stopped.
+- **End:** the last line of a normal end is `End of the log.` A file without this line is from a run that operates now, that crashed, or that was stopped from outside.
+
+The log file can have the paths of the user folder, the names of the players and the place of the session. The app does not send it.
+
+### 12.2 Problem report (issue #423)
+
+The menu "Help" has two items. "Open the log folder" opens the folder of the app log. "Save a problem report..." opens a window that writes one zip file with the data that a person needs to examine a fault (code `flopshot/problemreport.py` without Qt, window `ui/problem_report.py`). The app never uploads the report: the module opens no network connection. The user selects the place of the file and decides who gets it.
+
+The window shows the list of the files with their sizes, and the text of the selected file as the zip gets it, before the save. The user selects the session (default: the session that runs, else the newest session of the data root) and the records. The window is not modal, and the file work runs in worker threads. Thus the report can be made while a session records. The main window does not close while the app writes the zip file.
+
+| Entry in the zip | Content | Default |
+| --- | --- | --- |
+| `report.json` | The format (`flopshot-problem-report`, version 1), the time (UTC), the version and the commit of the app, the list of the entries, the entries that are not in the report with the reason, and what was replaced | always |
+| `versions.txt` | The versions of the app, Python, the operating system and the packages, and the clock resolution | always |
+| `cameras.json` | The cameras of the session that runs (identification, model from the table of the camera models, connection, mode, settings), else the cameras of the `session.json` of the selected session | always |
+| `settings.json` | The settings of the app | always |
+| `logs/` | The log files and the fault files of this run and of the 2 runs before it, with all their parts | on |
+| `session/session.json`, `session/events.jsonl` | The selected session | on |
+| `session/records/<record>/` | The JSON files of the format and `link.txt` of the last 5 records | on |
+| The images, `radar.npy` and `detector.npy` of these records | Copied without a change | on (one check box) |
+| `problems.txt` | The files that the app could not read during the save | only then |
+
+The size in the list is the size of the file on the disk, before the removal of personal data and before the compression. The `link.log` of the session, the orphan frames and the calibration records are not in the report. A record can be a `.partial` folder.
+
+The report changes nothing in the session and takes no session lock. A file that is missing or that the app cannot read gives a line with the reason; the report continues. At the save, the app reads the list of the log files again, because the log can start a new part while the window is open. The other entries are those of the list. The zip gets a temporary name in the target folder first (`<name>.<8 characters>.tmp`), then the app renames it. The temporary file stays only if the process is stopped from outside during the save. The app refuses a place in a session folder.
+
+**Removal of personal data.** It applies to each entry that is a text, thus not to the images and the `.npy` files. The line ends of a text stay as they are in the file. The images can show persons: the window tells this.
+
+| Data | Replaced by |
+| --- | --- |
+| The path of a user folder (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`), with `\`, `/` or `\\`, in capital or small letters, also of another user or another computer | `<home>` |
+| The user name of the account and the name of the user folder, in the forms below | `<user>` |
+| The player names of the session, of the selected records, of the settings and of the settings in the first lines of the log files; also a first name or a family name alone, if the word in the text starts with a capital letter | `player 1`, `player 2`, ... (the same number in all the files of one report) |
+| The computer name (of `session.json` and of this computer) | `computer` |
+| The setting `location`, in `settings.json` and in the first lines of the log files (the location in the notes of `session.json` stays) | `<location>` |
+| The serial number of a camera, and the values of the options `camera_a` and `camera_b` in the first lines of the log files | `camera a`, `camera b` |
+| The value of a setting whose name tells that it is a secret (the same rule as for the log, section 12.1), and the login in a URL | `<set>` |
+
+The forms of a complete name: in capital or small letters, with or without its accents (`José` and `Jose`), with the escapes of JSON or of a URL, and with a space, `_`, `-`, `+` or `%20` between its words.
+
+The radar data of the controller lines (the fields `q` and `i`, base64) does not change, in `link.txt` and in a line that another file has a copy of.
+
+In a JSON file, only the texts in the strings change. Thus the file stays valid JSON, and the numbers and the field names stay as they are. A damaged JSON file loses the names too.
+
+Limits of the removal:
+
+- For an account name or a folder name of two words, the app replaces only the complete name: `John` or `Doe` of `John Doe` alone stays.
+- A first name or a family name alone changes only if it starts with a capital letter in the player list and also in the text. For the player `Joe Bridge`, `Bridge` and `BRIDGE` change; `bridge` alone stays, because it is possibly a usual word, a name of the format or the name of a logger (`flopshot.ui.bridge`). The complete name changes also in small letters (`joe_bridge`). A name of a player that has only one word is a complete name.
+- A first name or a family name alone that is a usual name of an account or of a computer (for example `Guest`, `Home`, `Root`) stays.
+- A first name or a family name of two letters alone stays: `Li` of `Ming Li`.
+- For a name with a hyphen, only the complete name has the forms with other separators. For the player `Anne-Marie Li`, `anne_marie_li` and `Anne-Marie` change; `Anne Marie`, `Anne_Marie` and `Marie` alone stay.
+- An apostrophe in its URL form stays, and the name with it: `O%27Neil`.
+- The host name of the OpenGolfSim computer stays (in the settings and in the logs).
+- A device path in `camera_a` or `camera_b` changes only in the first lines of the log files.
+- The app replaces a name only as a whole word: `alex` in `alexander` or in `alex2` stays. A complete name of two letters (for example `al`) changes only with the same capital letters, or as a folder of a path. A name of one letter or of digits only changes only in the player fields and in the path of the user folder.
+- An account name that is also a usual word (for example `admin`, `root`, `user`, `owner`) changes only in the path of the user folder.
+- A name that is also a usual word changes that word in the logs and in the notes. The code fields of the formats (for example `verdict` and `status`) do not change.
+- The app does not know other names: a person in a note, a nickname, the name of a player of a record that is not selected and not in `session.json`, or the user name of another computer outside the path of its user folder. The notes, the location and the session name stay, without the names that the app knows. The user looks at the text in the window before the save.
+- The value of a secret setting is always hidden in `settings.json`. In the other texts (for example in a log line) the app replaces it only with the same capital letters, and it stays there if it has less than 6 characters, if it has only digits, or if it is a usual name of an account (for example `administrator`).
+- A secret with more than one line can stay in part or completely in the other texts: at the limit between two blocks of a long text (the app changes a long text in blocks of approximately 32,000 characters), and in a text that also has radar data. The view of a long text in the window can also show a part of it, at the place where the view leaves out the middle of the text.
+- The login in a URL is hidden in the report, but not in the log file. A key in the query of a URL (`?key=...`) stays in the two of them.
+- The app replaces a camera serial number of less than 6 characters only in the fields that have it. The USB path of the camera stays.
 
 ## 13. Checks (first set)
 

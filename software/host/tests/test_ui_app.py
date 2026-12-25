@@ -13,6 +13,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 from ui_rig import process_events, qapp
 
+from flopshot import applog
 from flopshot.__main__ import build_parser, main
 from flopshot.core import commands as cmd
 from flopshot.core.app import CaptureApp, SessionParams
@@ -143,15 +144,81 @@ def test_run_app_with_the_simulator(monkeypatch: pytest.MonkeyPatch, tmp_path: P
         return make, lambda: (cleanup(), closed.append(True))
 
     monkeypatch.setattr(ui_app, "make_factory", factory)
-    options = ui_app.AppOptions(sim=True, start_dialog=False, data_root=tmp_path)
+    store.setValue("vlm", '{"backend": "x", "api_key": "S1"}')
+    options = ui_app.AppOptions(
+        sim=True, start_dialog=False, data_root=tmp_path, log_dir=tmp_path / "logs"
+    )
     assert ui_app.run_app(options) == 0
     assert closed == [True]
+    # The log file of the run (issue #423): the header has the options and the settings.
+    ((path,),) = applog.run_files(tmp_path / "logs")
+    text = path.read_text(encoding="utf-8")
+    assert "options: sim = True" in text and f"options: data_root = {tmp_path}" in text
+    assert """settings: vlm = '{"backend": "x", "api_key": "<set>"}'""" in text
+    assert text.endswith("End of the log.\n")
+    assert applog.current() is None
+    seen: list[MainWindow] = []
     for widget in QApplication.topLevelWidgets():
         if isinstance(widget, MainWindow):
+            # The join of the log and the problem report: the window has the log folder, and
+            # the report gets the log file of this run.
+            assert widget.log_dir == tmp_path / "logs"
+            assert path in widget.report_sources.log_files()
             QApplication.instance().removeEventFilter(widget)  # type: ignore[union-attr]
             widget.close()
             widget.deleteLater()
+            seen.append(widget)
+    assert len(seen) == 1
     process_events()
+
+
+def test_an_error_at_the_start_is_in_the_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The log is closed when the error leaves ``run_app``, thus the hook does not see it."""
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(ui_app, "settings_store", lambda: store)
+    qapp()
+
+    def factory(*_args: Any) -> Any:
+        raise RuntimeError("no factory")
+
+    monkeypatch.setattr(ui_app, "make_factory", factory)
+    with pytest.raises(RuntimeError, match="no factory"):
+        ui_app.run_app(ui_app.AppOptions(sim=True, log_dir=tmp_path / "logs"))
+    ((path,),) = applog.run_files(tmp_path / "logs")
+    text = path.read_text(encoding="utf-8")
+    assert "CRITICAL MainThread flopshot.unexpected: The app stops" in text
+    assert "RuntimeError: no factory" in text and "Traceback" in text
+
+
+def test_a_full_disk_does_not_change_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(ui_app, "settings_store", lambda: store)
+
+    def fail(_handler: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    def window(*_args: Any) -> int:
+        monkeypatch.setattr(applog._RunFileHandler, "close", fail)
+        monkeypatch.setattr(applog._RunFileHandler, "flush", fail)
+        return 0
+
+    monkeypatch.setattr(ui_app, "_run_window", window)
+    assert ui_app.run_app(ui_app.AppOptions(sim=True, log_dir=tmp_path / "logs")) == 0
+    assert applog.current() is None
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_main_passes_the_log_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    got: list[ui_app.AppOptions] = []
+    monkeypatch.setattr(ui_app, "run_app", lambda options: got.append(options) or 0)
+    assert main(["--sim"]) == 0
+    assert (got[0].log_level, got[0].log_dir) == ("info", None)
+    assert main(["--sim", "--log-level", "debug", "--log-dir", "L"]) == 0
+    assert (got[1].log_level, got[1].log_dir) == ("debug", Path("L"))
 
 
 def test_real_core_with_the_simulator(sim_setup: Any, tmp_path: Path) -> None:
