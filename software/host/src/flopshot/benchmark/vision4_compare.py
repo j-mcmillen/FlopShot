@@ -119,6 +119,10 @@ ANALYSIS_ERROR_MAX = 0
 #: choice: no report with ``analysis_ms`` existed when it was made. Two runs of the same code on
 #: the same 5 sessions of 8 shots, with very different load, gave factors of 0.7 to 1.2 for the time
 #: of a session (full seconds); in the other direction, 0.7 is 1.5.
+#: On the same computer, the cell itself must also be slower, by ``TIME_FLOOR_MS`` or more: the
+#: relative time of a cell also becomes larger when only the full swings become faster. On another
+#: computer or a computer that is not known, the absolute times cannot be compared, thus there the
+#: rule can give a finding for such a change.
 TIME_RELATIVE_FACTOR = 1.5
 #: Rule "time", absolute, for the same computer (the keys ``computer``, ``platform`` and ``jobs``
 #: of ``run.json`` are known and equal): the median time run / baseline of the sets of full swings
@@ -175,7 +179,9 @@ def limit_lines() -> list[str]:
         f"analysis error: more than {ANALYSIS_ERROR_MAX} shots of a cell with a new error of the "
         "analysis",
         f"time, relative: the median time of a cell against the sets of full swings of the same "
-        f"report, run / baseline more than {TIME_RELATIVE_FACTOR:g}",
+        f"report, run / baseline more than {TIME_RELATIVE_FACTOR:g}; on the same computer only if "
+        f"the cell itself is also slower by {TIME_FLOOR_MS:g} ms or more; on another one or one "
+        "that is not known this cannot be examined: faster full swings can also give this finding",
         "time, absolute: the median time of the sets of full swings, run / baseline more than "
         f"{TIME_SAME_COMPUTER_FACTOR:g} on the same computer, more than "
         f"{TIME_OTHER_COMPUTER_FACTOR:g} on another one or one that is not known",
@@ -560,6 +566,17 @@ def _too_slow(t: TimeRow, factor: float | None, limit: float) -> bool:
     return factor > limit and (factor - 1.0) * t.baseline_ms >= TIME_FLOOR_MS
 
 
+def _relative_too_slow(t: TimeRow, same: bool) -> bool:
+    """The rule "time", relative. On the same computer the cell itself must also be slower: if only
+    the full swings become faster, the relative time of each other cell is larger with no fault. On
+    another computer the time of the cell itself tells nothing."""
+    if not _too_slow(t, t.relative, TIME_RELATIVE_FACTOR):
+        return False
+    if not same or t.baseline_ms is None or t.run_ms is None:
+        return True
+    return t.run_ms > t.baseline_ms and t.run_ms - t.baseline_ms >= TIME_FLOOR_MS
+
+
 def _time_findings(
     cells: Sequence[CellCompare], reference: TimeRow, same: bool, relative_known: bool
 ) -> list[Finding]:
@@ -585,13 +602,14 @@ def _time_findings(
             # No reference (for example a run with only other sets): the time of the cell itself.
             if c.cell.set_name not in TIME_REFERENCE_SETS:
                 out += absolute(c.cell.text(), t)
-        elif _too_slow(t, t.relative, TIME_RELATIVE_FACTOR):
+        elif _relative_too_slow(t, same):
             out.append(
                 Finding(
                     "time",
                     c.cell.text(),
                     f"median {t.baseline_ms:.0f} to {t.run_ms:.0f} ms, relative to the sets of "
-                    f"full swings x {t.relative:.2f} (permitted {TIME_RELATIVE_FACTOR:g})",
+                    f"full swings x {t.relative:.2f} "
+                    f"(permitted {TIME_RELATIVE_FACTOR:g}: {computer})",
                 )
             )
     return out

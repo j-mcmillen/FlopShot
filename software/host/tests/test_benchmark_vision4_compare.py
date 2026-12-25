@@ -410,6 +410,38 @@ def test_a_slower_computer_does_not_change_the_relative_time(tmp_path):
     assert c.cells[1].time.relative == pytest.approx(1.0)
 
 
+FASTER = {"full-driver": 500, "club-cover": 1000}
+
+
+def test_faster_full_swings_on_the_same_computer_are_not_a_regression(tmp_path):
+    c = _compare(tmp_path, _slower(FASTER))
+    assert c.same_computer
+    assert c.cells[1].time.relative == pytest.approx(2.0)
+    assert c.ok
+
+
+@pytest.mark.parametrize(("ms", "bad"), [(1000, 0), (1049, 0), (1050, 1), (1200, 1)])
+def test_faster_full_swings_and_a_cell_that_is_slower_itself(tmp_path, ms, bad):
+    c = _compare(tmp_path, _slower(FASTER | {"club-cover": ms}))
+    assert [(f.rule, f.where) for f in c.findings] == [("time", "study 0.50 m club-cover")] * bad
+
+
+OTHER = PC | {"processor": "Test Processor 2"}
+
+
+@pytest.mark.parametrize("meta", [{"computer": OTHER}, {"jobs": 4}])
+def test_faster_full_swings_on_another_computer_are_found(tmp_path, meta):
+    """The absolute times cannot be compared there: the rule has only the relative time."""
+    base = vc.read_report(_write(tmp_path / "base", _rows()))
+    rows = [r | {"analysis_ms": str(FASTER[r["set"]])} for r in _rows()]
+    c = vc.compare(base, vc.read_report(_write(tmp_path / "run", rows, **meta)))
+    assert not c.same_computer
+    (finding,) = c.findings
+    assert (finding.rule, finding.where) == ("time", "study 0.50 m club-cover")
+    assert "another computer, or one that is not known" in finding.text
+    assert "this cannot be examined" in vc.text_output(c)
+
+
 @pytest.mark.parametrize(("ms", "same", "bad"), [(1400, 1, 0), (1600, 1, 1), (4100, 0, 1)])
 def test_the_absolute_time_of_the_full_swings(tmp_path, ms, same, bad):
     base = vc.read_report(_write(tmp_path / "base", _rows()))
