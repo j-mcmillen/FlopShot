@@ -28,8 +28,10 @@ For each record:
    record goes to the "rename pending" list, and the writer continues with the next item: a
    refused rename does not delay the next shots (issue #433). The result has the state
    ``RENAME_PENDING``. The writer tries the rename again, one time and with no wait, before
-   each next item and each second when it has no work, and for about 20 s at ``close``
-   (``fileio.RENAME_BUDGET_S``). When the rename completes, a second result with the state
+   each next item, and for about 20 s at ``close`` (``fileio.RENAME_BUDGET_S``). When it has
+   no work, it waits 0.1 s before the next try, then two times longer each time, at most 1 s
+   (``RENAME_IDLE_FIRST_S``, ``RENAME_IDLE_RETRY_S``); a new record in the list starts these
+   waits again. When the rename completes, a second result with the state
    ``WRITTEN`` follows. ``Session.open`` and ``Session.end`` complete a folder that is still
    ``.partial``.
 4. Add the ``record`` event and report a ``WriteResult``.
@@ -103,8 +105,11 @@ log = logging.getLogger(__name__)
 EVENT_SOURCE = "storage"
 ORPHAN = "orphan"
 TASK = "task"
+RENAME_IDLE_FIRST_S = 0.1
+"""With records in the "rename pending" list and no work: the wait before the next try. Each next
+wait is two times longer, up to ``RENAME_IDLE_RETRY_S``. A new record in the list starts again."""
 RENAME_IDLE_RETRY_S = 1.0
-"""With records in the "rename pending" list and no work, try the renames again this often."""
+"""The longest wait between two tries of the pending renames when there is no work."""
 
 Item = ShotRecord | MissedRecord | CalibrationRecord | OrphanFrame
 
@@ -250,6 +255,7 @@ class StorageWriter:
         self._closed = False
         self._renames: dict[tuple[int, str], _PendingRename] = {}
         self._renames_lock = threading.Lock()
+        self._idle_wait_s = RENAME_IDLE_FIRST_S  # the wait before the next idle try
 
     def start(self) -> StorageWriter:
         self._thread.start()
@@ -410,10 +416,11 @@ class StorageWriter:
 
     def _run(self) -> None:
         while True:
-            wait = RENAME_IDLE_RETRY_S if self._renames else None
+            wait = min(self._idle_wait_s, RENAME_IDLE_RETRY_S) if self._renames else None
             try:
                 item = self._queue.get(timeout=wait)
             except queue.Empty:
+                self._idle_wait_s = min(2 * self._idle_wait_s, RENAME_IDLE_RETRY_S)
                 self._retry_renames(0.0)
                 continue
             if item is None:
@@ -557,6 +564,7 @@ class StorageWriter:
                 self._renames[(target.number, target.kind)] = _PendingRename(
                     target, t0, tuple(warnings)
                 )
+            self._idle_wait_s = RENAME_IDLE_FIRST_S
             return result(partial, state=WriteState.RENAME_PENDING)
         except OSError as exc:
             return fail(f"rename: {_cause(exc)}")

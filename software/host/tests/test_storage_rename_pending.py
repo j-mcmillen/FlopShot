@@ -114,7 +114,7 @@ def test_the_next_records_are_written_on_time_while_a_rename_is_refused(
         )
 
         refused.names = set()
-        done = w.results.get(timeout=30.0)  # the try each second when there is no work
+        done = w.results.get(timeout=30.0)  # a try when there is no work
         assert (done.kind, done.number, done.state) == ("shot", 1, WriteState.WRITTEN)
         assert done.path == session.records_dir / "0001_shot" and done.path.is_dir()
         assert done.warnings == (warning,)
@@ -130,7 +130,8 @@ def test_the_next_records_are_written_on_time_while_a_rename_is_refused(
 def test_more_pending_renames_get_one_try_each_and_no_wait(
     session: Session, refused: Refused, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(writer_mod, "RENAME_IDLE_RETRY_S", 60.0)  # only the tries of the items
+    for name in ("RENAME_IDLE_FIRST_S", "RENAME_IDLE_RETRY_S"):  # only the tries of the items
+        monkeypatch.setattr(writer_mod, name, 60.0)
     count = 8
     refused.names = {f"{n:04d}_shot.partial" for n in range(1, count + 1)}
     waits: list[float] = []
@@ -161,6 +162,42 @@ def test_more_pending_renames_get_one_try_each_and_no_wait(
         assert refused.tries == {name: n + 1 for name, n in before.items()}
         refused.names = set()
     assert [r.number for r in drain(w)] == list(range(1, count + 1))
+
+
+def test_a_short_lock_delays_its_own_record_only_a_short_time(
+    session: Session, refused: Refused
+) -> None:
+    """A lock a little longer than the first time of 0.2 s: the first idle try comes soon."""
+    with StorageWriter(session.folder, session.events) as w:
+        start = time.perf_counter()
+        refused.lock("0001_shot.partial", 0.25)
+        w.submit(shot_record(session.allocate_record("shot")))
+        states = [w.results.get(timeout=30.0).state for _ in range(2)]
+        took = time.perf_counter() - start
+    assert states == [WriteState.RENAME_PENDING, WriteState.WRITTEN]
+    assert took < 0.8  # 0.3 s; with a first idle try after 1 s: 1.2 s
+
+
+def test_the_idle_tries_become_slower_and_start_again_with_a_new_record(
+    session: Session, refused: Refused, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename that stays refused does not make the writer thread busy."""
+    monkeypatch.setattr(fileio, "RENAME_BUDGET_S", 0.0)  # a short close
+    first, second = "0001_shot.partial", "0002_shot.partial"
+    refused.names = {first, second}
+    with StorageWriter(session.folder, session.events) as w:
+        w.submit(shot_record(session.allocate_record("shot")))
+        assert w.results.get(timeout=30.0).state is WriteState.RENAME_PENDING
+        tries = refused.tries[first]
+        time.sleep(3.0)
+        # After 0.1, 0.3, 0.7, 1.5 and 2.5 s: 5 tries, and 2 more for a slow computer.
+        assert 2 <= refused.tries[first] - tries <= 7
+        assert w._idle_wait_s == writer_mod.RENAME_IDLE_RETRY_S
+        w.submit(shot_record(session.allocate_record("shot")))
+        assert w.results.get(timeout=30.0).state is WriteState.RENAME_PENDING
+        tries = refused.tries[second]
+        time.sleep(0.6)
+        assert refused.tries[second] - tries >= 1  # not after 1 s
 
 
 def test_a_refused_rename_of_a_calibration_record_does_not_delay_the_next_shot(
