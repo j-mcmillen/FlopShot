@@ -74,10 +74,10 @@ def badge_css(background: str, foreground: str = "#ffffff") -> str:
     )
 
 
-def button_css(background: str, foreground: str = "#ffffff") -> str:
+def button_css(background: str, foreground: str = "#ffffff", padding: int = 6) -> str:
     """A flat push button with a strong colour (Stop, Missed shot)."""
     return (
         f"QPushButton {{ background-color: {background}; color: {foreground}; "
-        "border: 1px solid #000000; border-radius: 4px; padding: 6px; }"
+        f"border: 1px solid #000000; border-radius: 4px; padding: {padding}px; }}"
         "QPushButton:pressed { background-color: #555555; }"
     )
