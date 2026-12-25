@@ -14,7 +14,8 @@ synthetic marked ball, the rows and the check of ``flopshot.benchmark.vision8``,
 - The errors, the readings and the rules of the check, with shots made by hand, also on empty
   and partial data (rule 0) and with values that are not finite numbers.
 - The true flash of an image (issue #305): by the circle and not by the orientation; rule 4
-  compares with it; the shots with shifted flash numbers; data without a true flash.
+  compares with it; the shots with shifted flash numbers; images without a true flash or
+  without an error; data without a true flash and mixed data; the two limits of rule 4.
 - The CSV files give the same rows; the report has the sections.
 """
 
@@ -654,7 +655,8 @@ def _truth() -> dict[str, Any]:
         {"flash": k, "at_rest": k < 2, "cameras": {"a": camera(k, 300.0), "b": camera(k, 420.0)}}
         for k in range(7)
     ]
-    flashes[6]["cameras"]["b"] = {"x": None, "y": None, "r": None, "visible": False}
+    # As the real truth: the place of the ball out of the image, and "visible": false.
+    flashes[6]["cameras"]["b"]["visible"] = False
     return {
         "shot": {"spin_rate_rpm": 6000.0, "spin_axis_deg": 1.0},
         "flashes": flashes,
@@ -678,10 +680,41 @@ def test_the_true_flash_is_found_by_the_circle() -> None:
     truth["flashes"][2]["cameras"]["a"]["x"] = 110.0
     assert vision8.true_flash(truth, "a", 108.0, 300.0)[0] == 2
     assert vision8.true_flash(truth, "a", 102.0, 300.0)[0] == -1
-    # The camera does not see flash 6, or sees no ball.
-    assert vision8.true_flash(truth, "b", 550.0, 420.0)[0] == -1
+    # The camera does not see flash 6 (with coordinates in the truth, or without them), or sees
+    # no ball. Camera a sees flash 6 at the same place.
+    assert vision8.true_flash(truth, "a", 550.0, 300.0)[0] == 6
+    assert vision8.true_flash(truth, "b", 550.0, 420.0) == (-1, pytest.approx(90.0))
+    truth["flashes"][6]["cameras"]["b"] = {"x": None, "y": None, "r": None, "visible": False}
+    assert vision8.true_flash(truth, "b", 550.0, 420.0) == (-1, pytest.approx(90.0))
     assert vision8.true_flash(truth, "c", 280.0, 300.0) == (-1, None)
     assert vision8.true_flash({}, "a", 280.0, 300.0) == (-1, None)
+
+
+def _slow(step_px: float) -> dict[str, Any]:
+    """``_truth`` with another step of the ball between two flashes."""
+    truth = _truth()
+    for f in truth["flashes"]:
+        for c in f["cameras"].values():
+            c["x"] = 100.0 + step_px * max(f["flash"] - 1, 0)
+    return truth
+
+
+def test_no_true_flash_when_two_circles_are_near() -> None:
+    """Finding 2 of the review of #495: the ball moves 18 px (0.3 radii) in one flash time and
+    the circle of the detector is 10 px too far. The circle of the next flash is then the
+    nearest one (8 px), and the true one is almost as near: no true flash."""
+    assert vision8.TRUE_FLASH_SECOND_MIN_R == 2 * vision8.TRUE_FLASH_MAX_R == 0.5
+    x4 = 100.0 + 3 * 18.0
+    assert vision8.true_flash(_slow(18.0), "a", x4 + 10.0, 300.0) == (-1, pytest.approx(8.0))
+    # Also with an exact circle: the other flash is less than 0.5 radii away.
+    assert vision8.true_flash(_slow(18.0), "a", x4, 300.0) == (-1, pytest.approx(0.0))
+    # The limit: the second circle 29.9 px and 30.1 px away (0.5 radii are 30 px).
+    truth = _slow(40.0)
+    assert vision8.true_flash(truth, "a", 220.0 + 10.1, 300.0) == (-1, pytest.approx(10.1))
+    assert vision8.true_flash(truth, "a", 220.0 + 9.9, 300.0) == (4, pytest.approx(9.9))
+    # A circle that the camera does not see does not count as the second one.
+    truth["flashes"][5]["cameras"]["a"]["visible"] = False
+    assert vision8.true_flash(truth, "a", 220.0 + 10.1, 300.0)[0] == 4
 
 
 def _analyse(
@@ -691,19 +724,21 @@ def _analyse(
     *,
     off_px: float = 0.0,
     wrong_deg: float = 0.0,
+    shift_b: int | None = None,
+    truth: dict[str, Any] | None = None,
 ) -> tuple[list[Shot], list[Image]]:
     """``analyse_session`` on one made record: the images of the flashes 3, 4 and 5 of the two
     cameras with right orientations (``wrong_deg``: turned by an error) and the flash numbers
     moved by ``shift``; the image of camera b that shows flash 5 has a reason and no
     orientation. ``off_px``: the circle of the image of camera a that shows flash 4 is moved by
-    this distance."""
+    this distance. ``shift_b``: another shift for camera b. ``truth``: another truth."""
     import flopshot.analysis as analysis
     import flopshot.storage.reader as reader
     from flopshot.storage.model import Labels
 
     folder = tmp_path / "r1"
     folder.mkdir(exist_ok=True)
-    truth = _truth()
+    truth = truth or _truth()
     (folder / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     ref = types.SimpleNamespace(path=folder, number=1)
     rec = types.SimpleNamespace(labels=Labels(club="7i", ball="marked"))
@@ -715,16 +750,17 @@ def _analyse(
     moving: dict[str, list[Any]] = {"a": [], "b": []}
     images = []
     for cam in "ab":
+        given = shift_b if cam == "b" and shift_b is not None else shift
         for k in (3, 4, 5):
             c = truth["flashes"][k]["cameras"][cam]
             y = c["y"] + (off_px if (cam, k) == ("a", 4) else 0.0)
             obs = types.SimpleNamespace(x=c["x"] + 0.3, y=y, r=60.0)
-            moving[cam].append(types.SimpleNamespace(flash=k + shift, obs=obs))
+            moving[cam].append(types.SimpleNamespace(flash=k + given, obs=obs))
             none = (cam, k) == ("b", 5)
             images.append(
                 types.SimpleNamespace(
                     camera=cam,
-                    flash=k + shift,
+                    flash=k + given,
                     search="local",
                     reason="saturated" if none else None,
                     R_unit_ball=None if none else _turn(TURN * k + 1.0 + wrong_deg),
@@ -754,8 +790,8 @@ def _analyse(
 
 def _rule4(images: list[Image]) -> list[vision8.CheckLine]:
     """Rule 4 of the part ``ci``, the made images at 0.5 m and good images at 0.7 m."""
-    shots, imgs = _part("ci")
-    far = [replace(i, flash_true=3, error_true_deg=i.error_deg) for i in imgs if i.distance_m > 0.6]
+    shots, imgs = _known(*_part("ci"))
+    far = [i for i in imgs if i.distance_m > 0.6]
     lines = check(shots, [*images, *far], "ci", complete=True)
     return [line for line in lines if line.rule == 4]
 
@@ -770,14 +806,19 @@ def test_the_comparison_uses_the_flash_that_the_image_shows(tmp_path, monkeypatc
     for im in images:
         assert im.flash - im.flash_true == shift
         assert im.centre_px == pytest.approx(0.3)
+        assert im.oriented is not bool(im.reason)
+        assert not im.without_error(vision8.AGAINST_TRUE)
         if im.reason:
             assert im.error_deg is None and im.error_true_deg is None
         else:
-            assert im.error_true_deg == im.checked_error_deg == pytest.approx(1.0, abs=1e-6)
+            assert im.error_true_deg == pytest.approx(1.0, abs=1e-6)
+            assert im.checked_error_deg(vision8.AGAINST_TRUE) == im.error_true_deg
+            assert im.checked_error_deg(vision8.AGAINST_GIVEN) == im.error_deg
             assert im.error_deg == pytest.approx(abs(1.0 - shift * TURN), abs=1e-6)
     lines = _rule4(images)
     assert [line.ok for line in lines] == [True] * 4
     assert all("against the true flash" in line.text for line in lines)
+    assert all(", 0 without a true flash, 0 with an orientation and" in x.text for x in lines)
     # The image without an orientation counts for the shifted shots.
     assert shot.images_true_flash == 6
     assert shot.flash_shifted is (shift != 0)
@@ -790,10 +831,50 @@ def test_a_wrong_orientation_is_not_made_small(tmp_path, monkeypatch) -> None:
     the turn of one flash time, with the right flash numbers, has a large error and makes rule 4
     fail; the shot is not a shifted shot."""
     (shot,), images = _analyse(tmp_path, monkeypatch, 0, wrong_deg=TURN)
-    errs = [i.checked_error_deg for i in images if not i.reason]
+    errs = [i.checked_error_deg(vision8.AGAINST_TRUE) for i in images if not i.reason]
     assert errs == [pytest.approx(TURN + 1.0, abs=1e-6)] * 5
     assert [line.ok for line in _rule4(images)] == [False, False, True, True]
     assert shot.flash_shifted is False
+
+
+def test_a_shift_does_not_hide_a_wrong_orientation(tmp_path, monkeypatch) -> None:
+    """Finding 1 of the review of #495: flash numbers shifted by one and orientations that are
+    wrong by the same turn. The error against the flash given is small, the error against the
+    true flash is large: rule 4 uses the true flash and fails, not the smaller error."""
+    (shot,), images = _analyse(tmp_path, monkeypatch, -1, wrong_deg=-TURN)
+    used = [i for i in images if not i.reason]
+    assert [i.error_deg for i in used] == [pytest.approx(1.0, abs=1e-6)] * 5
+    assert [i.error_true_deg for i in used] == [pytest.approx(TURN - 1.0, abs=1e-6)] * 5
+    assert [line.ok for line in _rule4(images)] == [False, False, True, True]
+    assert shot.flash_shift == "-1:6"
+
+
+def test_a_shot_with_only_some_shifted_images_is_shifted(tmp_path, monkeypatch) -> None:
+    """The 3 images of camera b have a shifted number, the 3 images of camera a have not."""
+    (shot,), images = _analyse(tmp_path, monkeypatch, 0, shift_b=-1)
+    assert (shot.images_true_flash, shot.images_shifted) == (6, 3)
+    assert shot.flash_shifted is True and shot.flash_shift == "-1:3"
+    assert [line.ok for line in _rule4(images)] == [True] * 4
+    five = vision8.markdown([shot], images, {"part": "ci"}, data_folder="d").split("## 5.")[1]
+    assert "record 1 7i: 3 of 6 images (-1:3)" in five
+
+
+def test_a_slow_ball_keeps_the_flash_given(tmp_path, monkeypatch) -> None:
+    """The made case "slow ball" of the review of #495: steps of 18 px (0.3 radii), one circle
+    10 px off. No image gets the true flash of another flash: right numbers and orientations
+    give small errors, and a wrong orientation makes rule 4 fail for the two cameras."""
+    for wrong, ok in ((0.0, True), (TURN, False)):
+        (shot,), images = _analyse(
+            tmp_path, monkeypatch, 0, off_px=10.0, wrong_deg=wrong, truth=_slow(18.0)
+        )
+        assert {i.flash_true for i in images} == {vision8.NO_TRUE_FLASH}
+        assert shot.flash_shifted is None
+        lines = _rule4(images)
+        assert [line.ok for line in lines] == [ok, ok, True, True]
+        # No image of the first two lines has a true flash: they do not say "the true flash".
+        assert "error against the flash number given 95 %" in lines[0].text
+        assert "3 images, 3 without a true flash, 0 with an" in lines[0].text
+        assert "error against the true flash 95 %" in lines[2].text
 
 
 def test_an_image_without_a_true_flash(tmp_path, monkeypatch) -> None:
@@ -804,7 +885,11 @@ def test_an_image_without_a_true_flash(tmp_path, monkeypatch) -> None:
     assert (lost.camera, lost.flash) == ("a", 4)
     assert lost.centre_px == pytest.approx(math.hypot(0.3, 20.0), abs=1e-3)
     assert lost.error_true_deg is None
-    assert lost.checked_error_deg == lost.error_deg == pytest.approx(1.0, abs=1e-6)
+    assert lost.checked_error_deg(vision8.AGAINST_TRUE) == lost.error_deg
+    assert lost.error_deg == pytest.approx(1.0, abs=1e-6)
+    text = _rule4(images)[0].text
+    assert "against the true flash" in text
+    assert "3 images, 1 without a true flash (their error is against the flash number" in text
     assert (shot.images_true_flash, shot.images_shifted) == (5, 0)
     # With shifted numbers its error is large: rule 4 of camera A fails.
     (shot,), images = _analyse(tmp_path, monkeypatch, -1, off_px=20.0)
@@ -815,18 +900,128 @@ def test_an_image_without_a_true_flash(tmp_path, monkeypatch) -> None:
     five = text.split("## 5.")[1].split("## 6.")[0]
     row = next(r for r in five.splitlines() if r.startswith("| `measured` |") and "| A |" in r)
     cells = [c.strip() for c in row.strip("|").split("|")]
-    assert cells[4] == "3" and cells[9] == "1"
+    assert cells[4] == "3" and cells[9:11] == ["1", "0"]
     # A shot without an image with a true flash is not known, not "not shifted".
     assert _shot(images_true_flash=0, images_shifted=0).flash_shifted is None
     assert _shot().flash_shifted is None
+
+
+def test_an_image_without_an_error_is_counted(tmp_path, monkeypatch) -> None:
+    """Finding 3 of the review of #495: an image with an orientation, without a true flash and
+    with a flash number that the truth does not have. It gets no error, it does not change the
+    result of rule 4, and the check and the report tell it."""
+    # Flash 4 of camera a gets the number 7: the truth has the flashes 0 to 6.
+    _shots, images = _analyse(tmp_path, monkeypatch, 3, off_px=20.0, wrong_deg=150.0)
+    (lost,) = [i for i in images if i.flash_true == vision8.NO_TRUE_FLASH]
+    assert (lost.flash, lost.oriented, lost.error_deg, lost.error_true_deg) == (7, True, None, None)
+    assert lost.without_error(vision8.AGAINST_TRUE)
+    # An image without an orientation is not such an image.
+    assert not _image(reason="touches", error_deg=None, oriented=False).without_error("true")
+    # Good images and this image: the result of the rule stays "pass", and the number is told.
+    (shot,), good = _analyse(tmp_path, monkeypatch, 0)
+    lines = _rule4([*good, lost])
+    assert [line.ok for line in lines] == [True] * 4
+    assert "3 images, 0 without a true flash, 1 with an orientation and without an error" in (
+        lines[0].text
+    )
+    assert ", 0 with an orientation and without an error" in lines[1].text
+    text = vision8.markdown([shot], [*good, lost], {"part": "ci"}, data_folder="d")
+    five = text.split("## 5.")[1].split("## 6.")[0]
+    rows = [r for r in five.splitlines() if r.startswith("| `measured` |") and "| 0.5 m |" in r]
+    assert [[c.strip() for c in r.strip("|").split("|")][4:11:6] for r in rows[:2]] == [
+        ["3", "1"],
+        ["2", "0"],
+    ]
+    # Only such images: there is no error to check, and the line fails and tells the cause.
+    (line, *_rest) = _rule4([lost, *[i for i in good if i.camera == "b"]])
+    assert not line.ok and "no orientation error, 1 with an orientation" in line.text
+    # It goes through the CSV file. Data without the column "oriented": no reason, no error.
+    (back,) = vision8.read_images_csv(vision8.images_csv([lost]))
+    assert back == lost
+    old = _image(flash=9, error_deg=None)
+    assert old.oriented is None and old.without_error(vision8.AGAINST_GIVEN)
+    shots, images = _part("ci")
+    text = vision8.markdown(shots, [*images, old], {"part": "ci"}, data_folder="d")
+    assert "3 images, 1 with an orientation and without an error" in text
+
+
+@pytest.mark.parametrize(
+    ("errors", "ok"),
+    (
+        ([3.99] * 40, True),
+        ([4.01] * 40, False),  # the 95 % value: at most 4 degrees
+        ([1.0] * 40 + [4.99], True),
+        ([1.0] * 40 + [5.01], False),  # the largest value: at most 5 degrees
+    ),
+)
+def test_the_two_limits_of_rule_4(errors: list[float], ok: bool) -> None:
+    """The limits by their numbers (vision-design.md section 8.7.1): 95 % within 4 degrees and
+    none above 5 degrees, against the true flash and against the flash given."""
+    shots, images = _part("ci")
+    near = [_image(error_deg=e) for e in errors]
+    rest = [i for i in images if (i.distance_m, i.camera) != (0.5, "a")]
+    for rows in ((shots, [*near, *rest]), _known(shots, [*near, *rest])):
+        lines = [line for line in check(*rows, "ci", complete=True) if line.rule == 4]
+        assert [line.ok for line in lines] == [ok, True, True, True]
+        assert "(at most 4), largest" in lines[0].text and "(at most 5)" in lines[0].text
 
 
 def _known(shots: list[Shot], images: list[Image]) -> tuple[list[Shot], list[Image]]:
     """The rows with a true flash that is the flash given."""
     return (
         [replace(s, images_true_flash=8, images_shifted=0) for s in shots],
-        [replace(i, flash_true=i.flash, centre_px=0.2, error_true_deg=i.error_deg) for i in images],
+        [
+            replace(i, flash_true=i.flash, centre_px=0.2, error_true_deg=i.error_deg, oriented=True)
+            for i in images
+        ],
     )
+
+
+def test_a_mixed_table_uses_the_flash_given_for_all_rows() -> None:
+    """Finding 5 of the review of #495: a true flash in only a part of the rows. One comparison
+    for all the rows: against the flash given. An error of 33.6 degrees against the flash given
+    is then not hidden by its 1.8 degrees against the true flash, and the texts tell it."""
+    shots, images = _known(*_part("ci"))
+    images.append(
+        _image(record=3, flash=2, flash_true=3, error_deg=33.6, error_true_deg=1.8, oriented=True)
+    )
+    assert vision8.comparison(shots, images) == vision8.AGAINST_TRUE
+    assert all(line.ok for line in check(shots, images, "ci", complete=True))
+    old = replace(images[0], flash_true=None, centre_px=None, error_true_deg=None, oriented=None)
+    meta = {"part": "ci", "jobs": 1, "complete": True}
+    # One old image, one old shot, or one old image of another profile.
+    for rows in (
+        (shots, [old, *images[1:]]),
+        ([replace(shots[0], images_true_flash=None), *shots[1:]], images),
+        (shots, [*images, replace(old, profile="study")]),
+    ):
+        assert vision8.comparison(*rows) == vision8.AGAINST_GIVEN_MIXED
+        lines = [line for line in check(*rows, "ci", complete=True) if line.rule == 4]
+        assert [line.ok for line in lines] == [False, True, True, True]
+        assert "against the flash number given 95 %" in lines[0].text
+        assert "largest 33.60 deg" in lines[0].text
+        assert all("mixed data tables" in line.text for line in lines)
+        text = vision8.markdown(*rows, meta, data_folder="d")
+        assert vision8.MIXED_DATA_TEXT in text and vision8.OLD_DATA_TEXT not in text
+        assert "against its true flash" not in text and "gives the two errors" not in text
+        five = text.split("## 5.")[1].split("## 6.")[0]
+        assert "Only a part of the rows of the data tables has a true flash" in five
+        assert "Not measured: only a part of the rows" in five
+        row = next(r for r in five.splitlines() if "| 0.5 m | A |" in r)
+        assert [c.strip() for c in row.strip("|").split("|")][7:9] == ["33.60", "0"]
+
+
+def test_old_shots_without_an_image_get_the_text_for_old_data() -> None:
+    """Finding 5 of the review of #495: the shots tell the version of the data also when
+    ``images.csv`` has no row."""
+    shots, _images = _part("ci")
+    assert vision8.comparison(shots, []) == vision8.AGAINST_GIVEN
+    text = vision8.markdown(shots, [], {"part": "ci", "complete": True}, data_folder="d")
+    assert vision8.OLD_DATA_TEXT in text and "against its true flash" not in text
+    new, _images = _known(shots, [])
+    assert vision8.comparison(new, []) == vision8.AGAINST_TRUE
+    text = vision8.markdown(new, [], {"part": "ci", "complete": True}, data_folder="d")
+    assert vision8.OLD_DATA_TEXT not in text and vision8.MIXED_DATA_TEXT not in text
 
 
 def test_the_report_gives_the_two_errors_and_the_shifted_shots() -> None:
@@ -845,11 +1040,12 @@ def test_the_report_gives_the_two_errors_and_the_shifted_shots() -> None:
     assert "of rule 4 did not change" in two
     assert "0.5 m camera A: orientation error against the true flash 95 %" in two
     assert "no true flash" not in two and "symmetr" not in text
+    assert "Section 5 gives the two errors and the shots with shifted flash numbers" in two
     five = text.split("## 5.")[1].split("## 6.")[0]
     row = next(r for r in five.splitlines() if "| 0.5 m | A |" in r)
     cells = [c.strip() for c in row.strip("|").split("|")]
     # Images, median, 95 %, largest (true flash), largest (flash given), no true flash.
-    assert cells[4] == "4" and cells[7:10] == ["1.80", "33.60", "0"]
+    assert cells[4] == "4" and cells[7:11] == ["1.80", "33.60", "0", "0"]
     rows = [r for r in five.split("shifted flash numbers**")[1].splitlines() if "`spin-pl" in r]
     assert [[c.strip() for c in r.strip("|").split("|")][3:] for r in rows] == [
         ["6", "**1**", "1", "record 3 7i: 8 of 8 images (-1:8)"],
@@ -868,24 +1064,28 @@ def test_data_without_a_true_flash_say_it(tmp_path: Path, capsys) -> None:
     vision8.write_data(data, shots, images, meta)
     new = {
         "shots.csv": ("images_true_flash", "images_shifted", "flash_shift"),
-        "images.csv": ("flash_true", "centre_px", "error_true_deg"),
+        "images.csv": ("flash_true", "centre_px", "error_true_deg", "oriented"),
     }
     for name, columns in new.items():
         rows = [r.split(",") for r in (data / name).read_text(encoding="utf-8").splitlines()]
         keep = [k for k, c in enumerate(rows[0]) if c not in columns]
-        assert len(rows[0]) - len(keep) == 3
+        assert len(rows[0]) - len(keep) == len(columns)
         text = "".join(",".join(r[k] for k in keep) + "\n" for r in rows)
         (data / name).write_text(text, encoding="utf-8", newline="\n")
     before = {f.name: f.read_bytes() for f in data.iterdir()}
     back, back_images, _meta = vision8.read_data(data)
     assert back == sorted(shots, key=vision8.sort_key) and len(back_images) == len(images)
-    assert not vision8.knows_true_flash(back_images)
+    assert vision8.comparison(back, back_images) == vision8.AGAINST_GIVEN
     assert all(s.flash_shifted is None for s in back)
     doc = tmp_path / "report.md"
     assert cli.main(["report", "--data", str(data), "--doc", str(doc)]) == 0
     assert {f.name: f.read_bytes() for f in data.iterdir()} == before
     text = doc.read_text(encoding="utf-8")
     assert vision8.OLD_DATA_TEXT in text
+    # Finding 6 of the review of #495: no sentence tells an error that the data do not have.
+    assert "against its true flash" not in text and "gives the two errors" not in text
+    assert "Section 5 of this report gives only the error against the flash number given" in text
+    assert "without an error" not in text and "Without an error" not in text
     assert "FAIL rule 4: 0.5 m camera A: orientation error against the flash number given" in text
     five = text.split("## 5.")[1].split("## 6.")[0]
     assert "against the flash number given" in five
