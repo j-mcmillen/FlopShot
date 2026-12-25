@@ -11,13 +11,14 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QPoint
 from test_ui_main_window import SCREEN_WIDTH, assert_fits_the_screen, fill_with_long_texts
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.core import outputs as out
 from flopshot.output.opengolfsim import SendKind
 from flopshot.output.sendstate import LinkState, RecordSend, RecordSendState
 from flopshot.storage.model import Labels
 from flopshot.ui import fake, style
+from flopshot.ui.fit import PriorityRow
 from flopshot.ui.history import NO_OUTCOME_REASON, RecordSummary
 from flopshot.ui.status import OPENGOLFSIM_BADGES
 
@@ -304,7 +305,11 @@ def test_a_long_reason_does_not_make_the_window_wider(rig: UiRig) -> None:
 
 @pytest.mark.parametrize("activity", ["", "Shot #0002: receiving the data"])
 def test_a_long_reason_does_not_hide_the_reports(rig: UiRig, activity: str) -> None:
-    """The labels and the reports get their width first (review of #461)."""
+    """The labels and the reports get their width first (review of #461).
+
+    With a normal font they are complete. The Windows runner of CI has no fonts (each character
+    is 1 em wide): there they are wider than the line, and they get all the width that the
+    minimum widths of the other labels leave."""
     rig.start()
     window = rig.window
     window.resize(SCREEN_WIDTH, window.height())
@@ -316,8 +321,22 @@ def test_a_long_reason_does_not_hide_the_reports(rig: UiRig, activity: str) -> N
     )
     bar.set_activity(activity)
     process_events()
-    assert "FALSE TRIGGER" in bar.labels_label.shown_text()
-    assert not bar.labels_label.is_elided()
+    labels = bar.labels_label
+    row = next(r for r in bar.findChildren(PriorityRow) if r.indexOf(labels) >= 0)
+    others = [bar.send_label, bar.activity_label]
+    assert row.count() == 3 and all(label.isVisible() for label in (labels, *others))
+    # The width for the labels does not come from their geometry: a wrong priority must fail.
+    least = sum(label.minimumSizeHint().width() for label in others)
+    room = row.geometry().width() - 2 * row.spacing() - least
+    assert "FALSE TRIGGER" in labels.text()
+    if labels.sizeHint().width() <= room:
+        assert "FALSE TRIGGER" in labels.shown_text()
+        assert not labels.is_elided()
+    else:
+        assert font_boxes()[0], "the labels must fit the line with a normal font"
+        assert bar.send_label.width() == bar.send_label.minimumSizeHint().width()
+        assert labels.width() == room
+        assert labels.is_elided() and labels.text() in labels.tooltip_text()
     assert bar.send_label.isVisible() and bar.send_label.is_elided()
     assert bar.send_label.shown_text().startswith("OpenGolfSim")
     assert "a long reason" in bar.send_label.tooltip_text()
