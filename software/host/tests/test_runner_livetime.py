@@ -1510,8 +1510,12 @@ def test_a_missing_shot_is_in_the_report_and_not_in_the_medians() -> None:
     assert f"- Result: **{lt.SHOTS_MISSING}**. 4 of 11 shots are not in the medians" in text
     assert "| s | live | 1 | 4 | 300 | 300 | 300 | +200 | 0 | 4 | 10 |" in text
     assert "| s | live | 6 | 3 | 2 | 1 | failed 1, no result 1, not played 1, ok 3 |" in text
-    assert "- s, `live`, round 1: the end failed" in text
-    assert "- s, `live`, round 1: error core: an example" in text
+    assert "- the end failed (s, `live`, round 1)\n" in text
+    assert "- error core: an example (s, `live`, round 1)\n" in text
+    second = {**live, "round": 2}
+    assert "- the end failed (s, `live`, round 1, and 1 more live runs)" in _compare_text(
+        [*jobs, second]
+    )
     # A run without a missing shot, complete and stopped.
     good = [_job("live", [9000, 200]), _job("offline", [9000, 100])]
     assert f"- Result: **{lt.COMPLETE}**." in _compare_text(good)

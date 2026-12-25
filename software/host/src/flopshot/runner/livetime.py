@@ -2474,11 +2474,17 @@ def _missing_text(report: Mapping[str, Any]) -> list[str]:
             )
     else:
         out.append("None: 0 in each row of the table above.")
+    # The same text of more than one live run is one line (the app gives some warnings in each
+    # session).
+    runs: dict[str, list[str]] = {}
+    for j in report.get("jobs", ()):
+        run = f"{j['session']}, `{j['variant']}`, round {j['round']}"
+        app = j.get("app") or {}
+        for text in dict.fromkeys([*app.get("end_errors", ()), *app.get("messages", ())]):
+            runs.setdefault(text, []).append(run)
     problems = [
-        f"{j['session']}, `{j['variant']}`, round {j['round']}: {text}"
-        for j in report.get("jobs", ())
-        for key in ("end_errors", "messages")
-        for text in (j.get("app") or {}).get(key, ())
+        f"{text} ({where[0]}" + (f", and {len(where) - 1} more live runs)" if where[1:] else ")")
+        for text, where in runs.items()
     ]
     if problems:
         out += ["", "## Warnings and errors of the app", ""]
