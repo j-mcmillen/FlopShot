@@ -47,7 +47,7 @@ class SessionDialog(QDialog):
         mode). The user can change it."""
         super().__init__(parent)
         self.setWindowTitle("FlopShot: start a session")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(1000)
         self.data_root = data_root
         outer = QVBoxLayout(self)
         columns = QHBoxLayout()  # two columns: the window fits a 1366 x 768 screen

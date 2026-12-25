@@ -134,7 +134,7 @@ class ReferenceSettingsForm(QGroupBox):
         form.addRow("Right of the target line (m)", self.offset_edit)
         form.addRow("Units", units)
         form.addRow("Fields", self.fields_edit)
-        form.addRow("", self.auto_open_box)
+        form.addRow(self.auto_open_box)
 
     def settings(self) -> ReferenceSettings:
         """The settings of the form. ``ValueError`` with a text for the user."""
@@ -180,7 +180,7 @@ class ReferenceSettingsDialog(QDialog):
     def __init__(self, settings: ReferenceSettings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("FlopShot: reference data settings")
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(520)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         layout = QVBoxLayout(self)
