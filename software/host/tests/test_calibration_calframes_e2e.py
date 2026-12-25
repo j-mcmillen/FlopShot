@@ -314,11 +314,7 @@ def test_the_result_comes_before_the_presence_check_ends_the_state(start: Start)
 
 def test_an_open_gate_closes_before_the_frames(start: Start) -> None:
     """The user did not lock the gate and the tee watcher opened it. The session calibration
-    closes it first; the frames then come, with the same arm.
-
-    The status can be "partial" here: see
-    ``test_a_watch_run_of_one_frame_before_the_calibration_frames`` (it depends on the time
-    between the images and the records)."""
+    closes it first; the frames then come, with the same arm."""
     rig = start()
     rig.arm()
     rig.events.wait(out.TeeEvent, pred=lambda e: e.gate == "open")
@@ -331,20 +327,10 @@ def test_an_open_gate_closes_before_the_frames(start: Start) -> None:
     assert rig.arm_lines() == ["ready 300", "ball present", CALFRAMES]
     sent = _sent(rig.app)
     assert sent.index("ball present") < sent.index("ball absent") < sent.index(CALFRAMES)
-    assert rig.record(1)["status"] in ("ok", "partial")
+    assert rig.record(1)["status"] == "ok"
 
 
-ONE_FRAME_FAULT = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="TeeManager.on_cal: when the camera delay is not known from a shot, it takes the delay "
-    "of the newest watch run only. calframes stopped that run after one frame, before the image "
-    "of camera B: 0 ms is used. The watch image is then taken as calibration frame 0, and "
-    "calibration frame 7 is not found.",
-)
-
-
-@pytest.mark.parametrize("known", [True, pytest.param(False, marks=ONE_FRAME_FAULT)])
+@pytest.mark.parametrize("known", [True, False])
 def test_a_watch_run_of_one_frame_before_the_calibration_frames(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool
 ) -> None:

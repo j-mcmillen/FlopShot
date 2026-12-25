@@ -54,6 +54,7 @@ from flopshot.core.arm import NOT_SENT_ERRORS
 from flopshot.core.clock import delay_ms
 from flopshot.core.jobs import JobDone
 from flopshot.core.shots import link_lines
+from flopshot.core.tee import CAL_MARGIN_NS, common_delay
 from flopshot.link.client import Reply
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Cal, CalFrame, Watch
@@ -104,6 +105,9 @@ LAST_FRAME_WAIT_NS = 1_000_000_000
 #: An end record with a reason: the record of a stop, a fault or a disarm that follows it must
 #: come first (then there is no result).
 END_SETTLE_NS = 250_000_000
+#: An image can arrive this much later than the camera delay tells (it can be CAL_MARGIN_NS
+#: earlier). The first watch trigger after the frames comes 18 ms or more after the last frame.
+CAL_LATE_NS = 9_000_000
 
 
 def _decode_payload_u8(payload: Any) -> np.ndarray | None:
@@ -142,13 +146,17 @@ class _FrameSlot:
     rec: CalFrame
     frames: dict[CameraId, Frame] = field(default_factory=dict)
     closed: set[CameraId] = field(default_factory=set)  # no frame came in the time limit
+    #: The cameras whose image is possibly not of this camera trigger, and why.
+    wrong: dict[CameraId, str] = field(default_factory=dict)
 
     def problem(self) -> str:
         """Why the pair cannot be used (empty: it can)."""
         if self.rec.flash_error or not self.rec.flash_us:
             return f"Frame {self.rec.frame}: {self.rec.flash_error or 'no calibration flash.'}"
         missing = [c.upper() for c in CAMERA_IDS if c not in self.frames]
-        return f"Frame {self.rec.frame}: no frame of camera {missing[0]}." if missing else ""
+        if missing:
+            return f"Frame {self.rec.frame}: no frame of camera {missing[0]}."
+        return next((f"Frame {self.rec.frame}: {text}" for text in self.wrong.values()), "")
 
 
 @dataclass(slots=True)
@@ -168,6 +176,7 @@ class _FrameRun:
     #: "gate" (the ball gate closes), "asked" (the command), "frames" (after the start record),
     #: "end" (after the end record: the last camera frames).
     phase: Literal["gate", "asked", "frames", "end"] = "gate"
+    asked_ns: int = 0
     answered: bool = False
     cal: int | None = None
     period_ns: int = CAL_PERIOD_NS
@@ -884,6 +893,12 @@ class CalibrationManager:
         run = self._run
         return run is not None and run.phase == "asked"
 
+    def frames_asked_ns(self) -> int | None:
+        """The app time from which a camera frame can be a calibration frame whose records did
+        not come yet (None: no command for calibration frames is out)."""
+        run = self._run
+        return run.asked_ns if run is not None and run.phase == "asked" else None
+
     def _refuse(self, text: str) -> None:
         self.core.warn("calibration", text)
         self.publish(text)
@@ -949,7 +964,7 @@ class CalibrationManager:
         if run.phase == "gate":
             closed = not self.core.tee.calibration_frames_reason(True)
             if closed and not arm.gate_open_out and not arm.gate_close_out:
-                run.phase = "asked"
+                run.phase, run.asked_ns = "asked", now
                 run.deadline_ns = now + START_WAIT_NS
                 reason = arm.calibration_frames(CAL_FRAMES)
                 if reason:
@@ -1053,17 +1068,15 @@ class CalibrationManager:
 
     def _take_frames(self, run: _FrameRun, now: int) -> None:
         """The camera frames of the ``calframe`` records, by time: the first frame from the
-        start of the trigger window of a shot frame (20 ms before the camera trigger) to the
-        start of the window of the next calibration frame (one period of 255 ms later). The
-        windows do not overlap, so the two frames of a pair are of the same calibration frame.
-        ``TeeManager.cal_limits``: no watch frame before or after them."""
+        camera trigger plus the camera delay (less a margin) to the start of the trigger window
+        of the next calibration frame (20 ms before its camera trigger). The windows do not
+        overlap, so the two frames of a pair are of the same calibration frame. No window starts
+        before its camera trigger. ``TeeManager.cal_limits``: no watch frame before or after
+        them. While the tee watcher does not know the camera delay, the frames wait."""
         relation = self.core.relation(run.boot_id)
         if relation is None:
             return
-        config = self.core.config
-        before = round(config.trigger_window_ms[0] * 1e6)
-        after = min(round(config.trigger_window_ms[1] * 1e6), run.period_ns + before)
-        margin = round(config.frame_delivery_margin_s * 1e9)
+        margin = round(self.core.config.frame_delivery_margin_s * 1e9)
         for index in sorted(run.slots):
             slot = run.slots[index]
             if slot.rec.camera_us is None:
@@ -1071,11 +1084,12 @@ class CalibrationManager:
                 continue
             t = relation.to_app_ns(slot.rec.camera_us)
             for camera in CAMERA_IDS:
-                if camera in slot.frames or camera in slot.closed:
+                delay = self.core.tee.cal_delay(camera)
+                if camera in slot.frames or camera in slot.closed or delay is None:
                     continue
-                first, limit = self.core.tee.cal_limits(camera)
-                start = t + before if first is None else max(t + before, first)
-                end = t + after if limit is None else min(t + after, limit)
+                first, _ = self.core.tee.cal_limits(camera)
+                start = max(t, t + round(delay) - CAL_MARGIN_NS, first or 0)
+                end = self._window_end(run, camera, t)
                 frame = None
                 if end > start:
                     frame = self.core.frames.take_first_between(camera, start, end - 1)
@@ -1084,13 +1098,61 @@ class CalibrationManager:
                 elif now >= end + margin:
                     slot.closed.add(camera)
 
+    def _window_end(self, run: _FrameRun, camera: CameraId, trigger_ns: int) -> int:
+        window = self.core.config.trigger_window_ms
+        before, after = round(window[0] * 1e6), round(window[1] * 1e6)
+        end = trigger_ns + min(after, run.period_ns + before)
+        _, limit = self.core.tee.cal_limits(camera)
+        return end if limit is None else min(end, limit)
+
+    def _check_times(self, run: _FrameRun) -> list[str]:
+        """A second protection, which does not use the limits of the tee watcher: the images of
+        a camera must all have the same time after their camera triggers (``common_delay``; with
+        one image: the delay of the tee watcher), and one image for each trigger. A pair with
+        another image is not used: it can be a watch image. Returns the reasons that are not of
+        one frame."""
+        relation = self.core.relation(run.boot_id)
+        problems: list[str] = []
+        for camera in CAMERA_IDS if relation is not None and run.slots else ():
+            assert relation is not None
+            name = f"camera {camera.upper()}"
+            if self.core.tee.cal_delay(camera) is None:
+                problems.append(
+                    f"The time from the camera trigger to the image of {name} is not known, so "
+                    "its images were not used."
+                )
+                continue
+            times: dict[int, tuple[int, int]] = {}
+            for index, slot in run.slots.items():
+                if camera in slot.frames and slot.rec.camera_us is not None:
+                    trigger = relation.to_app_ns(slot.rec.camera_us)
+                    times[index] = trigger, slot.frames[camera].t_ns
+            delay = common_delay([t for t, _ in times.values()], [x for _, x in times.values()])
+            if delay is None and len(times) == 1:
+                delay = self.core.tee.cal_delay(camera)
+            for index, (trigger, image) in times.items():
+                late = None if delay is None else image - trigger - delay
+                if image < trigger or late is None or not -CAL_MARGIN_NS <= late <= CAL_LATE_NS:
+                    text = (
+                        f"the time of the image of {name} does not agree with its camera trigger."
+                    )
+                    run.slots[index].wrong[camera] = text
+                elif index < max(run.slots):  # after the last frame, watch images can follow
+                    end = self._window_end(run, camera, trigger)
+                    if self.core.frames.first_between(camera, image + 1, end - 1) is not None:
+                        text = f"two images of {name} came for one camera trigger."
+                        run.slots[index].wrong[camera] = text
+        return problems
+
     def _end_frame_run(self, run: _FrameRun, reason: str, *, solve: bool) -> None:
         """The end in each case: the calibration record, and the solve job if ``solve`` and one
         pair or more can be used. ``reason``: why it ended early (empty: it did not)."""
         self._run = None
         self.core.arm.drop_calibration_frames()  # a queued command does not go
-        used = [s for _, s in sorted(run.slots.items()) if not s.problem()]
         problems = [reason] if reason else []
+        if solve:
+            problems += self._check_times(run)
+        used = [s for _, s in sorted(run.slots.items()) if not s.problem()]
         if solve and len(used) < CAL_FRAMES:
             problems.append(f"{len(used)} of {CAL_FRAMES} calibration frames can be used.")
             first = next((p for _, s in sorted(run.slots.items()) if (p := s.problem())), "")
