@@ -78,12 +78,18 @@ class Rig:
 
 
 def test_hello_gives_the_versions() -> None:
-    for proto, fw in ((5, "0.7.0-sim"), (4, "0.6.1-sim"), (3, "0.5.0-sim"), (2, "0.4.0-sim")):
+    for proto, fw in (
+        (6, "0.8.0-sim"),
+        (5, "0.7.0-sim"),
+        (4, "0.6.1-sim"),
+        (3, "0.5.0-sim"),
+        (2, "0.4.0-sim"),
+    ):
         rig = Rig(proto)
         rig.ask("info")
         hello = next(r for r in rig.lines if r["t"] == "hello")
         assert (hello["fw"], hello["proto"]) == (fw, proto)
-    assert (controller.FW_VERSION, controller.PROTO) == ("0.7.0-sim", 5)
+    assert Rig().ctl.proto == controller.PROTO == max(controller.PROTOS)
 
 
 @pytest.mark.parametrize("command", EXTEND_TEXTS)

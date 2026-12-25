@@ -5,7 +5,7 @@
   0.7
  ],
  "format": "flopshot-shot-sets",
- "format_version": 1,
+ "format_version": 2,
  "platforms": {
   "linux-x86_64": {
    "generator_version": "0.1.0.dev0",
@@ -73,7 +73,7 @@
  "sessions": {
   "ci/default/chips/0.50m/chips-0.50m": {
    "files": {
-    "linux-x86_64": "70f92da3dc16650acf66734d4229bfa44c6c957a21235b49533b5b9d67c52c13"
+    "linux-x86_64": "9688347b09a1f6b5b2243d3354eb749b951dc5b0df544b17f7979bc8c51c67fa"
    },
    "pixels": {
     "linux-x86_64": "f83ecc440fffda980fd3c4f4ab64116ec5f51b106c9bac9d7f8a1198af185a2a"
@@ -82,7 +82,7 @@
   },
   "ci/default/chips/0.60m/chips-0.60m": {
    "files": {
-    "linux-x86_64": "731404616bf82a04e607aae1be083a14b906e2e9371c2c6de5ab1d440d1c0e6f"
+    "linux-x86_64": "ba72c027460a3402af15b63bdf51a45a6818d938a2eab38fc0e2316ba25ec19f"
    },
    "pixels": {
     "linux-x86_64": "f9934f9d1db48ce6499d1af398d8d44f3f47bc1b8bf17f84567cadee47306c82"
@@ -91,7 +91,7 @@
   },
   "ci/default/chips/0.70m/chips-0.70m": {
    "files": {
-    "linux-x86_64": "5445c8fd80efaad9d5a638223066a1ca6c290fa24559005a3781b5c06c999a3c"
+    "linux-x86_64": "0f77b4765ddac95b1d36a428b0a811444bf5d06eb6bc580edf373ae1ac99872b"
    },
    "pixels": {
     "linux-x86_64": "3fa6bc662a3ee9d056bf6a4f159a9cbbe4075c080fe15a3fb9f98eeb781038ca"
@@ -100,7 +100,7 @@
   },
   "ci/default/club-cover/0.50m/club-cover-0.50m": {
    "files": {
-    "linux-x86_64": "0e5ab1d9cee310aa54edf23830c8fa52ee199e58b33421501375ca5eb5d4a304"
+    "linux-x86_64": "d5650a4ae64b4a851e305fbbc00937934b96af64cb7ee9fea3353f240c35e9ae"
    },
    "pixels": {
     "linux-x86_64": "8e62e0a1b46f8a7db34c5cb126d9537ed0b6ab09e12fdf2e818c47f75fe67172"
@@ -109,7 +109,7 @@
   },
   "ci/default/club-cover/0.60m/club-cover-0.60m": {
    "files": {
-    "linux-x86_64": "64c22637496b5d61fe1709bd2abe6beda9968e47cd92f3cfe1192136f479291b"
+    "linux-x86_64": "172a0335ef0c3d9db9ce7741bc1ebcd2d14c4a87212b5af5ae88973763981404"
    },
    "pixels": {
     "linux-x86_64": "63cfbb1f8573ad12dc282e71a5f2163d32db2331cc11b38ce628e59f1b0cfcdf"
@@ -118,7 +118,7 @@
   },
   "ci/default/club-cover/0.70m/club-cover-0.70m": {
    "files": {
-    "linux-x86_64": "16848213769372307ba93099a0b381affb3f50eff83d77a09ec559bde8f48e1a"
+    "linux-x86_64": "d2ad570a244a365e3cfba886787769289718dd96d71ceed49a8e059e7c78508d"
    },
    "pixels": {
     "linux-x86_64": "e646d3b7db43432eebeaa5280ae248cb197aba7c15cfc7492bf13c27d7f0aa51"
@@ -127,7 +127,7 @@
   },
   "ci/default/difficult-glare/0.50m/difficult-glare-0.50m": {
    "files": {
-    "linux-x86_64": "88109c0375f3d8965c8adda83ef96ac5bb666189292d237b19c86c33e214e08e"
+    "linux-x86_64": "fb7b3a8879bb4547333d9e82f552c335f701535ad94aa48718919d16118ef774"
    },
    "pixels": {
     "linux-x86_64": "e19e120e09ebeb635c6c9dea187ba2f11020abb04db67eec87b7872b92429f95"
@@ -136,7 +136,7 @@
   },
   "ci/default/difficult-glare/0.60m/difficult-glare-0.60m": {
    "files": {
-    "linux-x86_64": "bc93e9d84b0762fa0e3d3b8b52a034821e8ffc15d5887a6f9c4da8b4f31e2dda"
+    "linux-x86_64": "7e9cb599dbd567e0de2edab97917829baec8bb499466ea6f7c8d4c82f88faa0e"
    },
    "pixels": {
     "linux-x86_64": "9d8bfb5c6e50205338c583c02a8c265697ee710cc20af627ed84fce41b68d034"
@@ -145,7 +145,7 @@
   },
   "ci/default/difficult-glare/0.70m/difficult-glare-0.70m": {
    "files": {
-    "linux-x86_64": "3f81c755516d487d126d95efda26b045a9710d74539601fc73f3a9ee335bbc65"
+    "linux-x86_64": "99b7e6f2873e9a2f822091320336d1ba286c91fe2720eceb3e1baca055a3df91"
    },
    "pixels": {
     "linux-x86_64": "eb23cf302800e40e23fe96b50bbef9aea51e6cf6985e7f60e0e566110de76534"
@@ -154,7 +154,7 @@
   },
   "ci/default/difficult-out/0.50m/difficult-out-0.50m": {
    "files": {
-    "linux-x86_64": "999f4e871922dd95f385a2126cdd53c58dd7ce724af094949474ff678969b85d"
+    "linux-x86_64": "19804e2881af5a87db2915ce390d4c936e7a8c41a624ccf18e5be7c8a58f2ae1"
    },
    "pixels": {
     "linux-x86_64": "3b15b5e46c225b95f1f425bb66f843f2506362280d6d6fc8e412f131ea1ef5e8"
@@ -163,7 +163,7 @@
   },
   "ci/default/difficult-out/0.60m/difficult-out-0.60m": {
    "files": {
-    "linux-x86_64": "f37ebfacabd5fb23bbd136d188fbf0040673ad4e36f0e5a86472d5505987bc5a"
+    "linux-x86_64": "d807914ab56e8396f27192cc6bdd3e4db93a8d15640c25ab4d57bc849904dd92"
    },
    "pixels": {
     "linux-x86_64": "376288c320777b204c4604c45668091d6737565ce033be43ed3330f0e7451b0a"
@@ -172,7 +172,7 @@
   },
   "ci/default/difficult-out/0.70m/difficult-out-0.70m": {
    "files": {
-    "linux-x86_64": "7de512751d0e8958def66725ae4c77318de70caf40d0942b5b32de696d09c314"
+    "linux-x86_64": "b17b47c57a724ae3cd716c8e1b5bfce4b840f397c866c983f5b9a890c5d98fab"
    },
    "pixels": {
     "linux-x86_64": "eb99d478e5df00c633db9564d71fe1508be38d98172ee1801f8fe1a7e2f2d1f4"
@@ -199,7 +199,7 @@
   },
   "ci/default/difficult-round/0.50m/difficult-round-0.50m": {
    "files": {
-    "linux-x86_64": "98e1a3002883334cfe2252f704d2f40c7680ed05192d50ffc73b24140069bde3"
+    "linux-x86_64": "fd7cc560939822f79620db9e00532d3c06f78dc5ad9a999eda3dadc921f7ab32"
    },
    "pixels": {
     "linux-x86_64": "bd7d638ff2e8c621510a5347e93b73402184ade509fe31bbecead2ee411ad989"
@@ -208,7 +208,7 @@
   },
   "ci/default/difficult-round/0.60m/difficult-round-0.60m": {
    "files": {
-    "linux-x86_64": "eed324a33ba4b176247240c314067a07e2a40eaf12e896bc19a42f05c60208c1"
+    "linux-x86_64": "51360f64963dcf19ee826ac3392c92ae39427c145b82ebe9f0958757726f6695"
    },
    "pixels": {
     "linux-x86_64": "a3c41c190d801544b35a90ac4140e500d11cdc3a53e1cc0469224b9d2316c988"
@@ -217,7 +217,7 @@
   },
   "ci/default/difficult-round/0.70m/difficult-round-0.70m": {
    "files": {
-    "linux-x86_64": "41f25cd70e9ddb0b3af544aa0d8d7930c45a6befd19d569d54b81fe0bfcb8b3a"
+    "linux-x86_64": "cb5a37d0608bdd50954d5cd448a2540bf3b973e428cf0bf7fba0225620ff819d"
    },
    "pixels": {
     "linux-x86_64": "8d5d87878af600e67a0298438493ae7048bc3917c7674575e1ac0ef1191afb65"
@@ -226,7 +226,7 @@
   },
   "ci/default/full-driver/0.50m/full-driver-0.50m": {
    "files": {
-    "linux-x86_64": "5cd81ca751a037d4aea9b7763b865708c518a68fe56aea40f2991d24166e2dc0"
+    "linux-x86_64": "9e596e15ee42b1366e4dac92b6ab58afdd257d28697ef3fd051741eb7fc5548a"
    },
    "pixels": {
     "linux-x86_64": "8287e20b2f65fe00c8dfe403d57b0feab716c26dd89a8a4834dd92cc30b8b6a3"
@@ -235,7 +235,7 @@
   },
   "ci/default/full-driver/0.60m/full-driver-0.60m": {
    "files": {
-    "linux-x86_64": "07c18fd2ed7ecfb8bb82b6f9fb03473d22cd824467615dc774ee1b89d6059ded"
+    "linux-x86_64": "1c520ad483f928d0f2a3692ea4a3ed1b879ea64da5b5c73708e8e06155d59809"
    },
    "pixels": {
     "linux-x86_64": "11bd23d62c2d2bdf64a7e8c716105a005b2c50dec0492d12e020415169f0caac"
@@ -244,7 +244,7 @@
   },
   "ci/default/full-driver/0.70m/full-driver-0.70m": {
    "files": {
-    "linux-x86_64": "acf8962867a581ed38c0fbb94a9976c266812f7370050fa19acb30227fa2658f"
+    "linux-x86_64": "a0b7e7194a42fdcf36972ea1c68db6c8a8b75ddbb003b8a06cad249f947d5cff"
    },
    "pixels": {
     "linux-x86_64": "f62a4beaf9ceb2428ae8664d6c6cdb1cfe976420a95ec3f200da9797066c4ca3"
@@ -253,7 +253,7 @@
   },
   "ci/default/full-hybrids/0.50m/full-hybrids-0.50m": {
    "files": {
-    "linux-x86_64": "34882eb4259cbfc3113c1887804809cb0edb15b7e793cf3a91035927a72a769a"
+    "linux-x86_64": "5926bdf2cd2d2b1122a93fd9a3fda30d1a2011e453240fa8ba9aa73e3fc8e01c"
    },
    "pixels": {
     "linux-x86_64": "a8dd5644d52cfacfe1c0f373d539522287baabfa30b79595ae5d3d372124c5fb"
@@ -262,7 +262,7 @@
   },
   "ci/default/full-hybrids/0.60m/full-hybrids-0.60m": {
    "files": {
-    "linux-x86_64": "7930c225e707e1d6ed453f6fb07b1bacca396cccc545c2b96badfc3085e77d58"
+    "linux-x86_64": "fabc1e345d6f034fd3858fc207369a82d2e684c3f3a42dba2d1629219b3b3ff6"
    },
    "pixels": {
     "linux-x86_64": "258bd80a15e141d613a13412545628f7e247bdf51f22a2dac7c277fa446cdacc"
@@ -271,7 +271,7 @@
   },
   "ci/default/full-hybrids/0.70m/full-hybrids-0.70m": {
    "files": {
-    "linux-x86_64": "1743f105e8fe7f6e2a8ca897bde838840efc7e980704c504e0705f687e0c60c7"
+    "linux-x86_64": "af5090f2ff02d070f7000afb424f69d4c44868d6ea7ac965a290281092412a09"
    },
    "pixels": {
     "linux-x86_64": "40e16b3a95ec963cccfe47ed18a1317daf0ab4f69315d9bff84c04618266414c"
@@ -280,7 +280,7 @@
   },
   "ci/default/full-irons/0.50m/full-irons-0.50m": {
    "files": {
-    "linux-x86_64": "83c9ae32a3c399e4b7e787013d0ca3891d4099633f0103920c6002ead3e063fa"
+    "linux-x86_64": "6384c2740a5ef468c6f87c68dbe48fc72be501e98cf9bb669f0412b9a7023c50"
    },
    "pixels": {
     "linux-x86_64": "b9d5cb8cf7e87d17d75925219b7b964653225e32fe25cef19a941c3aa4e4c3c2"
@@ -289,7 +289,7 @@
   },
   "ci/default/full-irons/0.60m/full-irons-0.60m": {
    "files": {
-    "linux-x86_64": "af1b5b30ff864fefc437ad87f433877e543c9d6273f51a8950c126076e81a59b"
+    "linux-x86_64": "1e36bddbfe7546c5d8fffe65c97016f1168c47b921b35849c2e55f41d3c4ea75"
    },
    "pixels": {
     "linux-x86_64": "751c60aab2a163fd7c1b084799ed0989cb6d219342d6de847c160f2ca520b4c6"
@@ -298,7 +298,7 @@
   },
   "ci/default/full-irons/0.70m/full-irons-0.70m": {
    "files": {
-    "linux-x86_64": "dbb7cfcb308b6c405c969c9faec1b7e089e984dc205fc04c7098010fdbf28f19"
+    "linux-x86_64": "f03c338e4f603f042a3d3b9740dadb665868622f9c12f2c6d8e53d1263e69f4f"
    },
    "pixels": {
     "linux-x86_64": "a524f8d5738eaea2b90561ba28cb4ab5802f0a7d1495eb80a5f5bb66f2fada70"
@@ -307,7 +307,7 @@
   },
   "ci/default/full-wedges/0.50m/full-wedges-0.50m": {
    "files": {
-    "linux-x86_64": "864c18828f30fee9e05b828f047b5fa2a02adfd0bab8e34ea20437c1e31285c2"
+    "linux-x86_64": "2f6ab038650105b0a98f89b0b8a15456250811692a08515d2d18f2c8ead93a83"
    },
    "pixels": {
     "linux-x86_64": "cbcb808c1bec97d82f075f897d9fafad65da5e807b5970b804470fe97227a26b"
@@ -316,7 +316,7 @@
   },
   "ci/default/full-wedges/0.60m/full-wedges-0.60m": {
    "files": {
-    "linux-x86_64": "4e3eb77efd962105e3ea6b61805a107d03ae3deef38583dbf1d036ab437a72ab"
+    "linux-x86_64": "1982285dce61522f182501da71c52edb6eda3143ac688d719a0258e3d57b24e5"
    },
    "pixels": {
     "linux-x86_64": "6e4b9133b00c6ed5730c046a92b327034194d87b13d45b889d07b605db127eee"
@@ -325,7 +325,7 @@
   },
   "ci/default/full-wedges/0.70m/full-wedges-0.70m": {
    "files": {
-    "linux-x86_64": "18c98d5250fb320746de3dc2331278d076657dc4c3bf5c8a5e6fcee29f451cf0"
+    "linux-x86_64": "876dd2f1b663882a5fc077804587d3e168d84705c7e7f79457b0c803701d6875"
    },
    "pixels": {
     "linux-x86_64": "53e1ecd8803602facad2346a87411fc93248653760bcc51477a57243e0e498d8"
@@ -334,7 +334,7 @@
   },
   "ci/default/full-woods/0.50m/full-woods-0.50m": {
    "files": {
-    "linux-x86_64": "cca0c5a86bba3f32fa125717c68bf8e3309a8b17b18b28b6cab9291f230c1b8e"
+    "linux-x86_64": "8665d1547675bc619f4680b3ce282791ad0f6afa19f59f8d071ef5e236b7da08"
    },
    "pixels": {
     "linux-x86_64": "26fadaf1e3bfa37c948fdde1b886af1aa6547938602ffd977f7f11f09318e5f6"
@@ -343,7 +343,7 @@
   },
   "ci/default/full-woods/0.60m/full-woods-0.60m": {
    "files": {
-    "linux-x86_64": "d72a902ae6dabc6d9dc709f3eef10394eab22a3ced2b302328183bd9806efba0"
+    "linux-x86_64": "ebba40272fff2fa06c00d1046762e5b2d1931c42080fd5660a8e0dde4b2b1741"
    },
    "pixels": {
     "linux-x86_64": "1611c431c6d81be469366f5ba0f12dba0208f87cf08aa33cbeba9eb9428654ec"
@@ -352,7 +352,7 @@
   },
   "ci/default/full-woods/0.70m/full-woods-0.70m": {
    "files": {
-    "linux-x86_64": "ff16cb0cd92c463cb852a0f3c3ef50691af020f07c385a1d1b16847e46b2db05"
+    "linux-x86_64": "5100e3493e5a58fa09b9eb8d3db13863e0462799ac6b391d85d9c060ecad733d"
    },
    "pixels": {
     "linux-x86_64": "5ab9555ded4f84a9684a2716a9e8b37ce494c19993f55ed763815ad0e6cf4627"
@@ -361,7 +361,7 @@
   },
   "ci/default/moved-background/0.50m/moved-background-0.50m-01-turn": {
    "files": {
-    "linux-x86_64": "9f98f3bee0c063e6cd408c2e93dc74006bc4487b52f783f27544cf1d7305baf4"
+    "linux-x86_64": "4be09532bdd7dcbb2fc0576aadc5ab1eb9a4b3979c5195f8d048acf9b84fe760"
    },
    "pixels": {
     "linux-x86_64": "0dcdb4e6b1cdf44500b78fd8af58b5f7884af7cc4bcc4fa93234968b97820376"
@@ -370,7 +370,7 @@
   },
   "ci/default/moved-background/0.60m/moved-background-0.60m-01-turn": {
    "files": {
-    "linux-x86_64": "27b43f6d932af5fd72708748d66c7229e6f25bbdef099753c2b8a4133398a231"
+    "linux-x86_64": "08f7d3af47a3260e840593ac25ac6ec47344bf3b865d5fd01ecd6173ce73bfa4"
    },
    "pixels": {
     "linux-x86_64": "3369fc8145000db4874483cfdf90de4106a3505eb5bc5200e00105003c60c615"
@@ -379,7 +379,7 @@
   },
   "ci/default/moved-background/0.70m/moved-background-0.70m-01-turn": {
    "files": {
-    "linux-x86_64": "a1d09445e081334d84d0ebec69301bba2e6a17293560b10c90503c3418da38b5"
+    "linux-x86_64": "12a1843d4c0563e518ae56fa53d7fc2f18eb5fd96020446b6bb1e69318b8d545"
    },
    "pixels": {
     "linux-x86_64": "78803481ab5a2c140f17f200861c0a401cea620f26a85a595ad3bb204e1a0820"
@@ -388,7 +388,7 @@
   },
   "ci/default/moved-plain/0.50m/moved-plain-0.50m-01-turn": {
    "files": {
-    "linux-x86_64": "1261353355cd5fffd38b5bc32f708a1d32376df58cde4d2b6d3b3db80d0b1851"
+    "linux-x86_64": "77d3002a8cf71835fc9db5b49e7f3c247ee56a823acd4bf65ef0ba5c6218ff20"
    },
    "pixels": {
     "linux-x86_64": "ab058405b00bf6dac6596f956b1eaf2ebe02f5a8c7fc8d098f8b690d6c1855f6"
@@ -397,7 +397,7 @@
   },
   "ci/default/moved-plain/0.60m/moved-plain-0.60m-01-turn": {
    "files": {
-    "linux-x86_64": "b6ef91fbeba837d0f7d389f57f79096f4905a6e04f0238393f5f721aef667825"
+    "linux-x86_64": "9785da1a80b37cadfb4e157788c6071d4df4f7b4a625772b7bef889784dd4939"
    },
    "pixels": {
     "linux-x86_64": "56b3786901ebc333b36d4f269861ed0437c3f52f8088161be88f85aa33058174"
@@ -406,7 +406,7 @@
   },
   "ci/default/moved-plain/0.70m/moved-plain-0.70m-01-turn": {
    "files": {
-    "linux-x86_64": "df19f192c64d8d9555a774cacba33967a07dd9f6e2783384729aab55891be62e"
+    "linux-x86_64": "c8af724ee3279de009c83949d2d10df4d0811117e03bd82156eff860e20cad49"
    },
    "pixels": {
     "linux-x86_64": "1ae68ee2fa7548f9d0f91d493a54cdc77cc04273802a65e2db5735f3d2e827c6"
@@ -415,7 +415,7 @@
   },
   "ci/default/tee-offset/0.50m/tee-offset-0.50m": {
    "files": {
-    "linux-x86_64": "7777854c9f8a73b9d421d2a87e43e3160fec73b63fbb7463a3642216a3d23943"
+    "linux-x86_64": "47c117741638e83ba9547d349addf8b198c4983b56f6acaf88af8f3ef6f74530"
    },
    "pixels": {
     "linux-x86_64": "41446a384d3e1fb243a327bcdb7dc1369a75ffeb4f3c6fe4cb575e005395b927"
@@ -424,7 +424,7 @@
   },
   "ci/default/tee-offset/0.60m/tee-offset-0.60m": {
    "files": {
-    "linux-x86_64": "4bd1917836fa60fd13db5eb22374bf52a64eb0f4b824bccc79a629be990a8574"
+    "linux-x86_64": "98ed828cd8b7d2f1979b2a1e369bfe73de1c61334984ebdb27249537d52af1ed"
    },
    "pixels": {
     "linux-x86_64": "33fbd09ba55b11788ec9072fbab3d2f5d6e137d03ed45b42d10f7faf5185ba49"
@@ -433,7 +433,7 @@
   },
   "ci/default/tee-offset/0.70m/tee-offset-0.70m": {
    "files": {
-    "linux-x86_64": "3a86e767f96d912205cf52ade7b0570200c6b15c6ecc8f2c5f1a2835bbf0ae19"
+    "linux-x86_64": "11944cdad7e179e88a7970ee7daabca8c7ee6801b55dc200bd61662639b135fa"
    },
    "pixels": {
     "linux-x86_64": "818aa99884a119a5657fb6a243b4ff43fe31fc5c4f7b0ef44ca24045a5419223"
@@ -442,7 +442,7 @@
   },
   "ci/default/two-images/0.50m/two-images-0.50m": {
    "files": {
-    "linux-x86_64": "66e344cdd147d86885a29866d49503e06caf1bd546dd148d2dc9cae957691ce5"
+    "linux-x86_64": "7c7f3774f7531c7753eb8da3c34ab07a333dd251b0123e79800195e664bdd405"
    },
    "pixels": {
     "linux-x86_64": "f62ca6b2f0174f140d0eff9eac7605e6547fc0f6d00019764c8644ac2cd239a2"
@@ -451,7 +451,7 @@
   },
   "ci/default/two-images/0.60m/two-images-0.60m": {
    "files": {
-    "linux-x86_64": "a8a6c89b89946de7a9a1ce716c0cb1cd826cf90158c6b3b0db951e9d8dc49ed4"
+    "linux-x86_64": "ec1c34d007097d70ffc185ecfd1f184127babe60d1917fa25e4acd874a9f6037"
    },
    "pixels": {
     "linux-x86_64": "9a9498e93904ff30607b8485e847ff56c770b724720bdffa7a1e45c903b0fe3f"
@@ -460,7 +460,7 @@
   },
   "ci/default/two-images/0.70m/two-images-0.70m": {
    "files": {
-    "linux-x86_64": "3f448e9f1a746682864f7e46fa46cd2b6d2b546d9352880926207212fb50740c"
+    "linux-x86_64": "cad793a44f3aed84b1113072f8320825a4581316d4fe574369edef6de8cc6447"
    },
    "pixels": {
     "linux-x86_64": "9ddb097942e4bd8490f872060914425b6548fc499ff0b32177a0e97dd7f656cf"
@@ -469,7 +469,7 @@
   },
   "ci/measured-7/chips/0.50m/chips-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "cd7f722fb3a179fb1a11a991830a134587bb1116be31b041337a8dc375773c63"
+    "linux-x86_64": "593f14e82a06919ddda250f5caa02969a965fe6531ed3424373adc776a25e69e"
    },
    "pixels": {
     "linux-x86_64": "bff7875bccd60ebda9fc2e490540ab6c090427d38bc86d977b43421bc1525232"
@@ -478,7 +478,7 @@
   },
   "ci/measured-7/chips/0.60m/chips-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "f77b0e2ef593abaa37cdf01ea36ee430dbced9fa2b82a5b36b886f68b35f8b7f"
+    "linux-x86_64": "d3f30ea7de1b3522b35dc2e6d54cd18ae0edad183aaf2c08adaded7280afd28d"
    },
    "pixels": {
     "linux-x86_64": "9aa0fb3d9de6797f32af9a00be5334a181c3d3ac37589e9816d95c6311bb4e7f"
@@ -487,7 +487,7 @@
   },
   "ci/measured-7/chips/0.70m/chips-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "98a1580070e5d6e1b932a34b099d2903b8513209b0a4d2303fcc8e2804cac308"
+    "linux-x86_64": "2f9e461a3fa193e535c64fd45d68301aa27bed9eccf310943e4a2e6fbfd57786"
    },
    "pixels": {
     "linux-x86_64": "917ad91861beac1ad311d868bb5239e1a5fd4d3be9b71baa2df29083167b14e4"
@@ -496,7 +496,7 @@
   },
   "ci/measured-7/club-cover/0.50m/club-cover-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "f5397f61a6e51c3035e3e89f170f2929db550db85a45fd51ae6e63d338303b73"
+    "linux-x86_64": "32ac611ccac59a497aba5cd3888c7e7126a1864fed7f2c0809939b521676173c"
    },
    "pixels": {
     "linux-x86_64": "a6c37339a4cf63b687e080a4f7bb47762a7944e740fbcafb2d2fcdf551c411fc"
@@ -505,7 +505,7 @@
   },
   "ci/measured-7/club-cover/0.60m/club-cover-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "2d06a8cc617099d3cecc8010989b8c81c9a832198dbdfaa11872e46c9817aa7b"
+    "linux-x86_64": "254459b95c5d19d598f27c9253485d20a7f58e255c8386f5d862bb5a27ed77dd"
    },
    "pixels": {
     "linux-x86_64": "d1c7fe7788f104972ee18ede26d32e1c646f6ee6d4fdb017e98c1afed2ed9784"
@@ -514,7 +514,7 @@
   },
   "ci/measured-7/club-cover/0.70m/club-cover-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "32189de9be3abbf12ab09ae62e8174fe9d4a373515e45bdc77724bc6a8cc5503"
+    "linux-x86_64": "0572f50bcc5690bcc6268f24949077e710207e1cdb67947aa4f23fec0708c020"
    },
    "pixels": {
     "linux-x86_64": "a9854081632e56457468291f07c6a01b1c02713bc0647a87aa6d24ee2ce8764e"
@@ -523,7 +523,7 @@
   },
   "ci/measured-7/difficult-glare/0.50m/difficult-glare-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "778c8d5feb71c139781af8356731e95bfe67bf937e1b8fcb490829b7ea30929d"
+    "linux-x86_64": "45ce474d39a892f7e8e48dcd53c563effa573a4b1f89b9ed39e08b841538287c"
    },
    "pixels": {
     "linux-x86_64": "40d9988a3b142a71de5023fc313f239c97adf0513c11c9454f2cb68af18f9a81"
@@ -532,7 +532,7 @@
   },
   "ci/measured-7/difficult-glare/0.60m/difficult-glare-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "04a1cd7590f68a3fa816fdc640b49cac1e0b00c082411446c6a5832b1276e389"
+    "linux-x86_64": "668ddd9deda5c143d0d07d5f87b477313c9b48843d291d178360934f3258969d"
    },
    "pixels": {
     "linux-x86_64": "7eb63ed607d06dae51e0d146df07d3e09400490b26a4ae5596b340cd77316e1c"
@@ -541,7 +541,7 @@
   },
   "ci/measured-7/difficult-glare/0.70m/difficult-glare-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "246e21af63c2ba071d7cf9eb5eb8eea70bb40fafaecdec653bdb1ea88785eb49"
+    "linux-x86_64": "088a3d68fef060877b77e99ae950a2a76dd063a5b92be79f5f63a4ca6b1bb3d3"
    },
    "pixels": {
     "linux-x86_64": "2c423dcc0baedf74f2c794689c98c3dde2093565e472da84cff136d15217f8b9"
@@ -550,7 +550,7 @@
   },
   "ci/measured-7/difficult-out/0.50m/difficult-out-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "0a45d8b7ea6917534d00abcbc7a8069ce76246dce8a536c678c9ace226a1e1fe"
+    "linux-x86_64": "e89e3db1ab55953d4f8168bd3888b818f998f7825fb700fabb1aab5c6b763288"
    },
    "pixels": {
     "linux-x86_64": "eb3b017ce07ef2508f70b6738747f2f0af56255737e130b4f5e1b4cf9de82dc2"
@@ -559,7 +559,7 @@
   },
   "ci/measured-7/difficult-out/0.60m/difficult-out-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "98e61c7a5a3ebda7134c9ba3a3b4655655159c48c7847f559f6a2fdf1cdc64f0"
+    "linux-x86_64": "b4d6ab88965f108947fdb96f54373e7d8e9bdbd4e7c561217160f402a8be2f9c"
    },
    "pixels": {
     "linux-x86_64": "0f3cd1ab5dbfbd0050ffc30355f308a9a489373ededdcc50176ddfa998175dd6"
@@ -568,7 +568,7 @@
   },
   "ci/measured-7/difficult-out/0.70m/difficult-out-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "701bddffed5af6a3873cd7595f1583f58952809cd4ebcdf208e28e66b690c9bf"
+    "linux-x86_64": "826ef2751e889834da2e60a487b19757299fd62a038b97c67cd98949f584298d"
    },
    "pixels": {
     "linux-x86_64": "9d0748db33d1f60fc4e17e4dad3a45a5630cfc1f81abdc38fe84647f3dc1dd04"
@@ -595,7 +595,7 @@
   },
   "ci/measured-7/difficult-round/0.50m/difficult-round-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "f69362d2e6bd5e09b3317ded441d215247b8ff5483c738e29045754117acb46d"
+    "linux-x86_64": "18d48af2d1e9744775386bc30c2650edf582ff66909626ab2d6f0b6804ba4836"
    },
    "pixels": {
     "linux-x86_64": "9b96b5fc0b0286719d5767ebd5957ec071f8aec36c1b9a4c9359549138459366"
@@ -604,7 +604,7 @@
   },
   "ci/measured-7/difficult-round/0.60m/difficult-round-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "f6cdeabff19465f7908d0b8f009616dc6f5fa0182b627deee08b3ad023168be2"
+    "linux-x86_64": "064f55a743a1bd505429b6dc2177f81384b429f5cd2bd6e9c9286540d8e16217"
    },
    "pixels": {
     "linux-x86_64": "01b7b43ae100e38abad94d709b308c93e6e0025ece297c06412638906131d5b3"
@@ -613,7 +613,7 @@
   },
   "ci/measured-7/difficult-round/0.70m/difficult-round-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "dfd29176c1193faca4b79feaac2d67c1808b0d86039022d5b2992dc2968c2396"
+    "linux-x86_64": "2ab25b187a78411082e954b1d80aba434fabcf2c2e1840b181c297a8ee4eaa8c"
    },
    "pixels": {
     "linux-x86_64": "2da776ba70986e2dd3669c04bb095a458538229b02db4db586eedd6fb6424976"
@@ -622,7 +622,7 @@
   },
   "ci/measured-7/full-driver/0.50m/full-driver-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "54e72fb190c6998cde5619deb036403b00436e55db339e170112b736191df4f8"
+    "linux-x86_64": "b49d6dc5e0d8f23ef0237dcb91cb29273f88cec67f0dd4c46ffa595105259028"
    },
    "pixels": {
     "linux-x86_64": "59fa884928dc24e82df3b9dd2721c00863418f71270588551cc6ae60f72e147f"
@@ -631,7 +631,7 @@
   },
   "ci/measured-7/full-driver/0.60m/full-driver-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "265495178e5d7a21af2517612032b9a885d4694d6f653f1baa92026d8442a5fd"
+    "linux-x86_64": "c9389b8d5c00db1822802179cd9c94488cee58ec1455f65a3d61aa9846af3009"
    },
    "pixels": {
     "linux-x86_64": "7c3b533ba2ea6943fce69540e153cf6849c51900e1cf9c658b2849d0e60c805d"
@@ -640,7 +640,7 @@
   },
   "ci/measured-7/full-driver/0.70m/full-driver-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "52b91d8742784cca4ff75763764ed0d14589a7c17cd07a7d21c8586b24341e5f"
+    "linux-x86_64": "c409c585538216187a526d1fbc105d0d13d3e2027d25a1af3f64c545a56604b7"
    },
    "pixels": {
     "linux-x86_64": "1a199ca87793edc1d368aaea4058006007227b49487792f45e4c4487c72a14f7"
@@ -649,7 +649,7 @@
   },
   "ci/measured-7/full-hybrids/0.50m/full-hybrids-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "18846ae8dde1405b30d52481fe640e51ddfe8275c90f5b805771c74bafa075ec"
+    "linux-x86_64": "3989f8f1ebb984a6629c1ba7b61b09ddb94a405e5ff7899ae0be181352ae904c"
    },
    "pixels": {
     "linux-x86_64": "6331e5594a79a6bde9762b7f604c4e5dbf977fa78605e0600ad27b649522b081"
@@ -658,7 +658,7 @@
   },
   "ci/measured-7/full-hybrids/0.60m/full-hybrids-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "acaa7952b4df0095ac668b753861c82971ef1ae6167f00e4211b8758a3ea2cde"
+    "linux-x86_64": "771d7db4a6a6d9f7879ed10644294b3cfa740a7e6ee0f2e9786c82937f405e7a"
    },
    "pixels": {
     "linux-x86_64": "fd60942c1560ae4eda54e8c98b739d704e18b17d2a2504912bfd2f60293c7808"
@@ -667,7 +667,7 @@
   },
   "ci/measured-7/full-hybrids/0.70m/full-hybrids-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "49cb9d65349e373fe131caec784bfddacf49268d7a8090afa0e2fcdf942d2155"
+    "linux-x86_64": "21cd18003836c51f305fa1cc2080c12f571e17edc7ca3d942ea08c950a956016"
    },
    "pixels": {
     "linux-x86_64": "4cfbad19275752556663b1fe82c8b22d418a9e22a3535cbd175c81537da776c0"
@@ -676,7 +676,7 @@
   },
   "ci/measured-7/full-irons/0.50m/full-irons-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "c1939b4a612701f66faa519462104ad433705c6923f41c135ab9240c6217342b"
+    "linux-x86_64": "522d65b537b008af598530b5d6aee5873720485aeb499b5ef3caeea155e4a476"
    },
    "pixels": {
     "linux-x86_64": "857d1f2cfd548df8535545e036ac0a604ef115b3a5cf583fab1e1cb9a00dd3c3"
@@ -685,7 +685,7 @@
   },
   "ci/measured-7/full-irons/0.60m/full-irons-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "8f1ce6df01ed6c724e1fe637df60c74c982da4738fd5a142cc2bf4714f056e5f"
+    "linux-x86_64": "35aacb819761a6974d5009de341ecfd11adbf9d673ef046018e8e899beb5a01d"
    },
    "pixels": {
     "linux-x86_64": "49df0815a7ecea5fe1e161ed8cf6b42fb45bc0721f5db090813c7f74c8359b9a"
@@ -694,7 +694,7 @@
   },
   "ci/measured-7/full-irons/0.70m/full-irons-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "934d0896811a499a094545389053b03ff03784dcc63a3d15f2f07eb8da7ddd5f"
+    "linux-x86_64": "3daa0f906652ac16e3e0518c634e32a859b3d0bbdf486dd163c96fb11acb4d4e"
    },
    "pixels": {
     "linux-x86_64": "3b078f8a045bd05acca730790c009604cdb0de4888826bd3874f210997050dea"
@@ -703,7 +703,7 @@
   },
   "ci/measured-7/full-wedges/0.50m/full-wedges-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "973b7b28938c0d2620f8ca708bd0faacaba02668a8a8bd649f65355af7dd81c4"
+    "linux-x86_64": "0ce7b39b357d218574ec364e840f3ecd35f8e10af45fc7ebf4dc41670d877d7e"
    },
    "pixels": {
     "linux-x86_64": "66c682e5a642d0aef02a8f3fd1464ed01d5bbdba68ad7b12424db35d7f5b4b34"
@@ -712,7 +712,7 @@
   },
   "ci/measured-7/full-wedges/0.60m/full-wedges-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "5385c1ebaca7fe521da964f455c1c6319161580493329cde6061a4ae077543ef"
+    "linux-x86_64": "9a634024c74cdfda658a654ba41a68e38bf0b46930094486d1cee2d23d9a1b63"
    },
    "pixels": {
     "linux-x86_64": "6ea663d73e8df79e631d95f56ed0e45040853fb0e02b92aac7e8ac9634bf3126"
@@ -721,7 +721,7 @@
   },
   "ci/measured-7/full-wedges/0.70m/full-wedges-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "be645c443e6319f4e83f414c4ba4cc1b2d85dd9f238bd404502fc8b3cefd8fe9"
+    "linux-x86_64": "0d2492030474bdf8e014481bf0c0069f37d9ab55c58201fa882db1bdcbcaccbc"
    },
    "pixels": {
     "linux-x86_64": "cc77eb9c2f69183011d6ad62333876427186c3d7c60b677e1bcb35e066159b12"
@@ -730,7 +730,7 @@
   },
   "ci/measured-7/full-woods/0.50m/full-woods-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "1860c494f05349d8617d9a916bc2ad6d7c7d21cd957e2ab60b5a03eca84044c3"
+    "linux-x86_64": "a6f87a46e0f8c8cdb85d59288476786aedbc92053fac64c96c2060f73e1caa88"
    },
    "pixels": {
     "linux-x86_64": "a751618394fb3363d802db25c907ecf1e6a6cd78b4c3670f042b3572117c7a9d"
@@ -739,7 +739,7 @@
   },
   "ci/measured-7/full-woods/0.60m/full-woods-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "6b2361df09944bebb16f703896619e4d9f55cda778d7b343c8c1d1a9fd6d3027"
+    "linux-x86_64": "115a7c6b579aaa65c56f62cf5fa72e31b36b2ea949dfe226517a0f566e41f13b"
    },
    "pixels": {
     "linux-x86_64": "269dd83d515baea5154a6a2926e5890903fe51acc667613095d12318cc143283"
@@ -748,7 +748,7 @@
   },
   "ci/measured-7/full-woods/0.70m/full-woods-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "d8b463f79c1b03117cf3459fa4b088f5bac3cf4b0e8e325482ca67aa3380edf4"
+    "linux-x86_64": "3b849069512207cd21c7c1cbee70e94c85e99125be1a72303a0e8a033a7317fd"
    },
    "pixels": {
     "linux-x86_64": "4773b1c4a91e85f52248fc8afcbf54a14ded024b6215a98d3197fb53f854e9e6"
@@ -757,7 +757,7 @@
   },
   "ci/measured-7/moved-background/0.50m/moved-background-0.50m-01-turn-measured-7": {
    "files": {
-    "linux-x86_64": "feb850e811c13bb5c12f2d2dc27077aefae4736c925c99ce775953202f65a75c"
+    "linux-x86_64": "39edf84566c1b93f10de4c7cc213d5e133ab5e9d2402515ec9623d111fda7f6f"
    },
    "pixels": {
     "linux-x86_64": "d84e44fec5dc501bf9f1cf10421c4d6eac16e561a0a66cc64b9d2241d3d725ba"
@@ -766,7 +766,7 @@
   },
   "ci/measured-7/moved-background/0.60m/moved-background-0.60m-01-turn-measured-7": {
    "files": {
-    "linux-x86_64": "8f71ce5b8a6e9e30b6ec312446d246f25541b9fca542ddc49d407098c327da92"
+    "linux-x86_64": "9b5642618e991becffbe909793f8d02810265e646baa27b45e4ef168c48cb361"
    },
    "pixels": {
     "linux-x86_64": "9dc98166b60343e587f85de350540ab913c816ca5c17df17033949f2421edcf9"
@@ -775,7 +775,7 @@
   },
   "ci/measured-7/moved-background/0.70m/moved-background-0.70m-01-turn-measured-7": {
    "files": {
-    "linux-x86_64": "fb1ae95ba7acaede84c9a82257a996a83cf3c9af72175d791ee5fcf98b41bc1b"
+    "linux-x86_64": "5ac77a0333fd3fe2b42afac8ea38e4f4cd0edd1b0b233fc7a5e488f7e0150eae"
    },
    "pixels": {
     "linux-x86_64": "259f89d5bba83ad6e237b35720058307477402fb5cace87a5f05633d45aa3873"
@@ -784,7 +784,7 @@
   },
   "ci/measured-7/moved-plain/0.50m/moved-plain-0.50m-01-turn-measured-7": {
    "files": {
-    "linux-x86_64": "3140b86bed7afd397c011fe3fd1668d2ca407f4da1b1368571f4235db94ed2a6"
+    "linux-x86_64": "15ecefa450e95bb19a514effd703c49bd84bc2773db321bf6dc435d6c31f8f13"
    },
    "pixels": {
     "linux-x86_64": "a79735326bb2120b751284464b44c05381e089aff0dbc86ce0a645c320f20535"
@@ -793,7 +793,7 @@
   },
   "ci/measured-7/moved-plain/0.60m/moved-plain-0.60m-01-turn-measured-7": {
    "files": {
-    "linux-x86_64": "85eadd1c956bf483101056efe4bc55cd6cb65dd678c9d310c754ee7e6902ca3a"
+    "linux-x86_64": "993756cb746a6685d2e9607f533f03a8edb2e5cae882dc8a8035943f66bb297c"
    },
    "pixels": {
     "linux-x86_64": "50545537cc7ad252f35d015b9b8bfc55ae16007f0a57ac3111d2c5199fd892c5"
@@ -802,7 +802,7 @@
   },
   "ci/measured-7/moved-plain/0.70m/moved-plain-0.70m-01-turn-measured-7": {
    "files": {
-    "linux-x86_64": "bba58591a26305a8f46342b4275e695ee75042cfc8e191ed27210064a46dea37"
+    "linux-x86_64": "59e7cc592eb2c5c64cc0a32730a6bc6284713a72b1205591ca026d33695cea4f"
    },
    "pixels": {
     "linux-x86_64": "8dc5ecb58019fc8827f66b4cb6701cd59ab6b5183c952d71458bec07c88ab9ae"
@@ -811,7 +811,7 @@
   },
   "ci/measured-7/tee-offset/0.50m/tee-offset-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "17e64c0bc445c07d583640665cbc12a1307a7b666b600f9993261595e00c07b7"
+    "linux-x86_64": "e958cb56cf3b8d41ed04ca9f9c9f12abb8f0f3ff3fa5a5295fd0d1934892feac"
    },
    "pixels": {
     "linux-x86_64": "72adec3a1eeb1638a3b1192924ba6b6567a5370a399ce72e5c718befdd8789f0"
@@ -820,7 +820,7 @@
   },
   "ci/measured-7/tee-offset/0.60m/tee-offset-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "04c684d40a7d2ac85b49e076d400f03552c98a284c429f7bc49a96a4ec673932"
+    "linux-x86_64": "705de7e6e7059c47caf158978186b30f91c4081e5f46a726818f9edb7b983126"
    },
    "pixels": {
     "linux-x86_64": "db6473b9e38f5ad0254e6f479e05a693a293e797851df1f564d5bb0dcc8cd62c"
@@ -829,7 +829,7 @@
   },
   "ci/measured-7/tee-offset/0.70m/tee-offset-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "f73ba41053feaa0d6b2faa0378c8b6bacd372f78622c212d781bba2c96c6bde7"
+    "linux-x86_64": "4366dc93ae3553e6b2880e64889c9631914dd9c4eba71850fa390e831d369c8c"
    },
    "pixels": {
     "linux-x86_64": "94295010fa680eb800abf499e99b42e1d5bc92e197ff1812749fedb05793329b"
@@ -838,7 +838,7 @@
   },
   "ci/measured-7/two-images/0.50m/two-images-0.50m-measured-7": {
    "files": {
-    "linux-x86_64": "43cdbfdd0929aea514588a42045e178f2f9f77291d8947728d1e86ef8461a618"
+    "linux-x86_64": "0f6369710223d2623440c4c8e38edbeab984ba3acb4321ca3a821de27de05d78"
    },
    "pixels": {
     "linux-x86_64": "5bd94cdef3e294970c8f5e183d1fb9d67af9b79d4041b94f1c9827a872771d69"
@@ -847,7 +847,7 @@
   },
   "ci/measured-7/two-images/0.60m/two-images-0.60m-measured-7": {
    "files": {
-    "linux-x86_64": "c042e487f5a02274c5721d3e936635c3ad84a0940a0bd4926bda1c5b920e3755"
+    "linux-x86_64": "d329c3ccb3b6ef78f592487354db82a289c8fa23a75f063d331bda61999b006e"
    },
    "pixels": {
     "linux-x86_64": "f0c5d5059a4fc5f65a19c49dd85dbfdac1d9296502d346161ab1ff004e46157a"
@@ -856,7 +856,7 @@
   },
   "ci/measured-7/two-images/0.70m/two-images-0.70m-measured-7": {
    "files": {
-    "linux-x86_64": "f999906618bf66ac1e175bd6775817b150e5f1b6eb0a4ce65d59c5da923f5e63"
+    "linux-x86_64": "6b73b63d6d0019233aea46bd292ebd6e368648a2701687832fa893cb046df325"
    },
    "pixels": {
     "linux-x86_64": "754c102899fe5a796a9e5e43e485bb67e4e7d6b4b05df830233fe0b23f8e4e3f"
@@ -865,7 +865,7 @@
   },
   "ci/measured/chips/0.50m/chips-0.50m-measured": {
    "files": {
-    "linux-x86_64": "2ba939946aeac5e946d16c911f3a3262b79abb9ca2163862d3d4e47da4ed82b8"
+    "linux-x86_64": "e5babdc3eed0b42f9368493ecc17785b1485b53d885eda4db1839bd049f64595"
    },
    "pixels": {
     "linux-x86_64": "4b073a07016e7dd1ae1bb547dbe6103f7c6f49d21cec5c096f2c99fc720cc4c1"
@@ -874,7 +874,7 @@
   },
   "ci/measured/chips/0.60m/chips-0.60m-measured": {
    "files": {
-    "linux-x86_64": "a0791064eaf000d92f084f7126cd0f5e60652c72cd4a0836c9d3a15c994fdc39"
+    "linux-x86_64": "0700f1886b7db907012651ff3e8fa906de936c17802892ee59ee11656d2e9a3d"
    },
    "pixels": {
     "linux-x86_64": "f8dcba8eaa9c1cac2b349f0a4a6fd42924d8adea8b90b0589739bda98b0d1646"
@@ -883,7 +883,7 @@
   },
   "ci/measured/chips/0.70m/chips-0.70m-measured": {
    "files": {
-    "linux-x86_64": "307f9d439ac1c1d0b5a35056fcadb940469f4814503e6fc3b650a2c51d4fe3e6"
+    "linux-x86_64": "9bc65c2b1313ff315c6193180fb9906fc05ff78de64884e571ea5dfcdde85d8b"
    },
    "pixels": {
     "linux-x86_64": "9a096f81125ea734552fb4082082399e44c6797ef9491ed8899858ae73c91e29"
@@ -892,7 +892,7 @@
   },
   "ci/measured/club-cover/0.50m/club-cover-0.50m-measured": {
    "files": {
-    "linux-x86_64": "185142025ca90c904e369fa82cce851e678832b5adea80faa8799eb5302be6bf"
+    "linux-x86_64": "49c55acc7d7c6614b7d041499101f01a658ebe38c9529894e0b81063dd82accb"
    },
    "pixels": {
     "linux-x86_64": "9c823cc6e775cf7bc17bea51ffd47b6b1c5fad1d88f224290845efd7dd5fd55b"
@@ -901,7 +901,7 @@
   },
   "ci/measured/club-cover/0.60m/club-cover-0.60m-measured": {
    "files": {
-    "linux-x86_64": "b14c3b4647fe8dc7c1f5bb95f86b49bb233378dfabdf4f2ddda68e6ad7214a0b"
+    "linux-x86_64": "6309a82be4a0291390ec4aa55a50ca5ecd09f4f34e7e203c3add01a726246ff9"
    },
    "pixels": {
     "linux-x86_64": "668563719635fc9169fbb9b6d46c6fb0a4b8f61d3b9932c460c3f95b20fe59cb"
@@ -910,7 +910,7 @@
   },
   "ci/measured/club-cover/0.70m/club-cover-0.70m-measured": {
    "files": {
-    "linux-x86_64": "f121f8a82c4f83ca73978eae91b33a7af5c589be19509d42c0308cadc9649710"
+    "linux-x86_64": "6fd1beb07689cb2d68cc6eddb36de9b27235534cac13c6496a4e9a669e38c907"
    },
    "pixels": {
     "linux-x86_64": "55ad9f90e17a693ec046b294fd08ae861e8cee688b69ca659718754f861f957e"
@@ -919,7 +919,7 @@
   },
   "ci/measured/difficult-glare/0.50m/difficult-glare-0.50m-measured": {
    "files": {
-    "linux-x86_64": "4495b2294fbd17eeadce4e550fab07f86116e12b7e0ff895bcad310013597491"
+    "linux-x86_64": "5045fcd9b294014d848d68b837638d07f99ae708cc0a634e07f1bca52239acaa"
    },
    "pixels": {
     "linux-x86_64": "fa37eac04c3bc7df20504144341e58346aff524b0d27d227e9d9f659815937b1"
@@ -928,7 +928,7 @@
   },
   "ci/measured/difficult-glare/0.60m/difficult-glare-0.60m-measured": {
    "files": {
-    "linux-x86_64": "7a0f2defb00425997158b56d20b51e8048c4a4946bba6a0d065fb2573476078c"
+    "linux-x86_64": "8818f2a350dbed183c36cad375fef607ebbabc30f432592858c6a30be7908033"
    },
    "pixels": {
     "linux-x86_64": "ffcd8ed508b5a84023728aa47137e94d3bc62e820439e3f81ada0bc757e6b5b9"
@@ -937,7 +937,7 @@
   },
   "ci/measured/difficult-glare/0.70m/difficult-glare-0.70m-measured": {
    "files": {
-    "linux-x86_64": "424d797d6f2c3815dbc9972686cdd3976b3f2261f154a44a0534bb698f22b94d"
+    "linux-x86_64": "b8a9822d03bf4d6ef5356bf45f7a703bc14780da3a42b7085d57f3740d03ba3b"
    },
    "pixels": {
     "linux-x86_64": "60ac35aec79e93a58ca55448f168e3e010262a956e1b46fbab913706589236d8"
@@ -946,7 +946,7 @@
   },
   "ci/measured/difficult-out/0.50m/difficult-out-0.50m-measured": {
    "files": {
-    "linux-x86_64": "b3e2c9cedbb7675288cb7592a469b7d9a57cccaf17438694673beeb228ff6938"
+    "linux-x86_64": "91bf43c6bae6e48e0792403e33a6d391fa8e9fc581a1a0e3d06291e5755b0098"
    },
    "pixels": {
     "linux-x86_64": "80420e6edc7588d44fd80e0cd0d72481e18176dd9ed8862589cbf012d0cfa789"
@@ -955,7 +955,7 @@
   },
   "ci/measured/difficult-out/0.60m/difficult-out-0.60m-measured": {
    "files": {
-    "linux-x86_64": "e30f7f9529f8b92bba445a67f9b5b8c2812fc2375dc7fdea7c4c4a5df5b895ef"
+    "linux-x86_64": "00a47ce01bbc27490aeb92dd0d07dd75c511ae0152dd072b7a42863bb16bf2a8"
    },
    "pixels": {
     "linux-x86_64": "42f3d1b060a0c61c6606d5a37e43b734b3492ca33beb54416c0b58be55536f2f"
@@ -964,7 +964,7 @@
   },
   "ci/measured/difficult-out/0.70m/difficult-out-0.70m-measured": {
    "files": {
-    "linux-x86_64": "c0bff1e4c245ff7f584a98e02045ee483f7bb6d557526d5ebc9c403fdedbdbb1"
+    "linux-x86_64": "4b2fc9c5f68ff77e73174236d9f612728e14b8e70bd21059c9393cc417ff0b09"
    },
    "pixels": {
     "linux-x86_64": "63aa2378b2ba5924c0f28f2ac394a27abfcdae2990c68e822d990a95602a6950"
@@ -991,7 +991,7 @@
   },
   "ci/measured/difficult-round/0.50m/difficult-round-0.50m-measured": {
    "files": {
-    "linux-x86_64": "26ff2688289099e6daf3e95d528c87dba58eee930c90652beff025fba915a14d"
+    "linux-x86_64": "c85618aac04acdf8be6d630ffc8f2454256cd739788c57c4fae263c768f4c801"
    },
    "pixels": {
     "linux-x86_64": "3f5b1f4de852b716c41a4ee85191cb77bac1ed16b8073498a7845826fe69323b"
@@ -1000,7 +1000,7 @@
   },
   "ci/measured/difficult-round/0.60m/difficult-round-0.60m-measured": {
    "files": {
-    "linux-x86_64": "988cbffb20f3b87c864bad40f11d6ac109e2288f4221828f5c0087f36c9efdad"
+    "linux-x86_64": "17f7a2ca32fd64e11200c7881206faa222ccba098d411fbe514d3a2f064b805d"
    },
    "pixels": {
     "linux-x86_64": "adc6466cb6406b49a26768b464df814cff33802fa935eb9c93f0681282aad015"
@@ -1009,7 +1009,7 @@
   },
   "ci/measured/difficult-round/0.70m/difficult-round-0.70m-measured": {
    "files": {
-    "linux-x86_64": "1a292b6118ad59b7cf6ca7c3460e3b58d6b88309bfd86c3e55411e819b7a37a1"
+    "linux-x86_64": "e80d8c76cbc214a41f4a2d02a8b0278bb24d71a3b9a5561b3a12d2ec8921ca68"
    },
    "pixels": {
     "linux-x86_64": "0829582b830d85a69ae6c3b981f706f549edcfe3a93383e36aa683cafda05f47"
@@ -1018,7 +1018,7 @@
   },
   "ci/measured/full-driver/0.50m/full-driver-0.50m-measured": {
    "files": {
-    "linux-x86_64": "55f184b4472c0554ec66ef6d7761a26230387a28a21f9a8e51a345e5557a3bfe"
+    "linux-x86_64": "188cea0e5d7680087eb050078bdbdf13206abf72fb9a12a788c3102b81e167ff"
    },
    "pixels": {
     "linux-x86_64": "77c5b0329d04db71ae66f99cde8c36dc10e3d6f87faee3b42984c55157d26cec"
@@ -1027,7 +1027,7 @@
   },
   "ci/measured/full-driver/0.60m/full-driver-0.60m-measured": {
    "files": {
-    "linux-x86_64": "bdae6089821a7a462abf87ce220eae15ebb7c9fdc83f4d66ac628de3556a0ea9"
+    "linux-x86_64": "b55a820b95ab30a9e0f87a0e247cf936e3679e2f7451d29366f649abb81351f9"
    },
    "pixels": {
     "linux-x86_64": "b537fb38d86a0abd742cb668932938a6285639e8b90920a7f7e338291b92f120"
@@ -1036,7 +1036,7 @@
   },
   "ci/measured/full-driver/0.70m/full-driver-0.70m-measured": {
    "files": {
-    "linux-x86_64": "9af3fe0ff45e8146bf36d10b0d7adfee0d388685e411bddc9ad388a2189d47d5"
+    "linux-x86_64": "bfe77a07d5388d16844ac90ec02be3d3ec95f3da74c0ba9964cfb66505c68dd8"
    },
    "pixels": {
     "linux-x86_64": "3a63b6c7a8933cd9b43463b4c1b1543820808ba0e059ff7e938c3d98f935fd71"
@@ -1045,7 +1045,7 @@
   },
   "ci/measured/full-hybrids/0.50m/full-hybrids-0.50m-measured": {
    "files": {
-    "linux-x86_64": "31acf2c5f80b5f92bcf8e3fabe0940e644c088a82e20441d9f55d90d633d2c05"
+    "linux-x86_64": "cd714196b8721cd7298d71a10e5f0122874f0aa8710edfabd18cda651fd28215"
    },
    "pixels": {
     "linux-x86_64": "4d03e5eebf90270f0f688ca37e06fcafd77d2639a39b98fc8a835f3f097745d7"
@@ -1054,7 +1054,7 @@
   },
   "ci/measured/full-hybrids/0.60m/full-hybrids-0.60m-measured": {
    "files": {
-    "linux-x86_64": "ead369dd952830778ec4e4971c459a016949ea81b843c8b1345147d19bd80446"
+    "linux-x86_64": "1179c53e9eea099bb717914b432e71ffaa60b44356435da1bc25d985afa02429"
    },
    "pixels": {
     "linux-x86_64": "15c4b07e0b9a2e198d62ac54a143f020c610a18e0e05a396d70d0866ad935e31"
@@ -1063,7 +1063,7 @@
   },
   "ci/measured/full-hybrids/0.70m/full-hybrids-0.70m-measured": {
    "files": {
-    "linux-x86_64": "c68545e6eb402ee1e15f8da38f2f586531cfac68c4d3d20116af40d590655a6e"
+    "linux-x86_64": "60732ee7fb752f3d94252805599e332246a137fafaf85d3ee061862f5842bf14"
    },
    "pixels": {
     "linux-x86_64": "0e0213bfb10538b466d21e0450e6e4bfed8812ebbeb4f4dbb3ce69ceadefc2cd"
@@ -1072,7 +1072,7 @@
   },
   "ci/measured/full-irons/0.50m/full-irons-0.50m-measured": {
    "files": {
-    "linux-x86_64": "7d85f769b68191519f71f7cbc1580fbc91919202fee6086435f92792143b3693"
+    "linux-x86_64": "0b19bee463ad387222dbd63bac8cbea02989c29edb96f173f404c367e6fd9fc5"
    },
    "pixels": {
     "linux-x86_64": "4bef6d4c15b5434e81a51aa7d3ace63500d0a051ced55875194247502b78d614"
@@ -1081,7 +1081,7 @@
   },
   "ci/measured/full-irons/0.60m/full-irons-0.60m-measured": {
    "files": {
-    "linux-x86_64": "4198480932a2767cbf9c602af2476aa8ef9a2c1bc8b1d7b85ed5c03dd49ea40b"
+    "linux-x86_64": "9c7493429ce7833f377c681eac23f664bad1ed06b507c36fae254c309afc90d3"
    },
    "pixels": {
     "linux-x86_64": "e304afd2748fd8f295cee838ae4d4ca4fbe90c963ad15f75f543b220bac2df95"
@@ -1090,7 +1090,7 @@
   },
   "ci/measured/full-irons/0.70m/full-irons-0.70m-measured": {
    "files": {
-    "linux-x86_64": "d064165e869b1bb9e547bb135ed7de54b7e9758bf8865f7e438aa685f953fca8"
+    "linux-x86_64": "5040063f8b99be7f3a18935a65eac454599356a76d772958d2b51a2d57936ab3"
    },
    "pixels": {
     "linux-x86_64": "ff00fbc08a19378aa4c5ea5f3a03a10b8686ed073a5588afd5870695f0a96311"
@@ -1099,7 +1099,7 @@
   },
   "ci/measured/full-wedges/0.50m/full-wedges-0.50m-measured": {
    "files": {
-    "linux-x86_64": "d2b41764954b09d693ee8c78b58a1ec6602cc331e2939965704244610ddcbdeb"
+    "linux-x86_64": "c8b9342afce353f1738d6231369ac5e98ff771d3911354d14baa92f5e9b9c514"
    },
    "pixels": {
     "linux-x86_64": "b923332bde745311e30c6af76aecb3007c802089dad2efe912a93900e44cb75e"
@@ -1108,7 +1108,7 @@
   },
   "ci/measured/full-wedges/0.60m/full-wedges-0.60m-measured": {
    "files": {
-    "linux-x86_64": "291c6c8b6a0bcea41413a55f11401dd5c7876496f31dfe0da9e844354fa7182d"
+    "linux-x86_64": "fa6a402b9fcc9602b8b86cce0efeafd59abb3204616ea815ea88205ab39772bf"
    },
    "pixels": {
     "linux-x86_64": "330432cf2668e931a219ba68a8211be125e564423d41d987b6f2b6f0a7c1f9c9"
@@ -1117,7 +1117,7 @@
   },
   "ci/measured/full-wedges/0.70m/full-wedges-0.70m-measured": {
    "files": {
-    "linux-x86_64": "8c92cd50e6c91b52556bea9d00f388346f66b83c83b2ec627480a287b043923d"
+    "linux-x86_64": "ff3273bfbae6c93b79eb39a1274b6f8a14ba20c0fa8248805b1915389b7a0da9"
    },
    "pixels": {
     "linux-x86_64": "716e2e0c521b85b3b4afe056dbe5fca91a0cad12b51dca4ec70ec0c49e53ba98"
@@ -1126,7 +1126,7 @@
   },
   "ci/measured/full-woods/0.50m/full-woods-0.50m-measured": {
    "files": {
-    "linux-x86_64": "311a5b8910388b907afaff79aaffa8d754b94e5c60e0e57caecf839adacd5fdd"
+    "linux-x86_64": "f37f08040520915cf7f8a71e6e237c1d6bb4737359d723757aa1866ddea187e8"
    },
    "pixels": {
     "linux-x86_64": "9689c446caeba9abc321aa0732dcfeae00dfbd5b97ac325c59fee66f35208e3d"
@@ -1135,7 +1135,7 @@
   },
   "ci/measured/full-woods/0.60m/full-woods-0.60m-measured": {
    "files": {
-    "linux-x86_64": "064458167c3263a0082677b2f196fb33f8026e9f89ff0d98eb3c2d96e6cd9118"
+    "linux-x86_64": "b2ef8c374fe220923808b7eeb6282b6c3e76da4873488218a80bb05f2d5e3498"
    },
    "pixels": {
     "linux-x86_64": "467a13441d9ce598e6235a77d3d0247bb0fb6e3d2ef866dc3725fd973c6d29b9"
@@ -1144,7 +1144,7 @@
   },
   "ci/measured/full-woods/0.70m/full-woods-0.70m-measured": {
    "files": {
-    "linux-x86_64": "2a8653cc5bb8d21a4d6c07c7030012203b18189afecc323bf86e7897d1b66844"
+    "linux-x86_64": "29030cde133e960fdf9e0908dadfbc7fdbbf520b50e03975bc16e85dde58dacc"
    },
    "pixels": {
     "linux-x86_64": "85ddea460145d456c04c869a53d191ae30582180d026953028240edcf17fdcab"
@@ -1153,7 +1153,7 @@
   },
   "ci/measured/moved-background/0.50m/moved-background-0.50m-01-turn-measured": {
    "files": {
-    "linux-x86_64": "e60893bf4d63a842bef09a2ca4e6b52c82bd69a3b334339b3a7bd3c8a4d41c41"
+    "linux-x86_64": "296393f1b1142c62fb273996ab3515c363296a3c14c0af679b64e034380cfae1"
    },
    "pixels": {
     "linux-x86_64": "fdfefb5f82dba66b77def7717b085598759e2507b0b870c658e71bb4b897e833"
@@ -1162,7 +1162,7 @@
   },
   "ci/measured/moved-background/0.60m/moved-background-0.60m-01-turn-measured": {
    "files": {
-    "linux-x86_64": "8dfe83ffb1ec29d07473f37ee0f27bbc6e0387bce3c9433721fd0b50b5bd4d1b"
+    "linux-x86_64": "aa0b4c67054cc6a678bca4d90c169a0fcb3d7b8ccfb3e48834fc633c21960b7c"
    },
    "pixels": {
     "linux-x86_64": "8a77fb97ef1db6e24d999f132904f4ccb1e1017609e7abe22eeea6aed43507f1"
@@ -1171,7 +1171,7 @@
   },
   "ci/measured/moved-background/0.70m/moved-background-0.70m-01-turn-measured": {
    "files": {
-    "linux-x86_64": "9786bd27cacfbd39b7f352f9f9dd253c61760c57e7a6e6f7540089c691cdf07c"
+    "linux-x86_64": "bd44a72490284ae8da9938817728feaa7df80c131f99f912c2770eb32b59af8a"
    },
    "pixels": {
     "linux-x86_64": "57690026cae15d1064c96d756025a1de22ad0be7ae9e4c4c04ac3d3e5b94b457"
@@ -1180,7 +1180,7 @@
   },
   "ci/measured/moved-plain/0.50m/moved-plain-0.50m-01-turn-measured": {
    "files": {
-    "linux-x86_64": "bd64e743c0183b8fab676947a77c32c2d408f8024838fdccdab64359069b9b04"
+    "linux-x86_64": "a101b1262d1f9e6e6269bd84e99b3a54569e417659ed55f5dea836180fea2f80"
    },
    "pixels": {
     "linux-x86_64": "bed495404f9dba90af79fd77d384cf04bd8a9730de82ad8fd0619577d7c41415"
@@ -1189,7 +1189,7 @@
   },
   "ci/measured/moved-plain/0.60m/moved-plain-0.60m-01-turn-measured": {
    "files": {
-    "linux-x86_64": "922f17201ed1df087dec48bdb86134d17ae71db7110dd55d53ee0817e82a8d61"
+    "linux-x86_64": "b2f17195a1f08a9df941355e1e1791241af5baa350181e80cd4ee00594876409"
    },
    "pixels": {
     "linux-x86_64": "151bd817fa37ed6217b57d9a41fbbeec1d4514dfd5af251357be3ec5dbfa98a9"
@@ -1198,7 +1198,7 @@
   },
   "ci/measured/moved-plain/0.70m/moved-plain-0.70m-01-turn-measured": {
    "files": {
-    "linux-x86_64": "50b461e0a512737c3c16fe9908157b9bcd7a0993f0e42c167f7744685faead38"
+    "linux-x86_64": "6902f3325a398e39ee9971eab6d8949c47d01dcb250fd8bff47cc747208fe8d7"
    },
    "pixels": {
     "linux-x86_64": "d9ef8507c9272698def1c0365da79672635920485648bb8bed6f827cf0d561e5"
@@ -1207,7 +1207,7 @@
   },
   "ci/measured/tee-offset/0.50m/tee-offset-0.50m-measured": {
    "files": {
-    "linux-x86_64": "6062d5dd6c4a88f73801941e20fefa570706cd8fd64158bc6ccc14b08945ee65"
+    "linux-x86_64": "316d72660fae1e465c70c0bb9ff432bd4e6d8815ca562322b4233d5ca17f6ffa"
    },
    "pixels": {
     "linux-x86_64": "a50e3cbc38d8f3d299da98641683c979fd8c81cab5bf54378d405968a335fb7d"
@@ -1216,7 +1216,7 @@
   },
   "ci/measured/tee-offset/0.60m/tee-offset-0.60m-measured": {
    "files": {
-    "linux-x86_64": "9a8f3533bd8de98f780f3d22ae069ee77828eb4228fc11ee9fd0617c81649638"
+    "linux-x86_64": "45538c34dfc6f381c2427e3848ffc1ab5d937e76f9e29e1ce9c3447404cc46e4"
    },
    "pixels": {
     "linux-x86_64": "dd2f1e4e945031d167ef3792fe71a2749868314d88d2b1084f71109af58d7966"
@@ -1225,7 +1225,7 @@
   },
   "ci/measured/tee-offset/0.70m/tee-offset-0.70m-measured": {
    "files": {
-    "linux-x86_64": "0cb52f0cf5a85216fb3a7ecd6c062a9e74b3dc6590bdd88410cacf4be86e01eb"
+    "linux-x86_64": "a150f603686ddd68da80169828ab7580e7eb0e5dfd113e0e086c8dc095933698"
    },
    "pixels": {
     "linux-x86_64": "da6af7ae055596beac4f1b137033a24fe7267cf2d708f81abc96a1fe37110367"
@@ -1234,7 +1234,7 @@
   },
   "ci/measured/two-images/0.50m/two-images-0.50m-measured": {
    "files": {
-    "linux-x86_64": "3f878573cadfc2d6ff261689f921a05a3c58b563da84477f8e0d05b21703390c"
+    "linux-x86_64": "7f03aff177f6c67395a6438b1ff7d808b556eb6d619fdace6bdb6a2145ca9533"
    },
    "pixels": {
     "linux-x86_64": "cbb18875129edc8891e72f9a4930175ed1975d839f92a53a0cb7c53bdc723f92"
@@ -1243,7 +1243,7 @@
   },
   "ci/measured/two-images/0.60m/two-images-0.60m-measured": {
    "files": {
-    "linux-x86_64": "e6a9ce8ba9c1fea4aa5d39182ca2cbd89060f6e0ceee79153e9f82e75126168c"
+    "linux-x86_64": "578c19164b0ec27b4686f73211fea75fa0aae7080f7a49078df57a6792157044"
    },
    "pixels": {
     "linux-x86_64": "9e8cf8b444ab8a2948e9b62dd0e4e706b73d9e57d7d2cccb8e108b6accc06a8b"
@@ -1252,7 +1252,7 @@
   },
   "ci/measured/two-images/0.70m/two-images-0.70m-measured": {
    "files": {
-    "linux-x86_64": "492990435bd379a70919320be98731e165e00af18b09d92cc3646bf06d38796c"
+    "linux-x86_64": "66eb94e97e8a89694fb90099c0a0613a7ded610c8399b64680de74b5314e6909"
    },
    "pixels": {
     "linux-x86_64": "163bb9488767b043899d62d9a3c5e6188a24a90f9df4b50c046258f616507fd1"
@@ -1261,7 +1261,7 @@
   },
   "ci/study-7/chips/0.50m/chips-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "88c4c47e1451c38698ed587d086bb52f1a9dcbc392984272656a1d2d9ea397c8"
+    "linux-x86_64": "57f75641a2bec264bf84740d71dda0639d354806816a7406ae9a93081d892e6a"
    },
    "pixels": {
     "linux-x86_64": "b0f4c365013c41321ac9053c5ed50437635a3dadbfea94b5cde155348b082ab1"
@@ -1270,7 +1270,7 @@
   },
   "ci/study-7/chips/0.60m/chips-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "3703e16a9b70baf888abd5471fb3c7fd125efb847861ba85456238597236cfb8"
+    "linux-x86_64": "d8f5fbef98827f16cf15fd8d9552d06f52df4395c994812c2e1f44ece3d3a15b"
    },
    "pixels": {
     "linux-x86_64": "55fded02f2e387ee09a0f5ae0dbfaeea962085f93233aa2003c4bd3778aea638"
@@ -1279,7 +1279,7 @@
   },
   "ci/study-7/chips/0.70m/chips-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "b8dad1ff010768a224af99376d7cc69c14115188ccb4f14de47ed8edd4f72da2"
+    "linux-x86_64": "a1967de4771a0120c9b0c9e213777a0840385b397def264214ad85e95e09c813"
    },
    "pixels": {
     "linux-x86_64": "e55aa5791a557672bd0c99b05f8ee75540695f824470ed1017aded61969f8ad1"
@@ -1288,7 +1288,7 @@
   },
   "ci/study-7/club-cover/0.50m/club-cover-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "ecf52c24608f5dc97c7133774a1c2dfab221295bbdee13c28f3bf3682b8e6e9c"
+    "linux-x86_64": "ff5bd632b52636d624dc075b1703849cfed03bda48a7950cea51494d0a5f7b24"
    },
    "pixels": {
     "linux-x86_64": "4f82db9f3cbcfc979de5ace37887cfc1fd396b9de0f17f530ee79b0fed7a1bce"
@@ -1297,7 +1297,7 @@
   },
   "ci/study-7/club-cover/0.60m/club-cover-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "0a6f701f1e8c83d66eaf26e30ba1955e8ea071879c7033eee502a9a2fabd7187"
+    "linux-x86_64": "31148b4ed396da7e7ddeac2dc4e67d866d74af788769c2b8f2ead8668dec9a29"
    },
    "pixels": {
     "linux-x86_64": "26c6fddbeb9aadcf8d6280bdca5adfc0d3ab5b90aadfeba44733a2b86b690b8e"
@@ -1306,7 +1306,7 @@
   },
   "ci/study-7/club-cover/0.70m/club-cover-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "4bf7bb468d4f9214d6f56a564c8abe53f2712b1f28da0c80881300a0ed8c887f"
+    "linux-x86_64": "4876b71b7c52163ce4f57394856fed65f4b78131a6d1ecc63454c9ed02d2e57a"
    },
    "pixels": {
     "linux-x86_64": "575311b457a3ef1790079bfa0b6497ea7f1f13e035adb90e1e67ebda96895716"
@@ -1315,7 +1315,7 @@
   },
   "ci/study-7/difficult-glare/0.50m/difficult-glare-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "3a2f04de996f60744f1c4669e3582086b4a4a48a9d04ba2ae899a5c81a31c78d"
+    "linux-x86_64": "e34e22410a54180fe2a548baf9c2ffeccf4e08efc26a07a19cb692cec5df7daa"
    },
    "pixels": {
     "linux-x86_64": "91649142d4ce8bd0972bebfb0dc04441fd70a9b3c2212e4ac49c422a2ba3f219"
@@ -1324,7 +1324,7 @@
   },
   "ci/study-7/difficult-glare/0.60m/difficult-glare-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "9c86bb30d7161f9a29faf42f972a6327deb8f5c638e0cc0bde78a001f1e6eaac"
+    "linux-x86_64": "9ba348ec3b29510d3d82dbdf6a61a3ab0350ebe68027015079cccaf2144c051d"
    },
    "pixels": {
     "linux-x86_64": "b62b579d443b5c05a21c8545e2d19ca3ff94a891cc9250244b8e985ac1c8d276"
@@ -1333,7 +1333,7 @@
   },
   "ci/study-7/difficult-glare/0.70m/difficult-glare-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "9e0030d2813b4b69f72b9521aa12f9b29a3f7e7bc98af0e8e7e77f2e6dbca9ad"
+    "linux-x86_64": "7cde9c04d3af283aec155083f1256ae8e8c223e94b0b97a654dc34d395bf2058"
    },
    "pixels": {
     "linux-x86_64": "18701b2fde2fe4d4e102924544ed79d3e9f324a613db45236832f5d05761ee8d"
@@ -1342,7 +1342,7 @@
   },
   "ci/study-7/difficult-out/0.50m/difficult-out-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "e930d032e6b3939e5d2fdf221e2e62aca0f4679fe3331de10114764575387767"
+    "linux-x86_64": "2a094f87295b0deca9fe14da7309c93baae47e081acc8e0230b54ed4bf4a29ad"
    },
    "pixels": {
     "linux-x86_64": "12b4be49e0f8980103a7c7fd8a4b3cf650eaa8e2d9a843f2d72acccf7249cb7d"
@@ -1351,7 +1351,7 @@
   },
   "ci/study-7/difficult-out/0.60m/difficult-out-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "e57b5b8e416a8cbe321af574756d6814d1c4542c3111960050a9c63d18013bef"
+    "linux-x86_64": "9ea88a4f9f326fc238bb461e58e543888c2a797b6fcddca2fb0fe6cb33f384d9"
    },
    "pixels": {
     "linux-x86_64": "245587f92a6cb4211276b4652d6d166befe3ab5f6f79fb50fa3cae981bfa4104"
@@ -1360,7 +1360,7 @@
   },
   "ci/study-7/difficult-out/0.70m/difficult-out-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "7a2a946f03c63ece89248e5a4902d34205d246af7caa9da83c05f0260c7c1a3d"
+    "linux-x86_64": "ef39afdc7b5049bc24e498c75bef81955e43f4b11c507dc512ba2785a129732c"
    },
    "pixels": {
     "linux-x86_64": "0c452ca2ab222334e13946cf58f8f8809ac0777126764aae71d574d8f588c69c"
@@ -1387,7 +1387,7 @@
   },
   "ci/study-7/difficult-round/0.50m/difficult-round-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "8ec9bb7c9e1e3d76cbf5b51e5fbe217a39155a28e84715a29075097227c90ff0"
+    "linux-x86_64": "db89b927c4eaacae8399ae7f8e9efbd6f41cf11b650cb4617d0a414c35ce55c7"
    },
    "pixels": {
     "linux-x86_64": "841579b2d9456fb027e916962765b65f0e158203c906061014775f1ce5666ad2"
@@ -1396,7 +1396,7 @@
   },
   "ci/study-7/difficult-round/0.60m/difficult-round-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "f1e6baa460b7ab3ce0a4a40db51b3a9699665d891e62e4458de93c9bb686c0a2"
+    "linux-x86_64": "33cdffd08cc7f8d4c610f05f59a4bad90b3b4197e70b51513f7f8b7c36bbb0fc"
    },
    "pixels": {
     "linux-x86_64": "d844bb57f48499832efd6d0c44cd9fae0d43ed8208483f59cc378ec451432d6d"
@@ -1405,7 +1405,7 @@
   },
   "ci/study-7/difficult-round/0.70m/difficult-round-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "6a035e17579ea3141fdd2af1a57b4b3aaa467f058a4e2c89e1aaff4bab915215"
+    "linux-x86_64": "86d63f06382b604ca8cf28bcb898eb553bd75b63e97801ca8018bacb15276f3e"
    },
    "pixels": {
     "linux-x86_64": "2ec77e666431e1a43b2b3e7821338b22a1d123fe396532c5137750fca65546dd"
@@ -1414,7 +1414,7 @@
   },
   "ci/study-7/full-driver/0.50m/full-driver-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "3cad7f93e11799c015413eb5c7846f4d88404f2543d032f773666f29f93b01bc"
+    "linux-x86_64": "f21983247ea06e95794d1b6fa72c8793c2ad173aabd7e85986c9c663446e9871"
    },
    "pixels": {
     "linux-x86_64": "a1ba9a2f8000f57c97a14cd2cc882b0702f560e2826a6247e8447e47536f0121"
@@ -1423,7 +1423,7 @@
   },
   "ci/study-7/full-driver/0.60m/full-driver-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "e943d071172509e65fd6e1f05f75833174cf203a05b3d09b51696d1dd69b58f3"
+    "linux-x86_64": "f31e0a52903207dc3aa87449561bd484af23289f94f7c324bc499661ec79781f"
    },
    "pixels": {
     "linux-x86_64": "6b67a149a5119ceb0d3acca8ed795e15a79662585ecb6bd076b5f32d00fdd18b"
@@ -1432,7 +1432,7 @@
   },
   "ci/study-7/full-driver/0.70m/full-driver-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "65d51f6ec78c9c48ac1bb4c87b10a49d986283cb8e6e04df0cc66fe30327de3a"
+    "linux-x86_64": "fc790f0c91a7798daebdf22b901b57b76f930fb818351ae6c68c17a2d4b8a30e"
    },
    "pixels": {
     "linux-x86_64": "aee9be1822f439017bddb55bb38b44cc8e19207057b31d1f85cb42b8910d9dd9"
@@ -1441,7 +1441,7 @@
   },
   "ci/study-7/full-hybrids/0.50m/full-hybrids-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "f7ab7a4b332dafd5092347546201eac1080f6c5c7051c8c0c0bc313df02c2988"
+    "linux-x86_64": "c3bbda9356071ea25c5f81338091cdf0dee09e014d6db70b058e09a7d45c5a8e"
    },
    "pixels": {
     "linux-x86_64": "a17715bc0c05fb96c399d67c64f178b0f2eb4a9c286955bc8b2d15b714ea0133"
@@ -1450,7 +1450,7 @@
   },
   "ci/study-7/full-hybrids/0.60m/full-hybrids-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "0ff36042f470292cfda6f5b5af8170410bc9eef8803130247a736a21781e33cd"
+    "linux-x86_64": "26fad1070e4c0b16e56d2f551b615371f30dedf49fef031ca0c28cb0eab3f2e2"
    },
    "pixels": {
     "linux-x86_64": "36fdb4e63f94601139cb0338ad9513398d10fc1a8e3c455335a3e72fef9ce8ea"
@@ -1459,7 +1459,7 @@
   },
   "ci/study-7/full-hybrids/0.70m/full-hybrids-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "7e9cbecf6a4e2c1cf1e198ae960707ee08b2ca590348e4dae660dabb36baeca6"
+    "linux-x86_64": "bc3589a3f694258ee3e78b57b9d463014b1ec40f0fdc48f05d22be0533e9905f"
    },
    "pixels": {
     "linux-x86_64": "a705e7825d4107b0a6566f7250ea863d56cf36a276cfc7a02bbef9f963fd938d"
@@ -1468,7 +1468,7 @@
   },
   "ci/study-7/full-irons/0.50m/full-irons-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "f536a6a2b8ab9ef86baf5148366e42d5add3e6d984d3f3a59fb00ab3ed00a4cc"
+    "linux-x86_64": "87e1011681f464c15e6a12413dd6a04549b89ab1b0df568e8ba290c79d96e248"
    },
    "pixels": {
     "linux-x86_64": "4c3c4eb3f4744b8bddbcb9fe8b400d7b04021b34ef50bf2d7fcb847adefdec3d"
@@ -1477,7 +1477,7 @@
   },
   "ci/study-7/full-irons/0.60m/full-irons-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "78754fcfaae335f950abce45053843c7b93bef3f3fd7276c0efee55dee0a063b"
+    "linux-x86_64": "30aadb98acaa7afa11b0ab2e51e9d93a711014eae4c200da96d70fe5111fdd44"
    },
    "pixels": {
     "linux-x86_64": "a1b9c40579013163e8a27ce47063a54304ee031ef525319e3d58bbbd8a550cab"
@@ -1486,7 +1486,7 @@
   },
   "ci/study-7/full-irons/0.70m/full-irons-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "64f9fb6fe98ad2a11fe488292d9448cac1a5777ec709b2979bd9a9ebe70ca30b"
+    "linux-x86_64": "289a3f6e7eed47c97a022f6f068a08435ed0554b7d3493d4a388eeb7f2ed7c9e"
    },
    "pixels": {
     "linux-x86_64": "cff50fc1970799207fc9519f400feb7059e0db1298cc4d4ea2ccde6cbc8716ea"
@@ -1495,7 +1495,7 @@
   },
   "ci/study-7/full-wedges/0.50m/full-wedges-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "d12eab0159b28eca49db46dc26f729d774b1e2c050e967a48148b7c9db9c6497"
+    "linux-x86_64": "4c63054c2adf6524e3158717da20e5e9e82c202f3b25d19bfc196d75aa3ea122"
    },
    "pixels": {
     "linux-x86_64": "57e5be5aa902290bbc66494cae94b6def2cb2c7d396722ad6d34b162720dd88d"
@@ -1504,7 +1504,7 @@
   },
   "ci/study-7/full-wedges/0.60m/full-wedges-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "108627c9f546ab322af1d3839fef6d8866aecd18fc6bb85cc7b5c1590a7b6498"
+    "linux-x86_64": "4287c3644b29963ee65f64a2fb2b2153692c3f9b2f74b4074eef08b9b46e91ac"
    },
    "pixels": {
     "linux-x86_64": "5b7c80422b595c811b0b798a7e48b28dd2eeaf79676d340d068a063ec882f80b"
@@ -1513,7 +1513,7 @@
   },
   "ci/study-7/full-wedges/0.70m/full-wedges-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "3c15e3c856bbd0a45fe7dfdd5c44b580d17f9dec967b3b2ef6d4a1162d804a78"
+    "linux-x86_64": "efec9f2ea2b4b754567d4e72fbd4ff59c54c912aab52f1f82f10adf21c5b0e22"
    },
    "pixels": {
     "linux-x86_64": "9f9d1922f1281bab28101764588424bf882be22c668fcc7dec941732c6655269"
@@ -1522,7 +1522,7 @@
   },
   "ci/study-7/full-woods/0.50m/full-woods-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "34f226a33f317c36dad48d866bb1d9f4824c9b1f80d5126ad3da59328e354b74"
+    "linux-x86_64": "eab61e1b99829e97f79afc4853cb90071e414019a9e6228cd9183d3c29211160"
    },
    "pixels": {
     "linux-x86_64": "8148486a83cc01af02941601b44dc1f6998d0cce32370e10f791b1dd043326cb"
@@ -1531,7 +1531,7 @@
   },
   "ci/study-7/full-woods/0.60m/full-woods-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "bf1fa0e1c2d9728727ec31d3aeaec71caeb42ac72d4ad45e44163f6733d20ab8"
+    "linux-x86_64": "31c97da51605f6a7a6c831f35b1f4a312524382036014269acf8efe37e04951d"
    },
    "pixels": {
     "linux-x86_64": "d69e3142d9cbbe877330e82637d896270fdb69a462f9cd6cd90f28c5d6d80d88"
@@ -1540,7 +1540,7 @@
   },
   "ci/study-7/full-woods/0.70m/full-woods-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "e25bc1bfd8d22b12fcf16e3ff68bc0681823a8d7174c8cafc7ba0aa100b5a68a"
+    "linux-x86_64": "b65e7a03948a5ab4c34e8a3e9065fb8ea46a3a3572ccf3776cd5e02796d2b91b"
    },
    "pixels": {
     "linux-x86_64": "14d413ded2752e196432d6bec04be8cd39ed30eed67bc0380380bb8da2ec4d0d"
@@ -1549,7 +1549,7 @@
   },
   "ci/study-7/moved-background/0.50m/moved-background-0.50m-01-turn-study-7": {
    "files": {
-    "linux-x86_64": "04c1fdc07ef4626d2dc7c8bfd1f26bf3991dde41a7ccc40d132e99b9c0dd04d1"
+    "linux-x86_64": "43b198530a63d742762efa2ad6f6546fa74b431df2d25cd6e76e9bd0e4800397"
    },
    "pixels": {
     "linux-x86_64": "f92bd2188eea60e7866b90686463773aebeb92aea0f8935f9841b2431233b953"
@@ -1558,7 +1558,7 @@
   },
   "ci/study-7/moved-background/0.60m/moved-background-0.60m-01-turn-study-7": {
    "files": {
-    "linux-x86_64": "7d451e372128f46f99819a1ea76a19880983484cf2842266704d22caf8a5bbca"
+    "linux-x86_64": "2d4ab8ca4e2dc6e946e13265c430b79e22fbe3b1d8cc1549109fbf252234af2c"
    },
    "pixels": {
     "linux-x86_64": "3a75749bea1f2c6f11cb9194d9111b3add30b8e14d51d1247f6bab718da253aa"
@@ -1567,7 +1567,7 @@
   },
   "ci/study-7/moved-background/0.70m/moved-background-0.70m-01-turn-study-7": {
    "files": {
-    "linux-x86_64": "38411da9b757b891130a6812da13448407af501b604c42eddae8b368c3ca3bf9"
+    "linux-x86_64": "8ba2fbb3fd203a7a9972897176aa35623fee45a8b585b3ae6b0fb22ef8ea3b13"
    },
    "pixels": {
     "linux-x86_64": "35eb10c894ea4bce50aa3f0911953bc6fbe91884566518b95049258864608f12"
@@ -1576,7 +1576,7 @@
   },
   "ci/study-7/moved-plain/0.50m/moved-plain-0.50m-01-turn-study-7": {
    "files": {
-    "linux-x86_64": "72fcdd979be58b9807361f1d172f10e57f22a5e11f27eacbe76b39eafd395ce1"
+    "linux-x86_64": "7abacf9fe055161793ff35e8b1724b7f73b263b3e39c66eca6199ce0b12e88f0"
    },
    "pixels": {
     "linux-x86_64": "bf8205bcc4de0c2ab32d3a66110c45d0912315b090698a0153f78102737b112b"
@@ -1585,7 +1585,7 @@
   },
   "ci/study-7/moved-plain/0.60m/moved-plain-0.60m-01-turn-study-7": {
    "files": {
-    "linux-x86_64": "8fb51a491dfd3c5f6a01f850f628c5b4ad5e2819899da5988cd3845427e7ca10"
+    "linux-x86_64": "c45cf498321602affd8242ac0aa82eb344560b1bad9e70a12c054c0f2e54b221"
    },
    "pixels": {
     "linux-x86_64": "3abb32cc4f0ebf1c58368297bf0e588ecc9a86667791b96018f6bc965408cbd2"
@@ -1594,7 +1594,7 @@
   },
   "ci/study-7/moved-plain/0.70m/moved-plain-0.70m-01-turn-study-7": {
    "files": {
-    "linux-x86_64": "23cb134b33921ea8c359d34093cd0fe4b5d61c8bd39a84038e8ed8f60ef6615b"
+    "linux-x86_64": "7ac5c811c9ba8ff597dcc517ec2b4ae0cac400f18aad6a03ea9435de043f8b01"
    },
    "pixels": {
     "linux-x86_64": "45732c76117e259a060e4f5ee9c19516774e62c251124571c9fa4b7206d7e6da"
@@ -1603,7 +1603,7 @@
   },
   "ci/study-7/tee-offset/0.50m/tee-offset-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "9d0429503056e0ba7eeb5b6ea1cfc548c316505f6bae7f4966e23cf6c7f395a4"
+    "linux-x86_64": "936e515e305808aa19ae75337e089140249c1791141c6db968557996d7fe44fc"
    },
    "pixels": {
     "linux-x86_64": "48d7160d3fc686b05b90a163f30cd5385eb48863643b1800c1d49705c5a58b3a"
@@ -1612,7 +1612,7 @@
   },
   "ci/study-7/tee-offset/0.60m/tee-offset-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "9d4872a6e813cefc2efde644a792e373a3b487a823b971bc25bf4b4cd3ad80ed"
+    "linux-x86_64": "3369a7018c84fedc21f02910e9ad5b7b31766382a5e5b5ad9eb11354db06d234"
    },
    "pixels": {
     "linux-x86_64": "6ab3da76291e770eeaf9680627a01fed340635ad851bde363576214cf11e3cf1"
@@ -1621,7 +1621,7 @@
   },
   "ci/study-7/tee-offset/0.70m/tee-offset-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "6566163576e12f8b0795bd64bbcd9499d86342d6aab61ddf5f4c44a9b25b8b49"
+    "linux-x86_64": "c0558a94e0b5a90b050546cebec44934b9988f7bd686b18dc3179c2dc7b88595"
    },
    "pixels": {
     "linux-x86_64": "1bfca16b242718e4d3206df78c00b15c4e03ae2e521721150522d813e14b2714"
@@ -1630,7 +1630,7 @@
   },
   "ci/study-7/two-images/0.50m/two-images-0.50m-study-7": {
    "files": {
-    "linux-x86_64": "f22e3ecccda9f8238bc9a8a0a0e3ad1266be9657fc3d0c6a2898e206d7414b75"
+    "linux-x86_64": "c50a7bcdc7f502832188bdfc18966be8190bc9a910e565f917e3eb0a120b5477"
    },
    "pixels": {
     "linux-x86_64": "d1b70f3bcce1a4461a4d31f7a76763cacd8da73a4c5f2021175aca98d4bf8833"
@@ -1639,7 +1639,7 @@
   },
   "ci/study-7/two-images/0.60m/two-images-0.60m-study-7": {
    "files": {
-    "linux-x86_64": "2b3ff89bb8b116f005047953ae817cd07ed0bcc70155cddb3ff08de51eb4a388"
+    "linux-x86_64": "8955eb8e71dcc943a5c6b06ddc47a673127046517b79d0d242abe9be5abcffa0"
    },
    "pixels": {
     "linux-x86_64": "7b60178acceea4a0ec9759eefed03904790774e878d5f120db360b1b6302b495"
@@ -1648,7 +1648,7 @@
   },
   "ci/study-7/two-images/0.70m/two-images-0.70m-study-7": {
    "files": {
-    "linux-x86_64": "9a2caf88e91ccc6043de52397a475b0ed4c263439613375656383a8fb8aadb4d"
+    "linux-x86_64": "f21d1b1f4f0d5e2e21180689e27cb7502f8712afe603a5d721b146eff2c5246e"
    },
    "pixels": {
     "linux-x86_64": "28ff4d5f450206267e21ea899a7da8037da9889ab96f9d8a73f3cb0e45530e8c"
@@ -1657,7 +1657,7 @@
   },
   "ci/study/chips/0.50m/chips-0.50m-study": {
    "files": {
-    "linux-x86_64": "89a06178976fc25bfa3ec53e3af2ed60921f0073ffc54f26d7807a20c0129374"
+    "linux-x86_64": "d2c38e381128033fadd9abffaf1d529096fbc31a7512373e54ed7762958968c7"
    },
    "pixels": {
     "linux-x86_64": "59fbcef0f420dc7a24e4e51fd44ab8ee0311ff2ac1c7dcbf37c2fa1d82dd5abb"
@@ -1666,7 +1666,7 @@
   },
   "ci/study/chips/0.60m/chips-0.60m-study": {
    "files": {
-    "linux-x86_64": "be282bd6a06e35fde6866919a57b50a5f72e405418f8f806376ed276aac92eb8"
+    "linux-x86_64": "9e6d304c5193162e95e70b73582e34a109ffc61c245b7df998ecbc353ef10076"
    },
    "pixels": {
     "linux-x86_64": "5db6218c4acc487c58d2e5c545cd96d7f63d24996b000ba8c4285a4247163565"
@@ -1675,7 +1675,7 @@
   },
   "ci/study/chips/0.70m/chips-0.70m-study": {
    "files": {
-    "linux-x86_64": "cc898ddbbcd9cbea657f46cd8b0dbb506615b2af5ca72a764a83da2b2b9b9d9f"
+    "linux-x86_64": "458fbb97fea1ede11fd7a194b2708b121893ab2d1bb1183d3cb45707d8268368"
    },
    "pixels": {
     "linux-x86_64": "9ecebb846eeb026970b127ae600c1512621d5bf803d0de661779fcce2d280f6b"
@@ -1684,7 +1684,7 @@
   },
   "ci/study/club-cover/0.50m/club-cover-0.50m-study": {
    "files": {
-    "linux-x86_64": "86488001f963c8112ef4ade70671103bbb0872c3c74e83f56c037268076b981a"
+    "linux-x86_64": "af1824592a03068cf3293fb3794df0a49c12d9253c0ee51d94ad7036351019a8"
    },
    "pixels": {
     "linux-x86_64": "b20831182c2d653546d363c816da049ddc18e3833ebf871d601e85a39ef3224d"
@@ -1693,7 +1693,7 @@
   },
   "ci/study/club-cover/0.60m/club-cover-0.60m-study": {
    "files": {
-    "linux-x86_64": "967cce82cc554c267e089f0f16aca5af165bce99498e9d9a4c1e44cfa90c0ef2"
+    "linux-x86_64": "066597ba281e40d3bd872cb09aa8d5aa8067a499c4ed3649bfd7208eff67052a"
    },
    "pixels": {
     "linux-x86_64": "f20d3c20bba093a3acafd5fe466130ee183bf09094b40b2e064660dd4157fca2"
@@ -1702,7 +1702,7 @@
   },
   "ci/study/club-cover/0.70m/club-cover-0.70m-study": {
    "files": {
-    "linux-x86_64": "55a6ca0606930689513e1e8e524ae6c9d7dd1d810b30cb1a2940f161e870bb91"
+    "linux-x86_64": "f175de8de90fa342dcb5ca036f136d034b590d95eab25944950c8340c09a14c6"
    },
    "pixels": {
     "linux-x86_64": "248e38b7d4f11e76a74dfa70162aa1e78fd1a3899fa634feb0608d6bf98dc38f"
@@ -1711,7 +1711,7 @@
   },
   "ci/study/difficult-glare/0.50m/difficult-glare-0.50m-study": {
    "files": {
-    "linux-x86_64": "18412a357184c31153d1beea76c2a765d50c80945df6b5a72b567ff7e00dfcfc"
+    "linux-x86_64": "19b7a0bd65f005e7fcf91f3bec696c1705aa5a61a8c201d9afae3433f5cba73a"
    },
    "pixels": {
     "linux-x86_64": "8f04ea38ebd87b021bedcc09996b5c3b125208a6d7f1eaac3448649c4628ea12"
@@ -1720,7 +1720,7 @@
   },
   "ci/study/difficult-glare/0.60m/difficult-glare-0.60m-study": {
    "files": {
-    "linux-x86_64": "798055518ff4c3244941c96cbc2de85b9360f67893649350bf5973a37a490251"
+    "linux-x86_64": "a0cfb0236e5df4cf39278ef033da03dc594c13a6399aafd42a8818a2c29dd944"
    },
    "pixels": {
     "linux-x86_64": "dd4ef24223147ce0e26d9a7180c36c033803cde3a1366e557c5078c5a323d22c"
@@ -1729,7 +1729,7 @@
   },
   "ci/study/difficult-glare/0.70m/difficult-glare-0.70m-study": {
    "files": {
-    "linux-x86_64": "20e31d0144d075392322327d6feab93f064d4224219f21f543a8f8a72d6bab88"
+    "linux-x86_64": "e6a9beb03131cab19ee59980f5ece75cc3fec4228fe86b7d945e39840f0183af"
    },
    "pixels": {
     "linux-x86_64": "c6019b9225c7622b16337e8b15a8b42e50a81e575ae2ef05e83865300787f561"
@@ -1738,7 +1738,7 @@
   },
   "ci/study/difficult-out/0.50m/difficult-out-0.50m-study": {
    "files": {
-    "linux-x86_64": "bc2cd861eb208d1df933fe516a9527fa4cd06a58510d8ef66383036c98450352"
+    "linux-x86_64": "0d2ce2c320967ff1dc0bd35618a4f2007776c8e4c797cb6668e0c65c3e7d9d6b"
    },
    "pixels": {
     "linux-x86_64": "143273252945cce74b898ac1701f2dad2140b05bf81403d6b04d8ee8e3df245f"
@@ -1747,7 +1747,7 @@
   },
   "ci/study/difficult-out/0.60m/difficult-out-0.60m-study": {
    "files": {
-    "linux-x86_64": "5a6b056a036d25008bc06d821386ca35bd7a6e0cbd3f73c1e22300cedbbe070d"
+    "linux-x86_64": "6f7046c8ff3803558fc775a12f7c7c9cdd4af7bd49356e39efa8d89802e9bd0e"
    },
    "pixels": {
     "linux-x86_64": "ed4ea65581b0ec292e9844a91fbb499cf977005ba3803dfa08a0c7807e508c22"
@@ -1756,7 +1756,7 @@
   },
   "ci/study/difficult-out/0.70m/difficult-out-0.70m-study": {
    "files": {
-    "linux-x86_64": "9e035ec9f0cc17cd53f9edfdbcd880b1943528a4250f83264e2585018d8d3da2"
+    "linux-x86_64": "b2fdef4b32588b8ca55a4aa6285942f8c6c727cc98eea7200e1653e24806ee8d"
    },
    "pixels": {
     "linux-x86_64": "bc9f424e021d58795294745f0456b6b1388f10adb315f428f03017ee2a606136"
@@ -1783,7 +1783,7 @@
   },
   "ci/study/difficult-round/0.50m/difficult-round-0.50m-study": {
    "files": {
-    "linux-x86_64": "16887afd3a68e03a3ed3315ef78e199c596be183c59e8553b99863ef2f438121"
+    "linux-x86_64": "3d0776cfb253ad4c67d65bef362e058cb506958a6732657bf7c0723b23c8061c"
    },
    "pixels": {
     "linux-x86_64": "23a55e9fcc19281e09ba9daf3445ac8d2bbbaf8c155e592934f40b8d467ac073"
@@ -1792,7 +1792,7 @@
   },
   "ci/study/difficult-round/0.60m/difficult-round-0.60m-study": {
    "files": {
-    "linux-x86_64": "428ec6c9283677cf847ef364e41bee2d47ba52280d68a3524dbbf37abaa2e8dc"
+    "linux-x86_64": "14b55669e42b30b7d03a1c15febbb38fac13d0284c1cdc1c5445adfe481e8074"
    },
    "pixels": {
     "linux-x86_64": "69ae88b751055c0005312df9a67fc5269b1ebe690843dc97f90264921eb2a93d"
@@ -1801,7 +1801,7 @@
   },
   "ci/study/difficult-round/0.70m/difficult-round-0.70m-study": {
    "files": {
-    "linux-x86_64": "c203f32414f31523978d064f79de63e44c9cebee171c9369e57e8b2a48ab877e"
+    "linux-x86_64": "12c11373f9e9760569166949b7a9bdea7e70782b165f6db7c34f4b4b7c2080d2"
    },
    "pixels": {
     "linux-x86_64": "7bb66810a839fd60d7150231d69bdbbec6a86aba5dc898f1a62a6b2f14de0e17"
@@ -1810,7 +1810,7 @@
   },
   "ci/study/full-driver/0.50m/full-driver-0.50m-study": {
    "files": {
-    "linux-x86_64": "1da4eadf2132d61fdf7fbb460b618a833cbbd4f77393f4b2ccdcfd913a918221"
+    "linux-x86_64": "d4ac9f491bfb5d17e7d80d4d59976db5fc400b3b0f551b25a4d645d97656c388"
    },
    "pixels": {
     "linux-x86_64": "4d4d7714180ef70004dc88e0f3ad170c38044cac985b96d287b240a11f644e42"
@@ -1819,7 +1819,7 @@
   },
   "ci/study/full-driver/0.60m/full-driver-0.60m-study": {
    "files": {
-    "linux-x86_64": "f334b2ff0afedae72dadac58484d6d0ee4e425f23779a05833f24571e80f8b28"
+    "linux-x86_64": "b8b2aa109aea21ed441c8586731b3ce87ef7c34526de8615884d1e87d22fc847"
    },
    "pixels": {
     "linux-x86_64": "9073b03f83d541a62078ba677704755dbe401c5b35068638aa3f62908c724324"
@@ -1828,7 +1828,7 @@
   },
   "ci/study/full-driver/0.70m/full-driver-0.70m-study": {
    "files": {
-    "linux-x86_64": "74e902f290a914ff5e039774ad71d1f297d6cea96a0a5b82cdf86fcb87eea4ea"
+    "linux-x86_64": "dab796fae86fd3ce6cb9bfc1440fb64b554b425b7db0af8669ca866967e200f9"
    },
    "pixels": {
     "linux-x86_64": "baf3d95441e01422e78f80d6afdae2d4205035bd3008383769e4abc1f716aacc"
@@ -1837,7 +1837,7 @@
   },
   "ci/study/full-hybrids/0.50m/full-hybrids-0.50m-study": {
    "files": {
-    "linux-x86_64": "b3603aba23ea6cf0ad2441408690de12f00d03bde7eaf287cc90eba4c4553ef0"
+    "linux-x86_64": "ddf76527e02cd70d9122aec83499dd521020ca369206dd60fccca43b0f86c35e"
    },
    "pixels": {
     "linux-x86_64": "a79c564de2f790fa5d8752a46faf91977e5555aabd5f3831115c0324b4a32996"
@@ -1846,7 +1846,7 @@
   },
   "ci/study/full-hybrids/0.60m/full-hybrids-0.60m-study": {
    "files": {
-    "linux-x86_64": "d46ad688865fd7fe1c6b441c0df69fbe4d7bb66aa302b4010557518d387ac88a"
+    "linux-x86_64": "984050894d030e2791d86911f4ec8e1aa62aac74e2924736a26b30274d817e1d"
    },
    "pixels": {
     "linux-x86_64": "feedb278f5285e3c7addc63405dbafca22277e6f452d7eb2f62b5906944715b0"
@@ -1855,7 +1855,7 @@
   },
   "ci/study/full-hybrids/0.70m/full-hybrids-0.70m-study": {
    "files": {
-    "linux-x86_64": "8cab68bd48128cf0b24e23b892e5e81935bb892ec2028d0e4063d3ce916f21fd"
+    "linux-x86_64": "0b7abb3d8476fd39ebb9fbcb03662d42b866876b430549705ba6e3a2b9f5cbf0"
    },
    "pixels": {
     "linux-x86_64": "6e8a64fef0c1557540e3e9d291a5c63b88a1d319303fbe5a0b890edd76c67dbf"
@@ -1864,7 +1864,7 @@
   },
   "ci/study/full-irons/0.50m/full-irons-0.50m-study": {
    "files": {
-    "linux-x86_64": "cc7a24cb38ad828f285b9bff8f507319ee0d4d0319618c421e7d3ba5e5705619"
+    "linux-x86_64": "7c27be99149ba241b20d48939295405d51bbe431c2fe70554b2de3f310c25205"
    },
    "pixels": {
     "linux-x86_64": "9c4c2af3bff29788f10543d6008514a668fcb7bfc165dce3d8aa70910649d43e"
@@ -1873,7 +1873,7 @@
   },
   "ci/study/full-irons/0.60m/full-irons-0.60m-study": {
    "files": {
-    "linux-x86_64": "6bb21d5d05faa155816d19fb9498f2aea5f84e2a827b8ed175d0292eb01446da"
+    "linux-x86_64": "1e7a547afc6fad19341f522213b8c92516a10f1c65476007d4e48e9171f451e8"
    },
    "pixels": {
     "linux-x86_64": "71348e10a46ed2c7d1e9d56fbc8efc8962fb9bb5f2e4b18199c444279291e89c"
@@ -1882,7 +1882,7 @@
   },
   "ci/study/full-irons/0.70m/full-irons-0.70m-study": {
    "files": {
-    "linux-x86_64": "9f145ef6e1b051d7d614c7517d00336aef9f0ecb8617d159c03ca6266dd7f02c"
+    "linux-x86_64": "b1c3629d2ab44fe4165fec19c2a9a2d64b7bb53f981bdcd03f740eaa9e476892"
    },
    "pixels": {
     "linux-x86_64": "928bb2c5950eb9969ea84ec7b08095cde2e4c69abe2bf2d9714da1391cb0da2d"
@@ -1891,7 +1891,7 @@
   },
   "ci/study/full-wedges/0.50m/full-wedges-0.50m-study": {
    "files": {
-    "linux-x86_64": "c284424b1950b871495c23bc583cbd3cec9678702fc08cf9af725f15b5efb7a9"
+    "linux-x86_64": "8fb649b858420816e92dc1f5b5f7c773cb5343e326dc3157f93274d329524f28"
    },
    "pixels": {
     "linux-x86_64": "d6c229fc6f12300f3d5bc9dc4c5a1c69adac3462809be1fe7b8f1098e97931bf"
@@ -1900,7 +1900,7 @@
   },
   "ci/study/full-wedges/0.60m/full-wedges-0.60m-study": {
    "files": {
-    "linux-x86_64": "825df48f8c922cb62d8cd2a84cc55e09733095f57cb8d89d29ab86767928ae51"
+    "linux-x86_64": "abc2efd54a42ab2980961f50ab560fa8a8cd2c6989c7aa92859ad6e6313770f6"
    },
    "pixels": {
     "linux-x86_64": "e34cd7a9db56f2ad52799087eeffffc1df545529ae5ded46c2948ff6263e8a40"
@@ -1909,7 +1909,7 @@
   },
   "ci/study/full-wedges/0.70m/full-wedges-0.70m-study": {
    "files": {
-    "linux-x86_64": "957f6eee28cbc60b44ee84b6911faf44178143914f91d1f859c04cba5e12ccd1"
+    "linux-x86_64": "3e94992c595a10b0b2f59386146f8f44a44d58c5f72eef21aec7e9b87c3a6526"
    },
    "pixels": {
     "linux-x86_64": "7909c94c43263545a2fbbb0dd50be7dec86f948f8a2154b47a9d98f6067f9c02"
@@ -1918,7 +1918,7 @@
   },
   "ci/study/full-woods/0.50m/full-woods-0.50m-study": {
    "files": {
-    "linux-x86_64": "4ef01e620d4e0ff9bb4f51d1fb957fc2f0b80ada73231d23ec4ff9acb333ee50"
+    "linux-x86_64": "b091f9ceed75ea8b8ddb1e43dbd2bf637101e6109d1696ca9f625d3224565693"
    },
    "pixels": {
     "linux-x86_64": "00c81d3bdbbdef4ab7b090f82281add53075314522f043ca72f414271cea1ef3"
@@ -1927,7 +1927,7 @@
   },
   "ci/study/full-woods/0.60m/full-woods-0.60m-study": {
    "files": {
-    "linux-x86_64": "6a9640d0d93c5e6740e9145be24e6f5b620ab568fd1122ecffd3b36eaeb357df"
+    "linux-x86_64": "4fda12a48fa8d4a953752b652530e6604094d8282cee39056fc2d73a334d9b5f"
    },
    "pixels": {
     "linux-x86_64": "81deceebd18dd3ef815e9ab160f0a2015591dc4df9031f5f1ef027f754a45f2c"
@@ -1936,7 +1936,7 @@
   },
   "ci/study/full-woods/0.70m/full-woods-0.70m-study": {
    "files": {
-    "linux-x86_64": "3eb0989a624de30b7955c5616dda9693efa67822d78ec0fc69521eec4e5412af"
+    "linux-x86_64": "f6f8fe0dce829795221f719f94a8e99ecef9a74ef15eb13806cf9a468f270dfe"
    },
    "pixels": {
     "linux-x86_64": "7f7f3be29f866b7c584847b5581050bac9f77a7d3e68fc51c829f2a997d341e6"
@@ -1945,7 +1945,7 @@
   },
   "ci/study/moved-background/0.50m/moved-background-0.50m-01-turn-study": {
    "files": {
-    "linux-x86_64": "cc41f15704c9fcf507e0ec2b6006501cf6dcd93125b9e535f9dcc306aa23f8ea"
+    "linux-x86_64": "4a41f1af61af4cb3fe5680f34f367c53e622358ecc44338e37f8d40fc40349d5"
    },
    "pixels": {
     "linux-x86_64": "ad9f92994bd6e4a53404addee244f34266e8d6310c1f9abeff413cb369d46b89"
@@ -1954,7 +1954,7 @@
   },
   "ci/study/moved-background/0.60m/moved-background-0.60m-01-turn-study": {
    "files": {
-    "linux-x86_64": "bf2247e192a2478f6c2f8b5bc104ccab35e27e163e57bab7b1e45c11683faebe"
+    "linux-x86_64": "bec73dccee5dddaf9928f716525d6c5507b34c38aeb20d586cf43e524bee3fff"
    },
    "pixels": {
     "linux-x86_64": "efa84cda170cda9551b7e5369fa8cf38eadbf7c53b9e3196b7dc6ab6aaef24f4"
@@ -1963,7 +1963,7 @@
   },
   "ci/study/moved-background/0.70m/moved-background-0.70m-01-turn-study": {
    "files": {
-    "linux-x86_64": "86206fc3dba7e1019987e1994a1ad3cc5f3ee2c8301d4f60dad71e058b8afa69"
+    "linux-x86_64": "7b55199dfb20cf139a9e2a92a8bd03f8962c3ea273b1eee54ed87b8a8ef3a29a"
    },
    "pixels": {
     "linux-x86_64": "03076eccf6270bbc5a57297334b6626e47a888c23c11f101b94c8b82b7b2e819"
@@ -1972,7 +1972,7 @@
   },
   "ci/study/moved-plain/0.50m/moved-plain-0.50m-01-turn-study": {
    "files": {
-    "linux-x86_64": "2b888d43ae92a1e52ce94d54619f3278f288239f4b09ff11d3f58fc8e0e70562"
+    "linux-x86_64": "6f9b76a31736fdf894bdb278a82aaccc5a91983b5f7ca7f6fc8fa2b4c6e30420"
    },
    "pixels": {
     "linux-x86_64": "d767f7bd8c0330a3649a2454830f9b19c93e7c70593e757a6824edca63b2e593"
@@ -1981,7 +1981,7 @@
   },
   "ci/study/moved-plain/0.60m/moved-plain-0.60m-01-turn-study": {
    "files": {
-    "linux-x86_64": "0328e6ab9b51255844dab70e79e8d460a216aaf7c4266d50261e6c5c38421f98"
+    "linux-x86_64": "82fe702eecec4b9daa512ce7f4a6b2762915313a2886998beab648b56803ea92"
    },
    "pixels": {
     "linux-x86_64": "7d9ccb5d89a47886710b24bfdc4d206c1e7c5f7d284a543e396bfdf777f7af7f"
@@ -1990,7 +1990,7 @@
   },
   "ci/study/moved-plain/0.70m/moved-plain-0.70m-01-turn-study": {
    "files": {
-    "linux-x86_64": "16ad9d2d6eca9889346aab3cfdaab3e7068c533ddc56a2f9e9cef3ea32cf0301"
+    "linux-x86_64": "2e6acd918492dec174c0095b334e15e45b2e5f0982cad4dba1bdcbe5cf164d3b"
    },
    "pixels": {
     "linux-x86_64": "bc95c7afa681d2f44719c4edfb56fc04f4c21e427201afd5313e2b62f396aa7c"
@@ -1999,7 +1999,7 @@
   },
   "ci/study/tee-offset/0.50m/tee-offset-0.50m-study": {
    "files": {
-    "linux-x86_64": "28f02ba4c60381e9b9a1cb6005bd022953e49446c01a7dc0888960773d6a6cbd"
+    "linux-x86_64": "47a20d8edaa80eb77a498cdd6830281e45f402c160a2e91276ee86065bbe120d"
    },
    "pixels": {
     "linux-x86_64": "e89925f6f58c86256b23e70da9e8202781466bebfde325d2ed89783c6f2b5eae"
@@ -2008,7 +2008,7 @@
   },
   "ci/study/tee-offset/0.60m/tee-offset-0.60m-study": {
    "files": {
-    "linux-x86_64": "7ed19cab3ad3cd179052aecf44a20ae1159b903ff1bbb3e2ed5c6323cc9cb5ee"
+    "linux-x86_64": "86c9a10997397cdaadfd613c742e2526660e30fb58dcff5b0e3ccb72d444f82e"
    },
    "pixels": {
     "linux-x86_64": "90c932f3e89ee83b8b32408da977f265c8b7050fa94e1e89944555b2ddc82c0e"
@@ -2017,7 +2017,7 @@
   },
   "ci/study/tee-offset/0.70m/tee-offset-0.70m-study": {
    "files": {
-    "linux-x86_64": "6933aa112f18fe9547d952fe56059153c8ec97c17aee4cef2b9f20e7cdc09fe1"
+    "linux-x86_64": "e65c156cf88a82e528ff13184cf0e18f879b50a0b831264e69d88321238114b9"
    },
    "pixels": {
     "linux-x86_64": "53765e2275f9fab973c79a99cf2a20b602b99eaa00a8b18e67c6704e3ad3a054"
@@ -2026,7 +2026,7 @@
   },
   "ci/study/two-images/0.50m/two-images-0.50m-study": {
    "files": {
-    "linux-x86_64": "f8c8bab2ea5e9795cb340a24baec9563a0c371ce079e56808975e109b414edb2"
+    "linux-x86_64": "6fbaf6ea304d6319955a8bf434b9ce2d7099ff6225b7378b17d5823bb3e4dfdf"
    },
    "pixels": {
     "linux-x86_64": "ea7d9a93406ed06d73a2747e92ceaf5f3fa67df57947ad5812db3f3c14d05116"
@@ -2035,7 +2035,7 @@
   },
   "ci/study/two-images/0.60m/two-images-0.60m-study": {
    "files": {
-    "linux-x86_64": "1d71c8d3e9248b004d20538df6b8759fcfaa73fd85d8eb3e4bf9717b2f88d800"
+    "linux-x86_64": "db6c445d6f4dcde1e8f31c82c87562372169073d6e0c5ae6be6679d9daf47ec0"
    },
    "pixels": {
     "linux-x86_64": "98ca5b66789202dfae27956239d592e0f8fe82f1ed59b6ac0b26a15a26e918dd"
@@ -2044,7 +2044,7 @@
   },
   "ci/study/two-images/0.70m/two-images-0.70m-study": {
    "files": {
-    "linux-x86_64": "661b5fd77d277e5609d254e66029820041d65f51486293567fedc48ae4f93c19"
+    "linux-x86_64": "b0b95d2798531a72732a4f697e710170717087660ca75b9f5af81b5d114a7341"
    },
    "pixels": {
     "linux-x86_64": "29d63b6c1aa6d573823f92ad39a195602e7dba6486ab19780930e0f295d039be"

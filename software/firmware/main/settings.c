@@ -140,6 +140,8 @@ static int cmd_set(int argc, char **argv)
     print_one(&s, (size_t)settings_index(argv[1]));
     if (watch_is_watch_setting(argv[1])) {
         cmd_printf("The value applies from the next arm.\n");
+    } else if (strncmp(argv[1], "cal_flash_", strlen("cal_flash_")) == 0) {   /* 0.8.0, section 11.1 */
+        cmd_printf("The value applies from the next command 'calframes'.\n");
     } else {
         cmd_printf("The value applies from the next shot.\n");
     }

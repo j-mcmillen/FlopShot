@@ -22,3 +22,5 @@ Thumbs.db
 .render-cache/
 # Camera probe output folders (software/host)
 camera-probe_*/
+# The commit that the build of the wheel writes into the package (flopshot/buildinfo.py)
+_build_commit.txt

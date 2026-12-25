@@ -53,9 +53,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flopshot-sim",
         description="Simulated FlopShot controller on a TCP port. "
-        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 5, firmware "
-        "0.7.0; --proto 4 for firmware 0.6.1, --proto 3 for firmware 0.5.0, --proto 2 for "
-        "firmware 0.4.0).",
+        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 6, firmware "
+        "0.8.0; --proto 5 for firmware 0.7.0, --proto 4 for firmware 0.6.1, --proto 3 for "
+        "firmware 0.5.0, --proto 2 for firmware 0.4.0).",
     )
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
     p.add_argument(
@@ -74,8 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=PROTOS,
         default=PROTO,
-        help="protocol version: 5 (firmware 0.7.0, default), 4 (firmware 0.6.1), 3 (firmware "
-        "0.5.0) or 2 (firmware 0.4.0)",
+        help="protocol version: 6 (firmware 0.8.0, default), 5 (firmware 0.7.0), 4 (firmware "
+        "0.6.1), 3 (firmware 0.5.0) or 2 (firmware 0.4.0)",
     )
     p.add_argument(
         "--reset-on-connect",
