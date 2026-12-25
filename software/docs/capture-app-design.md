@@ -19,7 +19,16 @@ Related documents:
 
 ## 2. Status
 
-**Status: the code exists (11 December 2026).** The capture app is in `software/host`: the code of milestones 1 to 4 and 6 is on the main branch, and also the tee watcher (issues #53 and #54), the OpenGolfSim output (section 10.2) and the shot browser. All tests use the simulated controller and the test cameras. No person operated the app with the board or with the real cameras: that is milestone 5.
+**Status: the code exists (24 December 2026).** The capture app is in `software/host`: the code of milestones 1 to 4 and 6 is on the main branch. These functions are also on the main branch:
+
+- the tee watcher (issues #53 and #54, section 7.3);
+- the live analysis: it calculates the shot data of each shot after the capture (issue #90, section 16.1). The main window and the shot browser show the shot data. It does not use the camera calibration and the session calibration of a real session yet (issue #411, section 16.1);
+- the OpenGolfSim output (section 10.2);
+- the calibration window, with the session calibration and the camera calibration (section 10.2);
+- the shot browser, with the labelling view, the image labels from the detector, the VLM labels and the review queue (section 10.2);
+- the firmware update (section 10.2).
+
+All tests use the simulated controller and the test cameras. No person operated the app with the board or with the real cameras: that is milestone 5. Some tools ran with hardware. On 12 December 2026, the firmware update tool loaded firmware 0.6.0 on the controller board, and the link check tool ran one time with the controller board alone ([firmware README](../firmware/README.md), section "First run on hardware"). The camera probe ran with the two real cameras on 11 December 2026, but it got no real frame: it set the flag of Focus that stops the frames of these cameras. On 12 December 2026, only its list of the cameras (`--list`) ran. Thus the measurements of the full probe are not available (issue #26).
 This document changes with the code. A change of the design goes through a pull request with a review.
 
 ## 3. Scope
@@ -953,14 +962,14 @@ Rules (owner decisions of 11 December 2026; the rules "Calibration", "A calibrat
 
 | Item | Issue |
 | --- | --- |
-| Can OpenCV set the trigger mode and get uncompressed frames from the cameras? | #26 |
+| Can OpenCV set the trigger mode and get uncompressed frames from the cameras? Answered in part with the 0C45:636D cameras (11 December 2026): the uncompressed mode YUY2 1280 x 800 at 10 fps gives frames, and OpenCV sets the flag of Focus that stops the frames. Open: the next two rows. | #26 |
 | Is Focus Auto the trigger mode of the 0C45:636D cameras? Focus Auto stops the frames (measured on 11 December 2026). A test with a trigger signal must show a frame for each trigger. | #26 |
 | Can a backend give the raw data of the 0C45:636D cameras? CAP_MSMF gave no frames; CAP_DSHOW gives BGR (section 5). | #26 |
 | Time from the camera trigger to the frame on the computer | #26 |
-| How to identify camera A and camera B | #26 |
-| Speed of the controller link for the dump | #27 |
+| How to identify camera A and camera B. Answered in part: the options `--camera-a` and `--camera-b` give the USB serial number or a device path of each camera; without them, the app uses the sequence of the devices (`flopshot/cameras/assignment.py`). Open: only one of the two cameras of the owner has a serial number. The identity of the other camera is its USB port, and it changes when the camera moves to a different port. Without the options, the sequence of the devices can change after a restart of the app: then A and B can change places. The app does not store the selection. | #26, #422 |
+| Speed of the controller link for the dump. Measured on 12 December 2026 with the controller board alone (firmware 0.6.0): 10 s of radar data in 12.0 s (291 kB/s). The limit is 16 s (controller link, section 7.6). This is one run on one computer. Open: the other checks of issue #27 with the board. | #27 |
 | A test with two frames for each shot (club frame and ball frame), and a flash pattern with different intervals. Do it only if one frame shows overlap problems in stage 3. | #42 |
-| Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. | #24 |
+| Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. Answered for Windows (driver `usbser.sys`, 12 December 2026): with DTR 0 and RTS 0 it does not. Open: Linux and macOS are not measured. | #24 |
 | Distance from the ball to the microphone, for the sound delay | Milestone 5 |
 | The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s, 4 s) | #28, then milestone 5 |
 | The time window in stream mode (0 ms to 1000 ms after the camera trigger). The frame time is the time when the frame arrives on the computer. If the camera sends a frame later than the end of its exposure, a window that starts at 0 ms can select the frame before the flashes. The window start can need the measured delay. | Milestone 5, camera probe (#26) |

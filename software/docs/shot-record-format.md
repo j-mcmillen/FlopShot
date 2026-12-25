@@ -55,6 +55,8 @@ The data root is a folder on the local disk of the capture computer. The default
 ### 4.1 Names
 
 - **Session folder:** `YYYY-MM-DD_hhmmss_<name>`. The date and the time are the local time of the computer at the start of the session. `<name>` is the session name with lower-case letters, digits and hyphens only. The maximum length of the name is 40 characters.
+  - If the data root has a folder with this name, the app adds `-2` to `<name>`, for example `2026-12-20_143005_driver-tests-2`. If that name is also used, the app adds `-3`, and so on. It uses the first name that is free. The largest number is 999: if that name is also used, the app does not make the session.
+  - The maximum length of 40 characters includes the added part. If necessary, the app removes characters from the end of `<name>` before it adds the number, and also the hyphens that are then at the end.
 - **Record folder:** `<number>_<kind>`. `<number>` has 4 digits, starts at 0001 in each session and increases by 1 for each record. `<kind>` is `shot` or `missed`. If a session has more than 9999 records, the number has more digits.
   - The app gives the number when the record starts: at the first line of a shot, or when the user pushes the missed-shot key. At that time, the app makes the empty folder `<number>_<kind>.partial`. Thus the number is on the disk from the start. The app does not use a number again, also if a record stays `.partial`. The app does not use a number that has a folder of the other kind.
 - **Files of the app:** lower-case letters, digits, hyphens and underscores. Exception: the names of the orphan files contain the capital letters `T` and `Z` of the time (section 6.4).

@@ -120,7 +120,7 @@ The pictures must have:
 
 ### 4.3 Guidance
 
-`flopshot.calibration.guidance` has two pure functions (no camera, no window). The capture command and the calibration window of task V3-T2 use them.
+`flopshot.calibration.guidance` has two pure functions (no camera, no window). At this time only the capture command uses them. The calibration window of the app does not use them yet (section 10.1).
 
 - `guidance(pictures, board)` gives `ready`, `enough`, the state of each camera (pictures, coverage, tilted pictures, distance range) and the list `missing` of instructions, the most important first.
   - `ready`: the rules of the calculation for the number of pictures and pairs, the coverage and the tilt do not refuse the pictures. This is necessary, not sufficient: the result can still be refused, for example by its uncertainty (section 6.1).
@@ -391,7 +391,7 @@ The app keeps the camera calibrations in one folder, the calibration store (`flo
 - The store does not keep a refused result.
 - An identifier must be `cam-` and 16 hexadecimal digits in lower case, and nothing more (no path, no line end). One function, `check_camera_id`, does this check for the store, for `active.json` and for the identifier of `session.json` that the analysis uses. The store refuses other text before it makes a file name. The store reads a calibration only by its identifier; a file at another path is read with `read_calibration`.
 
-The calibration window of the app (Tools, Calibration, tab "Camera calibration") calculates a calibration from a folder of pictures (the folder of `flopshot-calibrate capture`), as `flopshot-calibrate solve FOLDER --store`. The calculation runs in a worker thread. Only one calculation runs at a time in the app: a window that is closed during its calculation comes back when the user opens the calibration window again, and a second window does not start a second calculation. The window shows the quality numbers, the reasons, the optics state and the identifier, and it writes `camera_calibration_<calibration_id>.json` into the folder. The window can make another stored calibration active. The live capture with the guidance in the window is not done yet (issue #76).
+The calibration window of the app (Tools, Calibration, tab "Camera calibration") calculates a calibration from a folder of pictures (the folder of `flopshot-calibrate capture`), as `flopshot-calibrate solve FOLDER --store`. The calculation runs in a worker thread. Only one calculation runs at a time in the app: a window that is closed during its calculation comes back when the user opens the calibration window again, and a second window does not start a second calculation. The window shows the quality numbers, the reasons, the optics state and the identifier, and it writes `camera_calibration_<calibration_id>.json` into the folder. The window can make another stored calibration active. The live capture with the guidance in the window is not done yet (no issue at this time). Use the command `flopshot-calibrate capture` for the capture.
 
 The rotation of each camera (0 or 180) is an input of the window. The values come from `capture.json` of the folder. A folder without the rotation in `capture.json` gets the rotation that the app stored for the cameras (settings window), and the user must confirm the values before the calculation. A value that the user changes from that of `capture.json` must also be confirmed. Thus a folder is never calculated with the rotation 0 without a word.
 
