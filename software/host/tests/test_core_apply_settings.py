@@ -8,14 +8,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from core_rig import BOOT, Rig, make_hello, reply
+from core_rig import BOOT, Rig, make_hello, relation, reply
 from test_core_controls import jsonl
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.core import APPLY_ARMED_TEXT, APPLY_UNCONFIRMED_TEXT, apply_settings
+from flopshot.core.core import (
+    APPLY_ARMED_TEXT,
+    APPLY_RESTART_TEXT,
+    APPLY_UNCONFIRMED_TEXT,
+    RELEASED_SETTINGS_TEXT,
+    apply_settings,
+)
 from flopshot.core.settings_rules import NOT_KNOWN_TEXT
-from flopshot.link.client import ControllerRestart, LinkError
+from flopshot.link.client import ClockMeasured, ControllerRestart, LinkError
 from flopshot.sim import settings as cfg
 
 
@@ -193,3 +199,152 @@ def test_an_arm_stops_the_job_between_two_values(tmp_path: Path) -> None:
     assert sent == ["get", "set mic_wait_ms 60", "get"]
     assert [o.state for o in result.outcomes] == ["set", "not_sent", "not_sent"]
     assert result.stopped == "armed" and result.after["mic_wait_ms"] == 60
+
+
+# ----- a restart of the controller (review of pull request #467, finding 2) ----------------------
+
+
+def restart(rig: Rig, boot: int = 9) -> None:
+    """The controller restarts: it has its defaults, and the core gets the new ``boot``."""
+    rig.link.settings = cfg.default_settings()
+    rig.core.handle(ControllerRestart(rig.clock.now_ns(), BOOT, boot, make_hello(boot), 1))
+
+
+def assert_the_old_session_values(rig: Rig) -> None:
+    """The controller, the session and the windows have the same values: those of before."""
+    assert rig.core.session_settings["lockout_ms"] == rig.link.settings["lockout_ms"] == 650
+    assert rig.core.session_settings["radar_blocks"] == rig.link.settings["radar_blocks"] == 3
+    assert rig.of(out.ControllerSettings)[-1].values == rig.link.settings
+
+
+def test_a_restart_before_the_job_stops_the_apply(tmp_path: Path) -> None:
+    rig = ready_rig(tmp_path)
+    assert apply(rig, lockout_ms=650).ok  # a value of the session that is not the default
+    rig.link.commands.clear()
+    rig.core.handle(cmd.ApplySettings({"lockout_ms": 700, "radar_blocks": 5}))
+    restart(rig)
+    rig.run_jobs()
+    answer = rig.of(out.SettingsApplied)[-1]
+    assert not answer.ok and answer.text == APPLY_RESTART_TEXT and not answer.values_known
+    assert states(answer) == {"lockout_ms": "not_known", "radar_blocks": "not_known"}
+    assert [c for c in rig.link.commands if c.startswith("set")] == ["set lockout_ms 650"]
+    assert_the_old_session_values(rig)
+
+
+@pytest.mark.parametrize("at", ["the first set", "the last get"])
+def test_a_restart_during_the_job(tmp_path: Path, at: str) -> None:
+    rig = ready_rig(tmp_path)
+    assert apply(rig, lockout_ms=650).ok
+    inner, done = rig.link.request, []
+
+    def request(command: str, timeout: float | None = None) -> Any:
+        answer = inner(command, timeout)
+        now = command.startswith("set") if at == "the first set" else rig.link.commands[2:]
+        if now and not done:
+            done.append(command)
+            restart(rig)
+        return answer
+
+    rig.link.request = request  # type: ignore[method-assign]
+    answer = apply(rig, lockout_ms=700, radar_blocks=5, flash_width_us=41)
+    assert done and answer.text == APPLY_RESTART_TEXT and not answer.values_known
+    assert states(answer) == {
+        "lockout_ms": "not_known",
+        "radar_blocks": "not_known",
+        "flash_width_us": "not_sent",  # out of its range: this result does not change
+    }
+    if at == "the first set":
+        assert "set radar_blocks 5" not in rig.link.commands
+    assert_the_old_session_values(rig)
+
+
+def failed_restore(tmp_path: Path) -> Rig:
+    """A restart, and the first try to send the session values again failed."""
+    rig = ready_rig(tmp_path)
+    assert apply(rig, lockout_ms=650).ok
+    rig.link.replies["get"] = LinkError("no ack")
+    restart(rig)
+    rig.run_jobs()
+    del rig.link.replies["get"]
+    return rig
+
+
+@pytest.mark.parametrize("change", ["apply", "change"])
+@pytest.mark.parametrize("late", [False, True])
+def test_the_second_try_of_the_restore_keeps_a_new_value(
+    tmp_path: Path, change: str, late: bool
+) -> None:
+    """The restore uses the session values of the time when it runs. ``late``: its job runs
+    before the core has the result of the change (the two jobs are in the queue together)."""
+    rig = failed_restore(tmp_path)
+    command = (
+        cmd.ApplySettings({"lockout_ms": 700})
+        if change == "apply"
+        else cmd.ChangeSetting("lockout_ms", 700)
+    )
+    rig.core.handle(command)
+    if not late:
+        rig.run_jobs()
+    rig.core.handle(ClockMeasured(rig.clock.now_ns(), relation(9, 0, rig.clock.now_ns())))
+    if late:
+        for done in rig.link_jobs.run():
+            rig.core.handle(done)
+    rig.run_jobs()
+    assert rig.core.session_settings["lockout_ms"] == rig.link.settings["lockout_ms"] == 700
+    assert rig.of(out.ControllerSettings)[-1].values == rig.link.settings
+
+
+# ----- a result that is not known (findings 3 and 6) ---------------------------------------------
+
+
+def test_no_answer_to_the_set_and_to_the_last_get(tmp_path: Path) -> None:
+    """The controller possibly took the value: the state is not "refused"."""
+    rig = ready_rig(tmp_path)
+    inner = rig.link.request
+
+    def request(command: str, timeout: float | None = None) -> Any:
+        answer = inner(command, timeout)  # the controller takes it, then the link is lost
+        if command.startswith("set radar_blocks"):
+            rig.link.replies["get"] = LinkError("no link")
+            raise LinkError("no ack")
+        return answer
+
+    rig.link.request = request  # type: ignore[method-assign]
+    n = len(rig.of(out.ControllerSettings))
+    answer = apply(rig, flash_count=4, radar_blocks=5, lockout_ms=700)
+    assert states(answer) == {
+        "flash_count": "set",
+        "radar_blocks": "not_known",
+        "lockout_ms": "not_sent",
+    }
+    text = answer.outcomes[1].text
+    assert "No answer to 'set radar_blocks 5'" in text and "possibly took the value" in text
+    assert not answer.ok and not answer.values_known
+    assert len(rig.of(out.ControllerSettings)) == n
+
+
+# ----- the checks of the core (finding 10) -------------------------------------------------------
+
+
+def test_the_core_gives_the_lock_of_the_arm_job_to_the_apply(tmp_path: Path) -> None:
+    rig = ready_rig(tmp_path)
+    inner, held = rig.link.request, []
+
+    def request(command: str, timeout: float | None = None) -> Any:
+        if command.startswith("set"):
+            held.append(rig.core.tee.firmware_lock.locked())
+        return inner(command, timeout)
+
+    rig.link.request = request  # type: ignore[method-assign]
+    assert apply(rig, flash_count=4, lockout_ms=700).ok
+    assert held == [True, True]
+
+
+def test_a_released_port_refuses_the_apply(tmp_path: Path) -> None:
+    """Also while the core did not get the end of the link yet."""
+    rig = ready_rig(tmp_path)
+    rig.core.link_released = True
+    assert rig.core.link_ready
+    answer = apply(rig, flash_count=4)
+    assert answer.text == RELEASED_SETTINGS_TEXT and states(answer) == {"flash_count": "not_sent"}
+    assert rig.link.commands == []

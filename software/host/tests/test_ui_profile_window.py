@@ -160,17 +160,17 @@ def test_a_lost_link_reads_again(rig: UiRig) -> None:
 
 
 def test_apply_after_the_confirmation(rig: UiRig, questions: list[str]) -> None:
-    store_profile(rig, flash_count=4, lockout_ms=700, flash_width_us=41)
+    store_profile(rig, flash_count=4, lockout_ms=700, flash_delay_us=-1)
     start(rig, settings(), camera("a"), camera("b"))
     window = shown(rig)
     assert window is not None
-    assert "not sent: 41 is out of the range 1 to 40" in rows(window)["STROBE"][1][3]
+    assert "not sent: -1 is out of the range" in rows(window)["STROBE"][1][3]
     window.apply_button.click()
     (question,) = questions
     # The strobe values are first, in their own group, and the blocked value is named.
     assert question.index("STROBE:") < question.index("flash_count: 8 -> 4")
     assert question.index("flash_count: 8 -> 4") < question.index("Other controller settings:")
-    assert "Not sent (refer to the notes): flash_width_us." in question
+    assert "Not sent (refer to the notes): flash_delay_us." in question
     (sent,) = commands(rig, cmd.ApplySettings)
     assert sent.values == {"flash_count": 4, "lockout_ms": 700}
     assert commands(rig, cmd.SetCameraControls) == []  # after the controller values
@@ -190,7 +190,7 @@ def test_apply_after_the_confirmation(rig: UiRig, questions: list[str]) -> None:
     (controls,) = commands(rig, cmd.SetCameraControls)
     assert (controls.camera, controls.controls) == ("a", {"gain": 3.0})
     found = rows(window)
-    assert [r[0] for r in found["STROBE"]] == ["flash_width_us"]
+    assert [r[0] for r in found["STROBE"]] == ["flash_delay_us"]
     assert found["Other controller settings"][0][3] == "refused: Refused: no."
     assert any("1 not applied: lockout_ms" in m for m in rig.window.messages.entries())
     rig.fake_app.settings["a"]["gain"] = 3.0

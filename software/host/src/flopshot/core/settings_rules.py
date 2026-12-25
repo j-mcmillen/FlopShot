@@ -107,6 +107,7 @@ def plan_settings(
 ) -> SettingsPlan:
     """Which of the wanted values go to the controller."""
     plan = SettingsPlan()
+    out_of_range: dict[str, str] = {}
     for name, value in wanted.items():
         if name not in present:
             plan.problems[name] = NOT_KNOWN_TEXT
@@ -114,10 +115,18 @@ def plan_settings(
             problem = value_problem(value, ranges.get(name))
             if problem:
                 plan.problems[name] = problem
+                out_of_range[name] = problem
             else:
                 plan.send[name] = value
-    # The values are in their ranges, but the firmware can refuse them together: then none of
-    # the group goes, so that the controller does not keep one half of a flash pattern.
+    # The controller must not keep one half of a flash pattern (or of a watch rate). If a value
+    # of the group is not permitted by its range, no changed value of the group goes.
+    for names in (FLASH_RULE, WATCH_RULE):
+        reasons = [f"{n}: {out_of_range[n]}" for n in names if n in out_of_range]
+        for name in names:
+            if reasons and name in plan.send:
+                del plan.send[name]
+                plan.problems[name] = f"goes only together with {'; '.join(reasons)}"
+    # The same if the values are in their ranges, but the firmware refuses them together.
     for names, reason in _broken_rules({**present, **plan.send}).items():
         for name in names:
             if name in plan.send:

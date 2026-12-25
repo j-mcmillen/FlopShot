@@ -53,7 +53,7 @@ def test_a_plan_has_only_values_that_the_controller_can_take() -> None:
     present = cfg.default_settings()
     wanted: dict[str, Any] = {
         "flash_count": 4,
-        "flash_width_us": 41,  # out of its range
+        "mic_wait_ms": -1,  # out of its range
         "flash_delay_us": 200,  # the present value
         "radar_threshold": 8.5,
         "later_setting": 1,
@@ -61,7 +61,7 @@ def test_a_plan_has_only_values_that_the_controller_can_take() -> None:
     plan = plan_settings(present, RANGES, wanted)
     assert plan.send == {"flash_count": 4, "radar_threshold": 8.5}
     assert plan.problems == {
-        "flash_width_us": "41 is out of the range 1 to 40",
+        "mic_wait_ms": value_problem(-1, RANGES["mic_wait_ms"]),
         "later_setting": NOT_KNOWN_TEXT,
     }
 
@@ -80,6 +80,28 @@ def test_values_that_the_firmware_refuses_together_are_not_sent() -> None:
     plan = plan_settings(cfg.default_settings(), RANGES, {"watch_hz": 20, "watch_flash_div": 1})
     assert plan.send == {}
     assert all(cfg.BAD_WATCH_RATE in text for text in plan.problems.values())
+
+
+def test_a_value_out_of_its_range_stops_its_complete_group() -> None:
+    """Review of pull request #467, finding 9: the count and the period went without the width."""
+    plan = plan_settings(
+        cfg.default_settings(),
+        RANGES,
+        {"flash_count": 4, "flash_period_us": 30_000, "flash_width_us": 41, "watch_hz": 5},
+    )
+    assert plan.send == {"watch_hz": 5}  # the other group goes
+    reason = "41 is out of the range 1 to 40"
+    together = f"goes only together with flash_width_us: {reason}"
+    assert plan.problems == {
+        "flash_width_us": reason,
+        "flash_count": together,
+        "flash_period_us": together,
+    }
+    plan = plan_settings(
+        cfg.default_settings(), RANGES, {"watch_hz": 1000, "watch_flash_div": 3, "flash_count": 4}
+    )
+    assert plan.send == {"flash_count": 4}
+    assert "watch_hz: 1000 is out of the range" in plan.problems["watch_flash_div"]
 
 
 def test_the_order_has_no_step_that_the_firmware_refuses() -> None:

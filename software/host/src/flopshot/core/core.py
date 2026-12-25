@@ -175,6 +175,11 @@ APPLY_ARMED_TEXT = (
 APPLY_UNCONFIRMED_TEXT = (
     "The controller did not confirm its arm state yet. Wait, then apply the settings again."
 )
+POSSIBLY_TAKEN_TEXT = "The controller possibly took the value."
+APPLY_RESTART_TEXT = (
+    "The controller restarted while the app sent the settings: it lost the new values. The app "
+    "sends the earlier values of the session again. Compare, then apply the settings again."
+)
 #: A settings command while the port is released: nothing goes to the controller.
 RELEASED_SETTINGS_TEXT = (
     "Not sent: the controller port is released for the firmware update. Change the settings "
@@ -298,9 +303,9 @@ class Core:
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
         self._stale_warned = False
-        # Design 7.2 step 4 after a failed first try: the settings to send at the next clock
-        # measurement or handshake (one more try).
-        self._restore_retry: dict[str, Any] | None = None
+        # Design 7.2 step 4 after a failed first try: send the session settings at the next
+        # clock measurement or handshake (one more try).
+        self._restore_retry = False
 
         # Disk
         self.disk_level: DiskLevel | None = None
@@ -1006,7 +1011,7 @@ class Core:
         # 1. Not armed: the controller is disarmed after a restart.
         self.arm.on_restart()
         self.tee.on_restart()
-        self._restore_retry = None
+        self._restore_retry = False
         # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
         if self.dumps.active:
@@ -1021,7 +1026,7 @@ class Core:
         self._jsonl("controller", "restart", self.boot, dict(item.hello.raw))
         # 4. The settings again, and the session settings back if they differ.
         if self.session_settings is not None:
-            self._submit_restore(dict(self.session_settings), attempt=1)
+            self._submit_restore(attempt=1)
         else:
             self._link_job("get_initial", "get")
         # 6. Tell the user.
@@ -1083,27 +1088,32 @@ class Core:
             self.session_settings = dict(settings)
         self.controls.check_exposures()
 
-    def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
-        # The tee watcher settings are not restored: the tee watcher sends them in IDLE and
-        # before each arm, in the order of the rate rule (contract section 3).
-        wanted = {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
+    def _restore_values(self) -> dict[str, Any]:
+        """The session values that a restore sends now (core thread and link job thread).
+
+        The tee watcher settings are not restored: the tee watcher sends them in IDLE and
+        before each arm, in the order of the rate rule (contract section 3)."""
+        wanted = dict(self.session_settings or {})
+        return {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
+
+    def _submit_restore(self, attempt: int) -> None:
         link = self._link
         if link is not None:
+            # The values of the time when the job runs: a change can be in the queue before it.
             self._link_jobs.submit(
-                "restore", lambda: restore_settings(link, wanted), wanted=wanted, attempt=attempt
+                "restore", lambda: restore_settings(link, self._restore_values()), attempt=attempt
             )
 
     def _retry_restore(self) -> None:
         """Design 7.2 step 4, second try: at the next clock measurement or handshake."""
-        wanted, self._restore_retry = self._restore_retry, None
-        if wanted is not None:
-            self._submit_restore(wanted, attempt=2)
+        if self._restore_retry:
+            self._restore_retry = False
+            self._submit_restore(attempt=2)
 
     def _on_restore(self, done: JobDone) -> None:
         if done.error is not None:
-            wanted = done.data.get("wanted")
-            if done.data.get("attempt") == 1 and isinstance(wanted, dict):
-                self._restore_retry = wanted
+            if done.data.get("attempt") == 1:
+                self._restore_retry = True
                 self.warn(
                     "controller",
                     f"the session settings were not sent again: {done.error}. The app tries "
@@ -1120,7 +1130,12 @@ class Core:
                 self.info("controller", f"setting {name}: {old} -> {new} (session value)")
             else:
                 self.error("controller", f"setting {name} not set again to {new}: {text}")
+        self._emit_settings(result.after, result.ranges, "")
         self.controls.check_exposures()
+        if result.wanted != self._restore_values():
+            # The job of a change ended just before this job, and the core got its result
+            # after this job read the session values: send the new values.
+            self._submit_restore(attempt=int(done.data.get("attempt", 1)))
 
     # ================================================================== cameras and frames
 
@@ -1739,7 +1754,7 @@ class Core:
         self.controller_settings = dict(reply.ack.settings)
         if self.session_settings is None:
             self.session_settings = dict(reply.ack.settings)
-        self._emit_settings(reply, "")
+        self._emit_reply(reply, "")
         self.arm.publish()
         self.controls.check_exposures()
 
@@ -1785,7 +1800,7 @@ class Core:
             self.warn("controller", f"the settings were not read after 'set': {why}")
             self.controls.check_exposures()
             return
-        self._emit_settings(get, set_reply.text if set_reply is not None else "")
+        self._emit_reply(get, set_reply.text if set_reply is not None else "")
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
 
@@ -1814,12 +1829,19 @@ class Core:
             self._emit_applied(reason, _not_sent(values, reason))
             return
 
+        boot = self.boot
+
         def cancel() -> str:
-            return "The session ends." if self.ending else self._not_idle_text()
+            if self.ending:
+                return "The session ends."
+            return APPLY_RESTART_TEXT if self.boot != boot else self._not_idle_text()
 
         lock = self.tee.firmware_lock
         self._link_jobs.submit(
-            "settings_apply", lambda: apply_settings(link, values, cancel, lock), values=values
+            "settings_apply",
+            lambda: apply_settings(link, values, cancel, lock),
+            values=values,
+            boot=boot,
         )
 
     def _on_settings_applied(self, done: JobDone) -> None:
@@ -1828,7 +1850,12 @@ class Core:
             self._emit_applied(reason, _not_sent(done.data.get("values") or {}, reason))
             return
         result: ApplyResult = done.result
-        self.controller_settings = result.after
+        if done.data.get("boot") != self.boot:
+            # The link gives the restart before the answers that come after it. Thus the core
+            # knows here each restart before the last answer, also one that ``cancel`` missed.
+            result = _after_restart(result)
+        else:
+            self.controller_settings = result.after
         for outcome in result.outcomes:
             old, new = result.before.get(outcome.name), result.after.get(outcome.name)
             if outcome.state == "set" and old != new:
@@ -1836,14 +1863,16 @@ class Core:
         if result.get_reply is None:
             self.warn("controller", f"the settings were not read after 'set': {result.get_error}")
         else:
-            self._emit_settings(result.get_reply, "")
-        self._emit_applied(result.stopped, result.outcomes)
+            self._emit_reply(result.get_reply, "")
+        self._emit_applied(result.stopped, result.outcomes, result.known)
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
 
-    def _emit_applied(self, text: str, outcomes: tuple[out.SettingOutcome, ...]) -> None:
+    def _emit_applied(
+        self, text: str, outcomes: tuple[out.SettingOutcome, ...], values_known: bool = True
+    ) -> None:
         ok = not text and all(o.state == "set" for o in outcomes)
-        self.emit(out.SettingsApplied(self.clock.now_ns(), ok, text, outcomes))
+        self.emit(out.SettingsApplied(self.clock.now_ns(), ok, text, outcomes, values_known))
 
     def _session_setting(self, name: str, new: object, old: object) -> None:
         """A controller setting of the session changed: design 7.2 step 4 restores it."""
@@ -1852,14 +1881,14 @@ class Core:
         self.session_settings[name] = new
         self._jsonl("settings", "controller", name, old, new)
 
-    def _emit_settings(self, reply: Reply, text: str) -> None:
+    def _emit_reply(self, reply: Reply, text: str) -> None:
+        self._emit_settings(reply.ack.settings or {}, reply.ack.ranges, text)
+
+    def _emit_settings(
+        self, values: dict[str, Any], ranges: dict[str, Any] | None, text: str
+    ) -> None:
         self.emit(
-            out.ControllerSettings(
-                self.clock.now_ns(),
-                dict(reply.ack.settings or {}),
-                setting_ranges(reply.ack.ranges),
-                text,
-            )
+            out.ControllerSettings(self.clock.now_ns(), dict(values), setting_ranges(ranges), text)
         )
 
     def _reconnect(self, target: str) -> None:
@@ -2128,6 +2157,8 @@ class RestoreResult:
     before: dict[str, Any]
     after: dict[str, Any]
     changes: list[tuple[str, Any, Any, bool, str]]  # name, old, new, ok, text
+    wanted: dict[str, Any]
+    ranges: dict[str, Any] | None
 
 
 def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
@@ -2148,7 +2179,7 @@ def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
         changes.append((name, before.get(name), value, set_reply.ok, set_reply.text))
         if set_reply.ok:
             after[name] = value
-    return RestoreResult(before, after, changes)
+    return RestoreResult(before, after, changes, wanted, reply.ack.ranges)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2188,6 +2219,26 @@ class ApplyResult:
     stopped: str = ""
     get_reply: Reply | None = None
     get_error: str = ""
+    restarted: bool = False
+
+    @property
+    def known(self) -> bool:
+        """The app knows the values that the controller has after the job."""
+        return self.get_reply is not None and not self.restarted
+
+
+def _after_restart(result: ApplyResult) -> ApplyResult:
+    """The controller restarted during the job. Only a value that the app never sent because of
+    its own problem keeps its result; the app does not know the others."""
+    outcomes = tuple(
+        o
+        if o.state == "not_sent" and o.text != result.stopped
+        else out.SettingOutcome(o.name, o.value, "not_known", APPLY_RESTART_TEXT)
+        for o in result.outcomes
+    )
+    return dataclasses.replace(
+        result, outcomes=outcomes, stopped=APPLY_RESTART_TEXT, restarted=True
+    )
 
 
 def _not_sent(values: dict[str, Any], reason: str) -> tuple[out.SettingOutcome, ...]:
@@ -2201,8 +2252,11 @@ def apply_settings(
     (``ApplySettings``, issue #427). Link job thread. Only ``get`` and ``set`` go.
 
     ``cancel`` gives the reason to stop, or an empty text. It is examined before each ``set``,
-    with ``lock``: an arm job from IDLE takes the same lock for the tee watcher settings before
-    its arm command. Thus no ``set`` of this job goes after that arm command.
+    with ``lock``. What the lock covers: ``Ready`` from IDLE with protocol 3 or later. That arm
+    job takes the same lock for the tee watcher settings before its arm command, thus no
+    ``set`` of this job goes after that arm command. The lock does not cover a bench arm or an
+    arm with protocol 2: these jobs do not take it. For them there is only the check before
+    each ``set``, and at most one ``set`` can go after the arm command.
     """
     reply = link.request("get")
     if not reply.ok or reply.ack.settings is None:
@@ -2248,8 +2302,12 @@ def apply_settings(
     except LinkError as exc:
         get_error = str(exc)
     if unknown is not None:
-        taken = get_reply is not None and same_value(after.get(unknown), wanted[unknown])
-        results[unknown] = ("set", "") if taken else ("refused", stopped)
+        if get_reply is None:
+            results[unknown] = ("not_known", f"{stopped}. {POSSIBLY_TAKEN_TEXT}")
+        elif same_value(after.get(unknown), wanted[unknown]):
+            results[unknown] = ("set", "")
+        else:
+            results[unknown] = ("refused", stopped)
     for name, (state, _text) in list(results.items()):
         if state == "set" and not same_value(after.get(name), wanted[name]):
             results[name] = ("refused", f"the controller has {after.get(name)} after 'set'")

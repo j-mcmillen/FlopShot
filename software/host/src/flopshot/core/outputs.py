@@ -136,8 +136,10 @@ class ControllerSettings:
 
 
 #: "set": the controller has the value. "refused": the controller did not take it. "not_sent":
-#: the app did not send it.
-SettingState = Literal["set", "refused", "not_sent"]
+#: the app did not send it. "not_known": the app does not know which value the controller has (no
+#: answer to ``set`` and to the last ``get``: the controller possibly took the value; or the
+#: controller restarted during the job).
+SettingState = Literal["set", "refused", "not_sent", "not_known"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,12 +156,18 @@ class SettingOutcome:
 class SettingsApplied:
     """The answer to ``ApplySettings``. ``ok``: the controller has each value that was
     requested. ``text``: why the core stopped or sent nothing (else empty). A
-    ``ControllerSettings`` with the values of the last ``get`` comes before it."""
+    ``ControllerSettings`` with the values of the last ``get`` comes before it.
+
+    ``values_known`` False: the last ``get`` had no answer, or the controller restarted during
+    the job. The values of an earlier ``ControllerSettings`` are possibly wrong: send
+    ``ReadSettings``. After a restart, a ``ControllerSettings`` also comes when the core sent
+    the session values again."""
 
     t_ns: int
     ok: bool
     text: str
     outcomes: tuple[SettingOutcome, ...] = ()
+    values_known: bool = True
 
 
 @dataclass(frozen=True, slots=True)
