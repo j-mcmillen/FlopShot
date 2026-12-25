@@ -23,7 +23,6 @@ from typing import Any, Literal
 
 from flopshot.core.checks import is_real_shot
 from flopshot.output.opengolfsim import (
-    CLOSED_REASON,
     DEFAULT_HOST,
     DEFAULT_MAX_QUEUE,
     DEFAULT_PORT,
@@ -31,6 +30,8 @@ from flopshot.output.opengolfsim import (
     DEVICE_READY,
     OpenGolfSimOutput,
     OpenGolfSimShot,
+    SendKind,
+    SendResult,
     validate_endpoint,
 )
 from flopshot.output.shotvalues import (
@@ -255,15 +256,23 @@ class OpenGolfSimShotOutcome:
     degrees, rpm), after the rule of the values (for example HLA 0 or the default spin).
     ``record``: the record number, None for the test shot. ``test_number``: the number of the
     test shot in the bridge (1, 2, ...), 0 for a record. ``notes``: the notes of this shot.
-    ``sent``: the output wrote the shot. ``outcome``: the status text of the output for this
-    shot, for example ``"sent: shot echoed"`` or ``"send failed (not sent): timed out"``."""
+    ``result``: the ``SendResult`` of this shot, from the output or from the bridge.
+    ``sent``: the output wrote the shot. ``outcome``: the text of the result, for example
+    ``"sent: shot echoed"`` or ``"send failed (not sent): timed out"``."""
 
     shot: OpenGolfSimShot
     record: int | None
     notes: tuple[str, ...]
-    sent: bool
-    outcome: str
+    result: SendResult
     test_number: int = 0
+
+    @property
+    def sent(self) -> bool:
+        return self.result.sent
+
+    @property
+    def outcome(self) -> str:
+        return self.result.text
 
     @property
     def is_test_shot(self) -> bool:
@@ -334,10 +343,8 @@ class _Pending:
     notes: tuple[str, ...]
     test_number: int = 0
 
-    def outcome(self, sent: bool, text: str) -> OpenGolfSimShotOutcome:
-        return OpenGolfSimShotOutcome(
-            self.shot, self.record, self.notes, sent, text, self.test_number
-        )
+    def outcome(self, result: SendResult) -> OpenGolfSimShotOutcome:
+        return OpenGolfSimShotOutcome(self.shot, self.record, self.notes, result, self.test_number)
 
 
 class OpenGolfSimBridge:
@@ -467,7 +474,7 @@ class OpenGolfSimBridge:
             max_queue=cfg.max_queue,
             on_status=lambda text: self._handle_output_status(text, gen),
             on_event=lambda event: self._handle_output_event(event, gen),
-            on_shot_status=lambda token, text: self._handle_shot_status(token, text, gen),
+            on_shot_status=lambda token, result: self._handle_shot_status(token, result, gen),
         )
         with self._lock:
             if gen != self._generation or self._closed or self._closing:
@@ -635,7 +642,9 @@ class OpenGolfSimBridge:
             if not self._config.enabled or self._output is None:
                 self._last_error = "OpenGolfSim output is disabled."
                 self._text = self._last_error
-                self._last_test_shot = pending.outcome(False, "not sent: output is disabled")
+                self._last_test_shot = pending.outcome(
+                    SendResult(SendKind.NOT_SENT, "not sent: output is disabled")
+                )
                 snap = self._snapshot_locked()
                 out = None
             else:
@@ -653,7 +662,9 @@ class OpenGolfSimBridge:
         except Exception as exc:
             with self._lock:
                 self._pending_records.pop(token, None)
-                self._last_test_shot = pending.outcome(False, f"not queued: {exc}")
+                self._last_test_shot = pending.outcome(
+                    SendResult(SendKind.NOT_SENT, f"not queued: {exc}")
+                )
             msg = f"OpenGolfSim test shot not queued: {exc}"
             self._record_error(msg)
             self._emit_message("warning", msg)
@@ -716,7 +727,7 @@ class OpenGolfSimBridge:
                 rec = entry.record
                 prefix = f"OpenGolfSim record {rec}" if rec is not None else "OpenGolfSim"
                 if rec is None:
-                    self._last_test_shot = entry.outcome(False, text)
+                    self._last_test_shot = entry.outcome(SendResult(SendKind.FAILED, text))
                 texts.append(
                     f"{prefix}: {text}. FlopShot does not know if OpenGolfSim got this shot."
                 )
@@ -836,7 +847,7 @@ class OpenGolfSimBridge:
         if level is not None:
             self._emit_message(level, emit_msg)
 
-    def _handle_shot_status(self, token: object, text: str, generation: int) -> None:
+    def _handle_shot_status(self, token: object, result: SendResult, generation: int) -> None:
         """The one outcome of the shot ``token`` (``on_shot_status`` of the output).
 
         The token gives the record (not the place in a list): each record gets exactly one
@@ -854,11 +865,11 @@ class OpenGolfSimBridge:
             rec, notes = entry.record, entry.notes
             prefix = f"OpenGolfSim record {rec}" if rec is not None else "OpenGolfSim"
             current = generation == self._generation
-            sent = text.startswith("sent")
+            text = result.text
             if current and rec is None:
-                self._last_test_shot = entry.outcome(sent, text)
+                self._last_test_shot = entry.outcome(result)
             level: MessageLevel
-            if sent:
+            if result.kind is SendKind.SENT:
                 # The notes of the rule of the values go into the text and the message.
                 tail = "".join(f"; {note}" for note in notes)
                 msg = f"{prefix}: {text}{tail}."
@@ -867,26 +878,27 @@ class OpenGolfSimBridge:
                     self._connected = True if self._config.persistent else self._connected
                     self._state = "sent"
                     self._notes = notes
-                    self._last_sent_shot = entry.outcome(True, text)
+                    self._last_sent_shot = entry.outcome(result)
                     if rec is not None:
                         self._last_sent_record = rec
                     self._text = msg
-            elif text.startswith("send failed"):
-                msg = f"{prefix}: {text}."
-                # A shot that is not written because the user turned the output off or
-                # changed it: information, not a fault.
-                level = "info" if text.endswith(CLOSED_REASON) else "warning"
-                if current:
-                    if "(not sent)" in text and self._config.persistent:
-                        self._connected = False
-                    self._state = "error"
-                    self._text = msg
-                    self._last_error = msg
-            else:  # "send warning: queue full, ...": the shot is not sent
+            elif result.kind is SendKind.DROPPED:
                 msg = f"{prefix}: {text} (not sent)."
                 level = "warning"
                 if current:
                     self._text = msg
+            else:
+                msg = f"{prefix}: {text}."
+                # A shot that is not written because the user turned the output off or
+                # changed it: information, not a fault.
+                level = "info" if result.kind is SendKind.CLOSED else "warning"
+                if current:
+                    no_connection = result.kind in (SendKind.NOT_SENT, SendKind.CLOSED)
+                    if no_connection and self._config.persistent:
+                        self._connected = False
+                    self._state = "error"
+                    self._text = msg
+                    self._last_error = msg
             snap = self._snapshot_locked() if current else None
         if snap is not None:
             self._emit_status(snap)
