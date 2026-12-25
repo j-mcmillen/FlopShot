@@ -34,7 +34,7 @@ The short result:
 
 1. **The export from R-Cloud is the best candidate, but it is not sure that it exists for the account of the owner.** Rapsodo contradicts itself (section 4.1). A public program of November 2026 reads such an export. Its column list has 14 of the 15 fields of `reference.json`, but no time for each shot.
 2. **Bluetooth and screen reading exist only as programs of other persons.** The terms of Rapsodo have sentences that appear to forbid the two methods (section 7).
-3. **Firmware 6.0.6 of 21 December 2026 changes the situation.** It cannot be undone (section 3.3). No public report about a connector with this firmware was found.
+3. **Firmware 6.0.6 of 21 December 2026 changes the situation.** It cannot be undone (section 3.3). No public report about a connector with this firmware was found. This document gives no recommendation about the installation: the owner decides (step 17).
 4. Until the check list is done, typing after each shot is the only method that is known to be possible.
 
 ## 3. The conditions
@@ -68,10 +68,12 @@ These conditions apply to more than one method. All the facts are from Rapsodo.
 
 The page of the updates of Rapsodo [S4] gives firmware 6.0.6 for the MLM2PRO, with the date 12/21/2026. Four facts are important:
 
-- **The update cannot be undone.** "After updating, the MLM2PRO works with the Rapsodo Golf App and the Rapsodo PC App. It no longer connects to the MLM2PRO App, and the update can't be reversed." The same page tells in a note: "Firmware 6.0.9 and later versions don't work with the legacy MLM2PRO App." The page gives the two numbers 6.0.6 and 6.0.9. Which one is correct was not found.
+- **The update cannot be undone.** "After updating, the MLM2PRO works with the Rapsodo Golf App and the Rapsodo PC App. It no longer connects to the MLM2PRO App, and the update can't be reversed." The same page tells in a note: "Firmware 6.0.9 and later versions don't work with the legacy MLM2PRO App." The page gives the two numbers 6.0.6 and 6.0.9. Which one is correct was not found (steps 2 and 3).
 - **The connection changed.** "Session Encryption - The connection between the app and the device uses a new encryption key every session." If this applies also to the Bluetooth connection of a connector was not found. The connectors of section 5 are older than this firmware.
-- **Partner programs.** The note tells "your MLM2PRO connects only to the Rapsodo Golf App and Rapsodo PC App". But the list of the same firmware has a correction for partner programs: "Shots keep coming through after the first one when a golfer switches from the Rapsodo app to a third-party app." Thus the partner programs probably continue to operate. The check list examines this (step 14).
-- **The values can change.** The list tells "Ball speed no longer reads low on some full swings." The new app 2.2.1 of the same day tells "Ball physics have been updated." Thus the versions of the firmware and of the app are important for each session with reference data. The file has a field for each of the two (`device`).
+- **Partner programs.** The page has two texts that do not agree. The note tells: "After updating, your MLM2PRO connects only to the Rapsodo Golf App and Rapsodo PC App. Updates can't be undone." The list of the same firmware has a correction for partner programs: "Shots keep coming through after the first one when a golfer switches from the Rapsodo app to a third-party app." If the partner programs operate with this firmware was not found (steps 2 and 18).
+- **The values can change.** The list tells "Ball speed no longer reads low on some full swings." The new app 2.2.1 of the same day tells "Ball physics have been updated." Thus the two versions are important for each session with reference data. The file has a field for each of them (`device`).
+
+Rapsodo gives this advice for an update: "It is recommended to sync your data to the cloud before updating just in case." [S1] What the owner can lose by the update and by a wait is in section 9, part 5.
 
 The legacy app 2.26.0 has the mark "(FINAL VERSION)" on the same page.
 
@@ -94,9 +96,9 @@ The sources do not agree.
 | Another person, a guide [S14] | 3 August 2026 | "we found no recent forum or Reddit report of anyone actually exporting a CSV from R-Cloud" |
 | Another person, a program that reads the export [S15] | November 2026 | "Imports Rapsodo MLM2PRO session CSVs exported from R-Cloud". The example of a file name is `session-range-2026-10-12.csv`. |
 
-**What this shows.** The answers of the FAQ are possibly only about the app, and the product page is about R-Cloud. This is an assumption. The program [S15] is the newest sign that the export exists. Its README tells of tests with "real exports", and it knows a column of the club data that no other source gives. It is not a proof for the account of the owner. The check list decides (steps 9 to 12).
+**What this shows.** The answers of the FAQ are possibly only about the app, and the product page is about R-Cloud. This is an assumption. The program [S15] is the newest sign that the export exists. Its README tells of tests with "real exports", and it knows a column of the club data that no other source gives. It is not a proof for the account of the owner. The check list examines this (steps 5 and 9 to 12).
 
-The page of the plans tells of a function "Session Detail" with the mark "Coming Soon" [S3]. What it is was not found.
+The page of the plans tells of a function "Session Detail" with the mark "Coming Soon" [S3]. What it is was not found (step 3).
 
 ### 4.2 The data
 
@@ -299,95 +301,177 @@ The fields of `reference.json` in the public sources:
 
 1. Type the values, as issue #140 does it. Use the first middle way of section 8.2 if the time is too long.
 2. Do the check list. If R-Cloud has the export (steps 9 to 12), use method A for issue #142, with one typed value for each shot (section 8.2, item 3).
-3. Do not build method B or C. The terms appear to forbid them, Rapsodo can stop them with each update, and they give fewer values than the export. Change this only if Rapsodo agrees in writing (step 16).
-4. Do not buy a partner program only for this. If the owner has one, method D is the second choice for the measured ball values.
+3. Do not build method B or C. The terms appear to forbid them, Rapsodo can stop them with each update, and they give fewer values than the export. Change this only if Rapsodo agrees in writing (step 2).
+4. Do not buy a partner program only for this. If the owner has one, method D is the second choice for the measured ball values. If this method operates with firmware 6.0.6 is not known (section 3.3).
+
+This recommendation does not include the firmware update. The owner decides about it in step 17.
 
 ## 9. Check list for the owner
 
-These steps use the real device, the phone or tablet, and the account of the owner. Each step uses only functions that Rapsodo gives. Do not install a connector. Do not mirror the screen and do not use a program or a script to read the app or R-Cloud. Write the values by hand.
+These steps use the real device, the phone or tablet, and the account of the owner. Each step uses only functions that Rapsodo or a partner gives. No step compares the MLM2PRO with FlopShot. Do not install a connector. Do not mirror the screen. Do not use a program or a script to read the app or R-Cloud. Write the values by hand.
 
-Write the answers in a comment of issue #141. Do not write the name, the e-mail address, the account name or the serial number. A file of an export possibly has the name of the user in the first line (section 4.2): do not put a real file on GitHub before you removed it.
+Write the answers in a comment of issue #141. Do not write the name, the e-mail address, the account name or the serial number. The steps ask for names of columns, units and signs, not for the values of your shots. Section 7 gives the sentences of the terms about information for third parties: you decide what you publish.
 
-Do part 1 before you install an update.
+A file of an export possibly has the name of the user in the first line (section 4.2). Do not put a real file on GitHub before you removed the name.
+
+**Do not install a firmware update before step 17.** The steps 1 to 16 examine the state before the update, and the update cannot be undone. If the device already has firmware 6.0.6 or a later version, do all the steps with it, but not steps 17 and 18. If the app does not permit a session without the update, write this down and go to step 17 first.
 
 ### Part 1: before the first session
 
 | Step | Do this | Write down | Question that it answers |
 | --- | --- | --- | --- |
-| 1 | Before you update something, find the firmware version. The FAQ tells for the new app: "Settings → App Settings: your app and firmware versions are at the bottom" [S1]. In the legacy app it is on the page of the device. | The app that you use, its version, and the firmware version | 3.3: which connection the device has |
-| 2 | If the app offers a firmware update, read its text first. The update to 6.0.6 cannot be undone (section 3.3). Decide if you install it. Recommendation: install it, because it corrects the ball speed and the legacy app has its final version. The connectors are not a reason to wait (section 8.4). | The version that the app offers; if the app permits a session without the update; your decision | 3.3 |
-| 3 | Open the terms of use and the licence agreement in the app and on the page [S6]. Search for "screen scraping", "benchmarking", "export" and "third parties". | The date of the text, if there is one. Each difference from section 7. | 7: is the text for your account the same |
-| 4 | Look at the plan of your account in the app, but do not start the trial before step 5 is done. The trial starts with the checkout, and it cannot be paused. Start it only when you have the time for parts 2 to 4. It renews automatically: note the last day to cancel, if you do not want the membership. | The plan, the length and the end of the trial, the price | 3.2 |
-| 5 | Without a membership (before the trial): hit 3 shots in the practice mode, which is free [S1]. Wait for the upload. Sign in to R-Cloud (`https://golf-cloud.rapsodo.com`) with the browser of a PC. Look if the session and an export function are there. Then start the trial or the membership. | R-Cloud opens without a membership: yes or no. Export function: yes, no or locked. | 3.2 and 4.3: which plan has the export |
+| 1 | Find the versions. In the new app: "Settings → App Settings: your app and firmware versions are at the bottom" [S1]. In the legacy app, the version is on the page of the device. For a new device, connect it one time first. The facts for this step are below this table. | The app that you use, its version, and the firmware version. If the app offers an update: the version and its text. If the app operates without the update. | 3.3: which firmware the device has, and if the new app operates with it |
+| 2 | **You can do this step or not do it. You decide.** Send the questions below to the support of Rapsodo. Read the effects first: they are before the text. An answer takes time, thus the step is early. | If you sent it, with the date. The answer, with its date. Do not publish the name of the person. | 3.3, 4.1, 5.1 and 7 |
+| 3 | Read the public pages again: the terms [S6], the licence agreement in the app, the plans [S3] and the updates [S4]. Look at the issue lists of [S17] and [S20] for a report about your firmware. If you have E6 CONNECT, look for its help about an export. | The date of the terms, if there is one, and each difference from section 7. What "Session Detail" is, if the page tells it. If the page now gives one number for the firmware limit. Reports about connectors. | 7, 4.1, 3.3 and 6.2 |
+| 4 | Look at the plan of your account in the app. Do not start the trial before step 5 is done. The trial starts with the checkout, and it cannot be paused. Start it only when you have the time for the parts 2 to 4. It renews automatically: note the last day to cancel. | The plan, the length and the last day of the trial, the price | 3.2 |
+| 5 | Without a membership (before the trial): hit 3 shots in the practice mode, which is free [S1]. Wait for the upload. Sign in to R-Cloud (`https://golf-cloud.rapsodo.com`) with the browser of a PC. Look if the session and an export function are there. Then start the trial or the membership, if you want it. | R-Cloud opens without a membership: yes or no. The session is there: yes or no. Export function: yes, no or locked. | 3.2 and 4.3: does R-Cloud need a membership, and which plan has the export |
+
+The facts for step 1:
+
+- "The firmware version appears after a device has been connected at least once." [S1]
+- "The first connection must be made over a Wi-Fi network with internet access (Local Network). This activates your device." The app possibly asks you to register the device to your account [S1]. These sentences are in the general part of the FAQ about the new app.
+- Two apps exist. Rapsodo tells that the new app is "Available for both MLM2PRO and MLM2XPRO launch monitors" [S32]. The legacy app has the mark "(FINAL VERSION)" and does not connect to a device with firmware 6.0.6 [S4]. Thus a device with firmware 6.0.6 needs the new app.
+- Which app a device with an older firmware needs was not found. Try the new app first, because it is the app of the other steps. Install the legacy app only if the new app does not operate with the device.
+
+#### The question to Rapsodo (step 2)
+
+Effects that you must know before you send it:
+
+- Rapsodo then knows, from your account or your address, that you compare the values of the MLM2PRO with a different device. It also knows that you ask about a program that reads the screen.
+- The terms tell in section 10: "We may change, suspend, or discontinue your access to the System or any parts thereof at any time, with or without notice, if we, in our sole discretion, determine that" one of four cases is true. The first case is that "you or any of your Registered Users are or have been in violation of these Terms" [S6].
+- Rapsodo can answer "no" to question 4 or 5. Then the owner has a decision to make about the milestone.
+- Device logs can go with the message from the new app: "Connect your device first if you want your device logs included." [S1] The PC app adds data without a question: "Your app version, device details and connection status are added to your request automatically." [S1]
+- If you do not send it, the questions stay open. You can also send only some of the questions.
+
+The new app has the function in "Settings → App Settings → Contact Support" [S1]. The page of Rapsodo for contact has a form [S1].
+
+The text:
+
+> I own an MLM2PRO. I develop a launch monitor as an open-source project. I want to compare its values with the values of my MLM2PRO for my own shots.
+>
+> 1. Can I export the data of a session as a CSV file from R-Cloud? Your FAQ tells that there is no export, and your product page tells "data export". Which plan do I need for R-Cloud and for the export? If there is no export, how can I get my shot data as a file?
+> 2. Does the file have a time for each shot?
+> 3. Is there an official interface (API or SDK) for my own program to receive my own shots?
+> 4. Do your terms permit that I compare the values of the MLM2PRO with a different device, and that I publish the differences?
+> 5. Do your terms permit that my own program reads the numbers from the screen of your app?
+> 6. Your page of the updates gives firmware 6.0.6 and firmware 6.0.9 for the end of the connection to the MLM2PRO App. Which number is correct?
+> 7. Do GSPro, E6 CONNECT and Awesome Golf operate with an MLM2PRO that has this firmware?
 
 ### Part 2: one test session with a list on paper
 
 | Step | Do this | Write down | Question that it answers |
 | --- | --- | --- | --- |
 | 6 | Look at the settings of the app: the unit system, the ball type, net or range. Set the ball type to RPT for the RPT balls. | Each setting and the units that you can select for the speed, the distance and the apex | 4.2: the units of the file |
-| 7 | Select the net setting and hit into a net. Hit 10 shots with an RPT ball, and then 5 shots with a normal ball and the correct ball type. Use two clubs. Try to have shots that start left and right and that curve left and right. After each shot, write the time of a clock with seconds and all the values, as the screen shows them. If the device does not read a shot, write "no reading" with the time. | For each value: the number of digits, the unit, and a minus sign or the letter L or R. What the spin fields show with a normal ball. What the app shows for a shot without a reading. The number of values that you see at the same time. The time between the shot and the numbers. | 6.1 and the open signs of section 5.10.6 of the format |
-| 8 | End the session. Open the session history of the app (in the new app: "Activity"). Compare five shots with your list. | If each shot has all 15 values. If each shot has a number or a time, and if the time has seconds. If the shots without a reading are there. If a value is different from your list. If you can type from this page more quickly than after each shot. | 8.2, item 2 |
+| 7 | Select the net setting and hit into a net. Hit 10 shots with an RPT ball. Then hit 5 shots with a normal ball and the correct ball type. Use two clubs. Try to have shots that start and curve to the two sides. After each shot, write the time of a clock with seconds and all the values, as the screen shows them. If the device does not read a shot, write "no reading" with the time. | For each value: the digits, the unit, and a minus sign or the letter L or R. If "Shot Type" is there. The spin fields with a normal ball. What the app shows for a shot without a reading ("Invalid Shot", "-" or nothing). The number of values that you see at the same time. The time between the shot and the numbers. | 3.1, 3.2, 6.1 and the open signs of section 5.10.6 of the format |
+| 8 | End the session. Open the session history of the app (in the new app: "Activity"). Compare five shots with your list. **Compare the carry of all the shots.** | If each shot has all 15 values. If each shot has a number or a time, and if the time has seconds. If the shots without a reading are there. If the carry or a different value is not the same as on your list. If you can type from this page more quickly than after each shot. | 8.2, items 2 and 3 |
 
-### Part 3: the export
+### Part 3: R-Cloud, the export and the table
 
 | Step | Do this | Write down | Question that it answers |
 | --- | --- | --- | --- |
-| 9 | Wait until the app shows that the session is uploaded. Open the session in R-Cloud, with the membership or the trial. Look for a function to export data (not videos) on the list of the sessions, on the page of the session and in each menu. | The exact words and the position of the function. If there is none: "no export", with the date and the plan. Then go to step 13. | 4.1: does the export exist |
-| 10 | Use the function by hand one time. Keep the original file. Open a copy in a text editor. | The file name, the file type, the first lines without your name, all the column names in their sequence, the separator, the decimal sign, and lines that are not shots (for example averages) | 4.2 |
-| 11 | Compare the file with your list from step 7, shot for shot. | For each column: the unit against the screen, the sign against the screen (left, right, up, down), the digits, and how an empty value looks (empty, 0, "-"). If a column or a line has a time for each shot, and its resolution and time zone. If the shots without a reading are there. If the sequence is the same. What "Club Data Est Type" contains, if it is there. | 4.2, 4.3: the match and the signs |
-| 12 | Change the unit system in the app and export the same session again. Then delete one test shot in R-Cloud or in the app, if the page has this function, and export again. | If the numbers change with the unit system. If the shot numbers move after the deletion. If the new file has the same name. | 4.2: is the unit fixed; 4.3 |
+| 9 | Wait until the app shows that the session is uploaded. Open the session in R-Cloud, with the membership or the trial. Look for a function to export data (not videos). Look on the list of the sessions, on the page of the session and in each menu. | The exact words and the position of the function. If there is none: "no export", with the date and the plan. Then go to step 13. | 4.1: does the export exist |
+| 10 | Use the function by hand one time. **Give the file a new name immediately:** all the exports of one day possibly have the same name [S15]. Keep the original file. Open a copy in a text editor. | The first name of the file and the file type. The first lines without your name. All the column names in their sequence. The separator and the decimal sign. Lines that are not shots (for example averages). | 4.2 |
+| 11 | Compare the file with your list from step 7, shot for shot. **Compare the carry of all the shots.** | For each column: the unit, the sign (left, right, up, down) and the digits against the screen, and how an empty value looks (empty, 0, "-"). If there is a time for each shot, and its resolution and time zone. If the shots without a reading are there. If the sequence and the carry are the same. What "Club Data Est Type" contains, if it is there. | 4.2, 4.3 and 8.2, item 3: the match and the signs |
+| 12 | Change the unit system in the app and export the same session again. Then delete one test shot in R-Cloud or in the app, if the page has this function, and export again. Give each file a new name immediately. | If the numbers change with the unit system. If the shot numbers move after the deletion. If each new file had the same name. | 4.2: is the unit fixed; 4.3 |
+| 13 | Do this with or without an export. Look at the table of the shots on the page of the session in R-Cloud. Do not use a program or a script to copy it. | All the column names in their sequence, with the units and the signs. If each shot has a number or a time. If the shots without a reading are there. If the carry is the same as on your list. | 8.2, item 4: can a person copy the table |
 
 ### Part 4: the partner programs
 
 | Step | Do this | Write down | Question that it answers |
 | --- | --- | --- | --- |
-| 13 | Open the tab "Play" and look at the list "3rd Party". Do not connect a program that you do not have. | All the names of the list. If OpenGolfSim is there. Each text about other programs, the membership and the 24 hours. | 5.1 |
-| 14 | Only if you have a licence or a free version of a partner program: authorise it in the Rapsodo app, connect it as its guide tells, and hit 5 shots. Keep your list on paper. | What the Rapsodo app shows during the connection. If it can stay open. If the shots are later in R-Cloud. If the connection operates with your firmware. | 3.3, 5.3, 6.2 |
-| 15 | Only after step 14: export the session of the partner program with its own function. | The column names, the units, a time for each shot, and if the carry is the same as the carry of Rapsodo in R-Cloud | 6.2: the source of the distances |
+| 14 | Open the tab "Play" and look at the list "3rd Party". Do not connect a program that you do not have. | All the names of the list. If OpenGolfSim is there. Each text about other programs, the membership and the 24 hours. | 5.1 |
+| 15 | Only if you have a licence or a free version of a partner program: authorise it in the Rapsodo app and connect it as its guide tells. Hit 5 shots. Keep your list on paper. | What the Rapsodo app shows during the connection. If it can stay open. If the shots are later in R-Cloud. If the connection operates with your firmware (write the version). | 3.3, 5.3, 6.2 |
+| 16 | Only after step 15: export the session of the partner program with its own function. | The column names, the units and a time for each shot. If a shot without a reading is there. If the carry is the same as the carry of Rapsodo in R-Cloud. | 6.2: the source of the distances |
 
-### Part 5: the question to Rapsodo
+### Part 5: the decision about the firmware
 
 | Step | Do this | Write down | Question that it answers |
 | --- | --- | --- | --- |
-| 16 | Send the questions below to the support of Rapsodo (in the new app: "Settings → App Settings → Contact Support" [S1]). | The answer, with its date. Do not publish the name of the person. | 5.1 and 7 |
+| 17 | Read the facts below this table. **Decide if and when you install the firmware update. The owner decides: this document gives no recommendation.** Before an update, wait until all the sessions are uploaded. If there is an export, also export the sessions that you need. | Your decision, the date, and the version that the app offers | 3.3 |
+| 18 | Only after an update: do steps 1, 7 and 8 again with 5 shots. If you did steps 9 to 11 or steps 15 and 16, do them again with these shots. | The new versions. If the partner program connects. Each difference in the screen, the history and the files. | 3.3, 4.2 and 6.2 |
 
-The text for step 16:
+The facts for step 17. The words of Rapsodo for this firmware are in section 3.3.
 
-> I own an MLM2PRO. I develop a launch monitor as a private open-source project, and I want to compare its values with the values of my MLM2PRO for my own shots.
->
-> 1. Can I export the data of a session as a CSV file from R-Cloud? Which plan do I need? Your FAQ tells that there is no export, and your product page tells "data export".
-> 2. Does the file have a time for each shot?
-> 3. Is there an official interface (API or SDK) for my own program to receive my own shots?
-> 4. Do your terms permit that I compare the values of the MLM2PRO with a different device, and that I publish the differences?
-> 5. Do your terms permit that my own program reads the numbers from the screen of your app?
+What you can lose by the update:
+
+- **The way back.** "Updates can't be undone." [S4]
+- **The legacy app.** The device "no longer connects to the MLM2PRO App" [S4].
+- **Possibly the partner programs (method D).** The note tells that the device "connects only to the Rapsodo Golf App and Rapsodo PC App" [S4]. A correction for "Third-Party Apps" in the same firmware is a sign against this. Which text is correct was not found.
+- **Possibly the connectors of other persons (method B).** The same note, and the "Session Encryption", are signs for this [S4]. A report about a connector with this firmware was not found.
+- **Equal conditions for the reference data.** Sessions before and after the update have different firmware (section 3.3).
+- **Data on the phone.** Rapsodo tells: "firmware updates do not erase your session or account data. It is recommended to sync your data to the cloud before updating just in case." [S1]
+
+What you can lose by a wait:
+
+- **The correction of the ball speed.** "Ball speed no longer reads low on some full swings." [S4] Which swings, and how much, was not found.
+- **The correction of the club speed.** "Club speed no longer shows 0 on good shots or appears on dry swings." [S4]
+- **More data for each shot.** "The device captures more data per shot, for more accurate numbers across a session." [S4]
+- **The information about a missed shot.** "Failed shots show in the app right away, so the golfer isn't left waiting." [S4]
+- **The state that Rapsodo advises.** "For best results, always keep both the Rapsodo Golf app and your device firmware up to date." [S1]
+- **Possibly functions of the apps.** The PC app 1.18 tells "MLM2PRO units on firmware 6.0.6 are fully supported." [S4] If the newest apps operate completely with an older firmware was not found.
+
+What is not known: if the limit is 6.0.6 or 6.0.9, and if the app makes the update necessary for a session. The FAQ tells in general: "Firmware updates are required to ensure you device runs smoothly" [S1].
+
+### Part 6: before the trial or the membership ends
+
+| Step | Do this | Write down | Question that it answers |
+| --- | --- | --- | --- |
+| 19 | Do this before the last day that you noted in step 4. Export all the sessions that you need, and give each file a new name. If there is no export, write down the values by hand. The facts are below this table. | If all the sessions are saved, and the date. If you look again after the end: what R-Cloud and the app still show. | 3.2: what stays without a membership |
+
+The facts for step 19:
+
+- The terms tell in section 9: "Upon termination of your Membership, Rapsodo may continue to store your User Content, but you will not be able to access it." [S6]
+- Another person tells: "If your membership lapses, you lose access to your cloud session history" [S14].
+- The table of the plans tells of 100 saved shots in the free plan [S3]. If old sessions of a trial stay visible in the free plan was not found.
 
 ### What the results decide
 
 | Result | Next work |
 | --- | --- |
 | The export exists with the measured values (steps 9 to 11) | The owner decides about method A. Issue #142 can start with the real file. |
-| The export exists with a time for each shot | Issue #142 can match by the time. The typed carry is not necessary. |
-| The export exists only with a membership | The owner decides if the membership is worth its price. It is necessary for the spin, the club path and the angle of attack in all cases. |
+| The export exists with a time for each shot (step 11) | Issue #142 can match by the time. The typed carry is not necessary. |
+| The carry is not the same on the screen, in the history or in the file (steps 8, 11 and 13) | The carry is not a sure key for the match. Issue #142 needs a different value or only the sequence. |
+| R-Cloud or the export exists only with a membership (steps 5 and 9) | The owner decides if the membership is worth its price. It is necessary for the spin, the club path and the angle of attack in all cases. |
+| No export, but R-Cloud has a complete table (step 13) | Copy the table by hand (section 8.2, item 4), or type after each shot |
 | No export, but the history has all the values (step 8) | Type after the session (section 8.2, item 2), or after each shot |
-| No export, no complete history | Type after each shot. Issue #142 has no file to read. |
-| Rapsodo gives an interface or a permission (step 16) | A new issue for method B or C with the written answer |
-| Rapsodo does not permit the comparison or its publication (step 16) | A decision of the owner about the milestone, before a report with MLM2PRO values is published |
+| No export, no complete table and no complete history | Type after each shot. Issue #142 has no file to read. |
+| Partner programs do not operate with the new firmware (steps 2, 3 and 18) | Method D is not possible with this firmware |
+| Rapsodo gives an interface or a permission (step 2) | A new issue for method B or C with the written answer |
+| Rapsodo does not permit the comparison or its publication (step 2) | A decision of the owner about the milestone, before a report with MLM2PRO values is published |
 
 ## 10. What is not known
 
 | Question | Step |
 | --- | --- |
-| If R-Cloud has a data export for the account of the owner, and with which plan | 5, 9 |
-| The columns, the units, the signs and the digits of the current file | 10, 11, 12 |
-| If the file or the history has a time for each shot | 8, 11 |
-| How a shot without a reading looks in the app, in the history and in the file | 7, 8, 11 |
+| Which firmware the device has, and if the new app operates with it | 1 |
+| If the firmware limit is 6.0.6 or 6.0.9 | 2 (question 6), 3 |
+| If the partner programs operate with the new firmware | 2 (question 7), 18; with the firmware before the update: 15 |
+| If the connectors operate with the new firmware | 3 (public reports only: the owner installs no connector) |
+| If and when to install the firmware update | 17, the owner decides |
+| If the terms or the licence agreement changed, and their date | 3 |
+| What the function "Session Detail" is | 3 |
+| If R-Cloud opens without a membership | 2 (question 1), 5 |
+| If R-Cloud has a data export for the account of the owner, and with which plan | 2 (question 1), 5, 9 |
+| If Rapsodo gives the shot data as a file in a different way | 2 (question 1) |
+| The length and the price of the trial and of the plan for the account | 4 |
+| What stays visible after the end of the membership | 19 |
+| The columns, the units, the signs and the digits of the current file | 6, 10, 11, 12 |
+| The meaning of "Club Data Est Type" | 11 |
+| If the table of R-Cloud has all the values | 13 |
+| If the file, the table or the history has a time for each shot | 2 (question 2), 8, 11, 13 |
+| If the carry is the same on the screen, in the history, in the table and in the file | 8, 11, 13 |
+| How a shot without a reading looks in the app, in the history, in the table and in the file | 7, 8, 11, 13, 16 |
+| If the app shows the field "Shot Type" for the MLM2PRO | 7 |
 | If the screen shows a sign or the letters L and R | 7 |
 | If the device shows a spin without an RPT ball | 7 |
-| If the firmware limit is 6.0.6 or 6.0.9, and if the partner programs and the connectors operate with it | 1, 2, 14 (the connectors: no step, section 8.4) |
-| If the distances of a partner program come from Rapsodo | 15 |
-| If Rapsodo gives an interface or permits a method | 16 |
-| If the comparison is "benchmarking" in the terms | 16, and the owner |
-| The real time to type the values of a shot | Issue #140 |
+| How many values the app shows at the same time, and how long after the shot | 7 |
+| Which partner programs the app names | 14 |
+| If the shots of a partner program go to R-Cloud | 15 |
+| If E6 describes its export | 3 |
+| The columns of a partner program, a time for each shot, and if its distances come from Rapsodo | 16 |
+| If Rapsodo gives an interface or permits a method | 2 (questions 3 and 5) |
+| If the comparison is "benchmarking" in the terms, and if a publication is permitted | 2 (question 4), and the owner |
+| The real time to type the values of a shot | No step: issue #140 |
 
 ## 11. Sources
 
