@@ -805,7 +805,7 @@ The command only reads the files of a session. It takes no session lock, writes 
 | Option | Meaning |
 | --- | --- |
 | `<session folder>...` | One or more session folders. Two different folders with the same name are refused. With more than one, the page also has the conditions for the set. |
-| `--output` | The HTML file. Default: `triage.html` in the current folder; an earlier file is replaced. A file in a session folder is refused (exit status 2). |
+| `--output` | The HTML file. Default: `triage.html` in the current folder; an earlier file is replaced. A file in a session folder, a folder, and a file that is not a regular file (for example a device) are refused (exit status 2). |
 | `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). `--mic-distance` is the same option. Default: 1.0 (the app constant `MIC_DISTANCE_M`), and the time from the detection to the impact is the value of the capture check, which has the distance of the recording. |
 | `--no-images` | No small images. This is the fastest report. |
 | `--failed-images-only` | Small images only for the records in which not all the steps pass. Default: each shot record gets its images. |
@@ -816,7 +816,7 @@ The command only reads the files of a session. It takes no session lock, writes 
 
 The detector uses most of the time: 41 s for 24 records of full size (approximately 1.7 s for each record), and less than 1 s for the same session with `--no-detect` or `--no-images` (measured on Linux, 4 processor cores, December 2026). The progress goes to the error output. A short summary goes to the standard output: the records by their first failed step, and the conditions by their state.
 
-Exit status: 0 when the report is written (also when records fail or have no analysis result: the report shows it), 1 when it cannot be written, 2 for a bad argument, 3 when a session folder cannot be read (then no file is written), 130 after Ctrl-C.
+Exit status: 0 when the report is written (also when records fail or have no analysis result: the report shows it; and when the summary cannot be written to the standard output: the error output tells it), 1 when it cannot be written, 2 for a bad argument, 3 when a session folder cannot be read (then no file is written), 130 after Ctrl-C.
 
 ### Play a synthetic session
 
