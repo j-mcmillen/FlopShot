@@ -318,6 +318,8 @@ class Core:
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
         self._shown_warnings: set[tuple[str, int | None, str]] = set()
+        # The records (kind, number) whose folder rename waits in the storage writer.
+        self._waiting_renames: set[tuple[str, int | None]] = set()
         self.current = current or Current()
 
         # Controller state
@@ -1400,8 +1402,10 @@ class Core:
     def _on_written(self, result: WriteResult) -> None:
         """A result of the storage writer. A record can give two results: ``RENAME_PENDING``
         (the data is safe in the ``.partial`` folder; the writer tries the rename again), then
-        ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``."""
+        ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``: until
+        then it gets no live analysis and no output. The next records do not wait for it."""
         self._show_warnings(result)
+        self._note_rename(result)
         if result.kind == "task" and task_number(result.name) is not None:
             self._on_analysis_written(result)
             return
@@ -1644,6 +1648,24 @@ class Core:
         except Exception as exc:
             log.exception("core: OpenGolfSim analysis read failed")
             self.warn("opengolfsim", f"OpenGolfSim analysis read failed for record {number}: {exc}")
+
+    def _note_rename(self, result: WriteResult) -> None:
+        """Tell when the refused rename of a record folder is done (issue #433). The warning of
+        the refused rename comes from the writer (``_show_warnings``)."""
+        if result.kind == "task":  # a change of labels.json that waits for the same rename
+            return
+        key = (result.kind, result.number)
+        if result.state is WriteState.RENAME_PENDING:
+            self._waiting_renames.add(key)
+        elif key in self._waiting_renames:
+            self._waiting_renames.discard(key)
+            if result.ok and result.path is not None:
+                what = "calibration" if result.kind == names.CALIBRATION_KIND else "record"
+                self.info(
+                    "storage",
+                    f"{what} {result.number}: the rename to {result.path.name} is done, "
+                    f"{result.seconds:.1f} s after the start of the write",
+                )
 
     def _show_warnings(self, result: WriteResult) -> None:
         """The problems of a record that was written all the same (each one once)."""
