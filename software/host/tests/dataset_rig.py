@@ -257,14 +257,14 @@ def add_reference(
     reading: str = ref.VALUES,
     source: str = "manual",
     kinds: dict[str, str] | None = None,
-    device: ref.Device = ref.Device("Rapsodo MLM2PRO"),
     **values: Any,
 ) -> Path:
     """Write reference.json of a record with the storage code. MADE values, not from a device.
     ``values``: field key -> number, text or ``(number, side letter)``, in the first unit of the
     field. ``kinds``: field key -> kind (else the default kind for ``ball``). Returns the path."""
     current = ref.read_reference(record).reference
-    common: dict[str, Any] = {"utc": REFERENCE_UTC, "source": source, "device": device}
+    common: dict[str, Any] = {"utc": REFERENCE_UTC, "source": source}
+    common["device"] = ref.Device("Rapsodo MLM2PRO")
     if reading == ref.NO_READING:
         command = ref.set_no_reading(current, ball=ball, **common)
     else:

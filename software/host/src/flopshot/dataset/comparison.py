@@ -192,9 +192,6 @@ class ShotRow:
 SHOT_COLUMNS = tuple(f.name for f in fields(ShotRow))
 """The columns of ``comparison_shots.csv``, in their sequence."""
 
-#: The text columns: a cell that a spreadsheet program can read as a formula gets a ``'``.
-_TEXT_COLUMNS = frozenset(f.name for f in fields(ShotRow) if f.type in ("str", str))
-
 
 def sound_delay_us(mic_distance_m: float) -> float:
     """The time of the sound from the ball to the microphone, in us."""
@@ -511,10 +508,12 @@ def _cell(name: str, v: Any) -> str:
         return str(v)
     if isinstance(v, float) or v is None:
         return fmt_time(v) if name in TIME_COLUMNS else fmt(v)
-    return str(csv_cell(v)) if name in _TEXT_COLUMNS else str(v)
+    return str(csv_cell(v))
 
 
-def _csv(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
+def csv_text(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
+    """The text of a CSV file with the rules of the module text. The exports of the reference data
+    use it too."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(header)
@@ -524,11 +523,11 @@ def _csv(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
 
 
 def shots_csv(rows: Iterable[ShotRow]) -> str:
-    return _csv(SHOT_COLUMNS, (astuple(r) for r in rows))
+    return csv_text(SHOT_COLUMNS, (astuple(r) for r in rows))
 
 
 def summary_csv(rows: Iterable[SummaryRow]) -> str:
-    return _csv(SUMMARY_COLUMNS, (astuple(r) for r in rows))
+    return csv_text(SUMMARY_COLUMNS, (astuple(r) for r in rows))
 
 
 # ---------------------------------------------------------------- HTML

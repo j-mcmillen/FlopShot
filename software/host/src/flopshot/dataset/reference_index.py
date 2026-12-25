@@ -9,6 +9,7 @@ path), and the record stays in the index. The object does not keep the history o
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -103,10 +104,53 @@ def manifest_reference(reference: RecordReference) -> dict[str, Any] | None:
     state = dataclasses.replace(reference.state, ignored={}, extra={})
     data = ref.reference_to_json(Reference(state))
     return {
-        "reading": reference.reading,
+        "reading": None if reference.error is not None else reference.reading,
         "error": reference.error,
         "problems": list(reference.problems),
         **{k: data[k] for k in ("source", "entry_utc", "device", "ball", "match", "values")},
         "flopshot": reference.flopshot,
         "signs_confirmed": signs_confirmed(),
     }
+
+
+_FLOPSHOT_KEYS = tuple(ref.FLOPSHOT_KEYS.values())
+CSV_COLUMNS = (
+    "session",
+    "record",
+    "kind",
+    "created_utc",
+    "synthetic",
+    "club",
+    "ball",
+    "false_trigger",
+    "bad_capture",
+    "reference_reading",
+    "reference_source",
+    *(f"reference_{key}{end}" for key in _FLOPSHOT_KEYS for end in ("", "_kind")),
+)
+"""The columns of ``reference.csv`` of an export (data set export, section 6.9)."""
+
+
+def csv_values(entry: Mapping[str, Any]) -> list[Any]:
+    """The cells of the CSV row of one manifest line, in the sequence of ``CSV_COLUMNS``. None:
+    not known."""
+    labels, session = entry["labels"], entry["session"]
+    found = entry["reference"]
+    out: list[Any] = [
+        session["folder"],
+        entry["record"],
+        entry["kind"],
+        entry["created_utc"],
+        session["synthetic"],
+        labels["club"],
+        labels["ball"],
+        labels["false_trigger"],
+        labels["bad_capture"],
+        ref.NONE if found is None else found["reading"],
+        None if found is None else found["source"],
+    ]
+    for key, name in ref.FLOPSHOT_KEYS.items():
+        number = None if found is None else found["flopshot"][name]
+        kind = None if found is None else found["values"].get(key, {}).get("kind")
+        out += [number, kind]
+    return out

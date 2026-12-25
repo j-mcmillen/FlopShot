@@ -3,6 +3,8 @@ and the export. The values are made for the tests. They are not from a device.""
 
 from __future__ import annotations
 
+import csv
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -18,9 +20,17 @@ from dataset_rig import (
     write_json,
 )
 
+from flopshot.dataset import export as export_mod
 from flopshot.dataset import index as index_mod
+from flopshot.dataset.export import export_manifest, read_manifest
 from flopshot.dataset.index import DataIndex, Filter, RecordSummary, apply
-from flopshot.dataset.reference_index import NO_REFERENCE, reference_of
+from flopshot.dataset.reference_index import (
+    CSV_COLUMNS,
+    NO_REFERENCE,
+    reference_of,
+    signs_confirmed,
+)
+from flopshot.dataset.stats import session_stats, write_csv, write_report
 from flopshot.storage import reference as ref
 
 
@@ -184,3 +194,161 @@ def test_the_filter_fields(
     assert [r.number for r in apply(list(read(session).values()), flt)] == numbers
     if text is not None:
         assert flt.describe() == text
+
+
+# ---------------------------------------------------------------- the statistics
+
+
+def test_the_statistics_count_the_records_with_reference_data(
+    session: Path, tmp_path: Path
+) -> None:
+    records = list(read(session).values())
+    stats = session_stats(records)
+    assert (stats.reference_records, stats.no_readings) == (4, 1)
+    (row,) = csv.DictReader(
+        write_csv([stats], tmp_path / "s.csv").read_text("utf-8-sig").splitlines()
+    )
+    assert (row["reference_records"], row["no_readings"]) == ("4", "1")
+    page = write_report([stats], records, tmp_path / "s.html").read_text("utf-8")
+    assert "<td>Records with reference data</td><td>4</td>" in page
+
+
+# ---------------------------------------------------------------- the export
+
+
+def export(session: Path, dest: Path, copy: bool = False) -> tuple[Any, dict[int, Any], Any]:
+    result = export_manifest(list(read(session).values()), dest, copy)
+    lines = {x["record"]: x for x in read_manifest(result.manifest)}
+    return result, lines, json.loads((dest / "export.json").read_text("utf-8"))
+
+
+def test_the_manifest_has_the_reference_data(session: Path, tmp_path: Path) -> None:
+    before = snapshot(session)
+    result, lines, info = export(session, tmp_path / "out")
+    assert snapshot(session) == before
+    assert result.count == 8 and result.with_reference == info["with_reference"] == 4
+    one = lines[1]["reference"]
+    assert list(one) == [
+        "reading", "error", "problems", "source", "entry_utc", "device", "ball", "match", "values",
+        "flopshot", "signs_confirmed",
+    ]  # fmt: skip
+    assert (one["reading"], one["error"], one["problems"]) == ("values", None, [])
+    assert (one["source"], one["entry_utc"], one["ball"]) == ("manual", REFERENCE_UTC, "rpt")
+    assert one["device"]["model"] == "Rapsodo MLM2PRO" and one["match"] is None
+    assert one["values"] == {
+        "ball_speed": {"value": 100, "unit": "mph", "kind": "measured"},
+        "launch_direction": {"value": 2.5, "unit": "deg", "side": "L", "kind": "measured"},
+        "carry": {"value": 140, "unit": "yd", "kind": "calculated"},
+    }
+    assert list(one["flopshot"]) == list(ref.FLOPSHOT_KEYS.values())
+    assert one["flopshot"]["hla_deg"] == -2.5 and one["flopshot"]["vla_deg"] is None
+    assert one["signs_confirmed"] is False
+    assert Path(lines[1]["files"]["reference_json"]).is_file()
+    # No reading, no file, cleared, not JSON, a bad field, a missed shot, only bad values.
+    assert lines[2]["reference"]["reading"] == "no_reading" and not lines[2]["reference"]["values"]
+    assert lines[3]["reference"] is None and lines[3]["files"]["reference_json"] is None
+    assert lines[4]["reference"] is None and lines[4]["files"]["reference_json"]
+    bad = lines[5]["reference"]
+    assert bad["reading"] is None and "reference.json" in bad["error"] and not bad["values"]
+    assert set(lines[6]["reference"]["values"]) == {"ball_speed"}
+    assert "spin_rate" in lines[6]["reference"]["problems"][0]
+    assert lines[7]["kind"] == "missed" and lines[7]["reference"]["source"] == "import"
+    assert lines[8]["reference"]["reading"] == "none" and lines[8]["reference"]["problems"]
+
+
+def test_the_signs_are_confirmed_only_when_each_rule_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    rules = {k: dataclasses.replace(v, confirmed=True) for k, v in ref.SIGN_RULES.items()}
+    monkeypatch.setattr(ref, "SIGN_RULES", rules)
+    assert signs_confirmed()
+    rules["spin_axis"] = dataclasses.replace(rules["spin_axis"], confirmed=False)
+    assert not signs_confirmed()
+
+
+def test_the_csv_file_has_one_row_for_each_line(session: Path, tmp_path: Path) -> None:
+    _, _, info = export(session, tmp_path / "out")
+    assert info["reference_csv"] == "reference.csv"
+    data = (tmp_path / "out" / "reference.csv").read_bytes()
+    assert data.startswith(b"\xef\xbb\xbf") and b"\r" not in data
+    rows = {r["record"]: r for r in csv.DictReader(data.decode("utf-8-sig").splitlines())}
+    assert tuple(rows["1"]) == CSV_COLUMNS and len(CSV_COLUMNS) == 11 + 2 * len(ref.FIELDS)
+    assert {n: r["reference_reading"] for n, r in rows.items()} == {
+        "1": "values", "2": "no_reading", "3": "none", "4": "none", "5": "", "6": "values",
+        "7": "values", "8": "none",
+    }  # fmt: skip
+    one = rows["1"]
+    assert (one["session"], one["kind"], one["club"]) == (session.name, "shot", "7i")
+    assert (one["synthetic"], one["false_trigger"]) == ("no", "no")
+    assert (one["reference_ball_speed_mps"], one["reference_ball_speed_mps_kind"]) == (
+        "44.704",
+        "measured",
+    )
+    assert (one["reference_hla_deg"], one["reference_vla_deg"]) == ("-2.5", "")
+    assert (one["reference_carry_m"], one["reference_carry_m_kind"]) == ("128.016", "calculated")
+    assert (rows["7"]["reference_source"], rows["7"]["reference_spin_axis_deg"]) == ("import", "-3")
+    assert (rows["6"]["reference_spin_rate_rpm"], rows["6"]["reference_spin_rate_rpm_kind"]) == (
+        "",
+        "",
+    )
+
+
+def test_the_copy_has_the_file_and_a_text_cannot_be_a_formula(
+    session: Path, tmp_path: Path
+) -> None:
+    folder = session / "records" / "0001_shot"
+    add_reference(folder, shot_type="=1+1")
+    _, lines, _ = export(session, tmp_path / "out", copy=True)
+    path = tmp_path / "out" / lines[1]["files"]["reference_json"]
+    assert path.read_bytes() == (folder / "reference.json").read_bytes()
+    assert ",'=1+1,calculated" in (tmp_path / "out" / "reference.csv").read_text("utf-8-sig")
+
+
+def test_an_export_without_reference_data_has_no_csv_file(tmp_path: Path) -> None:
+    folder = make_session(tmp_path / "data")
+    add_shot(folder, 1)
+    result, lines, info = export(folder, tmp_path / "out")
+    assert lines[1]["reference"] is None and result.with_reference == 0
+    assert info["reference_csv"] is None and info["with_reference"] == 0
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["export.json", "manifest.jsonl"]
+
+
+def test_a_file_in_use_skips_the_record(
+    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    records = list(read(session).values())
+    real = ref.read_reference
+
+    def busy(folder: Path) -> Any:
+        if folder.name.startswith("0001"):
+            raise PermissionError("in use")
+        return real(folder)
+
+    monkeypatch.setattr(ref, "read_reference", busy)
+    result = export_manifest(records, tmp_path / "out", False)
+    assert [s.record.number for s in result.skipped] == [1] and result.count == 7
+    assert result.skipped[0].text == "OSError: reference.json cannot be read now"
+
+
+def test_a_cancelled_export_leaves_no_csv_file(
+    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dest = tmp_path / "out"
+    dest.mkdir()
+    real = export_mod.write_text_durable
+
+    def fail(path: Path, text: str) -> None:
+        if path.name.startswith("manifest"):
+            assert (dest / "reference.csv").exists()
+            raise OSError("no space")
+        real(path, text)
+
+    monkeypatch.setattr(export_mod, "write_text_durable", fail)
+    with pytest.raises(OSError, match="no space"):
+        export_manifest(list(read(session).values()), dest, False)
+    assert list(dest.iterdir()) == []
+
+
+def test_the_result_text_tells_the_reference_data(session: Path, tmp_path: Path) -> None:
+    from flopshot.ui.browser_export import result_text
+
+    result, _, _ = export(session, tmp_path / "out")
+    assert "Reference data: 4 of 8 records." in result_text(result, 8, tmp_path)
