@@ -227,7 +227,9 @@ class UpdateTiming:
 
     hello_s: float = 5.0  # the handshake: the hello record (and the clock relation)
     hello_try_s: float = 1.0  # the wait for the hello after one 'info'
-    #: The ack of 'status', 'shot' and 'stop': as the link client (controller link 7.1).
+    #: The ack of 'status', 'shot' and 'stop': the longest time of the firmware and the margin
+    #: (controller link 7.1). Also for 'stop', other than in the link client: the update sends
+    #: it one time, only to a controller that is not armed.
     request_s: float = 1.7
     console_s: float = 1.0  # the console answer of a protocol 1 firmware
     release_s: float = 0.5  # after the close of the port, before the flasher opens it

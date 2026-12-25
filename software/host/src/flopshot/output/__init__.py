@@ -1,8 +1,8 @@
 """Outputs from the FlopShot capture app to simulator software.
 
 The names are imported lazily (PEP 562): ``import flopshot.output`` loads only the standard
-library. ``flopshot.output.integration`` (the bridge of the capture app) pulls the core checks,
-cv2 and numpy; it is imported only when one of its names is used. The small test command
+library. ``flopshot.output.integration`` (the bridge of the capture app) pulls cv2 and
+numpy; it is imported only when one of its names is used. The small test command
 (``flopshot.output.cli``) and the transport (``flopshot.output.opengolfsim``) stay light.
 """
 

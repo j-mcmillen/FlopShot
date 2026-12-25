@@ -169,7 +169,8 @@ class Result:
     fit: Any = None
     club: Any = None
     camera_text: Mapping[str, str] = field(default_factory=dict)
-    #: ``AnalysisResult.ambiguous_reasons``: the reasons of the associate step.
+    #: ``AnalysisResult.ambiguous_reasons``: the reasons of the associate step, then the reason
+    #: ``spacing`` of the fit if its flash spacing is ambiguous (issue #415).
     ambiguous_reasons: tuple[str, ...] = ()
 
 
@@ -410,9 +411,11 @@ def flag_names(result: Any) -> tuple[str, ...]:
 
 
 def ambiguous_reasons(result: Any) -> tuple[str, ...]:
-    """Why the flash numbers of the result can be wrong (``AnalysisResult.ambiguous_reasons``,
-    vision-design.md section 8.2 step 5: ``rival``, ``unused-on-path``, ``launch-at-flash``
-    and others). Empty if they are certain, or if the result does not give the reasons.
+    """Why the flash numbers or the flash spacing of the result can be wrong
+    (``AnalysisResult.ambiguous_reasons``): the reasons of the associate step (vision-design.md
+    section 8.2 step 5: ``rival``, ``unused-on-path``, ``launch-at-flash`` and others), then
+    ``spacing`` of the fit (section 8.8, issue #415). Empty if they are certain, or if the
+    result does not give the reasons.
 
     The value must be a tuple, a list, a set or a frozenset of texts (the names of a set are
     sorted). Each other value (for example one text, a number, bytes, a dictionary, or a

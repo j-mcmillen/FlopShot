@@ -1,8 +1,9 @@
 """The status row and the session row of the main window (design 10.1, issue #32).
 
 The status row: the controller (with the firmware version), camera A, camera B (with the
-mode), the free disk space, the tee indicator (ui/tee_status.py) and the arm state with a
-countdown. Each connection has a button to connect again (``Reconnect``).
+mode), the free disk space, the calibration, the link to OpenGolfSim (issue #425), the tee
+indicator (ui/tee_status.py) and the arm state with a countdown. Each connection has a button
+to connect again (``Reconnect``).
 
 The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10.1):
 
@@ -39,10 +40,11 @@ from dataclasses import dataclass
 from typing import Any, cast, get_args
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from flopshot.core.health import failed_text
 from flopshot.core.outputs import ArmState, ArmStateName
+from flopshot.output.sendstate import LinkState
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
 from flopshot.ui.fit import ElidedButton, ElidedLabel, PriorityRow, two_line_width
@@ -417,6 +419,50 @@ def _calibration_badge(cal: Any | None) -> tuple[str, str, str]:
     return "Cal fail", style.FAIL, getattr(cal, "text", "") or "Session calibration failed"
 
 
+#: The badge of the link to OpenGolfSim (issue #425): the text and the colour. The texts have
+#: seven characters or fewer: the badge always shows all of its text, and the window must fit
+#: 1366 px also when each character is 1 em wide. The tooltip gives the state in full.
+#: OFF is grey, not an alarm: a user without OpenGolfSim sees it all the time.
+OPENGOLFSIM_BADGES = {
+    LinkState.OFF: ("OGS OFF", style.NEUTRAL),
+    LinkState.CONNECTING: ("OGS ...", style.NEUTRAL),
+    LinkState.CONNECTED: ("OGS OK", style.OK),
+    LinkState.DISCONNECTED: ("OGS ERR", style.WARNING),
+}
+OPENGOLFSIM_OFF_TIP = (
+    "OpenGolfSim: OFF. The app sends no shots to OpenGolfSim. To turn the output on: menu "
+    "Connection, OpenGolfSim..., Connect."
+)
+
+
+def opengolfsim_text(
+    link: LinkState, status: Any | None, last_error: str | None = None
+) -> tuple[str, str, str]:
+    """``(text, colour, tooltip)`` of the OpenGolfSim badge for an ``OpenGolfSimStatus`` and
+    its ``link``. ``status`` None (no session, or no status yet): ``link`` is OFF.
+
+    ``last_error``: the error that the OpenGolfSim tab shows (``OpenGolfSimControl.last_error``):
+    it goes when the connection is back, but ``status.last_error`` stays."""
+    text, colour = OPENGOLFSIM_BADGES[link]
+    if status is None or link is LinkState.OFF:
+        lines = [OPENGOLFSIM_OFF_TIP]
+    else:
+        lines = [f"OpenGolfSim: {link.value.upper()} ({status.host}:{status.port})"]
+        if status.text:
+            lines.append(status.text)
+        if status.device_status:
+            reason = f" ({status.device_reason})" if status.device_reason else ""
+            # Without a connection OpenGolfSim shows no status of the app.
+            shown = "OpenGolfSim shows" if link is LinkState.CONNECTED else "At the next connect"
+            lines.append(f"{shown}: {status.device_status}{reason}")
+    if status is not None:
+        if last_error:
+            lines.append(f"Last error: {last_error}")
+        if status.played_held:
+            lines.append("Played session: shots held back")
+    return text, colour, "\n".join(lines)
+
+
 # ---------------------------------------------------------------- widgets
 
 
@@ -477,6 +523,8 @@ class StatusRow(QFrame):
         self.tee: Any | None = None
         self.disk: Any | None = None
         self.cal_status: Any | None = None
+        self.opengolfsim: Any | None = None
+        self.opengolfsim_error: str | None = None
         #: The core message of an arm request that did not arm, after the last ``ArmState``
         #: (review note N13), or "".
         self.arm_not_sent = ""
@@ -501,6 +549,7 @@ class StatusRow(QFrame):
         self.cal_button = ElidedButton("Calibration", min_text="Cal")
         self.cal_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.cal_button.clicked.connect(self.calibration_clicked.emit)
+        self.opengolfsim_label = cast(ElidedLabel, _badge(9))
         self.reconnect_buttons: dict[str, ElidedButton] = {}
         for column, (target, label) in enumerate(
             (
@@ -518,8 +567,14 @@ class StatusRow(QFrame):
             self.reconnect_buttons[target] = button
             layout.addWidget(button, 1, column)
         layout.setColumnStretch(3, 1)  # the free space is between the connections and the arm
-        layout.addWidget(self.disk_label, 0, 3, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.cal_button, 1, 3, Qt.AlignmentFlag.AlignLeft)
+        # Three small lines in the height of the tee badge: the OpenGolfSim badge (issue #425)
+        # costs no height (on a 1366 x 768 screen the window has 2 px of free height with the
+        # style of the app) and almost no width.
+        free = QVBoxLayout()
+        free.setSpacing(2)
+        for widget in (self.disk_label, self.cal_button, self.opengolfsim_label):
+            free.addWidget(widget, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addLayout(free, 0, 3, 2, 1)
         layout.addWidget(self.tee_label, 0, 4, 2, 1)
         layout.addWidget(self.arm_label, 0, 5, 2, 1)
         self.refresh()
@@ -563,6 +618,13 @@ class StatusRow(QFrame):
         self.cal_status = event
         self._refresh_cal()
 
+    def set_opengolfsim(self, status: Any | None, last_error: str | None = None) -> None:
+        """The last ``OpenGolfSimStatus`` of the core (issue #425), and the last error that the
+        OpenGolfSim tab shows. ``status`` None: OFF."""
+        self.opengolfsim = status
+        self.opengolfsim_error = last_error
+        self._refresh_opengolfsim()
+
     def clear(self, maybe_armed_until_s: float | None = None) -> None:
         """No session. ``maybe_armed_until_s``: the arm of the last session that can still
         be on (``AppProxy.maybe_armed_until_s``)."""
@@ -573,6 +635,7 @@ class StatusRow(QFrame):
             None,
             None,
         )
+        self.opengolfsim = None
         self.arm_not_sent = ""
         self.maybe_armed_until_s = maybe_armed_until_s
         self.cameras = {"a": None, "b": None}
@@ -592,13 +655,22 @@ class StatusRow(QFrame):
             _set_badge(label, text, colour, "" if status is None else status.text)
         self._refresh_disk()
         self._refresh_cal()
+        self._refresh_opengolfsim()
         self._refresh_arm()
 
     def _refresh_cal(self) -> None:
         text, colour, tip = calibration_text(self.cal_status)
         self.cal_button.setText(text)
         self.cal_button.setToolTip(tip)
-        self.cal_button.setStyleSheet(style.button_css(colour))
+        self.cal_button.setStyleSheet(style.button_css(colour, padding=2))
+
+    def _refresh_opengolfsim(self) -> None:
+        # The status row reads the field itself: the scan of tests/test_core_safety.py permits
+        # ``.link`` only for the own objects of a widget.
+        link = LinkState.OFF if self.opengolfsim is None else self.opengolfsim.link
+        text, colour, tip = opengolfsim_text(link, self.opengolfsim, self.opengolfsim_error)
+        self.opengolfsim_label.min_text = text  # the text is short: show all of it
+        _set_badge(self.opengolfsim_label, text, colour, tip)
 
     def _refresh_disk(self) -> None:
         text, colour = disk_text(self.disk)

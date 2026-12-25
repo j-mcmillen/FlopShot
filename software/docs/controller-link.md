@@ -269,15 +269,21 @@ Longest time to the `ack` record, when a slow dump holds the port (issue #429). 
 
 | Commands | Longest time | Time-out of the app (400 ms margin) |
 | --- | --- | --- |
-| `ready` (all forms): an extension sends its `state` record before the text and the `ack` | 800 + 500 + 800 = 2100 ms | 2.5 s |
+| `ready` (all forms): an extension sends its `state` record before the text and the `ack` | 800 + 500 + 800 = 2100 ms | 0.5 s, shorter on purpose (see below) |
+| `stop`, `disarm` | 500 + 800 = 1300 ms | 0.5 s, shorter on purpose (see below) |
 | `set` of a watch setting: it waits up to 2.5 s for IDLE (section 8.1) | 2500 + 500 + 800 = 3800 ms | 4.2 s |
 | `flash`, `flashtest`, `hold`, `selftest`, `radar restart` | 1000 + 500 + 800 = 2300 ms | 2.7 s |
-| All other commands, also `stop` and `dump` | 500 + 800 = 1300 ms | 1.7 s |
+| All other commands, also `dump` | 500 + 800 = 1300 ms | 1.7 s |
 | `ball present` (section 8.6) | 4.0 s (first value) | 4.4 s. The arm manager of the app uses 4.5 s. |
 | `clock` in the clock measurement of the app (section 7.2) | 800 ms | 0.5 s |
 
+- **The app waits only 0.5 s for the `ack` of `stop` and of each form of `ready`** (decision of the owner, issue #429). This is shorter than the longest time of the firmware on purpose:
+  - If the line `stop` is lost, the strobe stays armed until the app sends `stop` again. The app does this only after the time-out. A second Stop of the user does not go before that.
+  - If the `ack` and the `state` record of a `ready` are lost, the app shows "Not armed" until the time-out while the strobe is armed. A session end waits for the arm command on its way before it sends its `stop`.
+  - The cost: during a slow dump the `ack` can come after the time-out, although the controller did the command. After such a `stop`, the app sends `stop` a second time, which does no damage. After such a `ready`, the app tells that the controller did not confirm, and the user pushes R again.
+  - The firmware update waits 1.7 s for the `ack` of its `stop`. It sends this `stop` one time, and only to a controller that is not armed.
 - The time-out of `clock` in the clock measurement is shorter than its longest time on purpose. A late `ack` gives a bad measurement, and this time-out decides when the app finds a controller that does not answer (section 2). Thus a clock measurement during a very slow dump can fail.
-- These times are not in the table: the time of a command that the console does before this one, the wait for the end of a flash sequence (`stop`, `disarm`, `ready`, `status`: a maximum of 500 ms, approximately 13 ms with the default settings), and the wait of a second or later line of console text for one more dump line. They add to the longest time only if they occur in the same command as the longest wait for the port.
+- These times are not in the table: the time of a command that the console does before this one, the wait for the end of a flash sequence (`stop`, `disarm`, `ready`, `status`: a maximum of 500 ms, approximately 13 ms with the default settings), the wait of a second or later line of console text for one more dump line, and the wait of an extension for a `state` record that the sequencer sends at the same time (`s_rec_mx` in `shot.c`: a maximum of 800 ms, or 1300 ms if the sequencer also writes console text). They add to the longest time only if they occur in the same command as the longest wait for the port.
 - `ball present`: the firmware refuses after approximately 3 s without an answer of the sequencer. Its text and its `ack` can then need 1300 ms more. Thus on a very slow link the longest time is near the time-out of the app, or a little longer. The app then sends `ball absent` ([the capture app design](capture-app-design.md), section 12).
 - If the time-out ends, the app does not know if the controller did the command.
 

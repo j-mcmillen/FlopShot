@@ -97,7 +97,9 @@ The lines
   only a part of the time to the shot data (capture app design section 7.1).
 - 5.1 and 5.2: no file tells what was sent (section 12.2, issue #425): no ``PASS``. The value
   counts the live results that the output accepts, of the records that it accepts (a record with
-  a failed capture check is not sent: ``integration.is_eligible_record``, the step "output").
+  a bad-capture report and a practice swing are not sent: ``integration.is_eligible_record`` and
+  ``integration.practice_swing_reason``, the step "output"). A failed capture check alone does
+  not stop the send.
   5.2 is a ``FAIL`` if no 50 attempts in a row are possible without a shot that certainly did not
   show: a missed-shot record, or a live result "failed" (it is never sent, OpenGolfSim output
   document section 4.1). A result that the output
@@ -956,8 +958,8 @@ NO_SEND_RECORD = "No file tells what was sent to OpenGolfSim or what it showed (
 
 
 def _refused(a: AnalysisFacts, r: RecordTriage) -> bool:
-    """The output refuses the result, or the record with values that it accepts (for example a
-    failed capture check): only the step "output" has the second one."""
+    """The output refuses the result, or the record with values that it accepts (for example
+    of a practice swing): only the step "output" has the second one."""
     return a.output_error is not None or r.step(OUTPUT).state == FAIL
 
 

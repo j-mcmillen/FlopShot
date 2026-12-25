@@ -134,6 +134,8 @@ SENT_KEYS = (
     ("spin_axis_deg", "spin axis", False),
 )
 _NAMES = {key: name for key, name, _ in SENT_KEYS}
+#: The shot data keys that come from the ball positions (``ball_flags``).
+_BALL_KEYS = ("ball_speed_mps", "vla_deg", "hla_deg")
 
 
 def check_real(value: object, name: str, *, non_negative: bool = False) -> float:
@@ -219,7 +221,9 @@ class ShotDecision:
     ``result``: the values to send, or None. ``notes``: what the rule replaced (also in
     ``result.notes``). ``debug_notes``: replacements that only the debug log tells (the spin
     axis 0). When refused: ``reason`` (a text for the user), ``refusal`` (a ``REFUSE_*``
-    kind), and for a value ``key`` and ``status``."""
+    kind), and for a value ``key`` and ``status``. ``ball_flags``: the quality flags of a
+    result that is not refused (``ball_flags``). The rule of the values does not use them: they
+    are for the practice swing rule of the live output (``flopshot.output.integration``)."""
 
     result: ShotResult | None
     notes: tuple[str, ...] = ()
@@ -228,6 +232,7 @@ class ShotDecision:
     refusal: str | None = None
     key: str | None = None
     status: str | None = None
+    ball_flags: tuple[str, ...] = ()
 
     @property
     def sent(self) -> bool:
@@ -246,6 +251,26 @@ def _entry(shot: Mapping[str, Any], key: str) -> tuple[Any, str, Any]:
     if not isinstance(entry, Mapping):
         return None, "missing", None
     return entry.get("value"), str(entry.get("status")), entry.get("method")
+
+
+def ball_flags(data: Mapping[str, Any]) -> tuple[str, ...]:
+    """The names of the quality flags of an ``analysis.json`` object that apply to the ball
+    (``quality.flags``, shot record format, section 12.6), in the order of the file.
+
+    A flag whose ``keys`` name only other values does not count: ``one_camera`` with only
+    ``club_speed_mps`` tells about the club points, not about the ball. A flag without a
+    usable list ``keys`` counts. Empty without a usable ``quality`` object."""
+    quality = data.get("quality")
+    flags = quality.get("flags") if isinstance(quality, Mapping) else None
+    names: list[str] = []
+    for flag in flags if isinstance(flags, list) else ():
+        name = flag.get("name") if isinstance(flag, Mapping) else None
+        if not isinstance(name, str) or name in names:
+            continue
+        keys = flag.get("keys")
+        if not isinstance(keys, list) or not keys or any(key in keys for key in _BALL_KEYS):
+            names.append(name)
+    return tuple(names)
 
 
 def _good_number(raw: Any, *, non_negative: bool) -> bool:
@@ -418,7 +443,9 @@ def decide_shot(
     problem = check_result(result, check_ranges=rules.check_ranges)
     if problem is not None:
         return problem
-    return ShotDecision(result, notes=tuple(notes), debug_notes=tuple(debug_notes))
+    return ShotDecision(
+        result, notes=tuple(notes), debug_notes=tuple(debug_notes), ball_flags=ball_flags(data)
+    )
 
 
 def check_result(result: ShotResult, *, check_ranges: bool = True) -> ShotDecision | None:

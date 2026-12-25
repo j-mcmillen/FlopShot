@@ -47,10 +47,59 @@ The other rules apply to the set ``spin-placed`` of the profile ``measured``, ea
 2. Reading (a) for 95 of 100 of the shots with a measured spin (``TARGETS``).
 3. ``COVERAGE_MIN`` of the shots have a measured spin (part ``full``), or at least
    ``CI_MEASURED_MIN`` shots of the part ``ci`` are inside by reading (a).
-4. The orientation error of one image, for each camera: 95 % within ``ORIENT_P95_MAX_DEG`` and
-   none above ``ORIENT_MAX_DEG``. A camera without an image with an orientation fails. This is
-   only a part of the limit of vision-design.md section 8.7.1: the median (2 degrees) and the
-   limit of the nominal dots (0.5 degrees, set ``spin-nominal``) are not checked.
+4. The orientation error of one image against its true flash (below), for each camera: 95 %
+   within ``ORIENT_P95_MAX_DEG`` and none above ``ORIENT_MAX_DEG``. A camera without an error
+   (no image with an orientation, or only images without an error, below) fails. This is only
+   a part of the limit of vision-design.md section 8.7.1: the median (2 degrees) and the limit
+   of the nominal dots (0.5 degrees, set ``spin-nominal``) are not checked.
+
+The true flash of an image (issue #305; decision of the owner of 25 December 2026: rule 4
+compares with the flash that the image really shows; the limits of rule 4 did not change). The
+associate step can give all the images of a shot a flash number that is wrong by one
+(vision-design.md section 8.2 step 5, reason ``rival``; issue #494). The orientation of the
+image is then right, but its error against the flash number given is the turn of the ball in
+one flash time.
+
+- ``true_flash`` finds the flash by the geometry only, never by the orientation (a selection by
+  the orientation makes the error small by construction). It is the flash of ``truth.json``
+  whose true circle in the same camera has its centre nearest to the centre of the circle that
+  the detector gave the image. Only the flashes after the ball at rest that the camera sees
+  count.
+- It cannot be found (``Image.flash_true`` = ``NO_TRUE_FLASH``) in each of these cases:
+
+  - the nearest true circle is farther than ``TRUE_FLASH_MAX_R`` times its radius;
+  - the second nearest true circle is nearer than ``TRUE_FLASH_SECOND_MIN_R`` times the radius
+    of the nearest one (a slow ball: two flashes are possible). With the two limits, the second
+    circle is always at least 2 times as far as the nearest one, and a wrong flash is possible
+    only when the circle of the detector is ``TRUE_FLASH_SECOND_MIN_R`` radii or more away from
+    its true place;
+  - the true circle of the ball at rest is as near or nearer (all the flashes at rest have the
+    same circle);
+  - the camera sees no moving ball.
+
+- The error of rule 4 and of section 5 of the report (``Image.checked_error_deg``) is the error
+  against the true flash (``error_true_deg``). An image with an orientation and without a true
+  flash keeps the error against the flash given (``error_deg``). The line of rule 4 and section
+  5 give the number of such images.
+- An image with an orientation has no error at all when it has no true flash and the truth does
+  not have the flash number given. The benchmark does not make an error for it: rule 4 does not
+  use it, and it does not change the result of the rule by itself. The line of rule 4 and
+  section 5 give the number of such images (``Image.without_error``).
+- All the rows of the data tables have the same comparison (``comparison``). Data tables of an
+  earlier version have no true flash (``Image.flash_true`` is ``None``): rule 4 and section 5
+  then use the error against the flash given. Data tables with a true flash in only a part of
+  their rows (**mixed**: files that a person joined) use the error against the flash given for
+  all the rows: the true flash of a part of the rows then cannot hide an error. The report and
+  the lines of rule 4 tell these two cases.
+
+The shots with shifted flash numbers (reported, not a rule; issue #494): a shot is **shifted**
+when the flash number given of one or more of its moving ball images is not the true flash
+(``Shot.flash_shifted``). Each moving ball image of the spin measurement counts, of the two
+cameras, also an image that gives no orientation. An image without a true flash does not count.
+A shot without an image with a true flash (for example ``no_fit``: no spin measurement) is not
+known: it is not in the number of the shifted shots, and the report gives the number of such
+shots. ``Shot.flash_shift`` gives the number given less the true flash and the number of images
+(``-1:8``).
 
 The time (issue #306; reported, not a rule of ``check``): ``time_s`` is the time of
 ``analyse_record`` of the marked shot. ``plain_time_s`` is the time of ``analyse_record`` of the
@@ -75,7 +124,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +158,20 @@ COVERAGE_MIN = 0.85
 #: vision-design.md section 8.7.1).
 ORIENT_P95_MAX_DEG = 4.0
 ORIENT_MAX_DEG = 5.0
+#: The true flash of an image (module text): the largest distance between the centre of the
+#: circle of the detector and the centre of the nearest true circle, in radii of that circle.
+TRUE_FLASH_MAX_R = 0.25
+#: The smallest distance to the centre of the second nearest true circle, in radii of the
+#: nearest one. The real condition is the step of the ball between two flashes that the camera
+#: sees: with a step of 0.75 radii or more (the sum of the two limits) an image within
+#: ``TRUE_FLASH_MAX_R`` has a true flash (if it is not near the ball at rest); with a smaller
+#: step it can have none. The smallest step that the detector separates (0.8 radii,
+#: vision-design.md section 7.3, step 12) is not this condition: it is a step between two
+#: detected images, and an image between them can be missing. In the part ``full`` the nearest
+#: circle is 0.06 radii away at most and the second one 1.6 radii at least.
+TRUE_FLASH_SECOND_MIN_R = 0.5
+#: ``Image.flash_true`` of an image whose true flash cannot be found.
+NO_TRUE_FLASH = -1
 #: The live budget of the analysis of one shot (seconds). Reported, not a rule: the time
 #: depends on the computer and on its load.
 TIME_BUDGET_S = 2.0
@@ -202,6 +265,22 @@ class Shot:
     #: The spin rate of the candidate of the number of turns with the smallest chi2 (RPM), or
     #: ``None`` (``SpinMeasurement.turns_by_data_rpm``).
     turns_by_data_rpm: float | None = None
+    #: The moving ball images of the spin measurement with a true flash (module text), or
+    #: ``None`` (data of an earlier version).
+    images_true_flash: int | None = None
+    #: Of these images, the images whose flash number given is not the true flash (issue #494).
+    images_shifted: int | None = None
+    #: The flash number given less the true flash, and the number of images, for the images of
+    #: ``images_shifted``: ``-1:8`` (``;`` between two values). Empty: no shifted image.
+    flash_shift: str = ""
+
+    @property
+    def flash_shifted(self) -> bool | None:
+        """The shot has a shifted flash number (module text). ``None``: not known (no image with
+        a true flash, or data of an earlier version)."""
+        if not self.images_true_flash or self.images_shifted is None:
+            return None
+        return self.images_shifted > 0
 
     @property
     def measured_spin(self) -> bool:
@@ -264,7 +343,9 @@ class Shot:
 @dataclass(frozen=True, slots=True)
 class Image:
     """One moving ball image of a marked ball (one row of ``images.csv``): the reason why it
-    gives no orientation (empty: used), and the angle between its orientation and the truth."""
+    gives no orientation (empty: used), and the angle between its orientation and the truth.
+    ``flash`` is the flash number that the associate step gave; ``error_deg`` is the error
+    against the truth of that flash."""
 
     set: str
     distance_m: float
@@ -276,6 +357,80 @@ class Image:
     error_deg: float | None
     #: The profile of the shot (data of an earlier version: ``measured``).
     profile: str = CHECK_PROFILE
+    #: The flash that the image really shows (module text), ``NO_TRUE_FLASH`` when it cannot be
+    #: found, or ``None`` (data of an earlier version).
+    flash_true: int | None = None
+    #: The distance between the centre of the circle of the detector and of the nearest true
+    #: circle (px), or ``None`` (no circle to compare with, or data of an earlier version).
+    centre_px: float | None = None
+    #: The angle between the orientation and the truth of ``flash_true`` (degrees), or ``None``
+    #: (no orientation, no true flash, or data of an earlier version).
+    error_true_deg: float | None = None
+    #: The image gives an orientation, or ``None`` (data of an earlier version).
+    oriented: bool | None = None
+
+    def checked_error_deg(self, against: str) -> float | None:
+        """The error of rule 4 and of section 5 for a comparison of the data tables
+        (``comparison``): ``AGAINST_TRUE``: against the true flash; without a true flash
+        against the flash given. The other comparisons: against the flash given (module
+        text)."""
+        if against == AGAINST_TRUE and self.error_true_deg is not None:
+            return self.error_true_deg
+        return self.error_deg
+
+    def without_error(self, against: str) -> bool:
+        """The image has an orientation, but no error to compare (module text). Data of an
+        earlier version: an image without a reason has an orientation."""
+        oriented = not self.reason if self.oriented is None else self.oriented
+        return oriented and self.checked_error_deg(against) is None
+
+
+#: The comparisons of the orientation errors (``comparison``): against the true flash; against
+#: the flash given, because no row has a true flash (data of an earlier version); against the
+#: flash given, because only a part of the rows has a true flash.
+AGAINST_TRUE = "true"
+AGAINST_GIVEN = "given"
+AGAINST_GIVEN_MIXED = "mixed"
+
+
+def comparison(shots: Iterable[Shot], images: Iterable[Image]) -> str:
+    """The comparison of the orientation errors for all the rows of the two data tables (module
+    text): ``AGAINST_TRUE`` when each row has the values of the true flash (also
+    ``NO_TRUE_FLASH``), ``AGAINST_GIVEN`` when no row has them, else ``AGAINST_GIVEN_MIXED``."""
+    has = {s.images_true_flash is not None for s in shots}
+    has |= {im.flash_true is not None for im in images}
+    if has == {True, False}:
+        return AGAINST_GIVEN_MIXED
+    return AGAINST_GIVEN if has == {False} else AGAINST_TRUE
+
+
+def true_flash(
+    truth: Mapping[str, Any], camera: str, x: float, y: float
+) -> tuple[int, float | None]:
+    """The flash of ``truth.json`` that a ball image of ``camera`` with the centre (``x``, ``y``)
+    of its circle really shows, or ``NO_TRUE_FLASH``, and the distance to the nearest true
+    circle (px; ``None``: the camera sees no moving ball). By the geometry only (module
+    text)."""
+    moving: list[tuple[float, int, float]] = []
+    rest: list[float] = []
+    for f in truth.get("flashes") or ():
+        c = (f.get("cameras") or {}).get(camera) or {}
+        if c.get("x") is None or c.get("y") is None or not c.get("visible", True):
+            continue
+        dist = math.hypot(float(c["x"]) - x, float(c["y"]) - y)
+        if f["at_rest"]:
+            rest.append(dist)
+        else:
+            moving.append((dist, int(f[FLASH_KEY]), float(c["r"])))
+    if not moving:
+        return NO_TRUE_FLASH, None
+    moving.sort()
+    dist, flash, r = moving[0]
+    if not dist <= TRUE_FLASH_MAX_R * r or (rest and min(rest) <= dist):
+        return NO_TRUE_FLASH, dist
+    if len(moving) > 1 and moving[1][0] < TRUE_FLASH_SECOND_MIN_R * r:
+        return NO_TRUE_FLASH, dist
+    return flash, dist
 
 
 def group_of(club: str, truth_rate_rpm: float) -> str:
@@ -319,6 +474,11 @@ first_shot: dict[str, Any] | None = None
 _shots_in_process = 0
 
 
+def _error_deg(r: np.ndarray | None, truth: Mapping[int, np.ndarray], flash: int) -> float | None:
+    """The angle between an orientation and the truth of a flash, or ``None``."""
+    return None if r is None or flash not in truth else angle_deg(r, truth[flash])
+
+
 def analyse_session(
     folder: Path, *, set_name: str, profile: str, distance_m: float, session_seed: int
 ) -> tuple[list[Shot], list[Image]]:
@@ -326,7 +486,8 @@ def analyse_session(
     each call) and compare the spin and the orientation of each image with ``truth.json``. The
     time of each record also with the ball label ``normal`` (``Shot.plain_time_s``; the order
     changes for each record in turn) and, for the first shot of the process, ``first_shot``
-    (see the module text)."""
+    (see the module text). The orientation of each image is compared with the truth of the flash
+    given and with the truth of the flash that the image really shows (``true_flash``)."""
     global first_shot, _shots_in_process
     from flopshot.analysis import analyse_record, record_input
     from flopshot.storage.reader import read_session, read_shot
@@ -371,10 +532,22 @@ def analyse_session(
         sr, sa = q["spin_rate_rpm"], q["spin_axis_deg"]
         m = res.spin_measurement
         reasons: Counter[str] = Counter()
+        shifts: Counter[int] = Counter()
+        # The circle of each moving ball image, by the camera and the flash number given.
+        circles = (
+            {}
+            if m is None
+            else {(cam, b.flash): b.obs for cam, bs in res.association.moving.items() for b in bs}
+        )
         for im in m.images if m is not None else ():
-            err = None
-            if im.R_unit_ball is not None and im.flash in t_ori:
-                err = angle_deg(im.R_unit_ball, t_ori[im.flash])
+            obs = circles.get((im.camera, im.flash))
+            shown, dist = (
+                (NO_TRUE_FLASH, None)
+                if obs is None
+                else true_flash(truth, str(im.camera), float(obs.x), float(obs.y))
+            )
+            if shown != NO_TRUE_FLASH:
+                shifts[int(im.flash) - shown] += 1
             reasons[im.reason or "used"] += 1
             images.append(
                 Image(
@@ -385,8 +558,12 @@ def analyse_session(
                     int(im.flash),
                     str(im.search),
                     im.reason or "",
-                    err,
+                    _error_deg(im.R_unit_ball, t_ori, int(im.flash)),
                     profile,
+                    shown,
+                    None if dist is None else round(dist, 3),
+                    _error_deg(im.R_unit_ball, t_ori, shown),
+                    im.R_unit_ball is not None,
                 )
             )
         club = str(rec.labels.club or "")
@@ -435,6 +612,9 @@ def analyse_session(
                 flashes_used=None if used_flashes is None else int(used_flashes),
                 spin_flags=spin_flags,
                 turns_by_data_rpm=None if m is None else _num(m.turns_by_data_rpm),
+                images_true_flash=sum(shifts.values()),
+                images_shifted=sum(v for k, v in shifts.items() if k),
+                flash_shift=";".join(f"{k:+d}:{v}" for k, v in sorted(shifts.items()) if k),
             )
         )
     if again is not None and first_shot is not None:
@@ -611,15 +791,35 @@ def cells_csv(cells: Sequence[Cell]) -> str:
     return _to_csv(cells, Cell)
 
 
+@dataclass(slots=True)
+class ImageErrors:
+    """The orientation errors of the images of one camera (rule 4 and section 5)."""
+
+    #: The errors (``Image.checked_error_deg``).
+    errors: list[float] = field(default_factory=list)
+    #: The images of ``errors`` without a true flash: their error is against the flash given.
+    no_true_flash: int = 0
+    #: The images with an orientation and without an error (``Image.without_error``).
+    without_error: int = 0
+
+    def add(self, im: Image, against: str) -> None:
+        err = im.checked_error_deg(against)
+        if err is not None:
+            self.errors.append(err)
+            self.no_true_flash += im.error_true_deg is None
+        elif im.without_error(against):
+            self.without_error += 1
+
+
 def _image_groups(
-    images: Sequence[Image], profile: str | None = None
-) -> dict[tuple[str, float, str], list[float]]:
-    """The orientation errors by (set, distance, camera); ``profile``: only the images of this
-    profile (``None``: all)."""
-    by: dict[tuple[str, float, str], list[float]] = {}
+    images: Iterable[Image], profile: str, against: str
+) -> dict[tuple[str, float, str], ImageErrors]:
+    """The orientation errors of rule 4 by (set, distance, camera): only the images of
+    ``profile``; ``against``: the comparison of the data tables (``comparison``)."""
+    by: dict[tuple[str, float, str], ImageErrors] = {}
     for im in images:
-        if im.error_deg is not None and (profile is None or im.profile == profile):
-            by.setdefault((im.set, im.distance_m, im.camera), []).append(im.error_deg)
+        if im.profile == profile:
+            by.setdefault((im.set, _mm(im.distance_m), im.camera), ImageErrors()).add(im, against)
     return by
 
 
@@ -693,7 +893,6 @@ def check(
     if part not in PARTS:
         raise ValueError(f"unknown part {part!r}")
     rows = [s for s in shots if s.set == TARGET_SET and s.profile == profile]
-    images = [i for i in images if i.profile == profile]
     lines = [complete_line(shots, part, complete)]
     out = [s for s in rows if s.outside]
     lines.append(
@@ -746,32 +945,51 @@ def check(
                     f"{d:g} m: shots with a measured spin {n} of {len(sub)}, {req} required",
                 )
             )
+    # The comparison of all the rows, not only of the rows of this profile (module text).
+    against = comparison(shots, images)
     groups = {
-        (_mm(d), cam): errs
-        for (set_name, d, cam), errs in _image_groups(images).items()
+        (d, cam): group
+        for (set_name, d, cam), group in _image_groups(images, profile, against).items()
         if set_name == TARGET_SET
     }
     keys = sorted({(_mm(d), cam) for d in DISTANCES_M for cam in CAMERAS} | set(groups))
     for d, cam in keys:
-        errs = groups.get((d, cam), [])
-        if not errs:
-            lines.append(
-                CheckLine(4, False, f"{d:g} m camera {cam.upper()}: no image with an orientation")
-            )
-            continue
-        bad = sum(1 for e in errs if not math.isfinite(e))
-        p95, mx = _pct(errs, 95), max(errs)
-        lines.append(
-            CheckLine(
-                4,
-                bad == 0 and p95 is not None and p95 <= ORIENT_P95_MAX_DEG and mx <= ORIENT_MAX_DEG,
-                f"{d:g} m camera {cam.upper()}: orientation error 95 % {p95:.2f} deg "
-                f"(at most {ORIENT_P95_MAX_DEG:g}), largest {mx:.2f} deg "
-                f"(at most {ORIENT_MAX_DEG:g}), {len(errs)} images"
-                + (f", {bad} not a finite number" if bad else ""),
-            )
-        )
+        lines.append(_orientation_line(d, cam, groups.get((d, cam), ImageErrors()), against))
     return lines
+
+
+def _orientation_line(d: float, cam: str, group: ImageErrors, against: str) -> CheckLine:
+    """The line of rule 4 of one distance and camera. It tells the flash of the comparison, the
+    images without a true flash and the images without an error (module text)."""
+    where = f"{d:g} m camera {cam.upper()}"
+    errs = group.errors
+    lost = (
+        f", {group.without_error} with an orientation and without an error (not in the rule)"
+        if group.without_error or against != AGAINST_GIVEN
+        else ""
+    )
+    if not errs:
+        what = "no orientation error" if group.without_error else "no image with an orientation"
+        return CheckLine(4, False, f"{where}: {what}" + (lost if group.without_error else ""))
+    flash, no_true = "the flash number given", ""
+    if against == AGAINST_GIVEN_MIXED:
+        no_true = " (mixed data tables: only a part of the rows has a true flash)"
+    elif against == AGAINST_TRUE:
+        no_true = f", {group.no_true_flash} without a true flash"
+        if group.no_true_flash < len(errs):
+            flash = "the true flash"
+            if group.no_true_flash:
+                no_true += " (their error is against the flash number given)"
+    bad = sum(1 for e in errs if not math.isfinite(e))
+    p95, mx = _pct(errs, 95), max(errs)
+    return CheckLine(
+        4,
+        bad == 0 and p95 is not None and p95 <= ORIENT_P95_MAX_DEG and mx <= ORIENT_MAX_DEG,
+        f"{where}: orientation error against {flash} "
+        f"95 % {p95:.2f} deg (at most {ORIENT_P95_MAX_DEG:g}), largest {mx:.2f} deg "
+        f"(at most {ORIENT_MAX_DEG:g}), {len(errs)} images{no_true}{lost}"
+        + (f", {bad} not a finite number" if bad else ""),
+    )
 
 
 # ---------------------------------------------------------------- report
@@ -853,6 +1071,61 @@ def _profiles_section(
     return lines
 
 
+def _shifted_section(shots: Sequence[Shot], against: str) -> list[str]:
+    """The shots with shifted flash numbers (module text; a part of section 5): reported, not a
+    rule."""
+    lines = [
+        "**The shots with shifted flash numbers** (reported, not a rule; issue #494). A shot is "
+        "shifted when the flash number that the associate step gave to one or more of its moving "
+        "ball images is not the true flash of the image (each image of the spin measurement in "
+        "the two cameras, also an image without an orientation; an image without a true flash "
+        "does not count). Not known: the shots without an image with a true flash (for example "
+        "without a trajectory fit). The benchmark does not correct the flash numbers.",
+        "",
+    ]
+    if against == AGAINST_GIVEN:
+        return [*lines, "Not measured: the data tables have no true flash (section 2)."]
+    if against == AGAINST_GIVEN_MIXED:
+        return [
+            *lines,
+            "Not measured: only a part of the rows of the data tables has a true flash (section "
+            "2).",
+        ]
+    rows = []
+    for key in _keys(shots):
+        sub = [s for s in shots if (s.profile, s.set, s.distance_m) == key]
+        shifted = [s for s in sub if s.flash_shifted]
+        rows.append(
+            (
+                f"`{key[0]}`",
+                f"`{key[1]}`",
+                f"{key[2]:g} m",
+                len(sub),
+                f"**{len(shifted)}**",
+                sum(1 for s in sub if s.flash_shifted is None),
+                "; ".join(
+                    f"record {s.record} {s.club}: {s.images_shifted} of {s.images_true_flash} "
+                    f"images ({s.flash_shift})"
+                    for s in sorted(shifted, key=sort_key)
+                )
+                or "-",
+            )
+        )
+    lines += _table(
+        (
+            "Profile",
+            "Set",
+            "D",
+            "Shots",
+            "Shifted",
+            "Not known",
+            "The shifted shots (the flash number given less the true flash : images)",
+        ),
+        rows,
+    )
+    return lines
+
+
 def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
     t = meta.get("time_s", {})
     vers = ", ".join(f"analysis {v}" for v in meta.get("analysis_versions", []))
@@ -894,6 +1167,27 @@ def _run_rows(meta: Mapping[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
+OLD_DATA_TEXT = (
+    "**The data tables of this report have no true flash** (they are of a version of the "
+    "benchmark before the decision of 25 December 2026). Rule 4 and section 5 of this report "
+    "thus use the error against the flash number given. A shot whose flash numbers are shifted "
+    "by one then has the turn of the ball in one flash time as its orientation error, also when "
+    "its orientations are right, and it can make rule 4 fail. This report cannot give the number "
+    "of the shots with shifted flash numbers."
+)
+"""The text of the report for data of an earlier version (no true flash)."""
+
+MIXED_DATA_TEXT = (
+    "**The data tables of this report are mixed: only a part of the rows has a true flash** "
+    "(rows of an earlier version of the benchmark and rows of a later one in the same tables). "
+    "Rule 4 and section 5 of this report thus use the error against the flash number given for "
+    "all the images: the true flash of a part of the rows cannot hide an error. A shot whose "
+    "flash numbers are shifted by one then has the turn of the ball in one flash time as its "
+    "orientation error, also when its orientations are right. This report does not give the "
+    "number of the shots with shifted flash numbers."
+)
+"""The text of the report for data tables with a true flash in only a part of their rows."""
+
 NOTES_FILE = "notes.md"
 """A text of a person in the data folder. The report gives it as its last section, "9. Notes"
 (for example the analysis of a value of the tables, or numbers of other issues)."""
@@ -908,6 +1202,8 @@ def markdown(
     notes: str = "",
 ) -> str:
     part = str(meta.get("part", "full"))
+    against = comparison(shots, images)
+    known = against == AGAINST_TRUE
     lines = [
         "# Vision 8 benchmark: measured spin of a marked ball",
         "",
@@ -973,17 +1269,46 @@ def markdown(
         "2. Reading (a) for 95 of 100 of the shots with a measured spin.",
         f"3. Part `full`: {round(COVERAGE_MIN * 100)} of 100 of the shots or more have a measured "
         f"spin. Part `ci`: {CI_MEASURED_MIN} shots or more of the part inside by reading (a).",
-        f"4. The orientation error of one image, for each camera: 95 % of the images within "
-        f"{ORIENT_P95_MAX_DEG:g} degrees and none above {ORIENT_MAX_DEG:g} degrees. A camera "
-        "without an image with an orientation fails.",
+        "4. The orientation error of one image against "
+        + (
+            "its true flash (the flash that the image really shows)"
+            if known
+            else "the flash number given (the data tables of this report cannot give the "
+            "comparison with the true flash of each image, below)"
+        )
+        + f", for each camera: 95 % of the images within {ORIENT_P95_MAX_DEG:g} "
+        f"degrees and none above {ORIENT_MAX_DEG:g} degrees. A camera without an image with an "
+        "orientation fails.",
         "",
+        "The true flash of rule 4 (issue #305): the owner decided on 25 December 2026 that the "
+        "benchmark compares the orientation of an image with the truth of the flash that the "
+        "image really shows, not of the flash number that the associate step gave. The limits "
+        "of rule 4 did not change. The true flash is the flash whose true circle in the same "
+        "camera is nearest to the circle of the image; the orientation has no part in this "
+        "selection. It cannot be found when the distance of the two centres is more than "
+        f"{TRUE_FLASH_MAX_R:g} radii, when the second nearest true circle is less than "
+        f"{TRUE_FLASH_SECOND_MIN_R:g} radii away, or when the ball at rest is as near or nearer: "
+        "such an image keeps the error against the flash number given. "
+        + (
+            "When the truth does not have that flash number either, the image has no error: rule "
+            "4 does not use it, and its line gives the number of such images. Section 5 gives "
+            "the two errors and the shots with shifted flash numbers (issue #494)."
+            if known
+            else "Section 5 of this report gives only the error against the flash number given."
+        ),
+        "",
+        *([] if known else [OLD_DATA_TEXT if against == AGAINST_GIVEN else MIXED_DATA_TEXT, ""]),
         "Rule 4 checks only a part of the limit of the orientation error of one image of "
         "vision-design.md section 8.7.1: the 95 % value and the largest value of the set "
         "`spin-placed`. The median of 2 degrees and the limit of 0.5 degrees of the nominal dots "
-        f"(set `{NOMINAL_SET}`) are not checked. The set `{NOMINAL_SET}` breaks the limit of the "
-        "nominal dots: one shot at 0.5 m has an orientation error of approximately 23 degrees in "
-        "each image (a near-symmetry of the visible dots; the spin of that shot is correct; "
-        "section 5 and section 8).",
+        f"(set `{NOMINAL_SET}`) are not checked; section 5 gives the values of that set."
+        + (
+            ""
+            if known
+            else f" With the flash number given, the set `{NOMINAL_SET}` is above the limit of the "
+            "nominal dots in the shots with shifted flash numbers: the error is then the turn of "
+            "the ball in one flash time, not an error of the orientation or of the spin."
+        ),
         "",
         "Result:",
         "",
@@ -1137,19 +1462,45 @@ def markdown(
         "no orientation.",
         "",
     ]
-    reasons_by: dict[tuple[str, str, float, str], Counter[str]] = {}
-    errs_by: dict[tuple[str, str, float, str], list[float]] = {}
+    if known:
+        lines += [
+            "Median, 95 % and largest: against the true flash of the image (section 2, rule 4; "
+            "`error_true_deg`). Largest against the flash given: against the flash number of the "
+            "associate step (`error_deg`); it is larger when the flash numbers of a shot are "
+            "shifted. No true flash: the images whose true flash cannot be found and whose error "
+            "against the flash given is in the first three values.",
+            "",
+        ]
+    else:
+        lines += [
+            (
+                "The data tables have no true flash (section 2)"
+                if against == AGAINST_GIVEN
+                else "Only a part of the rows of the data tables has a true flash (section 2)"
+            )
+            + ": all the errors of this table are against the flash number given.",
+            "",
+        ]
+    # Data of an earlier version: only when there is such an image.
+    show_lost = against != AGAINST_GIVEN or any(im.without_error(against) for im in images)
+    if show_lost:
+        lines += [
+            "Without an error: the images with an orientation that have no error, because there "
+            "is no truth to compare with (no true flash, and the truth does not have the flash "
+            "number given). They are not in the other numbers of the table and not in rule 4.",
+            "",
+        ]
+    by4: dict[tuple[str, str, float, str], list[Image]] = {}
     for im in images:
-        k4 = (im.profile, im.set, im.distance_m, im.camera)
-        reasons_by.setdefault(k4, Counter())[im.reason or "used"] += 1
-        if im.error_deg is not None:
-            errs_by.setdefault(k4, []).append(im.error_deg)
+        by4.setdefault((im.profile, im.set, im.distance_m, im.camera), []).append(im)
     rows = []
-    for k4 in sorted(
-        reasons_by, key=lambda k: (_profile_index(k[0]), k[0], _set_index(k[1]), k[2], k[3])
-    ):
-        errs = errs_by.get(k4, [])
-        rc = reasons_by[k4]
+    for k4 in sorted(by4, key=lambda k: (_profile_index(k[0]), k[0], _set_index(k[1]), k[2], k[3])):
+        group = ImageErrors()
+        for im in by4[k4]:
+            group.add(im, against)
+        errs = group.errors
+        given = [im.error_deg for im in by4[k4] if im.error_deg is not None]
+        rc = Counter(im.reason or "used" for im in by4[k4])
         rows.append(
             (
                 f"`{k4[0]}`",
@@ -1160,6 +1511,8 @@ def markdown(
                 _f(_med(errs)),
                 _f(_pct(errs, 95)),
                 _f(max(errs) if errs else None),
+                *((_f(max(given) if given else None), group.no_true_flash) if known else ()),
+                *((group.without_error,) if show_lost else ()),
                 ", ".join(f"{k} {v}" for k, v in sorted(rc.items()) if k != "used") or "-",
             )
         )
@@ -1173,10 +1526,13 @@ def markdown(
             "Median (deg)",
             "95 % (deg)",
             "Largest (deg)",
+            *(("Largest against the flash given (deg)", "No true flash") if known else ()),
+            *(("Without an error",) if show_lost else ()),
             "Reasons",
         ),
         rows,
     )
+    lines += ["", *_shifted_section(shots, against)]
 
     lines += [
         "",
@@ -1325,6 +1681,13 @@ def markdown(
     return "\n".join(lines)
 
 
+def write_cells(folder: Path, shots: Sequence[Shot]) -> None:
+    """Write ``cells.csv`` only: the command ``report`` does not change the other data tables
+    (data of an earlier version keep their columns)."""
+    cells = cell_rows(sorted(shots, key=sort_key))
+    write_text_atomic(Path(folder) / "cells.csv", cells_csv(cells))
+
+
 def write_data(
     folder: Path, shots: Sequence[Shot], images: Sequence[Image], meta: Mapping[str, Any]
 ) -> None:
@@ -1347,10 +1710,10 @@ def write_data(
     for name, text in (
         ("shots.csv", shots_csv(shots)),
         ("images.csv", images_csv(images)),
-        ("cells.csv", cells_csv(cell_rows(shots))),
         ("run.json", json.dumps(dict(meta), indent=1, sort_keys=True) + "\n"),
     ):
         write_text_atomic(folder / name, text)
+    write_cells(folder, shots)
 
 
 def read_data(folder: Path) -> tuple[list[Shot], list[Image], dict[str, Any]]:

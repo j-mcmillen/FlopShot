@@ -69,6 +69,23 @@ def test_a_later_protocol_is_refused_until_retry(
     assert sim.connections == 2
 
 
+def test_a_hello_without_a_version_is_refused_with_a_clear_text(
+    sim: SimServer, make_client: Callable[..., LinkClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = sim.controller._send_record
+
+    def without_proto(raw: dict[str, Any]) -> None:
+        send({k: v for k, v in raw.items() if raw["t"] != "hello" or k != "proto"})
+
+    monkeypatch.setattr(sim.controller, "_send_record", without_proto)
+    client = make_client(sim, ready=False)
+    refused = wait_item(client.items, _is(LinkRefused))
+    assert refused.reason == "too_old" and refused.hello.proto is None
+    assert refused.message.startswith("The controller did not tell its protocol version (firmware ")
+    assert "needs protocol version 2 or later. Load the firmware again" in refused.message
+    assert "None" not in refused.message
+
+
 def test_the_port_of_a_refused_controller_can_be_released(
     sim: SimServer, make_client: Callable[..., LinkClient]
 ) -> None:

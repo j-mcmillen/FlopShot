@@ -14,10 +14,8 @@ from helpers import drain, record_of, wait_item
 from flopshot.link.client import (
     CLOCK_INTERVAL_S,
     CLOCK_TRIES,
-    FAST_ACK_S,
     RECONNECT_S,
     SLOW_ACK_S,
-    TIMEOUT_MARGIN_S,
     ClockMeasured,
     ControllerRestart,
     LineReceived,
@@ -53,10 +51,12 @@ from flopshot.sim.controller import BOOT_START_US
 
 def test_ack_timeouts_follow_section_7_1() -> None:
     assert RECONNECT_S == 2.0
+    # The numbers of the table, exact: a text shows them (review of #491, findings 5 and 8).
     for cmd in ("flash 3 12 1000", "flashtest", "hold", "selftest 4", "radar restart"):
-        assert ack_timeout(cmd) == SLOW_ACK_S + TIMEOUT_MARGIN_S
-    for cmd in ("clock", "dump 10", "stop", "radar", "get", "set flash_count 4"):
-        assert ack_timeout(cmd) == FAST_ACK_S + TIMEOUT_MARGIN_S
+        assert ack_timeout(cmd) == 2.7
+    for cmd in ("clock", "dump 10", "calframes 8", "radar", "get", "set flash_count 4"):
+        assert ack_timeout(cmd) == 1.7
+    assert ack_timeout("set watch_hz 19") == 4.2
     assert ack_timeout("hold", margin_s=0.0) == SLOW_ACK_S
 
 
@@ -209,7 +209,7 @@ def test_request_timeout_and_late_ack(sim: SimServer, make_client: ClientFactory
     drain(client.items)
     sim.faults.ack_delay_s["get"] = 2.2
     t0 = time.monotonic()
-    with pytest.raises(RequestTimeout):
+    with pytest.raises(RequestTimeout, match=r"^no ack for 'get' \(request \d+\) in 1\.7 s$"):
         client.request("get")
     assert 1.65 <= time.monotonic() - t0 < 2.7  # 1.3 s + 400 ms margin; slow CI above
     # The late ack arrives later. It goes on the queue as a normal record, without error.

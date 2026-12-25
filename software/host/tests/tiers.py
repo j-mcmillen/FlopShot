@@ -192,6 +192,8 @@ READ_BY_TESTS = {
     ),
     "software/docs/camera-geometry-study/": ("test_synth_study_unit.py",),
     "software/docs/capture-app-design.md": ("test_runner_livetime.py",),
+    # The committed report is the baseline of the command ``compare``.
+    "software/docs/vision-benchmark-vision-4/": ("test_benchmark_vision4_compare.py",),
     "software/docs/compatibility.md": ("test_release.py",),
     "software/firmware/main/main.c": ("test_firmware_image.py",),
     # The comparison of the simulator with the firmware reads the sources of the folder
@@ -215,8 +217,10 @@ READ_BY_TESTS = {
         "test_radarbench_v1.py",
     ),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
+    "software/docs/controller-link.md": ("test_problemreport.py",),
     "software/docs/shot-record-format.md": (
         "test_analysis_result.py",
+        "test_problemreport.py",
         "test_storage_annotations.py",
     ),
     # The path comes from the command of the study (``default_out``), not from the test file.
