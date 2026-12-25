@@ -136,6 +136,7 @@ log = logging.getLogger(__name__)
 #: spin of the method ``pattern``; the flag ``spin_few_flashes`` (spin step 1.1.0, settings
 #: 0.9.0). A ball that is not marked gives the results of 0.9.1.
 #: 0.10.1: detector 1.9.0, less time in step 12 (issue #370).
+#: 0.10.2: spin step 1.2.0, the levels of the orientation search of a marked ball (issue #324).
 #: 0.11.0: a fit of 2 positions examines the other flash spacings; an ambiguous spacing gives
 #: no ball speed and the reason ``spacing`` (issue #415, settings 0.10.0).
 ANALYSIS_VERSION = "0.11.0"

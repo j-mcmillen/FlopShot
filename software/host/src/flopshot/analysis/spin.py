@@ -106,8 +106,11 @@ from flopshot.storage.model import MARKED_BALL_TYPES
 #: ``ANALYSIS_VERSION``; it is not in ``settings_version`` (as ``RADAR_VERSION``).
 #: 1.0.0: the first version (Vision 8, issues #103 and #104). 1.1.0: ``SpinResult.flashes_used``,
 #: the number of flashes of the images of the fit, for the flag ``spin_few_flashes`` (issue
-#: #307). The spin values do not change.
-SPIN_VERSION = "1.1.0"
+#: #307). The spin values do not change. 1.2.0: the coarse level and the middle levels of the
+#: orientation search use approximately their target number of pixels (issue #324); before, the
+#: step of a level did not see the step of the pixel grid, and most levels used each pixel. The
+#: spin values change a little.
+SPIN_VERSION = "1.2.0"
 
 #: The reasons of an image without an orientation (step 1 of the module text).
 IMAGE_REASONS = (

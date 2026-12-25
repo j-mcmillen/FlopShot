@@ -10,6 +10,7 @@ optical axis of a camera without distortion, one light), not from the renderer o
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import threading
@@ -213,6 +214,74 @@ def test_the_lookup_block_does_not_change_a_score(npx: int, monkeypatch) -> None
         monkeypatch.setattr(ori, "_LOOKUP_BLOCK", block)
         for rs, ref in zip(sets, full, strict=True):
             assert np.array_equal(ori.scores(level, rs), ref)
+
+
+@pytest.mark.parametrize("dist_m, stride", [(0.9, 1), (0.7, 2), (0.5, 2), (0.33, 3)])
+def test_each_level_has_its_target_number_of_pixels(dist_m: float, stride: int) -> None:
+    """Issue #324: the selection of a level is on the pixel grid of ``image_pixels`` (its step
+    can be 2 or 3). One of ``every`` pixels is used, with the whole number ``every`` that gives
+    the nearest count: the count is within a factor of ``sqrt(2)`` of the target (``every`` 1
+    or 2), nearer for a larger ``every``. An image with fewer pixels gives all its pixels."""
+    img, circle = render(np.eye(3), dist_m=dist_m)
+    px = ori.image_pixels(img, circle, MODEL, np.eye(3))
+    assert px.stride == stride
+    n = px.n_unit.shape[0]
+    levels = ori.Levels(px, load_pattern())
+    targets = {8.0: 250.0, 4.0: 750.0, 2.0: 1500.0, 0.6: 2500.0}
+    assert tuple(targets) == ori.SIGMAS_DEG
+    counts = {sigma: levels.get(sigma).n_unit.shape[0] for sigma in targets}
+    for sigma, target in targets.items():
+        if n <= target:
+            assert counts[sigma] == n
+        else:
+            assert target / 1.45 <= counts[sigma] <= 1.45 * target
+    assert n > 3 * targets[8.0]
+    assert counts[8.0] == pytest.approx(targets[8.0], rel=0.2)
+    assert counts[8.0] < counts[4.0] <= counts[2.0] <= counts[0.6]
+
+
+@pytest.mark.parametrize("stride", [1, 2, 3])
+def test_the_pixels_of_a_level_are_a_regular_selection(stride: int) -> None:
+    """On a full square of the grid: the share is 1 / ``every``, the selection is the same for
+    each step of the grid, and the selected pixels are not close together: the smallest squared
+    distance of two of them is 0.6 x ``every`` or more (a square lattice of the same density has
+    ``every``). The test permits a selection that is not the most even one."""
+    rows, cols = (v.ravel() * stride for v in np.mgrid[0:60, 0:60])
+    one = np.ones(rows.size)
+    px = ori.Pixels(np.zeros((rows.size, 3)), one, one, rows, cols, 50.0, 0.0, 0.0, stride)
+    for every in range(1, 13):
+        sel = ori._level_pixels(px, rows.size / every)
+        assert np.sum(sel) == pytest.approx(rows.size / every, rel=0.03)
+        i, j = rows[sel] // stride, cols[sel] // stride
+        d2 = (i - i[:, None]) ** 2 + (j - j[:, None]) ** 2
+        # The smallest distance of a lattice of this density is sqrt(every) (square) or
+        # 1.07 sqrt(every) (hexagonal, the largest possible). Whole coordinates and the form
+        # "(row + a * column) % every" give less: the limit is 0.6 (every = 3 has 2 of 3).
+        assert np.min(d2[d2 > 0]) >= 0.6 * every
+
+
+def test_a_very_small_target_gives_one_of_every_max_pixels(monkeypatch) -> None:
+    """The step of a level has a limit (``EVERY_MAX``): the search of the lattice factor is slow
+    for a large step. The targets of the module do not reach the limit."""
+    rows, cols = (v.ravel() for v in np.mgrid[0:64, 0:64])
+    one = np.ones(rows.size)
+    px = ori.Pixels(np.zeros((rows.size, 3)), one, one, rows, cols, 50.0, 0.0, 0.0, 1)
+    asked = []
+    lattice = ori._lattice
+
+    def checked(every: int) -> int:
+        assert every <= ori.EVERY_MAX  # before the slow search, thus a fault does not hang
+        asked.append(every)
+        return lattice(every)
+
+    monkeypatch.setattr(ori, "_lattice", checked)
+    for target in (rows.size / ori.EVERY_MAX, 30.0, 1.0, 0.0, -5.0):
+        sel = ori._level_pixels(px, target)
+        assert np.sum(sel) == pytest.approx(rows.size / ori.EVERY_MAX, rel=0.03)
+    assert asked == [ori.EVERY_MAX] * 5
+    # The largest step of the module: the most pixels of ``image_pixels``, the coarse target.
+    max_pixels = inspect.signature(ori.image_pixels).parameters["max_pixels"].default
+    assert max_pixels / ori.COARSE_PIXELS < ori.EVERY_MAX / 2
 
 
 def test_the_local_search_from_a_start_8_degrees_away() -> None:
