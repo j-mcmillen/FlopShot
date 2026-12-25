@@ -9,8 +9,8 @@ Five parts:
   truth of each of the two. An error that is large with the first and small with the second is
   not a wrong orientation: the flash number is wrong, and the error is the rotation of the ball
   between the two flashes. For each shot also the same analysis with the sound delay of the
-  microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth: the benchmark
-  gives none), because the associate step then knows the impact time; the errors of the other
+  microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth: the first
+  analysis has none), because the associate step then knows the impact time; the errors of the other
   values (ball speed, launch angles, launch time) with and without it; and the prototype of a
   check of the symmetric orientations (below). ``known_records`` renders the cases of issue
   #305 that are not in the sets of the part ``full``.
@@ -324,6 +324,9 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
     ref = session.records[task[1]]
     record = read_shot(ref.path, load_images=True)
     inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
+    # The first analysis has no sound delay. Since analysis version 0.11.0 (issue #335),
+    # ``record_input`` gives one from the session calibration.
+    inp = dataclasses.replace(inp, sound_delay_us=None)
     seen: dict[str, Any] = {}
 
     def keep_inputs(
