@@ -760,7 +760,7 @@ Time of one full frame (48 frames of these sets, the same computer, the best of 
 ### 7.4 Other detectors
 
 - **Trained detector (Vision 11).** It obeys the same interface and gives the same types. The circle fit stays as its last step. A setting selects the detector by its name. The benchmark decides which detector is the default (task V11-T4).
-- **Image label detector.** It reads the image labels of `annotations.json` for the frame and gives them as observations, with `confidence` 1 for a label with the source `human`. The benchmark uses it to measure the steps after the detect step without the errors of the detector. The analysis in the app does not use it.
+- **Image label detector.** Not made yet: the module `flopshot/analysis/detect/labels.py` does not exist. It is still planned (owner decision of 24 December 2026, issue #336). Issue #455 has this work. No task of the vision plan has it yet. Task V9-T3 (issue #108) is the opposite function: refer to the next item. The image label detector will read the image labels of `annotations.json` for the frame and give them as observations, with `confidence` 1 for a label with the source `human`. The benchmark will use it to measure the steps after the detect step without the errors of the detector. The benchmark does not use it at this time. The analysis in the app will not use it.
 - **Image labels from the detector.** The labelling tool (task V9-T3) writes the observations of the first detector as image labels with the source `finder`. The geometry is the same, thus no conversion is necessary. An observation with `merged` `true` does not become a ball circle. It becomes the image tag `balls_overlap` (shot record format, section 5.9).
 
 ## 8. Steps of the analysis
@@ -2196,7 +2196,7 @@ The analysis uses the default lens of each camera, and the radius method of one 
             classic.py     the first detector (section 7.3), edge_points (step 4), the saturated core (step 11)
             club.py        find_clubs: the club head images (section 7.3.2, step 9 of section 7.3, task V6-T1)
             overlap.py     balls_in_chain: the fit of ball images that overlap (section 7.3, step 12, issue #100)
-            labels.py      the image label detector (section 7.4). Not made yet.
+            labels.py      the image label detector (section 7.4). Not made yet: issue #455, no task of the vision plan yet. The benchmark does not use it.
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
         default_lens.py    the default lens without a camera calibration (section 11.4)
@@ -2290,7 +2290,7 @@ Implementation (task V4-T6, issue #88): `flopshot.analysis.cli`, the command `fl
 
 ### 12.5 Benchmark (task V2-T5)
 
-The benchmark calls `analyse_record` with the same input as the command. It reads `truth.json` itself and compares. A result that it writes has `origin` `"benchmark"`. It can use the image label detector (section 7.4) to measure the steps after the detect step alone. It also does the check of the reported uncertainty (section 7.3).
+The benchmark calls `analyse_record` with the same input as the command. It reads `truth.json` itself and compares. A result that it writes has `origin` `"benchmark"`. It does not use the image label detector (section 7.4) at this time: that module is not made yet (planned: issue #455, no task of the vision plan yet). With it, the benchmark will measure the steps after the detect step alone. It also does the check of the reported uncertainty (section 7.3).
 
 Implementation (task V2-T5): the package `flopshot.benchmark` and the command `flopshot-benchmark` (`software/host/README.md` gives the options and the report columns).
 
