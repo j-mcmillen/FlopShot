@@ -390,7 +390,8 @@ class OpenGolfSimStatus:
     #: The last shot record of the session, also a record with no send state: the record of
     #: "Send the last shot again". None: no such record yet. ``last_record_refusal``: why it
     #: cannot be sent now ("false trigger", "bad capture", "manual trigger", "incomplete
-    #: controller record", "its write or its analysis did not end yet", "it was not written"), or empty.
+    #: controller record", "its write or its analysis did not end yet", "it was not
+    #: written"), or empty.
     last_record: int | None = None
     last_record_refusal: str = ""
 

@@ -727,7 +727,7 @@ The fields of `opengolfsim_send`. The app writes one event for each attempt, als
 | `attempt` | number | The number of the attempt for this record, from 1. |
 | `again` | boolean | `true` if the user sent the shot again (`attempt` is 2 or more). |
 | `reason` | text | Why the shot was not sent. Empty for `"sent"`. |
-| `answer` | text | The answer of OpenGolfSim to a sent shot. Empty if it gave no answer. |
+| `answer` | text | The answer of OpenGolfSim to a sent shot, at most 200 characters. Empty if it gave no answer. |
 | `notes` | list of texts | The notes of the shot, for example about an estimated value. |
 | `values` | object or `null` | The values for OpenGolfSim, in its units (below). `null` if no shot was made from the record. |
 | `unit` | text | The value of `unit` in the message to OpenGolfSim: `"imperial"`. |

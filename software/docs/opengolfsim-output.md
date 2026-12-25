@@ -87,12 +87,14 @@ The code is `flopshot.output.shotvalues` (`decide_shot`, `ValueRules`). The comm
 - **`allow_estimated`** (one switch). The default is ON: most shots are estimated today. Off: a shot goes only when the ball speed and the VLA are `"measured"`, and the HLA and the spin rate are `"measured"` or absent under the rules of the table.
 - **`spin_if_none`** (the decision of the owner is open). Three choices: `"refuse"`: do not send, the reason is "no spin: select a club"; `"default"`: send `spin_default_rpm` (default `DEFAULT_SPIN_RPM`, 3000 rpm, a guess near the spin of a driver); `"zero"`: send 0. The default is `"refuse"`: the one constant `DEFAULT_SPIN_IF_NONE` sets it.
 - **Plausible ranges.** A shot with a value out of its range is not sent, and the reason names the value: ball speed more than 0 and at most 100 m/s (`MAX_BALL_SPEED_MPS`: more than any golf shot); VLA -10 to 60 degrees (the help pages give 0 to 45; a live test accepted 50); HLA -45 to 45 degrees and spin axis -45 to 45 degrees (the help pages, [vision-frames.md §10.1](vision-frames.md)); spin rate 0 to 15000 rpm (`MAX_SPIN_RPM`). The ranges apply also to a result of an analyzer of the app.
+- **A file that cannot be read.** An `analysis.json` that is not JSON, or that has a whole number that is too large for a 64-bit float, is not sent. The reason is "analysis.json is not JSON (...)" or "analysis.json cannot be read (...)".
+- **The labels of now.** The record goes to the output when its live analysis ends, some seconds after the record is complete. The core gives the record with its labels of that time. Thus a label "false trigger" or "bad capture" that comes in between stops the send (decision of the user of 25 December 2026). This applies to the keys and to the automatic report of the tee watcher.
 - **A shot that does not go is visible.** Each shot record that is not sent gives one status text (`OpenGolfSimSnapshot.last_refusal`, the event `OpenGolfSimStatus.last_refusal`) and one message with the reason, for example "OpenGolfSim record 3 not sent: the spin rate is none: no spin: select a club." A missed-shot record, a false trigger, a bad capture and a manual trigger stay quiet (debug log only). A sent shot shows the notes of the rule in its status text, in its message and in `notes`.
 - **The messages with the note of the capture checks** (section 4), if a capture check failed:
   - a sent shot, after the notes of the rule: "OpenGolfSim record 3: sent: shot echoed; capture check failed: radar_data.";
   - each "not sent" message of a record that the gate of section 4, the rule of the values or the practice swing rule refuses, after its reason: "OpenGolfSim record 3 not sent: the ball speed is none; capture check failed: ball_seen_a, ball_seen_b." and "OpenGolfSim record 3 not sent: practice swing: the ball did not move (no ball image in camera A or B; analysis flags: one_camera, few_ball_images); capture check failed: ball_seen_a, ball_seen_b."
 
-  The message of a shot that the output took but did not send (the send failed, the queue dropped it, or the output closed) does not have the note, and also not the notes of the rule. The bridge keeps these notes with the shot, but only the outcome of a sent shot (`OpenGolfSimSnapshot.last_sent_shot`) shows them. The message of an analyzer that raises an exception does not have the note.
+  The message of a shot that the output took but did not send (the send failed, the queue dropped it, or the output closed) does not have the note, and also not the notes of the rule. The notes of such a shot are in the send state of the record (`RecordSend.notes`: the tooltip of the verdict bar and of the history entry, section 11) and in the event of the send (section 12.1). The message of an analyzer that raises an exception does not have the note.
 
 ## 5. Transport rules
 
@@ -109,6 +111,7 @@ The code is `flopshot.output.shotvalues` (`decide_shot`, `ValueRules`). The comm
 - A connect or socket-write failure gives `"send failed (not sent): ..."`, with one exception: in per-shot mode, a connection that is reset or aborted gives `"send failed: ..."` (the kind `failed`, see below). A connect without an answer (refused or timed out; on Windows a refused local port can time out) gives a plain text with the technical reason after it: `"disconnected: no answer from 127.0.0.1:3111 (is OpenGolfSim running?) [timed out]"`, and the same text in the `"send failed (not sent): ..."` of the shot.
 - **One outcome for each shot.** `submit` gives the shot a token (the bridge gives its own). Each shot gets exactly one `SendResult`, and `on_shot_status(token, result)` names the token. The bridge finds the record by the token, not by the place in a list. Without `on_shot_status` the text of the result goes to `on_status`, and the drop warning names the token in its text.
 - **The result of a send** (`SendResult`) has a kind (`kind`), the text for the user (`text`) and the answer of OpenGolfSim to a sent shot (`answer`, for example "shot echoed"). A reader uses the kind, never the start of the text. The kinds (`SendKind`) are: `sent` (`"sent..."`), `refused` (OpenGolfSim refused the shot), `failed` (the shot is possibly in OpenGolfSim: an answer that is not understood; in per-shot mode also a connection that is reset or aborted, during the write too; in the bridge also no outcome before the output closed), `not_sent` (the shot line did not go out completely: for example no connection, or a fault during the write, in persistent mode each fault, in per-shot mode each fault that is not a reset or an abort, for example a time-out; a part of the line is then possibly written), `closed` (the output closed before the write) and `dropped` (`"send warning: queue full, dropped oldest queued shot"`, not sent).
+- **The texts of OpenGolfSim are cleaned** (`clean_text`). A text of an answer that goes into a `SendResult` has 200 characters or fewer (`MAX_ANSWER_CHARS`): a longer text is cut and ends with "...". A character that UTF-8 cannot write (half of a surrogate pair, which is correct JSON) becomes "?". Without this, the event of the send is not written (section 12.1).
 - **No write after `close()`.** The worker examines `close()` immediately before it writes a shot (after the spacing wait; in per-shot mode after the connect), under the lock of `close()`. After `close()` returns, no shot write starts. A shot that is not written for this reason, and each queued shot that `close()` drops, gives `"send failed (not sent): output closed"`.
 - A JSON refusal (`status >= 400` or `Code >= 400`) gives the kind `refused`, and invalid JSON gives the kind `failed`. The text of both is `"send failed: ..."`. In the code, a refusal is the exception `ShotRefused`, a subclass of `ConnectionError`. After a refusal the persistent connection stays.
 - A successful write with no response before timeout gives `"sent (no acknowledgement)"`. In persistent mode, a connection that is lost after the write gives the same result.
@@ -154,7 +157,7 @@ The command `flopshot-opengolfsim-send` sends the analysis results of a recorded
 
 For each shot record, the command reads the best result of the record: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md); the code is `flopshot.storage.results.best_result`). A file that cannot be read, a file of a later `format_version` and a file whose `analysis_version` is not a version number do not count: the next file then counts, and the line of the record names each file that does not count. A result that the rule of the values refuses (for example `"failed"`) counts: the command does not send an older result in its place. The command sends one shot line for each record, on one connection for each shot.
 
-**The command skips a shot that the app sent before.** The app writes an event for each send (section 12.1). If a record has an event with the outcome `"sent"`, the command does not send the record. Its line is `record 0003: skipped: sent to OpenGolfSim on <utc> (use --again to send it again)`. With the option `--again` the command sends these records too, and OpenGolfSim then has the shots two times. An event with another outcome does not skip the record, also not the kind `"failed"` (the shot is possibly in OpenGolfSim): look in OpenGolfSim (`RECENT SHOTS`) before you send such a session.
+**The command skips a shot that the app sent before.** The app writes an event for each send (section 12.1). If a record has an event with the outcome `"sent"`, the command does not send the record. Its line is `record 0003: skipped: sent to OpenGolfSim on <utc> (use --again to send it again)`. When the app sent the shot to another address than the address of this run, the line names the two: `skipped: sent to OpenGolfSim at 192.0.2.7:3111, not at 127.0.0.1:3111, on <utc> (...)`. With the option `--again` the command sends these records too, and OpenGolfSim then has the shots two times. An event with another outcome does not skip the record, also not the kind `"failed"` (the shot is possibly in OpenGolfSim). The line of such a record has the note "the app had a fault in the send of this shot on <utc>: OpenGolfSim possibly has it": look in OpenGolfSim (`RECENT SHOTS`) before you send such a session (`--dry-run` shows the note). If a line of `events.jsonl` or a send event cannot be read, the command gives one warning with their number: a shot that the app sent can then go a second time.
 
 **The limit: the command writes no event for its own sends.** Only the app writes the events, because the app can have the session open and the command does not take the session lock. Thus two runs of the command on records that the app did not send give each shot two times in OpenGolfSim. Use `--records` to send only the shots that are not in OpenGolfSim.
 
@@ -221,11 +224,15 @@ The capture app (`flopshot`) has the tab "OpenGolfSim" in its settings window. T
 - **Test shot**: the button "Send test shot" sends `TestOpenGolfSim` with 150 mph, VLA 12.5 degrees, HLA 0, spin 2500 rpm, spin axis 0 (the example of section 2). It operates only while connected. It is a real shot for OpenGolfSim (section 4). The click says "Test shot queued"; `last_test_shot` then gives "Test shot sent" with the answer, or "Test shot not sent" with the reason.
 - **The state objects of issue #425.** `OpenGolfSimSnapshot` and `OpenGolfSimStatus` also have these fields (types: `flopshot.output.sendstate`):
   - `link`: `off`, `connecting`, `connected` or `disconnected`. In per-shot mode the last send that made a connection attempt gives it (`connecting` before the first one).
-  - `sends`: the send state (`RecordSend`) of the 32 largest record numbers that had an attempt, the oldest first. Each record has one entry, for its last attempt: `pending`, `sent` or `not_sent`, with the kind, the reason, the answer, the notes, the payload and `again` ("send again": not possible, possible, or possible after a question). When OpenGolfSim gave no answer, `RecordSend.answer` is empty. `SendResult.answer` has the text "no acknowledgement" in that case. After a shot went or possibly went one time, `again` stays "after a question" for each later outcome of that record. `OpenGolfSimBridge.record_send` gives the state of each record of the session.
+  - `sends`: the send state (`RecordSend`) of the 32 largest record numbers that had an attempt, the oldest first. Each record has one entry, for its last attempt: `pending`, `sent` or `not_sent`, with the kind, the reason, the answer, the notes, the payload and `again` ("send again": not possible, possible, or possible after a question). When OpenGolfSim gave no answer, `RecordSend.answer` is empty. `SendResult.answer` has the text "no acknowledgement" in that case. After a shot went or possibly went one time, `again` stays "after a question" for each later outcome of that record, and `earlier` tells it after a later attempt ("sent" or "possibly sent"). With the label "false trigger" or "bad capture", `again` is "not possible" until the label goes: the core gives each change of the labels to the bridge (`set_labels`). `OpenGolfSimBridge.record_send` gives the state of each record of the session.
   - `device_status` and `device_reason`: the device status that OpenGolfSim has or gets at the next connect (section 10). The status is null while the output is off, closed or in per-shot mode. A new persistent output starts with the last known status, or with `"busy"`.
   - `played_held`: the output is on and holds the records of a played session back (section 13).
 
-  `state` and `text` keep their meaning. Each change of a send state gives a status. The listener `on_send` of the bridge gets one `SendEvent` for each finished attempt (section 12.1). From the second attempt, the messages show the number of the attempt: "OpenGolfSim record 3 (attempt 2): sent: shot echoed."
+  `OpenGolfSimStatus` has two more fields, which the core fills:
+  - `last_record`: the last shot record of the session, also a record without a send state (for example a shot that was made while the output was off). "Send the last shot again" uses it (section 12.2).
+  - `last_record_refusal`: why that record cannot be sent now: "false trigger", "bad capture", "manual trigger", "incomplete controller record", "its write or its analysis did not end yet", "it was not written". Empty: it can be sent.
+
+  `state` and `text` keep their meaning. Each change of a send state, and each change of the last record, gives a status. The snapshots of the bridge have a number (`sequence`): when one is older than the last status, the core uses the state of now. Thus an old state never stays in the window. The listener `on_send` of the bridge gets one `SendEvent` for each finished attempt (section 12.1). From the second attempt, the messages show the number of the attempt: "OpenGolfSim record 3 (attempt 2): sent: shot echoed."
 - **Start**: the output is off at each start of the app. Only the option `--opengolfsim` of `flopshot` (with `--opengolfsim-host` and `--opengolfsim-port`) turns it on at the start. The output belongs to the session; the app turns it on again for each next session of the same run. The preference store keeps the host, the port and the switches that the user sets in the tab, never the values of `--opengolfsim-host` and `--opengolfsim-port`, and never "on". Issue #61 asks to save the settings; "on" is not saved for safety: the app never connects to OpenGolfSim without an action of the user in this run (Connect or `--opengolfsim`). With `--opengolfsim` and a host that is not this computer, the main window gives a warning.
 
 ## 10. The device status (issue #425)
@@ -243,7 +250,7 @@ The first row that applies gives the status:
 | 5 | Not armed (idle, stopped) | `busy` | "not armed"; "stop not confirmed" for the arm state "stopped" |
 | 6 | Bench arm | `busy` | "strobe armed for the bench test" |
 | 7 | Armed, not confirmed ("maybe armed": an arm command got no answer) | `busy` | "the arm is not confirmed" |
-| 8 | Armed, the tee watcher operates, the ball gate is closed | `busy` | "ball gate closed" |
+| 8 | Armed, the tee watcher operates, the ball gate is closed or not known | `busy` | "ball gate closed", "ball gate not known" |
 | 9 | Armed, the ball gate is open | `ready` | "armed, ball gate open" |
 | 10 | Armed, no gate (the tee watcher is off, or the gate is off) | `ready` | "armed" |
 
@@ -257,11 +264,13 @@ A stop that is not confirmed has the arm state "stopped", thus row 5 applies bef
 | The controller link | `LinkStatus.ready`. After a lost link the arm state stays "armed" until the end of the arm time, thus row 3 is necessary. |
 | The fault window | `FaultRaised` until `FaultCleared`, or `ArmState.state` "fault" |
 | The arm | `ArmState`: `state`, `armed`, `unconfirmed` |
-| The tee watcher and the ball gate | `TeeEvent`: `enabled`, `gate` |
+| The tee watcher and the ball gate | `TeeEvent`: `enabled`, `gate`, `gate_known` |
 
 - **The gate at the start of an arm.** The event "armed" comes before the first event with the gate of this arm. When the tee watcher operates, the firmware holds the gate closed from the start of the arm ([controller-link.md](controller-link.md), rule R12). Thus the tracker takes the gate as closed until the controller tells it (row 8). Without this, OpenGolfSim gets a short `ready` at each arm. If the controller told a gate in this arm and tells later that there is no gate, row 10 applies.
+- **A gate that is not known counts as closed.** This is the case after `ball present` without an answer, and after a lost link: the firmware can close the gate while the link is lost (a shot, or the end of `ball_hold_s`). It ends with the next gate value of the controller (a `state` record or the answer to `ball present`), also when that value is the same as before. No rule makes the firmware send a `state` record after a reconnect. Thus the status can stay `busy` until the next shot or until the gate closes. Without a gate (row 10) the status is `ready` again immediately after the reconnect.
+- **Limit: the arm state after a reconnect.** The rule uses the arm state of the app. If the controller disarmed itself while the link was lost, the app shows "armed" until a record of the controller tells it, or until the end of the arm time. In this time the status can be `ready` although the strobe is not armed: a shot is then not captured.
 - **The start.** At the start of a session the status is `busy`: nothing is known yet. The core gives each event to the tracker, also while the output is off. Thus an output that the user turns on later starts with the status of now, for example `ready` while the strobe is armed.
-- **Only on a change.** The status goes to OpenGolfSim only when it changes. A change of the reason only (for example from "not armed" to "ball gate closed") changes the text for the user, but sends no message.
+- **Only on a change.** The status goes to OpenGolfSim only when it changes: the worker keeps the last status that it sent on the connection. Two fast changes that give the same status again send nothing. A change of the reason only (for example from "not armed" to "ball gate closed") changes the text for the user, but sends no message.
 - **The reconnect (row 2).** While there is no connection, the output keeps the newest status. After each connect the worker sends the status of now first, before a shot, also when the status did not change.
 - **A shot in work.** The time from the trigger to the outcome of the send is not an input of the rule: a shot in work does not change the status. The ball gate stays an input in this time. With the tee watcher, the firmware closes the gate at the start of the shot (rule R12), thus row 8 gives `busy` until the gate opens for the next ball. Without a gate, the status stays `ready`.
 - **The user interface.** `OpenGolfSimStatus.device_status` and `device_reason` give the status and the reason to the main window. It shows them with the state of the connection (section 11).
@@ -285,8 +294,8 @@ The tooltip of the badge has these lines (a line without data is not there):
 
 - the state in full, with the host and the port, for example "OpenGolfSim: CONNECTED (127.0.0.1:3111)";
 - the text of the output (`text`);
-- the device status and its reason (section 10), for example "OpenGolfSim shows: busy (not armed)";
-- "Last error: ..." (`last_error`);
+- the device status and its reason (section 10): "OpenGolfSim shows: busy (not armed)" with a connection, "At the next connect: busy (not armed)" without one;
+- "Last error: ...": the last error of the OpenGolfSim tab. It goes when the connection is back (section 9);
 - "Played session: shots held back" (`played_held`, section 13).
 
 While the output is off, the first line tells how to turn it on, and there is no address, no text of the output and no device status.
@@ -299,9 +308,11 @@ While the output is off, the first line tells how to turn it on, and there is no
 | "OpenGolfSim: sent", "OpenGolfSim: sent (no acknowledgement)" | Green |
 | "OpenGolfSim: not sent: the spin rate is none: no spin: select a club" | Orange |
 
-A second attempt adds "(attempt 2)". The tooltip gives all of the text and the notes of the shot.
+A second attempt adds "(attempt 2)". If that attempt did not go but an attempt before it went or possibly went, the text ends with "; an earlier attempt was sent" or "; an earlier attempt was possibly sent". The tooltip gives all of the text and the notes of the shot.
 
-In the history strip, a shot record that was not sent has the mark "no OGS" and orange letters. The letters show the state also when the entry is too narrow for the mark. A missed-shot record gets no mark: the app never sends it. The tooltip of each entry gives the send state and the notes.
+The labels and the reports (FALSE TRIGGER, BAD CAPTURE, the ball-gone check) have priority on this line. In a narrow window the text of the send state is cut first: it shows its start and its colour, and its tooltip gives all of it.
+
+In the history strip, a shot record that was not sent has the mark "no OGS" and orange letters. The letters show the state also when the entry is too narrow for the mark. A missed-shot record gets no mark: the app never sends it. A shot that went or possibly went in an earlier attempt gets no mark either: OpenGolfSim has it or possibly has it. The tooltip of each entry gives the send state and the notes.
 
 - A record without a send state shows nothing. Thus a user who does not use OpenGolfSim sees only the grey badge.
 - When the user turns the output off, the records keep the send states that they have.
@@ -317,7 +328,7 @@ The app writes the event `opengolfsim_send` into `events.jsonl` of the session. 
 
 - The app writes one event for each attempt, when the attempt has its outcome. A shot that waits in the queue has no event yet. At the session end, each shot gets its outcome and its event before the app closes the session.
 - An attempt that sent nothing also gives an event: for example no connection, a full queue, or a record that the gate or the rule of the values refused (`kind` `"refused_by_rule"`).
-- "Send the last shot again" (section 12.2) gives a new event with the next number in `attempt` and with `again` `true`. The earlier event stays.
+- "Send the last shot again" (section 12.2) gives a new event with the next number in `attempt` and with `again` `true`. The earlier event stays. For a record without an earlier attempt, the event is the first one: `attempt` 1 and `again` `false`.
 - The quiet reasons give no event, because the user gets no message for them: a missed-shot record, a false trigger, a bad capture, a manual trigger.
 - The test shot gives an event with `record` `null`.
 - The command `flopshot-opengolfsim-send` writes no event. It reads the events to skip the shots that were sent (section 8).
@@ -326,7 +337,7 @@ The bridge gives the outcome to the core (`on_send`), and the storage writer wri
 
 ### 12.2 Send the last shot again
 
-The action "Send the last shot again" sends the last shot record of the session one more time. The code of the user interface is `flopshot.ui.opengolfsim_again`. The button is in the tab "OpenGolfSim" (section 9), at "Last shot record", with the record number and its send state. The menu "Connection" of the main window has the same action after "OpenGolfSim..."; its tooltip tells why it is not possible.
+The action "Send the last shot again" sends the last shot record of the session one more time. If that record had no attempt (for example the output was off at the shot), the action sends it the first time. The action never uses an older record: the last shot record is `OpenGolfSimStatus.last_record` (section 9). The code of the user interface is `flopshot.ui.opengolfsim_again`. The button is in the tab "OpenGolfSim" (section 9), at "Last shot record", with the record number and its send state ("Record 3: no attempt to send yet." for a record without an attempt). The menu "Connection" of the main window has the same action after "OpenGolfSim..."; its tooltip tells why it is not possible.
 
 - **Never automatic.** Only a click of the user sends a shot again. A new connection, a club selection, a changed setting or a new session never does it.
 - **The way of the command.** The click sends `SendOpenGolfSimAgain(record, confirmed)` through the app proxy. `record` is the number that the button showed at the click. The core gives the record and its folder to the bridge, and the bridge does the work (`OpenGolfSimBridge.send_again`). The UI thread and the core thread do not wait on the network (section 5).
@@ -337,14 +348,18 @@ The action "Send the last shot again" sends the last shot record of the session 
 
 | Last attempt of the record | `again` | Action |
 | --- | --- | --- |
-| No outcome yet, or a record that can never be sent | `no` | Not possible. The tooltip tells why. |
+| None (no attempt yet) | - | Sends without a question (`confirmed=False`). |
+| No outcome yet, a record that can never be sent, or a record with the label "false trigger" or "bad capture" now | `no` | Not possible. The tooltip tells why, for example "This record cannot be sent: false trigger." |
 | Not sent: the gate or the rule of the values refused the record, OpenGolfSim refused the shot, no connection, output closed, queue full | `free` | Sends without a question (`confirmed=False`). |
 | Sent, with an acknowledgement | `confirm` | Question: OpenGolfSim has the record, and a second send gives the shot two times in OpenGolfSim. |
 | Sent, without an acknowledgement | `confirm` | Question: the shot is possibly in OpenGolfSim. Look at `RECENT SHOTS` in OpenGolfSim first. |
 | A fault during or after the write (`failed`) | `confirm` | The same question, with the fault. |
 
-- The default button of the question is No. Only Yes sends the command, with `confirmed=True`. If the send state of the record changes while the question is open, the app sends nothing and tells it. A record that went or possibly went in an earlier attempt keeps its question, also when its last attempt was not sent.
-- **Not possible** also when the output is off, when there is no session, and when the output has no shot record of the session yet.
+- The default button of the question is No. Only Yes sends the command, with `confirmed=True`. If the send state of the record changes or a newer shot record comes while the question is open, the app sends nothing and tells it. A record that went or possibly went in an earlier attempt keeps its question, also when its last attempt was not sent.
+- **Not possible** also in these cases:
+  - the output is off, there is no session, or the session has no shot record yet;
+  - the last shot record cannot be sent now (`last_record_refusal`), for example while its analysis operates;
+  - the output holds the shots of a played session back (section 13). The tooltip tells how to permit them.
 - **A double click sends one time.** After the click the button is off until the send state of the record changes. If no new state comes in 3 s (`WAIT_MS`), for example because the bridge refused the command, the button is on again and the tab tells it.
 - **The attempt number.** The first send of a record is attempt 1. Each "send again" is the last attempt plus 1, and the send state shows it, for example "sent (attempt 2)". Each attempt with an outcome gives one send event (section 12.1).
 
@@ -352,7 +367,7 @@ The action "Send the last shot again" sends the last shot record of the session 
 
 A **played session** is a session that the simulated controller plays from a synthetic session (`--sim --play`). `session.json` of the new session has the synthetic mark ([shot record format](shot-record-format.md), section 6.1). OpenGolfSim cannot see that a shot is synthetic: it plays each shot as a real shot (its shot list, the score of a round).
 
-**Rule: the live output does not send the shots of a played session without the permission of the user.** The permission is `OpenGolfSimConfig.send_played` (default off). While it is off, the output holds each record of a played session back: the record gets the state "not sent" with the reason "played session (synthetic shots): not sent without the permission of the user", the output gives one warning, and `OpenGolfSimStatus.played_held` is true. The core gives the synthetic mark to the output when it makes the output, thus the hold operates from the first record. The rule has no effect on a real session, and it is not a rule for the test shot (section 9) or for a recorded session (section 8): there the user selects the shots.
+**Rule: the live output does not send the shots of a played session without the permission of the user.** The permission is `OpenGolfSimConfig.send_played` (default off). While it is off, the output holds each record of a played session back that it would send. The gate, the rule of the values and the practice swing rule (section 4) come first: a record that they refuse has their reason, for example "no spin: select a club". Each other record gets the state "not sent" with the reason "played session (synthetic shots): not sent without the permission of the user", the output gives one warning, and `OpenGolfSimStatus.played_held` is true. The core gives the synthetic mark to the output when it makes the output, thus the hold operates from the first record. The rule has no effect on a real session, and it is not a rule for the test shot (section 9) or for a recorded session (section 8): there the user selects the shots.
 
 Three places turn the live output on. Each gets the permission in its own way:
 
