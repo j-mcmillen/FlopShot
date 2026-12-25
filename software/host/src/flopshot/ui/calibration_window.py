@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Any
 
 import shiboken6
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QCloseEvent, QFontDatabase, QShowEvent
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QFontDatabase, QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -79,6 +79,65 @@ CAMERA_LANE = "files"
 RESULT_FILE = "camera_calibration_{calibration_id}.json"
 #: The folder field is read this time after the last key (issue #345).
 FOLDER_CHECK_DELAY_MS = 400
+#: The button "Run session calibration" waits for the answer of the core at most this time
+#: after a click (finding S2 of pull request #471).
+RUN_ANSWER_MS = 3000
+_ENTER_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+
+
+#: The first step of the two instructions. It starts with the condition of the strobe (finding
+#: S3 of pull request #471): a person is at the fixture in this step.
+_FIXTURE_STEP = (
+    "Read all the steps before you start.\n"
+    "1. The strobe must not be armed while you put, point or move the fixture. If the strobe "
+    "is armed, push Stop (Esc) first. Put the 4-ball calibration fixture on the mat, 0.50 m to "
+    "0.70 m from the unit. Point the fixture along the target line. Look at the spirit level "
+    "of the fixture. If you made the mat level with it, select this in 'Level reference'.\n"
+)
+_ARM_STEP = (
+    "3. Go to the computer. Switch the tee watch on and arm the strobe there (Ready key in the "
+    "main window).\n"
+)
+_AFTER_STEP = (
+    "6. Push Stop (Esc) before you go to the fixture. Move, point or remove the fixture only "
+    "when the strobe is not armed."
+)
+#: The instructions of the session tab for a controller with the command for calibration
+#: frames (firmware 0.8.0 or later, protocol 6; issue #79). Step 5: each sentence is a sentence
+#: of docs/safety.md, section 2.5, word for word (do not change them only here), except the
+#: sentence "Keep hands and eyes clear of the strobe emitters.", which is a text of the app.
+#: The sentence about children and animals is a sentence of the CAUTION of that section, which
+#: has capital letters.
+CALIBRATION_FRAMES_TEXT = (
+    _FIXTURE_STEP
+    + "2. The cameras must be in the trigger mode (start option --camera-mode trigger). "
+    "The session calibration needs the calibration frames of the trigger mode. The stream "
+    "mode (the default) gives no calibration frames.\n"
+    + _ARM_STEP
+    + "4. Push 'Run session calibration'. The controller gives 8 calibration frames with "
+    "calibration flashes (approximately 2 s).\n"
+    "5. Safety (docs/safety.md, section 2.5): Keep children and animals away from the unit "
+    "during the session calibration. Keep hands and eyes clear of the strobe emitters. The "
+    "calibration flashes do not change the distances: 100 mm or more between the emitters and "
+    "the eyes of persons and animals, and 77 mm for the failure condition (section 2.1). Point "
+    "the fixture before you arm the strobe. Then go to the computer. Do not put your head "
+    "between the unit and the fixture. During the calibration frames, the lamp IR ON (D8) "
+    "blinks approximately 4 times per second. A continuous light still shows a fault (section "
+    "2.1). Disconnect the USB-C power supply immediately.\n" + _AFTER_STEP
+)
+#: The instructions for a controller without the command (protocol 5 or less).
+WATCH_FRAMES_TEXT = (
+    _FIXTURE_STEP
+    + "2. The cameras must be in the trigger mode (start option --camera-mode trigger). "
+    "The session calibration needs the lit watch frames of the trigger mode. The stream "
+    "mode (the default) gives no lit watch frames.\n"
+    + _ARM_STEP
+    + "4. Push 'Run session calibration'. The session calibration uses the lit watch frames "
+    "(watch flashes) of the last 3 s. The app sends no command to the controller for it: the "
+    "firmware of the controller is older than 0.8.0 and has no calibration flashes.\n"
+    "5. Safety (docs/safety.md): Keep children and animals away from the unit during the "
+    "session calibration. Keep hands and eyes clear of the strobe emitters.\n" + _AFTER_STEP
+)
 
 
 #: What the state "session calibration" waits for, and how to leave it (review F6 of #202,
@@ -257,6 +316,25 @@ def calibration_line(result: Any, active_id: str | None) -> str:
     )
 
 
+class RunButton(QPushButton):
+    """The button "Run session calibration" (finding S2 of pull request #471). It is never the
+    default button of the window. Enter on the button operates it, but a held Enter operates it
+    one time only: each request can cause calibration flashes."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setAutoDefault(False)
+        self.setDefault(False)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        if event.key() in _ENTER_KEYS:
+            event.accept()  # never to the window: it would push its default button
+            if not event.isAutoRepeat():
+                self.click()
+            return
+        super().keyPressEvent(event)
+
+
 class CalibrationWindow(QDialog):
     """Non-modal dialog for camera calibration management and session fixture calibration."""
 
@@ -290,6 +368,15 @@ class CalibrationWindow(QDialog):
         self._released = False
         #: True while the window is connected to ``calibration_status``.
         self._connected = False
+        #: The core has a session calibration with calibration frames in work (last event).
+        self._frames_running = False
+        #: True from a request of a session calibration to the next event of the core.
+        self._run_waits = False
+        #: Ends the wait if no event comes: the button does not stay disabled.
+        self._run_timer = QTimer(self)
+        self._run_timer.setSingleShot(True)
+        self._run_timer.setInterval(RUN_ANSWER_MS)
+        self._run_timer.timeout.connect(self._run_answered)
         self.setWindowTitle("FlopShot Calibration")
         self.resize(640, 520)
 
@@ -361,6 +448,7 @@ class CalibrationWindow(QDialog):
             with contextlib.suppress(RuntimeError, TypeError):  # already disconnected
                 self.proxy.events.calibration_status.disconnect(self.on_calibration_status)
         self._folder_timer.stop()
+        self._run_timer.stop()
         self.jobs.close()
         if _DIALOG is self:
             _DIALOG = None
@@ -369,6 +457,16 @@ class CalibrationWindow(QDialog):
         # Shown again during its calculation: the window stays after the calculation.
         self._release_after_job = False
         super().showEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        # A held Enter, or Enter while the tab keeps the focus of the disabled button "Run
+        # session calibration", does not push the default button of the window.
+        if event.key() in _ENTER_KEYS and (
+            event.isAutoRepeat() or self.focusWidget() is self.session_tab
+        ):
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     # ------------------------------------------------------------------ tabs
 
@@ -491,22 +589,9 @@ class CalibrationWindow(QDialog):
         tab = QWidget()
         layout = QVBoxLayout(tab)
 
-        notice = QLabel(
-            "1. Put the 4-ball calibration fixture on the mat within 0.50 m to 0.70 m, "
-            "pointed along the target line.\n"
-            "2. Check if you made the mat level with the fixture spirit level.\n"
-            "3. The cameras must be in the trigger mode (start option --camera-mode trigger). "
-            "The session calibration needs the lit watch frames of the trigger mode. The stream "
-            "mode (the default) gives no lit watch frames.\n"
-            "4. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
-            "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
-            "command to the controller for it: there are no calibration flashes yet "
-            "(issues #79 and #132).\n"
-            "5. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
-            "is not armed. Keep hands and eyes clear of the strobe emitters."
-        )
+        notice = QLabel(CALIBRATION_FRAMES_TEXT)
         notice.setWordWrap(True)
-        #: The instructions of the session tab (review F6 of #202).
+        #: The instructions of the session tab (review F6 of #202; ``_show_instructions``).
         self.session_notice = notice
         layout.addWidget(notice)
 
@@ -532,7 +617,7 @@ class CalibrationWindow(QDialog):
         self.lock_gate_btn.clicked.connect(
             lambda: self.proxy.command(cmd.SetSessionCalibrationState(True))
         )
-        self.run_sess_btn = QPushButton("Run session calibration")
+        self.run_sess_btn = RunButton("Run session calibration")
         self.run_sess_btn.clicked.connect(self.run_session_calibration)
         self.unlock_gate_btn = QPushButton("Leave calibration state")
         self.unlock_gate_btn.clicked.connect(self.leave_calibration_state)
@@ -890,7 +975,29 @@ class CalibrationWindow(QDialog):
             self.sess_reasons_label.setText("Start a session first to run session calibration.")
             return
         lvl = str(self.level_combo.currentData())
-        self.proxy.command(cmd.RunSessionCalibration(level_reference=lvl))
+        if self.proxy.command(cmd.RunSessionCalibration(level_reference=lvl)):
+            self._run_waits = True
+            self._run_timer.start()
+            self._enable_run_button()
+
+    def _run_answered(self) -> None:
+        """An event of the core came after the request, or the wait for it ended."""
+        self._run_waits = False
+        self._run_timer.stop()
+        self._enable_run_button()
+
+    def _enable_run_button(self) -> None:
+        """The button "Run session calibration" is enabled with a session, when no request
+        waits for the core and no calibration frames are in work (finding S2 of #471)."""
+        enable = self.proxy.running and not self._run_waits and not self._frames_running
+        button = self.run_sess_btn
+        if not enable and button.isEnabled() and self.focusWidget() is button:
+            # Qt gives the focus of a disabled button to the next button ("Leave calibration
+            # state"): a held Enter would operate that button. The tab keeps the focus.
+            self.session_tab.setFocus()
+        button.setEnabled(enable)
+        if enable and self.focusWidget() is self.session_tab:
+            button.setFocus()
 
     def _show_camera_state(self, event: Any) -> None:
         """The camera calibration of the core in the session tab (review I2, I4 of #201)."""
@@ -916,12 +1023,23 @@ class CalibrationWindow(QDialog):
         self.sess_camera_label.setText(text)
         self.sess_camera_label.setStyleSheet(f"color: {color};")
 
+    def _show_instructions(self, event: Any) -> None:
+        """The instructions of the session tab for the controller (issue #79): the calibration
+        frames of the controller, or the lit watch frames with firmware older than 0.8.0.
+        Before the window knows the controller: the calibration frames."""
+        # None: no hello yet (the controller is not known). False: protocol 5 or less.
+        frames = getattr(event, "calibration_frames", None)
+        watch = frames is False
+        self.session_notice.setText(WATCH_FRAMES_TEXT if watch else CALIBRATION_FRAMES_TEXT)
+
     def on_calibration_status(self, event: Any) -> None:
         running = self.proxy.running
         self.lock_gate_btn.setEnabled(running)
-        self.run_sess_btn.setEnabled(running)
+        self._frames_running = bool(getattr(event, "frames_running", False))
+        self._run_answered()
         self.unlock_gate_btn.setEnabled(running)
         self._show_camera_state(event)
+        self._show_instructions(event)
         if event is None:
             self.sess_status_label.setText("Not run")
             self.sess_id_label.setText("-")

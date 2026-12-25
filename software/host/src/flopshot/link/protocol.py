@@ -3,8 +3,7 @@
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
 version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54, version 4:
 section 9, the microphone blank of issue #162, version 5: section 10, no new record, version 6:
-section 11, the calibration frames of issue #132). The records ``cal`` and ``calframe`` of
-version 6 have no typed class: they are an ``UnknownRecord`` with all their fields in ``raw``.
+section 11, the calibration frames of issue #132: the records ``cal`` and ``calframe``).
 This module only converts text: it does no I/O.
 
 Rules that this module follows:
@@ -309,7 +308,45 @@ class Watch(Record):
     no_shutter: int | None = None
     late: int | None = None  # flashes not given: more than 200 us late (contract 7)
     gated: int | None = None
-    why: str | None = None  # stop: "ball present", "disarm", "stop", "fault"
+    why: str | None = None  # stop: "ball present", "disarm", "stop", "fault", "calibration"
+
+
+@dataclass(frozen=True, slots=True)
+class Cal(Record):
+    """Version 6: the calibration frames of one command (``ev`` "start" or "end")."""
+
+    ev: str | None = None
+    cal: int | None = None  # the number of the command
+    frames: int | None = None  # start: asked for; end: triggered
+    start_us: int | None = None  # start: the planned camera trigger of frame 0
+    period_us: int | None = None  # start
+    flash: JsonDict | None = None  # start: count, width_us, period_us
+    used: int | None = None  # start: calibration sequences in the last ``window_s`` seconds
+    max: int | None = None  # start: the most of them (firmware rule R14)
+    window_s: int | None = None  # start
+    flashes: int | None = None  # end
+    complete: bool | None = None  # end
+    reason: str | None = None  # end: why the frames stopped (None: they did not)
+
+
+@dataclass(frozen=True, slots=True)
+class CalFrame(Record):
+    """Version 6: one calibration frame. ``camera_us`` is the time of its camera trigger; the
+    planned time of the ``cal`` start record can be earlier."""
+
+    cal: int | None = None
+    frame: int | None = None
+    of: int | None = None
+    camera_us: int | None = None
+    shutter_a: JsonDict | None = None
+    shutter_b: JsonDict | None = None
+    flash_us: list[int] = field(default_factory=list)  # empty: no flash
+    flash_error: str | None = None
+    flash: JsonDict | None = None
+    camera_sync: str | None = None
+    flags: JsonDict = field(default_factory=dict)
+    bank_mv: int | None = None
+    bank_t_us: int | None = None
 
 
 LineItem = Record | ConsoleText | ParseError
@@ -372,6 +409,53 @@ def _make_watch(raw: JsonDict) -> Record:
         late=_int(raw, "late"),
         gated=_int(raw, "gated"),
         why=_str(raw, "why"),
+    )
+
+
+def _flash_key() -> str:
+    """The data key of the flash settings in the ``cal`` and ``calframe`` records. The text is
+    only in ``flopshot.storage.fields`` (the source scan of the safety tests). The import is
+    here, not at the top: the storage package loads OpenCV, and the import of the link must
+    not load it (the runner sets the OpenCV environment first)."""
+    from flopshot.storage.fields import FLASH_KEY
+
+    return FLASH_KEY
+
+
+def _make_cal(raw: JsonDict) -> Record:
+    return Cal(
+        raw,
+        ev=_str(raw, "ev"),
+        cal=_int(raw, "cal"),
+        frames=_int(raw, "frames"),
+        start_us=_int(raw, "start_us"),
+        period_us=_int(raw, "period_us"),
+        flash=_dict(raw, _flash_key()),
+        used=_int(raw, "used"),
+        max=_int(raw, "max"),
+        window_s=_int(raw, "window_s"),
+        flashes=_int(raw, "flashes"),
+        complete=_bool(raw, "complete"),
+        reason=_str(raw, "reason"),
+    )
+
+
+def _make_calframe(raw: JsonDict) -> Record:
+    return CalFrame(
+        raw,
+        cal=_int(raw, "cal"),
+        frame=_int(raw, "frame"),
+        of=_int(raw, "of"),
+        camera_us=_int(raw, "camera_us"),
+        shutter_a=_dict(raw, "shutter_a"),
+        shutter_b=_dict(raw, "shutter_b"),
+        flash_us=_int_list(raw, "flash_us"),
+        flash_error=_str(raw, "flash_error"),
+        flash=_dict(raw, _flash_key()),
+        camera_sync=_str(raw, "camera_sync"),
+        flags=_dict(raw, "flags") or {},
+        bank_mv=_int(raw, "bank_mv"),
+        bank_t_us=_int(raw, "bank_t_us"),
     )
 
 
@@ -529,6 +613,8 @@ _MAKERS = {
     "dump_det": _make_dump_det,
     "dump_end": _make_dump_end,
     "watch": _make_watch,
+    "cal": _make_cal,
+    "calframe": _make_calframe,
     "dump_gated": _make_dump_gated,
 }
 
