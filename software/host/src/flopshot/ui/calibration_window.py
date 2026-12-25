@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Any
 
 import shiboken6
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QCloseEvent, QFontDatabase, QShowEvent
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QFontDatabase, QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -79,6 +79,10 @@ CAMERA_LANE = "files"
 RESULT_FILE = "camera_calibration_{calibration_id}.json"
 #: The folder field is read this time after the last key (issue #345).
 FOLDER_CHECK_DELAY_MS = 400
+#: The button "Run session calibration" waits for the answer of the core at most this time
+#: after a click (finding S2 of pull request #471).
+RUN_ANSWER_MS = 3000
+_ENTER_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 
 
 #: The first step of the two instructions. It starts with the condition of the strobe (finding
@@ -312,6 +316,25 @@ def calibration_line(result: Any, active_id: str | None) -> str:
     )
 
 
+class RunButton(QPushButton):
+    """The button "Run session calibration" (finding S2 of pull request #471). It is never the
+    default button of the window. Enter on the button operates it, but a held Enter operates it
+    one time only: each request can cause calibration flashes."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setAutoDefault(False)
+        self.setDefault(False)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        if event.key() in _ENTER_KEYS:
+            event.accept()  # never to the window: it would push its default button
+            if not event.isAutoRepeat():
+                self.click()
+            return
+        super().keyPressEvent(event)
+
+
 class CalibrationWindow(QDialog):
     """Non-modal dialog for camera calibration management and session fixture calibration."""
 
@@ -345,6 +368,15 @@ class CalibrationWindow(QDialog):
         self._released = False
         #: True while the window is connected to ``calibration_status``.
         self._connected = False
+        #: The core has a session calibration with calibration frames in work (last event).
+        self._frames_running = False
+        #: True from a request of a session calibration to the next event of the core.
+        self._run_waits = False
+        #: Ends the wait if no event comes: the button does not stay disabled.
+        self._run_timer = QTimer(self)
+        self._run_timer.setSingleShot(True)
+        self._run_timer.setInterval(RUN_ANSWER_MS)
+        self._run_timer.timeout.connect(self._run_answered)
         self.setWindowTitle("FlopShot Calibration")
         self.resize(640, 520)
 
@@ -416,6 +448,7 @@ class CalibrationWindow(QDialog):
             with contextlib.suppress(RuntimeError, TypeError):  # already disconnected
                 self.proxy.events.calibration_status.disconnect(self.on_calibration_status)
         self._folder_timer.stop()
+        self._run_timer.stop()
         self.jobs.close()
         if _DIALOG is self:
             _DIALOG = None
@@ -424,6 +457,16 @@ class CalibrationWindow(QDialog):
         # Shown again during its calculation: the window stays after the calculation.
         self._release_after_job = False
         super().showEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        # A held Enter, or Enter while the tab keeps the focus of the disabled button "Run
+        # session calibration", does not push the default button of the window.
+        if event.key() in _ENTER_KEYS and (
+            event.isAutoRepeat() or self.focusWidget() is self.session_tab
+        ):
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     # ------------------------------------------------------------------ tabs
 
@@ -574,7 +617,7 @@ class CalibrationWindow(QDialog):
         self.lock_gate_btn.clicked.connect(
             lambda: self.proxy.command(cmd.SetSessionCalibrationState(True))
         )
-        self.run_sess_btn = QPushButton("Run session calibration")
+        self.run_sess_btn = RunButton("Run session calibration")
         self.run_sess_btn.clicked.connect(self.run_session_calibration)
         self.unlock_gate_btn = QPushButton("Leave calibration state")
         self.unlock_gate_btn.clicked.connect(self.leave_calibration_state)
@@ -932,7 +975,29 @@ class CalibrationWindow(QDialog):
             self.sess_reasons_label.setText("Start a session first to run session calibration.")
             return
         lvl = str(self.level_combo.currentData())
-        self.proxy.command(cmd.RunSessionCalibration(level_reference=lvl))
+        if self.proxy.command(cmd.RunSessionCalibration(level_reference=lvl)):
+            self._run_waits = True
+            self._run_timer.start()
+            self._enable_run_button()
+
+    def _run_answered(self) -> None:
+        """An event of the core came after the request, or the wait for it ended."""
+        self._run_waits = False
+        self._run_timer.stop()
+        self._enable_run_button()
+
+    def _enable_run_button(self) -> None:
+        """The button "Run session calibration" is enabled with a session, when no request
+        waits for the core and no calibration frames are in work (finding S2 of #471)."""
+        enable = self.proxy.running and not self._run_waits and not self._frames_running
+        button = self.run_sess_btn
+        if not enable and button.isEnabled() and self.focusWidget() is button:
+            # Qt gives the focus of a disabled button to the next button ("Leave calibration
+            # state"): a held Enter would operate that button. The tab keeps the focus.
+            self.session_tab.setFocus()
+        button.setEnabled(enable)
+        if enable and self.focusWidget() is self.session_tab:
+            button.setFocus()
 
     def _show_camera_state(self, event: Any) -> None:
         """The camera calibration of the core in the session tab (review I2, I4 of #201)."""
@@ -970,7 +1035,8 @@ class CalibrationWindow(QDialog):
     def on_calibration_status(self, event: Any) -> None:
         running = self.proxy.running
         self.lock_gate_btn.setEnabled(running)
-        self.run_sess_btn.setEnabled(running)
+        self._frames_running = bool(getattr(event, "frames_running", False))
+        self._run_answered()
         self.unlock_gate_btn.setEnabled(running)
         self._show_camera_state(event)
         self._show_instructions(event)
