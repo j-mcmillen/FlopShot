@@ -24,7 +24,8 @@ make a later step ``NOT_KNOWN`` (its fail causes are then warnings):
   steps trigger, frames, exposure and ball found come from the capture checks.
 - The analysis stopped with an error (an exception): association and calibration. The fit
   fails with the text of the error, because it is the step that must give the values.
-- No ball in a camera: the association in the two cameras. No camera with a ball: also the fit.
+- No ball that moves (``flag:ball_not_found``): association and fit. No ball in one of the
+  cameras: the association, if it has no fail of its own.
 
 =============  ==================================================================================
 Step           Fail (F), warning (W), not known (N)
@@ -700,11 +701,11 @@ class _ShotJudge(_Judge):
             text = f"Only {_CAMERA_NAMES.get(cam, cam)} gave ball positions."
             self.add(m.ASSOCIATION, _FAIL, "cameras_used", text, "analysis", cam)
         self.passed[m.ASSOCIATION] = "The ball images have their flash numbers."
-        if self.failed(m.ASSOCIATION) or both:
-            return
         if "ball_not_found" in self.flags:
             text = "No camera has 2 ball images that move: there is nothing to associate."
             self.not_known((m.ASSOCIATION,), text)
+        elif self.failed(m.ASSOCIATION) or both:
+            return
         elif any(shows is not True for shows in self.ball.values()):
             text = "The two cameras do not both show the ball."
             self.not_known((m.ASSOCIATION,), text)

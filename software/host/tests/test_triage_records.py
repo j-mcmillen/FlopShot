@@ -236,7 +236,8 @@ def test_the_check_sees_objects_that_are_not_the_ball(session):
 
 
 def test_the_flag_ball_not_found(session):
-    flags = tr.quality(tr.flag("ball_not_found", value=1))
+    numbers = tr.flag("few_ball_images", text="The flash numbers are not certain.")
+    flags = tr.quality(tr.flag("ball_not_found", value=1), numbers)
     tr.shot_with_result(session, result="failed", quality=flags)
     r = one(session)
     assert r.first_failed == m.BALL_FOUND
