@@ -89,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         metavar="N",
-        help="--play: make N frames of the session calibration for the test cameras (Vision 3)",
+        help="--play: make N calibration frames for the test cameras (the command calframes)",
     )
     p.add_argument("--seed", type=int, help="--sim: random seed of the simulator")
     p.add_argument(
