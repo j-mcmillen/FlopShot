@@ -16,6 +16,7 @@ from typing import Any
 from helpers import EXAMPLE
 
 from flopshot.core.checks import CHECKS, REQUIRED
+from flopshot.storage import reference as ref
 
 SHOT_JSON = json.loads((EXAMPLE / "records" / "0001_shot" / "shot.json").read_text("utf-8"))
 SESSION_JSON = json.loads((EXAMPLE / "session.json").read_text("utf-8"))
@@ -244,3 +245,35 @@ ONE_CAMERA_RESULT: dict[str, Any] = {
         ],
     },
 }
+
+
+REFERENCE_UTC = "2026-12-27T15:04:05.000000Z"
+
+
+def add_reference(
+    record: Path,
+    ball: str | None = "rpt",
+    *,
+    reading: str = ref.VALUES,
+    source: str = "manual",
+    kinds: dict[str, str] | None = None,
+    device: ref.Device = ref.Device("Rapsodo MLM2PRO"),
+    **values: Any,
+) -> Path:
+    """Write reference.json of a record with the storage code. MADE values, not from a device.
+    ``values``: field key -> number, text or ``(number, side letter)``, in the first unit of the
+    field. ``kinds``: field key -> kind (else the default kind for ``ball``). Returns the path."""
+    current = ref.read_reference(record).reference
+    common: dict[str, Any] = {"utc": REFERENCE_UTC, "source": source, "device": device}
+    if reading == ref.NO_READING:
+        command = ref.set_no_reading(current, ball=ball, **common)
+    else:
+        made = {}
+        for key, value in values.items():
+            number, side = value if isinstance(value, tuple) else (value, None)
+            unit = (ref.UNITS[ref.FIELDS[key].group] or (None,))[0]
+            kind = (kinds or {}).get(key) or ref.default_kind(key, ball)
+            made[key] = ref.ReferenceValue(number, unit, kind, side)
+        command = ref.set_values(current, made, ball=ball, **common)
+    ref.write_command(record, command)
+    return record / ref.REFERENCE_FILE

@@ -1,11 +1,11 @@
 """The index of the data root: the sessions and a summary of each finished record.
 
-The index reads only session.json, shot.json / missed.json, labels.json, the analysis
-result files and annotations.json of a shot record (never the images or the radar data; the
-reader of annotations.json only tests that the image files are there), so that the first read
+The index reads only session.json, shot.json / missed.json, labels.json, reference.json, the
+analysis result files and annotations.json of a shot record (never the images or the radar data;
+the reader of annotations.json only tests that the image files are there), so that the first read
 of a large data root stays short. It caches each session; ``refresh`` reads one session again
-and parses only the records whose files changed (a new record, a labels.json that the app or
-the editor rewrote, or a new analysis result file). It never writes a file.
+and parses only the records whose files changed (a new record, a labels.json or a reference.json
+that the app or the editor rewrote, or a new analysis result file). It never writes a file.
 
 The cost of the read (``tests/bench_dataset_index.py``, 50 sessions of 500 records = 25 000
 records, one read thread; measured on one Linux computer; not measured on Windows):
@@ -49,6 +49,12 @@ of current items of each source. The review queue uses it. A damaged file does n
 record: ``image_labels.error`` gives the reason. The cache keeps the file signature of
 annotations.json, so ``refresh`` reads the record again after a change of the image labels.
 
+Reference data (shot record format, section 5.10): each record, also a missed-shot record, carries
+the content of its reference.json without the history (``RecordSummary.reference``,
+``flopshot.dataset.reference_index``). A file that cannot be read does not skip the record:
+``reference.error`` gives the reason. The cache keeps the file signature of reference.json. A file
+that is in use at the time of the read is read again at the next read, as a result file.
+
 ``Filter`` and ``apply`` select records for the shot browser and the export.
 """
 
@@ -77,6 +83,12 @@ from flopshot.dataset.annotation_index import (
     ImageLabelSummary,
     read_summary,
 )
+from flopshot.dataset.reference_index import (
+    NO_REFERENCE,
+    RecordReference,
+    read_record_reference,
+    reference_of,
+)
 from flopshot.dataset.shotdata import ShotData
 from flopshot.storage import names
 from flopshot.storage.fileio import FormatTexts, is_plain_utf8, read_format_json
@@ -89,6 +101,7 @@ from flopshot.storage.model import (
     FORMAT_VERSION,
     synthetic_mark,
 )
+from flopshot.storage.reference import NO_READING, REFERENCE_FILE
 
 RecordKind = Literal["shot", "missed"]
 
@@ -144,6 +157,8 @@ class RecordSummary:
     analysis: RecordAnalysis = NO_ANALYSIS
     #: The summary of annotations.json (``annotation_index``); ``NO_IMAGE_LABELS`` without it.
     image_labels: ImageLabelSummary = NO_IMAGE_LABELS
+    #: The reference data of reference.json (``reference_index``); ``NO_REFERENCE`` without it.
+    reference: RecordReference = NO_REFERENCE
 
     @property
     def shot_data(self) -> ShotData:
@@ -347,10 +362,12 @@ def _summarise(
     number: int,
     kind: str,
     result_names: Sequence[str] | None = None,
+    has_reference: bool = True,
 ) -> RecordSummary:
     """The summary of one record. ``result_names``: the names of the analysis result files
     of the folder, if the caller listed it (empty: the record has no result). None: the
-    function lists the folder."""
+    function lists the folder. ``has_reference`` False: the caller knows that the record has no
+    reference.json."""
     main_name = names.SHOT_JSON if kind == names.SHOT else names.MISSED_JSON
     main_path = folder / main_name
     data, raw = _load_with_bytes(main_path, FORMAT_RECORD)
@@ -380,6 +397,7 @@ def _summarise(
         "can_undo": can_undo,
         "session_id": meta.session_id,
         "synthetic": meta.synthetic,
+        "reference": read_record_reference(folder) if has_reference else NO_REFERENCE,
     }
     if kind == names.SHOT:
         checks = _mapping(data.get("checks"))
@@ -427,6 +445,7 @@ class _CachedRecord:
     analysis_sig: AnalysisSig | None = ()
     #: annotations.json of a shot record at the read (None: no file).
     annotations_sig: _Sig = None
+    reference_sig: _Sig = None  # reference.json at the read (None: no file)
     transient: bool = False  # not read now; no signatures, so the next read tries again
 
 
@@ -553,9 +572,9 @@ class DataIndex:
 
     def refresh(self, session_folder: Path) -> None:
         """Read one session again: session.json if it changed, the new records, the removed
-        records, and each record whose labels.json (or main JSON file) changed or whose
-        analysis result files changed (a new result of the live analysis or of the replay
-        tool)."""
+        records, and each record whose labels.json (or main JSON file, annotations.json or
+        reference.json) changed or whose analysis result files changed (a new result of the
+        live analysis or of the replay tool)."""
         with self._lock:
             cached = self._session(Path(session_folder))
             if cached is not None:
@@ -590,7 +609,7 @@ class DataIndex:
         records_dir = folder / names.RECORDS_DIR
         old = cached.records
         new: dict[str, _CachedRecord] = {}
-        todo: list[tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None, _Sig]] = []
+        todo: list[tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None, _Sig, _Sig]] = []
         partial = 0
         try:
             entries = list(os.scandir(records_dir))
@@ -614,6 +633,7 @@ class DataIndex:
             )
             labels_file = rec_folder / names.ANNOTATIONS_JSON
             image_sig = _stat_sig(labels_file) if parsed.kind == names.SHOT else None
+            reference_sig = _stat_sig(rec_folder / REFERENCE_FILE)
             prev = old.get(entry.name)
             if (
                 prev is not None
@@ -621,6 +641,7 @@ class DataIndex:
                 and prev.labels_sig == labels_sig
                 and prev.analysis_sig == result_sig
                 and prev.annotations_sig == image_sig
+                and prev.reference_sig == reference_sig
                 and main_sig is not None
                 and labels_sig is not None
                 and result_sig is not None
@@ -637,24 +658,27 @@ class DataIndex:
                     labels_sig,
                     result_sig,
                     image_sig,
+                    reference_sig,
                 )
             )
         meta = cached.meta
 
         def read(
-            item: tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None, _Sig],
+            item: tuple[str, Path, int, str, _Sig, _Sig, AnalysisSig | None, _Sig, _Sig],
         ) -> _CachedRecord:
-            _, rec_folder, number, kind, main_sig, labels_sig, result_sig, image_sig = item
+            _, rec_folder, number, kind, main_sig, labels_sig, result_sig, image_sig, ref_sig = item
             try:
                 result_names = None if result_sig is None else [f[0] for f in result_sig]
-                summary = _summarise(meta, rec_folder, number, kind, result_names)
+                summary = _summarise(
+                    meta, rec_folder, number, kind, result_names, ref_sig is not None
+                )
             except _Transient as exc:
                 return _CachedRecord(None, None, None, str(exc), transient=True)
             except _Damaged as exc:
                 return _CachedRecord(None, main_sig, labels_sig, str(exc), result_sig)
-            if summary.analysis.transient or result_sig is None:
-                # A result file cannot be opened now: the record is shown, and the next read
-                # tries again (no signatures).
+            if summary.analysis.transient or summary.reference.transient or result_sig is None:
+                # A result file or reference.json cannot be opened now: the record is shown, and
+                # the next read tries again (no signatures).
                 return _CachedRecord(summary, None, None, transient=True)
             return _CachedRecord(
                 summary,
@@ -662,6 +686,7 @@ class DataIndex:
                 labels_sig,
                 analysis_sig=result_sig,
                 annotations_sig=image_sig,
+                reference_sig=ref_sig,
             )
 
         if self.read_threads > 1 and len(todo) >= PARALLEL_MIN:
@@ -723,6 +748,12 @@ class Filter:
     - ``text``: in the note (no difference between upper and lower case).
     - ``synthetic``: True selects only the records of synthetic sessions, False only the
       records of real sessions (shot record format, section 6.1).
+    - ``has_reference``: True selects the records with reference data (one value or more, or the
+      mark "no reading"), False the other records, also a record whose reference.json cannot be
+      read.
+    - ``no_reading``: True selects the records with the mark "no reading", False the others.
+    - ``reference_sources``: the source of the reference data ("manual", "import", "live"). A
+      record without reference data has no source.
     """
 
     sessions: set[Path] | None = None
@@ -737,6 +768,9 @@ class Filter:
     failed_check: set[str] | None = None
     text: str | None = None
     synthetic: bool | None = None
+    has_reference: bool | None = None
+    no_reading: bool | None = None
+    reference_sources: set[str] | None = None
 
     def matches(self, r: RecordSummary, session_keys: set[str] | None = None) -> bool:
         if self.sessions:
@@ -767,7 +801,17 @@ class Filter:
             return False
         if self.synthetic is not None and getattr(r, "synthetic", False) != self.synthetic:
             return False
+        if not self._reference_matches(reference_of(r)):
+            return False
         return not (self.text and self.text.casefold() not in (r.note or "").casefold())
+
+    def _reference_matches(self, reference: RecordReference) -> bool:
+        if self.has_reference is not None and reference.has_data != self.has_reference:
+            return False
+        no_reading = reference.reading == NO_READING
+        if self.no_reading is not None and no_reading != self.no_reading:
+            return False
+        return not self.reference_sources or reference.source in self.reference_sources
 
     def describe(self) -> str:
         """The filter in words, for export.json. "all records" without a filter."""
@@ -796,6 +840,12 @@ class Filter:
             parts.append(f"note contains {self.text!r}")
         if self.synthetic is not None:
             parts.append("synthetic sessions only" if self.synthetic else "real sessions only")
+        if self.has_reference is not None:
+            parts.append(f"reference data {'yes' if self.has_reference else 'no'}")
+        if self.no_reading is not None:
+            parts.append(f"no reading {'yes' if self.no_reading else 'no'}")
+        if self.reference_sources:
+            parts.append(f"reference source {' or '.join(sorted(self.reference_sources))}")
         return "; ".join(parts) if parts else "all records"
 
 
