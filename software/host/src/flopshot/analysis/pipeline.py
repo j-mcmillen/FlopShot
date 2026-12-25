@@ -79,6 +79,7 @@ from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.position import camera_lenses, position
 from flopshot.analysis.quality import (
+    ambiguity_reasons,
     club_cause_applies,
     club_overlap_flashes,
     flags_of,
@@ -135,8 +136,11 @@ log = logging.getLogger(__name__)
 #: spin of the method ``pattern``; the flag ``spin_few_flashes`` (spin step 1.1.0, settings
 #: 0.9.0). A ball that is not marked gives the results of 0.9.1.
 #: 0.10.1: detector 1.9.0, less time in step 12 (issue #370).
-#: 0.11.0: detector 1.10.0, the ball images in the light of the club head (issue #327).
-ANALYSIS_VERSION = "0.11.0"
+#: 0.10.2: spin step 1.2.0, the levels of the orientation search of a marked ball (issue #324).
+#: 0.11.0: a fit of 2 positions examines the other flash spacings; an ambiguous spacing gives
+#: no ball speed and the reason ``spacing`` (issue #415, settings 0.10.0).
+#: 0.12.0: detector 1.10.0, the ball images in the light of the club head (issue #327).
+ANALYSIS_VERSION = "0.12.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -769,6 +773,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         scale_sigma_ratio=_scale_sigma(session_cal, positions.method),
         rest_count_is_lower_limit=_rest_count_is_lower_limit(association, settings),
         rest_count_range=association.flashes_at_rest_range,
+        rest_count_independent=association.flashes_at_rest_independent,
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
     # Issue #231 (section 8.8): the rival assignments of the flash numbers, fitted as the
@@ -803,6 +808,8 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
     )
     q = quality(association, positions, ball_fit, angles, rivals)
+    # Issue #415: the reasons of the association and the reason of an ambiguous flash spacing.
+    reasons = ambiguity_reasons(association, ball_fit)
     model = _model_spin(inp, q)
     measurement = None
     if marked and frame_images is not None:
@@ -881,8 +888,8 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         camera_text=_club_notes(
             _notes(notes, detections, association, positions, ball_fit), club_result
         ),
-        ambiguous=association.ambiguous,
-        ambiguous_reasons=tuple(association.reasons),
+        ambiguous=association.ambiguous or bool(reasons),
+        ambiguous_reasons=reasons,
         rival_check=rivals,
         input_problems=tuple(problems),
         spin_measurement=measurement,
