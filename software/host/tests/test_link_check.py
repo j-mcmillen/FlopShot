@@ -10,6 +10,7 @@ import pytest
 
 from flopshot.link import check
 from flopshot.link.linklog import read_link_log
+from flopshot.link.protocol import KNOWN_PROTOCOLS
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import ReplayServer, SimFaults, SimServer
 
@@ -104,6 +105,19 @@ def test_link_check_reports_protocol_1(tmp_path: Path) -> None:
     assert code == 2
     assert result["hello"]["proto"] == 1
     assert "protocol 1" in result["errors"][0]
+
+
+def test_link_check_reports_a_later_protocol(tmp_path: Path) -> None:
+    """The tool has no upper limit: it reports a firmware that the app refuses (issue #429)."""
+    server = SimServer(port=0, seed=13)
+    server.controller.proto = max(KNOWN_PROTOCOLS) + 1  # only the number in the hello is later
+    server.start()
+    try:
+        code, result = _run(server, tmp_path, "--clock-tries", "2", "--no-dump")
+    finally:
+        server.close()
+    assert code == 0, result["errors"]
+    assert result["hello"]["proto"] == max(KNOWN_PROTOCOLS) + 1 and result["get"]["ok"]
 
 
 def test_link_check_no_controller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

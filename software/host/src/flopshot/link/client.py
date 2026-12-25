@@ -58,12 +58,10 @@ CONSOLE_TEXT_S = 0.5
 #: The first word, or the first two words.
 SLOW_COMMANDS = frozenset({"flash", "flashtest", "hold", "selftest", "radar restart"})
 SLOW_WORK_S = 1.0
-#: The longest time to the ack of a usual command (including ``stop`` and ``dump``).
+#: The longest time to the ack of a usual command (including ``dump``).
 FAST_ACK_S = CONSOLE_TEXT_S + RECORD_S
 #: The longest time to the ack of the slow commands.
 SLOW_ACK_S = SLOW_WORK_S + FAST_ACK_S
-#: ``ready ...``: an extension sends its ``state`` record before its text and its ack.
-READY_ACK_S = RECORD_S + FAST_ACK_S
 #: ``set`` of a watch setting: after ``stop`` the firmware waits for IDLE before it does the
 #: ``set`` (``SETTINGS_IDLE_WAIT_MS``, 2500 ms, ``firmware/main/settings.c``; section 8.1).
 WATCH_SETTINGS = frozenset(
@@ -73,6 +71,15 @@ WATCH_SET_ACK_S = 2.5 + FAST_ACK_S
 #: Our margin on top of the document values. It covers the USB polling, the scheduler of the
 #: computer and the reader thread. First value.
 TIMEOUT_MARGIN_S = 0.4
+#: The commands that arm or stop the strobe, and their time-out (decision of the owner, issue
+#: #429). It is shorter than the longest time of the firmware on purpose (1.3 s for ``stop``,
+#: 2.1 s for ``ready``). The app sends a lost ``stop`` again only after this time, and the
+#: session end waits this time for an arm command on its way. While the answer to an arm command
+#: is lost, the app shows "Not armed" for this time. The cost: during a slow dump the ack can
+#: come later than this ("no ack", but the controller did the command). Then the app sends a
+#: second ``stop``, which does no damage, or the user pushes R again.
+ARM_STOP_COMMANDS = frozenset({"stop", "disarm", "ready", "arm"})
+ARM_STOP_TIMEOUT_S = 0.5
 #: The time-out of each ``clock`` request of a clock measurement. It is not the longest time to
 #: an ack: a late ack gives a bad measurement, and this time decides when the client finds a
 #: controller that does not answer (issue #426: 10 s to 19 s). Do not change it with the others.
@@ -95,18 +102,22 @@ NO_ANSWER_REASON = "the controller does not answer"
 
 
 def ack_timeout(command: str, margin_s: float = TIMEOUT_MARGIN_S) -> float:
-    """The time-out in seconds for the ack of ``command``."""
+    """The time-out in seconds for the ack of ``command``: its longest time in the firmware and
+    the margin. ``ARM_STOP_COMMANDS`` have a fixed, shorter time without the margin."""
     words = command.split()
     first = words[0] if words else ""
     two = " ".join(words[:2])
+    if first in ARM_STOP_COMMANDS:
+        return ARM_STOP_TIMEOUT_S
     if two == GATE_OPEN_COMMAND:
-        return GATE_OPEN_ACK_S + margin_s
-    if first == "ready":
-        return READY_ACK_S + margin_s
-    if first == "set" and words[1:2] and words[1] in WATCH_SETTINGS:
-        return WATCH_SET_ACK_S + margin_s
-    slow = first in SLOW_COMMANDS or two in SLOW_COMMANDS
-    return (SLOW_ACK_S if slow else FAST_ACK_S) + margin_s
+        longest = GATE_OPEN_ACK_S
+    elif first == "set" and words[1:2] and words[1] in WATCH_SETTINGS:
+        longest = WATCH_SET_ACK_S
+    elif first in SLOW_COMMANDS or two in SLOW_COMMANDS:
+        longest = SLOW_ACK_S
+    else:
+        longest = FAST_ACK_S
+    return round(longest + margin_s, 3)  # 0.5 + 0.8 + 0.4 is 1.7000000000000002
 
 
 # --- Errors --------------------------------------------------------------------------------
@@ -392,7 +403,8 @@ class LinkClient:
         ``reconnect_s``: the time between two opens of the port, after a failed open and
         after a lost connection. Also the time before a failed handshake is tried again.
 
-        ``timeout_margin_s``: the margin of ``ack_timeout`` for the requests without a time-out.
+        ``timeout_margin_s``: the margin of ``ack_timeout`` for the requests without a time-out
+        (not for ``ARM_STOP_COMMANDS``).
         ``clock_timeout_s``: the time-out of each ``clock`` request of a clock measurement.
 
         ``arm_guard`` (the capture app sets it): ``request`` refuses the words of
@@ -627,7 +639,7 @@ class LinkClient:
             with self._lock:
                 self._pending.pop(number, None)
             if pending.ack is None:
-                raise RequestTimeout(f"no ack for '{command}' (request {number}) in {timeout} s")
+                raise RequestTimeout(f"no ack for '{command}' (request {number}) in {timeout:g} s")
         if pending.error is not None:
             raise LinkNotConnected(pending.error)
         assert pending.ack is not None
@@ -893,10 +905,11 @@ class LinkClient:
                 f"This app needs protocol version {self._min_proto} or later. "
                 "Load the firmware again (firmware 0.4.0 or later). "
             )
-        message = (
-            f"The controller has protocol version {hello.proto} (firmware {hello.fw}). {rule}"
-            "The app does not use the port until you tell it to try again."
-        )
+        if hello.proto is None:
+            found = f"The controller did not tell its protocol version (firmware {hello.fw})."
+        else:
+            found = f"The controller has protocol version {hello.proto} (firmware {hello.fw})."
+        message = f"{found} {rule}The app does not use the port until you tell it to try again."
         self._refused = True
         self._emit(LinkRefused(t_ns, hello, message, reason))
         self._on_lost("protocol version refused")
