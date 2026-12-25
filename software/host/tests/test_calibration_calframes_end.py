@@ -7,7 +7,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from firmware_source import FirmwareSource, read_texts
 from test_calibration_calframes import ALL, CalRig
 
 from flopshot.core.calibration import ARM_CONTINUES, END_LATE, END_REFUSED
@@ -70,12 +69,9 @@ def test_an_end_record_with_no_reason_and_all_the_frames(t: CalRig) -> None:
     assert t.solves == [ALL]
 
 
-def test_the_texts_are_those_of_the_firmware_and_of_the_simulated_controller() -> None:
-    """The names of the firmware: ``cal_logic.h`` and ``shot.c``."""
-    fw = FirmwareSource(read_texts())
-    late, refused = fw.string_define("CAL_TEXT_LATE"), fw.string_define("CAL_TEXT_REFUSED")
-    assert (END_LATE, END_REFUSED) == (late, refused) == (sim.END_LATE, sim.END_REFUSED)
+def test_the_texts_are_those_of_the_simulated_controller() -> None:
+    """``test_sim_firmware_agree.py`` compares the texts of the simulated controller with the
+    firmware source."""
+    assert {END_LATE, END_REFUSED} == ARM_CONTINUES == {sim.END_LATE, sim.END_REFUSED}
     assert (STOP, DISARM) == (REASON_STOP, REASON_DISARM)
-    assert {STOP, DISARM} <= fw.all_strings()
-    others = {STOP, DISARM, sim.END_NOT_READY, fw.string_define("CAL_TEXT_NOT_READY")}
-    assert not others & ARM_CONTINUES
+    assert not {STOP, DISARM, sim.END_NOT_READY} & ARM_CONTINUES

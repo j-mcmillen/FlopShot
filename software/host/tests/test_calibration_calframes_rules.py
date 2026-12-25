@@ -10,12 +10,12 @@ import numpy as np
 import pytest
 import test_calibration_calframes as calframes_rig
 from core_rig import S
-from firmware_source import FirmwareSource, read_texts
 from test_calibration_calframes import ALL, CAL_PERIOD_S, RUN, CalRig, cal_image
 
 from flopshot.cameras.interface import Frame
 from flopshot.core.arm import TAG_CAL_FRAMES
 from flopshot.core.tee import CAL_LATE_US, CAL_MARGIN_NS
+from flopshot.sim import calframes as sim
 
 
 @pytest.fixture
@@ -109,10 +109,9 @@ def test_no_image_before_the_limit_of_the_tee_watcher_is_taken(t: CalRig) -> Non
     assert t.solves == [ALL]
 
 
-def test_the_largest_lateness_is_that_of_the_firmware() -> None:
-    fw = FirmwareSource(read_texts())
-    late = fw.define("CAL_FRAME_LATE_MAX_US") + fw.define("CAL_FLASH_WAIT_MAX_US")
-    assert late == CAL_LATE_US
+def test_the_largest_lateness_is_that_of_the_simulated_controller() -> None:
+    """``test_sim_firmware_agree.py`` compares its two constants with the firmware source."""
+    assert sim.CAL_FRAME_LATE_MAX_US + sim.CAL_FLASH_WAIT_MAX_US == CAL_LATE_US
 
 
 def test_the_tee_watcher_ignores_the_records_of_another_command(t: CalRig) -> None:
