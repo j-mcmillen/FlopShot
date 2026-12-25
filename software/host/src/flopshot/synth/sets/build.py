@@ -155,6 +155,15 @@ def scene_options(objects: str) -> SceneOptions:
         )
     if objects == "player":
         return SceneOptions(player=PlayerOptions(), background=BackgroundOptions())
+    if objects == "scene":
+        # The player: the default stance (the ball in the middle of the stance, the feet 0.55 m
+        # from the target line, 0.42 m apart), thus the legs and the shoes are behind the flight
+        # of the ball in the two images. No sway: the movement is 0.1 mm or less in one frame, and
+        # the time between two shots (``INTERVAL_S``, 15 s) is 6 full periods of the default sway
+        # (0.4 Hz), thus a sway would only move the player by the same distance in each shot.
+        return SceneOptions(
+            club=ClubOptions(), player=PlayerOptions(), background=BackgroundOptions()
+        )
     raise ValueError(f"unknown objects: {objects}")
 
 

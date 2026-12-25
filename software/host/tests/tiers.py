@@ -192,6 +192,8 @@ READ_BY_TESTS = {
     ),
     "software/docs/camera-geometry-study/": ("test_synth_study_unit.py",),
     "software/docs/capture-app-design.md": ("test_runner_livetime.py",),
+    # The committed report is the baseline of the command ``compare``.
+    "software/docs/vision-benchmark-vision-4/": ("test_benchmark_vision4_compare.py",),
     "software/docs/compatibility.md": ("test_release.py",),
     "software/firmware/main/main.c": ("test_firmware_image.py",),
     # The comparison of the simulator with the firmware reads the sources of the folder
