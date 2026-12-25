@@ -304,12 +304,18 @@ def test_a_player_has_the_same_number_in_all_files(session: Path, tmp_path: Path
 def test_the_serial_numbers_of_the_cameras(session: Path, tmp_path: Path) -> None:
     cameras = {
         "a": {"name": "U20CAM", "path": "usb-1", "serial": "0001"},
-        "b": {"name": "U20CAM", "path": "usb#XK7731Q9", "serial": "XK7731Q9"},
+        "b": {
+            "name": "U20CAM",
+            "path": "usb#XK7731Q9",
+            "serial": "XK7731Q9",
+            "settings": {"usb_id": "32E4:9281"},
+        },
     }
     edit(session / names.SESSION_JSON, cameras=cameras)
     found = read_zip(pr.write(pr.plan(options(session)), tmp_path / "r.zip"))
     listed = json.loads(found["cameras.json"])["cameras"]
     assert [c["serial"] for c in listed] == ["camera a", "camera b"]
+    assert [c["model"] for c in listed] == ["not known", "Innomaker U20CAM-9281M"]
     assert [c["name"] for c in listed] == ["U20CAM", "U20CAM"]
     assert b"XK7731Q9" not in found["session/session.json"]
     # A short serial number changes only its own field: it can also be a record number.

@@ -728,6 +728,17 @@ def _session_cameras(session_text: str) -> list[dict[str, Any]]:
         return []
 
 
+def _with_model(camera: Mapping[str, object]) -> dict[str, object]:
+    """The camera, with the name of its model from the table of the known models."""
+    from flopshot.cameras.models import model_for
+
+    settings = camera.get("settings")
+    usb_id = settings.get("usb_id") if isinstance(settings, Mapping) else None
+    vid, _, pid = usb_id.partition(":") if isinstance(usb_id, str) else ("", "", "")
+    model = model_for((vid, pid))
+    return {**camera, "model": "not known" if model is None else model.name}
+
+
 def _camera_label(camera: Mapping[str, object], index: int) -> str:
     return f"camera {camera.get('camera') or 'abcdefgh'[index % 8]}"
 
@@ -795,7 +806,7 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
         _text_entry(VERSIONS_TXT, versions_text(app), "versions and clock", scrubber),
         _text_entry(
             CAMERAS_JSON,
-            json_text({"cameras": cameras}, lenient=True),
+            json_text({"cameras": [_with_model(c) for c in cameras]}, lenient=True),
             "camera models and properties" if cameras else "no camera is known",
             scrubber,
         ),
