@@ -156,11 +156,18 @@ def test_run_app_with_the_simulator(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert """settings: vlm = '{"backend": "x", "api_key": "<set>"}'""" in text
     assert text.endswith("End of the log.\n")
     assert applog.current() is None
+    seen: list[MainWindow] = []
     for widget in QApplication.topLevelWidgets():
         if isinstance(widget, MainWindow):
+            # The join of the log and the problem report: the window has the log folder, and
+            # the report gets the log file of this run.
+            assert widget.log_dir == tmp_path / "logs"
+            assert path in widget.report_sources.log_files()
             QApplication.instance().removeEventFilter(widget)  # type: ignore[union-attr]
             widget.close()
             widget.deleteLater()
+            seen.append(widget)
+    assert len(seen) == 1
     process_events()
 
 

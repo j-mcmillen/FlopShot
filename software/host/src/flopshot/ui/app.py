@@ -32,7 +32,7 @@ from typing import Any
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from flopshot import applog
+from flopshot import applog, problemreport
 from flopshot.core import commands as cmd
 from flopshot.sim.play import PlayError
 from flopshot.ui import opengolfsim_settings as ogs
@@ -250,7 +250,20 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None) -> int:
     store = settings_store()
     factory, cleanup = make_factory(options, store)
     proxy = AppProxy(factory)
-    window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
+    run = applog.current()
+    window = MainWindow(
+        proxy,
+        Preferences.load(store),
+        store=store,
+        data_root=options.data_root,
+        log_dir=None if run is None else run.log_dir,
+    )
+    if run is not None:
+        # The problem report gets the log of this run and of the 2 runs before it. A second
+        # app that started later does not count (design 12.2).
+        window.report_sources.log_files = lambda: problemreport.select_log_files(
+            run.log_dir, current=run.path
+        )
     window.showMaximized()  # the window fits a 1366 x 768 screen too
     play_timer = None
     if options.sim and options.play is not None:

@@ -171,6 +171,20 @@ The app writes its log lines in the console window (the terminal) where you star
 
 The design document, section 12.1, has the details. The other commands (for example `flopshot-record`) write no log file.
 
+### Make a problem report
+
+If the app has a fault, make a problem report and attach it to the GitHub issue. The report is one zip file. The app never uploads it.
+
+1. Select "Save a problem report..." in the menu "Help". A session can be open.
+2. Select the session and the records. The default is the session that runs (else the newest session) and its last 5 records.
+3. Clear the check box of the images if a person is in them and you do not want to give them to other people. The app does not change the images.
+4. Click the files in the list and read their text. The app replaced the user name, the user folder, the computer name and the player names. Your notes stay in the report. [The capture app design](../docs/capture-app-design.md), section 12.2, tells all the entries and the limits of the replacement.
+5. Push "Save..." and select a folder that is not a session folder.
+
+Each person who can read the GitHub issue can download the file that you attach to it.
+
+The item "Open the log folder" of the same menu opens the folder of the log files.
+
 ### Options
 
 | Option | Function |
