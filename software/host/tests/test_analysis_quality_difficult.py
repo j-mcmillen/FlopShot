@@ -65,13 +65,9 @@ from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.sets.build import Job, jobs, write_job
 from flopshot.synth.truth import read_truth
 
-#: The mark of a test of the corrected behaviour. At the join of the parts of issue #415:
-#: ``NEEDS_JOIN = ()``.
-NEEDS_JOIN = (
-    pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="issue #415: needs the join of the parts"
-    ),
-)
+#: The mark of a test that needed the join of the parts of issue #415. The parts are joined:
+#: no mark. The name stays: it shows the cases that were wrong before the correction.
+NEEDS_JOIN = ()
 
 PLAYER_SET = "difficult-player"
 SETS = [

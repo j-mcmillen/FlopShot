@@ -16,7 +16,6 @@ from __future__ import annotations
 import pytest
 from two_image_rig import (
     CORRECT_ERROR_MAX,
-    SPACING_ERROR_MIN,
     SPEED_MPS,
     Case,
     KeepTwo,
@@ -31,13 +30,9 @@ from two_image_rig import (
 from flopshot.analysis.types import FLASH_SPACING_REASON, AnalysisInput
 from flopshot.synth.sets.build import launch_us
 
-#: The mark of a test of the corrected behaviour. At the join of the parts of issue #415:
-#: ``NEEDS_JOIN = ()``.
-NEEDS_JOIN = (
-    pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="issue #415: needs the join of the parts"
-    ),
-)
+#: The mark of a test that needed the join of the parts of issue #415. The parts are joined:
+#: no mark. The name stays: it shows the cases that were wrong before the correction.
+NEEDS_JOIN = ()
 
 EVIDENCE = ("nothing", "radar", "microphone")
 
@@ -107,18 +102,16 @@ CASES: list[tuple[Case, tuple[Wrong, Wrong, Wrong]]] = [
 ]
 
 
-def _params(corrected: bool) -> list:
-    """The cases with each evidence. ``corrected``: all of them, with the mark ``NEEDS_JOIN`` on
-    those that were wrong; else only those that were wrong, with the wrong values."""
+def _params() -> list:
+    """The cases with each evidence, and if the case was wrong before the correction (the
+    values of ``CASES``, analysis 0.10.1)."""
     out = []
     for case, wrong in CASES:
         for evidence, w in zip(EVIDENCE, wrong, strict=True):
-            name = f"{case.id}-{evidence}"
-            if corrected:
-                marks = () if w is None else NEEDS_JOIN
-                out.append(pytest.param(case, evidence, w is not None, id=name, marks=marks))
-            elif w is not None:
-                out.append(pytest.param(case, evidence, w, id=name))
+            marks = () if w is None else NEEDS_JOIN
+            out.append(
+                pytest.param(case, evidence, w is not None, id=f"{case.id}-{evidence}", marks=marks)
+            )
     return out
 
 
@@ -145,22 +138,7 @@ def _spacing_flagged(o: Outcome) -> None:
 # ---------------------------------------------------------------- the observations
 
 
-# Remove this test at the join of the parts of issue #415.
-@pytest.mark.parametrize(("case", "evidence", "wrong"), _params(corrected=False))
-def test_today_the_ball_speed_is_wrong_by_a_whole_factor(
-    case: Case, evidence: str, wrong: tuple[float, str, float]
-) -> None:
-    ratio, status, confidence = wrong
-    o = _analyse(case, evidence)
-    assert o.given and o.status == status
-    assert o.speed_mps / case.speed_mps == pytest.approx(ratio, abs=0.01)
-    assert o.error(case.speed_mps) > SPACING_ERROR_MIN
-    assert o.confidence == pytest.approx(confidence, abs=0.02)
-    assert FLASH_SPACING_REASON not in o.reasons
-    assert o.decision.sent
-
-
-@pytest.mark.parametrize(("case", "evidence", "was_wrong"), _params(corrected=True))
+@pytest.mark.parametrize(("case", "evidence", "was_wrong"), _params())
 def test_the_ball_speed_is_correct_or_none(case: Case, evidence: str, was_wrong: bool) -> None:
     o = _analyse(case, evidence)
     _correct_or_none(o, case.speed_mps)
@@ -229,17 +207,6 @@ def _rendered(rendered: tuple[AnalysisInput, KeepTwo], evidence: str) -> Outcome
     # The detector finds the ball at rest and the two images.
     assert detector.not_found["a"] == 0
     return o
-
-
-# Remove this test at the join of the parts of issue #415.
-def test_today_the_ball_speed_of_the_rendered_shot_of_the_issue_is_wrong(rendered) -> None:
-    """86.2 m/s in place of 34.4 m/s: the flash numbers 5 and 7 in place of 2 and 7."""
-    o = _rendered(rendered, "nothing")
-    assert o.speed_mps == pytest.approx(86.2, abs=0.5)
-    assert o.status == "estimated"
-    assert [i.flash for i in o.result.association.moving["a"]] == [5, 7]
-    assert not o.ambiguous and o.reasons == ()
-    assert o.decision.sent
 
 
 @pytest.mark.parametrize(
