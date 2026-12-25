@@ -278,7 +278,7 @@ With `--sim`, `--port` or `--tcp`, the app does not show the connection page and
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: the simulated controller plays the records of this synthetic session (section "Play a synthetic session") |
 | `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
-| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
+| `--play-calibration N` | With `--play`: make N calibration frames for the test cameras (section "Play a synthetic session") |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
@@ -974,7 +974,7 @@ What occurs:
 
 The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
 
-`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). This trigger is only an interface: no part of the app calls it, thus the session calibration of the app does not get these frames. The tests of the live calibration (`tests/live_calibration_rig.py`) give the frames to the session calibration of the app core themselves.
+`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at the camera triggers of the command `calframes` of the simulated controller (section "Simulated controller"). The app sends `calframes 8` for a session calibration, thus N = 8 gives one image for each frame. With fewer images they come again. With `--play` and without this option, the calibration frames are dark. With `--sim` and without `--play`, the test cameras show the scene of the simulated set-up, not a calibration fixture. The tests of the live calibration (`tests/live_calibration_rig.py`) give the frames to the session calibration of the app core themselves.
 
 ## Make the example session again
 
@@ -1051,7 +1051,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
 | `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
-| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
+| `--play-calibration N` | With `--play`: make N calibration frames for the test cameras (section "Play a synthetic session") |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--name NAME` | The session name (default `record`) |
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
@@ -1067,9 +1067,19 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 5 (firmware 0.7.0: the command `ready extend [seconds]` of issue #50, and all that protocol version 4 has), protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart) with `--proto 4`, protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 6 (firmware 0.8.0: the calibration frames of issue #132, and all that protocol version 5 has), protocol version 5 (firmware 0.7.0: the command `ready extend [seconds]` of issue #50, and all that protocol version 4 has) with `--proto 5`, protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart) with `--proto 4`, protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
 The test `tests/test_sim_firmware_agree.py` reads the source of the firmware (`software/firmware/main`) as text and compares it with the simulated controller: the settings (name, range, default), the limits, the constants of the protocol, the refusals of `set`, the names of the states, of the arm modes and of the triggers, and the texts of `status`, `ball` and `shot`. It also compares the state words that the firmware update uses. If you change one of these in the firmware, change the simulated controller also. `set`, `ready` and `dump` accept only the numbers that the firmware accepts: digits only, no sign, no `_` and no exponent. The command `shot` only shows the state of the sequencer and the last shot. It starts no shot. The simulated controller refuses the other commands of the firmware console (for example `pins`, `bank`, `radar` and the test commands of the strobe). `ready extend [seconds]` extends a normal arm that runs, as a user extension. It never arms: in IDLE, in bench arm, and after a fault, a `stop` or the end of the arm time, it is refused. With `--proto 4`, `--proto 3` or `--proto 2`, it is refused in each state and it changes nothing, as with the old firmware. The texts of the answers to `ready` and `set` are shorter than those of the firmware. For a request (`@<n> get <name>`), the firmware sends an empty text and the values in the fields `settings` and `ranges`. The simulated controller sends the same fields, but its text has the value of the setting.
+
+`calframes [frames]` (protocol version 6) gives 1 to 8 calibration frames, 255 ms or more apart. Each frame is one camera trigger with one sequence of calibration flashes. Three settings give the sequence:
+
+| Setting | Default | Range | Function |
+| --- | --- | --- | --- |
+| `cal_flash_count` | 8 | 1 to 16 | Calibration flashes in one calibration frame |
+| `cal_flash_width_us` | 40 µs | 1 to 40 µs | Time of one calibration flash |
+| `cal_flash_period_us` | 1500 µs | 401 to 100000 µs | Start of one calibration flash to the start of the next |
+
+The command operates only in a normal arm with `ball_gate` 1 and with the ball gate closed. It never arms, it does not change the end of the arm time, and it does not open the ball gate. The simulated controller enforces rule R14 as the firmware does: 250 ms or more between the calibration sequences, and a maximum of 16 in each 60 s. A `stop` and a new `ready` do not give a new budget. Only a restart does. The watch frames stop during the calibration frames and start again after them. The records are `cal` (start and end) and `calframe` (one for each frame). With `--proto 5` or less, the command is not known. As in the firmware, a late frame moves the frames after it, and a frame after the first one that is more than 62.5 ms later than its due time ends the frames. The camera triggers before and after a command are one watch period or more apart. A `stop`, a `disarm`, a fault or the end of the arm time in a frame, also in the last one, gives a `cal` end record with `complete` `false`. In a test, the hook `cal_late_us` of `SimController` makes a frame late, and the hook `on_cal_frame` of `SimController` tells the time, the index and the command number of each camera trigger.
 
 The simulated controller does not model these parts of the firmware. A test that needs one of them must use the controller board:
 
@@ -1079,6 +1089,8 @@ The simulated controller does not model these parts of the firmware. A test that
 - The short text of the line `Last fault` of `status`. The simulated controller shows the full text of the `fault` record.
 - The refusal of an argument that is not necessary. The firmware refuses `info x`, `clock 1`, `trig 7` and `get flash_count 2`. The simulated controller accepts them.
 - The text for a command that is not known. The firmware sends "Refused: The command 'x' is not known. Type 'help'." The simulated controller sends "Unknown command 'x'. Type 'help'."
+- The small differences of the shutter times between the calibration frames, and a calibration frame that starts late. In the simulated controller, the shutters always open after the same time, and each camera trigger has its due time. Only the test hook `cal_late_us`, or a frame before it with a long flash sequence, makes a frame late. A slow computer does not: the simulated controller then sends the records late, but with their planned times, and the command does not end.
+- The count `gated` of the `watch` records for a radar or microphone trigger during the calibration frames. The firmware counts it after the frames, thus the new `watch` records contain it. The simulated controller counts it at once, and no `watch` record contains it.
 - The time of the `shot` record with a long flash pattern or a long shutter time-out. The firmware sends the record after the last flash, and after the shutters closed or the time-out passed. The simulated controller sends it `radar_post_ms` + 30 ms after the trigger.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
@@ -1109,9 +1121,10 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--silent` | Give no answer from the start. The connection stays open. |
 | `--silent-after 30` | Give no answer from 30 s after the start. Not together with `--silent`. |
 | `--silent-for 20` | With `--silent` or `--silent-after`: answer again after 20 s |
-| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 5. |
+| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 6. |
 | `--proto 3` | Simulate the firmware 0.5.0 (protocol version 3): no setting `mic_blank_after_us`, no fields `mic_blank_us` and `mic_blanked`. |
 | `--proto 4` | Simulate the firmware 0.6.1 (protocol version 4): no command `ready extend`. |
+| `--proto 5` | Simulate the firmware 0.7.0 (protocol version 5): no command `calframes`, no settings `cal_flash_count`, `cal_flash_width_us` and `cal_flash_period_us`. |
 
 Do the command `uv run flopshot-sim --help` for all the options.
 

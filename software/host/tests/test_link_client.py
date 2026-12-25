@@ -47,7 +47,7 @@ from flopshot.link.protocol import (
     ShotEnd,
 )
 from flopshot.link.transport import TcpTransport, TransportError
-from flopshot.sim import ReplayServer, SimServer
+from flopshot.sim import ReplayServer, SimServer, controller
 from flopshot.sim.controller import BOOT_START_US
 
 
@@ -62,7 +62,7 @@ def test_ack_timeouts_follow_section_7_1() -> None:
 
 def test_handshake_hello_and_clock_relation(sim: SimServer, make_client: ClientFactory) -> None:
     client = make_client(sim)
-    assert client.hello is not None and client.hello.proto == 5  # firmware 0.7.0
+    assert client.hello is not None and client.hello.proto == controller.PROTO
     assert client.boot == sim.controller.boot
     rel = client.relation
     assert rel is not None and rel.good == 8 and rel.tries == 8
