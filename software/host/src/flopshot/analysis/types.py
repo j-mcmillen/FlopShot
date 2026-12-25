@@ -619,6 +619,11 @@ class FitChecks:
     #:    ``rest_count_independent`` of ``fit``, from
     #:    ``Association.flashes_at_rest_independent``), its launch time is also in the launch
     #:    window of the count (the rule of ``launch_outside_window``).
+    #: 2b. With a ball at rest, and no flashes of an earlier frame: its launch time is not before
+    #:    the first flash of the frame (the camera saw the ball at rest in the light of a flash
+    #:    of the frame), with the tolerance of ``launch_outside_window``. This applies also if
+    #:    the count is not independent. It is not an entry of ``spacing_evidence``. An
+    #:    independent count of 0 contradicts this rule: it is then not used.
     #: 3. With an impact time from the microphone and a ball at rest: its launch time does not
     #:    contradict the microphone (the rule of ``mic_contradiction``).
     #: 4. With a radar ball speed and its uncertainty: its ball speed does not contradict the
@@ -628,8 +633,8 @@ class FitChecks:
     #: whose ball speed is different from the ball speed of the fit by more than
     #: ``AnalysisSettings.spacing_speed_tolerance`` (a relative value). A pair with the same
     #: time between its flashes gives the same ball speed: it does not count. ``None``: not
-    #: examined (the fit does not have exactly 2 positions, the 2 positions are not in one
-    #: frame, or the flashes of the frame are not known).
+    #: examined (the fit is rejected, it does not have exactly 2 positions, the 2 positions are
+    #: not in one frame, or fewer than 2 flashes of the frame are known).
     spacing_alternatives: int | None = None
     #: The smallest and the largest ball speed (m/s) of the fit and of the pairs that
     #: ``spacing_alternatives`` counts. ``None`` if not examined.
