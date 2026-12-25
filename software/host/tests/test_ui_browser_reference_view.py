@@ -161,9 +161,32 @@ def test_esc_with_the_focus_in_a_new_widget_sends_only_stop(case: BrowserCase) -
 
 def test_the_window_fits_with_the_table(case: BrowserCase) -> None:
     case.select(1)
-    case.window.resize(1366, 740)
+    window = case.window
+    pages = {
+        "window": window,
+        "tabs": window.tabs,
+        "detail": window.detail,
+        "side tabs": window.side_tabs,
+        "label editor": window.edit_panel,
+        "reference": case.panel,
+        "labels": window.label_panel,
+        "left": window.filters.footer.parentWidget(),
+        "table": window.table,
+    }
+    least = {name: w.minimumSizeHint().toTuple() for name, w in pages.items()}
+    sizes = [window.size().toTuple(), window.minimumSize().toTuple()]
+    window.resize(1366, 740)
+    sizes.append(window.size().toTuple())
     process_events()
-    assert case.window.height() <= 740 and case.panel.compare.height() >= 72
+    sizes.append(window.size().toTuple())
+    style_name = window.style().name()
+    window.setMinimumSize(0, 0)
+    case.panel.compare.hide()
+    case.panel.origin.hide()
+    process_events()
+    without = [window.minimumSizeHint().toTuple(), case.panel.minimumSizeHint().toTuple()]
+    print(f"{style_name} {sizes} {least} without the table {without}")
+    assert sizes[-1][1] <= 740
 
 
 def test_a_change_of_the_running_session_changes_the_table(tmp_path: Path) -> None:

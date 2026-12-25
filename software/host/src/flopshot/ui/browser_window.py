@@ -909,9 +909,9 @@ class BrowserWindow(QWidget):
     def on_reference_written(self, folder: Path, text: str, error: bool) -> None:
         """The editor of the reference data wrote a file: the index reads the session again. The
         record can leave the table (filter), thus the message shows in the window too."""
-        self.show_message(text, error)
         if self._closed:
             return
+        self.show_message(text, error)
         self.load_sessions([folder])
         self.load_records()
 
