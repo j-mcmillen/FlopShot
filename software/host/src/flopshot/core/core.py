@@ -2314,10 +2314,10 @@ class _EndInput:
 #: The inputs that the session end handles (``Core._end_dispatch``). An input that is not here
 #: is dropped. The storage writer is open during all the steps.
 _END_INPUTS: dict[type, _EndInput] = {
-    # The orphan frames, and the label changes of the shot browser.
+    # The orphan frames.
     FrameExpired: _EndInput(lambda core, i: core._on_expired(i.frame), _EndStep.CAPTURE),
-    cmd.EditRecordLabels: _EndInput(Core._edit_record_labels, _EndStep.CAPTURE),
-    # The caller waits for the result (issue #339).
+    # The caller of a label change waits for the result (issues #406 and #339).
+    cmd.EditRecordLabels: _EndInput(Core._edit_record_labels, _EndStep.LAST),
     cmd.EditRecordAnnotations: _EndInput(Core._edit_record_annotations, _EndStep.LAST),
     # The mode and the reference data (issue #140): an entry of the user is not lost.
     cmd.SetMode: _EndInput(Core._on_reference_command, _EndStep.LAST),
