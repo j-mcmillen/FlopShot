@@ -19,6 +19,7 @@ on:
       - "!software/docs/examples/*/make_example.py"
       # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
       - "hardware/ball-marking-jig/dot-pattern-a1.json"
+      - "docs/critical-path.md"
       - "software/docs/camera-geometry-study/**"
       - "software/docs/capture-app-design.md"
       - "software/docs/shot-record-format.md"
@@ -40,6 +41,7 @@ on:
       - "!software/docs/examples/*/make_example.py"
       # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
       - "hardware/ball-marking-jig/dot-pattern-a1.json"
+      - "docs/critical-path.md"
       - "software/docs/camera-geometry-study/**"
       - "software/docs/capture-app-design.md"
       - "software/docs/shot-record-format.md"
