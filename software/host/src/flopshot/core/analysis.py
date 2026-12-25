@@ -38,7 +38,13 @@ Rules (owner decisions of 11 December 2026):
   not agree with the frames or is damaged).
 - **The user knows it.** Each analysed record tells its calibration (``LiveCalibration`` in
   ``LiveWrite``). A message tells each change of the mode or of the reason. The core can ask for
-  the calibration of the next shot (``check_calibration``).
+  the calibration of the next shot (``check_calibration``). The core gives what the files do not
+  tell (``CameraState``): the rotation and the image size of the cameras, and why the active
+  camera calibration is not used.
+- **Another camera calibration than that of the session calibration.** The analysis uses the
+  camera calibration of the session calibration. When ``session.json`` names another one, the
+  core solves the session calibration again (core/calibration.py). If it cannot, the mode stays
+  "full" with the reason ``REASON_SESSION_CALIBRATION_OLD_CAMERA``.
 - **Each shot gets an analysis, in sequence.** The jobs wait in a queue. The capture never
   waits for the analysis. When ``warn_at`` or more jobs wait, the core gives a warning (one
   time until the queue is short again). The queue has a limit (``max_queue``): a job above the
@@ -80,7 +86,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -94,6 +100,7 @@ if TYPE_CHECKING:
         CalibrationProvider,
         CameraCalibration,
         RecordCalibration,
+        SessionCalibration,
     )
     from flopshot.analysis.types import AnalysisResult
 
@@ -124,7 +131,8 @@ MODE_FULL = "full"  # a camera calibration and a session calibration apply
 MODE_NO_SESSION = "no_session"  # a camera calibration applies, no session calibration
 MODE_NOMINAL = "nominal"  # no camera calibration: the default lens and one camera
 
-#: The values of ``LiveCalibration.reason_code``. Empty for the modes "full" and "synthetic".
+#: The values of ``LiveCalibration.reason_code``. Empty for the mode "synthetic", and for "full"
+#: but for ``REASON_SESSION_CALIBRATION_OLD_CAMERA``.
 REASON_NO_CAMERA_CALIBRATION = "no_camera_calibration"  # the session names none
 REASON_CAMERA_CALIBRATION_MISSING = "camera_calibration_missing"  # its file is not in the store
 REASON_CAMERA_CALIBRATION_FILE = "camera_calibration_file"  # ``CalibrationFileError``
@@ -133,6 +141,10 @@ REASON_CALIBRATION_OFF = "calibration_off"  # ``calibration="none"``
 REASON_NO_SESSION_CALIBRATION = "no_session_calibration"  # none before the record
 REASON_SESSION_CALIBRATION_FAILED = "session_calibration_failed"  # the newest has "fail"
 REASON_SESSION_CALIBRATION_OTHER = "session_calibration_other_camera"  # another calibration_id
+#: Only with the mode "full": the session calibration that applies names another camera
+#: calibration than the active one of the session. The analysis uses that of the session
+#: calibration.
+REASON_SESSION_CALIBRATION_OLD_CAMERA = "session_calibration_old_camera"
 
 #: The longest ``LiveCalibration.text`` (the main window shows it on one line).
 CALIBRATION_TEXT_MAX = 180
@@ -218,10 +230,11 @@ class LiveCalibration:
     for the next one (issue #411).
 
     ``mode``: ``MODE_SYNTHETIC``, ``MODE_FULL``, ``MODE_NO_SESSION`` or ``MODE_NOMINAL``.
-    ``reason_code``: one of the ``REASON_`` values, empty for "full" and "synthetic".
+    ``reason_code``: one of the ``REASON_`` values, empty for "synthetic". For "full" it is empty
+    or ``REASON_SESSION_CALIBRATION_OLD_CAMERA`` (the user must do the session calibration again).
     ``text``: one or two sentences for the user that tell the reason, at most
-    ``CALIBRATION_TEXT_MAX`` characters, empty for "full" and "synthetic". The effect on the
-    shot data follows from the mode; the ``LiveMessage`` of a change tells it too.
+    ``CALIBRATION_TEXT_MAX`` characters, empty without a reason. The effect on the shot data
+    follows from the mode; the ``LiveMessage`` of a change tells it too.
     ``calibration_id``, ``session_calibration_id``: the identifiers that apply (None: none applies).
     """
 
@@ -230,6 +243,26 @@ class LiveCalibration:
     text: str = ""
     calibration_id: str | None = None
     session_calibration_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CameraState:
+    """What the core knows about the cameras and the active camera calibration, and what the
+    files of the session do not tell (issue #411; ``LiveAnalysis.camera_state``).
+
+    ``rotations``, ``sizes`` (width, height): of the frames of each camera, as far as the core
+    knows them. ``problem_code``, ``problem``: why the core does not use the active camera
+    calibration (a ``REASON_`` value and its text; empty: no problem). ``problem_id``: the
+    identifier of that calibration, None when it cannot be read. ``solving``: a session
+    calibration is in work, thus the state changes soon.
+    """
+
+    rotations: Mapping[str, int] = field(default_factory=dict)
+    sizes: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    problem_code: str = ""
+    problem: str = ""
+    problem_id: str | None = None
+    solving: bool = False
 
 
 def _sentence(reason: str) -> str:
@@ -250,6 +283,8 @@ def _effect(live: LiveCalibration) -> str:
     """The effect on the shot data of a mode that is not complete (the messages)."""
     if live.mode == MODE_NO_SESSION:
         return f"The direction of the aim is not known: {_NO_HLA}."
+    if live.mode == MODE_FULL:
+        return f"The shots use the camera calibration {live.calibration_id}."
     if live.session_calibration_id is not None:
         return f"{_NOMINAL_EFFECT}."
     return f"{_NOMINAL_EFFECT}, and {_NO_HLA}."
@@ -274,7 +309,10 @@ def _of_values(cal: RecordCalibration) -> LiveCalibration:
         reason = "No session calibration was made before the shot"
     elif given.status == "fail":
         code = REASON_SESSION_CALIBRATION_FAILED
-        reason = f"The newest session calibration ({given.session_calibration_id}) failed"
+        reason = (
+            f"The newest session calibration ({given.session_calibration_id}) failed: do "
+            "the session calibration again"
+        )
     else:
         code = REASON_SESSION_CALIBRATION_OTHER
         reason = (
@@ -284,6 +322,33 @@ def _of_values(cal: RecordCalibration) -> LiveCalibration:
     return LiveCalibration(
         MODE_NO_SESSION, code, _sentence(reason), calibration_id=camera.calibration_id
     )
+
+
+def _old_camera(
+    live: LiveCalibration, newest: SessionCalibration, session: SessionData, known: CameraState
+) -> LiveCalibration:
+    """``live`` (mode "full"), with a reason when the camera calibration of the session
+    calibration is not the active one: ``session.json`` names another one, or the core knows that
+    the active one cannot be used. No reason while the core solves a session calibration, and
+    for a late record that has an older session calibration than ``newest``."""
+    from flopshot.calibration.store import read_session_calibration_id
+
+    if known.solving or newest.session_calibration_id != live.session_calibration_id:
+        return live
+    linked = read_session_calibration_id(session.info.extra)
+    if linked is not None and linked != live.calibration_id:
+        reason = (
+            "The session calibration was made with another camera calibration: do the session "
+            "calibration again"
+        )
+    elif known.problem_code and known.problem_id != live.calibration_id:
+        reason = (
+            "The shots use the camera calibration of the session calibration. The active one is "
+            f"not used: {known.problem}"
+        )
+    else:
+        return live
+    return replace(live, reason_code=REASON_SESSION_CALIBRATION_OLD_CAMERA, text=_sentence(reason))
 
 
 def _as_used(live: LiveCalibration, result: AnalysisResult) -> LiveCalibration:
@@ -319,8 +384,7 @@ class _GivenCalibration:
 class LiveCalibrationState:
     """The answer of the analysis thread to ``LiveAnalysis.check_calibration`` (through
     ``put``): the calibration that the next shot record gets, as far as the files of the
-    session and of the store tell it without a record (the rotation and the image size of the
-    frames are not known then)."""
+    session and of the store and the ``CameraState`` of the core tell it without a record."""
 
     calibration: LiveCalibration
 
@@ -451,6 +515,8 @@ class LiveAnalysis:
         self._provider: CalibrationProvider | None = None
         #: The calibration of the last analysed record (the message of a change).
         self._last_calibration: LiveCalibration | None = None
+        #: The last ``CameraState`` of the core (one assignment: no lock is necessary).
+        self._camera_state = CameraState()
         self._warm_up = warm_up
         #: The thread of the warm-up of the spin step (``ball_type``), or None.
         self.warm_up_thread: threading.Thread | None = None
@@ -527,12 +593,16 @@ class LiveAnalysis:
         self._queue.put(_Job(number, Path(record_dir)))
         return True, text
 
+    def camera_state(self, state: CameraState) -> None:
+        """What the core knows now, for the next records and checks (``CameraState``)."""
+        self._camera_state = state
+
     def check_calibration(self) -> None:
         """Ask for the calibration that the next shot record gets. Never waits. The analysis
         thread answers after the jobs that are in the queue now, with
-        ``put(LiveCalibrationState)``. No answer after ``close``, or when ``session.json``
-        cannot be read (a log line). A check is not a waiting shot record (``waiting``,
-        ``max_queue``, ``warn_at``)."""
+        ``put(LiveCalibrationState)``. No answer after ``close``, or after an error: a log line
+        with the traceback, and a message for an error that is not of the file system. A check
+        is not a waiting shot record (``waiting``, ``max_queue``, ``warn_at``)."""
         with self._lock:
             if self._closed:
                 return
@@ -577,8 +647,16 @@ class LiveAnalysis:
             if item is _CHECK:
                 try:
                     self._put(LiveCalibrationState(self._next_calibration()))
-                except Exception:  # never stop the thread
+                except Exception as exc:  # never stop the thread
                     log.exception("live analysis: the check of the calibration failed")
+                    if not isinstance(exc, OSError):  # the state that the user sees can be old
+                        self._put(
+                            LiveMessage(
+                                "error",
+                                f"{_MESSAGE_START}The check of the calibration stopped with an "
+                                f"error: {type(exc).__name__}: {exc}",
+                            )
+                        )
                 continue
             assert isinstance(item, _Job)
             try:
@@ -658,12 +736,24 @@ class LiveAnalysis:
         cannot be used gives the nominal calibration: no camera calibration and no session
         calibration. ``record`` None: the next record (its frames are not known)."""
         from flopshot.analysis.calibration import RecordCalibration
-        from flopshot.calibration.result import CalibrationFileMissing, CalibrationMismatch
+        from flopshot.calibration.result import (
+            CalibrationFileError,
+            CalibrationFileMissing,
+            CalibrationMismatch,
+        )
         from flopshot.calibration.store import RealCalibrationProvider
 
-        # No cache: the app makes calibrations during the session.
+        # A new provider for each record: the app makes calibrations during the session.
+        # ``cache=False`` has no effect with it. It is a guard for a later change that keeps
+        # the provider.
+        known = self._camera_state
         provider = RealCalibrationProvider(self._calibration_root, cache=False)
         scal, cid = provider.selection(session, record)
+        if cid is None and known.problem_code:
+            # The user has a camera calibration, but the core did not link the session to it.
+            return RecordCalibration(), _nominal(
+                known.problem_code, f"Camera calibration not used: {known.problem}"
+            )
         if cid is None:
             return RecordCalibration(), _nominal(
                 REASON_NO_CAMERA_CALIBRATION, "No camera calibration"
@@ -671,19 +761,25 @@ class LiveAnalysis:
         code, error = REASON_CAMERA_CALIBRATION_MISSING, ""
         try:
             if record is None or record_dir is None:
-                camera: CameraCalibration | None = provider.stored_camera_calibration(session, cid)
+                camera: CameraCalibration | None = provider.stored_camera_calibration(
+                    session, cid, known.rotations, known.sizes
+                )
                 values = RecordCalibration(camera, scal)
             else:
                 values = provider.selected_calibration(session, record_dir, record, scal, cid)
             if values.camera_calibration is not None:
-                return values, _of_values(values)
+                live = _of_values(values)
+                newest = provider.selection(session, None)[0]
+                if live.mode == MODE_FULL and newest is not None:
+                    live = _old_camera(live, newest, session, known)
+                return values, live
         except CalibrationMismatch as exc:
             code, error = REASON_CAMERA_CALIBRATION_MISMATCH, str(exc)
         except CalibrationFileMissing:  # removed between the check and the read
             pass
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            # ``CalibrationFileError`` is a ``ValueError``; the others: a file with values that
-            # the check of the file does not find.
+        except (CalibrationFileError, OSError) as exc:
+            # Only these: another exception is an error of the program. It gives a failed
+            # result with the reason (``_analysis``), not the nominal calibration.
             code, error = REASON_CAMERA_CALIBRATION_FILE, str(exc) or type(exc).__name__
         if code == REASON_CAMERA_CALIBRATION_MISSING:
             reason = f"The camera calibration {cid} is not in the calibration store"
@@ -696,7 +792,8 @@ class LiveAnalysis:
         return RecordCalibration(), _nominal(code, reason)
 
     def _next_calibration(self) -> LiveCalibration:
-        """The calibration of the next record, from the files only (``check_calibration``)."""
+        """The calibration of the next record, from the files and the ``CameraState``
+        (``check_calibration``)."""
         folder = self.session_folder
         session = SessionData(folder=folder, info=read_session_info(folder), events=[], records=[])
         source = self._calibration_source(session)
@@ -721,7 +818,7 @@ class LiveAnalysis:
         last, self._last_calibration = self._last_calibration, live
         if last is not None and (last.mode, last.reason_code) == (live.mode, live.reason_code):
             return
-        if live.mode in (MODE_NOMINAL, MODE_NO_SESSION):
+        if live.reason_code:
             self._put(LiveMessage("warning", f"{_MESSAGE_START}{live.text} {_effect(live)}"))
         elif last is not None:
             self._put(
@@ -779,7 +876,7 @@ class LiveAnalysis:
             result = analyse_record(inp, self._detector)
             calibration = _as_used(calibration, result)
         except Exception as exc:  # section 12.1: a failed result with the reason
-            log.debug("live analysis of record %s stopped", record.number, exc_info=True)
+            log.warning("live analysis of record %s stopped", record.number, exc_info=True)
             duration_ms = round((time.perf_counter() - start) * 1000)
             failed = self._failed(
                 record.number,
