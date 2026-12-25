@@ -84,6 +84,11 @@ in a new process). A plain session is played as before (no ball label, no club l
 column ``ball`` of each shot and of each session tells ``marked`` or ``plain``; the groups are
 the sets, thus a marked set is a group of its own.
 
+**The loop of the simulated controller (issue #325).** The simulated controller runs in the
+process of the tool, and its loop runs each 2 ms. Each turn takes the lock of the Python
+interpreter from the calculation. The real app has no simulated controller in its process. Thus
+the loop runs each 20 ms while a calculation runs (``quiet_sim``).
+
 **OpenGolfSim.** The owner starts OpenGolfSim himself as a load on the computer. The tool
 sends nothing to it. Only with ``--opengolfsim-send HOST:PORT`` (the host and the port are
 mandatory: no default) the OpenGolfSim output of the app is on during the measure: then
@@ -119,7 +124,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -351,6 +356,33 @@ def _stats(values: Sequence[float]) -> dict[str, float | int] | None:
     }
 
 
+# ---------------------------------------------------------------- the simulated controller
+
+
+#: The period of the loop of the simulated controller during a calculation, seconds
+#: (``quiet_sim``). The usual period is 2 ms (``flopshot.sim.controller``).
+QUIET_TICK_S = 0.02
+
+
+@contextlib.contextmanager
+def quiet_sim(controller: Any) -> Iterator[None]:
+    """In the ``with`` block (a calculation) the loop of the simulated controller runs each
+    ``QUIET_TICK_S``. Its usual loop takes the lock of the Python interpreter 500 times each
+    second and makes the calculation slower (issue #325). The real app has no simulated
+    controller in its process, thus this time must not be in the result. A shot that starts
+    during the calculation of the shot before can start up to ``QUIET_TICK_S`` later; its impact
+    time moves with it. ``controller``: None: nothing to do."""
+    if controller is None:
+        yield
+        return
+    before = controller._tick_s
+    controller._tick_s = max(before, QUIET_TICK_S)
+    try:
+        yield
+    finally:
+        controller._tick_s = before
+
+
 # ---------------------------------------------------------------- the probe of one session
 
 
@@ -369,6 +401,8 @@ class Probe:
         self.sim_clock: Any = None
         self.analysis: Any = None
         self.ball = "plain"  # "marked" for a marked session (module text)
+        #: The simulated controller whose loop is slower during a calculation (``quiet_sim``).
+        self.controller: Any = None
 
     # --- set-up
 
@@ -393,7 +427,8 @@ class Probe:
             shot = self.shots.get(job.number)
             if shot is not None:
                 shot.job_ns = time.perf_counter_ns()
-            one(job)
+            with quiet_sim(self.controller):
+                one(job)
 
         def timed_submit(fn: Callable[[], Any], *, name: str) -> None:
             from flopshot.core.analysis import task_number
@@ -943,9 +978,13 @@ def play_session(
     opengolfsim: tuple[str, int] | None,
     say: Say,
     end_wait_s: float = END_WAIT_S,
+    quiet: bool = True,
 ) -> tuple[Probe, dict[str, Any]]:
     """Play one synthetic session as live shots and measure each shot. The path is that of
     ``flopshot-record --sim --play`` (``flopshot.runner.cli``), with the live analysis on.
+
+    ``quiet``: the loop of the simulated controller is slower during a calculation
+    (``quiet_sim``).
 
     Ctrl+C or an error during the play does not lose the shots: the function ends the session
     of the app, stops the simulated controller and returns the shots that it has. Then
@@ -1023,6 +1062,7 @@ def play_session(
         app.start()
         assert app.session is not None
         folder = Path(app.session.folder)
+        probe.controller = sim.server.controller if quiet else None
         probe.bind(app, player, sim.server.controller.clock)
         done_at: float | None = None
         while True:
@@ -1697,13 +1737,15 @@ class Variant:
     analysis thread, no app) or ``app`` (the same loop in a process with a started app that gets
     no shot). ``pause``: a record starts each ``--every`` seconds, as live; else the records
     run one after the other. ``one_blas``: the BLAS library has one thread. ``one_worker``: the
-    spin step uses no thread pool (``SpinSettings.workers`` 1)."""
+    spin step uses no thread pool (``SpinSettings.workers`` 1). ``quiet_sim``: False: the loop
+    of the simulated controller is not slower during a calculation."""
 
     kind: str
     text: str
     pause: bool = False
     one_blas: bool = False
     one_worker: bool = False
+    quiet_sim: bool = True
 
 
 #: The variants of ``--compare``, in the sequence of a round.
@@ -1712,6 +1754,12 @@ VARIANTS: dict[str, Variant] = {
     "offline": Variant("offline", "no app, the records one after the other"),
     "offline-pause": Variant("offline", "no app, a pause between two records as live", pause=True),
     "app-threads": Variant("app", "as offline, in a process with the threads of a started app"),
+    "live-sim-loop": Variant(
+        "live",
+        "as live, the simulated controller keeps its fast loop during a calculation",
+        pause=True,
+        quiet_sim=False,
+    ),
     "live-blas1": Variant("live", "as live, one BLAS thread", pause=True, one_blas=True),
     "offline-blas1": Variant("offline", "as offline, one BLAS thread", one_blas=True),
     "live-workers1": Variant("live", "as live, no pool in the spin step", True, one_worker=True),
@@ -1995,7 +2043,13 @@ def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
         if variant.kind == "live":
             source = PlaySource(Path(job["source"]))
             probe, info = play_session(
-                source, root, every_s=job["every_s"], speed=1.0, opengolfsim=None, say=say
+                source,
+                root,
+                every_s=job["every_s"],
+                speed=1.0,
+                opengolfsim=None,
+                say=say,
+                quiet=variant.quiet_sim,
             )
             if info["stopped"] is not None:
                 raise LiveTimeError(f"the live run stopped: {info['stopped']}")
@@ -2052,7 +2106,8 @@ def _idle_app(root: Path) -> Any:
         )
         try:
             app.start()
-            yield
+            with quiet_sim(sim.server.controller):
+                yield
         finally:
             if app.core is not None:
                 app.end()
@@ -2092,7 +2147,15 @@ def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
                 for n, rs in records.items()
                 if n in base
             ]
-            shots = [(r.get("shot"), by.get("offline", {}).get(r["record"])) for r in rows]
+            # Another live run writes other records (other flash times in the last digits): only
+            # the results of the same record files are compared.
+            pairs = [
+                (r["shot"], by["offline"][r["record"]][0]["shot"])
+                for j in mine
+                if j["variant"] == name and j.get("same_records", True)
+                for r in j["rows"]
+                if not r["first"] and r["record"] in base
+            ]
             loads = [j["load_percent"] for j in mine if j["variant"] == name]
             blas = [
                 str(lib["num_threads"])
@@ -2124,7 +2187,7 @@ def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
                         [sum(r["app_cpu_ms"].values()) for r in rows if "app_cpu_ms" in r]
                     ),
                     "app_threads_cpu_ms": _thread_medians(rows),
-                    "different_results": sum(1 for a, b in shots if b and a != b[0].get("shot")),
+                    "different_results": sum(1 for a, b in pairs if a != b) if pairs else None,
                     "blas_threads": sorted(set(blas)),
                     "pool_ms": _median([j["pool_ms"] for j in mine if j["variant"] == name]),
                     "load_percent": [v for v in loads if v is not None],
@@ -2190,7 +2253,7 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         out.append(
             f"| {r['session']} | {r['variant']} | {r['n']} | {_ms(r['median_ms'])} "
             f"| {_ms(r['largest_ms'])} | {', '.join(_ms(v) for v in r['round_medians_ms'])} "
-            f"| {'-' if gap is None else f'{gap:+.0f}'} | {r['different_results']} "
+            f"| {'-' if gap is None else f'{gap:+.0f}'} | {_text(r['different_results'])} "
             f"| {'/'.join(r['blas_threads']) or '-'} "
             f"| {', '.join(f'{v:g}' for v in r['load_percent']) or '-'} |"
         )
@@ -2234,8 +2297,9 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         "",
         "How to read it: `offline-pause` minus `offline` is the effect of the pause between two "
         "shots (an idle processor). `app-threads` minus `offline` is the effect of the threads "
-        "of the app. `live` minus `offline-pause` is the rest of the live path. When a variant "
-        "with one BLAS thread or without the pool has no difference between live and offline, "
+        "of the app. `live-sim-loop` minus `live` is the effect of the fast loop of the simulated "
+        "controller (only in this tool). `live` minus `offline-pause` is the rest of the live "
+        "path. When a variant with one BLAS thread or without the pool has no difference between live and offline, "
         "but the usual variants have one, these threads are a part of the cause.",
         "",
     ]
@@ -2285,7 +2349,16 @@ def run_compare(
                         raise LiveTimeError(f"{name}: {lines[-1]}")
                     data = json.loads(result.read_text(encoding="utf-8"))
                     session = source.folder.name.split("_", 2)[-1]
-                    done.append({"round": number, "session": session, "variant": name, **data})
+                    same = VARIANTS[name].kind != "live" or root == played
+                    done.append(
+                        {
+                            "round": number,
+                            "session": session,
+                            "variant": name,
+                            "same_records": same,
+                            **data,
+                        }
+                    )
                     times = [r["duration_ms"] for r in data["rows"] if not r["first"]]
                     times = [t for t in times if t is not None]
                     say(

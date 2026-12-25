@@ -1439,6 +1439,8 @@ def test_the_comparison_uses_the_same_record_and_not_the_first_shot() -> None:
         _job("offline", [9000, 120, 220], round_number=2),
         _job("live", [9000, 210, 410], round_number=2, rate=2.0),
     ]
+    jobs[0]["rows"][1]["shot"] = {"spin_rate_rpm": 3.0}
+    jobs[3]["same_records"] = False  # another live run: other records
     live, offline = lt.compare_rows(jobs)
     assert (live["variant"], offline["variant"]) == ("live", "offline")
     assert live["n"] == 4 and live["largest_ms"] == 410
@@ -1446,7 +1448,7 @@ def test_the_comparison_uses_the_same_record_and_not_the_first_shot() -> None:
     assert live["against_offline_ms"] == pytest.approx(145.0)
     assert offline["against_offline_ms"] == 0
     assert live["round_medians_ms"] == [300, 310]
-    assert live["different_results"] == 2 and offline["different_results"] == 0
+    assert live["different_results"] == 1 and offline["different_results"] == 0
     assert live["parts_ms"]["detect"] == 1.0 and live["parts_ms"]["spin"] is None
     assert live["app_threads_cpu_ms"] == {"sim-controller": 1.5, "core": 0.5}
     assert live["blas_threads"] == ["4"]
@@ -1539,3 +1541,43 @@ def test_a_comparison_gives_the_same_results_live_and_offline(
     assert table["offline-blas1"]["blas_threads"] == ["1"]
     assert "core" in {n for j in report["jobs"] for r in j["rows"] for n in r["app_cpu_ms"]}
     assert str(tmp_path) not in text and str(tmp_path) not in json.dumps(report)
+
+
+def test_the_simulated_controller_is_quiet_only_during_a_calculation() -> None:
+    from types import SimpleNamespace
+
+    controller = SimpleNamespace(_tick_s=0.002)
+    with pytest.raises(ValueError), lt.quiet_sim(controller):
+        assert controller._tick_s == lt.QUIET_TICK_S
+        raise ValueError
+    assert controller._tick_s == 0.002
+    with lt.quiet_sim(None):
+        pass
+
+
+def test_the_quiet_time_changes_the_loop_of_the_real_simulator() -> None:
+    """``quiet_sim`` uses a private value of ``SimController``: this test fails if the simulator
+    does not use it any more."""
+    from flopshot.runner.simulate import make_sim_setup
+
+    sim = make_sim_setup()
+    try:
+        controller = sim.server.controller
+        periods: list[float] = []
+        real_step = controller._step
+
+        def step() -> None:
+            periods.append(controller._tick_s)
+            real_step()
+
+        controller._step = step  # type: ignore[method-assign]
+        with lt.quiet_sim(controller):
+            time.sleep(0.1)
+            quiet = len(periods)
+            time.sleep(0.4)
+            # At most one turn for each 20 ms (a loaded computer gives fewer).
+            assert 1 <= len(periods) - quiet <= 21
+            assert periods[-1] == lt.QUIET_TICK_S
+        assert controller._tick_s < lt.QUIET_TICK_S
+    finally:
+        sim.close()
