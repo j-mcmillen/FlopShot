@@ -27,8 +27,6 @@ from typing import Any
 
 import numpy as np
 
-from flopshot.storage.fields import FLASH_KEY
-
 #: The protocol versions that this module knows.
 KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6)
 
@@ -414,6 +412,16 @@ def _make_watch(raw: JsonDict) -> Record:
     )
 
 
+def _flash_key() -> str:
+    """The data key of the flash settings in the ``cal`` and ``calframe`` records. The text is
+    only in ``flopshot.storage.fields`` (the source scan of the safety tests). The import is
+    here, not at the top: the storage package loads OpenCV, and the import of the link must
+    not load it (the runner sets the OpenCV environment first)."""
+    from flopshot.storage.fields import FLASH_KEY
+
+    return FLASH_KEY
+
+
 def _make_cal(raw: JsonDict) -> Record:
     return Cal(
         raw,
@@ -422,7 +430,7 @@ def _make_cal(raw: JsonDict) -> Record:
         frames=_int(raw, "frames"),
         start_us=_int(raw, "start_us"),
         period_us=_int(raw, "period_us"),
-        flash=_dict(raw, FLASH_KEY),
+        flash=_dict(raw, _flash_key()),
         used=_int(raw, "used"),
         max=_int(raw, "max"),
         window_s=_int(raw, "window_s"),
@@ -443,7 +451,7 @@ def _make_calframe(raw: JsonDict) -> Record:
         shutter_b=_dict(raw, "shutter_b"),
         flash_us=_int_list(raw, "flash_us"),
         flash_error=_str(raw, "flash_error"),
-        flash=_dict(raw, FLASH_KEY),
+        flash=_dict(raw, _flash_key()),
         camera_sync=_str(raw, "camera_sync"),
         flags=_dict(raw, "flags") or {},
         bank_mv=_int(raw, "bank_mv"),
