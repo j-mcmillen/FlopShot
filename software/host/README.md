@@ -382,7 +382,55 @@ The total is the sum of the stages. Not in the total:
 
     uv run python -m flopshot.runner.livetime --set spin-placed --set full-irons --profile measured --note "no other program"
 
-The tool has no hook in the app. Stages 1, 2 and 7 use the public events of the app. For the stages 3 to 6 the tool puts a wrapper around two functions of the `LiveAnalysis` object of its own app (`_one` and `_submit_write`); the wrappers only take times. `analysis.json` has no new field. The report also compares its times with the file: `created_utc` minus `times.impact_utc`.
+**Live against offline (issue #325).** With `--compare` the tool does not make the report of issue #93. It measures the calculation of the same records live and offline, in turn, to find why a shot is slower in the live analysis. It sends nothing to OpenGolfSim. The two commands for the issue (PowerShell, in the folder `software\host`). Start with the short one: only the marked set, and the variants that matter most:
+
+    uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --profile measured --variants "live,offline,live-sim-loop,live-blas1,offline-blas1" --note "no other program"
+
+The full one, with a plain set and all the variants:
+
+    uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --set full-irons:12 --profile measured --note "no other program"
+
+**The duration.** The computer must be idle for the full time: start no other program and do not use the computer. A measured run (3 sessions of 12 shots, 2 rounds, the 5 variants of the short command, a shot each 4 s) took 26 minutes on a cloud container with 4 cores. From this, the short command (2 sessions: 0.5 m and 0.7 m) takes approximately 20 minutes, and the full command (all 9 variants) approximately 45 to 60 minutes. The first run also renders the sets, which takes more time. These two times are estimates: another computer has other times.
+
+Each variant of each round runs in a new Python process. The first live run of a session writes the played records; the offline variants calculate these records with the same functions of the live analysis and write no file into the session. The first shot of each process does not count. The even rounds have the reversed sequence.
+
+| Variant | What runs |
+| --- | --- |
+| `live` | The app plays the session, a shot each `--every` seconds (default with `--compare`: 4) |
+| `offline` | No app, the records one after the other |
+| `offline-pause` | As `offline`, with the pause of `live` between two records (an idle processor before the calculation) |
+| `app-threads` | As `offline`, in a process with a started app that gets no shot (the threads of the app) |
+| `live-sim-loop` | As `live`, but the simulated controller keeps its fast loop (each 2 ms) during a calculation, as before issue #325 |
+| `live-blas1`, `offline-blas1` | As `live` and `offline`, with one thread in the BLAS library |
+| `live-workers1`, `offline-workers1` | As `live` and `offline`, the spin step without its thread pool |
+
+Options: `--rounds N` (default 2), `--variants NAMES` (names with commas; `live` and `offline` always run), and `--set`, `--sessions`, `--every`, `--output`, `--note` as above. The report is `live-compare.md` and `live-compare.json` in the output folder; the text is also on the console. It has the time of the calculation, the difference from `offline` for the same record, the times of the parts (the detector, and the parts of the spin step), the processor time of the threads of the app and the number of BLAS threads. "Different results" counts the shots whose values are not the same as offline, only for the same record files, thus not for the other live runs ("-"). The exit code is 1 if the run was stopped or if the tables were not made. The tool refuses an output folder that already has a comparison.
+
+- **Missing shots.** The line "Result" tells `COMPLETE`, `SHOTS ARE MISSING` or `STOPPED`. A shot is missing if it has no result `ok` or `partial` (the analysis failed, or the shot is lost), or if the app halted it. The report gives the numbers for each session and variant, and the warnings and the errors of the app. A missing shot is not in the medians: a failed analysis is fast.
+- **The data stays.** The tool writes the measured data into `live-compare.json` before it makes the tables. If a table cannot be made, a message tells it, and the data is in the file (`jobs`).
+- **Two sessions with the same name** (for example the same set with two counts) are two sessions in the report. Their names get the number of the session in the run and the number of its shots.
+- **The threads of the app.** The time of a thread is the sum over all the counted shots divided by their number. Windows counts this time in steps of approximately 15.6 ms: there, one shot tells nothing, and with few shots a small value (or no value) is not exact. The threads `sim-...` are the simulated controller: the real app does not have them.
+
+How to read the differences (the report has the same text):
+
+- `offline-pause` minus `offline` is the effect of the pause between two shots (an idle processor before the calculation). In `live` the processor is not idle there: the app does the work of the shot itself (the frames, the write and the read of the record) directly before the calculation.
+- `app-threads` minus `offline` is the effect of the threads of the app. `live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller (only in this tool). `live` minus `offline-pause` is the rest of the live path.
+- When a variant with one BLAS thread or without the pool has no difference between live and offline, but the usual variants have one, these threads are a part of the cause.
+- When one BLAS thread makes live AND offline faster, the threads of the calculation compete for the processor (more on a busy computer). Then a limit of the BLAS threads is a gain for both paths, but it is not the cause of a difference between live and offline.
+- One BLAS thread can change the last digits of a result (the column "Different results").
+- Look at the median of each round: when the rounds do not agree, the difference is not conclusive.
+
+**The loop of the simulated controller (issue #325).** The simulated controller runs in the process of the tool, and its loop runs each 2 ms. Each turn needs the lock of the Python interpreter that the calculation also uses. The real app has no simulated controller in its process. Thus the loop now runs each 20 ms while a calculation runs. The measured effect (a cloud container with Linux and 4 cores, no other work, 22 shots for each number):
+
+| Session | `live` against `offline`, the same record | `live-sim-loop` against `offline`, the same record |
+| --- | --- | --- |
+| `spin-placed` 0.5 m (marked) | +18 ms | +166 ms |
+| `spin-placed` 0.7 m (marked) | +53 ms | +114 ms |
+| `full-irons` 0.5 m (plain) | +166 ms | +78 ms |
+
+Thus the fast loop makes the calculation of a marked shot approximately 60 ms to 150 ms longer. The thread `sim-controller` uses 61 ms to 63 ms of processor time in one calculation of a marked shot with the fast loop, and approximately 10 ms with the slower loop. For the plain session the two rounds do not agree: not conclusive. This effect does NOT explain the 0.4 s to 0.8 s of issue #325, and there is no measure on Windows. The report of the time test has a line that tells the slower loop. A report without this line is from before the change, and its stage 5 and its total contain the effect: do not compare the two reports without this difference.
+
+The tool has no hook in the app. Stages 1, 2 and 7 use the public events of the app. For the stages 3 to 6 the tool puts a wrapper around two functions of the `LiveAnalysis` object of its own app (`_one` and `_submit_write`). The wrappers take times; the wrapper around `_one` also makes the loop of the simulated controller slower during the job (see above). `analysis.json` has no new field. The report also compares its times with the file: `created_utc` minus `times.impact_utc`.
 
 **How to read the report.** The top gives the result word, the computer (processor, cores, memory, system, Python; no name of the computer or of the user), the load of all the processor cores during the run, your note, the commit and the versions of the analysis. Then:
 

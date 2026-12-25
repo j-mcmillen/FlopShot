@@ -5,6 +5,7 @@
                                        [--sessions FOLDER] [--every S | --speed F]
                                        [--output FOLDER] [--note TEXT] [--slow-speed V]
                                        [--target S] [--opengolfsim-send HOST:PORT]
+    python -m flopshot.runner.livetime --compare [--rounds N] [--variants NAMES] [--every S] ...
 
 The tool measures the time from the impact of a shot to the moment when the app has the shot
 data. It plays synthetic sessions as live shots through the path of
@@ -49,7 +50,9 @@ The events of stages 1, 2 and 7 are public events of ``CaptureApp``; the tool ta
 in its listener (it runs in the core thread). The live analysis has no public event for the
 start of a job and for the write of the file. Thus the tool puts a wrapper around two
 functions of the ``LiveAnalysis`` object of its own app (``_one``: one job; ``_submit_write``:
-the write task). The wrappers only take times. The product code does not change.
+the write task). The wrappers take times. The wrapper around ``_one`` also makes the loop of the
+simulated controller slower during the job (``quiet_sim``, see "The loop of the simulated
+controller"). The product code does not change.
 
 **Not in the time:** the time from a real camera to the computer (the test cameras give the
 frame 30 ms and 34 ms after the camera trigger; task V12-T6 measures the full time with the
@@ -84,10 +87,31 @@ in a new process). A plain session is played as before (no ball label, no club l
 column ``ball`` of each shot and of each session tells ``marked`` or ``plain``; the groups are
 the sets, thus a marked set is a group of its own.
 
+**The loop of the simulated controller (issue #325).** The simulated controller runs in the
+process of the tool, and its loop runs each 2 ms. Each turn needs the lock of the Python
+interpreter that the calculation also uses. The real app has no simulated controller in its
+process. Thus the loop runs each 20 ms while a calculation runs (``quiet_sim``). The measured
+effect (a cloud container with Linux and 4 cores, no other work, 22 shots for each number):
+the fast loop makes the calculation of a marked shot approximately 60 ms to 150 ms longer. For
+a plain shot the measure is not conclusive (its two rounds do not agree). This does not explain
+the 0.4 s to 0.8 s of issue #325. A report from before this change contains the effect: the
+report has a line that tells the slower loop.
+
 **OpenGolfSim.** The owner starts OpenGolfSim himself as a load on the computer. The tool
 sends nothing to it. Only with ``--opengolfsim-send HOST:PORT`` (the host and the port are
 mandatory: no default) the OpenGolfSim output of the app is on during the measure: then
 OpenGolfSim plays each synthetic shot as a real shot.
+
+**Live against offline (issue #325).** With ``--compare`` the tool does not make the report of
+issue #93. It measures the calculation of the same played records live and offline, in turn, in
+some variants (``VARIANTS``: a pause between two shots, the threads of the app, one BLAS
+thread, one thread in the pool of the spin step). Each variant of each round is a new Python
+process, thus no variant gets the caches or the threads of another one. The offline variants
+use the records that the first live run of the session wrote, and the same functions of
+``LiveAnalysis``; they write no file into the session. The report (``live-compare.md`` and
+``live-compare.json``) has the time of the calculation, the times of its parts
+(``CalcTimer``), the processor time of the threads of the app and the number of BLAS threads.
+This mode sends nothing to OpenGolfSim.
 
 This module does not import Qt.
 """
@@ -106,8 +130,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -339,6 +364,34 @@ def _stats(values: Sequence[float]) -> dict[str, float | int] | None:
     }
 
 
+# ---------------------------------------------------------------- the simulated controller
+
+
+#: The period of the loop of the simulated controller during a calculation, seconds
+#: (``quiet_sim``). The usual period is 2 ms (``flopshot.sim.controller``).
+QUIET_TICK_S = 0.02
+
+
+@contextlib.contextmanager
+def quiet_sim(controller: Any) -> Iterator[None]:
+    """In the ``with`` block (a calculation) the loop of the simulated controller runs each
+    ``QUIET_TICK_S``. Its usual loop needs the lock of the Python interpreter each 2 ms and
+    makes the calculation of a marked shot a little longer (module text: the measured size). The
+    real app has no simulated controller in its process, thus this time must not be in the
+    result. A shot that starts
+    during the calculation of the shot before can start up to ``QUIET_TICK_S`` later; its impact
+    time moves with it. ``controller``: None: nothing to do."""
+    if controller is None:
+        yield
+        return
+    before = controller._tick_s
+    controller._tick_s = max(before, QUIET_TICK_S)
+    try:
+        yield
+    finally:
+        controller._tick_s = before
+
+
 # ---------------------------------------------------------------- the probe of one session
 
 
@@ -357,6 +410,8 @@ class Probe:
         self.sim_clock: Any = None
         self.analysis: Any = None
         self.ball = "plain"  # "marked" for a marked session (module text)
+        #: The simulated controller whose loop is slower during a calculation (``quiet_sim``).
+        self.controller: Any = None
 
     # --- set-up
 
@@ -381,7 +436,8 @@ class Probe:
             shot = self.shots.get(job.number)
             if shot is not None:
                 shot.job_ns = time.perf_counter_ns()
-            one(job)
+            with quiet_sim(self.controller):
+                one(job)
 
         def timed_submit(fn: Callable[[], Any], *, name: str) -> None:
             from flopshot.core.analysis import task_number
@@ -931,9 +987,13 @@ def play_session(
     opengolfsim: tuple[str, int] | None,
     say: Say,
     end_wait_s: float = END_WAIT_S,
+    quiet: bool = True,
 ) -> tuple[Probe, dict[str, Any]]:
     """Play one synthetic session as live shots and measure each shot. The path is that of
     ``flopshot-record --sim --play`` (``flopshot.runner.cli``), with the live analysis on.
+
+    ``quiet``: the loop of the simulated controller is slower during a calculation
+    (``quiet_sim``).
 
     Ctrl+C or an error during the play does not lose the shots: the function ends the session
     of the app, stops the simulated controller and returns the shots that it has. Then
@@ -1013,6 +1073,7 @@ def play_session(
         app.start()
         assert app.session is not None
         folder = Path(app.session.folder)
+        probe.controller = sim.server.controller if quiet else None
         probe.bind(app, player, sim.server.controller.clock)
         done_at: float | None = None
         while True:
@@ -1359,6 +1420,9 @@ def build_report(
         },
         "note": note,
         "opengolfsim_output": opengolfsim_output,
+        # The loop of the simulated controller during a calculation (since issue #325; a
+        # report without this field is from before).
+        "sim_loop_in_calculation_ms": round(QUIET_TICK_S * 1000),
         "computer": computer_info(),
         "computer_load_percent": load_percent,
         "app_version": __version__,
@@ -1422,6 +1486,18 @@ def _real_controller_text(real: Mapping[str, Any] | None) -> str:
     return text + " Task V12-T6 measures it."
 
 
+def _sim_loop_text(period_ms: int | None) -> list[str]:
+    if period_ms is None:
+        return []
+    return [
+        f"- The loop of the simulated controller runs each {period_ms} ms during a calculation "
+        "(usual: each 2 ms), since issue #325. A report without this line is from before that "
+        "change: its calculation (stage 5) and its total contain the fast loop (approximately "
+        "60 ms to 150 ms for a marked shot, measured on one computer with Linux and 4 cores). Do "
+        "not compare the two reports without this difference."
+    ]
+
+
 def markdown(report: Mapping[str, Any]) -> str:
     """The report as markdown text (for the issue)."""
     target = report["target_s"]
@@ -1468,6 +1544,7 @@ def markdown(report: Mapping[str, Any]) -> str:
         f"- Other programs: {report['note'].rstrip('. ') or 'no note (option --note)'}.",
         "- OpenGolfSim output of the app during the measure: "
         f"{'ON (each shot was sent)' if report['opengolfsim_output'] else 'off (nothing sent)'}.",
+        *_sim_loop_text(report.get("sim_loop_in_calculation_ms")),
         f"- Commit: {report['commit'] or 'not known'}. App {report['app_version']}. "
         f"{versions or 'No analysis result was read'}.",
         f"- Made: {report['created_utc']}.",
@@ -1678,6 +1755,922 @@ def write_report(report: Mapping[str, Any], folder: Path) -> dict[str, Path]:
     return paths
 
 
+# ---------------------------------------------------------------- live against offline (#325)
+
+
+@dataclass(frozen=True, slots=True)
+class Variant:
+    """One way to run the calculation of the same records (``--compare``).
+
+    ``kind``: ``live`` (the app plays the session), ``offline`` (a loop over the records in one
+    analysis thread, no app) or ``app`` (the same loop in a process with a started app that gets
+    no shot). ``pause``: a record starts each ``--every`` seconds, as live; else the records
+    run one after the other. ``one_blas``: the BLAS library has one thread. ``one_worker``: the
+    spin step uses no thread pool (``SpinSettings.workers`` 1). ``quiet_sim``: False: the loop
+    of the simulated controller is not slower during a calculation."""
+
+    kind: str
+    text: str
+    pause: bool = False
+    one_blas: bool = False
+    one_worker: bool = False
+    quiet_sim: bool = True
+
+
+#: The variants of ``--compare``, in the sequence of a round.
+VARIANTS: dict[str, Variant] = {
+    "live": Variant("live", "the app plays the session", pause=True),
+    "offline": Variant("offline", "no app, the records one after the other"),
+    "offline-pause": Variant("offline", "no app, a pause between two records as live", pause=True),
+    "app-threads": Variant("app", "as offline, in a process with the threads of a started app"),
+    "live-sim-loop": Variant(
+        "live",
+        "as live, the simulated controller keeps its fast loop during a calculation",
+        pause=True,
+        quiet_sim=False,
+    ),
+    "live-blas1": Variant("live", "as live, one BLAS thread", pause=True, one_blas=True),
+    "offline-blas1": Variant("offline", "as offline, one BLAS thread", one_blas=True),
+    "live-workers1": Variant("live", "as live, no pool in the spin step", True, one_worker=True),
+    "offline-workers1": Variant("offline", "as offline, no pool in the spin step", one_worker=True),
+}
+#: The time between two shots with ``--compare`` without ``--every`` (the time of issue #325).
+COMPARE_EVERY_S = 4.0
+COMPARE_ROUNDS = 2
+COMPARE_MD = "live-compare.md"
+COMPARE_JSON = "live-compare.json"
+#: The parts of the calculation, in sequence (``CalcTimer``). ``other``: the rest.
+PARTS = ("detect", "spin_prepare", "spin_anchors", "spin_track", "spin_fits", "other")
+
+
+def thread_cpu_s() -> dict[int, tuple[str, float]]:
+    """The processor time of each Python thread of this process: native id -> (name, seconds).
+    A thread whose time the system does not give is not in the result. The threads of a library
+    (BLAS, OpenCV) are no Python threads: they are not here."""
+    out: dict[int, tuple[str, float]] = {}
+    for thread in threading.enumerate():
+        tid = thread.native_id
+        if tid is None:
+            continue
+        seconds = _thread_seconds(tid)
+        if seconds is not None:
+            out[tid] = (thread.name, seconds)
+    return out
+
+
+def _thread_seconds(tid: int) -> float | None:
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            kernel = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+            kernel.OpenThread.restype = wintypes.HANDLE
+            kernel.GetThreadTimes.argtypes = [wintypes.HANDLE] + [ctypes.c_void_p] * 4
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel.OpenThread(0x0800, False, tid)  # THREAD_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            try:
+                made, ended, system, user = (ctypes.c_ulonglong() for _ in range(4))
+                ok = kernel.GetThreadTimes(
+                    handle, *(ctypes.byref(v) for v in (made, ended, system, user))
+                )
+                return (system.value + user.value) * 1e-7 if ok else None
+            finally:
+                kernel.CloseHandle(handle)
+        if sys.platform.startswith("linux"):
+            text = Path(f"/proc/self/task/{tid}/schedstat").read_text(encoding="utf-8")
+            return int(text.split()[0]) * 1e-9
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+class CalcTimer:
+    """The times of the parts of each calculation of this process (``--compare``).
+
+    ``install`` puts wrappers around functions of ``analysis.pipeline`` and ``analysis.spin``
+    in this process; ``remove`` takes them away. The wrappers take times and change no value.
+    Only with ``one_worker`` the spin step gets another setting (``workers`` 1: the same work
+    without the thread pool). One calculation at a time: each path has one analysis thread.
+
+    ``calls``: one row for each calculation. ``parts``: wall time in ms (``PARTS``;
+    ``spin_prepare``: the pixels of each ball image, in the first pool; ``spin_anchors``: the
+    searches of the two anchors, no pool; ``spin_track``: the other images, in the second pool,
+    with the fits between; ``spin_fits``: the rest of the spin step). ``cpu_ms``: the processor
+    time of the process. ``app_cpu_ms``: the part of it of each other Python thread that lived
+    during the full calculation (the threads of the app)."""
+
+    def __init__(self, one_worker: bool = False) -> None:
+        self.one_worker = one_worker
+        self.calls: list[dict[str, Any]] = []
+        self._parts: dict[str, float] = {}
+        self._undo: list[tuple[Any, str, Any]] = []
+
+    def _patch(self, owner: Any, name: str, make: Callable[[Any], Any]) -> None:
+        real = getattr(owner, name)
+        self._undo.append((owner, name, real))
+        setattr(owner, name, make(real))
+
+    def _add(self, name: str, seconds: float) -> None:
+        self._parts[name] = self._parts.get(name, 0.0) + seconds * 1000.0
+
+    def _timed(self, part: str) -> Callable[[Any], Any]:
+        def make(real: Any) -> Any:
+            def timed(*args: Any, **kwargs: Any) -> Any:
+                t0 = time.perf_counter()
+                try:
+                    return real(*args, **kwargs)
+                finally:
+                    self._add(part, time.perf_counter() - t0)
+
+            return timed
+
+        return make
+
+    def install(self) -> None:
+        from flopshot.analysis import pipeline, spin
+
+        # The end of the first pool is the start of the tracker object of the spin step.
+        spin_start = [0.0]
+
+        def make_spin(real: Any) -> Any:
+            def measure(*args: Any, **kwargs: Any) -> Any:
+                if self.one_worker:
+                    kwargs["settings"] = spin.SpinSettings(workers=1)
+                spin_start[0] = t0 = time.perf_counter()
+                try:
+                    return real(*args, **kwargs)
+                finally:
+                    self._add("spin", time.perf_counter() - t0)
+
+            return measure
+
+        def make_tracker(real: Any) -> Any:
+            def tracker(*args: Any, **kwargs: Any) -> Any:
+                self._add("spin_prepare", time.perf_counter() - spin_start[0])
+                return real(*args, **kwargs)
+
+            return tracker
+
+        self._patch(pipeline, "analyse_record", self._make_record)
+        self._patch(pipeline, "detect_frames", self._timed("detect"))
+        self._patch(pipeline, "measure_spin", make_spin)
+        self._patch(spin._Tracker, "anchor", self._timed("spin_anchors"))
+        self._patch(spin, "_Tracker", make_tracker)
+        self._patch(spin, "_track", self._timed("spin_track"))
+
+    def remove(self) -> None:
+        while self._undo:
+            owner, name, real = self._undo.pop()
+            setattr(owner, name, real)
+
+    def _make_record(self, real: Any) -> Any:
+        def analyse(inp: Any, *args: Any, **kwargs: Any) -> Any:
+            self._parts = {}
+            me = threading.get_native_id()
+            before = thread_cpu_s()
+            cpu0, t0 = time.process_time(), time.perf_counter()
+            try:
+                return real(inp, *args, **kwargs)
+            finally:
+                wall = (time.perf_counter() - t0) * 1000.0
+                cpu = (time.process_time() - cpu0) * 1000.0
+                app: dict[str, float] = {}
+                for tid, (name, seconds) in thread_cpu_s().items():
+                    if tid != me and tid in before:
+                        used = (seconds - before[tid][1]) * 1000.0
+                        app[name] = app.get(name, 0.0) + used
+                p = dict(self._parts)
+                if "spin" in p:
+                    p["spin_fits"] = p["spin"] - sum(
+                        p.get(k, 0.0) for k in ("spin_prepare", "spin_anchors", "spin_track")
+                    )
+                p["other"] = wall - p.get("detect", 0.0) - p.get("spin", 0.0)
+                self.calls.append(
+                    {
+                        "record": inp.record.number,
+                        "wall_ms": round(wall, 2),
+                        "cpu_ms": round(cpu, 2),
+                        "parts": {k: round(v, 2) for k, v in p.items()},
+                        "app_cpu_ms": {k: round(v, 2) for k, v in app.items()},
+                    }
+                )
+
+        return analyse
+
+
+def library_threads() -> dict[str, Any]:
+    """The threads of the calculation libraries of this process."""
+    import cv2
+    from threadpoolctl import threadpool_info
+
+    return {
+        "blas": [
+            {k: lib.get(k) for k in ("internal_api", "version", "threading_layer", "num_threads")}
+            for lib in threadpool_info()
+            if lib.get("user_api") == "blas"
+        ],
+        "opencv": cv2.getNumThreads(),
+    }
+
+
+def pool_ms(repeats: int = 50) -> float:
+    """The median time to make a pool of 4 threads, to run 4 empty jobs and to end it (ms)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    times = []
+    for _ in range(repeats):
+        t0 = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(abs, range(4)))
+        times.append((time.perf_counter() - t0) * 1000.0)
+    return round(percentile(times, 50), 3)
+
+
+def _shot_values(obj: Mapping[str, Any]) -> dict[str, Any]:
+    """The values of the ``shot`` object of a result, for the comparison of two results."""
+    shot = obj.get("shot")
+    if not isinstance(shot, Mapping):
+        return {}
+    return {k: v.get("value") for k, v in shot.items() if isinstance(v, Mapping)}
+
+
+def _offline_records(folder: Path, every_s: float | None) -> list[dict[str, Any]]:
+    """The calculation of each record of ``folder`` with the functions of ``LiveAnalysis``, in
+    its own thread, one after the other. ``every_s``: a record starts each ``every_s`` seconds.
+    Writes nothing."""
+    from flopshot.core.analysis import LiveAnalysis
+    from flopshot.storage.model import AppInfo
+    from flopshot.storage.reader import list_records, read_shot
+
+    analysis = LiveAnalysis(
+        folder, app=AppInfo("live-time", "0"), submit_write=lambda *a, **k: None, put=lambda m: None
+    )
+    rows: list[dict[str, Any]] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            analysis._prepare()
+            assert analysis._versions is not None
+            start = time.perf_counter()
+            for k, ref in enumerate(r for r in list_records(folder) if r.kind == "shot"):
+                if every_s is not None:
+                    time.sleep(max(0.0, start + k * every_s - time.perf_counter()))
+                session = analysis._session()
+                record = read_shot(ref.path)
+                # ``_analysis`` gives the builder of the result and the calibration (issue #411).
+                build, _calibration = analysis._analysis(
+                    session, ref.path, record, analysis._versions
+                )
+                obj = build(1)
+                rows.append(
+                    {
+                        "record": record.number,
+                        "duration_ms": obj["times"]["duration_ms"],
+                        "result": obj["result"],
+                        "shot": _shot_values(obj),
+                    }
+                )
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=run, name="offline-analysis", daemon=True)
+    thread.start()
+    while thread.is_alive():
+        thread.join(0.2)  # short waits: Ctrl+C operates also on Windows
+    if errors:
+        raise LiveTimeError(f"the offline calculation stopped: {errors[0]}") from errors[0]
+    return rows
+
+
+def _played_folder(root: Path) -> Path:
+    found = sorted(p.parent for p in Path(root).glob("*/session.json"))
+    if len(found) != 1:
+        raise LiveTimeError(f"{len(found)} played sessions in place of 1")
+    return found[0]
+
+
+def _live_row(shot: ShotTimes) -> dict[str, Any]:
+    """The row of a live shot. A lost shot (no result event) has the result None."""
+    return {
+        "record": shot.number,
+        "duration_ms": shot.duration_ms,
+        "result": shot.result,
+        "halt": shot.halt,
+        "total_ms": shot.total_ms(),
+        "shot": {},
+    }
+
+
+def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
+    """One variant for one session: the work of one new process (``--compare``). ``job``:
+    ``variant``, ``source`` (the synthetic session), ``played`` (the records of the first live
+    run, for the offline variants), ``root`` (a folder for the session of the app) and
+    ``every_s``."""
+    variant = VARIANTS[job["variant"]]
+    app: dict[str, Any] = {}
+    import numpy  # noqa: F401  (the BLAS library must be loaded before its limit)
+
+    from flopshot.analysis.spin import warm_up
+    from flopshot.blasthreads import limit_blas_threads
+    from flopshot.storage.names import SHOT, record_path
+
+    if variant.one_blas:
+        limit_blas_threads()
+    timer = CalcTimer(variant.one_worker)
+    timer.install()
+    load = cpu_times()
+    root = Path(job["root"])
+    try:
+        if variant.kind == "live":
+            source = PlaySource(Path(job["source"]))
+            probe, info = play_session(
+                source,
+                root,
+                every_s=job["every_s"],
+                speed=1.0,
+                opengolfsim=None,
+                say=say,
+                quiet=variant.quiet_sim,
+            )
+            if info["stopped"] is not None:
+                raise LiveTimeError(f"the live run stopped: {info['stopped']}")
+            app = {
+                "planned": info["records"],
+                "messages": info["messages"],
+                "end_errors": info["end_errors"],
+            }
+            folder = _played_folder(root)
+            rows = []
+            for shot in probe.shots.values():
+                row = _live_row(shot)
+                path = record_path(folder, shot.number, SHOT) / "analysis.json"
+                with contextlib.suppress(OSError, ValueError):
+                    row["shot"] = _shot_values(json.loads(path.read_text(encoding="utf-8")))
+                rows.append(row)
+        else:
+            if marked_ball(_records_of(Path(job["played"]))):
+                warm_up()  # the app does it at the start of a marked session
+            every = float(job["every_s"]) if variant.pause else None
+            with _idle_app(root) if variant.kind == "app" else contextlib.nullcontext():
+                rows = _offline_records(Path(job["played"]), every)
+        threads = library_threads()
+    finally:
+        timer.remove()
+    calls = {c["record"]: c for c in timer.calls}
+    # The first calculation loads code and data (a lost shot had no calculation).
+    first = next((r["record"] for r in rows if r["duration_ms"] is not None), None)
+    for row in rows:
+        row.update(calls.get(row["record"], {}))
+        row["first"] = row["record"] == first
+    return {
+        "rows": rows,
+        "app": app,
+        "threads": threads,
+        "pool_ms": pool_ms(),
+        "load_percent": cpu_load_percent(load, cpu_times()),
+    }
+
+
+@contextlib.contextmanager
+def _idle_app(root: Path) -> Any:
+    """A started app with the simulated controller and the test cameras that gets no shot: its
+    threads run, as between two shots of a live session."""
+    from flopshot.core.app import CaptureApp, SessionParams
+    from flopshot.link.transport import TcpTransport
+    from flopshot.runner.simulate import make_sim_setup
+
+    sim = make_sim_setup()
+    try:
+        app = CaptureApp(
+            SessionParams("live-time-idle", root),
+            TcpTransport("127.0.0.1", check_sim_port(sim.server.port)),
+            sim.cameras,
+            live_analysis=False,
+        )
+        try:
+            app.start()
+            with quiet_sim(sim.server.controller):
+                yield
+        finally:
+            if app.core is not None:
+                app.end()
+    finally:
+        sim.close()
+
+
+def compare_order(names: Sequence[str], round_number: int) -> list[str]:
+    """The sequence of the variants in a round (1, 2, ...): the even rounds are reversed, thus a
+    load that slowly changes does not always hit the same variant."""
+    return list(names) if round_number % 2 else list(reversed(names))
+
+
+def _has_data(row: Mapping[str, Any]) -> bool:
+    """True if a shot of the comparison has a result ``ok`` or ``partial`` and its time."""
+    return row["result"] in DATA_RESULTS and row["duration_ms"] is not None
+
+
+def _is_missing(row: Mapping[str, Any]) -> bool:
+    """True if a shot must not be in the medians: no result ``ok`` or ``partial`` (a failed
+    analysis is fast), or a shot that the app halted (it does not have each ball image)."""
+    return not _has_data(row) or row.get("halt") is not None
+
+
+def _counted(row: Mapping[str, Any]) -> bool:
+    """True if a shot is in the medians: not the first one of its process, not missing."""
+    return not row["first"] and not _is_missing(row)
+
+
+def missing_shots(jobs_done: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The shots of one session and variant without a result ``ok`` or ``partial``
+    (``no_data``), the part of them that is lost (no result came, or the shot was not played)
+    and the halted shots. ``missing``: the shots with one or more of these causes; the first
+    shot of each process is in these numbers. ``results``: the result words."""
+    rows = [r for j in jobs_done for r in j["rows"]]
+    # The live runs know how many shots the source session has.
+    not_played = sum(
+        max(0, (j.get("app") or {}).get("planned", 0) - len(j["rows"])) for j in jobs_done
+    )
+    words: dict[str, int] = {}
+    lost = not_played
+    for r in rows:
+        is_lost = r["result"] is None or (r["result"] in DATA_RESULTS and not _has_data(r))
+        lost += is_lost
+        word = "no result" if is_lost else str(r["result"])
+        words[word] = words.get(word, 0) + 1
+    if not_played:
+        words["not played"] = not_played
+    return {
+        "shots": len(rows) + not_played,
+        "missing": sum(1 for r in rows if _is_missing(r)) + not_played,
+        "no_data": sum(1 for r in rows if not _has_data(r)) + not_played,
+        "lost": lost,
+        "halted": sum(1 for r in rows if r.get("halt") is not None),
+        "results": dict(sorted(words.items())),
+    }
+
+
+def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The table of the comparison: one row for each session and variant. ``source`` (the
+    number of the session in the run) is the key of a session, not its name. The first shot of
+    each process does not count (it loads code and data), and the missing shots do not count
+    (``missing_shots``). ``against_offline_ms``: the median of the differences of the same
+    record (the median of its rounds) from the variant ``offline``."""
+    sources = list(dict.fromkeys(j.get("source", j["session"]) for j in jobs_done))
+    out: list[dict[str, Any]] = []
+    for source in sources:
+        by_variant: dict[str, list[Mapping[str, Any]]] = {}
+        for j in jobs_done:
+            if j.get("source", j["session"]) == source:
+                by_variant.setdefault(j["variant"], []).append(j)
+        by: dict[str, dict[int, list[Mapping[str, Any]]]] = {}
+        for name, mine in by_variant.items():
+            for r in (r for j in mine for r in j["rows"] if _counted(r)):
+                by.setdefault(name, {}).setdefault(r["record"], []).append(r)
+        base = {
+            n: percentile([r["duration_ms"] for r in rs], 50)
+            for n, rs in by.get("offline", {}).items()
+        }
+        for name in [v for v in VARIANTS if v in by_variant]:
+            mine = by_variant[name]
+            records = by.get(name, {})
+            rows = [r for rs in records.values() for r in rs]
+            gaps = [
+                percentile([r["duration_ms"] for r in rs], 50) - base[n]
+                for n, rs in records.items()
+                if n in base
+            ]
+            # Another live run writes other records (other flash times in the last digits): only
+            # the results of the same record files are compared.
+            pairs = [
+                (r["shot"], by["offline"][r["record"]][0]["shot"])
+                for j in mine
+                if j.get("same_records", True)
+                for r in j["rows"]
+                if _counted(r) and r["record"] in base
+            ]
+            stats = _stats([r["duration_ms"] for r in rows]) or {}
+            threads = _thread_means(rows)
+            out.append(
+                {
+                    "source": source,
+                    "session": mine[0]["session"],
+                    "variant": name,
+                    "n": len(rows),
+                    "missing": missing_shots(mine),
+                    "median_ms": stats.get("median_ms"),
+                    "largest_ms": stats.get("largest_ms"),
+                    # None: no shot of this round counts.
+                    "round_medians_ms": [
+                        _median([r["duration_ms"] for r in j["rows"] if _counted(r)]) for j in mine
+                    ],
+                    "against_offline_ms": round(percentile(gaps, 50), 1) if gaps else None,
+                    "parts_ms": {
+                        p: _median([(r.get("parts") or {}).get(p) for r in rows])
+                        for p in (*PARTS, "spin")
+                    },
+                    "cpu_ms": _median([r.get("cpu_ms") for r in rows]),
+                    "app_cpu_ms": None if threads is None else round(sum(threads.values()), 1),
+                    "app_threads_cpu_ms": threads or {},
+                    "different_results": sum(1 for a, b in pairs if a != b) if pairs else None,
+                    "blas_threads": sorted(
+                        {str(lib["num_threads"]) for j in mine for lib in j["threads"]["blas"]}
+                    ),
+                    "pool_ms": _median([j["pool_ms"] for j in mine]),
+                    "load_percent": [
+                        j["load_percent"] for j in mine if j["load_percent"] is not None
+                    ],
+                }
+            )
+    return out
+
+
+def _median(values: Iterable[float | None]) -> float | None:
+    data = [v for v in values if v is not None]
+    return round(percentile(data, 50), 1) if data else None
+
+
+def _thread_means(rows: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
+    """The processor time of each thread of the app in one calculation (ms), the largest
+    first: the sum over all the shots divided by their number. Not the median: Windows counts
+    this time in steps of approximately 15.6 ms, thus one shot frequently has 0. Only a thread
+    without any time is not in the result. None: no shot has this measure."""
+    measured = [r["app_cpu_ms"] for r in rows if r.get("app_cpu_ms") is not None]
+    if not measured:
+        return None
+    total: dict[str, float] = {}
+    for times in measured:
+        for name, value in times.items():
+            total[name] = total.get(name, 0.0) + value
+    kept = sorted(((v / len(measured), n) for n, v in total.items() if v > 0), reverse=True)
+    return {n: round(v, 3) for v, n in kept}
+
+
+#: The result words of ``--compare``.
+COMPLETE = "COMPLETE"
+SHOTS_MISSING = "SHOTS ARE MISSING"
+STOPPED = "STOPPED"
+
+
+def compare_result(report: Mapping[str, Any]) -> str:
+    """The line "Result" of the report of ``--compare``."""
+    sums = {
+        key: sum(r["missing"][key] for r in report["table"])
+        for key in ("shots", "missing", "no_data", "lost", "halted")
+    }
+    words = [STOPPED] if report["stopped"] is not None else []
+    if not sums["missing"]:
+        return (
+            f"**{' and '.join(words) or COMPLETE}**. Each of the {sums['shots']} shots of the "
+            "table has a result `ok` or `partial`, and no shot was halted"
+        )
+    return (
+        f"**{' and '.join([*words, SHOTS_MISSING])}**. {sums['missing']} of {sums['shots']} shots "
+        f"are not in the medians: {sums['no_data']} without a result `ok` or `partial` "
+        f"({sums['lost']} of them lost), {sums['halted']} halted by the app. See "
+        '"Missing shots"'
+    )
+
+
+def compare_markdown(report: Mapping[str, Any]) -> str:
+    """The report of ``--compare`` as markdown text (for the issue)."""
+    comp = report["computer"]
+    blas = ", ".join(
+        f"{b['internal_api']} {b['version']} ({b['threading_layer']})"
+        for b in report["libraries"].get("blas", [])
+    )
+    out = [
+        "# Live against offline: the calculation of a shot (issue #325)",
+        "",
+        f"- Result: {compare_result(report)}.",
+        f"- Computer: {comp['processor']}, {comp['cores']} cores, {comp['system']}, "
+        f"Python {comp['python']}.",
+        f"- BLAS library: {blas or 'not known'}. OpenCV threads: "
+        f"{report['libraries'].get('opencv', '-')}.",
+        f"- Commit: {report['commit'] or 'not known'}. App {report['app_version']}.",
+        f"- {report['rounds']} rounds; live a shot each {report['every_s']:g} s. Nothing was "
+        "sent to OpenGolfSim.",
+        f"- Other programs: {report['note'].rstrip('. ') or 'no note (option --note)'}.",
+        f"- Made: {report['created_utc']}.",
+    ]
+    if report["stopped"] is not None:
+        out.append(f"- **The run was stopped before its end ({report['stopped']}).**")
+    out += [
+        "",
+        "Each variant of each round ran in a new process. Each live variant played the synthetic "
+        "session again and wrote its own records. The offline variants and `app-threads` used "
+        "the records of the first `live` run of the session. The first shot of each process does "
+        "not count. The time is `times.duration_ms` (the calculation).",
+        "",
+        "## The calculation (ms)",
+        "",
+        "| Session | Variant | Shots | Missing | Median | Largest | Median of each round "
+        "| Against offline, same record | Different results | BLAS threads "
+        "| Load of the computer (%) |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for r in report["table"]:
+        gap = r["against_offline_ms"]
+        out.append(
+            f"| {r['session']} | {r['variant']} | {r['n']} | {r['missing']['missing']} "
+            f"| {_ms(r['median_ms'])} | {_ms(r['largest_ms'])} "
+            f"| {', '.join(_ms(v) for v in r['round_medians_ms'])} "
+            f"| {'-' if gap is None else f'{gap:+.0f}'} | {_text(r['different_results'])} "
+            f"| {'/'.join(r['blas_threads']) or '-'} "
+            f"| {', '.join(f'{v:g}' for v in r['load_percent']) or '-'} |"
+        )
+    out += ["", *_missing_text(report)]
+    out += [
+        "",
+        "## The parts (median, ms)",
+        "",
+        "`detect`: the detector. `spin`: the full spin step; its parts are the pixels of the "
+        "images (`prepare`, thread pool), the searches of the two anchors (`anchors`, one "
+        "thread), the other images (`track`, thread pool) and the last fits (`fits`). `CPU`: "
+        "the processor time of the process during the calculation. `App threads`: the part of "
+        "it of the threads of the app (the mean, see the next section). `Pool`: the time to make "
+        "a pool of 4 threads, to run 4 empty jobs and to end it (measured after the shots).",
+        "",
+        "| Session | Variant | Detect | Spin | Prepare | Anchors | Track | Fits | Other | CPU "
+        "| App threads | Pool |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for r in report["table"]:
+        p = r["parts_ms"]
+        names = ("detect", "spin", "spin_prepare", "spin_anchors", "spin_track", "spin_fits")
+        cells = " | ".join(_ms(p[k]) for k in (*names, "other"))
+        out.append(
+            f"| {r['session']} | {r['variant']} | {cells} | {_ms(r['cpu_ms'])} "
+            f"| {_text(r['app_cpu_ms'])} | {_text(r['pool_ms'])} |"
+        )
+    out += [
+        "",
+        "## The threads of the app (processor time in one calculation, mean, ms)",
+        "",
+        "The sum over all the counted shots divided by their number. The limit of this measure: "
+        "Windows counts the time of a thread in steps of approximately 15.6 ms. There, one shot "
+        "tells nothing, and with few shots a small value (or no value) is not exact. The threads "
+        "`sim-...` are the simulated controller: the real app does not have them.",
+        "",
+    ]
+    for r in report["table"]:
+        if VARIANTS[r["variant"]].kind != "offline":
+            names = ", ".join(f"{n} {_cpu(v)}" for n, v in r["app_threads_cpu_ms"].items())
+            out.append(f"- {r['session']}, `{r['variant']}`: {names or 'none'}.")
+    out += ["", "## The variants", ""]
+    out += [f"- `{name}`: {VARIANTS[name].text}." for name in report["variants"]]
+    out += ["", "## How to read it", ""]
+    out += [f"- {text}" for text in READING]
+    out.append("")
+    return "\n".join(out)
+
+
+#: How to read the table of ``--compare`` (README of the host software: the same content).
+READING = (
+    "`offline-pause` minus `offline` is the effect of the pause between two shots (an idle "
+    "processor before the calculation). In `live` the processor is not idle there: the app does "
+    "the work of the shot itself (the frames, the write and the read of the record) directly "
+    "before the calculation.",
+    "`app-threads` minus `offline` is the effect of the threads of the app.",
+    "`live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller "
+    "(only in this tool).",
+    "`live` minus `offline-pause` is the rest of the live path.",
+    "When a variant with one BLAS thread or without the pool has no difference between live and "
+    "offline, but the usual variants have one, these threads are a part of the cause.",
+    "When one BLAS thread makes live AND offline faster, the threads of the calculation compete "
+    "for the processor (more on a busy computer). Then a limit of the BLAS threads is a gain for "
+    "both paths, but it is not the cause of a difference between live and offline.",
+    'One BLAS thread can change the last digits of a result (the column "Different results"). '
+    "This column has only the shots that count, and only the variants with the same record files "
+    'as `offline` (else "-").',
+    "Look at the median of each round: when the rounds do not agree, the difference is not "
+    "conclusive.",
+)
+
+
+def _cpu(value: float) -> str:
+    return f"{value:.1f}" if value >= 1 else f"{value:.2g}"
+
+
+def _missing_text(report: Mapping[str, Any]) -> list[str]:
+    """The missing shots of the comparison, and the messages of the app in the live runs."""
+    out = [
+        "## Missing shots",
+        "",
+        "A shot is missing if it has no result `ok` or `partial` (the analysis failed, or the "
+        "shot is lost: no result came or the shot was not played), or if the app halted it. A "
+        "missing shot is not in the medians: a failed analysis is fast. The first shot of each "
+        "process is in this table.",
+        "",
+    ]
+    bad = [r for r in report["table"] if r["missing"]["missing"]]
+    if bad:
+        out += [
+            "| Session | Variant | Shots of all rounds | Without `ok` or `partial` "
+            "| Of them lost | Halted | Results |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for r in bad:
+            m = r["missing"]
+            words = ", ".join(f"{k} {v}" for k, v in m["results"].items())
+            out.append(
+                f"| {r['session']} | {r['variant']} | {m['shots']} | {m['no_data']} "
+                f"| {m['lost']} | {m['halted']} | {words} |"
+            )
+    else:
+        out.append("None: 0 in each row of the table above.")
+    # The same text of more than one live run is one line (the app gives some warnings in each
+    # session).
+    runs: dict[str, list[str]] = {}
+    for j in report.get("jobs", ()):
+        run = f"{j['session']}, `{j['variant']}`, round {j['round']}"
+        app = j.get("app") or {}
+        for text in dict.fromkeys([*app.get("end_errors", ()), *app.get("messages", ())]):
+            runs.setdefault(text, []).append(run)
+    problems = [
+        f"{text} ({where[0]}" + (f", and {len(where) - 1} more live runs)" if where[1:] else ")")
+        for text, where in runs.items()
+    ]
+    if problems:
+        out += ["", "## Warnings and errors of the app", ""]
+        out += [f"- {text}" for text in problems[:40]]
+        if len(problems) > 40:
+            out.append(f"- ... and {len(problems) - 40} more (see the JSON file).")
+    return out
+
+
+def source_names(sources: Sequence[PlaySource]) -> list[str]:
+    """The name of each session in the report of ``--compare``: the folder name without its
+    date and time. Sessions with the same name get their number in the run and their number of
+    shots."""
+    names = [source.folder.name.split("_", 2)[-1] for source in sources]
+    return [
+        name if names.count(name) == 1 else f"{name} (session {k}, {planned_shots(source)} shots)"
+        for k, (name, source) in enumerate(zip(names, sources, strict=True), 1)
+    ]
+
+
+def check_compare_output(output: Path) -> None:
+    """Refuse an output folder that already has a comparison: its data stays as it is."""
+    for name in ("compare", COMPARE_MD, COMPARE_JSON):
+        if (Path(output) / name).exists():
+            raise LiveTimeError(
+                f'the output folder already has a comparison ("{name}"). Give another folder '
+                "with --output, or remove the old comparison. Nothing was changed"
+            )
+
+
+def write_compare(report: Mapping[str, Any], output: Path, say: Say) -> bool:
+    """Write the report of ``--compare`` (``report``: without its table). The measured data is
+    written first: it is not lost when a table cannot be made. True if the report is
+    complete."""
+    data = Path(output) / COMPARE_JSON
+
+    def write_json(obj: Mapping[str, Any]) -> None:
+        data.write_text(json.dumps(obj, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+    write_json({**report, "table": None})
+    try:
+        full = {**report, "table": compare_rows(report["jobs"])}
+        text = compare_markdown(full)
+        (Path(output) / COMPARE_MD).write_text(text, encoding="utf-8", newline="\n")
+        write_json(full)
+    except Exception as exc:
+        say(
+            f"ERROR   The tables of the report were not made ({type(exc).__name__}: "
+            f"{_one_line(str(exc))}). The measured data of each variant is not lost: {data} "
+            '("jobs").'
+        )
+        return False
+    say("")
+    say(text)
+    say(f"Report: {Path(output) / COMPARE_MD}")
+    say(f"Data:   {data}")
+    return True
+
+
+def run_compare(
+    sources: Sequence[PlaySource],
+    output: Path,
+    *,
+    names: Sequence[str],
+    rounds: int,
+    every_s: float,
+    note: str,
+    folders: Mapping[str, Path | str | None],
+    say: Say,
+) -> int:
+    """``--compare``: each variant of each session and round in a new process, then the report.
+    Ctrl+C keeps the variants that ended."""
+    done: list[dict[str, Any]] = []
+    stopped: str | None = None
+    work = Path(output) / "compare"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        sessions = source_names(sources)
+        for number in range(1, rounds + 1):
+            for k, source in enumerate(sources):
+                played = work / f"r1-s{k + 1}-live"
+                for name in compare_order(names, number):
+                    root = work / f"r{number}-s{k + 1}-{name}"
+                    root.mkdir()
+                    job = {
+                        "variant": name,
+                        "source": str(Path(source.folder).absolute()),
+                        "played": None if name == "live" else str(_played_folder(played)),
+                        "root": str(root.absolute()),
+                        "every_s": every_s,
+                    }
+                    file = root / "job.json"
+                    file.write_text(json.dumps(job), encoding="utf-8")
+                    command = [sys.executable, "-m", "flopshot.runner.livetime"]
+                    ended = subprocess.run(
+                        [*command, "--compare-job", str(file)], capture_output=True, text=True
+                    )
+                    result = root / "result.json"
+                    if ended.returncode != 0 or not result.is_file():
+                        lines = (ended.stderr or ended.stdout).strip().splitlines() or ["-"]
+                        raise LiveTimeError(f"{name}: {lines[-1]}")
+                    data = json.loads(result.read_text(encoding="utf-8"))
+                    session = sessions[k]
+                    same = VARIANTS[name].kind != "live" or root == played
+                    done.append(
+                        {
+                            "round": number,
+                            "source": k + 1,
+                            "session": session,
+                            "variant": name,
+                            "same_records": same,
+                            **data,
+                        }
+                    )
+                    times = [r["duration_ms"] for r in data["rows"] if _counted(r)]
+                    missing = missing_shots([data])["missing"]
+                    say(
+                        f"Round {number}, {session}, {name}: {len(times)} shots, median "
+                        f"{_ms(_median(times))} ms"
+                        + (f", {missing} SHOTS ARE MISSING" if missing else "")
+                    )
+    except KeyboardInterrupt:
+        stopped = "Ctrl+C"
+    except LiveTimeError as exc:
+        stopped = f"error: {_one_line(str(exc))}"
+    except Exception as exc:  # the report keeps the variants that ended
+        stopped = f"error: {_one_line(f'{type(exc).__name__}: {exc}')}"
+    if stopped is not None:
+        say(f"The run stopped: {stopped}")
+    if not done:
+        say("ERROR   No variant was measured: no report.")
+        return 1
+    from flopshot import __version__
+
+    libraries = next((j["threads"] for j in done if not VARIANTS[j["variant"]].one_blas), {})
+    report = {
+        "format": "flopshot-live-compare",
+        "format_version": 1,
+        "created_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "computer": computer_info(),
+        "commit": _commit(),
+        "app_version": __version__,
+        "note": note,
+        "rounds": rounds,
+        "every_s": every_s,
+        "variants": list(names),
+        "stopped": stopped,
+        "libraries": libraries,
+        "jobs": done,
+    }
+    written = write_compare(hide_folders(report, folder_names(folders)), output, say)
+    return 0 if written and stopped is None else 1
+
+
+def _run_compare_job(file: Path) -> int:
+    """The process of one variant (``--compare-job``): reads the job, writes ``result.json``
+    beside it."""
+    job = json.loads(Path(file).read_text(encoding="utf-8"))
+    try:
+        result = compare_job(job, lambda text: None)
+    except LiveTimeError as exc:
+        print(f"ERROR   {exc}", file=sys.stderr)
+        return 1
+    (Path(file).parent / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    return 0
+
+
+def _variants(text: str) -> list[str]:
+    names = [n.strip() for n in text.split(",") if n.strip()]
+    unknown = [n for n in names if n not in VARIANTS]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"unknown variant {', '.join(unknown)}: give names of {', '.join(VARIANTS)}"
+        )
+    # ``live`` makes the records of the other variants, ``offline`` is the base of the report.
+    return [n for n in VARIANTS if n in names or n in ("live", "offline")]
+
+
 # ---------------------------------------------------------------- the command
 
 
@@ -1802,6 +2795,27 @@ def build_parser() -> argparse.ArgumentParser:
         "synthetic shot as a real shot (use the practice range). The host and the port are "
         "mandatory. Without this option the tool sends nothing to OpenGolfSim",
     )
+    p.add_argument(
+        "--compare",
+        action="store_true",
+        help="compare the calculation of the same records live and offline, in turn, and write "
+        f"{COMPARE_MD} (issue #325). Sends nothing to OpenGolfSim. Default time between two "
+        f"shots: {COMPARE_EVERY_S:g} s",
+    )
+    p.add_argument(
+        "--rounds",
+        type=int,
+        default=COMPARE_ROUNDS,
+        help=f"with --compare: how many times each variant runs ({COMPARE_ROUNDS})",
+    )
+    p.add_argument(
+        "--variants",
+        type=_variants,
+        default=list(VARIANTS),
+        help="with --compare: the variants, with commas (live and offline always run): "
+        + ", ".join(VARIANTS),
+    )
+    p.add_argument("--compare-job", type=Path, help=argparse.SUPPRESS)
     return p
 
 
@@ -1821,6 +2835,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--slow-speed must be more than 0")
     if not 1 <= args.workers <= 32:
         parser.error("--workers must be 1 to 32")
+    if args.compare_job is not None:
+        return _run_compare_job(args.compare_job)
+    if args.compare and args.opengolfsim_send is not None:
+        parser.error("--compare sends nothing to OpenGolfSim: not with --opengolfsim-send")
+    if args.compare and args.speed != 1.0:
+        parser.error("--compare uses --every, not --speed")
+    if args.rounds < 1:
+        parser.error("--rounds must be 1 or more")
 
     def say(text: str) -> None:
         print(text, flush=True)
@@ -1834,6 +2856,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     output: Path = args.output if args.output is not None else default_work_folder() / stamp
     cache: Path | None = None
     try:
+        if args.compare:
+            check_compare_output(output)
         # The played sessions are written into the output folder: the app does not arm with
         # too little free space, and then no shot has shot data.
         check_output_disk(output)
@@ -1862,6 +2886,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:  # for example a render process that stopped
         say(f"ERROR   The render stopped: {_one_line(f'{type(exc).__name__}: {exc}')}")
         return 1
+    if args.compare:
+        return run_compare(
+            sources,
+            output,
+            names=args.variants,
+            rounds=args.rounds,
+            every_s=args.every if args.every is not None else COMPARE_EVERY_S,
+            note=args.note,
+            folders=report_folders(output, cache, args.sessions),
+            say=say,
+        )
     if args.opengolfsim_send is not None:
         host, port = args.opengolfsim_send
         say(
