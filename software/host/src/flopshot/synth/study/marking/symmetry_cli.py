@@ -16,6 +16,7 @@ Run in ``software/host`` with ``OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1``::
   ``candidate_views.csv`` and ``candidate_turns.csv``.
 - ``mix``: the fit of the spin when a part of the images is wrong: ``mix.csv``.
 - ``tracker``: the real spin step on rendered images, also with a wrong anchor: ``tracker.csv``.
+- ``anchors``: how often the search of an anchor loses the true orientation: ``anchors.csv``.
 - ``known``: the cases of issue #305 that are not in the sessions of the benchmark:
   ``known_images.csv`` and ``known_shots.csv``. It renders them into ``--render`` (default: a
   temporary folder).
@@ -42,15 +43,19 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.analysis import orientation as ori
 from flopshot.benchmark.vision8 import ORIENT_MAX_DEG, ORIENT_P95_MAX_DEG
 from flopshot.synth.study.marking import measure as ms
 from flopshot.synth.study.marking import symmetry as sy
 from flopshot.synth.study.marking import symmetry_shots as ss
 
-PARTS = ("turns", "candidates", "mix", "tracker", "known", "records", "tables")
+PARTS = ("turns", "candidates", "mix", "tracker", "anchors", "known", "records", "tables")
 #: Size: views of a1, views of the candidates, tries of the mix, shots of the tracker (for each
-#: family, kind and distance).
-SIZES: dict[str, tuple[int, int, int, int]] = {"test": (1, 1, 1, 1), "full": (400, 60, 10, 50)}
+#: family, kind and distance), views of the anchors.
+SIZES: dict[str, tuple[int, int, int, int, int]] = {
+    "test": (1, 1, 1, 1, 2),
+    "full": (400, 60, 10, 50, 4000),
+}
 #: The dot patterns of the comparison. ``a1-6large`` is the control: section 6 of the document
 #: found that it is ambiguous, thus the search of this study must find it too.
 CANDIDATES = ("a1-small", "a1-12", "a1-6large")
@@ -241,6 +246,69 @@ def tracker_table(rows: list[dict[str, Any]]) -> list[str]:
     return [*out, *_table(head, body)]
 
 
+def anchor_tables(rows: list[dict[str, Any]]) -> list[str]:
+    if not rows:
+        return []
+    out = ["### The search of an anchor (one search in one image of `a1`)", ""]
+    body = []
+    images = [
+        (r["kind"], r["distance_m"], r[f"coarse_px_{c}"], r[f"err_{c}_deg"])
+        for r in rows
+        for c in sy.CAMERAS
+    ]
+    n_few = 2.0 * ori.COARSE_PIXELS
+    groups: list[tuple[str, Callable[[Any], bool]]] = [
+        ("all", lambda i: True),
+        *((k, lambda i, k=k: i[0] == k) for k in sy.KINDS),
+        *((f"{d:g} m", lambda i, d=d: i[1] == d) for d in ms.DISTANCES_M),
+        (f"coarse level with {n_few:.0f} pixels or fewer", lambda i: i[2] <= n_few),
+        (f"coarse level with more than {n_few:.0f} pixels", lambda i: i[2] > n_few),
+    ]
+    for name, use in groups:
+        sel = [i for i in images if use(i)]
+        lost = sum(i[3] > sy.TRUE_DEG for i in sel)
+        body.append([name, len(sel), lost, f"{100.0 * lost / len(sel):.2f} %" if sel else ""])
+    out += _table(["Images", "Number", "True orientation lost", "Share"], body)
+    first = [r for r in rows if r[f"err_{r['first']}_deg"] > sy.TRUE_DEG]
+    bad = [r for r in first if r["accepted"] == "True"]
+    again = sum(r["err_more_starts_deg"] > sy.TRUE_DEG for r in first)
+    out += [
+        f"Anchors (views with the two cameras): {len(rows)}. The first image lost the true "
+        f"orientation: {len(first)}; the checks accept the wrong anchor: {len(bad)}. With 4 "
+        f"times the starts the first image stays wrong: {again} of {len(first)}.",
+        "",
+    ]
+    if bad:
+        cols = ("all", "from")
+        out += ["The whole shots of the wrong anchors that the checks accept:", ""]
+        out += _table(
+            [
+                "View",
+                "Kind",
+                "D",
+                "Shot",
+                "Score",
+                "All flashes: spin (wrong / used images; flashes)",
+                "From the flash of the view on",
+            ],
+            [
+                [
+                    int(r["view"]),
+                    r["kind"],
+                    f"{r['distance_m']:g} m",
+                    f"{r['club']}, {r['spin_rpm']:.0f} RPM",
+                    f"{r['score_' + r['first']]:.3f}",
+                    *(
+                        f"{r[c + '_outcome']} ({r[c + '_turned']}; {r[c + '_flashes_used']})"
+                        for c in cols
+                    ),
+                ]
+                for r in bad
+            ],
+        )
+    return out
+
+
 def known_table(shots: list[dict[str, Any]]) -> list[str]:
     """The shots whose flash numbers are not the true ones, and all known cases."""
     if not shots:
@@ -386,6 +454,7 @@ def tables(folder: Path) -> str:
         *record_tables(get("record_images.csv"), get("record_shots.csv")),
         *mix_table(get("mix.csv")),
         *tracker_table(get("tracker.csv")),
+        *anchor_tables(get("anchors.csv")),
     ]
     return "\n".join(out).rstrip("\n") + "\n"
 
@@ -414,7 +483,7 @@ def parser() -> argparse.ArgumentParser:
 
 def run_part(part: str, args: argparse.Namespace) -> None:
     out: Path = args.out
-    n_views, n_cand, tries, shots = SIZES[args.size]
+    n_views, n_cand, tries, shots, n_anchors = SIZES[args.size]
     seed, workers = args.seed, args.workers
     distances = ms.DISTANCES_M[:1] if args.size == "test" else ms.DISTANCES_M
     if part in ("turns", "candidates"):
@@ -433,6 +502,9 @@ def run_part(part: str, args: argparse.Namespace) -> None:
     elif part == "tracker":
         rows = ss.run_tracker(count=shots, distances=distances, seed=seed, workers=workers)
         ms.write_csv(out / "tracker.csv", ss.TRACKER_COLUMNS, rows)
+    elif part == "anchors":
+        rows = ss.run_anchors(count=n_anchors, seed=seed, workers=workers)
+        ms.write_csv(out / "anchors.csv", ss.ANCHOR_COLUMNS, rows)
     elif part == "tables":
         (out / "symmetry.md").write_text(tables(out), encoding="utf-8", newline="\n")
     else:

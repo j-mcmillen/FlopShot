@@ -25,8 +25,9 @@ Files of the study:
 | [vision-marking-pattern-study/tables.md](vision-marking-pattern-study/tables.md) | All the tables of this document and more. A command makes this file from the CSV files (section 4.5). |
 | `vision-marking-pattern-study/<run>/orientation.csv`, `spin.csv`, `summary.csv` | For each run: one row for each ball image, one row for each shot and camera, one row for each group |
 | `vision-marking-pattern-study/fragment/` | How much a dark mark cuts the image of the ball into pieces, with the real finders (section 9) |
+| `vision-marking-pattern-study/symmetry/` | The near-symmetries and the large orientation errors of issue #305 (section 6.1), with its own tables `symmetry.md` |
 | `software/host/src/flopshot/synth/objects/marked.py` | The candidates (`candidate_names()`, `candidate_pattern()`) |
-| `software/host/src/flopshot/synth/study/marking/` | The code of the study: `render.py`, `orient.py`, `measure.py`, `fragment.py`, `tables.py` |
+| `software/host/src/flopshot/synth/study/marking/` | The code of the study: `render.py`, `orient.py`, `measure.py`, `fragment.py`, `tables.py`; `symmetry.py`, `symmetry_shots.py` and `symmetry_cli.py` (issue #305, section 6.1) |
 
 Who made the numbers: three build agents made the code of the candidates, of the orientation measurement and of the fragment study. The build agent of the fragment study made the run in `fragment/`. The join build agent made the runs `full`, `realistic` and `sweep/*` and wrote the first version of this document. Each run had the 4 cores of the computer alone. Two reviewers examined the code and the numbers, and the main session measured some numbers again (the comments of pull request #291). The fix agent of the review made the runs `seed7` and `low-spin` (section 5.5) and the corrections of this version. A number of this document has its source file next to it, or in the title of its table. Each table with a source in `tables.md` is a copy of that table, rounded.
 
@@ -216,6 +217,7 @@ Run in `software/host`, with `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. The com
 | `low-spin/` | `--clubs DR --spin-rpm 1800,2600 --shots 12 --patterns a1,a1-small,lines-3-wide --circle-sigma-px 0.25 --placement-sigma-deg 1.5 --out ../docs/vision-marking-pattern-study/low-spin --workers 4` | 630 | 4 min |
 | `fragment/` | `uv run python -m flopshot.synth.study.marking.fragment --mark-albedo 0.08,0.3,0.5` | - | 1 hour |
 | `fragment-corrected/` | The command of `fragment/` with `--out ../docs/vision-marking-pattern-study/fragment-corrected`, on the corrected finders of pull request #297 (section 9.5) | - | 2606 s (the time that the script reported) |
+| `symmetry/` | `uv run python -m flopshot.synth.study.marking.symmetry_cli all --out ../docs/vision-marking-pattern-study/symmetry --sessions <folder> --workers 4`; `<folder>`: the work folder of `flopshot-benchmark-v8 run --part full` (section 6.1) | - | 65 min (the sum of the parts), with other work on the computer: a load of 14 to 31 on 4 cores |
 | `tables.md` | `uv run python -m flopshot.synth.study.marking.tables` (reads all folders) | - | seconds |
 
 `S` = `a1,a1-small,a1-12,lines-3,lines-3-wide,lines-3-mixed`. The wall times of the first rows are of the join build agent; no other run was on the computer (only short test runs of less than one minute during the run `full`); the sweeps ran one after the other. Approximately 0.33 s to 0.41 s of wall time for each image with 4 processes. The runs `seed7` and `low-spin` are of the fix agent; they ran one after the other, and during `seed7` the fix agent also ran one unit test file (35 s) and the tables command (seconds).
@@ -455,6 +457,80 @@ The readings:
 - **`a1-6large`, `ref-dots6` and `ref-logo` have too few marks in view.** A view with 0 or 1 mark has no unique orientation. 32 % (`a1-6large`), 40 % (`ref-dots6`) and 41 % (`ref-logo`) of the images have a gross error. A part of them is a search miss of the script (23 of 169 for `a1-6large`), but most are a property of the image.
 - **The 24 dots of A1 and its size variants have the largest margin.** No gross error, and the best other orientation is 0.45 to 0.47 below the result (median; 0.32 to 0.36 in the run `realistic`, against 0.12 to 0.14 for the three-line patterns). The second orientation is at 122 to 157 degrees (median), not at one fixed angle. `a1-12` has no gross error, but its margin is less than half (0.20).
 - **The three-line patterns have a second orientation at 180 degrees.** Its score gap is 0.16 to 0.17 (median), approximately one third of the gap of A1. In this run it gave one gross error of `lines-3` (camera B at 0.5 m, a lob wedge, the score gap 0.00001: the visible parts of the circles were nearly symmetric in that view), and two gross errors of `lines-3-mixed` that are search misses: failures of the script, not of the pattern (the score at the true orientation is 0.995 and 0.996, against 0.756 for the result). They put 2 of 96 rows of `lines-3-mixed` outside the targets (94 of 96, 97.9 %, in the place of 100 %). A smaller margin means that a real image (dimples, gloss, a circle error) can change the order of the two orientations more easily. The realistic errors show this: `lines-3` has 4 % gross errors in the run `realistic`, and with seed 7 `lines-3-wide` also gives the false orientation at 180 degrees for one image (section 5.5: an error of 179.2 degrees, score 0.9828 against 0.9812 for the orientation at 180 degrees). **The wide bands also have the false orientation at 180 degrees.**
+
+### 6.1 The large orientation errors of issue #305 are not a near-symmetry
+
+Issue #305 told that `a1` has near-symmetries: in some synthetic shots all images had the same orientation error of 23 to 69 degrees with a high score, and rule 4 of the benchmark of Vision 8 fails at 0.5 m for this cause. This section is the study of it (build agent of issue #305, 24 and 25 December 2026, analysis 0.10.1, commit `5a0d6a4`, before the pixel step of issue #324). Source: the folder `vision-marking-pattern-study/symmetry/` (`symmetry.md` has all the tables). All images are synthetic (no dimples, no gloss).
+
+**The result: the orientations were right. The flash number was wrong by one.** The associate step gave each image of these shots the number of the flash before the true one (vision-design.md section 8.2 step 5, the reason `rival`: the ball at rest is saturated, the last images are out of the image, and the numbers shifted by one are equally good). The benchmark then compared each image with the true orientation of the wrong flash. The error is the turn of the ball in one flash time: 2195 RPM x 1750 µs = 23.0 degrees. It is the same turn in the ball frame for each image, thus it looked like a symmetry of the pattern. The study compares each image also with its true flash (the true circle nearest to the circle of the detector):
+
+| Case (0.5 m) | Turn of the ball in one flash time | Error reported in #305 | Largest error against the flash given | Largest error against the true flash | Score of all images: the result / the best other turn |
+| --- | --- | --- | --- | --- | --- |
+| `measured` `spin-nominal` record 40 (driver, 2195 RPM) | 23.1° | 23° | 23.12° | 0.18° | 0.995 / 0.538 |
+| `measured` `spin-placed` record 47 (driver, 3233 RPM) | 33.9° | 33.1° to 34.1° | 34.10° | 1.83° | 0.919 / 0.501 |
+| `measured-7` `spin-placed` record 40 (2195 RPM, 2000 µs) | 26.3° | 26.8° to 29.0° (the two) | 28.97° | 2.64° | 0.785 / 0.525 |
+| `study-7` `spin-placed` record 40 (2195 RPM, 2000 µs) | 26.3° | (the row above) | 28.91° | 2.59° | 0.788 / 0.518 |
+| `study` `spin-nominal` record 4 (5i, 4502 RPM) | 47.3° | 45.2° to 49.3° (the two) | 47.34° | 0.22° | 0.995 / 0.496 |
+| `study` `spin-placed` record 4 (5i, 4502 RPM) | 47.3° | (the row above) | 49.31° | 3.11° | 0.866 / 0.483 |
+| `full-irons` shot index 6 (6500 RPM, with the club head) | 68.3° | 67.3° to 69.1° | 67.61° | 1.25° | 0.812 / 0.485 |
+
+The last case is rendered again from the text of the issue (the plan of the set has 7803 RPM for this shot; the case uses the 6500 RPM of the text). In all 7 cases each image is shifted by one flash. No case is an ambiguity of the visible marks, and no case is a fault of the search.
+
+**The benchmark records (208 shots of the part `full`).** 192 shots have a measured spin, with 1786 images with an orientation. Against the true flash, 0 of 1786 images have a wrong orientation (more than 12 degrees). 206 shots have the right flash numbers, 2 are shifted (records 47 and 40 above). 46 of the 208 shots have only the reason `rival`; the 2 are of them. Rule 4 (set `spin-placed`; the limits do not change):
+
+| Comparison | 0.5 m A: 95 % / largest | 0.5 m B | 0.7 m A | 0.7 m B | Rule 4 |
+| --- | --- | --- | --- | --- | --- |
+| As it is: against the flash number given | 2.89° / 33.61° | 3.27° / 34.09° | 2.92° / 4.07° | 2.90° / 3.78° | fails at 0.5 m |
+| Against the true flash | 2.67° / 4.68° | 3.12° / 3.60° | 2.92° / 4.07° | 2.90° / 3.78° | passes |
+| The analysis gets the sound delay of the microphone | 2.67° / 4.68° | 3.12° / 3.60° | 2.92° / 4.07° | 2.90° / 3.78° | passes |
+
+The last row: each record has a microphone time, but the benchmark gives no sound delay to the analysis (`AnalysisInput.sound_delay_us`), thus the associate step does not know the impact time. With the exact sound delay of the synthetic record all 208 shots have the right flash numbers (also the 5 other cases of the first table), and the largest spin errors do not change (2.24 % and 0.73 degrees). An error of the sound delay was not tested.
+
+**A search for near-symmetries.** 400 orientations of the ball (a uniform grid of all orientations), cameras A and B, 0.5 m and 0.7 m, at places of real shots; `ideal`: the nominal dots and the true circle; `real`: the dots moved by 1.5 degrees and a circle error of 0.25 px. For each image a search with 5 times the starts of the analysis finds the wrong orientation (more than 12 degrees from the truth) with the highest fine score. The margin is the score of the true orientation less that score:
+
+| Pattern | Kind | Images | Margin, median | Margin, 1 % value (0.5 m / 0.7 m) | Margin, least | The wrong one wins | Margin < 0.05 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `a1` | ideal | 1600 | 0.45 | 0.30 / 0.31 | 0.274 | 0 | 0 |
+| `a1` | real | 1600 | 0.32 | 0.16 / 0.18 | 0.090 | 0 | 0 |
+| `a1-small` | real | 240 | 0.27 to 0.28 | 0.06 / 0.08 | 0.007 | 0 | 1 image |
+| `a1-12` | real | 240 | 0.16 | -0.03 / -0.01 | -0.087 | 5 images (2 %) | 12 images (5 %) |
+| `a1-6large` (control) | ideal | 240 | 0.04 to 0.05 | -0.10 / -0.25 | -0.316 | 68 images (28 %) | 130 images (54 %) |
+
+`a1` has no near-symmetry: in 3200 images no wrong orientation has a score that is less than 0.09 below the true one. The control shows that the method finds an ambiguity when there is one. The strongest wrong turns of `a1` (only in the `real` images) are at 123, 177, 132, 104 and 118 degrees, with a largest score of 0.72; none is at 23 to 69 degrees with a high score. A test has a pattern with an exact symmetry: the search finds it.
+
+**Can mixed orientations give a wrong spin?** Yes, if they occur. They were not found without forcing them.
+
+- The fit alone (`spin.fit_spin` and the selection of the turns; two cameras, 6 assumed turns of 20 to 180 degrees about random axes, 4 spin rates, 240 tries for each value; a wrong spin has an error of 10 % or 3 degrees or more):
+
+  | Turned images | 3 flashes | 4 flashes | 6 flashes | 8 flashes |
+  | --- | --- | --- | --- | --- |
+  | One image | 6 of 240 wrong | 0 | 0 | 0 |
+  | One flash (2 images), the last | 231 | 210 | 114 | 0 |
+  | One flash (2 images), the first | 217 | 189 | 112 | 65 |
+  | One camera | 13 | 14 | 13 | 11 |
+  | The last half of the flashes | 227 | 219 | 184 | 161 |
+  | All images | 0 | 0 | 0 | 0 |
+
+  Thus the smallest part that the fit does not remove is one flash (the two images of one flash agree). For one image in a shot of 3 flashes the fit removes the wrong image in 4 of the 6 cases, and the scatter of the few images gives the error. In 3097 of the 3122 wrong results `chi2 / dof` is more than 10 (a right shot has approximately 1), but the spin step does not refuse a high `chi2 / dof`: it only makes the uncertainty larger.
+- The real spin step on 400 rendered shots (200 low drivers of 1800 RPM to 2600 RPM, 200 of all clubs; half `ideal`, half `real`): 0 of 4058 used images wrong, 0 wrong spins. The 192 benchmark shots: 0 wrong spins.
+- The same shots with a FORCED fault (the search of the first or of the second anchor gives the best wrong orientation of its image): 785 tries. The checks (a score of 0.6 or more, the two cameras within 6 degrees) stop it in 651. They accept it in 134 (17 %), and 95 of these give a wrong spin (77 of the 95 from only 2 flashes: the flag `spin_few_flashes` then makes the values `estimated`; 18 from 3 flashes or more). The limit of 0.6 is below the largest wrong scores (0.72).
+- Such a fault can come from the search, not from the pattern. The search of the analysis lost the true orientation in 30 of 8000 images (0.4 %; 23 of the 30 in `real` images, 23 at 0.5 m); the true orientation had the higher score in each lost image of the search above. In 13 of 4000 anchors this was the first image, and in 3 of 4000 the checks accepted the wrong anchor. The spin step on the whole shots of these 3 views took another image as the anchor and gave the right spin. With 4 times the starts (`keep` 48, `starts` 16) none of the 13 is lost. At 0.5 m the share does not depend clearly on the pixels of the coarse level: 12 of 2272 images with 500 pixels or fewer, 11 of 1728 with more. This can change with issue #324.
+
+**A prototype of a check** (`symmetry_shots.check_shot`; not in the analysis). The pixels of all used images of the shot are put together in the ball frame of the result, and one `search_global` on them examines all turns. On the benchmark records it changes no shot: 0 corrected (there is no wrong orientation), 0 made wrong, and rule 4 against the flash number given still fails. The margin of the result against the best other turn is 0.44 (median) and 0.13 (least). Time: median 0.51 s and largest 1.15 s for each shot, measured with a load of 16 to 30 on 4 cores, thus not reliable. In the forced tries it corrects each of the 38 shots with the same wrong turn in all images (their spin is right without it), but it changes only 14 of the 95 shots with a wrong spin (it was not examined if it corrects these 14). A list of known turns was not made, because there is no near-symmetry to put in it.
+
+**The options of issue #305 with these numbers.** The decision is of the owner.
+
+| Option | What it corrects | Cost | What stays |
+| --- | --- | --- | --- |
+| 1. A new pattern | Nothing of the 7 cases: rule 4 still fails, because the flash number stays wrong. `a1` already has the property that a new pattern needs (no margin below 0.05 in the views of this study) | The two halves of the jig are printed: other dot positions need a new print of the two halves (the clips fit the ears and stay; the README of the jig gives no print time and no material, thus the number is not known), and the checks of the jig, the benchmark of Vision 8 and the documents again. The pattern is provisional until #134 in each case. A part of the dots of `a1` needs no print, but is worse: `a1-12` has 5 of 240 `real` images where the wrong orientation wins | The shifted flash numbers |
+| 2. A check of the symmetric orientations | Nothing of the 7 cases: 0 of 208 shots change | Approximately 0.5 s for each shot (not reliable), more code | The shifted flash numbers |
+| 3. Accept | - | None | Rule 4 fails at 0.5 m by 1 shot of 52. The spin, the ball speed and the angles of the shot are right; the flash numbers (and the times of the images) are wrong by one flash time |
+| A. Correct the cause in the benchmark: give the sound delay to the analysis | The 7 cases; rule 4 passes at 0.5 m and 0.7 m without a change of the rule | A small change of the benchmark, and its report again. The app must also give the sound delay to the analysis to have the same gain | Shots without a microphone time |
+| B. Correct the comparison in the benchmark: the truth of the flash that the image shows | The 7 cases in rule 4 | A small change of the benchmark, and its report again | The flash numbers in the analysis; the benchmark must then report them apart |
+
+Not a part of the 7 cases, but found here: a wrong anchor of the search passes the checks in approximately 3 of 4000 views. More starts for the anchor (4 times), a higher `score_min`, or a limit of `chi2 / dof` are possible. Only the first was measured, and only on the 13 lost anchors and on the 192 benchmark shots (no change of a result).
+
+The limits of this study: synthetic images only; a mark albedo of 0.08; one draw of the moved dots for each view; the turns of the fit study are assumed; the search with 5 times the starts can also miss a wrong orientation (in 1 of 40 images a still wider search found a score that was 0.06 higher, 0.54). A real ball surface makes all scores and margins smaller.
 
 ## 7. The number of turns
 
@@ -758,6 +834,7 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 - #105: done in pull request #304 ([the benchmark of Vision 8](vision-benchmark-vision-8.md)): the spin sets with the nominal dots and with a placement error of 1.5 degrees, the targets in CI (the small part).
 - #135: done in pull request #297 (the tee watcher and a marked ball, section 9.5; the ball types `marked` and `radar-marked` in the labels). The line patterns stay not corrected (section 9.5).
 - #134: the items of section 10, with the ink strength. #136: the static check.
+- #305: the study is done (section 6.1); the owner decides. The texts that call the 7 cases a near-symmetry must change after the decision: vision-design.md section 8.7.1, the report and the notes of the benchmark of Vision 8, and the module text of `flopshot.analysis.spin`.
 - The jig: print it and do the checks of the jig README (the nib width is not measured); measure its angular accuracy against the assumption of 1.5 degrees (section 8.1).
 
 ### 11.3 What is not done

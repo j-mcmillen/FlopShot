@@ -1,6 +1,6 @@
 """The near-symmetry study with full shots (issue #305; ball-marking-pattern.md section 6.1).
 
-Three parts:
+Four parts:
 
 - **records** (``run_records``): rendered shot records with ``truth.json`` (for example the
   sessions of the benchmark of Vision 8). For each ball image that has an orientation: the
@@ -22,6 +22,9 @@ Three parts:
   numbers). ``natural``: as it is. ``forced1`` and ``forced2``: the search of the first or of the
   second anchor gives the best WRONG orientation of its image in place of its result; the other
   steps are the real ones. It tells whether the checks of the spin step stop a wrong anchor.
+- **anchors** (``run_anchors``): the search of an anchor on many views, without a forced result:
+  how often it loses the true orientation, how often the checks of the anchor accept the wrong
+  one, and the result of the spin step for the whole shot of such a view.
 
 The prototype of the check (``check_shot``; it is not in the analysis). The pixels of all used
 images of the shot are put together in the ball frame that the result gives (the normal of a
@@ -59,7 +62,7 @@ from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.flight import shot_data
 from flopshot.synth.objects import SceneOptions
-from flopshot.synth.objects.marked import candidate_dotset, placed_pattern
+from flopshot.synth.objects.marked import BallPattern, candidate_dotset, placed_pattern
 from flopshot.synth.objects.options import record_spec
 from flopshot.synth.session import item_seed, write_session
 from flopshot.synth.sets import build
@@ -616,24 +619,81 @@ def _observation(cam: Any, frame: int, c: tuple[float, float, float]) -> BallObs
     return BallObservation(cam, frame, *c, 1.0, 0.1, 0.1, 100.0, 0.0, 360.0, False, True)
 
 
-def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, Any]]:
-    """The rows (one for each mode) of one rendered shot."""
-    family, kind, distance, index, seed = task
+@dataclass(frozen=True, slots=True, eq=False)
+class RenderedShot:
+    """The inputs of the spin step for one shot, and its truth."""
+
+    images: dict[Any, np.ndarray]
+    moving: dict[Any, tuple[BallImage, ...]]
+    flashes: tuple[Flash, ...]
+    truth: dict[int, np.ndarray]
+    lenses: Any
+    R_unit_fixture: np.ndarray
+    v_unit: np.ndarray
+    model_rpm: float | None
+    true_rpm: float
+    true_axis_deg: float | None
+
+    def measure(self, first_flash: int = 0) -> spin.SpinMeasurement:
+        """``spin.measure_spin`` with the images from the flash ``first_flash`` on."""
+        moving = {c: tuple(b for b in v if b.flash >= first_flash) for c, v in self.moving.items()}
+        asc = Association(
+            self.flashes,
+            {"a": None, "b": None},
+            None,
+            moving,
+            (),
+            {"a": (), "b": ()},
+            (),
+            False,
+        )
+        return spin.measure_spin(
+            asc,
+            self.images,
+            (),
+            self.lenses,
+            R_unit_fixture=self.R_unit_fixture,
+            v_unit=self.v_unit,
+            level_sigma_deg=0.1,
+            model_rate_rpm=self.model_rpm,
+        )
+
+    def compare(self, m: spin.SpinMeasurement) -> dict[str, Any]:
+        """The used images, those with a wrong orientation, and the errors of the spin."""
+        used = [im for im in m.images if im.R_unit_ball is not None]
+        err = [ori.angle_deg(im.R_unit_ball, self.truth[im.flash]) for im in used]
+        rate = axis = float("nan")
+        outcome = "no spin"
+        if m.spin is not None and m.spin.spin_rate_rpm is not None:
+            rate = 100.0 * (m.spin.spin_rate_rpm - self.true_rpm) / self.true_rpm
+            axis = _axis_err(m.spin.spin_axis_deg, self.true_axis_deg)
+            outcome = "right" if abs(rate) < RATE_PCT and abs(axis) < AXIS_DEG else "wrong"
+        return {
+            "images": len(m.images),
+            "used": len(used),
+            "used_turned": sum(e > sy.TRUE_DEG for e in err),
+            "reason": m.reason or "",
+            "flashes_used": "" if m.spin is None else m.spin.flashes_used,
+            "rate_err_pct": sy._r(rate, 3),
+            "axis_err_deg": sy._r(axis, 3),
+            "outcome": outcome,
+        }
+
+
+def render_shot(
+    shot: ms.Shot, r0: np.ndarray, kind: str, distance: float, rng: np.random.Generator
+) -> RenderedShot:
+    """The ball images of one shot (each flash in a frame of its own) for the spin step."""
     su = sy.setup(distance)
-    shot = ms.make_shot(seed + 1, index, **FAMILIES[family])
-    rng = np.random.default_rng([shot.noise_seed, 11, sy.KINDS.index(kind)])
     pat = sy.rendered_pattern(candidate_dotset("a1"), kind, shot.noise_seed)
-    ball = rd.make_marked_ball(shot.spec, su.geometry, rd.with_r0(pat, shot.r0))
-    plan = rd.flash_pattern(shot.first_after_us, rd.PROFILE.after, rd.DT_DEFAULT_US)
+    ball = rd.make_marked_ball(shot.spec, su.geometry, rd.with_r0(pat, r0))
+    plan = rd.flash_pattern(shot.first_after_us, rd.PROFILE.after, rd.DT_DEFAULT_US).flashes()
     images: dict[Any, np.ndarray] = {}
     moving: dict[Any, tuple[BallImage, ...]] = {}
     truth: dict[int, np.ndarray] = {}
-    flashes = []
-    for k, f in enumerate(plan.flashes()):
-        flashes.append(Flash(k, k, int(f.t_us), float(f.t_us), int(rd.PROFILE.width_us)))
     for cam in sy.CAMERAS:
         seq = []
-        for k, f in enumerate(plan.flashes()):
+        for k, f in enumerate(plan):
             c: Any = cam
             b = rd.render_flash(su, ball, c, f, noise_seed=shot.noise_seed + 7919 * k)
             if b is None:
@@ -643,13 +703,30 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
             obs = _observation(cam, k, sy.circle_of(b, kind, rng))
             seq.append(BallImage(obs, False, k, float(f.t_us)))
         moving[cam] = tuple(seq)
-    asc = Association(
-        tuple(flashes), {"a": None, "b": None}, None, moving, (), {"a": (), "b": ()}, (), False
-    )
-    lenses: Any = {c: (su.rig.model(c), su.rig.pose(c)) for c in ("a", "b")}
-    v_unit = su.geometry.dir_to_unit(shot.spec.v_target_mps())
+    width = int(rd.PROFILE.width_us)
     true = shot_data(shot.spec.v_target_mps(), shot.spec.omega_target_radps())
-    model = model_spin(shot.club, shot.spec.ball_speed_mps, shot.spec.vla_deg).spin_rate_rpm
+    model = model_spin(shot.club, shot.spec.ball_speed_mps, shot.spec.vla_deg)
+    return RenderedShot(
+        images,
+        moving,
+        tuple(Flash(k, k, int(f.t_us), float(f.t_us), width) for k, f in enumerate(plan)),
+        truth,
+        {c: (su.rig.model(c), su.rig.pose(c)) for c in ("a", "b")},
+        su.geometry.R_unit_fixture,
+        su.geometry.dir_to_unit(shot.spec.v_target_mps()),
+        model.spin_rate_rpm,
+        true.spin_rate_rpm,
+        true.spin_axis_deg,
+    )
+
+
+def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, Any]]:
+    """The rows (one for each mode) of one rendered shot."""
+    family, kind, distance, index, seed = task
+    shot = ms.make_shot(seed + 1, index, **FAMILIES[family])
+    rng = np.random.default_rng([shot.noise_seed, 11, sy.KINDS.index(kind)])
+    rs = render_shot(shot, shot.r0, kind, distance, rng)
+    truth = rs.truth
     pattern = load_pattern()
     rows = []
     real_search = ori.search_global
@@ -673,25 +750,8 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
             return dataclasses.replace(res, R_unit_ball=r, score=s)
 
         with mock.patch.object(ori, "search_global", search):
-            m = spin.measure_spin(
-                asc,
-                images,
-                (),
-                lenses,
-                R_unit_fixture=su.geometry.R_unit_fixture,
-                v_unit=v_unit,
-                level_sigma_deg=0.1,
-                model_rate_rpm=model,
-            )
+            m = rs.measure()
         used = [im for im in m.images if im.R_unit_ball is not None]
-        err = [ori.angle_deg(im.R_unit_ball, truth[im.flash]) for im in used]
-        rate = axis = float("nan")
-        outcome = "no spin"
-        if m.spin is not None and m.spin.spin_rate_rpm is not None:
-            t_rate = true.spin_rate_rpm
-            rate = 100.0 * (m.spin.spin_rate_rpm - t_rate) / t_rate
-            axis = _axis_err(m.spin.spin_axis_deg, true.spin_axis_deg)
-            outcome = "right" if abs(rate) < RATE_PCT and abs(axis) < AXIS_DEG else "wrong"
         row = {
             "family": family,
             "kind": kind,
@@ -699,32 +759,25 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
             "shot": index,
             "mode": mode,
             "club": shot.club,
-            "spin_rpm": sy._r(true.spin_rate_rpm, 0),
-            "images": len(m.images),
-            "used": len(used),
-            "used_turned": sum(e > sy.TRUE_DEG for e in err),
+            "spin_rpm": sy._r(rs.true_rpm, 0),
+            **rs.compare(m),
             "forced_deg": sy._r(forced["deg"], 1) if forced else "",
             "forced_score": sy._r(forced["score"], 4) if forced else "",
             "forced_used": any(ori.angle_deg(im.R_unit_ball, forced["R"]) < 3.0 for im in used)
             if forced
             else "",
-            "reason": m.reason or "",
-            "flashes_used": "" if m.spin is None else m.spin.flashes_used,
-            "rate_err_pct": sy._r(rate, 3),
-            "axis_err_deg": sy._r(axis, 3),
-            "outcome": outcome,
             "check_changes": "",
             "check_turn_deg": "",
         }
         if m.spin is not None and used:
             items = []
             for im in used:
-                obs = next(b.obs for b in moving[im.camera] if b.flash == im.flash)
-                lens = lenses[im.camera]
+                obs = next(b.obs for b in rs.moving[im.camera] if b.flash == im.flash)
+                lens = rs.lenses[im.camera]
                 items.append(
                     (
                         ori.image_pixels(
-                            images[(im.camera, im.frame)],
+                            rs.images[(im.camera, im.frame)],
                             (obs.x, obs.y, obs.r),
                             lens[0],
                             lens[1][0],
@@ -754,3 +807,98 @@ def run_tracker(
         for i in range(count)
     ]
     return [r for rows in sy.parallel(run_tracker_one, tasks, workers) for r in rows]
+
+
+# ---------------------------------------------------------------- anchors: the search faults
+
+
+ANCHOR_COLUMNS = (
+    "kind",
+    "distance_m",
+    "view",
+    "flash",
+    "club",
+    "spin_rpm",
+    "coarse_px_a",
+    "coarse_px_b",
+    "err_a_deg",
+    "err_b_deg",
+    "score_a",
+    "score_b",
+    "first",
+    "accepted",
+    "err_more_starts_deg",
+    "all_outcome",
+    "all_turned",
+    "all_flashes_used",
+    "from_outcome",
+    "from_turned",
+    "from_flashes_used",
+)
+
+
+def run_anchor_one(task: tuple[int, int, int]) -> dict[str, Any] | None:
+    """The anchor search on one view of the two cameras (``None``: no ball image in one of
+    them). ``accepted``: the first image (the camera with more used pixels, as in the spin step)
+    passes the checks of the anchor with the other camera. When an accepted anchor is wrong,
+    the spin step runs on the whole shot of the view: with all its flashes (``all_...``) and
+    with the flashes from the flash of the view on (``from_...``)."""
+    index, count, seed = task
+    kind = sy.KINDS[index % 2]
+    distance = ms.DISTANCES_M[(index // 2) % 2]
+    vs = sy.views(sy.dotset("a1"), kind, distance, index, count, seed)
+    if len(vs) < 2:
+        return None
+    pat, st = load_pattern(), spin.SpinSettings()
+    lvs = [ori.Levels(sy.pixels(v, distance), pat) for v in vs]
+    found = [ori.search_global(lv) for lv in lvs]
+    err = [ori.angle_deg(f.R_unit_ball, v.R_unit_ball) for f, v in zip(found, vs, strict=True)]
+    # The spin step takes the image with more pixels (camera A when they are equal).
+    i = 0 if lvs[0].px.n_unit.shape[0] >= lvs[1].px.n_unit.shape[0] else 1
+    loc = ori.search_local(lvs[1 - i], found[i].R_unit_ball)
+    accepted = (
+        min(found[i].score, loc.score) >= st.score_min
+        and ori.angle_deg(loc.R_unit_ball, found[i].R_unit_ball) <= st.agree_deg
+    )
+    shot = ms.make_shot(seed, index)
+    px = [lv.get(ori.SIGMA_COARSE_DEG).w.size for lv in lvs]
+    row: dict[str, Any] = dict.fromkeys(ANCHOR_COLUMNS, "")
+    row.update(
+        kind=kind,
+        distance_m=distance,
+        view=index,
+        flash=vs[0].flash,
+        club=shot.club,
+        spin_rpm=sy._r(shot.spec.spin_rate_rpm, 0),
+        coarse_px_a=px[0],
+        coarse_px_b=px[1],
+        err_a_deg=sy._r(err[0], 3),
+        err_b_deg=sy._r(err[1], 3),
+        score_a=sy._r(found[0].score, 4),
+        score_b=sy._r(found[1].score, 4),
+        first=vs[i].camera,
+        accepted=accepted,
+    )
+    if err[i] > sy.TRUE_DEG:
+        again, _ = more_starts(lvs[i].px, pat)
+        row["err_more_starts_deg"] = sy._r(ori.angle_deg(again.R_unit_ball, vs[i].R_unit_ball), 3)
+        if accepted:
+            su = sy.setup(distance)
+            still = rd.make_marked_ball(
+                shot.spec, su.geometry, rd.with_r0(BallPattern("dots"), np.eye(3))
+            )
+            r0 = still.orientation(vs[i].t_us).T @ vs[i].R_unit_ball
+            rng = np.random.default_rng([shot.noise_seed, 12])
+            rs = render_shot(shot, r0, kind, distance, rng)
+            for name, k in (("all", 0), ("from", vs[i].flash)):
+                c = rs.compare(rs.measure(k))
+                row[f"{name}_outcome"] = c["outcome"]
+                row[f"{name}_turned"] = f"{c['used_turned']}/{c['used']}"
+                row[f"{name}_flashes_used"] = c["flashes_used"]
+    return row
+
+
+def run_anchors(*, count: int, seed: int = sy.SEED, workers: int = 1) -> list[dict[str, Any]]:
+    """``count`` views; the kind and the distance change from view to view."""
+    rows = sy.parallel(run_anchor_one, [(i, count, seed) for i in range(count)], workers)
+    return [r for r in rows if r is not None]

@@ -134,10 +134,15 @@ def test_the_known_case_is_a_shifted_flash_number(tmp_path: Path) -> None:
 def test_the_parts_and_the_tables(tmp_path: Path) -> None:
     """The small run of the views, the fit and the spin step, and ``symmetry.md``."""
     argv = ["--size", "test", "--out", str(tmp_path)]
-    for part in ("turns", "mix", "tracker", "tables"):
+    for part in ("turns", "mix", "tracker", "anchors", "tables"):
         assert cli.main([part, *argv], say=lambda t: None) == 0
     text = (tmp_path / "symmetry.md").read_text(encoding="utf-8")
-    for title in ("The margin against", "The fit of the spin", "The real spin step"):
+    for title in (
+        "The margin against",
+        "The fit of the spin",
+        "The real spin step",
+        "The search of an anchor",
+    ):
         assert f"### {title}" in text
     with (tmp_path / "tracker.csv").open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
