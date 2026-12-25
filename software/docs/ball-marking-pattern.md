@@ -871,7 +871,7 @@ The infrared examination (#134, task V3-T11) must show these items before the pa
 - #105: done in pull request #304 ([the benchmark of Vision 8](vision-benchmark-vision-8.md)): the spin sets with the nominal dots and with a placement error of 1.5 degrees, the targets in CI (the small part).
 - #135: done in pull request #297 (the tee watcher and a marked ball, section 9.5; the ball types `marked` and `radar-marked` in the labels). The line patterns stay not corrected (section 9.5).
 - #134: the items of section 10, with the ink strength. #136: the static check.
-- #305: the study is done (section 6.1); the owner decides. The texts that call the 7 cases a near-symmetry must change after the decision: vision-design.md section 8.7.1, the report and the notes of the benchmark of Vision 8, and the module text of `flopshot.analysis.spin`.
+- #305: the study is done (section 6.1). The owner decided on 25 December 2026 for option B: the benchmark of Vision 8 compares the orientation of an image with the truth of the flash that the image really shows, and it reports the shots with shifted flash numbers (pull request #495, which also corrects the texts that called the 7 cases a near-symmetry). The flash numbers of the associate step are not corrected: issue #494.
 - The jig: print it and do the checks of the jig README (the nib width is not measured); measure its angular accuracy against the assumption of 1.5 degrees (section 8.1).
 
 ### 11.3 What is not done
