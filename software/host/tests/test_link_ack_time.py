@@ -2,18 +2,18 @@
 
 The simulated controller has the fault ``busy_wait_s``: during a dump, each ``ack`` and each
 ``state`` record waits behind the dump lines. The old time-out of the app (0.5 s) was shorter
-than the wait of the firmware for the port (0.6 s)."""
+than the wait of the firmware for the port (0.6 s). The times are compared with the source in
+``software/firmware/main``."""
 
 from __future__ import annotations
 
 import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from conftest import ClientFactory
 from firmware_source import FIRMWARE_MAIN
 from helpers import drain
 from test_core_arm_sim import arm_state, push_ready, sent, wait_for
@@ -65,7 +65,9 @@ def _busy(faults: SimFaults, wait_s: float = LOCK_WAIT_S) -> None:
 
 
 @pytest.fixture
-def busy(long_history: None, sim: SimServer, make_client: ClientFactory) -> Iterator[LinkClient]:
+def busy(
+    long_history: None, sim: SimServer, make_client: Callable[..., LinkClient]
+) -> Iterator[LinkClient]:
     """A client whose controller sends a dump of 5 s on a slow, busy port."""
     client = make_client(sim, clock_interval_s=None)
     assert client.request("dump 5").ok
@@ -148,7 +150,7 @@ def test_a_record_that_waits_longer_than_the_firmware_is_dropped(
 
 
 def test_without_a_dump_the_busy_port_changes_nothing(
-    sim: SimServer, make_client: ClientFactory
+    sim: SimServer, make_client: Callable[..., LinkClient]
 ) -> None:
     client = make_client(sim, clock_interval_s=None)
     sim.faults.busy_wait_s = LOCK_WAIT_S

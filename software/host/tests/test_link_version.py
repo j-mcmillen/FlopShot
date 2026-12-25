@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import inspect
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import ClientFactory
 from core_rig import Rig, make_hello
 from helpers import drain, wait_item
 from integration_rig import Events
@@ -47,7 +47,7 @@ def test_the_default_upper_limit_is_the_latest_known_version() -> None:
 
 
 def test_a_later_protocol_is_refused_until_retry(
-    sim: SimServer, make_client: ClientFactory
+    sim: SimServer, make_client: Callable[..., LinkClient]
 ) -> None:
     known = PROTO - 1
     client = make_client(sim, ready=False, max_proto=known, reconnect_s=0.1)
@@ -70,7 +70,7 @@ def test_a_later_protocol_is_refused_until_retry(
 
 
 def test_the_port_of_a_refused_controller_can_be_released(
-    sim: SimServer, make_client: ClientFactory
+    sim: SimServer, make_client: Callable[..., LinkClient]
 ) -> None:
     """The firmware update needs the port: ``release_port`` also operates after a refusal."""
     client = make_client(sim, ready=False, max_proto=PROTO - 1)
@@ -83,7 +83,9 @@ def test_the_port_of_a_refused_controller_can_be_released(
 
 
 @pytest.mark.parametrize("proto", PROTOS)
-def test_each_known_protocol_is_accepted(proto: int, make_client: ClientFactory) -> None:
+def test_each_known_protocol_is_accepted(
+    proto: int, make_client: Callable[..., LinkClient]
+) -> None:
     server = SimServer(port=0, seed=7, proto=proto)
     server.start()
     try:
@@ -95,7 +97,7 @@ def test_each_known_protocol_is_accepted(proto: int, make_client: ClientFactory)
 
 
 def test_no_upper_limit_accepts_a_later_protocol(
-    sim: SimServer, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+    sim: SimServer, make_client: Callable[..., LinkClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sim.controller.proto = max(KNOWN_PROTOCOLS) + 1  # only the number in the hello is later
     assert make_client(sim, max_proto=None).hello.proto == max(KNOWN_PROTOCOLS) + 1  # type: ignore[union-attr]
