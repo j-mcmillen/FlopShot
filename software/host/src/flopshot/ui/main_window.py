@@ -328,6 +328,7 @@ class MainWindow(QMainWindow):
         ev.calibration_status.connect(self.on_calibration_status)
         ev.live_calibration_status.connect(self.on_live_calibration_status)
         ev.opengolfsim_status.connect(self.on_opengolfsim_status)
+        self.opengolfsim.changed.connect(self.update_calibration_warning)
         self.status_row.reconnect.connect(self.reconnect)
         self.status_row.calibration_clicked.connect(self.open_calibration)
         self.labels_bar.current_changed.connect(self.on_current_selected)
@@ -683,9 +684,14 @@ class MainWindow(QMainWindow):
         self.update_calibration_warning()
 
     def update_calibration_warning(self) -> None:
-        """The warning stays while the output sends shots without the full calibration."""
+        """The warning stays while the output is on and the live analysis has no full
+        calibration. Its tooltip follows the switch "Send estimated values" of the output."""
         self.calibration_warning_bar.show_warning(
-            calibration_warning(self.live_calibration, self.opengolfsim_on)
+            calibration_warning(
+                self.live_calibration,
+                self.opengolfsim_on,
+                self.opengolfsim.settings.allow_estimated,
+            )
         )
         # The minimum height of the window has no free space for the bar on a 1366 x 768
         # screen: the radar plot can be lower by the height of the bar while the bar shows.

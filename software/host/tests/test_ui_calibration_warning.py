@@ -1,4 +1,4 @@
-"""The warning that stays while OpenGolfSim gets shots without the full calibration
+"""The warning that stays while the OpenGolfSim output is on without the full calibration
 (ui/calibration_warning.py, issue #411). The tests emit the events as the core does."""
 
 from __future__ import annotations
@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,13 @@ from flopshot.core.analysis import (
 )
 from flopshot.core.outputs import LiveCalibrationStatus, OpenGolfSimStatus
 from flopshot.ui.bridge import AppStarted
-from flopshot.ui.calibration_warning import HEADLINES, STILL_SENT_TEXT, calibration_warning
+from flopshot.ui.calibration_warning import (
+    ESTIMATED_OFF_TEXT,
+    ESTIMATED_ON_TEXT,
+    HEADLINES,
+    HLA_AS_ZERO_TEXT,
+    calibration_warning,
+)
 from flopshot.ui.main_window import RADAR_LOWEST
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -58,21 +65,35 @@ def shown(rig: UiRig) -> str:
 # ---------------------------------------------------------------- the decision (no widget)
 
 
+@pytest.mark.parametrize("allow_estimated", [False, True])
 @pytest.mark.parametrize("mode", WARNING_MODES)
-def test_a_mode_without_the_full_calibration_warns_only_with_the_output_on(mode: str) -> None:
-    assert calibration_warning(live(mode, MISMATCH), False) is None
-    warning = calibration_warning(live(mode, MISMATCH), True)
+def test_a_mode_without_the_full_calibration_warns_only_with_the_output_on(
+    mode: str, allow_estimated: bool
+) -> None:
+    assert calibration_warning(live(mode, MISMATCH), False, allow_estimated) is None
+    warning = calibration_warning(live(mode, MISMATCH), True, allow_estimated)
     assert warning is not None
-    assert warning.headline == HEADLINES[mode] and "sent as 0" in warning.headline
+    assert warning.headline == HEADLINES[mode]
+    assert "no horizontal launch angle" in warning.headline
     assert warning.reason == MISMATCH
-    assert warning.detail.split("\n") == [HEADLINES[mode], MISMATCH, STILL_SENT_TEXT]
+    switch = ESTIMATED_ON_TEXT if allow_estimated else ESTIMATED_OFF_TEXT
+    assert warning.detail.split("\n") == [HEADLINES[mode], MISMATCH, HLA_AS_ZERO_TEXT, switch]
+
+
+@pytest.mark.parametrize("mode", WARNING_MODES)
+def test_the_two_lines_do_not_tell_that_the_shot_is_sent(mode: str) -> None:
+    """The output can refuse the shot (the switch "Send estimated values" is off)."""
+    warning = calibration_warning(live(mode, MISMATCH), True, False)
+    assert warning is not None
+    assert "sent" not in warning.headline
+    assert "does not send a shot with an estimated ball speed" in warning.detail
 
 
 @pytest.mark.parametrize("output_on", [False, True])
 def test_the_other_modes_do_not_warn(output_on: bool) -> None:
-    assert calibration_warning(None, output_on) is None
+    assert calibration_warning(None, output_on, True) is None
     for mode in QUIET_MODES:
-        assert calibration_warning(live(mode, "a text"), output_on) is None
+        assert calibration_warning(live(mode, "a text"), output_on, True) is None
 
 
 def test_the_two_states_have_their_own_text() -> None:
@@ -103,6 +124,19 @@ def test_the_warning_stays_and_follows_the_output(rig: UiRig, mode: str) -> None
     assert shown(rig) == ""
     rig.emit(ogs(True))
     assert shown(rig) == HEADLINES[mode]
+
+
+def test_the_tooltip_follows_the_switch_of_the_output(rig: UiRig) -> None:
+    rig.start()
+    rig.emit(ogs(True), live(MODE_NOMINAL, MISMATCH))
+    bar, control = rig.window.calibration_warning_bar, rig.window.opengolfsim
+    assert control.settings.allow_estimated and ESTIMATED_ON_TEXT in bar.toolTip()
+    control.set_options(replace(control.settings, allow_estimated=False))
+    assert ESTIMATED_OFF_TEXT in bar.toolTip() and ESTIMATED_ON_TEXT not in bar.toolTip()
+    assert ESTIMATED_OFF_TEXT in bar.headline_label.tooltip_text()
+    assert shown(rig) == HEADLINES[MODE_NOMINAL]  # the two lines stay
+    control.set_options(replace(control.settings, allow_estimated=True))
+    assert ESTIMATED_ON_TEXT in bar.toolTip()
 
 
 @pytest.mark.parametrize("quiet", QUIET_MODES)
