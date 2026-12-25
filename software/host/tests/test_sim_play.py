@@ -345,7 +345,7 @@ def test_shots_come_only_while_armed_and_stop_after_the_last_record(
 
 
 def test_the_calibration_frames_come_through_the_test_cameras(source: Path) -> None:
-    """The interface for Vision 3: the app has no session calibration yet."""
+    """Only the interface: no part of the app calls this trigger."""
     player = SessionPlayer(load_source(source), watch=False, calibration_frames=2)
     s = simulate.make_sim_setup(seed=3, player=player)
     try:
