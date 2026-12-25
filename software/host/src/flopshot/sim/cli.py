@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from flopshot.link.protocol import CONTROLLER_PARTS, RESET_REASONS
 from flopshot.sim.controller import PROTO, PROTOS
 from flopshot.sim.output import SimFaults
 from flopshot.sim.server import DEFAULT_PORT, ReplayServer, SimServer
@@ -49,12 +50,21 @@ def _positive_s(text: str) -> float:
     return value
 
 
+def _parts(text: str) -> tuple[str, ...]:
+    names = {n.strip() for n in text.split(",")}
+    if not names <= set(CONTROLLER_PARTS):
+        raise argparse.ArgumentTypeError(
+            f"expected names of {', '.join(CONTROLLER_PARTS)}, with commas, got {text!r}"
+        )
+    return tuple(p for p in CONTROLLER_PARTS if p in names)  # the sequence of the firmware
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flopshot-sim",
         description="Simulated FlopShot controller on a TCP port. "
-        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 6, firmware "
-        "0.8.0; --proto 5 for firmware 0.7.0, --proto 4 for firmware 0.6.1, --proto 3 for "
+        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 7, firmware "
+        "0.9.0; --proto 6 for firmware 0.8.0, --proto 5 for firmware 0.7.0, --proto 4 for firmware 0.6.1, --proto 3 for "
         "firmware 0.5.0, --proto 2 for firmware 0.4.0).",
     )
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
@@ -74,8 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=PROTOS,
         default=PROTO,
-        help="protocol version: 6 (firmware 0.8.0, default), 5 (firmware 0.7.0), 4 (firmware "
-        "0.6.1), 3 (firmware 0.5.0) or 2 (firmware 0.4.0)",
+        help="protocol version: 7 (firmware 0.9.0, default), 6 (firmware 0.8.0), 5 (firmware "
+        "0.7.0), 4 (firmware 0.6.1), 3 (firmware 0.5.0) or 2 (firmware 0.4.0)",
     )
     p.add_argument(
         "--reset-on-connect",
@@ -129,6 +139,20 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--fault-after", type=float, metavar="S", help="send a fault S s after the start"
     )
+    g.add_argument(
+        "--health-fail",
+        type=_parts,
+        default=(),
+        metavar="PART[,PART]",
+        help="the hello record reports a start failure of these parts, for example radar,mic "
+        "(protocol 7; the parts still operate)",
+    )
+    g.add_argument(
+        "--reset-reason",
+        choices=RESET_REASONS,
+        default="power_on",
+        help="the reset reason in the hello record (protocol 7, default power_on)",
+    )
     silent = g.add_mutually_exclusive_group()
     silent.add_argument(
         "--silent",
@@ -170,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.silent_for is not None and not args.silent and args.silent_after is None:
         parser.error("--silent-for needs --silent or --silent-after")
+    if args.proto < 7 and (args.health_fail or args.reset_reason != "power_on"):
+        parser.error("--health-fail and --reset-reason need --proto 7")
     if args.replay is not None:
         replay = ReplayServer(args.replay, args.host, args.port, speed=args.speed)
         replay.start()
@@ -199,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
         cameras=not args.no_cameras,
         shot_every_s=args.shot_every,
         proto=args.proto,
+        reset_reason=args.reset_reason,
+        health_failed=args.health_fail,
     )
     server.start()
     print(f"flopshot-sim: SIMULATED controller (not the firmware) on {server.address}")

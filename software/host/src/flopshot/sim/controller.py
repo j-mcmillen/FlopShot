@@ -1,7 +1,8 @@
-"""The simulated controller: a model of firmware 0.8.0 (protocol version 6), of firmware 0.7.0
-(protocol version 5) with ``proto=5``, of firmware 0.6.1 (protocol version 4) with ``proto=4``,
-of firmware 0.5.0 (protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol
-version 2) with ``proto=2``.
+"""The simulated controller: a model of firmware 0.9.0 (protocol version 7), of firmware 0.8.0
+(protocol version 6) with ``proto=6``, of firmware 0.7.0 (protocol version 5) with
+``proto=5``, of firmware 0.6.1 (protocol version 4) with ``proto=4``, of firmware 0.5.0
+(protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol version 2) with
+``proto=2``.
 
 THIS IS NOT THE FIRMWARE. It follows software/docs/controller-link.md (section 7) and the
 firmware README as written, and for protocol 3 the tee watcher contract (issues #53 and #54:
@@ -39,6 +40,10 @@ the ball gate closed (``flopshot.sim.calframes``: the limits, the texts, the rec
 is in one place, ``_cal_flash``: each calibration sequence passes it. The command never arms,
 never changes the end of the arm time and never opens the ball gate. The simulators of the
 older protocols do not know the command and do not have its settings and records.
+
+Protocol 7 (firmware 0.9.0, issue #429, controller link section 12) adds the health to
+``hello``: ``reset`` and ``failed``. The attributes ``reset_reason`` and ``health_failed`` give
+the values. They change only the record: a part in ``health_failed`` still operates here.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame``, ``on_cal_frame``,
@@ -82,7 +87,7 @@ import random
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -112,8 +117,10 @@ from flopshot.sim.records import (
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.8.0-sim"
-PROTO = 6
+FW_VERSION = "0.9.0-sim"
+PROTO = 7
+#: The firmware version of the protocol 6 simulator (``proto=6``: firmware 0.8.0).
+FW_VERSION_6 = "0.8.0-sim"
 #: The firmware version of the protocol 5 simulator (``proto=5``: firmware 0.7.0).
 FW_VERSION_5 = "0.7.0-sim"
 #: The firmware version of the protocol 4 simulator (``proto=4``: firmware 0.6.1).
@@ -123,12 +130,18 @@ FW_VERSION_3 = "0.5.0-sim"
 #: The firmware version of the protocol 2 simulator (``proto=2``: old firmware).
 FW_VERSION_2 = "0.4.0-sim"
 #: The protocol versions that the simulator has.
-PROTOS = (2, 3, 4, 5, 6)
+PROTOS = (2, 3, 4, 5, 6, 7)
 
 
 def fw_version(proto: int) -> str:
     """The simulated firmware version of a protocol version."""
-    old = {2: FW_VERSION_2, 3: FW_VERSION_3, 4: FW_VERSION_4, 5: FW_VERSION_5}
+    old = {
+        2: FW_VERSION_2,
+        3: FW_VERSION_3,
+        4: FW_VERSION_4,
+        5: FW_VERSION_5,
+        6: FW_VERSION_6,
+    }
     return old.get(proto, FW_VERSION)
 
 
@@ -256,6 +269,8 @@ class SimController:
         stop_records_delay_s: float = STOP_RECORDS_DELAY_S,
         stop_shot_before_ack: bool = False,
         player: SessionPlayer | None = None,
+        reset_reason: str = "power_on",
+        health_failed: Sequence[str] = (),
     ) -> None:
         """``on_camera_trigger``: a test hook, called with the controller time (us) of each
         camera trigger of a shot, at the moment of the trigger (with ``cameras`` only). Use
@@ -268,7 +283,8 @@ class SimController:
         ``cameras`` only): the controller time of its camera trigger, its index from 0 and
         the number of the command (the fields ``frame`` and ``cal`` of the record).
 
-        ``proto``: 6 (firmware 0.8.0, the default), 5 (firmware 0.7.0: no ``calframes``, no
+        ``proto``: 7 (firmware 0.9.0, the default), 6 (firmware 0.8.0: no ``reset`` and no
+        ``failed`` in ``hello``), 5 (firmware 0.7.0: also no ``calframes``, no
         settings of the calibration flashes), 4 (firmware 0.6.1: also no
         ``ready extend``), 3 (firmware 0.5.0: also no ``mic_blank_after_us``, no
         ``mic_blank_us`` fields) or 2 (firmware 0.4.0: also no watch settings, no ``ball``
@@ -294,11 +310,16 @@ class SimController:
         shot then plays the next record of a synthetic session, and the player tells when the
         next shot is due. The rules of the arm and of the ball gate do not change: a shot
         starts only in READY of an arm, with the gate open when it applies. ``shot_every_s``
-        does not apply."""
+        does not apply.
+
+        ``reset_reason``, ``health_failed``: the fields ``reset`` and ``failed`` of ``hello``
+        (protocol 7). They stay after a ``restart``; a test can change the attributes."""
         if proto not in PROTOS:
-            raise ValueError("proto must be 2, 3, 4, 5 or 6")
+            raise ValueError("proto must be 2, 3, 4, 5, 6 or 7")
         self.proto = proto
         self.fw = fw_version(proto)
+        self.reset_reason = reset_reason
+        self.health_failed = tuple(health_failed)
         self.on_watch_frame = on_watch_frame
         self.on_cal_frame = on_cal_frame
         self.watch_late_us = watch_late_us
@@ -422,17 +443,19 @@ class SimController:
                 self.output.send(line, "text")
 
     def send_hello(self) -> None:
-        self._send_record(
-            {
-                "t": "hello",
-                "fw": self.fw,
-                "proto": self.proto,
-                "now_us": self.clock.now_us(),
-                "boot": self.boot,
-                "ring_s": self.ring_s,
-                "sim": True,
-            }
-        )
+        record: dict[str, Any] = {
+            "t": "hello",
+            "fw": self.fw,
+            "proto": self.proto,
+            "now_us": self.clock.now_us(),
+            "boot": self.boot,
+            "ring_s": self.ring_s,
+        }
+        if self.proto >= 7:
+            record["reset"] = self.reset_reason
+            record["failed"] = list(self.health_failed)
+        record["sim"] = True
+        self._send_record(record)
 
     def _send_state_ready(self, seconds: int | None = None) -> None:
         if seconds is None:

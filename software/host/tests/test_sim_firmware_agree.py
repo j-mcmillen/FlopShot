@@ -441,7 +441,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
     ("file", "old", "new", "found"),
     [
         ("link_fmt.h", "DUMP_IGNORED_MAX    28", "DUMP_IGNORED_MAX    29", "DUMP_IGNORED_MAX"),
-        ("link_fmt.h", "LINK_PROTO          6", "LINK_PROTO          7", "LINK_PROTO"),
+        ("link_fmt.h", "LINK_PROTO          7", "LINK_PROTO          8", "LINK_PROTO"),
         ("evring.h", "EVRING_N   64u", "EVRING_N   128u", "EVRING_N"),
         ("strobe_logic.h", "STROBE_WIDTH_MAX_US          40u", "STROBE_WIDTH_MAX_US          47u",
          "setting flash_width_us"),
@@ -537,7 +537,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("strobe.c", "s_any_pulse, s_last_end_us, s_cal_start_us, s_cal_n);",
          "s_any_pulse, s_last_end_us, NULL, 0);",
          "strobe_cal_flash() does not decide with the state"),
-        ("main.c", 'FW_VERSION "0.8.0"', 'FW_VERSION "0.8.1"', "FW_VERSION"),
+        ("main.c", 'FW_VERSION "0.9.0"', 'FW_VERSION "0.9.1"', "FW_VERSION"),
     ],
 )  # fmt: skip
 def test_a_change_of_the_firmware_source_is_found(
