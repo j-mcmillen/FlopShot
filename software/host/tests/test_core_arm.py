@@ -123,10 +123,10 @@ def last_arm(rig: Rig) -> out.ArmState:
     return rig.of(out.ArmState)[-1]
 
 
-def make(tmp_path: Path, auto_limit_s: int = 3600) -> tuple[Rig, Controller]:
+def make(tmp_path: Path, auto_limit_s: int = 3600, proto: int = 2) -> tuple[Rig, Controller]:
     rig = Rig(tmp_path)
     ctl = Controller(rig, auto_limit_s)
-    rig.ready()  # the handshake, the first get and the stop of the session start
+    rig.ready(proto=proto)  # the handshake, the first get and the stop of the session start
     assert rig.link.commands == ["get", "stop"]
     state = last_arm(rig)
     assert (state.state, state.armed, state.unconfirmed) == ("idle", False, False)
@@ -183,7 +183,8 @@ def test_ready_arms_with_the_arm_time(tmp_path: Path) -> None:
 
 
 def test_only_ready_extends_and_a_queued_extension_absorbs_the_next(tmp_path: Path) -> None:
-    """Owner decision 1: until firmware issue #50 only R (Ready) extends a normal arm."""
+    """Firmware without the extend-only command (protocol 2 here): only R (Ready) extends a
+    normal arm. Protocol 5: tests/test_core_arm_extend_only.py."""
     rig, ctl = armed_rig(tmp_path)
     rig.at(10.0)
     rig.core.handle(cmd.UserActivity())  # a key of the main window: no extension
@@ -219,9 +220,11 @@ def test_ready_and_activity_with_a_different_arm_time(tmp_path: Path) -> None:
     assert data["settings"] == {"arm_time_s": 120}
 
 
-def test_user_activity_is_a_strict_no_op(tmp_path: Path) -> None:
-    """Owner decision 1: UserActivity changes nothing: no command, no end, no auto end."""
-    rig, ctl = make(tmp_path)
+@pytest.mark.parametrize("proto", [2, 3, 4])
+def test_user_activity_is_a_strict_no_op_with_old_firmware(tmp_path: Path, proto: int) -> None:
+    """The fallback (protocol 4 or less, no extend-only command): UserActivity changes
+    nothing: no command, no end, no auto end."""
+    rig, ctl = make(tmp_path, proto=proto)
     rig.core.handle(cmd.UserActivity())  # IDLE
     rig.run_jobs()
     assert arm_commands(rig) == []
