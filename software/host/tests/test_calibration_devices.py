@@ -139,7 +139,10 @@ def test_exchanged_cameras_are_a_mismatch_that_names_the_cause(devices) -> None:
     res = exact(devices)
     with pytest.raises(CalibrationMismatch, match="camera A and camera B are exchanged") as exc:
         res.camera_calibration({"a": 0, "b": 0}, devices=exchanged(devices))
-    assert "--camera-a" in str(exc.value) and "calibration again" in str(exc.value)
+    text = str(exc.value)
+    # What to do (the connection page is the usual place, and only the start shows it).
+    assert "lose the app, start it again" in text and "connection page" in text
+    assert "--camera-a" in text and "calibration again" in text
 
 
 def test_another_serial_number_is_a_mismatch() -> None:
@@ -163,6 +166,86 @@ def test_another_usb_path_is_a_warning_with_the_two_possibilities() -> None:
     check = compare_devices(PORTS, {"a": PORTS["b"], "b": port("USB(3)")})
     assert check.problem is None
     assert codes(check) == [("usb_port_of_other_camera", "a"), ("other_usb_port", "b")]
+
+
+def test_the_text_for_usb_ports_tells_only_the_ports_and_the_two_remedies() -> None:
+    """A USB path is the port, not the camera: the text does not name a device."""
+    text = compare_devices(PORTS, exchanged(PORTS)).problem
+    assert text is not None
+    assert "camera A is on the USB port that camera B had" in text
+    assert "camera B is on the USB port that camera A had" in text
+    assert "is the device that was" not in text
+    assert "Put the USB cables back" in text and "connection page" in text
+    # A serial number is the camera: the text names the device, and no cable.
+    text = compare_devices(SERIALS, exchanged(SERIALS)).problem
+    assert text is not None
+    assert "camera A is the device that was camera B" in text
+    assert "USB port" not in text and "cables" not in text
+    # One camera of each kind: each camera with its own words.
+    mixed = {"a": SERIALS["a"], "b": PORTS["b"]}
+    text = compare_devices(mixed, exchanged(mixed)).problem
+    assert text is not None
+    assert "camera A is on the USB port that camera B had" in text
+    assert "camera B is the device that was camera A" in text
+    # The warning for one camera on the port of the other camera.
+    (warning,) = compare_devices(PORTS, {"a": PORTS["b"]}).warnings
+    assert "put the USB cables back" in warning.text and "connection page" in warning.text
+
+
+P1, P2, P3, P9 = (port(f"USB({n})") for n in (1, 2, 3, 9))
+SA, SB = SERIALS["a"], SERIALS["b"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "present", "problem"),
+    [
+        # The three cases of the review of #448.
+        ((P1, SB), {"a": SB, "b": P9}, "camera A is the device that was camera B"),
+        ((P1, SB), {"a": SB}, "camera A is the device that was camera B"),
+        ((SA, None), {"a": P3, "b": SA}, "camera B is the device that was camera A"),
+        # Camera B first, and the two cameras exchanged.
+        ((SA, P2), {"b": SA}, "camera B is the device that was camera A"),
+        ((SA, P2), {"a": P2, "b": SA}, "are exchanged"),
+        ((None, SB), {"a": SB, "b": None}, "camera A is the device that was camera B"),
+    ],
+)
+def test_a_serial_number_of_the_other_camera_is_always_a_mismatch(stored, present, problem) -> None:
+    """A serial number stays with its camera, also when this camera had a USB path or no
+    identity at the calibration."""
+    check = compare_devices(dict(zip("ab", stored, strict=True)), present)
+    assert check.problem is not None and problem in check.problem
+    assert "--camera-a" in check.problem
+
+
+@pytest.mark.parametrize(
+    ("stored", "present", "expected"),
+    [
+        # A path of the other camera: the port of the other camera, for each kind of identity.
+        ((SA, P2), {"a": P2}, [("usb_port_of_other_camera", "a")]),
+        (
+            (SA, P2),
+            {"a": P2, "b": P9},
+            [("usb_port_of_other_camera", "a"), ("other_usb_port", "b")],
+        ),
+        (
+            (None, P2),
+            {"a": P2},
+            [("no_identity_in_calibration", "a"), ("usb_port_of_other_camera", "a")],
+        ),
+        # Control cases: nothing tells that the cameras changed places.
+        ((P1, SB), {"a": P1, "b": SB}, []),
+        ((SA, P2), {"a": P9, "b": P2}, [("identity_not_comparable", "a")]),
+        ((P1, SB), {"a": serial("SN-C"), "b": SB}, [("identity_not_comparable", "a")]),
+        ((SA, None), {"a": SA, "b": SB}, [("no_identity_in_calibration", "b")]),
+        ((None, None), {"a": SB, "b": SA}, [("no_identity_in_calibration", None)]),
+        # Equal identities of the two cameras (the test cameras).
+        ((P1, P1), {"a": P1, "b": P1}, []),
+        ((SA, SA), {"a": SA}, [("same_serial", None)]),
+    ],
+)
+def test_a_usb_port_of_the_other_camera_and_the_control_cases(stored, present, expected) -> None:
+    check = compare_devices(dict(zip("ab", stored, strict=True)), present)
+    assert check.problem is None and codes(check) == expected
 
 
 def test_an_identity_that_cannot_be_checked_is_a_warning() -> None:
@@ -246,6 +329,23 @@ def test_the_capture_command_records_the_identity(tmp_path: Path, capsys) -> Non
     }
 
 
+def test_the_window_copies_the_identity_from_capture_json(tmp_path: Path) -> None:
+    """The calculation of the calibration window (not the command): the result file has the
+    identity of capture.json. The grey pictures give a refused result, which is written too."""
+    from flopshot.ui.calibration_window import solve_picture_folder
+
+    grey = np.full((400, 640), 90, np.uint8)
+    for name, devices in (("known", SERIALS), ("old", None)):
+        info = capture_info(DEFAULT_BOARD, {"a": 0, "b": 0}, Optics(), devices=devices)
+        folder = PictureFolder(tmp_path / name, info)
+        for k in range(2):
+            folder.write_picture(f"p{k}", {"a": grey, "b": grey}, {"a": 0, "b": 0})
+        solve = solve_picture_folder(tmp_path / name, calibration_root=tmp_path / "store")
+        assert read_calibration(solve.file).devices == (devices or {"a": None, "b": None})
+        missing = [x for x in solve.result.reasons if x.code == "no_camera_identity"]
+        assert len(missing) == (0 if devices else 1)
+
+
 def test_the_report_shows_the_identity() -> None:
     text = cli.report_text(exact({"a": SERIALS["a"], "b": None}))
     assert "camera A: serial number SN-A" in text and "camera B: no identity" in text
@@ -277,6 +377,22 @@ def test_the_analysis_refuses_a_record_of_exchanged_cameras(tmp_path: Path, capl
     for _ in range(2):
         assert provider._camera_calibration(res.calibration_id, empty) is not None
     assert len([r for r in caplog.records if "cannot check" in r.getMessage()]) == 2
+
+
+def test_a_camera_with_frames_and_no_device_is_a_camera_without_identity(
+    tmp_path: Path, caplog
+) -> None:
+    """A camera that gave frames is compared: its identity is not known. A camera without
+    frames and without a device is not in the record."""
+    record = _record({"a": None, "b": None})
+    record.cameras["a"].frames = [SimpleNamespace(width=None, height=None)]
+    assert record_devices(record) == {"a": None}
+    res = exact(SERIALS)
+    save_camera_calibration(res, tmp_path)
+    provider = RealCalibrationProvider(tmp_path)
+    assert provider._camera_calibration(res.calibration_id, record) is not None
+    (text,) = [x.getMessage() for x in caplog.records if "camera calibration" in x.getMessage()]
+    assert "camera A reports no serial number and no USB path" in text
 
 
 # ---------------------------------------------------------------------------- the core
@@ -347,6 +463,184 @@ def test_the_core_links_after_the_second_camera_when_the_first_is_on_the_other_p
     assert "calibration_id" not in _session_json(rig)
     _connect(rig, "b", port("USB(3)"))
     assert _session_json(rig)["calibration_id"] == res.calibration_id
+
+
+def test_the_core_links_after_the_second_camera_also_for_two_kinds_of_identity(
+    tmp_path: Path,
+) -> None:
+    """Review of #448: camera A had a serial number, camera B a USB path. Camera A is on the
+    port of camera B, and then camera B is the device of camera A."""
+    rig = _rig(tmp_path, exact({"a": SA, "b": P2}))
+    _connect(rig, "a", P2)
+    assert "calibration_id" not in _session_json(rig)
+    _connect(rig, "b", SA)
+    assert "calibration_id" not in _session_json(rig)
+    assert "are exchanged" in rig.core.calibration.camera_problem
+
+
+def test_the_texts_while_the_app_waits_for_the_second_camera(tmp_path: Path) -> None:
+    """Only one camera, on the port of the other camera: the session is not linked, thus no
+    text says that the calibration is used or active."""
+    from flopshot.core import outputs as out
+    from flopshot.ui.status import calibration_text
+
+    def texts() -> tuple[list[str], str]:
+        found = [m for m in rig.messages("warning") if "camera calibration" in m]
+        return found, calibration_text(rig.of(out.CalibrationStatusEvent)[-1])[2]
+
+    waits = "waits for the second camera before it uses the calibration"
+    res = exact(PORTS)
+    rig = _rig(tmp_path, res)
+    _connect(rig, "a", PORTS["b"])
+    (warning,), tip = texts()
+    for text in (warning, tip):
+        assert waits in text and "is used" not in text and "active" not in text
+        assert "the analysis uses it" not in text
+    assert "camera A is on the USB port that camera B had" in warning
+    # The same state again: no second warning. The window makes it active again: the same.
+    rig.core._write_session_cameras()
+    rig.core.calibration.reload_camera_calibration()
+    assert texts() == ([warning], tip)
+    # The second camera connects: the calibration is used, and the warnings say it.
+    _connect(rig, "b", port("USB(3)"))
+    assert _session_json(rig)["calibration_id"] == res.calibration_id
+    (_, port_of_other, other_port), tip = texts()
+    assert "is used, but camera A is on the USB port that camera B had" in port_of_other
+    assert "is used, but camera B" in other_port
+    assert waits not in tip and "active" in tip
+
+
+def _disconnect(rig, camera: str) -> None:
+    from flopshot.cameras.service import CameraEvent
+
+    rig.core.handle(CameraEvent(camera, "disconnected", 6, f"Camera {camera} is gone.", {}))
+
+
+def _connect_again(rig, devices) -> None:
+    for c in ("a", "b"):
+        _disconnect(rig, c)
+    for c in ("a", "b"):
+        _connect(rig, c, devices[c])
+
+
+def _session_calibration(rig) -> bool:
+    """The command of a session calibration with two frames. True: it started."""
+    from flopshot.core import commands as cmd
+
+    models = rig.core.calibration.camera_result.cameras
+    a, b = (np.zeros((models[c].height_px, models[c].width_px), np.uint8) for c in "ab")
+    rig.core.handle(cmd.RunSessionCalibration(frames_a=(a,), frames_b=(b,)))
+    return rig.core.calibration.session_cal_active
+
+
+@pytest.mark.parametrize("devices", [SERIALS, PORTS, {"a": SA, "b": P2}])
+def test_the_core_finds_cameras_that_change_places_during_a_session(
+    tmp_path: Path, devices
+) -> None:
+    """Review of #448: correct devices connect, and after a disconnect they come back
+    exchanged (the two USB cables changed places)."""
+    from flopshot.core import outputs as out
+    from flopshot.ui.status import calibration_text
+
+    res = exact(devices)
+    rig = _rig(tmp_path, res)
+    for c in ("a", "b"):
+        _connect(rig, c, devices[c])
+    first = _session_json(rig)
+    assert first["calibration_id"] == res.calibration_id
+    _connect_again(rig, exchanged(devices))
+    manager = rig.core.calibration
+    assert manager.camera_calibration is None and "are exchanged" in manager.camera_problem
+    assert calibration_text(rig.of(out.CalibrationStatusEvent)[-1])[0] == "Cam cal problem"
+    # The session was linked before: the link stays, and the warning says so.
+    assert "the link stays" in [m for m in rig.messages("warning") if "are exchanged" in m][-1]
+    # session.json keeps the link and the identity of the first connect.
+    assert _session_json(rig)["cameras"] == first["cameras"]
+    assert _session_json(rig)["calibration_id"] == res.calibration_id
+    # No session calibration, and the gate is not locked.
+    assert not _session_calibration(rig)
+    assert "Session calibration not started" in rig.messages("warning")[-1]
+    # The correct devices again: the calibration is used again, and a session calibration runs.
+    _connect_again(rig, devices)
+    assert manager.camera_problem is None and manager.camera_calibration is not None
+    assert _session_calibration(rig)
+
+
+@pytest.mark.parametrize("devices", [SERIALS, PORTS, {"a": SA, "b": P2}])
+def test_the_core_uses_the_calibration_when_exchanged_cameras_come_back_correct(
+    tmp_path: Path, devices
+) -> None:
+    from flopshot.core import outputs as out
+    from flopshot.ui.status import calibration_text
+
+    res = exact(devices)
+    rig = _rig(tmp_path, res)
+    for c in ("a", "b"):
+        _connect(rig, c, exchanged(devices)[c])
+    assert "calibration_id" not in _session_json(rig)
+    assert not _session_calibration(rig)
+    warnings = rig.messages("warning")
+    _connect_again(rig, devices)
+    # No warning about a camera that is not connected any more.
+    assert rig.messages("warning") == warnings
+    assert rig.core.calibration.camera_problem is None
+    assert _session_json(rig)["calibration_id"] == res.calibration_id
+    assert calibration_text(rig.of(out.CalibrationStatusEvent)[-1])[0].startswith("No sess cal")
+    assert _session_calibration(rig)
+    # The record of the session calibration has the cameras that took its frames.
+    record = rig.writer.items[-1]
+    assert [record.cameras[c].device for c in "ab"] == [
+        CameraDevice(
+            "Cam",
+            devices[c].value if devices[c].kind == "usb-path" else None,
+            devices[c].value if devices[c].kind == "usb-serial" else None,
+        )
+        for c in "ab"
+    ]
+
+
+def test_the_same_cameras_that_connect_again_give_no_new_check(tmp_path: Path) -> None:
+    """A short disconnect: no warning, no new status, also with equal identities."""
+    from flopshot.core import outputs as out
+
+    for n, devices in enumerate((SERIALS, {"a": P1, "b": P1}, {"a": None, "b": None})):
+        rig = _rig(tmp_path / str(n), exact(devices))
+        for c in ("a", "b"):
+            _connect(rig, c, devices[c])
+        before = rig.messages("warning"), len(rig.of(out.CalibrationStatusEvent))
+        _connect_again(rig, devices)
+        assert (rig.messages("warning"), len(rig.of(out.CalibrationStatusEvent))) == before
+        assert rig.core.calibration.frame_devices().keys() == {"a", "b"}
+
+
+def test_the_check_with_the_image_size_also_compares_the_cameras(tmp_path: Path) -> None:
+    """``checked_camera_calibration`` (the last check of a session calibration, with the image
+    size) compares the identity itself."""
+    rig = _rig(tmp_path, exact(SERIALS))
+    for c in ("a", "b"):
+        _connect(rig, c, SERIALS[c])
+    manager = rig.core.calibration
+    models = manager.camera_result.cameras
+    sizes = {c: (models[c].width_px, models[c].height_px) for c in ("a", "b")}
+    assert manager.checked_camera_calibration(sizes) is not None
+    _connect_again(rig, exchanged(SERIALS))
+    with pytest.raises(CalibrationMismatch, match="are exchanged"):
+        manager.checked_camera_calibration(sizes)
+
+
+def test_a_calibration_that_the_window_makes_active_gives_the_device_warnings(
+    tmp_path: Path,
+) -> None:
+    """The cameras are connected already, thus no connect event gives the warning later."""
+    rig = _rig(tmp_path, exact(SERIALS))
+    for c in ("a", "b"):
+        _connect(rig, c, SERIALS[c])
+    assert not [m for m in rig.messages("warning") if "camera calibration" in m]
+    other = exact({"a": SA, "b": P2})
+    save_camera_calibration(other, calibration_root_for(tmp_path / "rig"))
+    rig.core.calibration.reload_camera_calibration()
+    (warning,) = [m for m in rig.messages("warning") if "camera calibration" in m]
+    assert f"{other.calibration_id} is used, but camera B reports the serial number" in warning
 
 
 def test_the_core_accepts_an_old_calibration_with_one_warning(tmp_path: Path) -> None:

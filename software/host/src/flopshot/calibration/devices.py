@@ -10,10 +10,16 @@ size are then the same as before, and only the identity of the camera shows the 
    path), or the two values cannot be compared (one is a serial number, the other a USB path;
    or the two cameras have the same serial number): a warning, the calibration is used.
 2. The cameras are exchanged (the identity of camera A in the calibration is the present camera
-   B, and the reverse), or a USB serial number is different: a problem, the calibration is not
-   used.
+   B, and the reverse), or a USB serial number is different, or a camera has the serial number
+   that the other camera had (also when this camera had a USB path or no identity: a serial
+   number stays with its camera): a problem, the calibration is not used.
 3. A USB path is different and the cameras are not exchanged: a warning, the calibration is
-   used. The camera is possibly the same camera on another USB port.
+   used. The camera is possibly the same camera on another USB port. A camera on the USB port
+   of the other camera has its own warning, also when this camera had a serial number or no
+   identity.
+
+A USB path is the port, not the camera: the texts for a path name the port, and never the
+device.
 
 This module imports no OpenCV and no Qt.
 """
@@ -35,10 +41,16 @@ NOT_COMPARABLE = "identity_not_comparable"
 SAME_SERIAL = "same_serial"
 OTHER_PORT = "other_usb_port"
 #: The camera is on the USB port that the other camera had at the calibration, and the other
-#: camera is not on the port of this one (or did not connect yet).
+#: camera is not the device of this one (or did not connect yet).
 PORT_OF_OTHER = "usb_port_of_other_camera"
 
-_SELECT = "Select the correct device for camera A and for camera B (--camera-a and --camera-b)"
+# The app shows the connection page only at its start.
+_SELECT = (
+    "close the app, start it again and select the correct device for camera A and for camera B "
+    "on the connection page (or use --camera-a and --camera-b)"
+)
+# For a USB path: the cables can be the cause.
+_CABLES = f"put the USB cables back, or {_SELECT}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,8 +106,24 @@ def names_text(cameras: list[str]) -> str:
     return " and ".join(f"camera {c.upper()}" for c in cameras)
 
 
+def _sentence(text: str) -> str:
+    return text[0].upper() + text[1:]
+
+
 def _same(x: CameraIdentity | None, y: CameraIdentity | None) -> bool:
     return x is not None and y is not None and x.same_device(y)
+
+
+def _was_other(cam: str, identity: CameraIdentity | None) -> str:
+    """Camera ``cam`` has ``identity``, which the other camera had at the calibration."""
+    other = "B" if cam == "a" else "A"
+    path = identity is not None and identity.kind == "usb-path"
+    what = (
+        f"on the USB port that camera {other} had"
+        if path
+        else f"the device that was camera {other}"
+    )
+    return f"camera {cam.upper()} is {what} at the calibration ({device_text(identity)})"
 
 
 def compare_devices(
@@ -111,11 +139,14 @@ def compare_devices(
     # Two equal identities (for example the test cameras) are never "exchanged".
     distinct = not _same(stored["a"], stored["b"])
     if distinct and _same(stored["a"], present.get("b")) and _same(stored["b"], present.get("a")):
+        kinds = {x.kind for x in stored.values() if x is not None}
+        what = "camera A and camera B"
+        if kinds == {"usb-path"}:  # nothing tells which camera is on the port
+            what = f"the USB ports of {what}"
+        remedy = _sentence(_CABLES if "usb-path" in kinds else _SELECT)
         return DeviceCheck(
-            "camera A and camera B are exchanged: camera A is now the device that was camera B "
-            f"at the calibration ({device_text(stored['b'])}), and camera B is now the device "
-            f"that was camera A ({device_text(stored['a'])}). {_SELECT}, or do the calibration "
-            "again."
+            f"{what} are exchanged: {_was_other('a', stored['b'])}, and "
+            f"{_was_other('b', stored['a'])}. {remedy}, or do the calibration again."
         )
 
     warnings: list[DeviceWarning] = []
@@ -132,13 +163,32 @@ def compare_devices(
             )
         )
     for cam in CAMERAS:
-        was = stored[cam]
-        if was is None or cam not in present:
+        if cam not in present:
             continue
-        now = present[cam]
+        was, now = stored[cam], present[cam]
         name = f"camera {cam.upper()}"
         other = "b" if cam == "a" else "a"
-        if now is None:
+        # Before the comparison with the identity of this camera: that one can be of another
+        # kind, or not there.
+        if now is not None and distinct and _same(stored[other], now):
+            if now.kind == "usb-serial":
+                had = "no identity of it" if was is None else f"the {device_text(was)}"
+                return DeviceCheck(
+                    f"{_was_other(cam, now)}. For {name} the calibration has {had}. "
+                    f"{_sentence(_SELECT)}, or do the calibration again with this camera."
+                )
+            warnings.append(
+                DeviceWarning(
+                    PORT_OF_OTHER,
+                    cam,
+                    f"{_was_other(cam, now)}. Camera A and camera B possibly changed places, or "
+                    "the cameras are on other USB ports. Examine the pictures of the two "
+                    f"cameras. If they changed places, {_CABLES}.",
+                )
+            )
+        elif was is None:
+            continue
+        elif now is None:
             warnings.append(
                 DeviceWarning(
                     NOT_REPORTED,
@@ -159,42 +209,23 @@ def compare_devices(
             )
         elif was.same_device(now):
             continue
+        elif was.kind == "usb-serial":
+            return DeviceCheck(
+                f"{name} is another device: it has the {device_text(now)}, the calibration was "
+                f"made with the {device_text(was)}. {_sentence(_SELECT)}, or do "
+                "the calibration again with this camera."
+            )
         else:
-            was_other = distinct and _same(stored[other], now)
-            if was.kind == "usb-serial":
-                who = (
-                    f"the device that was camera {other.upper()} at the calibration"
-                    if was_other
-                    else "another device"
+            warnings.append(
+                DeviceWarning(
+                    OTHER_PORT,
+                    cam,
+                    f"{name} has the {device_text(now)}, the calibration was made with the "
+                    f"{device_text(was)}. It is possibly the same camera on another USB "
+                    "port, or it is another camera. If it is another camera, do the "
+                    "calibration again.",
                 )
-                return DeviceCheck(
-                    f"{name} is {who}: it has the {device_text(now)}, the calibration was made "
-                    f"with the {device_text(was)}. {_SELECT}, or do the calibration again with "
-                    "this camera."
-                )
-            if was_other:
-                warnings.append(
-                    DeviceWarning(
-                        PORT_OF_OTHER,
-                        cam,
-                        f"{name} is on the USB port that camera {other.upper()} had at the "
-                        f"calibration ({device_text(now)}). Camera A and camera B possibly "
-                        "changed places, or the cameras are on other USB ports. Examine the "
-                        "pictures of the two cameras. If they changed places, select the "
-                        "devices again.",
-                    )
-                )
-            else:
-                warnings.append(
-                    DeviceWarning(
-                        OTHER_PORT,
-                        cam,
-                        f"{name} has the {device_text(now)}, the calibration was made with the "
-                        f"{device_text(was)}. It is possibly the same camera on another USB "
-                        "port, or it is another camera. If it is another camera, do the "
-                        "calibration again.",
-                    )
-                )
+            )
     a = stored["a"]
     if a is not None and a.kind == "usb-serial" and not distinct:
         warnings.append(

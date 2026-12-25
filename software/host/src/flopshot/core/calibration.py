@@ -158,6 +158,12 @@ class CalibrationManager:
         self.camera_problem: str | None = None
         #: The warnings about the identity of the cameras (issue #422): the calibration is used.
         self.device_warnings: tuple[DeviceWarning, ...] = ()
+        #: The device of the last connect of each camera (issue #422). Another device can
+        #: connect during a session; ``session.json`` keeps the device of the first connect.
+        self._devices: dict[str, CameraDevice | None] = {}
+        #: The calibration is not used yet: the first camera is on the USB port of the other
+        #: camera, and the check waits for the second camera (``_link_if_checked``).
+        self.camera_waiting = False
         # The warnings that the user got already: (calibration, code, camera), one time each.
         self._device_warned: set[tuple[str, str, str | None]] = set()
         #: The texts of the store files that are not used when the store has no
@@ -338,6 +344,7 @@ class CalibrationManager:
                 text=text,
                 camera_optics=None if result is None else result.optics.state,
                 camera_problem=self.camera_error or self.camera_problem or "",
+                camera_waiting=self.camera_waiting,
                 aim_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 0], (1, 0, 0)),
                 level_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 2], (0, -1, 0)),
             )
@@ -394,11 +401,12 @@ class CalibrationManager:
     def check_cameras(self) -> None:
         """Compare the rotation and the cameras of the active camera calibration with the
         rotation and the identity of each camera that connected (review I1 of #201, issue
-        #422). Sets ``camera_calibration``, ``camera_problem`` and ``device_warnings``; gives
-        no warning (the callers do)."""
+        #422). Sets ``camera_calibration``, ``camera_problem``, ``device_warnings`` and
+        ``camera_waiting``; gives no warning (the callers do)."""
         self.camera_calibration = None
         self.camera_problem = None
         self.device_warnings = ()
+        self.camera_waiting = False
         result = self.camera_result
         if result is None:
             return
@@ -408,6 +416,11 @@ class CalibrationManager:
                 self.frame_rotations(), devices=devices
             )
             self.device_warnings = result.check_devices(devices).warnings
+            self.camera_waiting = (
+                self._linked_id != result.calibration_id
+                and len(devices) < 2
+                and any(w.code == PORT_OF_OTHER for w in self.device_warnings)
+            )
         except CalibrationMismatch as exc:
             # The text of the analysis (CalibrationResult.check_frames), review I1.
             self.camera_problem = (
@@ -428,9 +441,22 @@ class CalibrationManager:
         return f"{self.camera_problem} {what}"
 
     def _warn_devices(self) -> None:
-        """The warnings about the identity of the cameras, one time each."""
+        """The warnings about the identity of the cameras, one time each. While the app waits
+        for the second camera it does not use the calibration: only the warning with the cause
+        comes, and the others come when the calibration is used."""
         result = self.camera_result
         if result is None:
+            return
+        if self.camera_waiting:
+            for w in self.device_warnings:
+                key = (result.calibration_id, f"{w.code} (waiting)", w.camera)
+                if w.code == PORT_OF_OTHER and key not in self._device_warned:
+                    self._device_warned.add(key)
+                    self.core.warn(
+                        "calibration",
+                        "The app waits for the second camera before it uses the calibration "
+                        f"{result.calibration_id} (the camera calibration): {w.text}",
+                    )
             return
         for w in self.device_warnings:
             key = (result.calibration_id, w.code, w.camera)
@@ -445,7 +471,7 @@ class CalibrationManager:
         """A camera connected or its settings changed (``Core._write_session_cameras``): the
         check of the rotation and of the cameras again. A new problem gives a warning; the
         session is linked to the calibration when the check passes."""
-        before = self.camera_problem
+        before, waited = self.camera_problem, self.camera_waiting
         self.check_cameras()
         if self.camera_problem and self.camera_problem != before:
             self.core.warn("calibration", self._problem_warning())
@@ -455,6 +481,8 @@ class CalibrationManager:
                 f"The camera calibration {self.camera_result.calibration_id} applies to the "
                 "cameras."
             )
+        elif waited != self.camera_waiting:
+            self.publish()
         self._warn_devices()
         self._link_if_checked()
 
@@ -466,9 +494,7 @@ class CalibrationManager:
         cal = self.camera_calibration
         if cal is None or not self.frame_rotations() or self._linked_id == cal.calibration_id:
             return
-        if len(self.frame_devices()) < 2 and any(
-            w.code == PORT_OF_OTHER for w in self.device_warnings
-        ):
+        if self.camera_waiting:
             return
         cid = cal.calibration_id
         self._linked_id = cid
@@ -489,10 +515,29 @@ class CalibrationManager:
             if s is None or isinstance(s, Mapping)
         }
 
+    def keep_device(self, camera: str, device: CameraDevice | None) -> bool:
+        """Keep the device of a "connected" event for the check of the cameras. True: another
+        device than before (issue #422, review of #448). A device is only at one camera: when
+        the other camera is not connected and had this device, its old device is not known any
+        more until it connects again."""
+        now = device_identity(device)
+        other = "b" if camera == "a" else "a"
+        old = device_identity(self._devices.get(other))
+        if (
+            now is not None
+            and old is not None
+            and now.same_device(old)
+            and not self.core.camera_connected[other]
+        ):
+            del self._devices[other]
+        changed = camera not in self._devices or device_identity(self._devices[camera]) != now
+        self._devices[camera] = device
+        return changed
+
     def frame_devices(self) -> dict[str, CameraIdentity | None]:
-        """The identity of each camera that connected (None: it reported no identity). A camera
-        that did not connect is not here."""
-        return {c: device_identity(d) for c, d in self.core._camera_devices.items()}
+        """The identity of each camera at its last connect (None: it reported no identity). A
+        camera that did not connect is not here."""
+        return {c: device_identity(d) for c, d in self._devices.items()}
 
     def checked_camera_calibration(
         self, sizes: Mapping[str, tuple[int, int]]
@@ -707,7 +752,7 @@ class CalibrationManager:
                 )
             cam_records[cam_name] = CameraRecord(
                 status="ok",
-                device=self.core._camera_devices.get(cam_name) or CameraDevice(None, None, None),
+                device=self._devices.get(cam_name) or CameraDevice(None, None, None),
                 frames=frame_recs,
             )
         times = [t for cam in ("a", "b") for t, _ in timed[cam] if t is not None]
