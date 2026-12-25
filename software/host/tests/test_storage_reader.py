@@ -269,6 +269,19 @@ def test_a_shot_record_without_its_radar_npy_is_read_with_a_warning(
     assert all(f.image is not None for cam in record.cameras.values() for f in cam.frames)
 
 
+def test_a_shot_record_with_no_radar_file_by_design_is_read_without_a_warning(
+    example_copy: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = example_copy / "shot.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["radar"].update(status="none", file=None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    (example_copy / "radar.npy").unlink()
+    record = read_shot(example_copy)
+    assert record.radar.file is None and record.radar.samples is None
+    assert warnings_of(caplog) == []
+
+
 @pytest.mark.parametrize("content", [b"", b"not npy"], ids=["empty", "not_npy"])
 def test_a_damaged_radar_npy_still_gives_a_format_error(example_copy: Path, content: bytes) -> None:
     (example_copy / "radar.npy").write_bytes(content)
