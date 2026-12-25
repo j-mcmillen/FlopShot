@@ -1115,7 +1115,7 @@ Examples:
 
 | `reset` | Meaning |
 | --- | --- |
-| `power_on` | The power came on. The documents of the ESP32-S3 give the same reason for the RESET button (pin EN). |
+| `power_on` | The power came on. The documents of the ESP32-S3 give the same reason for the RESET button (pin EN). It does not exclude a problem of the supply voltage (see below). |
 | `external` | An external pin. The ESP32-S3 probably does not give it. |
 | `software` | The firmware restarted itself |
 | `panic` | The firmware stopped because of an error |
@@ -1124,7 +1124,9 @@ Examples:
 | `brownout` | The supply voltage was too low |
 | `sdio` | A reset through SDIO. The ESP32-S3 probably does not give it. |
 | `usb`, `jtag` | A reset through the USB port (for example after a firmware update), a reset through JTAG |
-| `unknown` | A different reason, or the chip does not know it |
+| `unknown` | A different reason, or the chip does not know it. A disturbance (glitch) of the supply voltage or of the clock also gives it. |
+
+**`power_on` does not exclude a problem of the supply voltage.** In the source of ESP-IDF 5.5, the ESP32-S3 has the same value (0x01) for three causes: the power came on, a chip reset because of a low supply voltage, and a reset by the super watchdog. The firmware cannot separate them, thus all three give `power_on`. Only a low supply voltage that the brownout detector reports gives `brownout`. The app gives no message for `power_on` and `unknown`. If the controller starts again and nobody disconnected it or pushed RESET, also examine the USB cable and the power supply when the word is `power_on` or `unknown`. This comes from the source, not from a test on a board.
 
 `failed` has the names in this sequence:
 
@@ -1132,14 +1134,16 @@ Examples:
 | --- | --- | --- |
 | `adc` | The measurement of the bank voltage | The firmware refuses to arm |
 | `strobe` | The strobe module | The firmware refuses to arm. The flash command and ARM are low. |
-| `link` | The driver of the USB port | Usually the firmware cannot send a record. Thus the computer probably never sees this name. |
+| `link` | The driver of the USB port | The firmware cannot send a record, and the console does not start. Thus this name never comes in a record of the firmware. It is in the list only so that the list is complete. |
 | `camera` | The camera triggers and the capture of the shutter signals | The triggers or the shutter times |
 | `mic` | The microphone trigger | The microphone starts no shot |
-| `radar` | The radar receiver and its ring buffer | Shots have no radar data, and the radar starts no shot |
+| `radar` | The radar receiver and its ring buffer | Shots have no radar data, and the radar starts no shot. The data of a missed shot can also be absent: without the ring buffer, the firmware refuses the command `dump`, and `failed` has `radar`, not `dump`. |
 | `sequencer` | The shot sequencer | The controller makes no shots |
 | `dump` | The task for the data of a missed shot | The command `dump` |
 
 **A name tells that the firmware could not start its own driver, timer, task or memory. It does not examine the part on the cable.** The radar, the microphone and the cameras give no answer that the start examines. If the radar is disconnected, `failed` is empty, and the samples are zeros or noise.
+
+**`failed` tells only the result of the start.** A part can fail later, and `hello` does not tell it. For example, if the radar receiver does not start again after a restart of its clocks, `failed` stays empty. The start of `dump` also has no failure if there is no memory for the detector values: the dump then sends no detector values.
 
 ### 12.2 What the app does
 

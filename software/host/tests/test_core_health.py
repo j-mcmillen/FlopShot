@@ -153,6 +153,10 @@ def test_a_start_failure_does_not_refuse_the_arm(rig: Rig) -> None:
 def test_the_texts() -> None:
     assert set(health.PART_TEXTS) == set(CONTROLLER_PARTS)
     assert set(health.RESET_TEXTS) <= set(RESET_REASONS)
+    # Without the ring buffer of the radar the controller refuses ``dump`` (finding 5).
+    assert "missed shot" in health.PART_TEXTS["radar"]
+    # The firmware cannot send ``link``: no text about records that get lost (finding 3).
+    assert "lost" not in health.PART_TEXTS["link"]
     text = health.failed_text(["new_part"])  # a later firmware
     assert text is not None and "start failure: new_part." in text
     assert health.failed_text(()) is None and health.failed_text(None) is None

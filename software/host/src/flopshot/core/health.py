@@ -17,10 +17,13 @@ from flopshot.link.protocol import Hello, record_from_dict
 PART_TEXTS = {
     "adc": "The controller cannot measure the bank voltage and refuses to arm.",
     "strobe": "The strobe does not operate and the controller refuses to arm.",
-    "link": "Records of the controller can be lost.",
+    # The firmware cannot send this name: without the driver it sends no record. The entry is
+    # here because the list of the names is complete (the simulator can send it).
+    "link": "The driver of the USB port of the controller did not start.",
     "camera": "The camera triggers or the shutter signals do not operate.",
     "mic": "The microphone does not start a shot.",
-    "radar": "Shots have no radar data, and the radar does not start a shot.",
+    "radar": "Shots have no radar data, the radar does not start a shot, and the data of a "
+    "missed shot can also be absent.",
     "sequencer": "The controller cannot make shots.",
     "dump": "The controller cannot send the data of a missed shot.",
 }
