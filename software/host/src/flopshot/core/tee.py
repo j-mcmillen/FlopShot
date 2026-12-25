@@ -1034,7 +1034,7 @@ class TeeManager:
                 if delay is not None:
                     cal.delay[camera] = delay
                 elif stored is not None:
-                    cal.delay[camera] = stored
+                    cal.stored[camera] = stored
                 self._cal_limit(cal, camera)
         elif rec.ev == "end" and cal is not None and rec.cal == cal.number:
             cal.ended = True
