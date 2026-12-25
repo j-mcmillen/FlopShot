@@ -314,9 +314,13 @@ def camera_values(settings: Mapping[str, object]) -> dict[str, float]:
 def firmware_defaults(firmware: object) -> dict[str, SettingValue] | None:
     """The settings that this firmware version has after a restart, or None if the app does not
     know them. The protocol has no command that restores them or reads them (controller link
-    7.3), and 0.6.0 and 0.6.1 have different defaults with the same protocol version."""
+    7.3), and 0.6.0 and 0.6.1 have different defaults with the same protocol version.
+
+    The table needs an entry for each new firmware version, also if no default changed.
+    ``tests/test_ui_profiles.py`` compares the entry of the present version with the firmware
+    source."""
     version = str(firmware or "").removesuffix("-sim")
-    if version == "0.6.1":
+    if version in ("0.7.0", "0.6.1"):  # 0.7.0 changed no setting (controller link 10)
         return default_settings(4)
     if version == "0.6.0":  # controller link 9.5
         values = {**default_settings(4), **OLD_PATTERN, "mic_blank_after_us": 1500}

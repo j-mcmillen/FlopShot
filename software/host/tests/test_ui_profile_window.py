@@ -385,7 +385,7 @@ def test_the_defaults_of_the_firmware(rig: UiRig, questions: list[str]) -> None:
     assert sent.values == {"flash_count": 3, "flash_period_us": 1500}
     assert pr.active_name(rig.store) == "Unit 1"  # the active profile does not change
     # A version that the app does not know: no guess.
-    rig.emit(link(fw="0.7.0"))
+    rig.emit(link(fw="0.7.1"))
     window.defaults_button.click()
     assert "not known" in window.status.text()
 
@@ -692,6 +692,43 @@ def test_an_armed_controller_gets_no_set(
         assert app.ctl.settings["flash_count"] == 8
         assert "set flash_count 4" not in app.sent()
         assert [line for line in app.arm_lines() if not is_arm_command(line)] == []
+    finally:
+        app.close()
+
+
+def test_an_extension_by_a_key_does_not_let_the_values_go(
+    tmp_path: Path, arm_sim_setup: SimSetup, questions: list[str]
+) -> None:
+    """Protocol 5 (issue #50): a key of the main window extends the arm. Before and after the
+    extension, the values of a profile do not go. After Stop they go, and nothing arms."""
+    app = EndToEnd(tmp_path, arm_sim_setup)
+    try:
+        pr.save_profile(app.store, UnitProfile("Unit 1", {"flash_count": 4}))
+        app.start_from_the_dialog()
+        control = app.window.profiles
+        control.select("Unit 1")
+        assert control.read()
+        app.wait(lambda: len(control.differences()) == 1, what="the difference")
+        found = control.differences()
+        app.arm_with_r()
+        n = len(app.arm_lines())
+        app.key(Qt.Key.Key_C)  # the extension, then the club
+        answers: list[Any] = []
+        app.proxy.events.settings_applied.connect(answers.append)
+        app.proxy.command(cmd.ApplySettings({"flash_count": 4}))  # around the window
+        app.wait(lambda: bool(answers), what="the answer")
+        app.wait(lambda: len(app.arm_lines()) > n, what="the extension")
+        assert app.arm_lines()[n:] == ["ready extend 300"]
+        assert not answers[0].ok and "armed" in answers[0].text
+        app.settle(0.3)
+        assert app.ctl.armed and not control.apply(found)
+        assert "set flash_count 4" not in app.sent()
+        app.key(Qt.Key.Key_Escape)
+        app.wait(lambda: control.refusal() == "", what="not armed")
+        assert control.apply(found)
+        app.wait(lambda: app.ctl.settings["flash_count"] == 4, what="the value")
+        app.settle(0.3)
+        assert not app.ctl.armed and len(app.arm_lines()) == n + 1
     finally:
         app.close()
 

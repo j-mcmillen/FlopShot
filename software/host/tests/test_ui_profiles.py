@@ -9,14 +9,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from firmware_source import FirmwareSource, read_texts
 from PySide6.QtCore import QSettings
 
+from flopshot.cameras.identity import CameraIdentity
 from flopshot.core.core import setting_ranges
 from flopshot.core.settings_rules import NOT_KNOWN_TEXT
 from flopshot.core.tee_fw import TEE_SETTINGS
 from flopshot.sim import controller as sim_controller
 from flopshot.sim import settings as cfg
 from flopshot.ui import profiles as pr
+from flopshot.ui.connection import Connection, load_connection, save_connection
 from flopshot.ui.profiles import ProfileError, UnitProfile
 
 RANGES = setting_ranges(cfg.ranges())
@@ -260,7 +263,7 @@ def test_an_automatic_exposure_is_a_difference_and_is_not_saved() -> None:
 # ----- the defaults of the firmware ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("proto", [2, 3, 4])
+@pytest.mark.parametrize("proto", sim_controller.PROTOS)
 def test_the_defaults_are_those_of_the_simulated_controller(proto: int) -> None:
     """If this test fails after a new firmware version: give ``firmware_defaults`` the new
     version and keep the values of the old one."""
@@ -275,6 +278,81 @@ def test_the_defaults_of_known_and_unknown_versions() -> None:
     names = ("flash_count", "flash_period_us", "mic_blank_after_us", "mic_blank")
     assert [new.get(n) for n in names] == [8, 1750, 0, 0]
     assert [old.get(n) for n in names] == [3, 1500, 1500, None]  # controller link 9.1 and 9.5
-    for version in ("0.6.2", "", None):
+    for version in ("0.6.2", "0.7.1", "0.7.1-sim", "0.7", "0.8.0", "", None):
         with pytest.raises(ProfileError, match="not known"):
             pr.defaults_profile(version)
+
+
+#: All the defaults of firmware 0.7.0 and 0.6.1 (``settings_defaults`` of settings_logic.c, the
+#: same file in the two versions). Written here again: the entry of an old version must not
+#: change when a new firmware version changes a default.
+DEFAULTS_0_7_0: dict[str, object] = {
+    "flash_count": 8,
+    "flash_width_us": 12,
+    "flash_period_us": 1750,
+    "flash_delay_us": 200,
+    "camera_sync": "strobe",
+    "camera_delay_us": 2000,
+    "shutter_timeout_us": 20_000,
+    "shutter_open_level": 0,
+    "trigger_high_us": 1000,
+    "radar_enable": 1,
+    "radar_threshold": 6.0,
+    "radar_blocks": 3,
+    "mic_enable": 1,
+    "mic_wait_ms": 50,
+    "radar_pre_ms": 50,
+    "radar_post_ms": 100,
+    "lockout_ms": 500,
+    "auto_limit_s": 3600,
+    "watch_hz": 0,
+    "watch_flash_div": 0,
+    "watch_flash_width_us": 12,
+    "ball_gate": 0,
+    "ball_hold_s": 120,
+    "mic_blank_after_us": 0,
+    "mic_blank": 0,
+}
+
+
+@pytest.mark.parametrize("version", ["0.7.0", "0.7.0-sim", "0.6.1", "0.6.1-sim"])
+def test_the_defaults_of_firmware_0_7_0_and_0_6_1(version: str) -> None:
+    p = pr.defaults_profile(version)
+    assert dict(p.controller) == DEFAULTS_0_7_0
+    assert p.name == f"Defaults of firmware {version.removesuffix('-sim')}"
+
+
+def test_the_defaults_of_the_present_firmware_are_those_of_its_source() -> None:
+    """The version and each default come from the firmware source, not from the simulator. If
+    this test fails after a new firmware version: give ``firmware_defaults`` an entry for it,
+    and keep the values of the old versions."""
+    source = FirmwareSource(read_texts())
+    version = source.string_define("FW_VERSION")
+    defaults = pr.firmware_defaults(version)
+    assert defaults is not None, f"ui/profiles.py does not know the defaults of {version}"
+    assert defaults == {s.name: s.default for s in source.settings()}
+
+
+# ----- the other parts of the store ------------------------------------------------------------
+
+
+def test_the_profiles_and_the_connection_use_the_same_store(tmp_path: Path) -> None:
+    """The connection page (issue #422) has its keys in the same file. No part changes the
+    other one, also with a profile that has the name of a key of the connection."""
+    path = str(tmp_path / "capture.ini")
+    connection = Connection(
+        "serial", port="COM7", camera_a=CameraIdentity("usb-path", "x"), camera_mode="trigger"
+    )
+    profile = UnitProfile("connection", {"flash_count": 4}, {"a": {"gain": 3}})
+    store = QSettings(path, QSettings.Format.IniFormat)
+    save_connection(store, connection)
+    pr.save_profile(store, profile)
+    pr.set_active(store, "connection")
+    stored = load_connection(QSettings(path, QSettings.Format.IniFormat))
+    assert stored == connection
+    save_connection(store, Connection("sim"))
+    again = QSettings(path, QSettings.Format.IniFormat)
+    assert pr.active_name(again) == "connection"
+    assert pr.load_profile(again, "connection") == profile
+    pr.delete_profile(again, "connection")
+    assert load_connection(again) == Connection("sim")
