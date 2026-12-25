@@ -316,7 +316,7 @@ The app writes the event `opengolfsim_send` into `events.jsonl` of the session. 
 
 ### 12.2 Send the last shot again
 
-The action "Send the last shot again" sends the last shot record of the session one more time. The code of the user interface is `flopshot.ui.opengolfsim_again`. The button is in the tab "OpenGolfSim" (section 9), at "Last shot record", with the record number and its send state.
+The action "Send the last shot again" sends the last shot record of the session one more time. The code of the user interface is `flopshot.ui.opengolfsim_again`. The button is in the tab "OpenGolfSim" (section 9), at "Last shot record", with the record number and its send state. The menu "Connection" of the main window has the same action after "OpenGolfSim..."; its tooltip tells why it is not possible.
 
 - **Never automatic.** Only a click of the user sends a shot again. A new connection, a club selection, a changed setting or a new session never does it.
 - **The way of the command.** The click sends `SendOpenGolfSimAgain(record, confirmed)` through the app proxy. `record` is the number that the button showed at the click. The bridge does the work (`OpenGolfSimBridge.send_again`), and the UI thread does not wait on the network (section 5).

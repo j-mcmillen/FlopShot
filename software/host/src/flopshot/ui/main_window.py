@@ -293,6 +293,13 @@ class MainWindow(QMainWindow):
         self.opengolfsim_action = QAction("OpenGolfSim...", self)
         self.opengolfsim_action.triggered.connect(self.open_opengolfsim)
         connection.addAction(self.opengolfsim_action)
+        # The same action object as the button of the OpenGolfSim tab (issue #425).
+        self.ogs_again_action = QAction("", self)
+        self.ogs_again_action.triggered.connect(lambda: self.opengolfsim.again.trigger(self))
+        connection.addAction(self.ogs_again_action)
+        connection.setToolTipsVisible(True)  # the tooltip tells why it is not possible
+        self.opengolfsim.changed.connect(self._show_ogs_again)
+        self._show_ogs_again()
 
     def _connect_events(self) -> None:
         ev = self.proxy.events
@@ -810,6 +817,13 @@ class MainWindow(QMainWindow):
         each record. A send state can come after the next record."""
         self.status_row.set_opengolfsim(status)
         self.update_sends(status)
+
+    def _show_ogs_again(self) -> None:
+        """The menu action "Send the last shot again", at each change of the control."""
+        again = self.opengolfsim.again.state()
+        self.ogs_again_action.setText(again.text)
+        self.ogs_again_action.setEnabled(again.enabled)
+        self.ogs_again_action.setToolTip(again.tooltip)
 
     def update_sends(self, status: Any) -> None:
         for send in () if status is None else status.sends:

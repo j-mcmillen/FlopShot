@@ -286,3 +286,24 @@ def test_no_event_sends_a_shot_again_without_a_click(rig: UiRig) -> None:
     rig.emit(status(FAULT))
     assert sent_again(rig) == []
     assert asked.texts == []
+
+
+# ---------------------------------------------------------------- the menu action
+
+
+def test_the_menu_action_is_the_same_action_as_the_button(rig: UiRig) -> None:
+    action = rig.window.ogs_again_action
+    assert action.text() == again.BUTTON_TEXT
+    assert not action.isEnabled() and action.toolTip() == again.OFF_TEXT
+    tab, asked = open_tab(rig, answer=True)
+    rig.emit(status(REFUSED))
+    assert action.isEnabled() and again.CLUB_TEXT in action.toolTip()
+    action.trigger()
+    assert sent_again(rig) == [cmd.SendOpenGolfSimAgain(3, confirmed=False)]
+    assert not action.isEnabled() and not tab.again_button.isEnabled()
+    action.trigger()  # a second click
+    assert len(sent_again(rig)) == 1 and asked.texts == []
+    rig.emit(status(send(kind=SendKind.SENT, answer="shot echoed", attempt=2)))
+    action.trigger()
+    assert len(asked.texts) == 1
+    assert sent_again(rig)[1:] == [cmd.SendOpenGolfSimAgain(3, confirmed=True)]
