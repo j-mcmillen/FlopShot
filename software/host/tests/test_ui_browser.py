@@ -34,7 +34,7 @@ from flopshot.storage.model import Labels
 from flopshot.ui import browser_window as bw
 from flopshot.ui import fake
 from flopshot.ui.browser_detail import Detail
-from flopshot.ui.browser_model import COL_NUMBER, COL_VERDICT
+from flopshot.ui.browser_model import COL_NUMBER, COL_REPORTS, COL_VERDICT
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -227,12 +227,12 @@ def test_table_texts_and_verdict_colours(old: BrowserRig) -> None:
     model.sort(COL_NUMBER, Qt.SortOrder.AscendingOrder)
     row = [model.index(1, c).data() for c in range(model.columnCount())]
     assert row[:4] == ["driver-tests", "0002", row[2], "FAIL"]
-    assert row[5:10] == ["DR", "normal", "Pete", "", "no frame B"]
+    assert row[5:11] == ["DR", "normal", "Pete", "", "", "no frame B"]
     colours = [model.index(r, COL_VERDICT).data(Qt.ItemDataRole.BackgroundRole) for r in (0, 1, 2)]
     assert [c.color().name() for c in colours] == ["#1e9e48", "#d0312d", "#e67e22"]
     assert model.index(2, COL_VERDICT).data() == "MISSED"
-    assert model.index(3, 8).data() == "false trigger"
-    assert model.index(4, 8).data() == "bad capture"
+    assert model.index(3, COL_REPORTS).data() == "false trigger"
+    assert model.index(4, COL_REPORTS).data() == "bad capture"
 
 
 def test_sorting_keeps_the_selection(old: BrowserRig) -> None:

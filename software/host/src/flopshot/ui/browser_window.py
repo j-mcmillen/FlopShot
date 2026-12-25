@@ -22,7 +22,8 @@ The data work runs in worker threads (``browser_jobs``): the index, the edits, t
 the record files, the export. The capture never waits for the browser. Qt objects stay in the
 UI thread. The records of the session that this app records go to the core as
 ``EditRecordLabels`` (contract RULE, ``browser_api.ProxyRunningSession``). The window reads
-that session again after ``record_written``, ``labels_changed`` and ``analysis_written`` (the
+that session again after ``record_written``, ``labels_changed``, ``reference_changed`` and
+``analysis_written`` (the
 live analysis wrote the result of a record: the record tab and the statistics show the new
 shot data, issue #92). "Read again" reads the selected sessions again: it finds the records
 and the analysis results that another program wrote (for example the replay tool).
@@ -414,6 +415,7 @@ class BrowserWindow(QWidget):
         # The editor of the reference data (issue #140) is next to the label editor.
         self.reference_panel = ReferenceEditPanel()
         self.reference_panel.submit = self.runner.submit
+        self.reference_panel.changed.connect(self.on_reference_written)
         self.side_tabs = QTabWidget()
         self.side_tabs.setFixedWidth(330)
         self.side_tabs.addTab(self.edit_panel, "Labels")
@@ -514,7 +516,7 @@ class BrowserWindow(QWidget):
         header.setSortIndicator(COL_TIME, Qt.SortOrder.DescendingOrder)
         self.table.setItemDelegateForColumn(COL_VERDICT, VerdictDelegate(self.table))
         self.table.setSortingEnabled(True)
-        for column, width in enumerate((140, 50, 150, 80, 70, 60, 70, 90, 150, 170)):
+        for column, width in enumerate((140, 50, 150, 80, 70, 60, 70, 90, 80, 150, 170)):
             self.table.setColumnWidth(column, width)
         selection = self.table.selectionModel()
         selection.selectionChanged.connect(self.on_table_selection)
@@ -902,6 +904,16 @@ class BrowserWindow(QWidget):
         if own is None or number is None or event.queued or not event.ok:
             return
         self.reference_panel.on_reference_changed(number, own)
+        self._schedule_refresh()  # the table and the filters
+
+    def on_reference_written(self, folder: Path, text: str, error: bool) -> None:
+        """The editor of the reference data wrote a file: the index reads the session again. The
+        record can leave the table (filter), thus the message shows in the window too."""
+        if self._closed:
+            return
+        self.show_message(text, error)
+        self.load_sessions([folder])
+        self.load_records()
 
     # ================================================================== labelling view
 

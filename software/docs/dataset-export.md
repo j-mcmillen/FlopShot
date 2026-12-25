@@ -25,6 +25,7 @@ Issue #40 is the record of this specification. [The shot record format](shot-rec
 - **An analysis result file that the app cannot read.** There are two conditions. A damaged analysis result file keeps the record in the export: the record is in the manifest, its `analysis` is `null` (if no other result file counts) and `files.analysis_files` lists the file. A result file is damaged if it is not JSON, has a different format, or has a content that the app cannot use (for example, a number that is too large). An analysis result file that the app cannot read now (for example, a different program has the file open) skips the record: the app does not add the record to the manifest, it removes the copy of that record, and `export.json` gives the record with the reason `OSError: an analysis result file cannot be read now` (`skipped`). Thus the manifest does not give `null` for a result that is there.
 - **The image labels are in the manifest.** Each line of a shot record has the path of `annotations.json` (`files.annotations_json`) and a summary of the image labels of each frame (`image_labels`, section 6.7). In the mode "Manifest and copy", `annotations.json` is in the copy. The temporary files `annotations.json.<id>.tmp` are not copied.
 - **The image labels for the training of a detector.** If the user selects "Image labels (COCO JSON file)", the app also writes `image_labels_coco.json` (section 7). It uses the same files as the manifest: the copy, or the original files. A damaged `annotations.json` keeps the record in the export: the COCO file then has no label of that record, and `info.flopshot.problems` gives the reason. An `annotations.json` that the app cannot read now (for example, a different program has the file open) skips the record, as for an analysis result file.
+- **The reference data is in the manifest.** Each line has the path of `reference.json` (`files.reference_json`) and the object `reference` (section 6.8): the shot data that a second launch monitor gave for the shot ([shot record format](shot-record-format.md), section 5.10). If one line or more has reference data, the app also writes `reference.csv` (section 6.9). In the mode "Manifest and copy", `reference.json` is in the copy, because the app copies each file of a record folder. A damaged `reference.json` keeps the record in the export: `reference.error` gives the reason. A `reference.json` that the app cannot read now (for example, a different program has the file open) skips the record, as for an analysis result file.
 - **A new folder.** For a copy, the export folder must not exist. For the manifest only, the export folder must not exist or it must be empty.
 - **Free space.** Before a copy, the app adds the sizes of all files. It finds the disk of the export folder (the nearest folder of the path that exists). If this is the disk of the data root, 10 GB must stay free after the copy (the warning level of the capture app). Thus a session that records at the same time can continue to arm. On a different disk, 256 MiB must stay free. If there is not sufficient free space, the app does not start the copy.
 - **The manifest is written last.** The app writes `manifest.jsonl` after all the other files, first with a temporary name. Then it renames the file. Thus an export folder without `manifest.jsonl` is not complete. Do not use it.
@@ -39,6 +40,7 @@ Manifest and copy:
     <export folder>\
         export.json                                 the export
         manifest.jsonl                              one line for each record
+        reference.csv                               the reference data (only if a line has it, section 6.9)
         image_labels_coco.json                      the image labels (only if selected, section 7)
         2026-12-20_143005_driver-tests\             a session folder (same name as in the data root)
             session.json                            copy of the session file
@@ -51,6 +53,7 @@ Manifest only:
     <export folder>\
         export.json
         manifest.jsonl
+        reference.csv                               only if a line has reference data
         image_labels_coco.json                      only if selected
 
 ## 5. export.json
@@ -65,10 +68,12 @@ Manifest only:
 | `count` | number | The lines in `manifest.jsonl` |
 | `synthetic` | number | The lines in `manifest.jsonl` of records of synthetic sessions |
 | `with_analysis` | number | The lines in `manifest.jsonl` that have an analysis result (`analysis` is not `null`, section 6.6) |
+| `with_reference` | number | The lines in `manifest.jsonl` with reference data: `reading` of `reference` is `"values"` or `"no_reading"` (section 6.8) |
 | `copy_files` | true or false | `true`: manifest and copy. `false`: manifest only. |
 | `skipped` | list | The records that the app could not read: `session` (folder name), `record`, `kind`, `reason` |
 | `manifest` | text | `"manifest.jsonl"` |
 | `image_labels` | object | The COCO file of the image labels (section 7), or `null` if the user did not select it: `file` (`"image_labels_coco.json"`), `format` (`"coco"`), `images` and `annotations` (the numbers in the file), `options` (the selection, section 7.2) |
+| `reference_csv` | text | `"reference.csv"` (section 6.9), or `null` if `with_reference` is 0: the export then has no such file |
 
 ## 6. manifest.jsonl
 
@@ -103,6 +108,7 @@ The session folder name, the record number and the kind together identify a reco
 | `radar_npy` | path | `radar.npy`, or `null` |
 | `detector_npy` | path | `detector.npy` of a missed-shot record, or `null` |
 | `truth_json` | path | `truth.json` of a record of a synthetic session ([shot record format](shot-record-format.md), section 13), or `null` |
+| `reference_json` | path | `reference.json` of a shot record or of a missed-shot record ([shot record format](shot-record-format.md), section 5.10), or `null`. The file can be there without reference data: the user removed the data (`reference` is then `null`). |
 | `analysis_json` | path | The file of the best analysis result of the record ([shot record format](shot-record-format.md), section 12.2): `analysis.json` or `analysis_<n>.json`. `null` if `analysis` is `null` (section 6.6): the record has no analysis result that the app can read, or it is a missed-shot record. Thus the field has a path only if the line has the shot data of that file. |
 | `analysis_files` | list | The paths of all analysis result files of the record folder, in the sequence of `run`. The list includes a file that the app cannot read. Empty if the record has no analysis result file, and for a missed-shot record. |
 | `annotations_json` | path | `annotations.json` of a shot record ([shot record format](shot-record-format.md), section 5.9), or `null` |
@@ -205,6 +211,57 @@ A summary of `annotations.json` of a shot record. `null` if the record has no `a
 | `problems` | number | The problems of the reader: ignored items, or a state that does not agree with the history ([shot record format](shot-record-format.md), section 5.9.9) |
 | `frames` | list | One object for each frame that the file names: `camera`, `frame`, `ball` and `club` (the state of the frame for the kind, [shot record format](shot-record-format.md) section 5.9.6: `"not_examined"`, `"source_only"`, `"human_with_labels"` or `"human_no_object"`), `current` (the number of current ball circles and club boxes of each source: `human`, `finder`, `vlm`), `tags` (the names of the current image tags of all sources) |
 
+### 6.8 reference
+
+The reference data of the record ([shot record format](shot-record-format.md), section 5.10), of a shot record or of a missed-shot record. The reference data is the shot data of a second launch monitor. **It is not a true value**: do not use it as the truth of a training or of a test. The object is `null` if the record has no reference data and its file (if there is one) has no problem.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `reading` | text | `"values"`, `"no_reading"` (the device did not read the shot), or `"none"` (the file has only values that the app cannot use: refer to `problems`). `null` if the app cannot read the file. |
+| `error` | text | Why the app cannot read `reference.json`, or `null`. With an error, the fields below have no data. |
+| `problems` | list of text | The problems of the reader: the fields that it ignores. Empty if none. |
+| `source`, `entry_utc`, `ball`, `match` | | As in `reference.json` (section 5.10.1 of the shot record format) |
+| `device` | object | `model`, `serial`, `app_version`, `firmware_version` |
+| `values` | object | For each field key: `value`, `unit`, `kind` (`"measured"` or `"calculated"`: the split of the manufacturer) and, if the device showed a letter, `side`. These are the numbers, the units and the signs that the device showed. |
+| `flopshot` | object | The same values in the units and with the signs of FlopShot, one for each FlopShot key of section 5.10.6 of the shot record format (`ball_speed_mps` to `shot_type`). `null`: the device gave no value, or the app cannot change it. The keys of section 6.6 are in it with the same names, thus the two objects can be compared. |
+| `signs_confirmed` | true or false | `true` if a person examined each sign rule of the conversion on the device. At this time it is `false`: a sign of `flopshot` can be wrong. The numbers of `values` do not depend on these rules. |
+
+Example (made values, not from a device; `flopshot` shows two of its keys):
+
+```json
+"reference": {
+  "reading": "values",
+  "error": null,
+  "problems": [],
+  "source": "manual",
+  "entry_utc": "2026-12-27T15:04:05.000000Z",
+  "device": {"model": "Rapsodo MLM2PRO", "serial": null, "app_version": null, "firmware_version": null},
+  "ball": "rpt",
+  "match": null,
+  "values": {
+    "ball_speed": {"value": 100.0, "unit": "mph", "kind": "measured"},
+    "launch_direction": {"value": 2.5, "unit": "deg", "side": "L", "kind": "measured"}
+  },
+  "flopshot": {"ball_speed_mps": 44.704, "hla_deg": -2.5},
+  "signs_confirmed": false
+}
+```
+
+### 6.9 reference.csv
+
+The reference data as a table for a spreadsheet program. The app writes it when one line of the manifest or more has reference data. It has one row for each line of the manifest, in the same sequence. It has the rules of the other CSV files of the app: UTF-8 with a byte order mark, a header line, the separator `,`, an empty cell for a value that is not known, 6 significant digits, `yes` and `no`, and a `'` before a text that a spreadsheet program can read as a formula.
+
+| Column | Meaning |
+| --- | --- |
+| `session`, `record`, `kind` | The identification of the record (section 6.1; `session` is the name of the session folder) |
+| `created_utc`, `synthetic` | As in section 6.1 |
+| `club`, `ball`, `false_trigger`, `bad_capture` | The labels (section 6.3) |
+| `reference_reading` | `values`, `no_reading` or `none`. Empty if the app cannot read `reference.json`. |
+| `reference_source` | `manual`, `import` or `live`. Empty without reference data. |
+| `reference_<key>`, `reference_<key>_kind` | For each FlopShot key of section 5.10.6 of the shot record format, for example `reference_ball_speed_mps`: the value in the unit and with the sign of FlopShot, and its kind (`measured` or `calculated`). The kind shows also for a value that the app cannot change. |
+
+The sign rules are not confirmed on the device (`signs_confirmed` of section 6.8).
+
 ## 7. Image labels in the COCO format (task V9-T5)
 
 ### 7.1 The format
@@ -262,3 +319,83 @@ A frame is in the file one time, also if two sources examined it. The examinatio
 | 1 | 2026-12 | Synthetic sessions (issue #70). New fields: `synthetic` in `export.json` (section 5), `session.synthetic` and `files.truth_json` in the manifest (sections 6.1 and 6.2). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Shot data (issue #92, task V5-T3). New fields: `with_analysis` in `export.json` (section 5), `files.analysis_json`, `files.analysis_files` and the object `analysis` in the manifest (sections 6.2 and 6.6). No change of `format_version` (section 8). |
 | 1 | 2026-12 | Image labels (issue #110, task V9-T5). New fields: `image_labels` in `export.json` (section 5), `files.annotations_json` and the object `image_labels` in the manifest (sections 6.2 and 6.7). New file `image_labels_coco.json` (section 7). No change of `format_version` (section 8). |
+| 1 | 2026-12 | Reference data (issue #144). New fields: `with_reference` and `reference_csv` in `export.json` (section 5), `files.reference_json` and the object `reference` in the manifest (sections 6.2 and 6.8). New file `reference.csv` (section 6.9). No change of `format_version` (section 8). |
+
+## 10. Comparison report of the reference data
+
+The command `flopshot-compare-reference` (issue #144, module `flopshot.dataset.reference_comparison`) compares the shot data of FlopShot with the reference data of a second launch monitor. It is not a part of the export: it reads the sessions of the data root. Its pattern is the report `flopshot-compare` ([vision design](vision-design.md), section 12.7).
+
+    flopshot-compare-reference SESSION [SESSION ...] [--out DIR] [--utc TEXT]
+
+### 10.1 What it reads
+
+- `session.json`, the list of the records and `reference.json` of each record. For a record with reference data, also `labels.json` (club, ball, reports) and the best analysis result (shot record format, section 12.2). It does the full check of the result, as `flopshot-compare`: a result that does not agree with the format is not used, and the next file counts.
+- It calls no analysis step and reads no `truth.json`. It writes nothing into a session folder: `--out` in a session folder is refused.
+
+### 10.2 Rules
+
+- **Quantities.** The six shot data keys (shot record format, section 12.5).
+- **Difference.** FlopShot minus reference, in the unit and with the sign of the key. For example, a positive difference of `hla_deg` tells that the FlopShot value is more to the right. The difference of two angles is in −180 to +180 degrees. The code is `flopshot.dataset.reference_view`; the shot browser uses the same rule.
+- **Which rows count.** The statistics use only the shot records with reference values and without a report, and only the differences of a FlopShot value with the status `"measured"` and a reference value with the kind `"measured"`. For each quantity, a shot record that does not count is in one column only, the first one that applies: `n_reported` (the record has the report "false trigger" or "bad capture"), `n_no_reference_value`, `n_no_flopshot_value`, `n_estimated` (the FlopShot value is estimated), `n_reference_calculated`. Thus `n` and these five columns together give `records`.
+- **Reports.** A record with the report "false trigger" or "bad capture" does not count, for each quantity: the user marked it as a record without a hit, or as a record that is not usable. The record and its differences stay in the shots file with the two reports. The page marks these records in the table of the records and in the charts, and it gives the number of the false triggers and of the bad captures with reference values for each session.
+- **A `labels.json` that cannot be read.** The club and the reports of the record are not known. Thus the record is in the group `(no club)`, and it counts as a record without a report. The notes at the top of the page and the output of the command name these records.
+- **Numbers that are not finite.** If a value is so large that a statistic is not a finite number, the cell of the statistic is empty, and the page has a note.
+- **Groups.** Each session, each club, each session and club, and all together. The club is the club of `labels.json`; a record without a club is in the group `(no club)`.
+- **Synthetic sessions** are never counted together with real sessions (shot record format, section 6.1). They have their own groups.
+- **Missed shots.** A missed-shot record with reference values is a row of the shots file, but it does not count in the statistics: FlopShot has no value.
+
+### 10.3 Limits
+
+The page shows these limits at the top:
+
+- The reference values are not true values. A difference does not tell which of the two values is wrong.
+- The sign rules of the device are not confirmed on the device. The page gives each rule with its source and the mark "not confirmed" (shot record format, section 5.10.6).
+- The difference of the horizontal launch angle contains the angle between the aim line of the device and the target line of the session calibration. This angle is a constant of the session ([vision frames](vision-frames.md), section 10.3). Thus its bias is not an error of FlopShot alone. Look at the spread of each session. A group with more than one session also contains the differences between the angles of these sessions. The tables "By club" and "All sessions and clubs" tell this next to each angle of such a group.
+- If the level of a session is not confirmed (flag `level_not_confirmed`, vision frames, section 6.4), the launch angles and the spin axis of FlopShot are relative to the mat. The page gives the level of each session, and the summary gives the number of these shots.
+- The definition of the spin rate and of the spin axis of the device was not found. The report assumes the definition of FlopShot.
+
+### 10.4 Files
+
+The CSV files have the rules of section 6.9.
+
+`reference_shots.csv`: one row for each record with reference data (values or "no reading"), and for each record whose `reference.json` has a problem. The rows are sorted by the session folder name, then the record number.
+
+| Column | Meaning |
+| --- | --- |
+| `session`, `synthetic`, `record`, `kind` | The session folder name, the synthetic mark, the record number, `shot` or `missed` |
+| `club`, `ball`, `false_trigger`, `bad_capture` | The labels of the record |
+| `reading`, `source`, `entry_utc` | `values`, `no_reading` or `none` (no value that can be used); empty if the file cannot be read. The source and the time of the entry. |
+| `device_model`, `device_serial`, `device_ball` | The device and its ball type, as in the record |
+| `analysis_file`, `analysis_version`, `result` | The best analysis result. Empty if the record has none that can be read. |
+| `level_reference`, `level_not_confirmed` | The level reference of the result, and `yes` if it has the flag `level_not_confirmed`. Empty without a result. |
+| `<key>`, `<key>_status` | For each of the six keys: the FlopShot value and its status |
+| `reference_<key>`, `reference_<key>_kind` | The reference value in the unit and with the sign of FlopShot, and its kind |
+| `<key>_difference` | FlopShot minus reference. Empty if one of the two values is not known. |
+| `<key>_use` | `counts`, or why the row does not count: `reported` (a false trigger or a bad capture), `estimated`, `reference_calculated`, `no_flopshot_value`, `no_reference_value`. Empty for a record that is not in the statistics. |
+| `note` | The problems of the files, for example `no analysis result` or `labels.json cannot be read` |
+
+`reference_summary.csv`: one row for each group and quantity, first the real sessions, then the synthetic sessions.
+
+| Column | Meaning |
+| --- | --- |
+| `group` | `session`, `club`, `session_club` or `all` |
+| `session`, `club` | The session folder name and the club of the group. `all` if the group does not select one. |
+| `synthetic` | `yes` for a group of synthetic sessions |
+| `quantity` | The shot data key |
+| `records` | The shot records of the group with reference values |
+| `n` | The differences in the statistics |
+| `n_reported`, `n_estimated`, `n_reference_calculated`, `n_no_flopshot_value`, `n_no_reference_value` | The shot records that do not count (section 10.2) |
+| `n_level_not_confirmed` | Those of `n` whose result has the flag `level_not_confirmed`. 0 for a quantity that the flag does not apply to. |
+| `mean`, `sd` | The mean of the differences (the bias) and their sample standard deviation (the spread; divisor n - 1; empty for fewer than 2 values) |
+| `median`, `mean_abs`, `min`, `max` | The median, the mean of the absolute values, the smallest and the largest difference |
+
+`reference_report.html`: one page without a script or a link to another file. It has the limits and the sign rules; the device, its ball type, its position and the level of each session; the counts of each session (shot records, with reference values, no reading, without reference data, false triggers and bad captures with reference values, missed shots with reference values, files with a problem, `.partial` folders, which the report ignores); the summary; for each quantity a chart of FlopShot against the reference (with the line of equal values) and a chart of the differences by club; and the table of the records. A hollow mark is a difference that does not count; a hollow mark with a broken line is a record with a report. A speed shows in m/s and in mph. The files keep m/s.
+
+### 10.5 Exit status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The files are written. This is also the status for a session without reference data and for a `reference.json` or a `labels.json` that cannot be read (`flopshot-compare` has the same rule for a `shot.json` that cannot be read): the page and the output tell it. |
+| 1 | The files are written, but a shot record with reference values has no analysis result that can be read. Also: the files cannot be written. |
+| 2 | A bad argument: also `--out` in a session folder, or two different session folders with the same name |
+| 3 | A session folder cannot be read. No file is written. |

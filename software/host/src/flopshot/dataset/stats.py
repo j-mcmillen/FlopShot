@@ -21,6 +21,9 @@ and for each shot data key the number of measured and of estimated values and th
 the sample standard deviation (divisor n - 1) of the MEASURED values. The values keep the
 units of the files (m/s, degrees, RPM). The same rule for synthetic sessions applies. All
 shot records count, also the false triggers (as ``trigger_counts``).
+
+Reference data (issue #144): ``reference_records`` counts the records (shots and missed shots) that
+have reference data, and ``no_readings`` those of them with the mark "no reading".
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from flopshot.core.checks import CHECKS, REAL_SHOT_CHECKS
 from flopshot.core.counts import SessionCounter
 from flopshot.dataset.analysis_index import ShotDataStats, shot_data_stats
 from flopshot.dataset.index import RecordSummary, folder_key
+from flopshot.dataset.reference_index import reference_of
 from flopshot.dataset.shotdata import KEY_NAMES
 from flopshot.storage import names
 from flopshot.storage.fileio import write_bytes_atomic
@@ -49,6 +53,7 @@ from flopshot.storage.model import (
     ShotRecord,
 )
 from flopshot.storage.names import sanitise_name
+from flopshot.storage.reference import NO_READING
 
 #: The trigger sources in the order of the tables; "none": the ``shot`` record was lost.
 TRIGGER_SOURCES = ("radar", "mic", "manual", "none")
@@ -92,6 +97,8 @@ class SessionStats:
     synthetic: bool = False
     synthetic_excluded: int = 0
     shot_data: ShotDataStats = ShotDataStats()
+    reference_records: int = 0
+    no_readings: int = 0
 
 
 def _stand_in(r: RecordSummary, number: int) -> ShotRecord | MissedRecord:
@@ -204,6 +211,8 @@ def session_stats(
         synthetic=bool(ordered) and all(getattr(r, "synthetic", False) for r in ordered),
         synthetic_excluded=excluded,
         shot_data=shot_data_stats(shots),
+        reference_records=sum(1 for r in ordered if reference_of(r).has_data),
+        no_readings=sum(1 for r in ordered if reference_of(r).reading == NO_READING),
     )
 
 
@@ -274,6 +283,8 @@ def csv_columns(stats: Sequence[SessionStats]) -> list[str]:
         "false_triggers",
         "bad_captures",
         "real_shots",
+        "reference_records",
+        "no_readings",
         *(f"trigger_{t}" for t in triggers),
         *(f"failed_{c}" for c in checks),
         *SHOT_DATA_COLUMNS,
@@ -305,6 +316,8 @@ def csv_rows(stats: Sequence[SessionStats]) -> list[dict[str, Any]]:
             "false_triggers": s.false_triggers,
             "bad_captures": s.bad_captures,
             "real_shots": s.real_shots,
+            "reference_records": s.reference_records,
+            "no_readings": s.no_readings,
         }
         for col in columns:
             if col.startswith("trigger_"):

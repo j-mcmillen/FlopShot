@@ -5,6 +5,11 @@ the selected record in the fields of the reference panel (``ReferenceFields``: t
 the same parse rules) and changes them: Enter or "Save" (all the values), "No reading",
 "Clear" and "Undo". Esc in a field is Stop: the event filter of the browser window takes it.
 
+Below the editor, a table compares each stored value with the FlopShot value that the report
+``flopshot-compare-reference`` uses (issue #144; ``dataset.reference_view`` gives the values and the
+texts). The panel reads the analysis results of the selected record itself: the check of the report
+is stricter than the check of the index. The table takes no focus and no key.
+
 The files are read and written only in a worker lane of the browser, through
 ``dataset.reference_edit.ReferenceEditor``. While a write waits, the buttons do not operate.
 """
@@ -15,23 +20,35 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
+    QHeaderView,
     QLabel,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from flopshot.dataset import reference_edit as edit
 from flopshot.dataset.reference_edit import ReferenceData, ReferenceEditor
-from flopshot.dataset.reference_entry import reading_text
+from flopshot.dataset.reference_entry import SHORT_TITLES, reading_text
+from flopshot.dataset.reference_view import (
+    ReferenceRow,
+    entry_text,
+    reference_rows,
+    report_shot_data,
+)
+from flopshot.dataset.shotdata import ShotData, no_shot_data
 from flopshot.storage import reference as ref
 from flopshot.storage.reference import Command
 from flopshot.ui import style
 from flopshot.ui.browser_edit import record_identity
+from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.reference_panel import ReferenceFields
 
 #: The worker lane of the reads and the writes (as the labelling view): a write that waits for
@@ -40,8 +57,58 @@ LANE = "detail"
 NOTHING_TYPED_TEXT = "Nothing typed: nothing saved. Push Clear to remove the data."
 
 
+COMPARE_COLUMNS = ("Value", "Device", "Kind", "FlopShot", "Diff.")
+COMPARE_TIPS = (
+    "The value of the reference device",
+    "The value as the device showed it",
+    "Measured or calculated by the device, from the published data of the manufacturer",
+    "The value of the best analysis result of FlopShot that agrees with the format",
+    "FlopShot minus reference, with the sign of FlopShot. Grey: it does not count in the report, "
+    "because one of the two values is not measured, or because the record has the report false "
+    "trigger or bad capture. The sign rules of the device are not "
+    "confirmed on the device.",
+)
+#: The smallest height of the table: the header and two rows.
+COMPARE_MIN_HEIGHT = 72
+
+
+class CompareTable(QTableWidget):
+    """The reference data and the FlopShot values of one record (no focus, no selection)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(0, len(COMPARE_COLUMNS), parent)
+        self.setHorizontalHeaderLabels(list(COMPARE_COLUMNS))
+        for column, tip in enumerate(COMPARE_TIPS):
+            self.horizontalHeaderItem(column).setToolTip(tip)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.verticalHeader().setVisible(False)
+        self.verticalHeader().setDefaultSectionSize(20)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.horizontalHeader().setMinimumSectionSize(20)
+        self.setMinimumHeight(COMPARE_MIN_HEIGHT)
+        style.set_font(self, 9)
+        style.set_font(self.horizontalHeader(), 9)
+
+    def show_rows(self, rows: list[ReferenceRow]) -> None:
+        self.setRowCount(len(rows))
+        for row, r in enumerate(rows):
+            title = SHORT_TITLES.get(r.key, r.title)
+            kind = {ref.MEASURED: "meas.", ref.CALCULATED: "calc."}.get(r.kind, r.kind)
+            for column, text in enumerate((title, r.device, kind, r.flopshot, r.difference)):
+                item = QTableWidgetItem(text)
+                item.setToolTip(r.tip)
+                if column == COMPARE_COLUMNS.index("Diff.") and not r.counts:
+                    item.setForeground(QBrush(QColor(style.MUTED)))
+                self.setItem(row, column, item)
+
+
 class ReferenceEditPanel(QGroupBox):
-    """``submit``: ``JobRunner.submit`` (the window sets it)."""
+    """``submit``: ``JobRunner.submit`` (the window sets it). ``changed``: a write ended (the
+    session folder, the message, True for an error): the index must read the session again."""
+
+    changed = Signal(object, str, bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Reference data", parent)
@@ -49,6 +116,7 @@ class ReferenceEditPanel(QGroupBox):
         self.running: Any = None  # the RunningSession of the browser, or None
         self.summary: Any = None
         self.data: ReferenceData | None = None
+        self.shot_data: ShotData = no_shot_data()  # of the report, for the comparison table
         self.pending = 0  # writes that wait or run
         self._generation = 0
         self.title = QLabel("No record selected")
@@ -76,7 +144,11 @@ class ReferenceEditPanel(QGroupBox):
         layout.addWidget(self.fields)
         layout.addLayout(buttons)
         layout.addWidget(self.message)
-        layout.addStretch(1)
+        self.origin = ElidedLabel()  # how the data came
+        self.origin.setStyleSheet(f"color: {style.MUTED};")
+        layout.addWidget(self.origin)
+        self.compare = CompareTable()
+        layout.addWidget(self.compare, 1)
         self.fields.save_requested.connect(self.save)
         self.fields.no_reading_requested.connect(self.no_reading)
         self.fields.undo_requested.connect(self.undo)
@@ -105,9 +177,12 @@ class ReferenceEditPanel(QGroupBox):
         )
         self.summary = summary
         if same:
+            self._show_compare()  # the reports can be new
+            self._read_shot_data()  # the analysis result can be new
             return
         self._generation += 1
         self.data = None
+        self.shot_data = no_shot_data()
         self.show_message("")
         self._show()
         self.read_again()
@@ -122,10 +197,11 @@ class ReferenceEditPanel(QGroupBox):
         editor = ReferenceEditor(self.running)
         session, folder = Path(summary.session_folder), Path(summary.folder)
 
-        def done(data: ReferenceData) -> None:
+        def done(result: tuple[ReferenceData, ShotData]) -> None:
             if generation != self._generation:
                 return
             first = self.data is None
+            data, self.shot_data = result
             self.data = data
             if data.problems:
                 self.show_message("; ".join(data.problems), error=True)
@@ -137,7 +213,23 @@ class ReferenceEditPanel(QGroupBox):
                 self._show()
                 self.show_message(f"The reference data cannot be read: {exc}", error=True)
 
-        self.submit(LANE, lambda: editor.read(session, folder), done, failed)
+        def job() -> tuple[ReferenceData, ShotData]:
+            return editor.read(session, folder), report_shot_data(folder)
+
+        self.submit(LANE, job, done, failed)
+
+    def _read_shot_data(self) -> None:
+        """Read the analysis results of the same record again (worker lane)."""
+        if self.submit is None:
+            return
+        generation, folder = self._generation, Path(self.summary.folder)
+
+        def done(shot_data: ShotData) -> None:
+            if generation == self._generation:
+                self.shot_data = shot_data
+                self._show_compare()
+
+        self.submit(LANE, lambda: report_shot_data(folder), done)
 
     def _show(self, *, keep: bool = False) -> None:
         """The stored values. ``keep``: the texts that the user typed stay."""
@@ -153,7 +245,15 @@ class ReferenceEditPanel(QGroupBox):
         ball = state.ball if state is not None and has_data else None
         self.fields.load(state, settings, ball=ball, keep_changed=keep)
         self.reading.setText("" if data is None else reading_text(state, limit=2))
+        self._show_compare()
         self._enable()
+
+    def _show_compare(self) -> None:
+        state = ref.NO_DATA if self.data is None else self.data.reference.state
+        self.origin.setText(entry_text(state))
+        summary = self.summary
+        reported = summary is not None and (summary.false_trigger or summary.bad_capture)
+        self.compare.show_rows(reference_rows(state, self.shot_data, reported=reported))
 
     def _enable(self) -> None:
         data = self.data
@@ -215,16 +315,19 @@ class ReferenceEditPanel(QGroupBox):
 
         def done(result: Any) -> None:
             self.pending -= 1
+            if result.errors:
+                text = result.errors[0].text
+            elif result.submitted:
+                text = f"#{number:04d}: the change waits for the record."
+            else:
+                text = f"#{number:04d}: {what}. {warnings}".strip()
             if generation != self._generation:
                 self._enable()
+                self.changed.emit(session, text, bool(result.errors))
                 return
-            if result.errors:
-                self.show_message(result.errors[0].text, error=True)
-            elif result.submitted:
-                self.show_message(f"#{number:04d}: the change waits for the record.")
-            else:
-                self.show_message(f"#{number:04d}: {what}. {warnings}".strip())
+            self.show_message(text, error=bool(result.errors))
             self._enable()
+            self.changed.emit(session, text, bool(result.errors))
             # The new data only after a write and after a conflict. Else the typed texts stay:
             # the user can push Save again.
             conflict = any(
