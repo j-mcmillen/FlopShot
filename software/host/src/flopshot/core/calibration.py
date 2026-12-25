@@ -17,6 +17,7 @@ from flopshot.analysis.calibration import (
     MovementStatus,
     SessionCalibration,
 )
+from flopshot.calibration.devices import PORT_OF_OTHER, DeviceWarning
 from flopshot.calibration.fixture_solver import (
     FixtureSolveResult,
     fixture_presence,
@@ -31,6 +32,7 @@ from flopshot.calibration.result import CalibrationMismatch, CalibrationResult
 from flopshot.calibration.store import (
     calibration_root_for,
     default_fixture_file,
+    device_identity,
     get_active_calibration_result,
     load_calibration_result,
     load_fixture_definition,
@@ -46,6 +48,7 @@ from flopshot.calibration.store import (
     update_session_calibration_info,
     update_session_calibration_state,
 )
+from flopshot.cameras.identity import CameraIdentity
 from flopshot.cameras.interface import CameraId
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -143,15 +146,20 @@ class CalibrationManager:
         )
         #: The active camera calibration of the store (task V3-T1), or None.
         self.camera_result: CalibrationResult | None = None
-        #: Its values for the analysis, checked against the rotation of each camera that the
-        #: camera layer reported (``check_cameras``). None: no calibration, or it does not
-        #: apply (``camera_problem``). The image size is checked where the frames are.
+        #: Its values for the analysis, checked against the rotation and the identity of each
+        #: camera that the camera layer reported (``check_cameras``). None: no
+        #: calibration, or it does not apply (``camera_problem``). The image size is checked
+        #: where the frames are.
         self.camera_calibration: CameraCalibration | None = None
         #: The text when the active camera calibration cannot be read (review I2 of #201).
         self.camera_error: str | None = None
         #: The text when the active camera calibration does not apply to the rotation of the
-        #: cameras (review I1, I8 of #201), else None.
+        #: cameras (review I1, I8 of #201) or to the cameras (issue #422), else None.
         self.camera_problem: str | None = None
+        #: The warnings about the identity of the cameras (issue #422): the calibration is used.
+        self.device_warnings: tuple[DeviceWarning, ...] = ()
+        # The warnings that the user got already: (calibration, code, camera), one time each.
+        self._device_warned: set[tuple[str, str, str | None]] = set()
         #: The texts of the store files that are not used when the store has no
         #: ``active.json`` (review I7 of #201).
         self.skipped_files: list[str] = []
@@ -297,6 +305,7 @@ class CalibrationManager:
             )
         elif self.camera_problem:
             self.core.warn("calibration", self._problem_warning())
+        self._warn_devices()
         if self.state_problem:
             self.core.warn("calibration", self.state_problem)
         elif self.state_restored:
@@ -383,16 +392,22 @@ class CalibrationManager:
         self.check_cameras()
 
     def check_cameras(self) -> None:
-        """Compare the rotation of the active camera calibration with the rotation of each
-        camera that reported its settings (review I1 of #201). Sets ``camera_calibration`` and
-        ``camera_problem``; gives no warning (the callers do)."""
+        """Compare the rotation and the cameras of the active camera calibration with the
+        rotation and the identity of each camera that connected (review I1 of #201, issue
+        #422). Sets ``camera_calibration``, ``camera_problem`` and ``device_warnings``; gives
+        no warning (the callers do)."""
         self.camera_calibration = None
         self.camera_problem = None
+        self.device_warnings = ()
         result = self.camera_result
         if result is None:
             return
         try:
-            self.camera_calibration = result.camera_calibration(self.frame_rotations())
+            devices = self.frame_devices()
+            self.camera_calibration = result.camera_calibration(
+                self.frame_rotations(), devices=devices
+            )
+            self.device_warnings = result.check_devices(devices).warnings
         except CalibrationMismatch as exc:
             # The text of the analysis (CalibrationResult.check_frames), review I1.
             self.camera_problem = (
@@ -406,16 +421,30 @@ class CalibrationManager:
         if result is not None and self._linked_id == result.calibration_id:
             what = (
                 "The session was linked to this calibration before: the link stays, and the "
-                "analysis refuses each record of another rotation."
+                "analysis refuses each record of another rotation or of other cameras."
             )
         else:
             what = "The app does not use it, and the session is not linked to it."
         return f"{self.camera_problem} {what}"
 
+    def _warn_devices(self) -> None:
+        """The warnings about the identity of the cameras, one time each."""
+        result = self.camera_result
+        if result is None:
+            return
+        for w in self.device_warnings:
+            key = (result.calibration_id, w.code, w.camera)
+            if key not in self._device_warned:
+                self._device_warned.add(key)
+                self.core.warn(
+                    "calibration",
+                    f"The camera calibration {result.calibration_id} is used, but {w.text}",
+                )
+
     def on_camera_settings(self) -> None:
         """A camera connected or its settings changed (``Core._write_session_cameras``): the
-        rotation check again. A new problem gives a warning; the session is linked to the
-        calibration when the check passes."""
+        check of the rotation and of the cameras again. A new problem gives a warning; the
+        session is linked to the calibration when the check passes."""
         before = self.camera_problem
         self.check_cameras()
         if self.camera_problem and self.camera_problem != before:
@@ -426,13 +455,20 @@ class CalibrationManager:
                 f"The camera calibration {self.camera_result.calibration_id} applies to the "
                 "cameras."
             )
+        self._warn_devices()
         self._link_if_checked()
 
     def _link_if_checked(self) -> None:
         """Write the calibration into session.json (``calibration_id``) when at least one
-        camera reported its rotation and the calibration applies (review I1 of #201)."""
+        camera reported its rotation and the calibration applies (review I1 of #201). When the
+        first camera is on the USB port of the other camera, it waits for the second camera:
+        then the check knows if the two cameras are exchanged (issue #422)."""
         cal = self.camera_calibration
         if cal is None or not self.frame_rotations() or self._linked_id == cal.calibration_id:
+            return
+        if len(self.frame_devices()) < 2 and any(
+            w.code == PORT_OF_OTHER for w in self.device_warnings
+        ):
             return
         cid = cal.calibration_id
         self._linked_id = cid
@@ -453,15 +489,22 @@ class CalibrationManager:
             if s is None or isinstance(s, Mapping)
         }
 
+    def frame_devices(self) -> dict[str, CameraIdentity | None]:
+        """The identity of each camera that connected (None: it reported no identity). A camera
+        that did not connect is not here."""
+        return {c: device_identity(d) for c, d in self.core._camera_devices.items()}
+
     def checked_camera_calibration(
         self, sizes: Mapping[str, tuple[int, int]]
     ) -> CameraCalibration | None:
         """The camera calibration for frames of these sizes ``(width, height)`` and of the
-        present rotation of each camera. Raises ``CalibrationMismatch`` if the calibration was
-        made with another rotation or image size."""
+        present rotation and identity of each camera. Raises ``CalibrationMismatch`` if the
+        calibration was made with another rotation, image size or camera."""
         if self.camera_result is None:
             return None
-        return self.camera_result.camera_calibration(self.frame_rotations(), sizes)
+        return self.camera_result.camera_calibration(
+            self.frame_rotations(), sizes, self.frame_devices()
+        )
 
     def reload_camera_calibration(self, calibration_id: str | None = None) -> None:
         """Read the camera calibration again (``calibration_id``, else the active one), for
@@ -495,6 +538,7 @@ class CalibrationManager:
             self.core.warn("calibration", self._problem_warning())
             self.publish(self.camera_problem)
             return
+        self._warn_devices()
         self._link_if_checked()
         self.publish(f"Camera calibration {result.calibration_id} selected.")
 
@@ -586,8 +630,9 @@ class CalibrationManager:
             text = (
                 "Session calibration not started: no lit watch frames of the last 3 s. The "
                 "session calibration uses the watch frames with watch flashes of the tee watch: "
-                "the tee watch must be on and the strobe armed (Ready key), with the fixture on "
-                "the mat. The app sends no command to the controller for it."
+                "the cameras must be in the trigger mode (the stream mode gives none), the tee "
+                "watch must be on and the strobe armed (Ready key), with the fixture on the mat. "
+                "The app sends no command to the controller for it."
             )
             self.core.warn("calibration", text)
             self.publish(text)
