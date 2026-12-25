@@ -144,7 +144,7 @@ def test_the_take_back_resumes_the_port_and_connects_as_the_menu_does(rig: Rig) 
     link: Any = rig.link
     _release(rig)
     rig.core.handle(cmd.ReleaseController(False))
-    assert link.calls == ["release", "resume", "reconnect"]
+    assert link.calls == ["release", "reconnect", "resume"]
     answer = _answers(rig)[-1]
     assert not answer.released and answer.ok
     assert not rig.core.link_released

@@ -648,10 +648,13 @@ def test_the_core_links_the_calibration_when_the_rotation_agrees(
     assert not [m for m in rig.messages("warning") if "calibration" in m.lower()]
 
     # Camera B connects later with another rotation: the warning says that the link stays
-    # and that the analysis refuses the records of the other rotation.
+    # and what the live analysis and flopshot-analyse do with the records of the other
+    # rotation (issue #411).
     _connect(rig, "b", {**(rig.frames.settings("b") or {}), "rotation": 0})
     (warning,) = [m for m in rig.messages("warning") if "does not apply" in m]
     assert "camera B" in warning and "the link stays" in warning
+    assert "live analysis uses the nominal calibration" in warning
+    assert "flopshot-analyse gives a failed result" in warning
 
 
 def test_the_core_gives_the_reason_when_the_active_calibration_cannot_be_read(

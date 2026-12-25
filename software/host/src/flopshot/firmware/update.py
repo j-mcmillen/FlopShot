@@ -404,6 +404,7 @@ def _open_client(
         clock_interval_s=None,
         reconnect_s=timing.reopen_s,
         hello_timeout_s=hello_try_s or timing.hello_try_s,
+        silent_after=None,  # the update decides itself about a controller that is silent
     )
     client.start()
     return client
