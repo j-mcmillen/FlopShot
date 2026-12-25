@@ -329,6 +329,23 @@ def test_the_capture_command_records_the_identity(tmp_path: Path, capsys) -> Non
     }
 
 
+def test_the_window_copies_the_identity_from_capture_json(tmp_path: Path) -> None:
+    """The calculation of the calibration window (not the command): the result file has the
+    identity of capture.json. The grey pictures give a refused result, which is written too."""
+    from flopshot.ui.calibration_window import solve_picture_folder
+
+    grey = np.full((400, 640), 90, np.uint8)
+    for name, devices in (("known", SERIALS), ("old", None)):
+        info = capture_info(DEFAULT_BOARD, {"a": 0, "b": 0}, Optics(), devices=devices)
+        folder = PictureFolder(tmp_path / name, info)
+        for k in range(2):
+            folder.write_picture(f"p{k}", {"a": grey, "b": grey}, {"a": 0, "b": 0})
+        solve = solve_picture_folder(tmp_path / name, calibration_root=tmp_path / "store")
+        assert read_calibration(solve.file).devices == (devices or {"a": None, "b": None})
+        missing = [x for x in solve.result.reasons if x.code == "no_camera_identity"]
+        assert len(missing) == (0 if devices else 1)
+
+
 def test_the_report_shows_the_identity() -> None:
     text = cli.report_text(exact({"a": SERIALS["a"], "b": None}))
     assert "camera A: serial number SN-A" in text and "camera B: no identity" in text
@@ -360,6 +377,22 @@ def test_the_analysis_refuses_a_record_of_exchanged_cameras(tmp_path: Path, capl
     for _ in range(2):
         assert provider._camera_calibration(res.calibration_id, empty) is not None
     assert len([r for r in caplog.records if "cannot check" in r.getMessage()]) == 2
+
+
+def test_a_camera_with_frames_and_no_device_is_a_camera_without_identity(
+    tmp_path: Path, caplog
+) -> None:
+    """A camera that gave frames is compared: its identity is not known. A camera without
+    frames and without a device is not in the record."""
+    record = _record({"a": None, "b": None})
+    record.cameras["a"].frames = [SimpleNamespace(width=None, height=None)]
+    assert record_devices(record) == {"a": None}
+    res = exact(SERIALS)
+    save_camera_calibration(res, tmp_path)
+    provider = RealCalibrationProvider(tmp_path)
+    assert provider._camera_calibration(res.calibration_id, record) is not None
+    (text,) = [x.getMessage() for x in caplog.records if "camera calibration" in x.getMessage()]
+    assert "camera A reports no serial number and no USB path" in text
 
 
 # ---------------------------------------------------------------------------- the core
@@ -578,6 +611,36 @@ def test_the_same_cameras_that_connect_again_give_no_new_check(tmp_path: Path) -
         _connect_again(rig, devices)
         assert (rig.messages("warning"), len(rig.of(out.CalibrationStatusEvent))) == before
         assert rig.core.calibration.frame_devices().keys() == {"a", "b"}
+
+
+def test_the_check_with_the_image_size_also_compares_the_cameras(tmp_path: Path) -> None:
+    """``checked_camera_calibration`` (the last check of a session calibration, with the image
+    size) compares the identity itself."""
+    rig = _rig(tmp_path, exact(SERIALS))
+    for c in ("a", "b"):
+        _connect(rig, c, SERIALS[c])
+    manager = rig.core.calibration
+    models = manager.camera_result.cameras
+    sizes = {c: (models[c].width_px, models[c].height_px) for c in ("a", "b")}
+    assert manager.checked_camera_calibration(sizes) is not None
+    _connect_again(rig, exchanged(SERIALS))
+    with pytest.raises(CalibrationMismatch, match="are exchanged"):
+        manager.checked_camera_calibration(sizes)
+
+
+def test_a_calibration_that_the_window_makes_active_gives_the_device_warnings(
+    tmp_path: Path,
+) -> None:
+    """The cameras are connected already, thus no connect event gives the warning later."""
+    rig = _rig(tmp_path, exact(SERIALS))
+    for c in ("a", "b"):
+        _connect(rig, c, SERIALS[c])
+    assert not [m for m in rig.messages("warning") if "camera calibration" in m]
+    other = exact({"a": SA, "b": P2})
+    save_camera_calibration(other, calibration_root_for(tmp_path / "rig"))
+    rig.core.calibration.reload_camera_calibration()
+    (warning,) = [m for m in rig.messages("warning") if "camera calibration" in m]
+    assert f"{other.calibration_id} is used, but camera B reports the serial number" in warning
 
 
 def test_the_core_accepts_an_old_calibration_with_one_warning(tmp_path: Path) -> None:
