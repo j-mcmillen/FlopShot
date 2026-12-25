@@ -168,6 +168,8 @@ def test_a_short_lock_delays_its_own_record_only_a_short_time(
     session: Session, refused: Refused
 ) -> None:
     """A lock a little longer than the first time of 0.2 s: the first idle try comes soon."""
+    # The next shots wait for this time: it must stay small against their target (2 s).
+    assert fileio.RENAME_FIRST_BUDGET_S <= 0.25
     with StorageWriter(session.folder, session.events) as w:
         start = time.perf_counter()
         refused.lock("0001_shot.partial", 0.25)
