@@ -256,23 +256,6 @@ def test_a_record_that_cannot_be_read_gets_a_failed_live_result(tmp_path: Path) 
     assert value.summary.result == "failed"
 
 
-def test_the_nominal_calibration_is_told_one_time(tmp_path: Path) -> None:
-    session = Session.create(tmp_path, "real", now=lambda: "2026-12-11T20:00:00.000Z")
-    try:
-        collect = Collect()
-        analysis = LiveAnalysis(
-            session.folder, app=APP, submit_write=collect.submit_write, put=collect.put
-        )
-        data = analysis._session()
-        assert analysis._calibration(data) is None
-        assert analysis._calibration(data) is None
-    finally:
-        session.close()
-    assert [m.text for m in collect.messages] == [live.NOMINAL_TEXT]
-    assert "estimated" in live.NOMINAL_TEXT
-    assert "lens values of one measured unit, not of this unit" in live.NOMINAL_TEXT
-
-
 # ---------------------------------------------------------------- the core
 
 

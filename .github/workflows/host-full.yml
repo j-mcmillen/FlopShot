@@ -95,6 +95,7 @@ jobs:
           path: software/host/junit-*.xml
           if-no-files-found: warn
           retention-days: 14
+          overwrite: true  # a second attempt of a group replaces the files of the first
 
   # One cache of the rendered frames for all the groups, as in host.yml. The entry of this run is
   # visible to each pull request.
