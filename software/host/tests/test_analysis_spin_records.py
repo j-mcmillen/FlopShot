@@ -4,7 +4,8 @@
 uses the nominal pattern (owner decision 4 of 17 December 2026). One record has unequal
 times between the flashes. The fixture ``more`` adds a low driver shot (2200 RPM), a high
 wedge shot (10 500 RPM) and an iron shot of 60 RPM (no spin axis; its scene also gives the
-image reasons ``edge`` and ``touches``). The analysis does not read ``truth.json``; the tests
+image reasons ``edge`` and ``touches``). One test compares a failed session calibration with no
+session calibration (issue #309). The analysis does not read ``truth.json``; the tests
 compare with it.
 """
 
@@ -14,6 +15,7 @@ import dataclasses
 import json
 import logging
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -475,3 +477,92 @@ def test_the_reasons_club_and_few_marks_through_measure_spin(marked, monkeypatch
     assert seen[0].spin is None and seen[0].reason == "no_anchor"
     assert "few_marks" in [im.reason for im in seen[0].images]
     assert res.spin is not None and res.spin.method == "model"
+
+
+def _differences(first: Any, second: Any, path: str = "") -> list[str]:
+    """The paths of the values that are not exactly equal in two results: each field of each
+    dataclass, each item of each mapping and sequence, each array (NaN is equal to NaN)."""
+    if type(first) is not type(second):
+        return [f"{path}: {first!r} / {second!r}"]
+    if dataclasses.is_dataclass(first):
+        items = [
+            (f".{f.name}", getattr(first, f.name), getattr(second, f.name))
+            for f in dataclasses.fields(first)
+        ]
+    elif isinstance(first, Mapping):
+        if first.keys() != second.keys():
+            return [f"{path}: the keys {list(first)} / {list(second)}"]
+        items = [(f"[{k!r}]", first[k], second[k]) for k in first]
+    elif isinstance(first, list | tuple):
+        if len(first) != len(second):
+            return [f"{path}: the lengths {len(first)} / {len(second)}"]
+        items = [(f"[{k}]", a, b) for k, (a, b) in enumerate(zip(first, second, strict=True))]
+    elif isinstance(first, np.ndarray):
+        same = np.array_equal(first, second, equal_nan=first.dtype.kind == "f")
+        return [] if same else [f"{path}: {first.tolist()} / {second.tolist()}"]
+    else:
+        same = first == second or (first != first and second != second)
+        return [] if same else [f"{path}: {first!r} / {second!r}"]
+    return [d for name, a, b in items for d in _differences(a, b, path + name)]
+
+
+def _with_wrong_calibration(inp: Any, tilt_deg: float, aim_deg: float) -> tuple[Any, Any, Any]:
+    """Three analyses of one record: with no session calibration, and with a wrong session
+    calibration of the status ``fail`` and of the status ``ok``. The wrong calibration has the
+    fixture turned by ``tilt_deg`` about its X axis and ``aim_deg`` about its Z axis."""
+    good = inp.session_calibration
+    turn = ori.rotvec_to_matrix(np.radians([tilt_deg, 0.0, aim_deg]))
+    wrong = dataclasses.replace(
+        good,
+        R_unit_fixture=good.R_unit_fixture @ turn,
+        t_unit_fixture=good.t_unit_fixture + np.array([0.02, -0.01, 0.03]),
+        t_unit_cam_b=1.02 * good.t_unit_cam_b,
+        distance_m=1.05 * good.distance_m,
+        scale_error_ratio_sigma=0.01,
+    )
+    without, failed, applied = (
+        analyse_record(dataclasses.replace(inp, session_calibration=calibration))
+        for calibration in (
+            None,
+            dataclasses.replace(wrong, status="fail"),
+            dataclasses.replace(wrong, status="ok"),
+        )
+    )
+    return without, failed, applied
+
+
+def test_a_failed_session_calibration_gives_the_result_without_one(marked) -> None:
+    """Issue #309: with a session calibration of the status ``fail``, each step (the fit, the
+    reference, the spin step and the others) uses the same values as with no session
+    calibration. With the status ``ok`` the same calibration changes the fit, the launch
+    direction and the spin axis: the test can see the orientation in each of these steps."""
+    without, failed, applied = _with_wrong_calibration(marked[0][0], tilt_deg=4.0, aim_deg=6.0)
+
+    # The fit, the reference and the spin step gave values: the comparison is not empty.
+    assert without.fit.ok and without.angles.orientation_source == "nominal"
+    assert without.spin.method == "pattern" and without.spin.spin_axis_deg is not None
+
+    # Each field of the result is equal. No field is an exception: a failed calibration does
+    # not apply, thus ``session_calibration_id``, ``level_reference`` and
+    # ``pointing_sigma_deg`` are None and the flag is ``no_session_calibration``, as without one.
+    assert _differences(without, failed) == []
+    assert failed.session_calibration_id is None
+    assert "no_session_calibration" in [f.name for f in failed.quality.flags]
+
+    # The same calibration with the status ``ok`` applies and changes the three steps.
+    assert applied.angles.orientation_source == "session_calibration"
+    assert applied.session_calibration_id is not None
+    assert applied.fit.gravity and not without.fit.gravity  # the level of the calibration
+    assert abs(applied.angles.hla_deg - without.angles.hla_deg) > 3.0
+    assert abs(applied.spin.spin_axis_deg - without.spin.spin_axis_deg) > 3.0
+
+
+def test_a_failed_session_calibration_does_not_change_the_direction_check(marked) -> None:
+    """Issue #309: the direction check of the fit (section 8.4) is the only use of the aim in
+    the fit, and an aim error of some degrees does not change it. With an aim error of 90
+    degrees, the status ``ok`` makes the fit reject the shot and the status ``fail`` does
+    not."""
+    without, failed, applied = _with_wrong_calibration(marked[0][0], tilt_deg=0.0, aim_deg=90.0)
+    assert without.fit.ok
+    assert _differences(without, failed) == []
+    assert applied.fit.status == "rejected" and applied.fit.reason == "direction"
