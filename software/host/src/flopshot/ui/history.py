@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -91,6 +92,26 @@ class RecordSummary:
             false_trigger_auto=false_trigger_is_auto(labels),
             tee_text=tee_text(tee),
             tee_detail=tee_detail(tee),
+        )
+
+    @classmethod
+    def from_record(cls, record: Any) -> RecordSummary:
+        """The summary of a record that was read from the disk (a continued session)."""
+        shot = record.kind == "shot"
+        results = ((record.checks or {}) if shot else {}).get("results", [])
+        return cls.from_completed(
+            SimpleNamespace(
+                number=record.number,
+                kind=record.kind,
+                verdict=record.verdict,
+                status=None if shot else record.status,
+                failed=tuple(
+                    r.get("name", "")
+                    for r in results
+                    if isinstance(r, dict) and r.get("pass") is not True and r.get("required")
+                ),
+                record=record,
+            )
         )
 
     def with_labels(self, labels: Any, pending: bool) -> RecordSummary:

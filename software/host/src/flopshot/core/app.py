@@ -23,6 +23,7 @@ The UI reads the camera rings only through the read-only accessors ``latest_fram
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import queue
 import threading
@@ -46,7 +47,9 @@ from flopshot.link.linklog import LinkLog
 from flopshot.link.transport import Transport
 from flopshot.output.integration import OpenGolfSimConfig, ShotAnalyzer
 from flopshot.storage.disk import UsageFunction
-from flopshot.storage.model import SessionInfo, SessionNotes
+from flopshot.storage.model import AppInfo, SessionInfo, SessionNotes
+from flopshot.storage.reader import read_session_info
+from flopshot.storage.recovery import EarlierRecords, read_earlier_records
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
 
@@ -55,7 +58,11 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class SessionParams:
-    """The start-session window (design 10.2): name, players, current values, notes."""
+    """The start-session window (design 10.2): name, players, current values, notes.
+
+    ``continue_folder``: the folder of a session that the app continues (issue #428). Then the
+    session keeps its name, its data root, its players and its notes. A current value that is
+    None is the value of the last record of the session."""
 
     name: str
     data_root: Path | None = None
@@ -67,6 +74,7 @@ class SessionParams:
     #: More fields of session.json at the start of the session (``Session.create``), for
     #: example the synthetic mark of a played session (shot record format section 6.1).
     extra: Mapping[str, Any] = field(default_factory=dict)
+    continue_folder: Path | None = None
 
 
 @dataclass
@@ -150,21 +158,12 @@ class CaptureApp:
         # first shot. The entry point calls flopshot.cameras.prepare_environment() before
         # anything imports cv2.
         warm_up_opencv()
+        earlier: EarlierRecords | None = None
+        if self.params.continue_folder is None:
+            session = self._create_session()
+        else:
+            session, earlier = self._continue_session(self.params.continue_folder)
         p = self.params
-        notes = p.notes
-        if p.ball is not None and notes.ball is None:
-            notes.ball = p.ball
-        players = list(p.players)
-        if p.player is not None and p.player not in players:
-            players.append(p.player)
-        self.session = session = Session.create(
-            p.data_root,
-            p.name,
-            players=players,
-            notes=notes,
-            now=lambda: self.clock.utc_text(self.clock.now_ns()),
-            extra=dict(p.extra) or None,
-        )
         self.link_log = session.open_link_log(self.clock)
         # The arm guard is always on in the app: only the ArmLink of the arm manager can
         # send an arm command (it takes the only arm key of the client).
@@ -209,6 +208,10 @@ class CaptureApp:
             opengolfsim=self._opengolfsim,
             shot_analyzer=self._shot_analyzer,
             live_analysis=self._live_analysis,
+            # The records after a continue name the version of the app that makes them;
+            # session.json keeps the version of the session start.
+            app=None if earlier is None else AppInfo.current(),
+            earlier=earlier,
         )
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long
@@ -221,6 +224,53 @@ class CaptureApp:
         self._pump.start()
         self.link.start()
         return core
+
+    def _utc_now(self) -> str:
+        return self.clock.utc_text(self.clock.now_ns())
+
+    def _create_session(self) -> Session:
+        p = self.params
+        notes = p.notes
+        if p.ball is not None and notes.ball is None:
+            notes.ball = p.ball
+        players = list(p.players)
+        if p.player is not None and p.player not in players:
+            players.append(p.player)
+        self.session = Session.create(
+            p.data_root,
+            p.name,
+            players=players,
+            notes=notes,
+            now=self._utc_now,
+            extra=dict(p.extra) or None,
+        )
+        return self.session
+
+    def _continue_session(self, folder: Path) -> tuple[Session, EarlierRecords]:
+        """Open a session that has no end again (``Session.open``) and read its earlier part.
+        ``params`` then has the values of that session."""
+        p, folder = self.params, Path(folder)
+        if p.extra or read_session_info(folder).synthetic is not None:
+            raise ValueError(
+                f"The session {folder.name} cannot continue: a synthetic session does not "
+                "continue, and the player of a synthetic session needs a new session."
+            )
+        self.session = session = Session.open(folder, now=self._utc_now)
+        earlier = read_earlier_records(folder)
+        info = session.info
+        if p.player is not None and p.player not in info.players:
+            info = session.set_players([*info.players, p.player])
+        self.params = dataclasses.replace(
+            p,
+            name=info.name,
+            data_root=folder.parent,
+            players=list(info.players),
+            notes=info.notes,
+            club=earlier.club if p.club is None else p.club,
+            ball=earlier.ball if p.ball is None else p.ball,
+            player=earlier.player if p.player is None else p.player,
+        )
+        return session, earlier
 
     def _abort_start(self) -> None:
         """The start failed: stop the parts that exist, in the reverse order. The Session is

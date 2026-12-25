@@ -151,6 +151,24 @@ def test_runner_session_in_use_gives_a_clear_text(
     assert cli.IN_USE_TEXT in capsys.readouterr().out
 
 
+def test_runner_continues_a_session_with_no_end(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #428: ``--continue`` uses the folder of the session and makes no new session."""
+    from flopshot.runner import cli
+    from flopshot.storage.session import Session
+
+    session = Session.create(tmp_path / "data", "crashed")
+    session.close()
+    args = ["--sim", "--seconds", "0.3", "--continue", str(session.folder)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    assert "The session continues: it has 0 records." in capsys.readouterr().out
+    data = read_session(session_folder(tmp_path / "data"))
+    assert data.info.end_utc is not None and data.info.name == "crashed"
+    with pytest.raises(SystemExit):
+        cli.main([*args, "--play", str(session.folder)], keys=NoKeys())
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to a child process: POSIX only")
 def test_runner_ctrl_c_twice_still_ends_the_session(tmp_path: Path) -> None:
     """Review core-runtime 4 (reviewer script sigint.py): the second Ctrl+C came during

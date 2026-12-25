@@ -3,6 +3,10 @@
 Name, players, current player, club list, current club, ball type, notes (location, light,
 setup, text). ``session_params()`` gives the ``SessionParams`` of the core; ``clubs()``
 gives the club list of the session (a UI setting: keys 1 to 9, 0 and C use it).
+
+With ``offer_root``, the window shows the sessions of that data root that have no end
+(``ContinueOffer``, issue #428). "Continue the session" closes the window; ``session_params()``
+then gives the parameters that continue it, and the values of the form are not used.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from PySide6.QtWidgets import (
 from flopshot.core.app import SessionParams
 from flopshot.storage.model import SessionNotes
 from flopshot.ui import style
+from flopshot.ui.continue_offer import ContinueOffer
 from flopshot.ui.keys import BALL_TYPES
 from flopshot.ui.preferences import Preferences, split_list
 
@@ -35,12 +40,23 @@ class SessionDialog(QDialog):
         prefs: Preferences,
         data_root: Path | None = None,
         parent: QWidget | None = None,
+        *,
+        offer_root: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("FlopShot: start a session")
         self.setMinimumWidth(560)
         self.data_root = data_root
+        self._prefs = prefs
+        self._continue_params: SessionParams | None = None
         form = QFormLayout(self)
+        #: The sessions with no end, or None without ``offer_root``.
+        self.offer: ContinueOffer | None = None
+        if offer_root is not None:
+            self.offer = ContinueOffer(offer_root, self)
+            self.offer.continue_requested.connect(self._on_continue)
+            self.offer.changed.connect(self._on_offer_changed)
+            form.addRow(self.offer)
         self.name_edit = QLineEdit(prefs.name)
         self.players_edit = QLineEdit(", ".join(prefs.players))
         self.players_edit.setPlaceholderText("Names, separated by commas")
@@ -85,6 +101,7 @@ class SessionDialog(QDialog):
         self._fill_clubs(prefs.club)
         self.players_edit.textChanged.connect(lambda _t: self._fill_players(self.player()))
         self.clubs_edit.textChanged.connect(lambda _t: self._fill_clubs(self.club()))
+        self.name_edit.setFocus()
 
     # ------------------------------------------------------------------ values
 
@@ -133,7 +150,28 @@ class SessionDialog(QDialog):
             return
         self.accept()
 
+    def _on_offer_changed(self) -> None:
+        """The window gets the size for the offer. It must fit a 1366 x 768 screen."""
+        assert self.offer is not None
+        shown = not self.offer.isHidden()
+        self.text_edit.setFixedHeight(40 if shown else 70)
+        self.setMinimumWidth(self.offer.minimumWidth() + 30 if shown else 560)
+        self.adjustSize()
+
+    def _on_continue(self, _folder: Path) -> None:
+        assert self.offer is not None
+        self._continue_params = self.offer.session_params()
+        if self._continue_params is not None:
+            self.accept()
+
+    def done(self, result: int) -> None:
+        if self.offer is not None:
+            self.offer.stop()
+        super().done(result)
+
     def session_params(self) -> SessionParams:
+        if self._continue_params is not None:
+            return self._continue_params
         notes = SessionNotes(
             location=self.location_edit.text().strip(),
             light=self.light_edit.text().strip(),
@@ -151,7 +189,9 @@ class SessionDialog(QDialog):
         )
 
     def preferences(self) -> Preferences:
-        """The values to keep for the next start."""
+        """The values to keep for the next start. A continued session does not change them."""
+        if self._continue_params is not None:
+            return self._prefs
         params = self.session_params()
         return Preferences(
             clubs=self.clubs(),
