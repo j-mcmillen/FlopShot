@@ -42,7 +42,7 @@ import numpy as np
 import pytest
 
 from flopshot.analysis.calibration import ball_radius_range_px
-from flopshot.analysis.detect import ClassicDetector, DetectContext, find_regions
+from flopshot.analysis.detect import ClassicDetector, DetectContext, classic, find_regions
 from flopshot.analysis.types import BallObservation, FrameDetections
 from flopshot.synth import (
     CameraModel,
@@ -940,23 +940,43 @@ def test_the_ball_images_of_a_frame_with_glare_are_found(name: str) -> None:
     assert _rms(err[:, :2]) <= MOVING_LIMIT_PX
 
 
-@pytest.mark.parametrize(("name", "found"), [("club-d05-7i", 3), ("club-d07-dr", 6)])
-def test_the_ball_images_away_from_a_club_head_are_found(name: str, found: int) -> None:
-    # Scenes of the core set of frames with a club head (study profile). The first moving
-    # ball images are at the club head: the detector does not give them as separate balls
-    # (the club step uses that region). The later images are found at the truth. The numbers
-    # are the result of detector 1.5.0 for the two cameras together.
+@pytest.mark.parametrize(("name", "found"), [("club-d05-7i", 8), ("club-d07-dr", 6)])
+def test_the_ball_images_of_a_frame_with_a_club_head_are_found(
+    name: str, found: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Scenes of the core set of frames with a club head (study profile). The first moving ball
+    # images are at the club head. The numbers are the images that detector 1.10.0 gives within
+    # 1 px (radius 0.5 px) for the two cameras together. Detector 1.5.0 to 1.9.0 gave 3 and 6: step
+    # 13 (the light of the club head, issue #327) finds the images at the 7-iron (8 of the 8 that
+    # are separate and wholly inside the frame, the largest error 0.11 px). At the driver it adds
+    # one more image that is 0.9 px to 1.5 px wrong: it is not a part of the smallest number.
+    def false(frame: Frame, balls: tuple[BallObservation, ...]) -> set[BallObservation]:
+        """The observations at no true ball image."""
+        true = [*frame.moving, frame.at_rest]
+        return {
+            b
+            for b in balls
+            if all(
+                math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px) > 0.25 * p.outline_r_px
+                for p in true
+            )
+        }
+
     good = 0
+    given = []
     for frame in core_frames([name]):
         out = _detect(frame)
+        given.append((frame, out.balls))
         assert out.status == "ok"
-        for p in frame.moving:
+        for p in [*frame.moving, frame.at_rest]:
             near = [
-                b
+                (math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px), abs(b.r - p.outline_r_px))
                 for b in out.balls
-                if math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px) <= 1.0
-                and abs(b.r - p.outline_r_px) <= 0.5
             ]
-            good += len(near)
-            assert len(near) <= 1
-    assert good == found
+            assert sum(e <= 0.25 * p.outline_r_px for e, _ in near) <= 1
+            good += p is not frame.at_rest and any(e <= 1.0 and er <= 0.5 for e, er in near)
+    assert good >= found
+    # Step 13 gives no false observation.
+    monkeypatch.setattr(classic, "balls_in_club_light", lambda *a: list(a[3]))
+    for frame, balls in given:
+        assert false(frame, balls) <= false(frame, _detect(frame).balls)
