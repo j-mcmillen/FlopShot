@@ -13,6 +13,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -387,8 +388,12 @@ def test_an_index_of_an_older_program(ci_out: Path, tmp_path: Path) -> None:
     entry["files"] = entry.pop("bytes")
     _write_index(tmp_path, key, entry)
     assert [c.ok for c in verify(tmp_path, load_manifest())] == [True]
-    with pytest.raises(ValueError, match="older program"):
+    # The message tells the steps: the same command alone does not make the session again.
+    steps = f"remove the session folder {re.escape(entry['folder'])} .* same command again"
+    with pytest.raises(ValueError, match=f"older program.*{steps}"):
         update_manifest(tmp_path / "manifest.json", {key: entry})
+    with pytest.raises(ValueError, match=f"spec hash differs.*{steps}"):
+        update_manifest(tmp_path / "manifest.json", {key: {**entry, "spec": "0"}})
     truth = next(folder.rglob("truth.json"))
     truth.write_bytes(truth.read_bytes() + b" ")
     (check,) = verify(tmp_path, load_manifest())

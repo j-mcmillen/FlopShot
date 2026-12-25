@@ -16,7 +16,10 @@ Three hashes (SHA-256) for each session:
 Why ``truth.json`` is rounded (issue #396): NumPy calculates its matrix products with OpenBLAS,
 and OpenBLAS uses different machine code for each type of processor. The last digits of the
 floats of ``truth.json`` are thus not the same on each computer of one platform. The pixels and
-the other files are the same.
+the other files are the same. The rounding hides almost all of these differences, but not each
+one: a value that is very near a rounding limit ((k + 0.5) x 1e-6) can round to the other side.
+Then ``files`` of that session is different on the other type of processor, although ``pixels``
+is the same. The section "Make the shot sets" of the README tells how probable this is.
 
 The renderer uses NumPy functions such as ``sin``, ``exp`` and ``sqrt``. NumPy can use other
 machine code for them on another platform or processor (for example SIMD code on Linux only).
@@ -243,6 +246,16 @@ def load_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any]:
     return data
 
 
+def _make_again(entry: Mapping[str, Any]) -> str:
+    """The steps to make a session again: a run does not write a session again when the index
+    and the output folder have it."""
+    return (
+        f"remove the session folder {entry.get('folder')} from the output folder, then do the "
+        "same command again (do this for each session with this fault, or use a new output "
+        "folder)"
+    )
+
+
 def update_manifest(path: Path, entries: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """Write the manifest: the parts from the code, the ``pixels`` and ``files`` hashes that the
     manifest had (for the sessions that are still in it), then the hashes of ``entries`` (index
@@ -269,11 +282,11 @@ def update_manifest(path: Path, entries: Mapping[str, Mapping[str, Any]]) -> dic
         if e.get("platform") != key:
             raise ValueError(f"{k}: the hashes are from platform {e.get('platform')}, not {key}")
         if e.get("spec") != new["sessions"][k]["spec"]:
-            raise ValueError(f"{k}: the spec hash differs from the code: make the session again")
+            raise ValueError(f"{k}: the spec hash differs from the code: {_make_again(e)}")
         if "bytes" not in e:
             raise ValueError(
                 f"{k}: the index entry is from an older program, its files hash has another "
-                "definition: make the session again"
+                f"definition: {_make_again(e)}"
             )
         for field in ("pixels", "files"):
             new["sessions"][k].setdefault(field, {})[key] = e[field]
