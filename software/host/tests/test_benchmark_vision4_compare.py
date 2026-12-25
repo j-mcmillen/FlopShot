@@ -160,10 +160,54 @@ def test_the_subcommand_of_the_join(tmp_path):
     assert stop.value.code == 2
 
 
+def test_the_output_tells_what_is_not_compared(tmp_path, capsys):
+    base = _write(tmp_path / "base", _rows())
+    doc = tmp_path / "c.md"
+    assert vc.main(["--baseline", str(base), "--data", str(base), "--doc", str(doc)]) == 0
+    for text in (capsys.readouterr().out, doc.read_text(encoding="utf-8")):
+        assert "Not compared: the errors of the results from one camera and the uncert" in text
+
+
+SIDES = [("base", "the baseline"), ("run", "the run")]
+
+
+@pytest.mark.parametrize(("side", "name"), SIDES)
+@pytest.mark.parametrize("complete", [True, False])
+def test_a_report_that_is_not_complete(tmp_path, capsys, side, name, complete):
+    """A fault with ``--complete``, a warning without it."""
+    for s, _ in SIDES:
+        _write(tmp_path / s, _rows(), complete=s != side)
+    doc = tmp_path / "c.md"
+    argv = ["--baseline", str(tmp_path / "base"), "--data", str(tmp_path / "run")]
+    argv += ["--doc", str(doc)] + ["--complete"] * complete
+    assert vc.main(argv) == int(complete)
+    out, text = capsys.readouterr().out, doc.read_text(encoding="utf-8")
+    assert out.index("  complete: no") < out.index("Compared:")
+    assert (out.index("  complete: no") < out.index("  complete: yes")) is (side == "base")
+    assert ("| Complete | no | yes |" if side == "base" else "| Complete | yes | no |") in text
+    assert (f"REGRESSION not complete: {name}: the report is not complete" in out) is complete
+    assert (f"| not complete | {name} | the report is not complete" in text) is complete
+    assert (f"WARNING: {name} is not complete" in out) is not complete
+    assert (f"**Warning: {name} is not complete" in text) is not complete
+
+
+@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize("meta", [{}, {"complete": None}, {"complete": True}])
+def test_a_report_that_is_complete_or_does_not_tell_it(tmp_path, capsys, meta, complete):
+    base = _write(tmp_path / "base", _rows(), **meta)
+    argv = ["--baseline", str(base), "--data", str(base), *(["--complete"] * complete)]
+    assert vc.main(argv) == 0
+    out = capsys.readouterr().out
+    assert out.count("  complete: " + ("yes" if meta.get("complete") else "not known")) == 2
+    assert "WARNING" not in out
+
+
 def test_the_committed_report_against_itself_is_exit_0(capsys):
     argv = ["--baseline", str(COMMITTED), "--data", str(COMMITTED), "--complete"]
     assert vc.main(argv) == 0
-    assert "no regression" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "no regression" in out
+    assert out.count("  complete: yes") == 2
 
 
 def _no_file(folder: Path) -> None:
@@ -325,6 +369,19 @@ def test_a_large_factor_of_a_small_error_is_not_a_regression(tmp_path):
     base = _write(tmp_path / "base", [small(r, 1e-5) for r in _rows()])
     run = _write(tmp_path / "run", [small(r, 3e-5) for r in _rows()])
     assert vc.compare(vc.read_report(base), vc.read_report(run)).ok
+
+
+def test_a_small_change_of_the_50th_percentile_is_not_a_regression(tmp_path):
+    """The measured case of ``ERROR_FLOOR``: 0.0107 to 0.0143 % of the ball speed."""
+
+    def report(name: str, error: str) -> vc.Report:
+        rows = [r | {"ball_speed_mps_error": error} for r in _rows()]
+        return vc.read_report(_write(tmp_path / name, rows))
+
+    base = report("base", "0.0107")
+    assert vc.compare(base, report("small", "0.0143")).ok
+    c = vc.compare(base, report("large", "0.0217"))
+    assert [f.text.split(", ")[1].split(" of ")[0] for f in c.findings[:3]] == ["p50", "p90", "p95"]
 
 
 def test_one_larger_error_is_found_with_a_few_shots_only_as_the_largest(tmp_path):

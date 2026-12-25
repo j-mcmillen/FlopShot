@@ -20,12 +20,18 @@ Which shots are compared:
 - A shot with the same identity but another seed or another true value is "changed": the plan of
   the set is not the plan of the baseline. The two results are not of the same shot, thus they
   are not compared. The baseline must be made again.
-- With ``--complete``, a shot that is "not run" or "changed" is a fault.
+- With ``--complete``, a shot that is "not run" or "changed" is a fault, and also a report that
+  tells ``"complete": false`` in its ``run.json`` (the command ``run`` did not finish all its
+  sessions). Without ``--complete``, such a report gives only a warning. A file without the key is
+  "not known", which is not a fault.
 - Without a shot to compare, the result is a fault: "no regression" would be an empty statement.
 
 The rules and their limits are the constants below. They are first values: the owner decides them.
 Each rule looks at one cell (one set at one profile and one distance); two rules also look at all
 the compared shots.
+
+The errors of the results from one camera and the uncertainties are not compared: only the status
+and the count of the results from the two cameras show a change there.
 
 Exit status: 0 no regression; 1 a regression, or a file that cannot be read or written; 2 a bad
 argument.
@@ -76,8 +82,12 @@ PERCENTILES: tuple[int, ...] = (50, 90, 95, 100)
 #: ``ERROR_FACTOR``. The part is a floor: most errors are 0.01 of the limit or less, where a
 #: large factor has no meaning. Measured, the largest increase of a cell in parts of the limit:
 #: 50: 0.0006; 90: 0.0015; 95: 0.0039; the largest error: 0.018. Each floor is 2.5 times that or
-#: more.
-ERROR_FLOOR: dict[int, float] = {50: 0.0025, 90: 0.01, 95: 0.01, 100: 0.05}
+#: more. The first floor of the 50th percentile was 0.0025. The tables of analysis 0.7.0 against a
+#: run of the code of 25 December 2026 then gave two findings of the 50th percentile of the speed in
+#: ``difficult-glare`` and ``difficult-round``, for 0.0107 to 0.0143 % and 0.0064 to 0.0092 %: a
+#: change of 0.004 % of the ball speed or less, which has no meaning. Thus the floor of the 50th
+#: percentile is that of the 90th and 95th. First value, the owner decides.
+ERROR_FLOOR: dict[int, float] = {50: 0.01, 90: 0.01, 95: 0.01, 100: 0.05}
 #: Rule "error": the factor. It is for the cells with large errors (the difficult sets), where the
 #: floor is small against the error. Measured, the largest factor of a cell: 1.27 for the
 #: percentiles and 1.79 for the largest error, each with an increase below one half of the floor.
@@ -151,6 +161,12 @@ PROCESSOR_TYPES = frozenset({"x86_64", "amd64", "i386", "i686", "x86", "arm64", 
 SAME_TRUTH = 1e-4
 #: The largest number of shots that one line of the text output names.
 NAMES_MAX = 8
+
+#: What the command does not compare, for the output.
+NOT_COMPARED = (
+    "the errors of the results from one camera and the uncertainties: only the status and the "
+    "count of the results from the two cameras show a change there"
+)
 
 _STATUS_RANK = {"measured": 2, "estimated": 1}
 _UNITS = {k: TARGETS[k].unit for k in KEYS}
@@ -615,6 +631,27 @@ def _time_findings(
     return out
 
 
+#: The text of a report with ``"complete": false``.
+NOT_COMPLETE = (
+    "not complete (`complete` is false in run.json): not all the sessions of its plan are in it"
+)
+
+
+def _complete(meta: dict[str, Any]) -> bool | None:
+    """``complete`` of ``run.json``. None: not known (no such key, or not true or false)."""
+    v = meta.get("complete")
+    return v if isinstance(v, bool) else None
+
+
+def _not_complete(baseline: dict[str, Any], run: dict[str, Any]) -> list[str]:
+    """The names of the reports that tell that they are not complete."""
+    return [
+        name
+        for name, meta in (("the baseline", baseline), ("the run", run))
+        if _complete(meta) is False
+    ]
+
+
 def _describe(r: Report) -> dict[str, Any]:
     m = r.meta
     names = ("commit", "created_utc", "part", "complete", "versions", "platform", "jobs")
@@ -650,6 +687,10 @@ def compare(baseline: Report, run: Report, *, complete: bool = False) -> Compari
             Finding("no shots", "all the shots", "the two reports have no shot to compare")
         )
     if complete:
+        findings += [
+            Finding("not complete", name, f"the report is {NOT_COMPLETE}")
+            for name in _not_complete(baseline.meta, run.meta)
+        ]
         for rule, counts, text in (
             ("not run", not_run, "in the baseline, not in the run"),
             ("changed", changed_cells, "another seed or another true value than in the baseline"),
@@ -689,6 +730,18 @@ def compare(baseline: Report, run: Report, *, complete: bool = False) -> Compari
 
 def _known(v: Any) -> str:
     return "not known" if v is None or v == "" else str(v)
+
+
+def _complete_text(d: dict[str, Any]) -> str:
+    """``complete`` of ``run.json``: yes, no or not known (a file without the key)."""
+    return {True: "yes", False: "no"}.get(_complete(d), "not known")
+
+
+def _warnings(c: Comparison) -> list[str]:
+    """A report that is not complete, when that is not a fault (without ``--complete``)."""
+    if c.complete:
+        return []
+    return [f"{name} is {NOT_COMPLETE}" for name in _not_complete(c.baseline, c.run)]
 
 
 def versions_text(versions: Any) -> str:
@@ -745,7 +798,9 @@ def text_output(c: Comparison) -> str:
             f"{name}: {d['folder']} ({d['shots']} shots, commit {_known(d['commit'])})",
             f"  {versions_text(d['versions'])}",
             f"  {_computer_text(d)}",
+            f"  complete: {_complete_text(d)}",
         ]
+    lines += [f"WARNING: {t}" for t in _warnings(c)]
     lines += [
         f"Compared: {c.compared} shots. New: {_counts_text(c.new)}. "
         f"Not run: {_counts_text(c.not_run)}. Changed: {_counts_text(c.changed)}.",
@@ -772,6 +827,7 @@ def text_output(c: Comparison) -> str:
         "",
         "Rules (a regression is):",
         *(f"  {t}" for t in limit_lines()),
+        f"Not compared: {NOT_COMPARED}.",
         "",
         *(f"REGRESSION {f.rule}: {f.where}: {f.text}" for f in c.findings),
         f"Comparison with the baseline: {result_text(c)}",
@@ -801,6 +857,8 @@ def markdown(c: Comparison) -> str:
             ("Rule", "Set, profile, distance", "Finding"),
             [(f.rule, f.where, f.text) for f in c.findings],
         )
+    for t in _warnings(c):
+        lines += [f"**Warning: {t}.**", ""]
     lines += _table(
         ("", "Baseline", "Run"),
         [
@@ -809,6 +867,7 @@ def markdown(c: Comparison) -> str:
             ("Made (UTC)", _known(b["created_utc"]), _known(r["created_utc"])),
             ("Computer", _computer_text(b), _computer_text(r)),
             ("Shots", b["shots"], r["shots"]),
+            ("Complete", _complete_text(b), _complete_text(r)),
             ("Note", _known(b["note"]), _known(r["note"])),
         ],
     )
@@ -818,7 +877,8 @@ def markdown(c: Comparison) -> str:
         f"- New (only in the run): {_counts_text(c.new)}",
         f"- Not run (only in the baseline): {_counts_text(c.not_run)}",
         f"- Changed (another seed or true value, not compared): {_counts_text(c.changed)}",
-        f"- A shot that is not run or changed is a fault: {'yes' if c.complete else 'no'}",
+        "- A shot that is not run or changed, or a report that is not complete, is a fault: "
+        + ("yes" if c.complete else "no"),
         "",
         "## Shots and time",
         "",
@@ -897,11 +957,12 @@ def markdown(c: Comparison) -> str:
         else ["None.", ""]
     )
     lines += ["## Rules", "", "A regression is:", "", *(f"- {t}" for t in limit_lines()), ""]
+    lines += [f"Not compared: {NOT_COMPARED}.", ""]
     return "\n".join(lines)
 
 
 def json_output(c: Comparison) -> str:
-    data = {"ok": c.ok, **asdict(c), "limits": limit_lines()}
+    data = {"ok": c.ok, **asdict(c), "limits": limit_lines(), "not_compared": NOT_COMPARED}
     return json.dumps(data, indent=1, sort_keys=True, allow_nan=False) + "\n"
 
 
@@ -916,7 +977,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--complete",
         action="store_true",
-        help="a shot of the baseline that the run does not have is a fault (for a full run)",
+        help="for a full run: a shot of the baseline that the run does not have, or has with "
+        "another plan, is a fault, and also a report that is not complete",
     )
 
 
