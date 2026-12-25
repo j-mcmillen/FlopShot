@@ -5,6 +5,7 @@
  * States: IDLE, READY, TRIGGERED, WAIT_SHUTTER, FLASH, COLLECT, SEND, LOCKOUT.
  * The sequencer arms and flashes ONLY through strobe_arm(), strobe_disarm() and strobe_flash() (rule H1).
  * 0.4.0: the command 'ready' extends a running normal arm ONLY through strobe_extend() (section 7.4).
+ * 0.7.0: 'ready extend' only extends. It never starts an arm session (section 10).
  * 0.5.0: the watch frames give a watch flash ONLY through strobe_watch_flash() (R11, section 8.2). The ball gate
  * (R12) and the watch frames (R13) are in this module; their decisions are in watch_logic.c.
  *
