@@ -13,6 +13,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ from flopshot.synth.sets import plan as plans
 from flopshot.synth.sets.build import INDEX_FILE, moved_geometry, session_spec, set_label, write_job
 from flopshot.synth.sets.clubs import CLUB_DATA, CLUB_GROUPS
 from flopshot.synth.sets.manifest import (
+    TRUTH_DECIMALS,
+    bytes_digest,
     canonical,
     environment,
     files_digest,
@@ -36,6 +39,8 @@ from flopshot.synth.sets.manifest import (
     platform_key,
     read_json,
     spec_digest,
+    update_manifest,
+    verify,
 )
 from flopshot.synth.sets.profiles import (
     DEFAULT_PROFILE,
@@ -240,6 +245,7 @@ def test_each_ci_set_twice_gives_the_same_bytes(ci_out: Path, tmp_path: Path) ->
         session = write_job(job, again)
         first = ci_out / index[job.key]["folder"]
         assert files_digest(session.folder) == index[job.key]["files"]
+        assert bytes_digest(session.folder) == index[job.key]["bytes"]
         for p in sorted(first.rglob("*")):
             if p.is_file() and p.name != "session.lock":
                 assert (session.folder / p.relative_to(first)).read_bytes() == p.read_bytes()
@@ -300,6 +306,105 @@ def test_verify_passes_and_finds_a_changed_file(ci_out: Path, tmp_path: Path, ca
     text = capsys.readouterr().out
     assert "FAIL ci/study/chips/0.60m/chips-0.60m-study" in text
     assert "the files changed after the run" in text
+
+
+def _hash_folder(root: Path, truth: Any, *, image: bytes = b"PNG") -> Path:
+    """A folder with one record: a ``truth.json`` (JSON data, or bytes) and one other file."""
+    folder = root / "0001"
+    folder.mkdir(parents=True)
+    raw = truth if isinstance(truth, bytes) else json.dumps(truth, indent=1).encode()
+    (folder / "truth.json").write_bytes(raw)
+    (folder / "a.png").write_bytes(image)
+    return root
+
+
+def test_the_files_hash_uses_the_rounded_floats_of_truth_json(tmp_path: Path) -> None:
+    """Issue #396: the last digits of the floats of ``truth.json`` depend on the processor.
+    ``files`` does not change for them, and it changes for each true difference."""
+    assert TRUTH_DECIMALS == 6
+
+    def truth(d: float = 0.0, zero: float = 0.0, count: int = 3) -> dict[str, Any]:
+        return {"count": count, "none": None, "m": [[0.123456789 + d, zero], [1.5 - d, 1280.25]]}
+
+    first = _hash_folder(tmp_path / "first", truth())
+    files = files_digest(first)
+    small = _hash_folder(tmp_path / "small", truth(1e-12))
+    assert (small / "0001/truth.json").read_bytes() != (first / "0001/truth.json").read_bytes()
+    assert files_digest(small) == files and bytes_digest(small) != bytes_digest(first)
+    minus = _hash_folder(tmp_path / "minus", truth(zero=-0.0))
+    assert b"-0.0" in (minus / "0001/truth.json").read_bytes()
+    assert files_digest(minus) == files
+    # A very small negative value also becomes 0.
+    assert files_digest(_hash_folder(tmp_path / "tiny", truth(zero=-1e-12))) == files
+
+    others = {
+        "float": _hash_folder(tmp_path / "float", truth(1e-5)),
+        "integer": _hash_folder(tmp_path / "integer", truth(count=4)),
+        "image": _hash_folder(tmp_path / "image", truth(), image=b"PNH"),
+    }
+    # Only truth.json is rounded: the same small difference in another JSON file counts.
+    for name, d in (("shot", 0.0), ("shot-small", 1e-12)):
+        others[name] = _hash_folder(tmp_path / name, truth())
+        (others[name] / "0001" / "shot.json").write_text(json.dumps(truth(d)), encoding="utf-8")
+    hashes = {files, *(files_digest(p) for p in others.values())}
+    assert len(hashes) == len(others) + 1
+
+
+@pytest.mark.parametrize("raw", [b"{", b"\xff\xfe\xff", b'{"a": NaN}', b""])
+def test_a_truth_json_that_is_not_valid_gives_a_clear_message(tmp_path: Path, raw: bytes) -> None:
+    folder = _hash_folder(tmp_path / "bad", raw)
+    with pytest.raises(ValueError, match=r"0001/truth\.json is not valid JSON"):
+        files_digest(folder)
+
+
+def _one_session(ci_out: Path, out: Path) -> tuple[str, dict[str, Any], Path]:
+    """A copy of one session of ``ci_out`` with its index: the key, the entry and the folder."""
+    key = "ci/study/chips/0.60m/chips-0.60m-study"
+    entry = dict(_index(ci_out)[key])
+    shutil.copytree(ci_out / entry["folder"], out / entry["folder"])
+    _write_index(out, key, entry)
+    return key, entry, out / entry["folder"]
+
+
+def _write_index(out: Path, key: str, entry: dict[str, Any]) -> None:
+    (out / INDEX_FILE).write_text(json.dumps({"sessions": {key: entry}}), encoding="utf-8")
+
+
+def test_verify_continues_after_a_truth_json_that_is_not_valid(
+    ci_out: Path, tmp_path: Path
+) -> None:
+    _, _, folder = _one_session(ci_out, tmp_path)
+    next(folder.rglob("truth.json")).write_bytes(b"{")
+    (check,) = verify(tmp_path, load_manifest())
+    assert not check.ok
+    assert "the files changed after the run (index)" in check.lines
+    assert "truth.json is not valid JSON" in check.lines[-1]
+
+
+def test_an_index_of_an_older_program(ci_out: Path, tmp_path: Path) -> None:
+    """An entry without ``bytes`` has the exact bytes in ``files``: ``--verify`` can check it,
+    and its hashes do not go into the manifest."""
+    key, entry, folder = _one_session(ci_out, tmp_path)
+    entry["files"] = entry.pop("bytes")
+    _write_index(tmp_path, key, entry)
+    assert [c.ok for c in verify(tmp_path, load_manifest())] == [True]
+    # The message tells the steps: the same command alone does not make the session again.
+    steps = f"remove the session folder {re.escape(entry['folder'])} .* same command again"
+    with pytest.raises(ValueError, match=f"older program.*{steps}"):
+        update_manifest(tmp_path / "manifest.json", {key: entry})
+    with pytest.raises(ValueError, match=f"spec hash differs.*{steps}"):
+        update_manifest(tmp_path / "manifest.json", {key: {**entry, "spec": "0"}})
+    truth = next(folder.rglob("truth.json"))
+    truth.write_bytes(truth.read_bytes() + b" ")
+    (check,) = verify(tmp_path, load_manifest())
+    assert not check.ok and "the files changed after the run (index)" in check.lines
+
+
+def test_a_manifest_of_format_version_1_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps({**load_manifest(), "format_version": 1}), encoding="utf-8")
+    with pytest.raises(ValueError, match="flopshot-shot-sets 1"):
+        load_manifest(path)
 
 
 def test_a_second_run_does_not_write_the_sessions_again(ci_out: Path, capsys) -> None:
