@@ -12,10 +12,23 @@ trigger the cameras too, with the tag "lit" or "unlit"; a shot frame has the tag
 With ``player`` (a ``flopshot.sim.play.SessionPlayer``, task V2-T7) the simulated controller
 plays the records of a synthetic session, and the test cameras give the frames of that
 session (``PlayedImages``): the stored image of the record at the camera trigger of each
-played shot, and the watch frames that the player made from ``truth.json``. The calibration
-frames of the player come at ``SimSetup.trigger_calibration``. This trigger is only an
-interface: no part of the app calls it, thus the session calibration of the app does not get
-these frames.
+played shot, and the watch frames that the player made from ``truth.json``.
+
+The command ``calframes`` of the simulated controller (protocol 6, issue #132) triggers the
+test cameras too, one time for each calibration frame that the controller triggers
+(``calibration_tag``). The image of a calibration frame:
+
+- A ``player`` with calibration frames (``calibration_frames`` more than 0): the calibration
+  frame of the player with the index of the frame in the command, modulo the number of frames
+  of the player. A command has the indexes 0 to 7. Thus with fewer frames in the player they
+  come again, and with more than 8 frames the last ones do not come.
+- A ``player`` without calibration frames: a dark image.
+- ``tee_scene``: the scene with light (the light of stream mode): the ball at its place, or no
+  ball.
+- The default images: the three bright balls, as for each other trigger.
+
+The image does not depend on the flashes of the frame: the hook comes at the camera trigger,
+before the controller knows if the flashes occur (``flash_error`` of the ``calframe`` record).
 """
 
 from __future__ import annotations
@@ -50,21 +63,6 @@ class SimSetup:
     def cameras(self) -> dict[str, CameraSetup]:
         return {c: CameraSetup(layer, "trigger") for c, layer in self.layers.items()}
 
-    def trigger_calibration(self, index: int) -> bool:
-        """One camera trigger of the two test cameras for calibration frame ``index`` of the
-        player (NOT A FIRMWARE FUNCTION: the firmware has no calibration flash command yet,
-        Vision 3). The cameras must be open in trigger mode. False if a camera did not take
-        the trigger, or if the player has no calibration frame ``index``."""
-        from flopshot.sim.play import CalibrationTag
-
-        player = self.player
-        if player is None or not 0 <= index < len(player.calibration):
-            return False
-        tag = CalibrationTag(index)
-        layers = list(self.layers.values())
-        at = layers[0].clock()
-        return all([layer.trigger(at, tag) for layer in layers])
-
     def close(self) -> None:
         self.server.close()
 
@@ -75,6 +73,20 @@ def ball_images(y: int) -> SyntheticImages:
 
 #: The ball of the tee scene in the image of camera A and of camera B (pixels).
 TEE_BALL = {"a": (640.0, 520.0), "b": (600.0, 500.0)}
+
+
+#: The tag of a camera trigger for a calibration frame when no player has an image for it.
+CALIBRATION_TAG = "calibration"
+
+
+def calibration_tag(player: Any, index: int) -> Any:
+    """The tag of the camera trigger of calibration frame ``index`` of a command ``calframes``.
+    The module text tells which image each source gives for it."""
+    from flopshot.sim.play import CalibrationTag
+
+    if player is not None and player.calibration:
+        return CalibrationTag(index % len(player.calibration))
+    return CALIBRATION_TAG
 
 
 def make_sim_setup(
@@ -112,6 +124,9 @@ def make_sim_setup(
     server.controller.on_camera_trigger = lambda c_us: hook(clock.to_perf_ns(c_us), "shot")
     server.controller.on_watch_frame = lambda c_us, lit: hook(
         clock.to_perf_ns(c_us), "lit" if lit else "unlit"
+    )
+    server.controller.on_cal_frame = lambda c_us, index, _cal: hook(
+        clock.to_perf_ns(c_us), calibration_tag(player, index)
     )
     server.start()
     return SimSetup(server, layers, scenes, player)

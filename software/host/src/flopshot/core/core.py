@@ -59,6 +59,7 @@ from flopshot.core.analysis import (
 from flopshot.core.arm import (
     GATE_OPEN_TIMEOUT_S,
     GATE_TAGS,
+    TAG_CAL_FRAMES,
     ArmManager,
     ArmPrep,
     check_arm_time,
@@ -101,6 +102,8 @@ from flopshot.link.client import (
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import (
     Ack,
+    Cal,
+    CalFrame,
     Dump,
     DumpDet,
     DumpEnd,
@@ -312,6 +315,8 @@ class Core:
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
         self._shown_warnings: set[tuple[str, int | None, str]] = set()
+        # The records (kind, number) whose folder rename waits in the storage writer.
+        self._waiting_renames: set[tuple[str, int | None]] = set()
         self.current = current or Current()
 
         # Controller state
@@ -513,6 +518,7 @@ class Core:
             self._last_trigger_frame_ns = self.clock.now_ns()
             if self.tee.runs:
                 self.tee.collect()
+            self.calibration.poll()  # the calibration frames (never a watch frame)
             self.assembly.try_complete()
         elif isinstance(item, FrameExpired):
             self._on_expired(item.frame)
@@ -585,6 +591,7 @@ class Core:
             self.dumps.on_tick(now)
             self.arm.on_tick(now)
             self.tee.on_tick(now)
+            self.calibration.poll()
             self._preview_mode_after_record()
             self.controls.on_tick()
             self._check_stale(now)
@@ -870,6 +877,14 @@ class Core:
             return "Session calibration is active: remove the fixture."
         return self.tee.may_open()
 
+    def calibration_frames_reason(self, at_send: bool) -> str:
+        """For the arm manager (any thread): why no calibration frames can go now."""
+        if self.record_in_progress():
+            return "A shot record is in progress."
+        if at_send and not self.calibration.frames_wanted:
+            return "No session calibration waits for calibration frames."
+        return self.tee.calibration_frames_reason(at_send)
+
     def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
         self.calibration.on_lit_watch_images(lit_images)
 
@@ -945,6 +960,10 @@ class Core:
             self.tee.on_watch(item.t_ns, rec)
             # The watch lines go into link.txt of a calibration record (format section 6.5).
             self.calibration.on_link_line(item.t_ns, item.line, rec)
+        elif isinstance(rec, Cal | CalFrame):
+            self.tee.on_cal(item.t_ns, rec)
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
+            self.calibration.on_cal(rec)
         elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
             self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Ack):
@@ -998,6 +1017,7 @@ class Core:
         self._retry_restore()
         self.arm.on_link()
         self.tee.on_link()
+        self.calibration.on_controller()
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
@@ -1038,6 +1058,7 @@ class Core:
         self.dumps.finish(f"the link was lost: {item.reason}")
         self.arm.on_link()
         self.tee.on_link()
+        self.calibration.on_controller()
 
     def _warn_silent(self, text: str) -> None:
         """A warning of the time without an answer: each text one time until ``LinkReady``."""
@@ -1144,6 +1165,7 @@ class Core:
             self._submit_restore(dict(self.session_settings), attempt=1)
         else:
             self._link_job("get_initial", "get")
+        self.calibration.on_controller()
         # 6. Tell the user.
         self.emit(out.ControllerRestarted(item.t_ns, self.boot, item.new_boot, RESTART_TEXT))
         self.warn("controller", RESTART_TEXT)
@@ -1157,6 +1179,8 @@ class Core:
             self.tee.on_gate_job(done)
         elif tag in ARM_TAGS:
             self.arm.on_job(done)
+            if tag == TAG_CAL_FRAMES:
+                self.calibration.on_command_done(done)
             self.tee.sync_arm()  # a stop ack ends the arm also without a state record
         elif tag in TEE_TAGS:
             self.tee.on_job(done)
@@ -1347,8 +1371,10 @@ class Core:
     def _on_written(self, result: WriteResult) -> None:
         """A result of the storage writer. A record can give two results: ``RENAME_PENDING``
         (the data is safe in the ``.partial`` folder; the writer tries the rename again), then
-        ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``."""
+        ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``: until
+        then it gets no live analysis and no output. The next records do not wait for it."""
         self._show_warnings(result)
+        self._note_rename(result)
         if result.kind == "task" and self.reference.on_task(result):
             return
         if result.kind == "task" and task_number(result.name) is not None:
@@ -1594,6 +1620,24 @@ class Core:
         except Exception as exc:
             log.exception("core: OpenGolfSim analysis read failed")
             self.warn("opengolfsim", f"OpenGolfSim analysis read failed for record {number}: {exc}")
+
+    def _note_rename(self, result: WriteResult) -> None:
+        """Tell when the refused rename of a record folder is done (issue #433). The warning of
+        the refused rename comes from the writer (``_show_warnings``)."""
+        if result.kind == "task":  # a change of labels.json that waits for the same rename
+            return
+        key = (result.kind, result.number)
+        if result.state is WriteState.RENAME_PENDING:
+            self._waiting_renames.add(key)
+        elif key in self._waiting_renames:
+            self._waiting_renames.discard(key)
+            if result.ok and result.path is not None:
+                what = "calibration" if result.kind == names.CALIBRATION_KIND else "record"
+                self.info(
+                    "storage",
+                    f"{what} {result.number}: the rename to {result.path.name} is done, "
+                    f"{result.seconds:.1f} s after the start of the write",
+                )
 
     def _show_warnings(self, result: WriteResult) -> None:
         """The problems of a record that was written all the same (each one once)."""
@@ -2192,6 +2236,7 @@ class Core:
         # The ArmLink does not wait for a 'ball present' on its way (its ack can take seconds):
         # then 'stop' goes at once, and again after it.
         gate_busy = self.arm.shutdown()
+        self.calibration.poll()  # calibration frames that run: their session calibration ends
         self._drop_link_jobs()
         # A shot that the stop ends still sends its records: take them during a short grace
         # time.

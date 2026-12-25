@@ -4,8 +4,8 @@
  * Specification: software/docs/hardware-interface.md, section 5.1 (microphone) and section 6 (radar):
  * ignore the trigger from the start of each flash to approximately 1.5 ms after it.
  *
- * Every caller of strobe_flash(), strobe_watch_flash(), strobe_hold_test() and strobe_flash_test() calls
- * blank_begin() immediately before and blank_end_after_strobe() immediately after.
+ * Every caller of strobe_flash(), strobe_watch_flash(), strobe_cal_flash() (0.8.0), strobe_hold_test() and
+ * strobe_flash_test() calls blank_begin() immediately before and blank_end_after_strobe() immediately after.
  *
  * Radar detector (as 0.5.0): one window from blank_begin() to the end of the last flash plus BLANK_AFTER_FLASH_US.
  * The window is open-ended while the flash call runs. blank_overlaps() gives it.
@@ -14,10 +14,10 @@
  * - blank_begin(after_us, false): the whole form, as the radar window but with the time after_us (the setting
  *   mic_blank_after_us) and without the merge of BLANK_MERGE_US. The watch flash, the hold test, the flash test and
  *   the console command 'flash' use it.
- * - blank_begin(after_us, true): the per-flash form for the flashes of a shot. strobe_flash() calls
- *   blank_seq_start() immediately before the RMT starts. From then on, the microphone is blanked only near each
- *   flash. Until then (the wait for the mutex of the strobe module), and if strobe_flash() refuses, the microphone
- *   is blanked as in the whole form.
+ * - blank_begin(after_us, true): the per-flash form for the flashes of a shot and of a calibration frame (0.8.0).
+ *   strobe_flash() calls blank_seq_start() immediately before the RMT starts. From then on, the microphone is
+ *   blanked only near each flash. Until then (the wait for the mutex of the strobe module), and if strobe_flash()
+ *   refuses, the microphone is blanked as in the whole form.
  * 0.6.1: the setting mic_blank. blank_begin(false, ...) opens the radar window only: the microphone is not blanked
  * by this flash call (a blank of a call before it stays until its end). If the call overlaps a call with mic_blank 1,
  * the first blank_end_after_strobe() of the two calls ends that blank (blank_mic_end_call() in blank_logic.h).

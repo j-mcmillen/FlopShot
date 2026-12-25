@@ -39,9 +39,8 @@ format section 13.1). The player makes them again from ``truth.json`` of each re
   lock-out, capture-app-design.md section 7.3). Then the ball of the next record is on the
   tee. After the last record there is no ball.
 - Calibration frames (option ``calibration_frames``): the test cameras give frame ``k`` for a
-  camera trigger with the tag ``CalibrationTag(k)`` (``SimSetup.trigger_calibration``). This
-  trigger is only an interface: no part of the app calls it, thus the session calibration of
-  the app does not get these frames.
+  camera trigger with the tag ``CalibrationTag(k)``. The triggers come from the command
+  ``calframes`` of the simulated controller (protocol 6; ``flopshot.runner.simulate``).
 
 Spacing: the time between two triggers is that of the source session divided by ``speed``,
 or ``every_s`` if it is given. The first shot is due ``first_s`` after the first moment when

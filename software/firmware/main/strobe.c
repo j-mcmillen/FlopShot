@@ -3,8 +3,8 @@
  *
  * This is safety-related code. A fault that keeps the emitters on is an eye hazard.
  * The hardware has its own limiter (about 47 us per flash, about 300 us hold-off, ARM gate), but this module
- * must be correct on its own. Each rule R1 to R11 (README.md, "Strobe rules in the firmware") is marked where
- * it is enforced (R11, the watch flash, since 0.5.0).
+ * must be correct on its own. Each rule R1 to R11 and R14 (README.md, "Strobe rules in the firmware") is marked where
+ * it is enforced (R11, the watch flash, since 0.5.0; R14, the calibration flashes, since 0.8.0).
  *
  * Structure
  * - One mutex (s_lock) protects all state. Every public function takes it. A flash sequence holds it from start
@@ -16,6 +16,9 @@
  *   s_deadline_us and s_last_user_us only, under the mutex, and never a pin.
  * - 0.5.0: strobe_watch_flash() gives one watch flash (R11, controller-link.md section 8.2). It is the only new
  *   function that can flash. The decision is strobe_check_watch_flash() (strobe_logic.c), under the mutex.
+ * - 0.8.0: strobe_cal_flash() gives the flashes of one calibration frame (R14, controller-link.md section 11.2). It
+ *   is the only new function that can flash. The decision is strobe_check_cal_flash() (strobe_logic.c), under the
+ *   mutex. The start times of R14 are never cleared: a disarm and a new arm do not give a new budget.
  * - The pulses come from the RMT peripheral (hardware timing), not from software delays (R2, R3).
  *
  * R10: how GPIO8 stays low outside a commanded pulse
@@ -107,6 +110,10 @@ static char s_fault_msg[320];               /* 0.4.0: the last message that the 
 static volatile uint32_t s_fault_count;     /* 0.4.0: written with s_lock held; read without it */
 static bool s_any_watch;                    /* R11, 0.5.0: true after the first watch flash */
 static int64_t s_last_watch_us;             /* R11, 0.5.0: start of the last watch flash (estimate, never early) */
+/* R14, 0.8.0: the start times of the last calibration sequences (estimates, never early), the newest last. Nothing
+ * clears them: not a disarm, not a fault, not an arm. Only a restart of the controller does. */
+static int64_t s_cal_start_us[STROBE_CAL_WINDOW_MAX];
+static uint32_t s_cal_n;
 static const char *s_log_what;              /* review F2: an error to log after s_lock is released, or NULL */
 static esp_err_t s_log_err;
 
@@ -396,6 +403,9 @@ _Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600,
                "strobe_check_arm_time: the text names 1 s to 600 s; strobe_check_extend: the text names 1 s");
 _Static_assert(STROBE_AUTO_LIMIT_MAX_S == 3600, "strobe_check_extend: the text names 3600 s");
 _Static_assert(STROBE_WATCH_PERIOD_MIN_US == 100000, "strobe_check_watch_flash: the text names 100 ms");
+_Static_assert(STROBE_CAL_PERIOD_MIN_US == 250000, "strobe_check_cal_flash: the text names 250 ms");
+_Static_assert(STROBE_CAL_WINDOW_MAX == 16 && STROBE_CAL_WINDOW_US == 60000000,
+               "strobe_check_cal_flash: the text names 16 calibration frames in 60 s");
 _Static_assert(STROBE_BANK_MAX_MV == 15800 && STROBE_BANK_NORMAL_MIN_MV == 13000,
                "strobe_check_arm: the texts name 15.8 V and 13.0 V");
 
@@ -765,6 +775,67 @@ const char *strobe_watch_flash(uint32_t width_us, strobe_record_t *rec)
     }
     unlock();
     return why;
+}
+
+const char *strobe_cal_flash(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_record_t *rec)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *why = check_armed_locked();   /* R4, R5: also disarms at the end of the arm time */
+    if (why == NULL) {
+        /* R14, R2, R3, R4: the decision with the state of this module. The time is read before the build and the
+         * transmission, so the first flash starts at this time or later. seq_running is false: every transmission
+         * holds s_lock from its start to its end (as strobe_watch_flash()). */
+        int64_t now = esp_timer_get_time();
+        why = strobe_check_cal_flash(s_state == ST_ARMED, s_mode, false, count, width_us, period_us, now,
+                                     s_any_pulse, s_last_end_us, s_cal_start_us, s_cal_n);
+    }
+    size_t n = 0;
+    if (why == NULL) {
+        n = strobe_build_sequence(count, width_us, period_us, s_symbols, STROBE_SYMBOLS_MAX);
+        if (n == 0) why = "The flash sequence could not be built.";
+    }
+    uint32_t duration_us = 0;
+    if (why == NULL) {
+        duration_us = strobe_sequence_duration_us(count, width_us, period_us);
+        blank_seq_start(count, width_us, period_us);   /* as strobe_flash(): only the blank plan of the microphone */
+        why = transmit_locked(n, duration_us);         /* a failure latches a fault: no arm until a restart */
+    }
+    if (why == NULL) {
+        s_flashes += count;
+        /* R14: the start estimate comes from the end interrupt, so it is late by the interrupt latency, never early.
+         * Thus the 250 ms and the 60 s of the next decision are at least these times of real time. */
+        int64_t start_us = s_tx_done_us - duration_us;
+        if (s_cal_n == STROBE_CAL_WINDOW_MAX) {
+            memmove(&s_cal_start_us[0], &s_cal_start_us[1], (STROBE_CAL_WINDOW_MAX - 1) * sizeof(s_cal_start_us[0]));
+            s_cal_n--;
+        }
+        s_cal_start_us[s_cal_n++] = start_us;
+        if (rec != NULL) {
+            rec->count = count;
+            rec->width_us = width_us;
+            rec->period_us = period_us;
+            rec->first_start_us = start_us;
+            for (uint32_t i = 0; i < STROBE_COUNT_MAX; i++) {
+                rec->start_offset_us[i] = i < count ? i * period_us : 0;
+            }
+        }
+    }
+    unlock();
+    return why;
+}
+
+uint32_t strobe_cal_used(void)
+{
+    if (s_lock == NULL) {
+        return 0;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    uint32_t used = strobe_cal_in_window(s_cal_start_us, s_cal_n, esp_timer_get_time());
+    unlock();
+    return used;
 }
 
 const char *strobe_hold_test(void)
