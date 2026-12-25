@@ -116,6 +116,30 @@ def test_runner_prints_in_the_main_thread_and_ends_after_seconds(
     assert read_session(session_folder(tmp_path)).info.end_utc is not None
 
 
+def test_a_text_of_the_opengolfsim_output_is_printed_one_time(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Many changes of the status do not change the text. The same line again looks as if the
+    shot went two times (review of #461)."""
+    from flopshot.core import outputs as out
+    from flopshot.runner import cli
+
+    def status(text: str, device: str = "ready") -> out.OpenGolfSimStatus:
+        return out.OpenGolfSimStatus(
+            1, True, True, "127.0.0.1", 4000, "sent", text, device_status=device
+        )
+
+    events = cli.EventQueue()
+    for event in (status("1 sent"), status("1 sent", "busy"), out.Message(1, "info", "a", "b")):
+        events.put(event)
+    cli.print_queued(events)
+    for event in (status("1 sent"), status("2 sent"), status("1 sent")):
+        events.put(event)
+    cli.print_queued(events)
+    lines = [line.split(" ", 1)[1] for line in capsys.readouterr().out.splitlines()]
+    assert lines == ["ogs     1 sent", "INFO    a: b", "ogs     2 sent", "ogs     1 sent"]
+
+
 def test_runner_exits_with_1_after_an_end_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
