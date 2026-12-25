@@ -35,7 +35,7 @@ Without `--sim`, `--port` and `--tcp`, the app first shows the connection page. 
 
     uv run flopshot
 
-If you close the connection page, the app stops and no session starts.
+To find which camera is A and which is B, set "Show the live images" on the page. If they are the wrong way round, push "Exchange A and B". The page closes the cameras before the main window opens. If you close the connection page, the app stops and no session starts.
 
 1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.

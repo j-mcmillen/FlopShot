@@ -247,15 +247,9 @@ AskConnection = Callable[[Connection | None], Connection | None]
 
 def ask_on_page(stored: Connection | None) -> Connection | None:
     """The default ``ask`` of ``run_app``: the connection page (``ui/connection_page.py``)."""
-    try:
-        from flopshot.ui.connection_page import ask_connection
-    except ModuleNotFoundError as exc:
-        if exc.name != "flopshot.ui.connection_page":
-            raise
-        raise SystemExit(
-            "ERROR   This version has no connection page. Give --sim, --port PORT or "
-            "--tcp HOST:PORT."
-        ) from None
+    # Imported here: a start with a controller option does not need the page.
+    from flopshot.ui.connection_page import ask_connection
+
     return ask_connection(stored)
 
 

@@ -467,17 +467,3 @@ def test_the_default_ask_loads_the_page(monkeypatch: pytest.MonkeyPatch) -> None
     page.ask_connection = lambda stored: stored  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "flopshot.ui.connection_page", page)
     assert ui_app.ask_on_page(SERIAL) is SERIAL
-
-
-def test_without_the_page_module_the_default_ask_tells_the_options(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class NoPage:
-        def find_spec(self, name: str, path: Any = None, target: Any = None) -> None:
-            if name == "flopshot.ui.connection_page":
-                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
-
-    monkeypatch.delitem(sys.modules, "flopshot.ui.connection_page", raising=False)
-    monkeypatch.setattr(sys, "meta_path", [NoPage(), *sys.meta_path])
-    with pytest.raises(SystemExit, match="--sim, --port PORT or --tcp HOST:PORT"):
-        ui_app.ask_on_page(None)
