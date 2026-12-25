@@ -610,8 +610,7 @@ def test_the_leave_button_asks_for_a_confirmation(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
-    """Review F6 of #202: the session tab tells what ends the state and how to leave it, and
-    that the session calibration uses the watch frames and sends no command."""
+    """Review F6 of #202: the session tab tells what ends the state and how to leave it."""
     from ui_rig import UiRig
 
     from flopshot.core.outputs import CalibrationStatusEvent
@@ -632,9 +631,69 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
     assert "10 lit watch frames" in text and "2 s" in text
     assert "tee watch" in text and "armed" in text and "unknown" in text
     assert "Leave calibration state" in text
-    assert "no command to the controller" in win.session_notice.text()
     win.close()
     rig.close()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_the_window_shows_the_instructions_for_the_controller(tmp_path: Path) -> None:
+    """Issue #79: the calibration frames and their safety text (docs/safety.md section 2.5), or
+    the lit watch frames for a controller without the command."""
+    from types import SimpleNamespace
+
+    from ui_rig import UiRig
+
+    from flopshot.core.outputs import CalibrationStatusEvent
+    from flopshot.ui.calibration_window import (
+        CALIBRATION_FRAMES_TEXT,
+        WATCH_FRAMES_TEXT,
+        CalibrationWindow,
+    )
+
+    def event(**fields: object) -> SimpleNamespace:
+        base = CalibrationStatusEvent(
+            t_ns=1,
+            camera_calibration_id=None,
+            session_cal_active=False,
+            session_calibration_id=None,
+            status=None,
+        )
+        names = [f.name for f in dataclasses.fields(base) if f.name != "calibration_frames"]
+        return SimpleNamespace(**{n: getattr(base, n) for n in names}, **fields)
+
+    rig = UiRig(tmp_path / "ui")
+    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
+    notice = win.session_notice
+    assert notice.wordWrap()
+    # Before the window knows the controller, and an event without the field.
+    win.on_calibration_status(None)
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    # The text follows each event.
+    win.on_calibration_status(event(calibration_frames=False))
+    assert notice.text() == WATCH_FRAMES_TEXT
+    win.on_calibration_status(event(calibration_frames=True))
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    win.on_calibration_status(event(calibration_frames=False))
+    win.on_calibration_status(event())
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    win.close()
+    rig.close()
+
+    for part in (
+        "arm the strobe (Ready key). Then push 'Run session calibration'",
+        "8 calibration frames with calibration flashes (approximately 2 s)",
+        # The sentences of docs/safety.md section 2.5.
+        "The calibration flashes do not change the distances: 100 mm or more between the "
+        "emitters and the eyes of persons and animals, and 77 mm for the failure condition. ",
+        "Point the fixture before you arm the strobe. Then go to the computer. Do not put your "
+        "head between the unit and the fixture. ",
+        "Move, point or remove the fixture only when the strobe is not armed.",
+    ):
+        assert part in CALIBRATION_FRAMES_TEXT
+    assert "lit watch frames" in WATCH_FRAMES_TEXT and "older than 0.8.0" in WATCH_FRAMES_TEXT
+    assert "no command to the controller" in WATCH_FRAMES_TEXT
+    for text in (CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT):
+        assert "only when the strobe is not armed" in text and "#" not in text
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
