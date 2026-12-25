@@ -171,7 +171,7 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: the simulated controller plays the records of this synthetic session (section "Play a synthetic session") |
 | `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
-| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
+| `--play-calibration N` | With `--play`: make N calibration frames for the test cameras (section "Play a synthetic session") |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
@@ -816,7 +816,7 @@ What occurs:
 
 The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
 
-`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). This trigger is only an interface: no part of the app calls it yet, thus the session calibration of the app does not get these frames.
+`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at the camera triggers of the command `calframes` of the simulated controller (section "Simulated controller"). The app sends `calframes 8` for a session calibration, thus N = 8 gives one image for each frame. With fewer images they come again. With `--play` and without this option, the calibration frames are dark. With `--sim` and without `--play`, the test cameras show the scene of the simulated set-up, not a calibration fixture.
 
 ## Make the example session again
 
@@ -893,7 +893,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
 | `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
-| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
+| `--play-calibration N` | With `--play`: make N calibration frames for the test cameras (section "Play a synthetic session") |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--name NAME` | The session name (default `record`) |
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |

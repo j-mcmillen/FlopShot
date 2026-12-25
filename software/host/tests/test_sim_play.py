@@ -30,7 +30,6 @@ from flopshot.sim.play import (
     ABSENT_AFTER_LOCKOUT_US,
     OFFSET_STEP_US,
     PLAY_SIM_ONLY,
-    CalibrationTag,
     PlayError,
     SessionPlayer,
     load_source,
@@ -344,8 +343,12 @@ def test_shots_come_only_while_armed_and_stop_after_the_last_record(
         s.close()
 
 
-def test_the_calibration_frames_come_through_the_test_cameras(source: Path) -> None:
-    """The interface for Vision 3: the app has no session calibration yet."""
+def test_the_calibration_frames_come_through_the_test_cameras(
+    source: Path, make_client: Any
+) -> None:
+    """The command ``calframes`` of the simulated controller: the test cameras give the
+    calibration frames of the player. The player has 2 frames, the command asks for 3: the
+    index is modulo the number of frames of the player."""
     player = SessionPlayer(load_source(source), watch=False, calibration_frames=2)
     s = simulate.make_sim_setup(seed=3, player=player)
     try:
@@ -355,19 +358,25 @@ def test_the_calibration_frames_come_through_the_test_cameras(source: Path) -> N
         for layer in s.layers.values():
             layer.open()
             layer.set_mode("trigger")
-        assert not s.trigger_calibration(2)  # no frame 2
-        for k in (0, 1):
-            assert s.trigger_calibration(k)
+        client = make_client(s.server)
+        assert client.request("set ball_gate 1").ok  # the gate stays closed: no shot starts
+        s.server.controller.test_ready()
+        reply = client.request("calframes 3")
+        assert reply.ok, reply.text
+        for k in range(3):
             for c, layer in s.layers.items():
-                frame = layer.read(1.0)
+                frame = layer.read(3.0)
                 assert frame is not None
-                assert np.array_equal(frame.payload, want[k].images[c])  # type: ignore[arg-type]
-        assert s.layers["a"].source.tags["calibration"] == 2  # type: ignore[attr-defined]
+                assert np.array_equal(frame.payload, want[k % 2].images[c])  # type: ignore[arg-type]
+        assert not np.array_equal(want[0].images["a"], want[1].images["a"])
+        for layer in s.layers.values():
+            assert layer.read(0.4) is None  # no frame 4
+            assert layer.source.tags["calibration"] == 3  # type: ignore[attr-defined]
+        assert player.started == 0
     finally:
         for layer in s.layers.values():
             layer.close()
         s.close()
-    assert isinstance(CalibrationTag(0), CalibrationTag)
 
 
 # ---------------------------------------------------------------- the tee watcher

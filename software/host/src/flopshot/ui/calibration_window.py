@@ -81,6 +81,37 @@ RESULT_FILE = "camera_calibration_{calibration_id}.json"
 FOLDER_CHECK_DELAY_MS = 400
 
 
+_FIXTURE_STEPS = (
+    "1. Put the 4-ball calibration fixture on the mat within 0.50 m to 0.70 m, "
+    "pointed along the target line.\n"
+    "2. Check if you made the mat level with the fixture spirit level.\n"
+)
+#: The instructions of the session tab for a controller with the command for calibration
+#: frames (firmware 0.8.0 or later, protocol 6; issue #79). Step 4: the first four sentences
+#: are the sentences of docs/safety.md, section 2.5 (do not change them only here).
+CALIBRATION_FRAMES_TEXT = (
+    _FIXTURE_STEPS
+    + "3. Switch the tee watch on and arm the strobe (Ready key). Then push 'Run session "
+    "calibration'. The controller gives 8 calibration frames with calibration flashes "
+    "(approximately 2 s).\n"
+    "4. Safety (docs/safety.md, section 2.5): The calibration flashes do not change the "
+    "distances: 100 mm or more between the emitters and the eyes of persons and animals, and "
+    "77 mm for the failure condition. Point the fixture before you arm the strobe. Then go to "
+    "the computer. Do not put your head between the unit and the fixture. Move, point or "
+    "remove the fixture only when the strobe is not armed."
+)
+#: The instructions for a controller without the command (protocol 5 or less).
+WATCH_FRAMES_TEXT = (
+    _FIXTURE_STEPS
+    + "3. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
+    "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
+    "command to the controller for it: the firmware of the controller is older than 0.8.0 "
+    "and has no calibration flashes.\n"
+    "4. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
+    "is not armed. Keep hands and eyes clear of the strobe emitters."
+)
+
+
 #: What the state "session calibration" waits for, and how to leave it (review F6 of #202,
 #: calibration-fixture-spec.md section 14.6).
 GATE_LOCKED_TEXT = (
@@ -490,19 +521,9 @@ class CalibrationWindow(QDialog):
         tab = QWidget()
         layout = QVBoxLayout(tab)
 
-        notice = QLabel(
-            "1. Put the 4-ball calibration fixture on the mat within 0.50 m to 0.70 m, "
-            "pointed along the target line.\n"
-            "2. Check if you made the mat level with the fixture spirit level.\n"
-            "3. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
-            "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
-            "command to the controller for it: there are no calibration flashes yet "
-            "(issues #79 and #132).\n"
-            "4. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
-            "is not armed. Keep hands and eyes clear of the strobe emitters."
-        )
+        notice = QLabel(CALIBRATION_FRAMES_TEXT)
         notice.setWordWrap(True)
-        #: The instructions of the session tab (review F6 of #202).
+        #: The instructions of the session tab (review F6 of #202; ``_show_instructions``).
         self.session_notice = notice
         layout.addWidget(notice)
 
@@ -912,12 +933,20 @@ class CalibrationWindow(QDialog):
         self.sess_camera_label.setText(text)
         self.sess_camera_label.setStyleSheet(f"color: {color};")
 
+    def _show_instructions(self, event: Any) -> None:
+        """The instructions of the session tab for the controller (issue #79): the calibration
+        frames of the controller, or the lit watch frames with firmware older than 0.8.0.
+        Before the window knows the controller: the calibration frames."""
+        frames = getattr(event, "calibration_frames", True)
+        self.session_notice.setText(CALIBRATION_FRAMES_TEXT if frames else WATCH_FRAMES_TEXT)
+
     def on_calibration_status(self, event: Any) -> None:
         running = self.proxy.running
         self.lock_gate_btn.setEnabled(running)
         self.run_sess_btn.setEnabled(running)
         self.unlock_gate_btn.setEnabled(running)
         self._show_camera_state(event)
+        self._show_instructions(event)
         if event is None:
             self.sess_status_label.setText("Not run")
             self.sess_id_label.setText("-")

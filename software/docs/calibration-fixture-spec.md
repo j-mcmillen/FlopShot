@@ -874,7 +874,7 @@ The module `flopshot.calibration.presence` gives this function (task V3-T4, upda
 
     fixture_presence(frames_a, frames_b, last_result, *, camera_calibration=None, fixture_definition=None, min_frames=10) -> "present" | "absent" | "unknown"
 
-- `frames_a`, `frames_b`: the newest frames of each camera with strobe light. These are the watch frames with watch flashes of the tee watcher (`flash_seen` true; pull request #56), and the calibration frames.
+- `frames_a`, `frames_b`: the newest frames of each camera with strobe light. These are the watch frames with watch flashes of the tee watcher (`flash_seen` true; pull request #56). The app does not give the calibration frames of the command `calframes` to this function.
 - `last_result`: the newest session calibration result of this state, or `None`.
 - `camera_calibration`: the camera calibration that matches the frame sizes (used for the ball radius range and the projections of the non-tee balls), or `None` (uses the nominal lens).
 - `fixture_definition`: the fixture definition that gives the positions of the non-tee fixture balls, or `None` (uses the default four-ball definition).
@@ -889,10 +889,14 @@ The module `flopshot.calibration.presence` gives this function (task V3-T4, upda
 - The state stays through a disarm, the removal of the fixture and the next arm. At the next arm, the watch frames with watch flashes give `"absent"`, and the state ends. Then the tee watcher can open the ball gate again.
 - The tee watcher can see `B1` at the tee position. It can also see more than one ball near the tee zone and give `ONE BALL ONLY`. Task V3-T10 handles these statuses in the state "session calibration".
 
-What the app does (pull request #202):
+What the app does (pull request #202; the calibration frames of the command `calframes`: issue #79):
 
-- **The frames.** At this time the session calibration uses the lit watch frames of the tee watcher of the last 3 s (there are no calibration flashes yet, issue #132). The user must have the tee watch on and the strobe armed, with the fixture on the mat. The app sends no command to the controller for the session calibration. Issues #79 and #132 stay open.
-- **The start of the state.** The core locks the ball gate (the state "session calibration") only after all the checks that can refuse the session calibration: a camera calibration that applies to the cameras, a fixture file that is valid when it exists (section 13.1), lit watch frames of the last 3 s, the image size, and the calibration record folder on the disk (a disk error refuses with a message). A refused session calibration does not change the state. A missing fixture file does not refuse: the session calibration continues and writes the failed result `no_fixture_definition` (section 14.3), and the state starts as for each other session calibration.
+- **The frames.** The user must have the tee watch on and the strobe armed, with the fixture on the mat. The firmware of the controller gives the source of the frames:
+  - Firmware 0.8.0 or later (protocol version 6): the app sends `calframes 8` ([controller link](controller-link.md), section 11) and uses the calibration frames of that command. The arm manager sends the command, only while the normal arm of the user runs and the ball gate is closed. The command never arms the strobe, never extends the arm time and never opens the ball gate. `stop` ends the frames: the session calibration then ends with a message, and the app does not solve the frames that came.
+  - Older firmware (protocol version 5 or less), or a protocol version that the app does not know: the app uses the lit watch frames of the tee watcher of the last 3 s. It sends no command to the controller for the session calibration.
+  - The presence check and the movement check use the lit watch frames in the two cases.
+  - Nobody ran the calibration frames on a board (issue #132 stays open for that check).
+- **The start of the state.** The core locks the ball gate (the state "session calibration") only after all the checks that can refuse the session calibration: a camera calibration that applies to the cameras, a fixture file that is valid when it exists (section 13.1), the frames (with `calframes`: the strobe is armed in the normal arm of the user with the tee watch on, and the arm manager can send the command; with older firmware: lit watch frames of the last 3 s, and their image size), and the calibration record folder on the disk (a disk error refuses with a message). A refused session calibration does not change the state. A missing fixture file does not refuse: the session calibration continues and writes the failed result `no_fixture_definition` (section 14.3), and the state starts as for each other session calibration. With `calframes`, the app sends the command after the start of the state, when the controller tells that the ball gate is closed. Each step has a time limit (`flopshot/core/calibration.py`). If a time limit ends before a calibration frame came, the session calibration fails with a message.
 - **The button "Lock ball gate (fixture on mat)".** The calibration window has a button that starts the state without a session calibration: the user pushes it before the fixture goes on the mat, so that the tee watcher cannot open the ball gate for the ball `B1`. The state then ends as above (the presence check or the button "Leave calibration state").
 - **The presence check uses the full image and only the result of this state** (review R1-N1 of pull request #202; updated by issue #247). Each session calibration starts a new state number, also when the state was active. While the solve job of this state is in flight, no presence check starts and no presence result is used. In every case, `fixture_presence` checks the full image of each of the last 10 lit frames of both cameras for two or more ball-like objects. It searches `merged` regions for multiple circles and checks size, exterior darkness and sphere shading. When a valid non-failed session calibration result exists from this state, `fixture_presence` also checks if a ball-like object is within `2 * r` of a non-tee fixture ball (`B2`, `B3`, `B4`). If `camera_calibration` matches the frame sizes, it projects the non-tee balls with that calibration; else if `last_result` has `matched_balls`, it uses those image coordinates directly. Else (the button, a restart with the state active, a failed result, or a solve error) it runs with `last_result` equal to `None`. Thus a result of an older pose never clears the gate. A single golf ball on the tee near `B1` does not match `B2`, `B3` or `B4`, so it gives `"absent"` after the fixture leaves the mat.
 - **Only lit watch frames of this state.** When the state starts (by session calibration or `"Lock ball gate (fixture on mat)"`) or ends, the core clears the stored watch frames of the presence check. It accepts into that list only lit watch frames whose time is at or after the time the state started, and orders them by time. Watch frames captured before the state started cannot end it.
@@ -927,7 +931,7 @@ What the app does (pull request #202):
 
 **WARNING: TASK V3-T9 MUST GIVE THE EXPOSURE VALUES AND THE SAFE DISTANCE OF THE CALIBRATION FLASHES IN THE SAFETY DOCUMENT BEFORE A PERSON USES THE CALIBRATION FLASHES.**
 
-This document gives no exposure values. Task V3-T9 (issue #132) does this calculation.
+This document gives no exposure values. [The safety document](../../docs/safety.md), section 2.5, gives the exposure and the distances of the calibration flashes (task V3-T9, issue #132). They are a calculation, not a measurement.
 
 How the fixture design helps:
 
@@ -946,7 +950,7 @@ The vision plan (section 4.4) gives the full sequence. For the fixture:
 1. Remove the tee. Put the fixture on a flat part of the mat with `B1` at the tee position and the far row away from the unit (section 4).
 2. Look at the spirit level. If the bubble is not in the circle, make the mat level (for example with thin plates under the mat), or continue without an adjustment.
 3. Point the fixture with the sight line (section 9.1). Release it with care.
-4. Go to the computer. Start the session calibration in the app. Tell the app if you made the mat level with the spirit level. Arm the strobe (Ready key).
+4. Go to the computer. Tell the app if you made the mat level with the spirit level. Switch the tee watch on and arm the strobe (Ready key). Then start the session calibration in the app.
 5. The app shows the result. If the result is `fail`, do the instruction of the app. Point the fixture again only when the strobe is not armed.
 6. Remove the fixture only when the strobe is not armed. Put the tee back. The ball gate stays closed until the app finds that the fixture is not in the image (section 14.6).
 
@@ -978,7 +982,7 @@ This document is for right-handed players only. For a left-handed player the uni
 | The real error of a fixture-ball centre (requirement FX-1) and the floor σfloor of section 14.2, step 10. First the acceptance conditions AC3 and AC4 of [the vision design](vision-design.md), section 9.13, on the rendered fixture frames of the camera geometry study: the detector (V4-T1) meets FX-1 on them (0.117 px at 0.7 m with the strobe of the study, 0.216 px with the strobe of the enclosure; issue #188, camera geometry study section 19), and the reference estimator of the study does not meet FX-1. The outline fit of the fixture solver is not measured | Tasks V4-T1 (#83), V3-T4 (#78) and V12-T2 (#120) |
 | A method to measure `aim_offset_deg` | Task V3-T3 (#77) |
 | A caliper can reach each pair of balls (section 12.1) | Task V3-T3 |
-| The flash pattern and the exposure of the calibration frames | Task V3-T9 (#132) |
+| The flash pattern of the calibration frames. The first value is 8 flashes of 40 us, 1500 us apart ([controller link](controller-link.md), section 11). The exposure calculation is done ([safety document](../../docs/safety.md), section 2.5). Open: the light of the fixture balls in the calibration frames of a real board | Task V3-T9 (#132) |
 | The function `fixture_presence` and the statuses of the tee watcher in the state "session calibration" (section 14.6). Stricter rule for `"absent"` done (issue #247, 14 December 2026). | Tasks V3-T4 (#78) and V3-T10 (#133), issue #247 |
 | The pointing error of real users (section 9.3) | Task V12-T1 |
 | A constant aim offset or level offset of a session, from the reference data | Issue #145 |
