@@ -15,7 +15,8 @@
   result is stored. A camera option of the command line fixes its field of the page. The start
   never arms the strobe.
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
-  (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
+  (``--opengolfsim-host``, ``--opengolfsim-port``), and the start-session window shows
+  OpenGolfSim mode (issue #140). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
 - With ``--play`` and the OpenGolfSim output on, the app asks before the played shots go
   (issue #425, ``flopshot.ui.opengolfsim_played``).
@@ -419,6 +420,7 @@ def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
     Connect in the OpenGolfSim tab."""
     if not options.opengolfsim:
         return
+    window.new_session_mode = "opengolfsim"  # the output needs this mode (design 10.3)
     control = window.opengolfsim
     control.start_from_option(options.opengolfsim_host, options.opengolfsim_port)
     where = f"{control.settings.host}:{control.settings.port}"

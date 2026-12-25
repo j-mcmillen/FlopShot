@@ -18,6 +18,7 @@ from PySide6.QtGui import QFont, QFontMetrics  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from flopshot.core.app import SessionParams  # noqa: E402
+from flopshot.storage.reference import ReferenceSettings  # noqa: E402
 from flopshot.ui import fake  # noqa: E402
 from flopshot.ui.bridge import AppProxy  # noqa: E402
 from flopshot.ui.main_window import MainWindow  # noqa: E402
@@ -94,8 +95,19 @@ class UiRig:
         ball: str | None = "normal",
         player: str | None = "Jordan",
         clubs: list[str] | None = None,
+        mode: str | None = None,
+        reference: ReferenceSettings | None = None,
     ) -> fake.FakeApp:
-        params = SessionParams(name, None, players=players, club=club, ball=ball, player=player)
+        params = SessionParams(
+            name,
+            None,
+            players=players,
+            club=club,
+            ball=ball,
+            player=player,
+            mode=mode,
+            reference=reference,
+        )
         prefs = Preferences(clubs=clubs or list(Preferences().clubs), players=list(players))
         assert self.window.start_with(params, prefs)
         assert self.proxy.wait_worker(5.0)

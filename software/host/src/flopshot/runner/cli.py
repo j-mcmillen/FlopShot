@@ -424,6 +424,7 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         ball=args.ball,
         player=args.player,
         continue_folder=args.continue_folder,
+        mode="opengolfsim" if args.opengolfsim else None,  # the output needs this mode
     )
     # The listener runs in the core thread: it only puts the event in the queue.
     events = EventQueue()

@@ -56,6 +56,8 @@ ROWS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Of the last attempts", ("first_trigger_window",)),
     ("False triggers", ("false_triggers",)),
     ("Bad captures", ("bad_captures",)),
+    ("Reference data", ("reference_records",)),
+    ("Reference: no reading", ("no_readings",)),
     ("Trigger sources", ("trigger_counts", "trigger_sources")),
     ("Failed checks", ("failed_check_counts",)),
     ("First record", ("first_utc",)),

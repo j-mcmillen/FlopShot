@@ -106,7 +106,7 @@ def connect(tab: OpenGolfSimTab, host: str = "127.0.0.1", port: str = "3111") ->
 def test_the_tab_starts_off_with_the_defaults_and_the_app_connects_by_itself_never(
     rig: UiRig,
 ) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     assert ogs_commands(rig) == []  # no automatic connect without --opengolfsim
     assert tab.host.text() == "127.0.0.1"
@@ -127,7 +127,7 @@ def test_the_tab_starts_off_with_the_defaults_and_the_app_connects_by_itself_nev
 def test_connect_sends_the_config_of_the_fields_and_disconnect_turns_it_off(
     rig: UiRig,
 ) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     tab.estimated.setChecked(False)
     tab.spin.setCurrentIndex(tab.spin.findData("default"))
@@ -169,7 +169,7 @@ def test_connect_sends_the_config_of_the_fields_and_disconnect_turns_it_off(
 def test_a_bad_host_or_port_sends_nothing_and_shows_the_error(
     rig: UiRig, host: str, port: str, words: str
 ) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab, host, port)
     assert ogs_commands(rig) == []
@@ -187,7 +187,7 @@ def test_a_bad_host_or_port_sends_nothing_and_shows_the_error(
 
 @pytest.mark.parametrize("port", ["abc", "0", "70000", "²", "٣١١١", "3111.0", "-1", "1e3"])
 def test_a_bad_port_gives_a_plain_text_and_not_a_python_message(rig: UiRig, port: str) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab, "127.0.0.1", port)
     assert ogs_commands(rig) == []
@@ -198,7 +198,7 @@ def test_a_bad_port_gives_a_plain_text_and_not_a_python_message(rig: UiRig, port
 
 
 def test_typing_in_the_rpm_field_sends_one_command_with_the_whole_number(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     tab.spin.setCurrentIndex(tab.spin.findData("default"))
     connect(tab)
@@ -221,7 +221,7 @@ def test_typing_in_the_rpm_field_sends_one_command_with_the_whole_number(rig: Ui
 
 
 def test_a_switch_while_connected_sends_the_new_rule_at_once(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab, "127.0.0.1", "3999")
     rig.clear_sent()
@@ -237,7 +237,7 @@ def test_a_switch_while_connected_sends_the_new_rule_at_once(rig: UiRig) -> None
 
 
 def test_a_switch_while_off_sends_nothing(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     tab.estimated.setChecked(False)
     tab.spin.setCurrentIndex(tab.spin.findData("default"))
@@ -251,7 +251,7 @@ def test_a_switch_while_off_sends_nothing(rig: UiRig) -> None:
 def test_the_status_area_shows_each_connection_state_and_the_test_button_follows(
     rig: UiRig,
 ) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab)
     rig.emit(status("connecting", text="OpenGolfSim 127.0.0.1:3111: connecting..."))
@@ -289,7 +289,7 @@ def test_the_status_area_shows_each_connection_state_and_the_test_button_follows
 def test_the_badge_colour_is_the_style_of_the_app(rig: UiRig) -> None:
     from flopshot.ui import style
 
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     assert style.MUTED in tab.badge.styleSheet()
     connect(tab)
@@ -301,7 +301,7 @@ def test_the_badge_colour_is_the_style_of_the_app(rig: UiRig) -> None:
 
 
 def test_the_test_shot_goes_only_while_connected_and_its_values_are_shown(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab)
     rig.clear_sent()
@@ -350,7 +350,7 @@ def outcome(
 
 
 def test_a_sent_record_shows_the_values_and_the_notes_of_that_shot(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab)
     notes = (NOTE_HLA_ZERO, NOTE_SPIN_MODEL)
@@ -424,7 +424,7 @@ def test_last_shot_sent_shows_what_went_after_a_change_of_the_settings_or_the_fi
     rig: UiRig, tmp_path: Path, change: str
 ) -> None:
     """The review cases of #184: a change after the send does not change the shown values."""
-    rig.start()
+    rig.start(mode="opengolfsim")
     session = tmp_path / "session"
     rig.fake_app.session = SimpleNamespace(folder=session)
     tab = open_tab(rig.window)
@@ -505,7 +505,7 @@ def test_the_tab_reads_the_answer_from_the_result_of_the_send(
 
 
 def test_a_refused_shot_shows_its_reason(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab)
     assert tab.refusal.text() == "none"
@@ -532,7 +532,7 @@ def test_a_refused_shot_shows_its_reason(rig: UiRig) -> None:
 def test_a_host_that_is_not_this_computer_gives_a_warning_but_is_not_blocked(
     rig: UiRig, host: str, remote: bool
 ) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     tab.host.setText(host)
     process_events()
@@ -551,14 +551,14 @@ def test_connect_without_a_session_waits_for_the_session(rig: UiRig) -> None:
     connect(tab)
     assert tab.badge.text() == "NO SESSION"
     assert "connects when a session starts" in tab.detail.text()
-    rig.start()
+    rig.start(mode="opengolfsim")
     (sent,) = ogs_commands(rig)
     assert sent.config.enabled
     assert tab.badge.text() == "CONNECTING"
 
 
 def test_the_output_stays_on_for_the_next_session_of_the_run(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab)
     rig.emit(status("connected", connected=True))
@@ -566,13 +566,13 @@ def test_the_output_stays_on_for_the_next_session_of_the_run(rig: UiRig) -> None
     rig.proxy.wait_worker(5.0)
     rig.drain()
     assert tab.badge.text() == "NO SESSION"
-    rig.start("second")
+    rig.start("second", mode="opengolfsim")
     (sent,) = ogs_commands(rig)
     assert sent.config.enabled
 
 
 def test_the_last_error_goes_when_the_connection_is_back(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab)
     lost = "OpenGolfSim disconnected: connection refused."
@@ -589,7 +589,7 @@ def test_the_last_error_goes_when_the_connection_is_back(rig: UiRig) -> None:
 
 
 def test_the_texts_of_the_status_area_are_cleared_at_a_new_session(rig: UiRig) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     tab = open_tab(rig.window)
     connect(tab)
     shot = outcome(ogs.TEST_SHOT, None, test_number=1)
@@ -612,7 +612,7 @@ def test_the_texts_of_the_status_area_are_cleared_at_a_new_session(rig: UiRig) -
     rig.proxy.end_session()
     rig.proxy.wait_worker(5.0)
     rig.drain()
-    rig.start("second")
+    rig.start("second", mode="opengolfsim")
     assert tab.last_shot.text() == "No shot sent yet."
     assert tab.refusal.text() == "none"
     assert tab.error.text() == "none"
@@ -643,7 +643,7 @@ def test_the_option_values_are_used_but_never_stored(tmp_path: Path) -> None:
         assert (tab.host.text(), tab.port.text()) == ("10.9.9.9", "4002")  # in use
         tab.estimated.setChecked(False)  # a switch is stored, with the stored host and port
         process_events()
-        rig.start()
+        rig.start(mode="opengolfsim")
         sent = [c for c in ogs_commands(rig) if c.config.enabled][-1]
         assert (sent.config.host, sent.config.port) == ("10.9.9.9", 4002)
         assert sent.config.allow_estimated is False
@@ -689,7 +689,7 @@ def test_the_option_with_this_computer_gives_no_remote_warning(rig: UiRig) -> No
 
 def test_the_settings_are_stored_but_never_the_on_state(tmp_path: Path) -> None:
     with UiRig(tmp_path) as first:
-        first.start()
+        first.start(mode="opengolfsim")
         tab = open_tab(first.window)
         tab.estimated.setChecked(False)
         tab.spin.setCurrentIndex(tab.spin.findData("default"))
@@ -702,7 +702,7 @@ def test_the_settings_are_stored_but_never_the_on_state(tmp_path: Path) -> None:
     )
     assert "enabled" not in stored and "wanted" not in stored
     with UiRig(tmp_path) as second:  # the same store: the next start of the app
-        second.start()
+        second.start(mode="opengolfsim")
         assert ogs_commands(second) == []
         tab = open_tab(second.window)
         assert (tab.host.text(), tab.port.text()) == ("192.168.1.20", "4100")
@@ -729,7 +729,7 @@ def test_the_option_opengolfsim_shows_the_output_on_and_connects_at_the_session_
     assert tab.port.text() == "4002"
     assert tab.badge.text() == "NO SESSION"
     assert any("--opengolfsim" in str(e) for e in rig.window.messages.entries())
-    rig.start()
+    rig.start(mode="opengolfsim")
     (sent,) = ogs_commands(rig)
     assert sent.config.enabled and (sent.config.host, sent.config.port) == ("127.0.0.1", 4002)
     rig.emit(status("connected", connected=True, port=4002))
@@ -739,7 +739,7 @@ def test_the_option_opengolfsim_shows_the_output_on_and_connects_at_the_session_
 
 def test_without_the_option_nothing_is_sent_at_the_session_start(rig: UiRig) -> None:
     start_opengolfsim(rig.window, AppOptions(sim=True))
-    rig.start()
+    rig.start(mode="opengolfsim")
     assert ogs_commands(rig) == []
     assert not rig.window.opengolfsim.wanted
 
@@ -856,7 +856,14 @@ def real_window(tmp_path: Path, sim_setup: SimSetup) -> Iterator[tuple[MainWindo
     window.confirm = lambda text: True  # type: ignore[method-assign]
     window.show()
     try:
-        params = SessionParams("ogs", tmp_path, players=("Jordan",), club="7i", player="Jordan")
+        params = SessionParams(
+            "ogs",
+            tmp_path,
+            players=("Jordan",),
+            club="7i",
+            player="Jordan",
+            mode="opengolfsim",
+        )
         assert window.start_with(params, Preferences(players=["Jordan"]))
         wait_for(proxy, lambda: proxy.running, "session running", 60.0)
         yield window, proxy
@@ -926,7 +933,14 @@ def test_connect_test_shot_and_disconnect_with_the_real_core_and_a_fake_server(
     window.confirm = lambda text: True  # type: ignore[method-assign]
     window.show()
     try:
-        params = SessionParams("ogs", tmp_path, players=("Jordan",), club="7i", player="Jordan")
+        params = SessionParams(
+            "ogs",
+            tmp_path,
+            players=("Jordan",),
+            club="7i",
+            player="Jordan",
+            mode="opengolfsim",
+        )
         assert window.start_with(params, Preferences(players=["Jordan"]))
         wait_for(proxy, lambda: proxy.running, "session running", 60.0)
         tab = open_tab(window)

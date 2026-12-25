@@ -1,7 +1,8 @@
 """The start-session window (design 10.2).
 
 Name, players, current player, club list, current club, ball type, notes (location, light,
-setup, text). ``session_params()`` gives the ``SessionParams`` of the core; ``clubs()``
+setup, text), and at the right the mode of the session and the settings of the reference data
+(design 10.3, issue #140). ``session_params()`` gives the ``SessionParams`` of the core; ``clubs()``
 gives the club list of the session (a UI setting: keys 1 to 9, 0 and C use it).
 
 With ``offer_root``, the window shows the sessions of that data root that have no end
@@ -18,9 +19,12 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QSizePolicy,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -28,10 +32,14 @@ from flopshot.core.app import SessionParams
 from flopshot.storage.model import SessionNotes
 from flopshot.ui import style
 from flopshot.ui.continue_offer import ContinueOffer
+from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.keys import BALL_TYPES
 from flopshot.ui.preferences import Preferences, split_list
+from flopshot.ui.reference_settings import ReferenceSettingsForm
+from flopshot.ui.status import MODE_TEXTS
 
 NONE_TEXT = "(none)"
+MIN_WIDTH_PX = 1000
 
 
 class SessionDialog(QDialog):
@@ -42,21 +50,31 @@ class SessionDialog(QDialog):
         parent: QWidget | None = None,
         *,
         offer_root: Path | None = None,
+        mode: str = "capture",
     ) -> None:
+        """``mode``: the mode that the window shows first (``--opengolfsim``: OpenGolfSim
+        mode). The user can change it."""
         super().__init__(parent)
         self.setWindowTitle("FlopShot: start a session")
-        self.setMinimumWidth(560)
         self.data_root = data_root
+        outer = QVBoxLayout(self)
+        outer.addStrut(MIN_WIDTH_PX)  # not setMinimumWidth: the texts can need more
+        columns = QHBoxLayout()  # two columns: the window fits a 1366 x 768 screen
+        outer.addLayout(columns)
+        left = QVBoxLayout()  # the offer and the form
+        columns.addLayout(left, 1)
         self._prefs = prefs
         self._continue_params: SessionParams | None = None
-        form = QFormLayout(self)
         #: The sessions with no end, or None without ``offer_root``.
         self.offer: ContinueOffer | None = None
         if offer_root is not None:
             self.offer = ContinueOffer(offer_root, self)
             self.offer.continue_requested.connect(self._on_continue)
             self.offer.changed.connect(self._on_offer_changed)
-            form.addRow(self.offer)
+            left.addWidget(self.offer)
+        form = QFormLayout()
+        left.addLayout(form)
+        left.addStretch(1)
         self.name_edit = QLineEdit(prefs.name)
         self.players_edit = QLineEdit(", ".join(prefs.players))
         self.players_edit.setPlaceholderText("Names, separated by commas")
@@ -86,17 +104,36 @@ class SessionDialog(QDialog):
         form.addRow("Setup", self.setup_edit)
         form.addRow("Notes", self.text_edit)
         root = "default (%USERPROFILE%\\FlopShot\\data)" if data_root is None else str(data_root)
-        form.addRow("Data root", QLabel(root))
+        root_label = ElidedLabel(root)  # a long path does not make the window wider
+        root_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        form.addRow("Data root", root_label)
+        right = QVBoxLayout()
+        columns.addLayout(right, 1)
+        self.mode_combo = QComboBox()
+        for value, text in MODE_TEXTS.items():
+            self.mode_combo.addItem(text, value)
+        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(mode)))
+        self.mode_combo.setToolTip(
+            "Capture mode: you can type the data of the reference device, and the OpenGolfSim "
+            "output is off. OpenGolfSim mode: the output can send the shots."
+        )
+        mode_row = QFormLayout()
+        mode_row.addRow("Mode", self.mode_combo)
+        right.addLayout(mode_row)
+        self.reference_form = ReferenceSettingsForm(prefs.reference)
+        right.addWidget(self.reference_form)
+        right.addStretch(1)
         self.error_label = QLabel()
+        self.error_label.setWordWrap(True)
         self.error_label.setStyleSheet(f"color: {style.LEVEL_COLOURS['error']};")
-        form.addRow(self.error_label)
+        outer.addWidget(self.error_label)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Start the session")
         buttons.accepted.connect(self._on_ok)
         buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        outer.addWidget(buttons)
         self._fill_players(prefs.player)
         self._fill_clubs(prefs.club)
         self.players_edit.textChanged.connect(lambda _t: self._fill_players(self.player()))
@@ -141,7 +178,7 @@ class SessionDialog(QDialog):
             return "Type a session name."
         if not self.clubs():
             return "Type at least one club in the club list."
-        return None
+        return self.reference_form.problem()
 
     def _on_ok(self) -> None:
         problem = self.validate()
@@ -155,10 +192,8 @@ class SessionDialog(QDialog):
         assert self.offer is not None
         shown = not self.offer.isHidden()
         self.text_edit.setFixedHeight(40 if shown else 70)
-        self.setMinimumWidth(self.offer.minimumWidth() + 30 if shown else 560)
-        # ``setMinimumWidth`` resizes the window, and the layout then keeps the old minimum height
-        # of the window (with the higher notes field). ``activate`` alone does nothing here: the
-        # layout is active already.
+        # The width comes from the layout: the offer has its minimum width in the left column.
+        # ``activate`` alone does nothing here: the layout is active already.
         self.layout().invalidate()
         self.layout().activate()
         self.adjustSize()
@@ -191,6 +226,8 @@ class SessionDialog(QDialog):
             club=self.club(),
             ball=self.ball_combo.currentText(),
             player=self.player(),
+            mode=str(self.mode_combo.currentData()),
+            reference=self.reference_form.settings(),
         )
 
     def preferences(self) -> Preferences:
@@ -208,4 +245,5 @@ class SessionDialog(QDialog):
             location=params.notes.location,
             light=params.notes.light,
             setup=params.notes.setup,
+            reference=self.reference_form.settings(),
         )

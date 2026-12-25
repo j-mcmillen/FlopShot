@@ -878,7 +878,7 @@ The object `settings.tee_watch_camera_delay_source` (optional): the source of th
 
 The app writes the delay only in a trigger-mode session with the tee watcher on, and not with the simulated controller. A session uses a delay of the same session or of the newest earlier session in the same data root, but only for the same camera in trigger mode (`mode` and `camera` agree). The app does not examine synthetic sessions for a delay. A delay without a source is not used in another session. When a camera connects again during the session, the app does not use the delay of the file for that camera.
 
-The value `settings.mode` (optional, issue #138): the mode of the session, `"capture"` (capture mode) or `"opengolfsim"` (OpenGolfSim mode). The capture app design, section 10.3, gives the modes. If the field is not there, or if its value is not one of the two values, the mode is `"capture"`. The app tells the user about a value that is not correct. A session of an app before the modes has no `mode`: it can contain shots that went to OpenGolfSim.
+The value `settings.mode` (optional, issue #138): the mode of the session, `"capture"` (capture mode) or `"opengolfsim"` (OpenGolfSim mode). The capture app design, section 10.3, gives the modes. If the field is not there, or if its value is not one of the two values, the mode is `"capture"`. The app tells the user about a value that is not correct. A session of an app before the modes has no `mode`: it can contain shots that went to OpenGolfSim. When the app continues a session with no end, it uses `settings.mode` and `settings.reference` of the file and does not change them.
 
 The object `settings.reference` (optional, issue #138): the settings of the reference data (section 5.10).
 
@@ -904,7 +904,7 @@ A field that is not there, or that has a value that is not correct, gets its def
 
 If `settings` of `session.json` is not an object, the app uses the defaults for the mode and for the reference data, and tells the problem. The next write of the mode or of these settings replaces it with an object.
 
-At this time the storage part of these settings exists (`flopshot.storage.reference`). The app writes them with issue #140.
+The app writes the mode and these settings at the start of a new session and when the user changes them (issue #140, `flopshot.storage.reference`).
 
 ### 6.2 events.jsonl
 
@@ -915,7 +915,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `type` | When |
 | --- | --- |
 | `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). The field `recovered` (`true`) of `session_end` tells that the user ended the session after a crash (section 6.1). Its `utc` can then be earlier than that of the events before it. |
-| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Also the change of the mode of the session (section 6.1; the app writes it with issue #140). Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`, or `"app"` for the mode), `name` (`"mode"` for the mode), `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
+| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Also the change of the mode of the session (section 6.1). Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`, or `"app"` for the mode), `name` (`"mode"` for the mode), `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
 | `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when the start-session window looked for the sessions with no end, or when it opened or ended the session (section 3). If the app stopped between the rename of the record folder and this event, the event is not there: the record folder is the correct data. |
@@ -1336,7 +1336,7 @@ The meaning of each value status:
 
 The vision design gives the rule of the status. The confidence does not change the status. The analysis gives the status of each value, thus an output can decide what it does with an estimated value.
 
-Only a measured value counts for the accuracy targets of the vision plan. A comparison report can show the estimated values apart. Issue #138 adds the reference data of a second launch monitor to each record. Issue #145 lets the benchmark compare the analysis result with these data.
+Only a measured value counts for the accuracy targets of the vision plan. A comparison report can show the estimated values apart. Issue #138 adds the reference data of a second launch monitor to each record. The report `flopshot-compare-reference` compares the analysis result with these data ([data set export](dataset-export.md), section 10). Issue #145 lets the benchmark compare them too.
 
 The names of `method` (one list for the file and for the vision design):
 
@@ -1533,6 +1533,7 @@ Rules:
 - The shot browser has no column for shot data in the records table. The record tab shows the shot data of the selected record (capture app design, section 10.2).
 - The statistics use the status and the value of each key, `result` and `cameras_used` (capture app design, section 16).
 - The data set export puts the same fields into the manifest: the object `analysis`, and `files.analysis_json` and `files.analysis_files` ([data set export](dataset-export.md), sections 6.2 and 6.6). The mode "Manifest and copy" copies all files of a record folder without change. Thus the analysis result files are in the copy.
+- **Reference data** (issue #144). For each shot record and each missed-shot record, the index also keeps the data of `reference.json` (section 5.10) without its history. A file that cannot be used does not remove the record from the index: the shot browser shows the reason. The index keeps the time, the size and the file number of `reference.json`, thus it reads the record again after a change. A file that is in use is read again at the next read of the session, as an analysis result file. The records table has the column "Reference" (capture app design, section 10.2), the export has the data ([data set export](dataset-export.md), sections 6.8 and 6.9), and a report compares it with the best analysis result (data set export, section 10). A record without the file costs one more `stat`. A record with a file of all 15 fields and two history entries costs approximately 1 ms more at the first read (measured on one Linux computer with a load, `tests/bench_dataset_index.py`).
 
 ### 12.11 Examples
 

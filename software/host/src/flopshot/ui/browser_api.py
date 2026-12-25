@@ -160,6 +160,26 @@ class ProxyRunningSession:
             return False
         return True
 
+    def submit_reference_command(self, number: int, kind: str, command: Any) -> Future[Any]:
+        """Any thread: one command for reference.json to the core (``EditRecordReference``). The
+        future gets the new content, or the exception of the write."""
+        done: Future[Any] = Future()
+        self._post(lambda: self.send_reference(number, kind, command, done), keep=True)
+        return done
+
+    def send_reference(self, number: int, kind: str, command: Any, done: Future[Any]) -> bool:
+        """UI thread: ``EditRecordReference`` to the core. False if the core did not get it (the
+        future then gets the reason)."""
+        try:
+            sent = self._command(cmd.EditRecordReference(number, kind, command, done, self.folder))
+        except Exception as exc:
+            done.set_exception(RuntimeError(f"{type(exc).__name__}: {exc}"))
+            return False
+        if sent is False:
+            done.set_exception(RuntimeError(ENDED_TEXT))
+            return False
+        return True
+
     def send(self, number: int, kind: str, labels: Any) -> bool:
         """UI thread: ``EditRecordLabels`` to the core. False if the core did not get it."""
         request = next(_requests)

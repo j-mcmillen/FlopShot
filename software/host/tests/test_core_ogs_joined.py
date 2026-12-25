@@ -29,8 +29,10 @@ from test_core_ogs_session_end import _end, _rig
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.core import OGS_AGAIN_LIMIT, OGS_LOST_TEXT, OGS_OPEN_TEXT, _OgsSend, _OgsStatus
+from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output import OpenGolfSimConfig, session_send
 from flopshot.output.integration import OpenGolfSimBridge
+from flopshot.output.opengolfsim import OpenGolfSimShot
 from flopshot.output.sendlog import read_send_events, sent_records
 from flopshot.output.sendstate import (
     MAX_RECORD_SENDS,
@@ -561,3 +563,104 @@ def test_a_played_session_is_held_until_the_user_permits_it(
     assert app.finished(attempt=2).sent
     assert len(ogs.wait_shots(1)) == 1 and not app.status.played_held
     assert app.events(2)[1]["played"] is True
+
+
+# ---------------------------------------------------------------- capture mode (issue #140)
+
+
+def test_a_change_to_capture_mode_stops_the_output_and_keeps_the_send_states(
+    ogs: SimOpenGolfSim, make: Make
+) -> None:
+    """Shot 2 is sent again and waits for its answer, and shot 3 waits in the queue."""
+    app = make(config(ogs, timeout_s=5.0))
+    app.shot()
+    app.finished()
+    app.shot()
+    app.finished(2)
+    ogs.on_shot(SILENT)
+    app.command(cmd.SendOpenGolfSimAgain(2, confirmed=True))
+    ogs.wait_shots(3)
+    app.shot()
+    app.command(cmd.Ready())
+    app.pump(lambda: app.status.device_status == "ready", "status ready")
+    app.command(cmd.SetMode("capture"))
+    app.finished(2, attempt=2)
+    third = app.finished(3)
+    assert third.state is RecordSendState.NOT_SENT and third.kind is not None
+    ogs.wait_open(0)
+    lines, connections = len(ogs.lines), ogs.connections
+    # The states of the earlier sends stay. The output is off, without a device status.
+    assert app.send(1) is not None and app.send(1).sent  # type: ignore[union-attr]
+    assert not app.status.enabled and app.status.link is LinkState.OFF
+    assert (app.status.device_status, app.status.device_reason) == (None, "output off")
+    # No command, no arm and no shot starts the output or sends in capture mode.
+    app.command(cmd.SetOpenGolfSim(config(ogs, send_played=True)))
+    app.command(cmd.SendOpenGolfSimAgain(3))
+    app.command(cmd.SendOpenGolfSimAgain(confirmed=True))
+    app.command(cmd.TestOpenGolfSim(session_shot()))
+    app.command(cmd.Stop())
+    app.command(cmd.Ready())
+    app.shot()
+    assert app.messages("warning")[-4:] == [
+        OUTPUT_OFF_TEXT,
+        f"Not sent again. {OUTPUT_OFF_TEXT}",
+        f"Not sent again. {OUTPUT_OFF_TEXT}",
+        "OpenGolfSim output is off.",
+    ]
+    assert app.core.opengolfsim is not None
+    app.core.opengolfsim.flush(1.0)
+    assert (len(ogs.lines), ogs.connections) == (lines, connections)
+    assert app.status.device_status is None and app.send(4) is None
+    # OpenGolfSim mode alone does not start it. After Connect the user can send the last shot.
+    ogs.on_shot(Answer())
+    app.command(cmd.SetMode("opengolfsim"))
+    assert not app.core.opengolfsim.config.enabled and ogs.connections == connections
+    app.command(cmd.SetOpenGolfSim(config(ogs)))
+    app.command(cmd.SendOpenGolfSimAgain())
+    assert app.finished(4).sent
+
+
+def session_shot() -> OpenGolfSimShot:
+    return OpenGolfSimShot(150.0, 12.5, 0.0, 2500.0, 0.0)
+
+
+def test_a_record_of_the_mode_before_goes_only_with_send_again(
+    ogs: SimOpenGolfSim, make: Make
+) -> None:
+    """The mode changes and the user pushes Connect while the analysis of the shot runs. The
+    record stays the last shot record, but it does not go by itself."""
+    app = make(config(ogs))
+    app.shot()
+    app.finished()
+    app.command(cmd.SetMode("capture"))
+    on_analysis_written = app.core._on_analysis_written
+
+    def change_first(result: Any) -> None:
+        app.core.handle(cmd.SetMode("opengolfsim"))
+        app.core.handle(cmd.SetOpenGolfSim(config(ogs)))
+        assert app.core._ogs_last_record() == (2, OGS_OPEN_TEXT)  # not the older record 1
+        on_analysis_written(result)
+
+    app.core._on_analysis_written = change_first  # type: ignore[method-assign]
+    app.shot()
+    app.core._on_analysis_written = on_analysis_written  # type: ignore[method-assign]
+    app.pump(lambda: app.status.link is LinkState.CONNECTED, "connection")
+    app.pump(lambda: app.status.last_record_refusal == "", "status of the last record")
+    assert app.status.last_record == 2 and app.send(2) is None
+    assert len(ogs.shots) == 1 and not app.core._ogs_mode_before
+    app.command(cmd.SendOpenGolfSimAgain(2))
+    assert app.finished(2).sent
+    app.shot()  # the next shot goes by itself
+    assert app.finished(3).sent
+
+
+def test_capture_mode_ends_the_permission_of_a_played_session(
+    ogs: SimOpenGolfSim, make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = partial(core_rig.Session.create, extra={"synthetic": {"played": True}})
+    monkeypatch.setattr(core_rig, "Session", SimpleNamespace(create=create))
+    app = make(config(ogs, send_played=True))
+    app.command(cmd.SetMode("capture"))
+    app.pump(lambda: not app.status.enabled, "status off")
+    assert app.core.opengolfsim is not None
+    assert not app.core.opengolfsim.config.send_played and not app.status.played_held
