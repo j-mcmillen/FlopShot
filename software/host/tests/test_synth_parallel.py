@@ -12,6 +12,7 @@ import json
 import multiprocessing
 import os
 import pickle
+import platform
 import shutil
 import signal
 import struct
@@ -452,6 +453,34 @@ def test_a_cancel_from_another_thread_ends_the_wait_for_the_result(
     assert waits.wait(timeout=CANCELLED_LIMIT_S)
     assert future.cancel()
     result.check_cancelled()
+
+
+@pytest.mark.parametrize(
+    "name", ["_processes", "_executor_manager_thread", "_result_queue", "_writer"]
+)
+def test_a_missing_private_name_of_python_gives_a_clear_error(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``close`` uses private names of ``concurrent.futures``. Without one of them it tells the
+    name and the version of Python, and a second ``close`` can stop the workers."""
+    pool = RenderPool(1)
+    pool.submit(_a_task())
+    executor = pool._executor
+    assert executor is not None
+    owner = executor._result_queue if name == "_writer" else executor
+    try:
+        with monkeypatch.context() as patch:
+            patch.delattr(owner, name)
+            with pytest.raises(RuntimeError) as error:
+                pool.close(abort=True)
+        assert f"attribute {name} " in str(error.value)
+        assert platform.python_version() in str(error.value)
+        assert pool._executor is executor
+        pool.close(abort=True)
+        assert multiprocessing.active_children() == []
+    finally:
+        for p in multiprocessing.active_children():  # only after a failure
+            p.terminate()
 
 
 def _part_of_a_result(started: str) -> None:

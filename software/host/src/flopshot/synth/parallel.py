@@ -31,7 +31,9 @@ Rules:
   (issue #400). ``RenderPool`` and ``RenderFuture`` hold Ctrl+C back during such a call
   (``_HoldCtrlC``) and raise it at the end of the call.
 - After ``RenderPool.close`` the workers and the thread of the pool are at their end, also after
-  a stop.
+  a stop. The limit: a Ctrl+C in the short time before ``close`` starts to hold Ctrl+C back
+  leaves the pool not stopped. The ``KeyboardInterrupt`` goes out, and the process ends only
+  when the tasks are done.
 - Each worker uses one BLAS thread (``flopshot.blasthreads``, issue #374): without the limit
   each worker starts one thread for each processor core, and the workers compete.
   ``write_session`` uses the same limit in the main process, thus the calculation of the images
@@ -46,6 +48,7 @@ import hashlib
 import multiprocessing
 import os
 import pickle
+import platform
 import signal
 import time
 from collections import deque
@@ -239,9 +242,22 @@ def _wait_for_end(processes: list[BaseProcess]) -> bool:
     return not running
 
 
-def _stop_workers(processes: list[BaseProcess], manager: Thread, results: Any) -> None:
+def _private(owner: object, name: str) -> Any:
+    """The private attribute ``name`` of an object of ``concurrent.futures`` or
+    ``multiprocessing``. Another version of Python possibly does not have it: a clear error."""
+    try:
+        return getattr(owner, name)
+    except AttributeError as exc:
+        raise RuntimeError(
+            f"RenderPool cannot stop its workers: Python {platform.python_version()} has no "
+            f"attribute {name} in {type(owner).__name__}"
+        ) from exc
+
+
+def _stop_workers(processes: list[BaseProcess], manager: Thread, writer: Any) -> None:
     """Stop the workers now, and wait until they and the thread ``manager`` of the pool are at
-    their end. ``results``: the queue from the workers to that thread."""
+    their end, with the limits of ``RenderPool.close``. ``writer``: the write end of the pipe
+    from the workers to that thread."""
     for p in processes:
         p.terminate()
     if not _wait_for_end(processes):
@@ -251,9 +267,7 @@ def _stop_workers(processes: list[BaseProcess], manager: Thread, results: Any) -
     # A worker that was stopped while it sent a result leaves a part of the result in the pipe.
     # The thread waits for the other part until each write end is closed, also that of this
     # process.
-    writer = getattr(results, "_writer", None)
-    if writer is not None:
-        writer.close()
+    writer.close()
     # First the thread, which joins the processes. If this thread joins them at the same time,
     # one of the two gets no exit status, and Python then lists the process as active.
     manager.join(timeout=_STOP_S)
@@ -318,16 +332,28 @@ class RenderPool:
 
     def close(self, *, abort: bool = False) -> None:
         """Stop the workers and wait for their end. ``abort``: do not wait for the tasks (cancel
-        them and stop the processes now). Ctrl+C during the wait for the tasks does the same."""
+        them and stop the processes now). Ctrl+C during the wait for the tasks does the same.
+
+        A stop normally needs less than 1 s. Its limits (``_STOP_S``): 10 s for the end of the
+        workers after ``terminate``, then ``kill`` and 10 s more, then 10 s for the thread of
+        the pool and 10 s for each worker. A Ctrl+C during a stop does not make it shorter:
+        ``close`` raises the ``KeyboardInterrupt`` at its end. If the thread or a worker does
+        not end at the limits, ``close`` gives no message and a second ``close`` does nothing;
+        Python then waits for the thread and the worker at the end of the main process.
+
+        ``result`` of a task that was not complete at the stop raises ``CancelledError`` or
+        ``BrokenProcessPool``."""
         with _HoldCtrlC() as ctrl_c:
-            ex, self._executor = self._executor, None
+            ex = self._executor
             if ex is None:
                 return
             # ``shutdown`` does not stop a task that runs (Python 3.14 has
-            # ``terminate_workers``), and it removes these references.
-            processes = list((ex._processes or {}).values())
-            manager = ex._executor_manager_thread
-            results = ex._result_queue
+            # ``terminate_workers``), and it removes these references. All are read before the
+            # pool changes: after an error here, a second ``close`` can stop the workers.
+            processes = list(_private(ex, "_processes").values())
+            manager = _private(ex, "_executor_manager_thread")
+            writer = _private(_private(ex, "_result_queue"), "_writer")
+            self._executor = None
             ex.shutdown(wait=False, cancel_futures=abort)
             if manager is None:  # the pool got no task
                 return
@@ -335,7 +361,7 @@ class RenderPool:
                 manager.join(timeout=_WAIT_S)
                 abort = ctrl_c.pressed
             if abort:
-                _stop_workers(processes, manager, results)
+                _stop_workers(processes, manager, writer)
 
     def __enter__(self) -> RenderPool:
         return self
