@@ -346,7 +346,7 @@ Tasks V3-T6 and V3-T7 give the movement check and the flag in each record. The a
 | `movement` | text | `"not_moved"`: the check found no turn and no tilt after the session calibration. `"moved"`: the check found a turn or a tilt. `"not_known"`: the frames did not show a background. `"not_run"`: no check was done for this record. |
 | `session_calibration_id` | text or `None` | The session calibration that the check used as its reference |
 
-In the app, the movement check of a record and the live analysis of that record run in different threads. The live analysis of a record starts after its movement check is settled, with a time limit (owner decision of 25 December 2026, issue #411; [capture app design](capture-app-design.md), section 16.1). Thus the first record after a movement has `"moved"`. After the time limit the live analysis uses `"not_run"`. A later replay reads the `movement.json` that came after the limit, and its result can be different.
+In the app, the movement check of a record and the live analysis of that record run in different threads. The live analysis of a record starts after its movement check is settled, with a time limit (owner decision of 25 December 2026, issue #411; [capture app design](capture-app-design.md), section 16.1). Thus the first record after a movement has `"moved"`. At the time limit the record goes to the live analysis without the check. The live analysis uses `"not_run"` if `movement.json` is still not there when it reads the record. A later replay reads a `movement.json` that came after that, and its result can be different.
 
 ### 6.8 Movement check method
 
