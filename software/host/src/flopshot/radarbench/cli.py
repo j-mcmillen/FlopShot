@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from flopshot.radarbench import replay_grid, report
+from flopshot.radarbench import generate, replay_grid, report
 from flopshot.radarbench.format import BenchSetError, read_set
 from flopshot.radarbench.replay import (
     ParameterError,
@@ -347,6 +347,7 @@ class Command:
 
 #: The subcommands. A new one is one line here.
 COMMANDS = (
+    Command("generate", "make a set of synthetic radar data", generate.add_arguments, generate.run),
     Command(
         "detectors", "list the detectors and their parameters", _detectors_arguments, _detectors
     ),
