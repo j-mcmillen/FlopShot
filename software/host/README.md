@@ -795,11 +795,12 @@ Files in the report folder (the CSV files are UTF-8 with a byte order mark, as t
 
 ### Test bench of the radar club detectors (flopshot-radar-bench)
 
+    uv run flopshot-radar-bench generate <set folder> [--seed 1] [--count KIND=NUMBER] [--only]
     uv run flopshot-radar-bench detectors
     uv run flopshot-radar-bench replay <set, .npy file, record folder or session folder> [--out <folder>]
-    uv run flopshot-radar-bench report <set> [--detector v0] [--group-by <key>] [--out <folder>] [--csv]
+    uv run flopshot-radar-bench report <set> [--detector v0] [--defaults-only] [--group-by <key>] [--out <folder>] [--csv]
 
-The command runs the C code of the club detectors of the firmware on radar data, on the computer (issue #413). It needs no board, but it needs a C compiler (gcc, cc or clang; on Windows MinGW-w64), because it compiles the C code itself. The specification is [the radar detector bench](../docs/radar-detector-bench.md). The data of a set is a model: a result does not prove that a detector operates on the board.
+The command runs the C code of the club detectors of the firmware on radar data, on the computer (issue #413). `generate` makes a set of synthetic radar data in a new or empty folder; the same seed gives the same set. `detectors` lists the detectors and their parameters. `replay` runs detectors on a set, a file or records. `report` evaluates detectors on a set. The command needs no board, but it needs a C compiler (gcc, cc or clang; on Windows MinGW-w64), because it compiles the C code itself. The specification is [the radar detector bench](../docs/radar-detector-bench.md). The data of a set is a model: a result does not prove that a detector operates on the board.
 
 ### Play a synthetic session
 
