@@ -224,6 +224,43 @@ def test_the_logs_are_in_the_zip_without_personal_data(tmp_path: Path) -> None:
     assert f"logs/{missing.name}" not in found
 
 
+def test_the_settings_in_the_first_lines_of_the_logs(session: Path, tmp_path: Path) -> None:
+    """The names of the settings of this run and of an older run, with the numbers of the
+    session files, and the location."""
+    start = "2026-12-24T10:00:00.123Z INFO MainThread flopshot.applog: settings: "
+    new = tmp_path / "flopshot-20261224T100000Z-p50.log"
+    new.write_text(
+        f"{start}players = 'Kim,Jordan'\n{start}player = 'Kim'\n"
+        f"{start}location = 'Bay 9, Hill St'\n"
+        f"{start}name = 'evening'\nWARNING the label of kim: zoë quill\n",
+        "utf-8",
+    )
+    old = tmp_path / "flopshot-20261223T100000Z-p50.log"
+    old.write_text(
+        f"{start}players = ['Pat', \"O'Neil\"]\n{start}location = ''\n{start}player = None\n"
+        "Pat and O'Neil\n",
+        "utf-8",
+    )
+    settings = {"players": "Kim,Jordan", "player": "Kim", "location": "Bay 9, Hill St"}
+    entries = pr.plan(options(session, settings=settings, log_files=[new, old]))
+    found = read_zip(pr.write(entries, tmp_path / "r.zip"))
+    # The session has player 1 (Jordan) and player 2 (Zoë Quill).
+    assert found[f"logs/{new.name}"].decode() == (
+        f"{start}players = player 3, player 1\n{start}player = player 3\n"
+        f"{start}location = <location>\n{start}name = 'evening'\n"
+        "WARNING the label of player 3: player 2\n"
+    )
+    assert found[f"logs/{old.name}"].decode() == (
+        f"{start}players = player 4, player 5\n{start}location = ''\n{start}player = None\n"
+        "player 4 and player 5\n"
+    )
+    assert json.loads(found["settings.json"]) == {
+        "players": "player 3,player 1",
+        "player": "player 3",
+        "location": "<location>",
+    }
+
+
 # ---------------------------------------------------------------- the zip
 
 

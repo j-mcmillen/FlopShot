@@ -17,6 +17,7 @@ it changes nothing in the session. A file that cannot be read gives an entry wit
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import getpass
 import importlib.metadata
@@ -58,6 +59,7 @@ USER_TEXT = "<user>"
 HOME_TEXT = "<home>"
 SECRET_TEXT = "<set>"
 COMPUTER_TEXT = "computer"
+LOCATION_TEXT = "<location>"
 
 #: Files that are copied without a change. All other files are text and lose the personal data.
 RAW_SUFFIXES = frozenset({".png", ".jpg", ".npy"})
@@ -76,6 +78,11 @@ _SESSION_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{6}_")
 #: The name of a log file: ``flopshot-<UTC time>-p<pid>.log``, ``.log.1`` for an older part and
 #: ``.fault.log`` for the file of ``faulthandler``.
 _LOG_RE = re.compile(r"^flopshot-(\d{8}T\d{6}Z)-p(\d+)(\.fault)?\.log(?:\.(\d+))?$")
+
+#: The first lines of a log file have the settings: ``settings: players = 'Ann,Bo'``.
+_LOG_SETTING = re.compile(r"(\bsettings: (players|player|location) = )([^\r\n]*)")
+#: The part of a log file that is examined for the names in these lines.
+_LOG_HEADER_BYTES = 65_536
 
 #: Names of accounts and computers that name no person. They are also usual words of the logs
 #: ("data root"), thus only the path of the user folder is replaced for them.
@@ -405,7 +412,17 @@ class Scrubber:
             return self.json_text(text)
         if name.endswith(".jsonl"):
             return self.json_lines(text)
-        return self.text(text)
+        return self.text(_LOG_SETTING.sub(self._log_setting, text))
+
+    def _log_setting(self, match: re.Match[str]) -> str:
+        """A setting in the first lines of a log file."""
+        start, key, value = match.groups()
+        values = _values_of_repr(value)
+        if not values:
+            return match.group()
+        if key == "location":
+            return start + LOCATION_TEXT
+        return start + ", ".join(self._player_field(v) for v in values)
 
     def _key(self, text: str) -> str:
         new = self._paths.sub(self._replace, text)
@@ -516,6 +533,30 @@ def _players_in(text: str, *, session: bool) -> list[str]:
         if wanted:
             found.append(_decode(match.group(1)) or "")
     return _unique(found)
+
+
+def _values_of_repr(text: str) -> list[str]:
+    """The texts of a setting in a log line: the ``repr`` of a text (with commas) or a list."""
+    try:
+        value = ast.literal_eval(text.strip())
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        value = text  # not complete: take the text itself
+    if value is None:
+        return []
+    items = value if isinstance(value, list | tuple) else [value]
+    return _unique(part for item in items for part in str(item).split(","))
+
+
+def _players_in_log(path: Path) -> list[str]:
+    """The player names of the settings in the first lines of a log file. An older run can have
+    names that are not in the settings of today."""
+    try:
+        with path.open("rb") as f:
+            text = f.read(_LOG_HEADER_BYTES).decode("utf-8", errors="replace")
+    except OSError:
+        return []
+    found = [m for m in _LOG_SETTING.finditer(text) if m.group(2) != "location"]
+    return _unique(name for m in found for name in _values_of_repr(m.group(3)))
 
 
 def _players_of_settings(settings: Mapping[str, object] | None) -> list[str]:
@@ -774,6 +815,8 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
             labels = _text_or_empty(session_dir / names.RECORDS_DIR / record / names.LABELS_JSON)
             players += _players_in(labels, session=False)
     players += _players_of_settings(options.settings)
+    for path in options.log_files:
+        players += _players_in_log(Path(path))
 
     session_cameras = _session_cameras(session_text)
     cameras = [dict(c) for c in options.cameras] or session_cameras
@@ -786,6 +829,8 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
 
     secrets: list[str] = []
     settings = _without_secrets(dict(options.settings or {}), secrets)
+    if isinstance(settings, dict) and settings.get("location"):
+        settings["location"] = LOCATION_TEXT
     computers = [computer_name()] if options.computers is None else list(options.computers)
     computers += [
         _decode(m.group(1)) or ""
@@ -864,6 +909,7 @@ def _report_json(
                 "computer_name": f"replaced by '{COMPUTER_TEXT}'",
                 "player_names": f"{scrubber.player_count} replaced by 'player 1', 'player 2', ...",
                 "camera_serials": "replaced by 'camera a', 'camera b'",
+                "location": f"replaced by {LOCATION_TEXT} in the settings and the logs",
                 "hidden_settings": f"replaced by {SECRET_TEXT}",
                 "notes": "kept, without the names and paths above",
                 "images": "copied without a change",

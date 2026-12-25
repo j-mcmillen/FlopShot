@@ -828,8 +828,9 @@ The report changes nothing in the session and takes no session lock. A file that
 | --- | --- |
 | The path of a user folder (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`), with `\`, `/` or `\\`, in capital or small letters, also of another user or another computer | `<home>` |
 | The user name of the account and the name of the user folder | `<user>` |
-| The player names of the session, of the selected records and of the settings; also a first name or a family name alone with its capital letter, and the form of the name in the session folder | `player 1`, `player 2`, ... (the same number in all the files of one report) |
+| The player names of the session, of the selected records, of the settings and of the settings in the first lines of the log files; also a first name or a family name alone with its capital letter, and the form of the name in the session folder | `player 1`, `player 2`, ... (the same number in all the files of one report) |
 | The computer name (of `session.json` and of this computer) | `computer` |
+| The setting `location`, in `settings.json` and in the first lines of the log files (the location in the notes of `session.json` stays) | `<location>` |
 | The serial number of a camera | `camera a`, `camera b` |
 | The value of a setting whose name tells that it is a secret (key, password, token), and the login in a URL | `<set>` |
 

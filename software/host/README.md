@@ -160,6 +160,20 @@ The app writes its log lines in the console window (the terminal) where you star
 - Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes.
 - Do not select text in the console window while the app operates. In a Windows console with QuickEdit mode, a selection stops the log output of the app until you push Enter or Esc. This can also delay the work of the app (for example `stop`). To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
 
+### Make a problem report
+
+If the app has a fault, make a problem report and attach it to the GitHub issue. The report is one zip file. The app never uploads it.
+
+1. Select "Save a problem report..." in the menu "Help". A session can be open.
+2. Select the session and the records. The default is the session that runs (else the newest session) and its last 5 records.
+3. Clear the check box of the images if a person is in them and you do not want to give them to other people. The app does not change the images.
+4. Click the files in the list and read their text. The app replaced the user name, the user folder, the computer name and the player names. Your notes stay in the report. [The capture app design](../docs/capture-app-design.md), section 12.2, tells all the entries and the limits of the replacement.
+5. Push "Save..." and select a folder that is not a session folder.
+
+Each person who can read the GitHub issue can download the file that you attach to it.
+
+The item "Open the log folder" of the same menu opens the folder of the log files.
+
 ### Options
 
 | Option | Function |
