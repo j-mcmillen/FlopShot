@@ -402,6 +402,7 @@ def test_a_refused_session_calibration_leaves_the_gate_as_it_was(tmp_path: Path)
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is False
     assert any("no lit watch frames" in m for m in rig.messages("warning"))
+    assert any("must be in the trigger mode" in m for m in rig.messages("warning"))
     small = np.zeros((100, 160), dtype=np.uint8)
     rig.core.handle(
         cmd.RunSessionCalibration(level_reference="mat", frames_a=(small,), frames_b=(small,))
@@ -632,7 +633,11 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
     assert "10 lit watch frames" in text and "2 s" in text
     assert "tee watch" in text and "armed" in text and "unknown" in text
     assert "Leave calibration state" in text
-    assert "no command to the controller" in win.session_notice.text()
+    notice = win.session_notice.text()
+    assert "no command to the controller" in notice
+    # Issue #422: the lit watch frames need the trigger mode; the default mode gives none.
+    assert "needs the lit watch frames of the trigger mode" in notice
+    assert "stream mode (the default) gives no lit watch frames" in notice
     win.close()
     rig.close()
 
