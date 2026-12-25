@@ -2,6 +2,8 @@
  * FlopShot strobe: pure logic. No hardware access in this file.
  */
 #include "strobe_logic.h"
+#include <string.h>
+#include "settings.h"   /* settings_parse_u32() only: pure (settings_logic.c) */
 
 const char *strobe_check_sequence(uint32_t count, uint32_t width_us, uint32_t period_us)
 {
@@ -32,6 +34,34 @@ const char *strobe_check_arm_time(uint32_t seconds)
     /* R5: every arm has a time limit, maximum 600 s. */
     if (seconds < STROBE_ARM_MIN_S || seconds > STROBE_ARM_MAX_S) {
         return "The arm time must be from 1 s to 600 s.";
+    }
+    return NULL;
+}
+
+/* A refusal text of strobe_ready_parse() names these limits as literal numbers. A change of a limit stops the build
+ * here: change the text with it. */
+_Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600, "strobe_ready_parse: the text names 1 to 600 s");
+
+const char *strobe_ready_parse(int argc, char **argv, strobe_ready_kind_t *kind, uint32_t *seconds)
+{
+    int next = 2;   /* the argument after the word of the form */
+    *seconds = STROBE_ARM_DEFAULT_S;
+    if (argc >= 2 && strcmp(argv[1], "bench") == 0) {
+        *kind = STROBE_READY_BENCH;
+    } else if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
+        *kind = STROBE_READY_AUTO;
+    } else if (argc >= 2 && strcmp(argv[1], "extend") == 0) {
+        *kind = STROBE_READY_EXTEND;   /* 0.7.0, issue #50: extends a normal arm, never arms (strobe_ready_decide) */
+    } else {
+        *kind = STROBE_READY_NORMAL;
+        next = 1;
+    }
+    if (argc > next + 1) {
+        return "Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto [seconds] "
+               "or ready extend [seconds].";
+    }
+    if (argc == next + 1 && !settings_parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, seconds)) {
+        return "The arm time must be a whole number of seconds from 1 to 600.";
     }
     return NULL;
 }

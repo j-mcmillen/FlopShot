@@ -30,6 +30,7 @@ from flopshot.link.client import ControllerRestart, LinkDisconnected, Reply, Req
 from flopshot.link.protocol import dumps_record
 
 EXTEND = "ready extend 300"
+UNEXPECTED = "armed for an extension by a key"
 
 
 class Controller5(Controller):
@@ -263,6 +264,87 @@ def test_ready_after_an_unanswered_extension_is_a_normal_arm(tmp_path: Path) -> 
     assert ctl.armed and last_arm(rig).state == "armed" and "stop" not in after_start(rig)
 
 
+def test_a_key_after_stop_and_ready_does_not_stop_the_arm_of_ready(tmp_path: Path) -> None:
+    """Esc, R, a late ``state`` record, one more key, all before the result of the ``stop``.
+    The arm after the ``idle`` is the arm of the R, not an arm by the extension."""
+    rig, ctl = armed_rig(tmp_path)
+    rig.core.handle(cmd.Stop())
+    rig.core.handle(cmd.Ready())
+    rig.state_ready()  # it was on its way before the stop (for example the ball gate)
+    key(rig)
+    rig.run_jobs()
+    assert after_start(rig) == ["ready 300", "stop", "ready 300"]
+    assert_armed_by_ready(rig, ctl)
+
+
+def test_a_key_before_and_after_stop_and_ready_does_not_stop_the_arm(tmp_path: Path) -> None:
+    """The same with an extension on its way: Esc and R come before the controller does it,
+    and its ``state`` record and its ``ack`` come after the R."""
+    rig, ctl = armed_rig(tmp_path)
+
+    def esc_and_r(command: str) -> None:
+        if command == EXTEND:
+            rig.core.handle(cmd.Stop())
+            rig.core.handle(cmd.Ready())
+
+    inner = ctl.request
+    on_wire(rig, ctl, esc_and_r)
+    key(rig)
+    _, fn, data = take_job(rig)
+    rig.core.handle(run_job(TAG_EXTEND, fn, data))
+    rig.link.request = inner  # type: ignore[method-assign]
+    key(rig)
+    rig.run_jobs()
+    assert after_start(rig) == ["ready 300", EXTEND, "stop", "ready 300"]
+    assert_armed_by_ready(rig, ctl)
+
+
+def assert_armed_by_ready(rig: Rig, ctl: Controller) -> None:
+    state = last_arm(rig)
+    assert ctl.armed and state.state == "armed" and not state.unconfirmed
+    assert rig.core.arm.owned and not rig.core.arm.stop_pending
+    assert not any(UNEXPECTED in m for m in rig.messages("warning"))
+    # An arm that nobody asked for still gets a stop: the next one after an extension that
+    # got no answer.
+    late_ack(rig, ctl, EXTEND)
+    key(rig)
+    rig.run_jobs()
+    ctl.mode = None
+    idle(rig)
+    rig.state_ready()
+    rig.run_jobs()
+    assert after_start(rig)[-1] == "stop"
+    assert any(UNEXPECTED in m for m in rig.messages("warning"))
+
+
+@pytest.mark.parametrize("event", ["restart", "link"])
+def test_a_restart_or_a_lost_link_ends_the_wait_for_the_extension(
+    tmp_path: Path, event: str
+) -> None:
+    """An extension without an answer, then a restart or a lost link: a later arm of somebody
+    else (the simulated controller can arm itself) is not an arm by that extension."""
+    rig, ctl = armed_rig(tmp_path)
+    late_ack(rig, ctl, EXTEND)
+    key(rig)
+    rig.run_jobs()
+    assert rig.core.arm._extend_unanswered
+    ctl.mode = None
+    if event == "restart":
+        hello = make_hello(9, "0.7.0", 5)
+        rig.core.handle(ControllerRestart(rig.clock.now_ns(), 1234567, 9, hello, 1))
+    else:
+        rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "gone"))
+        rig.ready(proto=5)
+        idle(rig)
+    rig.run_jobs()
+    assert last_arm(rig).state == "idle"
+    rig.state_ready()
+    rig.run_jobs()
+    assert "stop" not in after_start(rig)
+    assert last_arm(rig).state == "armed" and not rig.core.arm.owned
+    assert not any(UNEXPECTED in m for m in rig.messages("warning"))
+
+
 # ====================================================================== the guards
 
 
@@ -301,6 +383,53 @@ def test_an_extension_that_crossed_a_stop_gets_one_more_stop(tmp_path: Path) -> 
     assert after_start(rig)[1] == EXTEND and set(after_start(rig)[2:]) == {"stop"}
     assert not ctl.armed and last_arm(rig).state == "idle"
     assert not rig.core.arm.stop_pending
+
+
+@pytest.mark.parametrize("answer", ["extended", "no ack", "armed"])
+def test_the_text_of_an_extension_that_crossed_a_stop(tmp_path: Path, answer: str) -> None:
+    """The extend-only command cannot arm, thus the text does not say that the controller
+    possibly armed. The exception: an ack that shows a new arm. The stops do not change."""
+    rig, ctl = armed_rig(tmp_path)
+    inner = ctl.request
+
+    def request(command: str, timeout: float | None = None) -> Reply:
+        if command != EXTEND:
+            return inner(command, timeout)
+        rig.core.handle(cmd.Stop())
+        r = inner(command, timeout)
+        if answer == "no ack":
+            raise RequestTimeout("no ack")
+        return r if answer == "extended" else reply("ready", text="ARMED (normal arm) for 300 s.")
+
+    rig.link.request = request  # type: ignore[method-assign]
+    key(rig)
+    rig.run_jobs()
+    assert after_start(rig) == ["ready 300", EXTEND, "stop", "stop"]
+    assert not ctl.armed and last_arm(rig).state == "idle"
+    texts = [m for m in rig.messages("warning") if "sends 'stop' again" in m]
+    assert len(texts) == 1
+    if answer == "armed":
+        assert "possibly armed after the stop" in texts[0]
+    else:
+        assert "possibly armed" not in texts[0] and "cannot arm" in texts[0]
+
+
+def test_the_text_of_a_ready_that_crossed_a_stop_does_not_change(tmp_path: Path) -> None:
+    rig, ctl = armed_rig(tmp_path)
+
+    def esc(command: str) -> None:
+        if command == "ready 300":
+            rig.core.handle(cmd.Stop())
+
+    on_wire(rig, ctl, esc)
+    rig.core.handle(cmd.Ready())
+    rig.run_jobs()
+    assert not ctl.armed
+    assert any(
+        "User extension was on its way when 'stop' came: the controller possibly armed after "
+        "the stop. The app sends 'stop' again." in m
+        for m in rig.messages("warning")
+    )
 
 
 def test_fault_preview_disk_link_and_restart_block_the_extension(tmp_path: Path) -> None:

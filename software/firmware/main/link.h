@@ -32,7 +32,11 @@
  * 'watch' tick records. 0.8.0: the sequencer sends the 'cal' and 'calframe' records, also only while the gate is
  * closed. No caller waits on it between a trigger and its flashes, and 'stop' and 'disarm'
  * disarm before they write any output. (A command that arrives while the console task sends an ack waits for that
- * ack: at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS.)
+ * ack: at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS. A command that arrives while the console task does an extension of
+ * the arm time ('ready', 'ready auto' or 'ready extend' in a normal arm) waits for the 'state' record and then for
+ * the ack of the extension, each at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS: 1.6 s together with the values below.
+ * This includes a 'stop' or 'disarm' line: only cmd_wait() ('ball present') looks for an urgent 'stop'. The strobe
+ * stays armed during this wait.)
  */
 #pragma once
 #include <stdint.h>

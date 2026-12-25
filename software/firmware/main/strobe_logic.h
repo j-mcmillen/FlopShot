@@ -105,6 +105,17 @@ const char *strobe_check_sequence(uint32_t count, uint32_t width_us, uint32_t pe
 const char *strobe_check_arm_time(uint32_t seconds);
 
 /*
+ * The arguments of the command 'ready' (controller-link.md sections 7.4 and 10.1). It reads the arguments and does
+ * nothing: strobe_ready_decide() gives the decision.
+ * argv[0] is the command word. argv[1] can be the word of the form ('bench', 'auto' or 'extend', in exactly this
+ * spelling). Any other argv[1] is the arm time of the normal form.
+ * *kind and *seconds are always written. *seconds is from 1 to 600; with no arm time it is STROBE_ARM_DEFAULT_S.
+ * Returns NULL if the arguments are correct, otherwise the reason. After a reason, do not use *kind and *seconds.
+ * Preconditions: argv has argc texts; kind and seconds are not NULL.
+ */
+const char *strobe_ready_parse(int argc, char **argv, strobe_ready_kind_t *kind, uint32_t *seconds);
+
+/*
  * R5, controller-link.md section 7.4, the table: the decision for the command 'ready'.
  * seq_idle: the sequencer is IDLE. session_mode: the mode of the running arm session (NORMAL or BENCH); it is not
  * used when seq_idle is true. kind: the form of the command.
