@@ -393,6 +393,10 @@ def make_samples(
 SHADE_CHUNK = 32768
 
 
+#: Three arrays: the derivatives for three parameters.
+Triple = tuple[np.ndarray, np.ndarray, np.ndarray]
+
+
 class ShadeWork:
     """Reusable L2-cache-sized workspace buffers for ``shade_samples_chunk``."""
 
@@ -492,16 +496,16 @@ def shade_samples_chunk(
     lrel_z: float = 0.0,
     scale_light_with_dist: bool = True,
     work: ShadeWork | None = None,
-) -> tuple[
-    np.ndarray,
-    np.ndarray,
-    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
-    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
-]:
+    later: list[Callable[[bool, bool], tuple[Triple | None, Triple | None]]] | None = None,
+) -> tuple[np.ndarray, np.ndarray, Triple | None, Triple | None]:
     """The light of samples for the brightness ``A = 1``, for one call of ``SHADE_CHUNK``
     samples or less. Returns only the lit samples: their indices, their values (x the weight of
     the sample), and the derivatives for the light (``need_light``) and for ``(xc, yc, rc)``
     (``need_geom``).
+
+    ``later``: a list that gets a function which calculates the derivatives (the two last values
+    of the result) from the values of this call, without calculating them again. It is correct
+    only until the next call with the same ``work`` (issue #323; ``_shade_pixels``).
 
     One sphere: its values are numbers. More than one sphere: its values are arrays, and
     ``ball_id`` gives the sphere of each sample. ``scale_light_with_dist``: the light position is
@@ -647,127 +651,133 @@ def shade_samples_chunk(
     scale = cov_l * dist2_l * w_l
     phi = ndot_l * inv3
     val_l = scale * phi
+
+    def derivatives(need_light: bool, need_geom: bool) -> tuple[Triple | None, Triple | None]:
+        t_l = t[lit_idx]
+        dx_l, dy_l, dz_l = dx[lit_idx], dy[lit_idx], dz[lit_idx]
+        if ball_id is not None:
+            assert (
+                isinstance(cx, np.ndarray)
+                and isinstance(cy, np.ndarray)
+                and isinstance(cz, np.ndarray)
+                and isinstance(lcx_s, np.ndarray)
+                and isinstance(lcy_s, np.ndarray)
+                and isinstance(lcz_s, np.ndarray)
+                and bid_l is not None
+            )
+            cx_l: float | np.ndarray = cx[bid_l]
+            cy_l: float | np.ndarray = cy[bid_l]
+            cz_l: float | np.ndarray = cz[bid_l]
+            lcx_l: float | np.ndarray = lcx_s[bid_l]
+            lcy_l: float | np.ndarray = lcy_s[bid_l]
+            lcz_l: float | np.ndarray = lcz_s[bid_l]
+        else:
+            cx_l, cy_l, cz_l = cx_a, cy_a, cz_a
+            lcx_l, lcy_l, lcz_l = lcx_a, lcy_a, lcz_a
+        ux_l = t_l * dx_l - cx_l
+        uy_l = t_l * dy_l - cy_l
+        uz_l = t_l * dz_l - cz_l
+        inv_nn = 1.0 / nn_l
+        nx_l, ny_l, nz_l = ux_l * inv_nn, uy_l * inv_nn, uz_l * inv_nn
+        tx_l, ty_l, tz_l = lcx_l - ux_l, lcy_l - uy_l, lcz_l - uz_l
+        inv5 = inv3 * inv * inv
+        ndot_inv5_3 = 3.0 * ndot_l * inv5
+        gtau_x = nx_l * inv3 - ndot_inv5_3 * tx_l
+        gtau_y = ny_l * inv3 - ndot_inv5_3 * ty_l
+        gtau_z = nz_l * inv3 - ndot_inv5_3 * tz_l
+
+        jl = None
+        if need_light:
+            s_dist = scale * dist_l if scale_light_with_dist else scale
+            jl = (s_dist * gtau_x, s_dist * gtau_y, s_dist * gtau_z)
+
+        jg = None
+        if need_geom:
+            inv3_nn = inv3 * inv_nn
+            gu_x = inv3_nn * (tx_l - ndot_l * nx_l)
+            gu_y = inv3_nn * (ty_l - ndot_l * ny_l)
+            gu_z = inv3_nn * (tz_l - ndot_l * nz_l)
+            sd = (gu_x - gtau_x) * dx_l + (gu_y - gtau_y) * dy_l + (gu_z - gtau_z) * dz_l
+
+            # The derivatives of the sphere centre for the pinhole (xc, yc) depend only on the
+            # parameters of the sphere.
+            tmp_s = dist * inv_r0
+            tmp_x = tmp_s / fx
+            tmp_y = tmp_s / fy
+            dcx_x_s = tmp_x * (1.0 - c0x * c0x)
+            dcy_x_s = tmp_x * (-c0x * c0y)
+            dcz_x_s = tmp_x * (-c0x * c0z)
+            dcx_y_s = tmp_y * (-c0y * c0x)
+            dcy_y_s = tmp_y * (1.0 - c0y * c0y)
+            dcz_y_s = tmp_y * (-c0y * c0z)
+
+            if ball_id is not None:
+                assert isinstance(dcx_x_s, np.ndarray) and isinstance(dcy_x_s, np.ndarray)
+                assert isinstance(dcz_x_s, np.ndarray) and isinstance(dcx_y_s, np.ndarray)
+                assert isinstance(dcy_y_s, np.ndarray) and isinstance(dcz_y_s, np.ndarray)
+                assert isinstance(c0x, np.ndarray) and isinstance(c0y, np.ndarray)
+                assert isinstance(c0z, np.ndarray) and isinstance(sin_a, np.ndarray)
+                assert isinstance(dalpha_r, np.ndarray) and isinstance(ddist_r, np.ndarray)
+                assert bid_l is not None
+                dcx_x = dcx_x_s[bid_l]
+                dcy_x = dcy_x_s[bid_l]
+                dcz_x = dcz_x_s[bid_l]
+                dcx_y = dcx_y_s[bid_l]
+                dcy_y = dcy_y_s[bid_l]
+                dcz_y = dcz_y_s[bid_l]
+                c0x_l, c0y_l, c0z_l = c0x[bid_l], c0y[bid_l], c0z[bid_l]
+                sa_l = sin_a[bid_l]
+                da_l = dalpha_r[bid_l]
+                dd_l = ddist_r[bid_l]
+            else:
+                dcx_x, dcy_x, dcz_x = dcx_x_s, dcy_x_s, dcz_x_s
+                dcx_y, dcy_y, dcz_y = dcx_y_s, dcy_y_s, dcz_y_s
+                c0x_l, c0y_l, c0z_l = c0x, c0y, c0z
+                sa_l = sin_a
+                da_l = dalpha_r
+                dd_l = ddist_r
+
+            bx = dx_l * dcx_x + dy_l * dcy_x + dz_l * dcz_x
+            by = dx_l * dcx_y + dy_l * dcy_y + dz_l * dcz_y
+
+            sq_l = sq[lit_idx]
+            inside = sq_l > 0.0
+            sq_safe = np.maximum(sq_l, _LIMB_SQ_MIN)
+            inv_sq = np.where(inside, 1.0 / sq_safe, 0.0)
+            a_sd = np.where(inside, -t_l * inv_sq, 1.0) * sd
+            tr_d = dd_l * sa_l * np.where(inside, (1.0 + t_l * sq_l) * inv_sq, b[lit_idx])
+
+            dphi_x = a_sd * bx - (gu_x * dcx_x + gu_y * dcy_x + gu_z * dcz_x)
+            dphi_y = a_sd * by - (gu_x * dcx_y + gu_y * dcy_y + gu_z * dcz_y)
+            dphi_r = tr_d * sd - dd_l * (gu_x * c0x_l + gu_y * c0y_l + gu_z * c0z_l)
+            if scale_light_with_dist:
+                dphi_r = dphi_r + dd_l * (gtau_x * lrel_x + gtau_y * lrel_y + gtau_z * lrel_z)
+
+            dval_x = scale * dphi_x
+            dval_y = scale * dphi_y
+            dval_r = scale * (dphi_r + (2.0 * dd_l / dist_l) * phi)
+
+            ic = np.flatnonzero(cov_l < 1.0)
+            if ic.size:
+                uc_ic = u_l[ic]
+                sa_ic = sa_l[ic] if isinstance(sa_l, np.ndarray) else sa_l
+                da_ic = da_l[ic] if isinstance(da_l, np.ndarray) else da_l
+                fac = band * sa_ic / np.sqrt(np.maximum(1.0 - uc_ic * uc_ic, 1e-18))
+                d2_ic = dist2_l[ic] if isinstance(dist2_l, np.ndarray) else dist2_l
+                w_d2_phi = d2_ic * w_l[ic] * phi[ic]
+                dval_x[ic] += fac * bx[ic] * w_d2_phi
+                dval_y[ic] += fac * by[ic] * w_d2_phi
+                dval_r[ic] += band * da_ic * w_d2_phi
+
+            jg = (dval_x, dval_y, dval_r)
+        return jl, jg
+
+    if later is not None:
+        later.append(derivatives)
     if not need_light and not need_geom:
         return lit_idx, val_l, None, None
-
-    t_l = t[lit_idx]
-    dx_l, dy_l, dz_l = dx[lit_idx], dy[lit_idx], dz[lit_idx]
-    if ball_id is not None:
-        assert (
-            isinstance(cx, np.ndarray)
-            and isinstance(cy, np.ndarray)
-            and isinstance(cz, np.ndarray)
-            and isinstance(lcx_s, np.ndarray)
-            and isinstance(lcy_s, np.ndarray)
-            and isinstance(lcz_s, np.ndarray)
-            and bid_l is not None
-        )
-        cx_l: float | np.ndarray = cx[bid_l]
-        cy_l: float | np.ndarray = cy[bid_l]
-        cz_l: float | np.ndarray = cz[bid_l]
-        lcx_l: float | np.ndarray = lcx_s[bid_l]
-        lcy_l: float | np.ndarray = lcy_s[bid_l]
-        lcz_l: float | np.ndarray = lcz_s[bid_l]
-    else:
-        cx_l, cy_l, cz_l = cx_a, cy_a, cz_a
-        lcx_l, lcy_l, lcz_l = lcx_a, lcy_a, lcz_a
-    ux_l = t_l * dx_l - cx_l
-    uy_l = t_l * dy_l - cy_l
-    uz_l = t_l * dz_l - cz_l
-    inv_nn = 1.0 / nn_l
-    nx_l, ny_l, nz_l = ux_l * inv_nn, uy_l * inv_nn, uz_l * inv_nn
-    tx_l, ty_l, tz_l = lcx_l - ux_l, lcy_l - uy_l, lcz_l - uz_l
-    inv5 = inv3 * inv * inv
-    ndot_inv5_3 = 3.0 * ndot_l * inv5
-    gtau_x = nx_l * inv3 - ndot_inv5_3 * tx_l
-    gtau_y = ny_l * inv3 - ndot_inv5_3 * ty_l
-    gtau_z = nz_l * inv3 - ndot_inv5_3 * tz_l
-
-    jl = None
-    if need_light:
-        s_dist = scale * dist_l if scale_light_with_dist else scale
-        jl = (s_dist * gtau_x, s_dist * gtau_y, s_dist * gtau_z)
-
-    jg = None
-    if need_geom:
-        inv3_nn = inv3 * inv_nn
-        gu_x = inv3_nn * (tx_l - ndot_l * nx_l)
-        gu_y = inv3_nn * (ty_l - ndot_l * ny_l)
-        gu_z = inv3_nn * (tz_l - ndot_l * nz_l)
-        sd = (gu_x - gtau_x) * dx_l + (gu_y - gtau_y) * dy_l + (gu_z - gtau_z) * dz_l
-
-        # Derivatives of sphere centre C w.r.t. pinhole (xc, yc) depend only on sphere parameters.
-        tmp_s = dist * inv_r0
-        tmp_x = tmp_s / fx
-        tmp_y = tmp_s / fy
-        dcx_x_s = tmp_x * (1.0 - c0x * c0x)
-        dcy_x_s = tmp_x * (-c0x * c0y)
-        dcz_x_s = tmp_x * (-c0x * c0z)
-        dcx_y_s = tmp_y * (-c0y * c0x)
-        dcy_y_s = tmp_y * (1.0 - c0y * c0y)
-        dcz_y_s = tmp_y * (-c0y * c0z)
-
-        if ball_id is not None:
-            assert isinstance(dcx_x_s, np.ndarray) and isinstance(dcy_x_s, np.ndarray)
-            assert isinstance(dcz_x_s, np.ndarray) and isinstance(dcx_y_s, np.ndarray)
-            assert isinstance(dcy_y_s, np.ndarray) and isinstance(dcz_y_s, np.ndarray)
-            assert isinstance(c0x, np.ndarray) and isinstance(c0y, np.ndarray)
-            assert isinstance(c0z, np.ndarray) and isinstance(sin_a, np.ndarray)
-            assert isinstance(dalpha_r, np.ndarray) and isinstance(ddist_r, np.ndarray)
-            assert bid_l is not None
-            dcx_x = dcx_x_s[bid_l]
-            dcy_x = dcy_x_s[bid_l]
-            dcz_x = dcz_x_s[bid_l]
-            dcx_y = dcx_y_s[bid_l]
-            dcy_y = dcy_y_s[bid_l]
-            dcz_y = dcz_y_s[bid_l]
-            c0x_l, c0y_l, c0z_l = c0x[bid_l], c0y[bid_l], c0z[bid_l]
-            sa_l = sin_a[bid_l]
-            da_l = dalpha_r[bid_l]
-            dd_l = ddist_r[bid_l]
-        else:
-            dcx_x, dcy_x, dcz_x = dcx_x_s, dcy_x_s, dcz_x_s
-            dcx_y, dcy_y, dcz_y = dcx_y_s, dcy_y_s, dcz_y_s
-            c0x_l, c0y_l, c0z_l = c0x, c0y, c0z
-            sa_l = sin_a
-            da_l = dalpha_r
-            dd_l = ddist_r
-
-        bx = dx_l * dcx_x + dy_l * dcy_x + dz_l * dcz_x
-        by = dx_l * dcx_y + dy_l * dcy_y + dz_l * dcz_y
-
-        sq_l = sq[lit_idx]
-        inside = sq_l > 0.0
-        sq_safe = np.maximum(sq_l, _LIMB_SQ_MIN)
-        inv_sq = np.where(inside, 1.0 / sq_safe, 0.0)
-        a_sd = np.where(inside, -t_l * inv_sq, 1.0) * sd
-        tr_d = dd_l * sa_l * np.where(inside, (1.0 + t_l * sq_l) * inv_sq, b[lit_idx])
-
-        dphi_x = a_sd * bx - (gu_x * dcx_x + gu_y * dcy_x + gu_z * dcz_x)
-        dphi_y = a_sd * by - (gu_x * dcx_y + gu_y * dcy_y + gu_z * dcz_y)
-        dphi_r = tr_d * sd - dd_l * (gu_x * c0x_l + gu_y * c0y_l + gu_z * c0z_l)
-        if scale_light_with_dist:
-            dphi_r = dphi_r + dd_l * (gtau_x * lrel_x + gtau_y * lrel_y + gtau_z * lrel_z)
-
-        dval_x = scale * dphi_x
-        dval_y = scale * dphi_y
-        dval_r = scale * (dphi_r + (2.0 * dd_l / dist_l) * phi)
-
-        ic = np.flatnonzero(cov_l < 1.0)
-        if ic.size:
-            uc_ic = u_l[ic]
-            sa_ic = sa_l[ic] if isinstance(sa_l, np.ndarray) else sa_l
-            da_ic = da_l[ic] if isinstance(da_l, np.ndarray) else da_l
-            fac = band * sa_ic / np.sqrt(np.maximum(1.0 - uc_ic * uc_ic, 1e-18))
-            d2_ic = dist2_l[ic] if isinstance(dist2_l, np.ndarray) else dist2_l
-            w_d2_phi = d2_ic * w_l[ic] * phi[ic]
-            dval_x[ic] += fac * bx[ic] * w_d2_phi
-            dval_y[ic] += fac * by[ic] * w_d2_phi
-            dval_r[ic] += band * da_ic * w_d2_phi
-
-        jg = (dval_x, dval_y, dval_r)
-
-    return lit_idx, val_l, jl, jg
+    jl_out, jg_out = derivatives(need_light, need_geom)
+    return lit_idx, val_l, jl_out, jg_out
 
 
 def shade_samples(
@@ -805,13 +815,10 @@ def shade_samples(
     lrel_z: float = 0.0,
     scale_light_with_dist: bool = True,
     work: ShadeWork | None = None,
-) -> tuple[
-    np.ndarray,
-    np.ndarray,
-    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
-    tuple[np.ndarray, np.ndarray, np.ndarray] | None,
-]:
-    """``shade_samples_chunk`` for any number of samples, in parts of ``SHADE_CHUNK``."""
+    later: list[Callable[[bool, bool], tuple[Triple | None, Triple | None]]] | None = None,
+) -> tuple[np.ndarray, np.ndarray, Triple | None, Triple | None]:
+    """``shade_samples_chunk`` for any number of samples, in parts of ``SHADE_CHUNK``. ``later``
+    stays empty for more than one part."""
     n = dx.size
     if work is None:
         work = ShadeWork(min(n, SHADE_CHUNK))
@@ -850,6 +857,7 @@ def shade_samples(
             lrel_z=lrel_z,
             scale_light_with_dist=scale_light_with_dist,
             work=work,
+            later=later,
         )
     idx_l: list[np.ndarray] = []
     val_l: list[np.ndarray] = []
@@ -936,7 +944,7 @@ def shade_samples(
     return lit_idx, vv_all, jl_out, jg_out
 
 
-def _shade_eval(
+def _shade_pixels(
     lens: Lens,
     s: Samples,
     p: np.ndarray,
@@ -944,9 +952,15 @@ def _shade_eval(
     light_jac: bool = False,
     geom_jac: bool = False,
     work: ShadeWork | None = None,
-) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    later: list[Callable[[], tuple[Triple, Triple]]] | None = None,
+) -> tuple[np.ndarray, Triple | None, Triple | None]:
     """The light of each pixel for ``A = 1`` and ``B = 0`` (before the limit of 255), with
-    the exact derivatives for the three light parameters and for ``(xc, yc, rc)``."""
+    the exact derivatives for the three light parameters and for ``(xc, yc, rc)``.
+
+    ``later``: a list that gets a function which gives the two derivatives of this call without
+    calculating the light again (correct until the next call with the same ``work``). It stays
+    empty if no sample is lit or if the samples need more than one part."""
+    parts: list[Callable[[bool, bool], tuple[Triple | None, Triple | None]]] = []
     c, c0, dist, sin_a, alpha, inv_r0, dalpha_r, ddist_r = _sphere_state(lens, p)
     lrel_x, lrel_y, lrel_z = float(p[3]), float(p[4]), float(p[5])
     lx, ly, lz = lrel_x * dist, lrel_y * dist, lrel_z * dist
@@ -989,27 +1003,53 @@ def _shade_eval(
         lrel_z=lrel_z,
         scale_light_with_dist=True,
         work=work,
+        later=None if later is None else parts,
     )
+    n_px = s.n_pixels
     if not lit_idx.size:
-        val = np.zeros(s.n_pixels, dtype=np.float64)
-        jl = np.zeros((s.n_pixels, 3), dtype=np.float64) if light_jac else None
-        jg = np.zeros((s.n_pixels, 3), dtype=np.float64) if geom_jac else None
-        return val, jl, jg
+        zero = np.zeros(n_px, dtype=np.float64)
+        jl0 = (zero, zero, zero) if light_jac else None
+        jg0 = (zero, zero, zero) if geom_jac else None
+        return np.zeros(n_px, dtype=np.float64), jl0, jg0
     own_l = s.owner[lit_idx] if lit_idx.size != s.owner.size else s.owner
-    val = np.bincount(own_l, weights=val_s, minlength=s.n_pixels)
-    jl = None
-    if jl_s is not None:
-        jl = np.empty((s.n_pixels, 3), dtype=np.float64)
-        jl[:, 0] = np.bincount(own_l, weights=jl_s[0], minlength=s.n_pixels)
-        jl[:, 1] = np.bincount(own_l, weights=jl_s[1], minlength=s.n_pixels)
-        jl[:, 2] = np.bincount(own_l, weights=jl_s[2], minlength=s.n_pixels)
-    jg = None
-    if jg_s is not None:
-        jg = np.empty((s.n_pixels, 3), dtype=np.float64)
-        jg[:, 0] = np.bincount(own_l, weights=jg_s[0], minlength=s.n_pixels)
-        jg[:, 1] = np.bincount(own_l, weights=jg_s[1], minlength=s.n_pixels)
-        jg[:, 2] = np.bincount(own_l, weights=jg_s[2], minlength=s.n_pixels)
+
+    def of_pixels(j: Triple) -> Triple:
+        return (
+            np.bincount(own_l, weights=j[0], minlength=n_px),
+            np.bincount(own_l, weights=j[1], minlength=n_px),
+            np.bincount(own_l, weights=j[2], minlength=n_px),
+        )
+
+    if later is not None and parts:
+        derivatives = parts[0]
+
+        def pixel_derivatives() -> tuple[Triple, Triple]:
+            jl_l, jg_l = derivatives(True, True)
+            assert jl_l is not None and jg_l is not None
+            return of_pixels(jl_l), of_pixels(jg_l)
+
+        later.append(pixel_derivatives)
+    val = np.bincount(own_l, weights=val_s, minlength=n_px)
+    jl = None if jl_s is None else of_pixels(jl_s)
+    jg = None if jg_s is None else of_pixels(jg_s)
     return val, jl, jg
+
+
+def _shade_eval(
+    lens: Lens,
+    s: Samples,
+    p: np.ndarray,
+    *,
+    light_jac: bool = False,
+    geom_jac: bool = False,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """``_shade_pixels`` with the derivatives as arrays of (n_pixels, 3)."""
+    val, jl, jg = _shade_pixels(lens, s, p, light_jac=light_jac, geom_jac=geom_jac)
+    return (
+        val,
+        None if jl is None else np.stack(jl, axis=1),
+        None if jg is None else np.stack(jg, axis=1),
+    )
 
 
 def _shade(
@@ -1096,6 +1136,17 @@ UseWindow = Callable[[int, int, int, int], np.ndarray]
 def use_pixels(use: np.ndarray | UseWindow, x0: int, x1: int, y0: int, y1: int) -> np.ndarray:
     """The pixels of ``use`` (a bool image, or a ``UseWindow``) in a window."""
     return use(x0, x1, y0, y1) if callable(use) else use[y0:y1, x0:x1]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _State:
+    """The state of the fit of ``refine_circle`` at the parameters of a trial."""
+
+    samples: Samples
+    val: np.ndarray
+    res: np.ndarray
+    shade: np.ndarray
+    derivatives: Callable[[], tuple[Triple, Triple]] | None
 
 
 def refine_circle(
@@ -1196,19 +1247,28 @@ def refine_circle(
     # The model and the residuals at the parameters of the last ``linearise``.
     at_normal: tuple[np.ndarray, np.ndarray] | None = None
 
-    # The state of the fit: the samples, the model and the residuals at the parameters.
-    def linearise(q: np.ndarray, state: tuple[Samples, np.ndarray, np.ndarray] | None) -> Normal:
+    # The state of the fit: the samples, the model, the residuals and the light at the
+    # parameters, and the function that gives the derivatives from the same light (or None).
+    # ``linearise`` gets the state of the trial directly before it, thus the values in
+    # ``shade_work`` are still those of this trial (issue #323).
+    def linearise(q: np.ndarray, state: _State | None) -> Normal:
         nonlocal at_normal
-        s_cur = samples_of(q) if state is None else state[0]
-        shade, jlight, jgeom = _shade_eval(
-            lens, s_cur, q, light_jac=True, geom_jac=True, work=shade_work
-        )
-        assert jlight is not None and jgeom is not None
-        val = model(q, shade)
-        res = residuals(val)
+        if state is not None and state.derivatives is not None:
+            shade, val, res = state.shade, state.val, state.res
+            jlight, jgeom = state.derivatives()
+        else:
+            s_cur = samples_of(q) if state is None else state.samples
+            shade, jl, jg = _shade_pixels(
+                lens, s_cur, q, light_jac=True, geom_jac=True, work=shade_work
+            )
+            assert jl is not None and jg is not None
+            jlight, jgeom = jl, jg
+            val = model(q, shade)
+            res = residuals(val)
         amp = q[6]
-        jac[0:3] = amp * jgeom.T
-        jac[3:6] = amp * jlight.T
+        for k in range(3):
+            np.multiply(amp, jgeom[k], out=jac[k])
+            np.multiply(amp, jlight[k], out=jac[3 + k])
         jac[6] = shade
         jac[7] = 1.0
         jac[8] = bu
@@ -1221,13 +1281,16 @@ def refine_circle(
         at_normal = val, res
         return Normal(jtj, jtw_buf @ res, np.diag(jtj) + 1e-12, float(np.sum(wts * res * res)))
 
-    def trial(q: np.ndarray) -> tuple[float, tuple[Samples, np.ndarray, np.ndarray]] | None:
+    def trial(q: np.ndarray) -> tuple[float, _State] | None:
         if not np.all(np.isfinite(q)) or q[2] <= 1.0:
             return None
         sq = samples_of(q)
-        vq = model(q, _shade_eval(lens, sq, q, work=shade_work)[0])
+        later: list[Callable[[], tuple[Triple, Triple]]] = []
+        shade = _shade_pixels(lens, sq, q, work=shade_work, later=later)[0]
+        vq = model(q, shade)
         rq = residuals(vq)
-        return float(np.sum(huber_weights(rq) * rq * rq)), (sq, vq, rq)
+        state = _State(sq, vq, rq, shade, later[0] if later else None)
+        return float(np.sum(huber_weights(rq) * rq * rq)), state
 
     def finished(s: Step) -> str | None:
         # Stop at the minimum: the centre does not move any more, or the cost does not
@@ -1249,7 +1312,7 @@ def refine_circle(
         assert at_normal is not None
         val, res = at_normal
     else:
-        _, val, res = fit.state
+        val, res = fit.state.val, fit.state.res
     used = ~((val >= 255.0) & sat)
     n_used = int(used.sum())
     rms = float(np.sqrt(np.mean(res[used] ** 2))) if n_used else math.inf
