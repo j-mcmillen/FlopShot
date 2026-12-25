@@ -353,14 +353,14 @@ class Core:
         if isinstance(live_analysis, LiveAnalysis):
             self.analysis = live_analysis
         elif live_analysis:
-            # JOIN STEP (issue #411): when LiveAnalysis has the argument, give it the store of
-            # the calibration manager: calibration_root=self.calibration.calibration_root
+            # The live analysis reads the store of the calibration manager (issue #411).
             self.analysis = LiveAnalysis(
                 session.folder,
                 app=self.app,
                 session_id=session.session_id,
                 submit_write=writer.submit_task,
                 put=self.put,
+                calibration_root=self.calibration.calibration_root,
             )
         else:
             self.analysis = None
@@ -1423,7 +1423,7 @@ class Core:
     def _check_live_calibration(self) -> None:
         """Ask the analysis thread for the calibration of the next shot record. The answer is a
         ``LiveCalibrationState``."""
-        # JOIN STEP (issue #411): call self.analysis.check_calibration() without the guard.
+        # Some tests give an object without the method in the place of the live analysis.
         check = getattr(self.analysis, "check_calibration", None)
         if check is not None:
             self._live_checks += 1

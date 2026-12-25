@@ -53,7 +53,6 @@ from flopshot.link.transport import TcpTransport
 from flopshot.runner.play import TruthWriter, played_params
 from flopshot.runner.simulate import make_sim_setup
 from flopshot.sim.play import SessionPlayer, load_source
-from flopshot.storage.model import AppInfo
 from flopshot.synth.calibration import synthetic_camera_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.cli import full_swing_session
@@ -76,21 +75,6 @@ from flopshot.synth.truth import read_truth
 WAIT_S = 60.0
 #: The turn of the unit between the two shots of ``make_moved_source``.
 MOVED_DEG = 1.0
-
-
-def live_accepts_real() -> bool:
-    """True if ``LiveAnalysis`` has the calibration ``"real"`` (the feature of issue #411)."""
-    try:
-        live_module.LiveAnalysis(
-            Path("not-used"),
-            app=AppInfo.current(),
-            submit_write=lambda *_a, **_k: None,
-            put=lambda _item: None,
-            calibration=live_module.CALIBRATION_REAL,
-        )
-    except ValueError:
-        return False
-    return True
 
 
 # ---------------------------------------------------------------- the source and the store

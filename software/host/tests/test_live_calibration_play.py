@@ -12,9 +12,7 @@ used (another rotation, a damaged file) makes the record fail in ``flopshot-anal
 live analysis uses the nominal calibration for that shot (owner decision of 24 December 2026):
 there the live result is equal to ``--calibration none``.
 
-The tests with the mark ``needs_live_real`` examine the live side. They do not run while
-``LiveAnalysis`` refuses the calibration "real". The other tests examine the rig, the stored files
-and the replay side.
+The other tests examine the rig, the stored files and the replay side.
 """
 
 from __future__ import annotations
@@ -47,14 +45,8 @@ from flopshot.core import analysis as live_module
 from flopshot.core import outputs as out
 from flopshot.storage.reader import read_session_info
 
-#: Remove this mark at the join of the branches of issue #411.
-LIVE_REAL = rig.live_accepts_real()
-needs_live_real = pytest.mark.skipif(
-    not LIVE_REAL, reason="needs the join of #411: LiveAnalysis(calibration='real')"
-)
-#: The calibration of the live analysis in the scenarios. Before the join: nominal, so that the
-#: tests of the rig and of the replay side run.
-LIVE = live_module.CALIBRATION_REAL if LIVE_REAL else live_module.CALIBRATION_NONE
+#: The calibration of the live analysis in the scenarios.
+LIVE = live_module.CALIBRATION_REAL
 
 MakeRoot = Callable[[str], Path]
 
@@ -130,7 +122,6 @@ def test_replay_base_case_uses_two_cameras_and_the_stored_calibration(
         assert results[n]["shot"]["hla_deg"]["status"] != "none"
 
 
-@needs_live_real
 def test_live_base_case_is_equal_to_the_replay(base: Played, tmp_path: Path) -> None:
     _assert_equal(base, replay(base, tmp_path / "real", "real"), [1, 2])
     for n in (1, 2):
@@ -148,8 +139,7 @@ def test_live_with_the_calibration_none_is_nominal(
     assert played.live[1]["calibration_id"] is None
     assert played.live[1]["cameras_used"] == ["a"]
     _assert_equal(played, replay(played, tmp_path / "none", "none"), [1])
-    if LIVE_REAL:
-        _assert_mode(played, 1, live_module.MODE_NOMINAL, live_module.REASON_CALIBRATION_OFF)
+    _assert_mode(played, 1, live_module.MODE_NOMINAL, live_module.REASON_CALIBRATION_OFF)
 
 
 # ---------------------------------------------------------------- a change during the session
@@ -175,7 +165,6 @@ def test_replay_uses_the_session_calibration_of_the_time_of_each_shot(
     assert abs(abs(hla[1] - hla[0]) - 1.0) < 0.1
 
 
-@needs_live_real
 def test_live_uses_a_new_session_calibration_from_the_next_shot(
     change: Played, tmp_path: Path
 ) -> None:
@@ -213,7 +202,6 @@ def test_replay_with_a_failed_session_calibration_has_no_hla(
     assert "no_session_calibration" in flags(results[2])
 
 
-@needs_live_real
 def test_live_with_a_failed_session_calibration_is_equal_to_the_replay(
     failed: Played, tmp_path: Path
 ) -> None:
@@ -267,7 +255,6 @@ def test_replay_fails_a_record_whose_camera_calibration_cannot_be_used(
     assert result["result"] == "failed" and error in result["error"]
 
 
-@needs_live_real
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
@@ -310,7 +297,6 @@ def test_replay_uses_the_camera_calibration_of_the_session_for_each_record(
     assert [results[n]["calibration_id"] for n in (1, 2)] == [camera_id] * 2
 
 
-@needs_live_real
 def test_live_uses_a_new_camera_calibration_from_the_next_shot(
     no_camera: Played, tmp_path: Path
 ) -> None:
@@ -345,7 +331,6 @@ def test_replay_finds_the_movement_at_the_first_shot_after_it(
     assert "unit_moved" in flags(results[2])
 
 
-@needs_live_real
 def test_live_finds_the_movement_at_the_first_shot_after_it(moved: Played, tmp_path: Path) -> None:
     """Vision design section 6.7: the live analysis starts after ``movement.json`` is there."""
     _assert_equal(moved, replay(moved, tmp_path / "real", "real"), [1, 2])
