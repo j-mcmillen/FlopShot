@@ -346,7 +346,7 @@ def _full_shots(bad: dict[tuple[str, float, str], int] | None = None) -> list[Sh
     profile and distance."""
     bad = bad or {}
     out = []
-    for profile in ("study", "study-7"):
+    for profile in vision4.profile_order(p for n in part_counts("full") for p in profiles_of(n)):
         for d in (0.5, 0.7):
             for name, n in part_counts("full").items():
                 if profile not in profiles_of(name):
