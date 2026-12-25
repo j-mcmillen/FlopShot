@@ -521,7 +521,7 @@ The file `<output>/sets.json` (the index) lists each session that the command wr
 - `pixels`: the pixels of the images (not the PNG bytes).
 - `files`: the bytes of all the files of the session (without the session lock). These bytes include the version of the program.
 
-NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. The manifest has `pixels` and `files` for the `ci` size only. For the `full` size it has only `spec`. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
+NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. The manifest has `pixels` and `files` for the `ci` size only. For the `full` size it has only `spec`, and for the set `difficult-player` it has no `files` hash yet. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
 
 Time to make the sets (one process on the build computer of issue #166, 2 cores):
 
@@ -534,6 +534,8 @@ Time to make the sets (one process on the build computer of issue #166, 2 cores)
 | `full` | `study-7` | approximately 3 hours (3 510 shots), estimate from samples |
 | `ci` | `measured`, `measured-7` | Approximately 1.4 times the time of `study` and `study-7`. Measured on another computer (a cloud computer with 4 cores, one process, 13 December 2026, issue #219): `measured` 54 s and `measured-7` 49 s; on that computer `study` 39 s, `study-7` 36 s and `default` 19 s. |
 | `full` | `measured`, `measured-7` | Not made. Estimate: 1.5 to 2 times the time of `study` and `study-7` (3 510 shots each). Samples on the cloud computer, 1280 x 800, one process, `measured` / `study`: a full swing 1.5 s / 0.9 s, a shot of `difficult-glare` 5.1 s / 3.2 s, of `club-cover` 15 s / 14 s, of `two-images` 19 s / 8 s. |
+
+The counts and the times of this table are from before the set `difficult-player` (issue #415). With it, a profile has 99 sessions and 3 660 shots of the `full` size, and 45 sessions and 78 shots of the `ci` size. Estimate for the 150 shots of the `full` size: 5 to 7 minutes (a shot with a background, below).
 
 A full swing takes approximately 0.7 s to 1.2 s. A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 6 s (`default`), 15 s (`study-7`, 7 flashes) or 17 s (`study`, 8 flashes) in `club-cover`, and 5 s to 10 s in `two-images`. The club head is the largest part of the time: its image is large, and each pixel near it is cast at 8 times in each flash (the motion blur). A measured profile takes more time for each pixel: the ray of a pixel of a lens with distortion comes from an iteration (`CameraModel.undistort`).
 
@@ -550,7 +552,7 @@ The manifest has the `pixels` and `files` hashes of the `ci` size on Linux only.
        git switch -c sets-full-hashes-windows
        uv sync --locked
 
-2. Make the `full` sets of the profiles and write their hashes into the manifest. `--profile all` makes the five profiles (17 550 shots). The output folder must be outside the repository and must have 18 GB or more of free space (approximately 0.6 MB for each shot):
+2. Make the `full` sets of the profiles and write their hashes into the manifest. `--profile all` makes the five profiles (18 300 shots). The output folder must be outside the repository and must have 18 GB or more of free space (approximately 0.6 MB for each shot):
 
        uv run flopshot-synth sets C:\flopshot-sets --size full --profile all --write-manifest
 
