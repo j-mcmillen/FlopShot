@@ -385,7 +385,8 @@ class ArmManager:
         self._user_pending = False  # a user extension waits in the queue or is on its way
         self._extend_pending = False  # an extend-only job waits in the queue or is on its way
         # An extend-only command without an answer yet (also after its time-out), and no
-        # Ready or bench arm after it: a new arm in a state record is not expected.
+        # Ready, bench arm, restart or lost link after it: a new arm in a state record is
+        # not expected.
         self._extend_unanswered = False
         self._gate_open_out = 0  # ball present jobs in the queue or on their way
         self._gate_close_out = 0
@@ -663,7 +664,11 @@ class ArmManager:
         """A ``state`` record (controller link 4.2, 7.4, 7.8)."""
         if state == "ready":
             # The records come in order: an extension of a running arm never follows an idle.
-            new_arm = self.controller == "idle" and self._extend_unanswered
+            # While a Ready job is out, an arm is what the user asked for, not an arm by an
+            # extension that is also in the queue.
+            new_arm = (
+                self.controller == "idle" and self._extend_unanswered and not self._ready_jobs_out
+            )
             self._idle_reported = False
             self.controller = "bench" if mode == "bench" else "armed"
             self._assumed = False
@@ -812,6 +817,7 @@ class ArmManager:
         self._drop_queued(ARM_COMMAND_TAGS, "controller restart")
         self._drop_gate_open("controller restart")
         self._set_idle()
+        self._extend_unanswered = False  # a command from before the restart arms nothing
         self._fault_episode_open = False  # a new fault after the restart is a new fault
         self.publish("The controller restarted. Push R again.")
 
@@ -824,6 +830,7 @@ class ArmManager:
         """
         if not self._host.link_ready:
             self.owned = False
+            self._extend_unanswered = False  # an arm after this is not by that extension
         else:
             if self.stop_pending and self._stops_out == 0 and not self.ended:
                 self._stop_failures = 0
@@ -1111,7 +1118,7 @@ class ArmManager:
         if done.error is not None:
             self._possibly_done(done, what)
             if crossed:
-                self._crossed_stop(what)
+                self._crossed_stop(what, cannot_arm=done.tag == TAG_EXTEND)
             self._enforce()
             return
         sent = done.result
@@ -1122,7 +1129,8 @@ class ArmManager:
             # The command was on its way when stop came: it possibly armed after the stop.
             self.controller = "bench" if done.tag == TAG_BENCH else "armed"
             self._extend_end(self._host.now_ns() + int(done.data.get("seconds", 0)) * S_NS)
-            self._crossed_stop(what)
+            extended = done.tag == TAG_EXTEND and _EXTENSION.search(reply.text) is not None
+            self._crossed_stop(what, cannot_arm=extended)
             return
         if not reply.ok:
             self._crossing_ended()
@@ -1188,13 +1196,22 @@ class ArmManager:
         self.publish("Arm requested.")
         return True
 
-    def _crossed_stop(self, what: str) -> None:
-        """An arm command that crossed a ``stop`` was possibly done after it: stop again."""
-        self._host.warn(
-            "arm",
-            f"{what} was on its way when 'stop' came: the controller possibly armed after the "
-            "stop. The app sends 'stop' again.",
-        )
+    def _crossed_stop(self, what: str, cannot_arm: bool) -> None:
+        """An arm command that crossed a ``stop`` was possibly done after it: stop again.
+
+        ``cannot_arm``: the extend-only command. The stop is the same, only the text is
+        different: after the ``stop`` the controller refuses this command."""
+        if cannot_arm:
+            text = (
+                "An extension of the arm time was on its way when 'stop' came. This command "
+                "cannot arm the strobe. The app sends 'stop' again."
+            )
+        else:
+            text = (
+                f"{what} was on its way when 'stop' came: the controller possibly armed after "
+                "the stop. The app sends 'stop' again."
+            )
+        self._host.warn("arm", text)
         out_before = self._stops_out
         self.stop("an arm command crossed the stop")
         if out_before and self._stop_link is not None and not self.ended:
