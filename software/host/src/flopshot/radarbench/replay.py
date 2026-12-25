@@ -348,7 +348,6 @@ class Replayer:
             extra = [r.params.extra[x.name] for x in r.detector.extra]
             extra += [0.0] * (self._extra_max - len(extra))
             table[k] = (r.detector.index, r.phase, r.params.blocks, r.params.threshold, extra)
-        frame_us = 1e6 / fs
         head = _HEAD.pack(
             _REQUEST_MAGIC,
             _VERSION,
@@ -357,12 +356,12 @@ class Replayer:
             len(blank_us),
             len(runs),
             first_us,
-            frame_us,
+            fs,
         )
         blank = np.asarray(blank_us, dtype="<f8").reshape(-1, 2)
         request = b"".join((head, blank.tobytes(), table.tobytes(), a.astype("<i4").tobytes()))
         answer = self._start("run", request)
-        return self._results(answer, runs, first_us, frame_us, per_block)
+        return self._results(answer, runs, first_us, fs, per_block)
 
     def _start(self, command: str, data: bytes) -> bytes:
         try:
@@ -384,7 +383,7 @@ class Replayer:
         answer: bytes,
         runs: Sequence[Run],
         first_us: float,
-        frame_us: float,
+        fs: float,
         per_block: bool,
     ) -> list[RunResult]:
         out = []
@@ -400,7 +399,7 @@ class Replayer:
                 pos += 4 * n_det
 
                 def end_us(blocks: np.ndarray, phase: int = run.phase) -> np.ndarray:
-                    return first_us + (phase + (blocks + 1) * self.block_frames) * frame_us
+                    return first_us + (phase + (blocks + 1) * self.block_frames) * 1e6 / fs
 
                 result = RunResult(run, n_blocks, det, end_us(det))
                 if per_block:

@@ -42,7 +42,7 @@
 typedef struct {
     uint32_t magic, version, flags, n_frames, n_blank, n_runs;
     double first_us;     /* time of frame 0 */
-    double frame_us;     /* time of one frame */
+    double fs;           /* sample rate (Hz) */
 } replay_head_t;
 
 typedef struct {
@@ -152,6 +152,9 @@ static void run_requests(void)
     if (h.magic != REQUEST_MAGIC || h.version != VERSION) {
         fail("the request has a wrong format");
     }
+    if (!(h.fs > 0.0)) {
+        fail("the sample rate is not correct");
+    }
     if (h.n_frames > FRAMES_MAX || h.n_blank > COUNT_MAX || h.n_runs > COUNT_MAX) {
         fail("the request is too large");
     }
@@ -191,8 +194,9 @@ static void run_requests(void)
         uint32_t n_det = 0;
         for (uint32_t b = 0; b < n_blocks; b++) {
             const uint32_t f0 = run->phase + b * RADAR_BLOCK_FRAMES;
-            const double t0 = h.first_us + (double)f0 * h.frame_us;
-            const double t1 = h.first_us + (double)(f0 + RADAR_BLOCK_FRAMES) * h.frame_us;
+            /* First the product: a block edge at a whole microsecond is then exact. */
+            const double t0 = h.first_us + (double)f0 * 1e6 / h.fs;
+            const double t1 = h.first_us + (double)(f0 + RADAR_BLOCK_FRAMES) * 1e6 / h.fs;
             const bool blanked = is_blanked(t0, t1, blank, h.n_blank);
             radar_det_result_t res;
             d->step(state, &q[f0], &i[f0], RADAR_BLOCK_FRAMES, &p, blanked, &res);

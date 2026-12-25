@@ -26,6 +26,7 @@ from flopshot.radarbench.format import (
     read_set,
 )
 from flopshot.storage import names
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.model import MissedRecord, ShotRecord
 from flopshot.storage.reader import FormatError, list_records, read_record
 
@@ -156,7 +157,7 @@ def _number(value: Any) -> float | None:
 
 def flash_blanks(controller_record: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
     """The interval of each flash of a shot: from its start to 1.5 ms after its end."""
-    width = _number((controller_record.get("flash") or {}).get("width_us")) or 0.0
+    width = _number((controller_record.get(FLASH_KEY) or {}).get("width_us")) or 0.0
     times = [_number(t) for t in controller_record.get("flash_us") or ()]
     return tuple((t, t + width + BLANK_AFTER_FLASH_US) for t in times if t is not None)
 
