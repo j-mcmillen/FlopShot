@@ -15,6 +15,7 @@ import pytest
 from flopshot.core import power
 from flopshot.core.power import (
     ES_CONTINUOUS,
+    ES_DISPLAY_REQUIRED,
     ES_SYSTEM_REQUIRED,
     SleepBlock,
     WakeWatch,
@@ -240,7 +241,7 @@ def test_other_platforms_do_nothing(monkeypatch: pytest.MonkeyPatch, platform: s
 
 
 def test_windows_flags() -> None:
-    """The system only (not the display), and the continuous flag alone clears it."""
+    """The system and the display, and the continuous flag alone clears it."""
     flags: list[int] = []
 
     def call(value: int) -> int:
@@ -249,8 +250,8 @@ def test_windows_flags() -> None:
 
     with SleepBlock(WindowsSleepSystem(call)) as block:
         assert block.held
-    assert flags == [ES_CONTINUOUS | ES_SYSTEM_REQUIRED, ES_CONTINUOUS]
-    assert flags == [0x80000001, 0x80000000]
+    assert flags == [ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED, ES_CONTINUOUS]
+    assert flags == [0x80000003, 0x80000000]
 
 
 @pytest.mark.parametrize("release", [True, False])
@@ -298,7 +299,7 @@ def test_windows_real_request() -> None:
     assert len(results) == 2
     assert results[0] & ES_CONTINUOUS
     # Each call returns the state before it: the second one shows that the request was set.
-    assert results[1] == ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    assert results[1] == ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
 
 
 # --- WakeWatch ----------------------------------------------------------------------------

@@ -23,10 +23,12 @@ from typing import Protocol
 
 log = logging.getLogger(__name__)
 
-#: Flags of ``SetThreadExecutionState``. The request is for the system only: the display can
-#: go off (``ES_DISPLAY_REQUIRED`` is not used).
+#: Flags of ``SetThreadExecutionState``. The request is for the system and for the display
+#: (owner decision of 25 December 2026): a player looks at the picture of the simulator and
+#: gives no input for a long time, so the display must stay on also.
 ES_CONTINUOUS = 0x8000_0000
 ES_SYSTEM_REQUIRED = 0x0000_0001
+ES_DISPLAY_REQUIRED = 0x0000_0002
 
 #: The longest wait of ``hold()``, ``release()`` and ``WakeWatch.stop()`` for their thread. The
 #: system call takes much less; the limit is only for a call that does not return.
@@ -61,7 +63,7 @@ class WindowsSleepSystem:
         self._call = call
 
     def set_request(self) -> int:
-        return self._state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        return self._state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
 
     def clear_request(self) -> int:
         return self._state(ES_CONTINUOUS)
@@ -145,6 +147,12 @@ class SleepBlock:
         return self._held
 
     @property
+    def supported(self) -> bool:
+        """False on a platform with no request (not Windows): ``hold()`` then does nothing. This
+        is not a fault of the session."""
+        return self._system is not None
+
+    @property
     def text(self) -> str:
         """For a message: what was done, or why nothing was done."""
         return self._text
@@ -164,7 +172,10 @@ class SleepBlock:
             error = self._start_holder(self._system)
             if error is None:
                 self._held = True
-                self._text = "The app asked the system not to go to sleep during the session."
+                self._text = (
+                    "The app asked the system not to go to sleep and to keep the display on "
+                    "during the session."
+                )
                 return True
             self._text = (
                 f"The app cannot prevent the sleep of the computer: {error}. "

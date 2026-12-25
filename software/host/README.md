@@ -150,14 +150,14 @@ If the firmware reports a fault of the strobe, a red window opens over the main 
 
 ### Continue a session after a crash
 
-If the app stopped before the end of a session, the start-session window shows the session in "Sessions with no end".
+If the app stopped before the end of a session, the start-session window shows the session in "Sessions with no end". There is no such offer when the app runs with `--sim` or `--play`.
 
 1. Select the session. The text below the list tells if its last session calibration can be used.
 2. Push "Continue the session". The session continues in the same folder, with the next record number, and with the club, the ball type and the player of its last record.
 3. If the unit moved, or if the text tells it, do the session calibration again.
 4. Push R to arm the strobe.
 
-"End the session" writes the end of the session with the time of its last event or of its last record (the later one). The records stay. If you do nothing, the session stays in the list. In each case, the start-session window completes the records that only waited for their rename, and the shot browser shows them.
+"End the session" asks a question first, then writes the end of the session with the time of its last event or of its last record (the later one). The records stay. If you do nothing, the session stays in the list. When the offer is shown, the start-session window completes the records that only waited for their rename, and the shot browser shows them.
 
 ### End the session
 

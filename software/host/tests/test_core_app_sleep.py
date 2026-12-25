@@ -101,17 +101,22 @@ class RefusingSystem:
 
 
 @pytest.mark.parametrize("system", [None, RefusingSystem()], ids=["no system", "refused"])
-def test_a_request_that_is_not_possible_gives_a_warning_and_the_session_runs(
+def test_a_request_that_is_not_possible_gives_a_message_and_the_session_runs(
     tmp_path: Path,
     sim_setup: SimSetup,
     monkeypatch: pytest.MonkeyPatch,
     system: RefusingSystem | None,
 ) -> None:
+    """A platform with no request (Linux, macOS) gives an information: it comes at each session
+    start and is not a fault. A request that the system refused gives a warning."""
     monkeypatch.setattr(power, "platform_sleep_system", lambda: None)  # as Linux and macOS
     monkeypatch.setattr(power, "session_sleep_block", lambda: power.SleepBlock(system))
     app, events = start_app(tmp_path, sim_setup)
     assert not app.sleep_block.held
-    assert app.sleep_block.text in warnings(events)
+    text = app.sleep_block.text
+    levels = [e.level for e in events.of(out.Message, lambda e: e.text == text)]
+    assert levels == (["info"] if system is None else ["warning"])
+    assert app.sleep_block.supported is (system is not None)
     info = app.end()
     assert info is not None and info.end_utc is not None
 

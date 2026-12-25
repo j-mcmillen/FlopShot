@@ -238,9 +238,14 @@ class CaptureApp:
 
     def _hold_sleep_block(self, core: Core) -> None:
         """The last step of the start: the computer must not go to sleep during the session.
-        If the request is not possible, the session continues and a message tells the reason."""
+        If the request is not possible, the session continues and a message tells the reason:
+        an information on a platform with no request (Linux, macOS: it comes at each session
+        start and is not a fault), a warning if the system refused the request."""
         if not self.sleep_block.hold():
-            core.warn("app", self.sleep_block.text)
+            if self.sleep_block.supported:
+                core.warn("app", self.sleep_block.text)
+            else:
+                core.info("app", self.sleep_block.text)
         self.wake_watch.start()
 
     def _release_sleep_block(self) -> None:
