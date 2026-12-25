@@ -1802,6 +1802,14 @@ static void test_records_exact(void)
     CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":7,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
                      "\"reset\":\"brownout\",\"failed\":[\"mic\",\"radar\"]}");
     CHECK(link_part_name(LINK_PART_COUNT) == NULL);
+    /* A version that is too long is cut at LINK_FW_MAX (32) characters. */
+    CHECK(LINK_FW_MAX == 32);
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_hello(&w, "0.9.0-a-version-that-is-longer-than-32-characters", 1, 2, 16, "power_on", 0);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":7,\"now_us\":1,"
+                     "\"boot\":2,\"ring_s\":16,\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.8.0: the records of 'calframes' (section 11.4) */
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
