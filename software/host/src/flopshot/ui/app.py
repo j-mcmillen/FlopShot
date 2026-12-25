@@ -374,11 +374,16 @@ def install_console_interrupt(window: MainWindow) -> Any:
     work in a normal slot. Returns the old handler (``restore_console_interrupt``).
     """
 
-    def handler(_signum: int, _frame: object) -> None:
-        QTimer.singleShot(0, lambda: window.end_and_close("Ctrl+C in the console"))
+    return set_console_interrupt(
+        lambda: QTimer.singleShot(0, lambda: window.end_and_close("Ctrl+C in the console"))
+    )
 
+
+def set_console_interrupt(handler: Callable[[], None]) -> Any:
+    """Ctrl+C in the console calls ``handler`` (in the main thread, between two Python steps).
+    Returns the old handler (``restore_console_interrupt``)."""
     try:
-        return signal.signal(signal.SIGINT, handler)
+        return signal.signal(signal.SIGINT, lambda _signum, _frame: handler())
     except ValueError:  # not the main thread (tests)
         return None
 

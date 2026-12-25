@@ -187,15 +187,41 @@ def port_changed_text(connection: Connection, ports: Sequence[PortInfo]) -> str 
     return None
 
 
-def list_cameras(finder: Callable[[], list[CameraDevice]] | None = None) -> list[CameraDevice]:
-    """The cameras that the system lists. Opens no camera. On Windows this can take some
-    seconds (``DeviceFinder`` starts PowerShell): do not call it in the UI thread."""
+@dataclass(frozen=True)
+class CameraList:
+    """The cameras that the system lists, and the errors of the list (texts of
+    ``DeviceFinder``: "PnP: ...", "DirectShow: ...", "Media Foundation: ...")."""
+
+    devices: list[CameraDevice]
+    errors: tuple[str, ...] = ()
+
+    def _error_of(self, part: str) -> bool:
+        return any(error.startswith(f"{part}:") for error in self.errors)
+
+    @property
+    def failed(self) -> bool:
+        """There is no list: the two parts that list the cameras failed."""
+        return self._error_of("DirectShow") and self._error_of("Media Foundation")
+
+    @property
+    def identities_known(self) -> bool:
+        """False: the serial numbers and the USB location paths are not known (the PnP part
+        failed, or there is no list). A camera that is connected is then possibly not found by
+        its identity."""
+        return not self.failed and not self._error_of("PnP")
+
+
+def list_cameras(finder: Callable[[], list[CameraDevice]] | None = None) -> CameraList:
+    """The cameras that the system lists, and the errors of the list. Opens no camera. On
+    Windows this can take some seconds (``DeviceFinder`` starts PowerShell): do not call it in
+    the UI thread."""
     if finder is None:
         finder = DeviceFinder()
     devices = finder()
-    for error in getattr(finder, "errors", []):
+    errors = tuple(getattr(finder, "errors", ()))
+    for error in errors:
         log.warning("list of the cameras: %s", error)
-    return devices
+    return CameraList(devices, errors)
 
 
 @dataclass(frozen=True)

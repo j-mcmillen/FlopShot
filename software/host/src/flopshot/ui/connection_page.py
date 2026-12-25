@@ -65,6 +65,7 @@ from flopshot.firmware.update import _same_port
 from flopshot.ui import style
 from flopshot.ui.connection import (
     SAME_CAMERA_TEXT,
+    CameraList,
     Connection,
     PortInfo,
     camera_option,
@@ -98,9 +99,14 @@ NO_PORT_TEXT = "(select the serial port)"
 STREAM_TEXT = "Stream: no watch frames, thus no tee watcher and no session calibration"
 TRIGGER_TEXT = "Trigger: the controller triggers the cameras"
 SAFE_TEXT = "The strobe stays disarmed. The app never arms at the start."
+#: The longest text of the status line of the cameras: the page fits a small screen. The tooltip
+#: has all of the text.
+STATUS_CHARS = 120
+NO_LIST_TEXT = "The system did not give the list of the cameras:"
 LIVE_OFF_TEXT = "live image off"
 FIXED_TEXT = "from the option {option}"
 NO_EXCHANGE_TEXT = "The exchange is off while --camera-a or --camera-b is given."
+NOT_KNOWN_TEXT = "The identity of the cameras is not known at this time."
 NO_CAMERAS_TEXT = "The cameras are off: from the option --no-cameras"
 SLOW_CLOSE_TEXT = (
     "A camera does not close. Disconnect the USB cable of the cameras. The page closes when "
@@ -108,7 +114,7 @@ SLOW_CLOSE_TEXT = (
 )
 
 ListPorts = Callable[[], Sequence[PortInfo]]
-ListCameras = Callable[[], Sequence[CameraDevice]]
+ListCameras = Callable[[], CameraList]
 #: The camera layers of the live images for the selection of camera A and of camera B. The call
 #: opens no camera.
 MakeLayers = Callable[[CameraSelection], Mapping[str, CameraLayer]]
@@ -123,7 +129,7 @@ class RealCameras:
         self._stream_focus = stream_focus
         self._finder: DeviceFinder | None = None
 
-    def devices(self) -> list[CameraDevice]:
+    def devices(self) -> CameraList:
         """Runs in a thread. A new finder for each list: it asks the system again."""
         finder = DeviceFinder()
         found = list_cameras(finder)
@@ -262,6 +268,20 @@ def _identities(devices: Sequence[CameraDevice]) -> list[CameraIdentity | None]:
     ]
 
 
+def _list_text(result: CameraList) -> str:
+    """The text of the status line for the list of the cameras, with its errors."""
+    errors = "; ".join(result.errors)
+    if result.failed:
+        return f"{NO_LIST_TEXT} {errors}"
+    count = len(result.devices)
+    parts = [{0: "No camera found.", 1: "1 camera found."}.get(count, f"{count} cameras found.")]
+    if not result.identities_known:
+        parts.append(NOT_KNOWN_TEXT)
+    if errors:
+        parts.append(f"Error: {errors}")
+    return " ".join(parts)
+
+
 def _port_label(info: PortInfo) -> str:
     text = info.description.replace(f"({info.device})", "").strip()
     if text.casefold() in ("n/a", info.device.casefold()):
@@ -335,13 +355,16 @@ class ConnectionPage(QDialog):
             "a": stored.camera_a if stored else None,
             "b": stored.camera_b if stored else None,
         }
+        self._identities_known = True  # False: the list has an error (``CameraList``)
         self._entries: dict[str, list[_CameraEntry]] = {}
         self._search = 0  # the number of the newest search: an older result is not used
         self.searching = False
-        self._results: queue.Queue[tuple[int, list[CameraDevice] | Exception]] = queue.Queue()
+        self._results: queue.Queue[tuple[int, CameraList | Exception]] = queue.Queue()
         self.live = LiveImages()
         self._closing: int | None = None  # the result of the dialog, while the cameras close
         self._closing_since = 0.0
+        #: Ctrl+C in the console (``ask_connection``): ``_tick`` then closes the page.
+        self.interrupted = threading.Event()
 
         self.setWindowTitle("FlopShot: connection")
         self.setMinimumWidth(860)
@@ -425,7 +448,7 @@ class ConnectionPage(QDialog):
             self.exchange_button.setEnabled(False)
             self.exchange_button.setToolTip(NO_EXCHANGE_TEXT)
         for view in self.views.values():
-            view.setFixedHeight(150)  # the page fits a 1366 x 768 screen
+            view.setFixedHeight(140)  # the page fits a 1366 x 768 screen
         images.addWidget(self.views["a"], 1)
         images.addWidget(self.exchange_button)
         images.addWidget(self.views["b"], 1)
@@ -574,25 +597,26 @@ class ConnectionPage(QDialog):
 
     def _search_cameras(self, number: int) -> None:
         try:
-            self._results.put((number, list(self._list_cameras())))
+            self._results.put((number, self._list_cameras()))
         except Exception as exc:
             log.exception("the list of the cameras")
             self._results.put((number, exc))
 
-    def _cameras_found(self, result: list[CameraDevice] | Exception) -> None:
+    def _cameras_found(self, result: CameraList | Exception) -> None:
         self.searching = False
         self.camera_refresh.setEnabled(True)
         if isinstance(result, Exception):
             self._devices = []
-            text = f"The system did not give the list of the cameras: {result}"
+            self._identities_known = False
+            text = f"{NO_LIST_TEXT} {result}"
         else:
-            self._devices = result
-            count = len(result)
-            text = {0: "No camera found.", 1: "1 camera found."}.get(
-                count, f"{count} cameras found."
-            )
-        self.camera_status.setText(text)
+            self._devices = result.devices
+            self._identities_known = result.identities_known
+            text = _list_text(result)
+        self.camera_status.setText(textwrap.shorten(text, STATUS_CHARS, placeholder=" ..."))
+        self.camera_status.setToolTip(text)  # all of a long text
         self._fill_cameras()
+        self._fit_height()
         self._start_live()  # a camera that was not there before gets its live image
 
     def _fill_cameras(self) -> None:
@@ -622,7 +646,10 @@ class ConnectionPage(QDialog):
         """The text before a selected camera that is not in the list."""
         if self._no_cameras:
             return ""  # the page did not look for it
-        return "searching: " if self.searching else "not connected: "
+        if self.searching:
+            return "searching: "
+        # Without the identities the page does not know if the camera is connected.
+        return "not connected: " if self._identities_known else "not known if connected: "
 
     def _fixed_label(self, text: str) -> str:
         """The text for the camera that a command option selects."""
@@ -730,6 +757,9 @@ class ConnectionPage(QDialog):
                 view.show_image(frame.payload, f"Camera {c.upper()}")
 
     def _tick(self) -> None:
+        if self.interrupted.is_set() and self._closing != QDialog.DialogCode.Rejected:
+            self.reject()  # as the button Close
+            return
         while True:
             try:
                 number, result = self._results.get_nowait()
@@ -856,11 +886,17 @@ class ConnectionPage(QDialog):
 def ask_connection(stored: Connection | None, options: AppOptions) -> Connection | None:
     """Show the page with the stored connection selected and with the fields that ``options``
     (the command line) fix. Returns the selection of the user, or None if the user closed the
-    page. All the cameras are closed at the return."""
+    page. Ctrl+C in the console closes the page. All the cameras are closed at the return."""
+    from flopshot.ui.app import restore_console_interrupt, set_console_interrupt
+
     page = ConnectionPage(stored, options)
+    # The handler only sets the mark: the timer of the page does the work in a normal slot.
+    old_handler = set_console_interrupt(page.interrupted.set)
     try:
         accepted = page.exec() == QDialog.DialogCode.Accepted
-        return page.connection if accepted else None
+        # Ctrl+C in the last moment of the page also stops the start.
+        return page.connection if accepted and not page.interrupted.is_set() else None
     finally:
+        restore_console_interrupt(old_handler)
         page.release_cameras()
         page.deleteLater()

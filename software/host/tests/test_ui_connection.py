@@ -229,7 +229,9 @@ def test_the_list_of_the_cameras_and_their_selection_texts() -> None:
         list_pnp=lambda: [row(0, "SN0001", [PATH]), row(1, "5&2C&0&3", [PATH + "#USB(3)"])],
         windows=True,
     )
-    devices = list_cameras(finder)
+    found = list_cameras(finder)
+    assert found.errors == () and found.identities_known and not found.failed
+    devices = found.devices
     options = [camera_option(d) for d in devices]
     assert [o.identity and (o.identity.kind, o.identity.value) for o in options] == [
         ("usb-serial", "SN0001"),
@@ -251,8 +253,15 @@ def test_an_error_of_the_camera_list_goes_to_the_log(caplog: pytest.LogCaptureFi
         raise OSError("no COM")
 
     finder = DeviceFinder(broken, broken, broken, windows=True)
-    assert list_cameras(finder) == []
+    got = list_cameras(finder)
     assert "no COM" in caplog.text
+    # The page gets the errors too: the log is not visible with flopshot-app.
+    assert got.devices == [] and got.failed and not got.identities_known
+    assert got.errors == ("DirectShow: OSError: no COM", "Media Foundation: OSError: no COM")
+    got = list_cameras(DeviceFinder(broken, lambda: [], lambda: [], windows=True))
+    assert not got.failed and got.identities_known and len(got.errors) == 1
+    got = list_cameras(DeviceFinder(lambda: [], lambda: [], broken, windows=True))
+    assert not got.failed and not got.identities_known
 
 
 # --- The options -------------------------------------------------------------------------
