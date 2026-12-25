@@ -87,6 +87,9 @@ _LOG_RE = re.compile(r"^flopshot-(\d{8}T\d{6}Z)-p(\d+)(\.fault)?\.log(?:\.(\d+))
 
 #: The first lines of a log file have the settings: ``settings: players = 'Ann,Bo'``.
 _LOG_SETTING = re.compile(r"(\bsettings: (players|player|location) = )([^\r\n]*)")
+#: The first lines of a log file have the cameras of the command line (a USB serial number or a
+#: device path): ``options: camera_a = 'SN987650'``.
+_LOG_CAMERA = re.compile(r"(\boptions: camera_([ab]) = )([^\r\n]*)")
 #: The part of a log file that is examined for the names in these lines.
 _LOG_HEADER_BYTES = 65_536
 
@@ -113,6 +116,41 @@ _COMMON_NAMES = frozenset(
         "users",
     ]
 )
+#: Usual words of the logs, of the notes and of the fixed values of the formats. A name of two or
+#: more words can have one of them ("Rose Field"). In small letters it stays: it is the word.
+_USUAL_WORDS = frozenset(
+    re.findall(
+        r"[a-z]+",
+        """
+        active address after again all also analysis and any arm auto axis back background bad
+        ball bay been before being bench best black blue boot box bright brown browser but
+        calibration cam camera cameras can cannot capture change changed check chip chunks
+        classic clean clock close closed club clubs confirm confirmed connect contradiction
+        controller correct could count data day days deg delay depth det did disagrees disarm
+        does done down drive driver early end english error estimated event events examination
+        example exposure face fade fail failed failure false far fault few field file files
+        finder firmware first fit five fixture flash flashes folder for found four frame frames
+        free from gate gave get got grade gray green grip hall hand handler hard has head heel
+        held hello her high hill him his hit hla hook hour house how human idle image images
+        info input into invalid iron just key known labels lane last late launch left lens level
+        light like line list live local lock loft log logs long look lost low made main make man
+        manual mark marked mat may mean measured mic middle miss missed mode model month more
+        most moved movement name names near new night none normal north not now npy null object
+        objects off old one online only open orphan other our out outdated output outside over
+        overlap page park part partial pass path pattern pick pin player png point pop port
+        program pull push putt putter radar radius read ready real record records red rejected
+        release removed render replaced replay report reports rest right rose run sand saturated
+        save saw scale second seconds see seen session set setting settings setup shaft sharp
+        she short shot shots show side sim six size slice slow small some source south speed
+        spin spring stand start started state stereo stop stream strobe strong summer sun swing
+        tag take tee tell temp ten test text than that the their them then there this thread
+        three time tip toe top trace track trigger true two under unit unknown update usb use
+        used user value verdict very vla vlm wait warn warning was watch weak wedge were west
+        what when where which white who why wide width will window windows winter with wood word
+        yes you young zero
+        """,
+    )
+)
 #: The program name in ``synthetic.played.player`` of session.json. It is not a person.
 _SIM_PLAYER = "flopshot-sim"
 #: JSON fields whose values are codes of the format, not free text: a player with the name
@@ -135,6 +173,16 @@ _CODE_KEYS = frozenset(
 #: a long call would stop the window.
 _BLOCK_CHARS = 32_768
 _READ_TRIES = 3
+#: The radar data of a controller line (controller-link.md, sections 4.4 and 7: the fields ``q``
+#: and ``i``) is base64. It is not a text: a name in it stays. The quotes can have an escape,
+#: when the line is a text in another line.
+_DATA_FORMAT = "s24le_b64"
+_DATA_KEYS = ("q", "i")
+_DATA_FIELD = re.compile(
+    r"""\\*["'][qi]\\*["']\s*:\s*\\*["'](?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?"""
+    r"""\\*["']"""
+)
+_BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 
 
 @dataclass(frozen=True)
@@ -249,11 +297,35 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
 
 
+#: Letters that have no accent to remove, and their usual form without it.
+_PLAIN_LETTERS = str.maketrans(
+    {"ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "ı": "i"}
+    | {"æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ß": "ss", "þ": "th", "Þ": "Th"}
+)
+
+
+def _plain(text: str) -> str:
+    """The text without accents: "José" -> "Jose"."""
+    letters = unicodedata.normalize("NFKD", text.translate(_PLAIN_LETTERS))
+    return "".join(c for c in letters if not unicodedata.combining(c))
+
+
 def _forms(name: str) -> list[str]:
-    """The forms in which a name can be in a text: composed and decomposed accents, and the
-    escapes of JSON."""
+    """The forms in which a name can be in a text: composed and decomposed accents, no accents,
+    and the escapes of JSON and of a URL."""
     forms = [unicodedata.normalize(f, name) for f in ("NFC", "NFD")]
-    return _unique([name, *forms, *(json.dumps(f)[1:-1] for f in forms)])
+    url = ["".join(c if c.isascii() else _url_escape(c) for c in f) for f in forms]
+    return _unique([name, *forms, _plain(name), *(json.dumps(f)[1:-1] for f in forms), *url])
+
+
+def _url_escape(char: str) -> str:
+    return "".join(f"%{b:02X}" for b in char.encode("utf-8", errors="replace"))
+
+
+def _joined_forms(name: str) -> list[str]:
+    """The name with each separator that a file name or a URL has between its words."""
+    words = [w for w in re.split(r"[\s_\-]+", name) if w]
+    return _unique([name, *(sep.join(words) for sep in (" ", "_", "-", "%20", "+"))])
 
 
 class Scrubber:
@@ -283,6 +355,7 @@ class Scrubber:
         self.secrets = _unique(secrets)
         self._players: dict[str, int] = {}
         self._player_names: list[str] = []
+        self._compile()
         self.add_players(players)
 
     @property
@@ -291,62 +364,82 @@ class Scrubber:
 
     def add_players(self, players: Iterable[str]) -> None:
         """A name that is not known gets the next number."""
+        before = len(self._player_names)
         for name in players:
             name = name.strip()
             if name and _fold(name) not in self._players:
                 self._player_names.append(name)
                 self._players[_fold(name)] = len(self._player_names)
-        self._compile()
+        if len(self._player_names) > before:
+            self._compile()
+
+    def add_serials(self, serials: Mapping[str, str]) -> None:
+        """Serial numbers that are not known. A known one keeps its text."""
+        new = {serial: label for serial, label in serials.items() if serial not in self.serials}
+        if new:
+            self.serials = {**self.serials, **new}
+            self._compile()
 
     def _compile(self) -> None:
         #: Text in lower case -> replacement. The first entry of a text wins.
-        self._words: dict[str, str] = {}
+        table: dict[str, str] = {}
         exact: list[str] = []  # only with the same capital letters
         loose: list[str] = []
         in_path: list[str] = []
+        seen: set[tuple[bool, str]] = set()
 
         def add(name: str, replacement: str, *, same_case: bool = False) -> None:
             if len(name) < 2 or name.isdigit() or _fold(name) in _COMMON_NAMES:
                 return
+            same_case = same_case or len(name) < 3
             for form in _forms(name):
-                if form.casefold() in self._words:
+                if len(form) < 2 or table.setdefault(form.casefold(), replacement) != replacement:
                     continue
-                self._words[form.casefold()] = replacement
-                if same_case or len(name) < 3:
-                    exact.append(form)
-                    if not same_case:
-                        in_path.append(form)
-                else:
-                    loose.append(form)
+                key = (same_case, form if same_case else form.lower())
+                if key not in seen:
+                    seen.add(key)
+                    (exact if same_case else loose).append(form)
+
+        def add_words(name: str, replacement: str) -> None:
+            for form in _joined_forms(name):
+                add(form, replacement)
 
         for secret in self.secrets:
             if len(secret) >= 6:
                 add(secret, SECRET_TEXT, same_case=True)
         labels = [(n, f"player {i}") for i, n in enumerate(self._player_names, 1)]
         for name, label in labels:
-            add(name, label)
+            add_words(name, label)
         for name, label in labels:
             # The session name can have the player name ("jordan-lee"): the folder name too.
             clean = names.sanitise_name(name)
             if clean != names.DEFAULT_SESSION_NAME and len(clean) >= 3:
-                add(clean, label)
+                add_words(clean, label)
         for computer in self.computers:
             add(computer, COMPUTER_TEXT)
         for user in self.users:
-            add(user, USER_TEXT)
+            add_words(user, USER_TEXT)
         for serial, label in self.serials.items():
             if len(serial) >= 6:
                 add(serial, label)
         for name, label in labels:
             # A first name or a family name alone, for example in a note.
             for part in name.split():
-                if len(part) >= 3 and part[0].isupper():
-                    add(part, label, same_case=True)
+                if len(part) < 3 or not part[0].isupper():
+                    continue
+                if part.lower() in _USUAL_WORDS or _plain(part).lower() in _USUAL_WORDS:
+                    for form in (part, part.capitalize(), part.upper()):
+                        add(form, label, same_case=True)
+                else:
+                    add(part, label)
+        for name in [*self._player_names, *self.computers, *self.users]:
+            if len(name) == 2 and not name.isdigit():  # as a folder: in any upper and lower case
+                in_path += [f for f in _forms(name) if f.casefold() in table]
 
         paths = [p for p in (_home_pattern(h) for h in sorted(self.homes, key=len)[::-1]) if p]
         path_part = "|".join([*(f"(?:{p})" for p in paths), _ANY_HOME])
         groups = [f"(?P<home>{path_part})", f"(?P<login>{_URL_LOGIN})"]
-        self._paths = re.compile("|".join(groups), re.IGNORECASE)
+        only_paths = re.compile("|".join(groups), re.IGNORECASE)
         words = [(w, re.escape(w)) for w in loose]
         words += [(w, f"(?-i:{re.escape(w)})") for w in exact]
         if words:
@@ -356,6 +449,10 @@ class Scrubber:
         if in_path:
             one_of = "|".join(re.escape(w) for w in in_path)
             groups.append(rf"(?<=[\\/])(?P<part>{one_of})(?=[\\/])")
+        # Another thread possibly uses this scrubber now: the new table has all the old texts,
+        # thus it comes before the new pattern.
+        self._words = table
+        self._paths = only_paths
         self._all = re.compile("|".join(groups), re.IGNORECASE)
 
     # ------------------------------------------------------------------ texts
@@ -372,7 +469,19 @@ class Scrubber:
         return self._words.get(found.casefold(), USER_TEXT)
 
     def text(self, text: str) -> str:
-        """A text that is not JSON (a log, a note)."""
+        """A text that is not JSON (a log, a note, the controller lines)."""
+        if _DATA_FORMAT not in text:
+            return self._clean(text)
+        out: list[str] = []
+        for line in _lines(text):
+            at = 0
+            for match in _DATA_FIELD.finditer(line) if _DATA_FORMAT in line else ():
+                out += [self._clean(line[at : match.start()]), match.group()]
+                at = match.end()
+            out.append(self._clean(line[at:]))
+        return "".join(out)
+
+    def _clean(self, text: str) -> str:
         if len(text) <= _BLOCK_CHARS:
             return self._all.sub(self._replace, text)
         return "".join(self._all.sub(self._replace, block) for block in _blocks(text))
@@ -385,6 +494,7 @@ class Scrubber:
             damaged = False
         except (ValueError, RecursionError):
             damaged = True
+        data = f'"{_DATA_FORMAT}"' in text
         out: list[str] = []
         at = 0
         for match, key, label_field in _json_strings(text):
@@ -394,6 +504,9 @@ class Scrubber:
             old = _decode(match.group(1))
             if old is None:
                 out.append(self.text(match.group()))
+                continue
+            if data and key in _DATA_KEYS and _BASE64.fullmatch(old):
+                out.append(match.group())  # the name of the field, or its radar data
                 continue
             new = self._key(old) if match.group(2) else self._value(old, key, label_field)
             if new == old:
@@ -405,7 +518,7 @@ class Scrubber:
 
     def json_lines(self, text: str) -> str:
         """A text with one JSON object on each line."""
-        return "".join(self.json_text(line) for line in text.splitlines(keepends=True))
+        return "".join(self.json_text(line) for line in _lines(text))
 
     def file_text(self, name: str, text: str) -> str:
         """The text of a file: the end of its name gives the type."""
@@ -413,7 +526,16 @@ class Scrubber:
             return self.json_text(text)
         if name.endswith(".jsonl"):
             return self.json_lines(text)
-        return self.text(_LOG_SETTING.sub(self._log_setting, text))
+        text = _LOG_SETTING.sub(self._log_setting, text)
+        return self.text(_LOG_CAMERA.sub(self._log_camera, text))
+
+    def _log_camera(self, match: re.Match[str]) -> str:
+        """The camera of the command line in the first lines of a log file."""
+        start, camera, value = match.groups()
+        found = _values_of_repr(value)
+        if not found:
+            return match.group()
+        return start + self.serials.get(found[0], f"camera {camera}")
 
     def _log_setting(self, match: re.Match[str]) -> str:
         """A setting in the first lines of a log file."""
@@ -474,6 +596,12 @@ def _is_key(match: re.Match[str]) -> bool:
         and text[end : end + 1] == '"'
         and text[end + 1 : end + 8].lstrip().startswith(":")
     )
+
+
+def _lines(text: str) -> list[str]:
+    """The lines with their ends. Only ``\\n`` ends a line: ``str.splitlines`` also cuts at
+    characters that a JSON text can have (U+2028)."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
 
 
 def _blocks(text: str) -> Iterator[str]:
@@ -548,16 +676,31 @@ def _values_of_repr(text: str) -> list[str]:
     return _unique(part for item in items for part in str(item).split(","))
 
 
-def _players_in_log(path: Path) -> list[str]:
-    """The player names of the settings in the first lines of a log file. An older run can have
-    names that are not in the settings of today."""
+def _log_header(path: Path) -> str:
+    """The first lines of a log file: the options and the settings."""
     try:
         with path.open("rb") as f:
-            text = f.read(_LOG_HEADER_BYTES).decode("utf-8", errors="replace")
+            return f.read(_LOG_HEADER_BYTES).decode("utf-8", errors="replace")
     except OSError:
-        return []
-    found = [m for m in _LOG_SETTING.finditer(text) if m.group(2) != "location"]
+        return ""
+
+
+def _players_in_log(header: str) -> list[str]:
+    """The player names of the settings in the first lines of a log file. An older run can have
+    names that are not in the settings of today."""
+    found = [m for m in _LOG_SETTING.finditer(header) if m.group(2) != "location"]
     return _unique(name for m in found for name in _values_of_repr(m.group(3)))
+
+
+def _cameras_in_log(header: str) -> dict[str, str]:
+    """The cameras of the command line in the first lines of a log file."""
+    found: dict[str, str] = {}
+    for match in _LOG_CAMERA.finditer(header):
+        for serial in _values_of_repr(match.group(3))[:1]:
+            if "/" in serial or "\\" in serial:
+                continue  # a device path: only this line loses it
+            found.setdefault(serial, f"camera {match.group(2)}")
+    return found
 
 
 def _players_of_settings(settings: Mapping[str, object] | None) -> list[str]:
@@ -800,8 +943,6 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
             labels = _text_or_empty(session_dir / names.RECORDS_DIR / record / names.LABELS_JSON)
             players += _players_in(labels, session=False)
     players += _players_of_settings(options.settings)
-    for path in options.log_files:
-        players += _players_in_log(Path(path))
 
     session_cameras = _session_cameras(session_text)
     cameras = [dict(c) for c in options.cameras] or session_cameras
@@ -831,6 +972,7 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
         secrets=secrets,
     )
 
+    logs = _log_entries(options.log_files, scrubber)
     app = AppInfo.current()
     entries = [
         _text_entry(VERSIONS_TXT, versions_text(app), "versions and clock", scrubber),
@@ -847,10 +989,7 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
             scrubber,
         ),
     ]
-    used: set[str] = set()
-    for path in options.log_files:
-        name = _free_name(f"{LOGS_DIR}/{scrubber.text(Path(path).name)}", used)
-        entries.append(_file_entry(name, Path(path), "app log", scrubber))
+    entries += logs
     if session_dir is not None:
         for file, note in ((names.SESSION_JSON, "session"), (names.EVENTS_JSONL, "events")):
             path = session_dir / file
@@ -858,9 +997,46 @@ def plan(options: ReportOptions) -> list[ReportEntry]:
         for record in records:
             entries += _record_entries(session_dir, record, options.images, scrubber)
 
-    report = _report_json(options, app, entries, scrubber)
-    first = _text_entry(REPORT_JSON, report, "content of the report", scrubber)
-    return [first, *entries]
+    return [_report_entry(options, entries, scrubber), *entries]
+
+
+def with_new_logs(
+    entries: Sequence[ReportEntry], options: ReportOptions, log_files: Sequence[Path]
+) -> list[ReportEntry]:
+    """The same entries with a new list of the log files. The log can rotate after ``plan``: the
+    newest lines of the list are then in a file that the list does not have. ``options``: the
+    options of the plan."""
+    scrubber = next((e.scrubber for e in entries if e.scrubber is not None), None)
+    if scrubber is None:
+        return list(entries)
+    others = [e for e in entries if e.name != REPORT_JSON]
+    old = [i for i, e in enumerate(others) if e.name.startswith(f"{LOGS_DIR}/")]
+    first = [i for i, e in enumerate(others) if e.name.startswith(f"{SESSION_DIR}/")]
+    at = (old or first or [len(others)])[0]
+    others = [e for e in others if not e.name.startswith(f"{LOGS_DIR}/")]
+    others[at:at] = _log_entries(log_files, scrubber)
+    return [_report_entry(options, others, scrubber), *others]
+
+
+def _log_entries(log_files: Sequence[Path], scrubber: Scrubber) -> list[ReportEntry]:
+    """The log files. The names and the cameras of their first lines go to the scrubber."""
+    headers = [_log_header(Path(path)) for path in log_files]
+    scrubber.add_players(name for header in headers for name in _players_in_log(header))
+    for header in headers:
+        scrubber.add_serials(_cameras_in_log(header))
+    used: set[str] = set()
+    entries = []
+    for path in log_files:
+        name = _free_name(f"{LOGS_DIR}/{scrubber.text(Path(path).name)}", used)
+        entries.append(_file_entry(name, Path(path), "app log", scrubber))
+    return entries
+
+
+def _report_entry(
+    options: ReportOptions, entries: Sequence[ReportEntry], scrubber: Scrubber
+) -> ReportEntry:
+    report = _report_json(options, AppInfo.current(), entries, scrubber)
+    return _text_entry(REPORT_JSON, report, "content of the report", scrubber)
 
 
 def _free_name(name: str, used: set[str]) -> str:

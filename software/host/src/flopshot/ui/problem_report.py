@@ -49,6 +49,7 @@ IMAGES_TEXT = "Images and radar data of the records"
 IMAGES_WARNING = "The images can show persons. The app copies them without a change."
 NO_SESSION_TEXT = "(no session)"
 SAVING_TEXT = "The app writes the report. Wait."
+CLOSE_TEXT = "Problem report: the app writes the zip file. Wait, then close again."
 
 
 def _nothing() -> list[Any]:
@@ -58,7 +59,8 @@ def _nothing() -> list[Any]:
 @dataclass
 class ReportSources:
     """The functions that give the data of the app to the report. The window calls them in the
-    UI thread when it opens. The defaults give nothing."""
+    UI thread when it opens. It calls ``log_files`` again in a worker thread at the save: the log
+    can rotate while the window is open. The defaults give nothing."""
 
     log_files: Callable[[], Sequence[Path]] = _nothing
     settings: Callable[[], Mapping[str, object]] = dict
@@ -88,6 +90,7 @@ class ProblemReportDialog(QDialog):
         self.data_root = Path(data_root)
         self.running_session = session_dir
         sources = sources or ReportSources()
+        self._read_log_files = sources.log_files
         self._log_files = list(sources.log_files())
         self._settings = dict(sources.settings())
         self._cameras = list(sources.cameras())
@@ -331,20 +334,30 @@ class ProblemReportDialog(QDialog):
         if not self._ready:  # the selection changed while the file dialog was open
             self.show_message("The list of the files changes. Push Save again.", error=True)
             return
-        entries = list(self.entries)
+        entries, options, number = list(self.entries), self.options(), self._plan_number
+        read_log_files = self._read_log_files
 
         def progress(done: int, count: int) -> None:
             self.runner.post(lambda: self._show_progress(done, count))
 
-        def job() -> Path:
+        def job() -> tuple[Path, list[ReportEntry]]:
             problem = problemreport.target_problem(target, self.data_root)
             if problem:
                 raise ValueError(problem)
-            return problemreport.write(entries, target, progress=progress)
+            now, logs = entries, list(read_log_files())
+            if logs:  # empty: the folder cannot be read now
+                now = problemreport.with_new_logs(entries, options, logs)
+            return problemreport.write(now, target, progress=progress), now
+
+        def saved(result: tuple[Path, list[ReportEntry]]) -> None:
+            path, now = result
+            if number == self._plan_number and [e.name for e in now] != [e.name for e in entries]:
+                self._show_plan(now)  # the list shows the files that are in the zip
+            self._saved(path)
 
         self._set_saving(True)
         self.show_message(SAVING_TEXT)
-        self.runner.submit("files", job, self._saved, self._not_saved)
+        self.runner.submit("files", job, saved, self._not_saved)
 
     def _show_progress(self, done: int, count: int) -> None:
         self.progress.setRange(0, max(1, count))
@@ -376,6 +389,11 @@ class ProblemReportDialog(QDialog):
             self.runner.close()
         super().done(result)
         self.deleteLater()
+
+
+def saving_report(parent: QWidget) -> ProblemReportDialog | None:
+    """The window that writes a zip now, or None. The main window does not close then."""
+    return next((d for d in parent.findChildren(ProblemReportDialog) if d.saving), None)
 
 
 def open_problem_report(

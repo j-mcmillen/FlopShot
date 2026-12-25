@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import threading
 import zipfile
@@ -23,7 +24,7 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fake import FakeFactory
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
-from flopshot.ui.problem_report import ProblemReportDialog, ReportSources
+from flopshot.ui.problem_report import CLOSE_TEXT, ProblemReportDialog, ReportSources
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -175,6 +176,57 @@ def test_the_window_stays_open_while_it_saves(
     assert (tmp_path / "out.zip").is_file()
     dialog.reject()
     assert dialog.closed
+
+
+def test_the_main_window_does_not_close_while_the_report_is_written(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = open_dialog(rig)
+    go = threading.Event()
+    real = problemreport.write
+
+    def slow(*args: object, **kwargs: object) -> Path:
+        assert go.wait(10)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(problemreport, "write", slow)
+    try:
+        dialog.save_to(tmp_path / "out.zip")
+        process_events()
+        assert not rig.window.close()
+        assert dialog.isVisible()
+        assert CLOSE_TEXT in rig.window.messages.line.text()
+    finally:
+        go.set()
+    settle(dialog)
+    assert [p.name for p in tmp_path.glob("out.zip*")] == ["out.zip"]
+    assert rig.window.close()
+
+
+def test_the_save_reads_the_list_of_the_logs_again(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log rotates while the window is open."""
+    monkeypatch.setattr(applog, "MAX_BYTES", 1500)
+    run = applog.setup(tmp_path / "logs", console=False, hooks=False)
+    try:
+        rig.window.report_sources = ReportSources(
+            log_files=lambda: problemreport.select_log_files(run.log_dir, current=run.path)
+        )
+        logging.getLogger("q").error("THE FAULT")
+        dialog = open_dialog(rig)
+        assert f"logs/{run.path.name}.1" not in listed(dialog)
+        for _ in range(12):
+            logging.getLogger("q").error("later %s", "x" * 50)
+        dialog.save_to(tmp_path / "out.zip")
+        settle(dialog)
+    finally:
+        run.close()
+    with zipfile.ZipFile(tmp_path / "out.zip") as archive:
+        assert archive.namelist() == listed(dialog)
+        assert any(b"THE FAULT" in archive.read(n) for n in archive.namelist())
+    assert f"logs/{run.path.name}.1" in listed(dialog)
+    dialog.reject()
 
 
 def test_no_zip_in_a_session_folder(rig: UiRig, root: Path) -> None:

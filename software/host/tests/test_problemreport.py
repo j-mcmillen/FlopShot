@@ -6,9 +6,12 @@ All names and folders are invented. The sessions are copies in temporary folders
 from __future__ import annotations
 
 import ast
+import base64
 import json
 import logging
+import re
 import shutil
+import string
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +19,12 @@ from pathlib import Path
 import pytest
 from helpers import EXAMPLE
 
+from flopshot import applog
 from flopshot import problemreport as pr
+from flopshot.link.protocol import dumps_record
+from flopshot.sim.radar import SyntheticRadar, sample_index
+from flopshot.sim.records import ShotRun, shot_records
+from flopshot.sim.settings import default_settings
 from flopshot.storage import names
 from flopshot.storage.model import SessionNotes
 from flopshot.storage.session import Session
@@ -478,6 +486,203 @@ def test_an_entry_of_another_caller_is_never_written_with_the_user_name(
         "a.txt": b"<user>",
         "b.txt": b"<home>/x",
     }
+
+
+# ---------------------------------------------------------------- forms of a known name
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "José Núñez",
+        "Jose Nunez",
+        "JOSE NUNEZ",
+        "jose_nunez",
+        "José_Núñez",
+        "jose-nunez",
+        "Jose%20Nunez",
+        "Jos%C3%A9%20N%C3%BA%C3%B1ez",
+        "jos\\u00e9 n\\u00fa\\u00f1ez",
+        "Nunez",
+        "NÚÑEZ",
+        "nuñez".replace("u", "ú"),
+        "JOSE",
+    ],
+)
+def test_the_forms_of_a_player_name(text: str) -> None:
+    s = scrubber("Zed Quimby", "José Núñez")
+    for around in ("{}", "D:\\golf\\{}\\x", "file:///D:/a%20{}%20b", "({}).", "x_{}_2"):
+        assert s.text(around.format(text)) == around.format("player 2")
+        found = json.loads(s.json_text(json.dumps({"note": around.format(text)})))
+        assert found == {"note": around.format("player 2")}
+
+
+def test_other_forms_of_names() -> None:
+    s = scrubber("Zed Quimby", "Søren Łuk", users=["John Doe"], homes=["C:\\Users\\John Doe"])
+    assert s.text("QUIMBY quimby zed_quimby zed%20quimby") == " ".join(["player 1"] * 4)
+    assert s.text("Soren Luk, SØREN, luk") == "player 2, player 2, player 2"
+    assert s.text("D:\\John_Doe\\x john%20doe JOHN-DOE") == "D:\\<user>\\x <user> <user>"
+    # The limits of section 12.2.
+    assert s.text("John moved the tee, quimbyfan") == "John moved the tee, quimbyfan"
+
+
+def test_a_family_name_that_is_a_usual_word() -> None:
+    """In small letters it is the word, not the name."""
+    s = scrubber("Rose Field", "Al Pass")
+    assert s.text("Field saw the field, FIELD, rose field") == (
+        "player 1 saw the field, player 1, player 1"
+    )
+    assert json.loads(
+        s.json_text('{"field": "note", "verdict": "pass", "note": "Pass, pass"}')
+    ) == {
+        "field": "note",
+        "verdict": "pass",
+        "note": "player 2, pass",
+    }
+
+
+def simulated_link_text() -> str:
+    """The lines of ``link.txt`` for 5 shots of the simulated controller."""
+    lines = []
+    for number in range(1, 6):
+        at_us = 10_000_000 * number
+        run = ShotRun(number, "radar", at_us, at_us, None, 0, default_settings(), 14_000)
+        radar = SyntheticRadar(number)
+        radar.add_swing(sample_index(at_us))
+        records = shot_records(
+            run, radar, now_us=at_us + 200_000, aborted=False, cameras=True, ignored_triggers=0
+        )
+        lines += [dumps_record(r) + "\n" for r in records]
+    return "".join(lines)
+
+
+def test_no_name_changes_a_word_of_the_format() -> None:
+    """A family name can be equal to each word of the files of a record: no file changes."""
+    record = EXAMPLE / "records" / "0001_shot"
+    files = {
+        "events.jsonl": (EXAMPLE / names.EVENTS_JSONL).read_text("utf-8"),
+        "shot.json": (record / names.SHOT_JSON).read_text("utf-8"),
+        "analysis.json": (record / "analysis.json").read_text("utf-8"),
+        "link.txt": simulated_link_text(),
+    }
+    text = re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}", "", "".join(files.values()))  # no record_id
+    words = {
+        w
+        for w in re.findall(r"\b[a-z]{3,}\b", text)
+        # A word that also starts a sentence ("Camera A") changes there, as a name does.
+        if w.capitalize() not in text and w.upper() not in text
+    }
+    assert {"pass", "radar", "strobe", "measured"} <= words
+    s = scrubber(*(f"Zed {w.capitalize()}" for w in sorted(words)))
+    for name, text in files.items():
+        assert s.file_text(name, text) == text, name
+
+
+# ---------------------------------------------------------------- radar data, lines
+
+
+def radar_samples(text: str) -> list[bytes]:
+    records = [json.loads(line.lstrip("@")) for line in text.splitlines()]
+    return [base64.b64decode(r[k], validate=True) for r in records if "fmt" in r for k in "qi"]
+
+
+TWO_LETTERS = [a + b for a in string.ascii_uppercase for b in string.ascii_lowercase]
+
+
+def test_a_name_does_not_change_the_radar_data(tmp_path: Path) -> None:
+    text = simulated_link_text()
+    s = scrubber(*TWO_LETTERS)
+    clean = s.file_text("link.txt", text)
+    assert len(radar_samples(text)) == 5 * 16 * 2
+    assert radar_samples(clean) == radar_samples(text) and clean == text
+    # A test of the test: without the protection, names are in the data.
+    assert s._clean(text) != text
+    # The names outside the data still change, in the same line too.
+    line = next(x for x in text.splitlines() if '"q"' in x)
+    assert s.text(f"Zv: {line} Zv") == f"player 672: {line} player 672"
+
+
+def test_a_controller_line_in_another_file_keeps_its_data() -> None:
+    line = next(x for x in simulated_link_text().splitlines() if '"q"' in x)
+    record = json.loads(line.lstrip("@"))
+    record |= {"q": "Zv//" * 9, "i": "//Zv" * 9}
+    line = "@" + json.dumps(record, separators=(",", ":"))
+    s = scrubber("Zv")
+    for event in ({"type": "controller", "text": f"Zv {line}"}, {"record": record, "note": "Zv"}):
+        text = json.dumps(event) + "\n"
+        assert json.loads(s.json_lines(text)) == json.loads(
+            text.replace('"Zv ', '"player 1 ').replace('"Zv"', '"player 1"')
+        )
+        assert s.text(f"INFO {event!r}").count("Zv") == 18
+
+
+@pytest.mark.parametrize("char", ["\u2028", "\u2029", "\x85", "\x0b", "X"])
+def test_only_a_line_feed_ends_a_line_of_json(char: str) -> None:
+    event = json.dumps({"text": f"a{char} Jordan", "computer": "KIMS-PC"}, ensure_ascii=False)
+    # A control character is not valid in JSON without its escape; the other ones are.
+    lines = scrubber("Jordan").json_lines(f"{event}\r\n{event}\n{event}")
+    wanted = json.dumps({"text": f"a{char} player 1", "computer": "computer"}, ensure_ascii=False)
+    assert lines == f"{wanted}\r\n{wanted}\n{wanted}"
+
+
+# ---------------------------------------------------------------- the log at the save
+
+
+def test_a_rotation_after_the_plan_loses_no_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(applog, "MAX_BYTES", 1500)
+    run = applog.setup(tmp_path / "logs", console=False, hooks=False)
+    try:
+        log = logging.getLogger("q")
+        log.error("THE FAULT")
+        given = options(None, log_files=pr.select_log_files(run.log_dir, current=run.path))
+        entries = pr.plan(given)
+        for _ in range(12):
+            log.error("later %s", "x" * 50)
+        assert "THE FAULT" not in run.path.read_text("utf-8")
+        logs = pr.select_log_files(run.log_dir, current=run.path)
+        new = pr.with_new_logs(entries, given, logs)
+        found = read_zip(pr.write(new, tmp_path / "r.zip"))
+    finally:
+        run.close()
+    assert any(b"THE FAULT" in data for data in found.values())
+    assert [n for n in found if n.startswith("logs/")] == [f"logs/{p.name}" for p in logs]
+    assert [e["name"] for e in json.loads(found["report.json"])["entries"]] == list(found)[1:]
+
+
+def test_new_logs_change_only_the_log_entries(session: Path, tmp_path: Path) -> None:
+    given = options(session, images=True)
+    entries = pr.plan(given)
+    log = tmp_path / "flopshot-20261224T100000Z-p50.log"
+    log.write_text("I flopshot.applog: settings: players = 'Kim'\nKim, Jordan\n", "utf-8")
+    new = pr.with_new_logs(entries, given, [log])
+    assert [e for e in new[1:] if e.name != f"logs/{log.name}"] == entries[1:]
+    assert [e.name for e in new[3:6]] == [
+        "settings.json",
+        f"logs/{log.name}",
+        "session/session.json",
+    ]
+    text = read_zip(pr.write(new, tmp_path / "r.zip"))[f"logs/{log.name}"].decode()
+    assert text.endswith("settings: players = player 3\nplayer 3, player 1\n")
+
+
+@pytest.mark.parametrize(
+    ("value", "stays"),
+    [("SN987650", False), ("0001", True), ("\\\\?\\usb#vid_32e4#SN987650", True)],
+)
+def test_the_cameras_of_the_command_line_in_the_log(
+    tmp_path: Path, value: str, stays: bool
+) -> None:
+    header = {"options": {"camera_a": value, "camera_b": None}}
+    run = applog.setup(tmp_path, console=False, hooks=False, header=header)
+    logging.getLogger("q").error("no camera %s", value)
+    run.close()
+    entry = pr.plan(options(None, log_files=[run.path]))[-1]
+    text = pr.preview_text(entry)
+    assert "options: camera_a = camera a\n" in text and "options: camera_b = None\n" in text
+    # A path or a short number changes only in the line of the option.
+    assert ("no camera camera a" in text) is not stays
 
 
 # ---------------------------------------------------------------- view, place, module

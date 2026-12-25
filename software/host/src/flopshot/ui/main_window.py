@@ -61,7 +61,7 @@ from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.preferences import Preferences
-from flopshot.ui.problem_report import ReportSources, open_problem_report
+from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.shot_data_row import (
@@ -544,6 +544,14 @@ class MainWindow(QMainWindow):
             self.messages.add("info", "", f"Shot browser: {reason}")
             browser.show()
             browser.raise_()
+            return
+        report = saving_report(self)
+        if report is not None:
+            event.ignore()
+            self.close_after_end = False
+            self.messages.add("info", "", CLOSE_TEXT)
+            report.show()
+            report.raise_()
             return
         if self._firmware_refuses():
             event.ignore()

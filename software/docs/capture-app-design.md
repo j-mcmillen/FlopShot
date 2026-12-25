@@ -825,7 +825,7 @@ The log file can have the paths of the user folder, the names of the players and
 
 The menu "Help" has two items. "Open the log folder" opens the folder of the app log. "Save a problem report..." opens a window that writes one zip file with the data that a person needs to examine a fault (code `flopshot/problemreport.py` without Qt, window `ui/problem_report.py`). The app never uploads the report: the module opens no network connection. The user selects the place of the file and decides who gets it.
 
-The window shows the list of the files with their sizes, and the text of the selected file as the zip gets it, before the save. The user selects the session (default: the session that runs, else the newest session of the data root) and the records. The window is not modal, and the file work runs in worker threads. Thus the report can be made while a session records.
+The window shows the list of the files with their sizes, and the text of the selected file as the zip gets it, before the save. The user selects the session (default: the session that runs, else the newest session of the data root) and the records. The window is not modal, and the file work runs in worker threads. Thus the report can be made while a session records. The main window does not close while the app writes the zip file.
 
 | Entry in the zip | Content | Default |
 | --- | --- | --- |
@@ -841,24 +841,32 @@ The window shows the list of the files with their sizes, and the text of the sel
 
 The size in the list is the size of the file on the disk, before the removal of personal data and before the compression. The `link.log` of the session, the orphan frames and the calibration records are not in the report. A record can be a `.partial` folder.
 
-The report changes nothing in the session and takes no session lock. A file that is missing or that the app cannot read gives a line with the reason; the report continues. The zip gets a temporary name in the target folder first, then the app renames it. The app refuses a place in a session folder.
+The report changes nothing in the session and takes no session lock. A file that is missing or that the app cannot read gives a line with the reason; the report continues. At the save, the app reads the list of the log files again, because the log can start a new part while the window is open. The other entries are those of the list. The zip gets a temporary name in the target folder first (`<name>.<8 characters>.tmp`), then the app renames it. The temporary file stays only if the process is stopped from outside during the save. The app refuses a place in a session folder.
 
 **Removal of personal data.** It applies to each entry that is a text, thus not to the images and the `.npy` files. The images can show persons: the window tells this.
 
 | Data | Replaced by |
 | --- | --- |
 | The path of a user folder (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`), with `\`, `/` or `\\`, in capital or small letters, also of another user or another computer | `<home>` |
-| The user name of the account and the name of the user folder | `<user>` |
-| The player names of the session, of the selected records, of the settings and of the settings in the first lines of the log files; also a first name or a family name alone with its capital letter, and the form of the name in the session folder | `player 1`, `player 2`, ... (the same number in all the files of one report) |
+| The user name of the account and the name of the user folder, in the forms below | `<user>` |
+| The player names of the session, of the selected records, of the settings and of the settings in the first lines of the log files; also a first name or a family name alone, in the forms below | `player 1`, `player 2`, ... (the same number in all the files of one report) |
 | The computer name (of `session.json` and of this computer) | `computer` |
 | The setting `location`, in `settings.json` and in the first lines of the log files (the location in the notes of `session.json` stays) | `<location>` |
-| The serial number of a camera | `camera a`, `camera b` |
+| The serial number of a camera, and the values of the options `camera_a` and `camera_b` in the first lines of the log files | `camera a`, `camera b` |
 | The value of a setting whose name tells that it is a secret (the same rule as for the log, section 12.1), and the login in a URL | `<set>` |
+
+The forms of a name: in capital or small letters, with or without its accents (`José` and `Jose`), with the escapes of JSON or of a URL, and with a space, `_`, `-`, `+` or `%20` between its words.
+
+The radar data of the controller lines (the fields `q` and `i`, base64) does not change, in `link.txt` and in a line that another file has a copy of.
 
 In a JSON file, only the texts in the strings change. Thus the file stays valid JSON, and the numbers and the field names stay as they are. A damaged JSON file loses the names too.
 
 Limits of the removal:
 
+- For an account name or a folder name of two words, the app replaces only the complete name: `John` or `Doe` of `John Doe` alone stays.
+- A first name or a family name alone changes only if it starts with a capital letter in the player list. If it is also a usual word (for example `Field`), it changes only with a capital letter: `the field` stays.
+- The host name of the OpenGolfSim computer stays (in the settings and in the logs).
+- A device path in `camera_a` or `camera_b` changes only in the first lines of the log files.
 - The app replaces a name only as a whole word: `alex` in `alexander` or in `alex2` stays. A name of two letters (for example `al`) changes only with the same capital letters, or as a folder of a path. A name of one letter or of digits only changes only in the player fields and in the path of the user folder.
 - An account name that is also a usual word (for example `admin`, `root`, `user`, `owner`) changes only in the path of the user folder.
 - A name that is also a usual word changes that word in the logs and in the notes. The code fields of the formats (for example `verdict` and `status`) do not change.
