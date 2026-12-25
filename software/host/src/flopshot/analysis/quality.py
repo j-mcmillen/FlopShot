@@ -37,7 +37,7 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
 
 One rule gives the status ``none``, with the flag ``few_ball_images`` (issue #415):
 
-- ``flash_spacing``: the fit of 2 positions permits another flash spacing with another ball
+- ``spacing_ambiguous``: the fit of 2 positions permits another flash spacing with another ball
   speed (``FitChecks.spacing_ambiguous`` is ``True``, section 8.4) for each value that uses the
   time between the flashes or the launch time: BS, the launch time, the club speed, the spin
   rate and the spin axis. VLA and HLA come from the places of the positions: no limit.
@@ -92,7 +92,7 @@ _TIME = ("ball_speed_mps", LAUNCH_KEY)
 
 #: The name of the cause of an ambiguous flash spacing (issue #415), and its keys: the values
 #: that use the time between the flashes or the launch time.
-FLASH_SPACING_CAUSE = "flash_spacing"
+SPACING_CAUSE = "spacing_ambiguous"
 _SPACING_KEYS = (*_TIME, "club_speed_mps", "spin_rate_rpm", "spin_axis_deg")
 
 
@@ -159,7 +159,7 @@ def causes_of(
         # show it, thus the values that use the time scale get the status "none". The check of
         # the rivals (``count_independent``) does not see the other spacings: it does not clear
         # this cause.
-        out.append(StatusCause(FLASH_SPACING_CAUSE, _SPACING_KEYS, "none", _spacing_text(fit)))
+        out.append(StatusCause(SPACING_CAUSE, _SPACING_KEYS, "none", _spacing_text(fit)))
     if (association is not None and association.ambiguous) or positions.ambiguous:
         if count_independent(association, positions, rival_check):
             add(
@@ -422,9 +422,9 @@ def quality(
     )
 
 
-def _flash_spacing_cause(q: Quality) -> bool:
-    """True if ``quality`` gave the cause ``flash_spacing`` (issue #415)."""
-    return any(c.name == FLASH_SPACING_CAUSE for c in q.causes)
+def _has_spacing_cause(q: Quality) -> bool:
+    """True if ``quality`` gave the cause ``spacing_ambiguous`` (issue #415)."""
+    return any(c.name == SPACING_CAUSE for c in q.causes)
 
 
 def is_top_spin(spin_axis_deg: float | None) -> bool:
@@ -441,7 +441,7 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     axis. A measured spin (``"pattern"``, Vision 8) has the best status ``measured``, except a
     top spin (a spin axis of more than 90 degrees from back spin, section 8.7.1): a full swing
     or a chip does not give it, thus its two values have the best status ``estimated``.
-    ``None`` or ``method`` ``"none"``: no spin values. With the cause ``flash_spacing`` (issue
+    ``None`` or ``method`` ``"none"``: no spin values. With the cause ``spacing_ambiguous`` (issue
     #415) the two values have the status ``none``: the model uses the ball speed, and a
     measured spin uses the time between the flashes (also for its number of turns).
     """
@@ -451,7 +451,7 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     axis_best: ValueStatus = "none" if spin.method == "model" else "measured"
     if spin.method == "pattern" and is_top_spin(spin.spin_axis_deg):
         rate_best = axis_best = "estimated"
-    if _flash_spacing_cause(q):
+    if _has_spacing_cause(q):
         rate_best = axis_best = "none"
     values = dict(q.values)
     values["spin_rate_rpm"] = shot_value(
@@ -528,7 +528,7 @@ def with_club(
       ``club_epipolar``, ``club_no_lens``, ``club_non_finite``). The text is
       ``ClubResult.text``.
 
-    The cause ``flash_spacing`` of ``quality`` (issue #415) also limits the club speed to
+    The cause ``spacing_ambiguous`` of ``quality`` (issue #415) also limits the club speed to
     ``none``: the club step selects the club images and their flash numbers with the launch
     time of the fit.
 
@@ -562,7 +562,7 @@ def with_club(
     for cause in causes:
         if rank[cause.best] < rank[best]:
             best = cause.best
-    if _flash_spacing_cause(q):
+    if _has_spacing_cause(q):
         best = "none"
     method = club.method if club.method != "none" else None
     values = dict(q.values)
@@ -814,7 +814,7 @@ def flags_of(
         limited = ambiguous and not count_independent(association, positions, rival_check)
         few_limits = _limits((BS, VLA, HLA), "estimated") if limited else {}
         if spacing:
-            # Issue #415: the limits of the cause ``flash_spacing``. The club speed only if the
+            # Issue #415: the limits of the cause ``spacing_ambiguous``. The club speed only if the
             # club step gave one (it then used the launch time of the fit).
             few_limits.update(_limits((BS, SR, SA), "none"))
             if fit_ok and club_method != "none":
@@ -1110,7 +1110,7 @@ def with_flags(q: Quality, flags: tuple[FlagResult, ...]) -> Quality:
 
 __all__ = [
     "FLAG_NAMES",
-    "FLASH_SPACING_CAUSE",
+    "SPACING_CAUSE",
     "GOOD_CONFIDENCE",
     "FlagResult",
     "LAUNCH_KEY",

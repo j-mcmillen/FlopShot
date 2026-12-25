@@ -27,9 +27,9 @@ from flopshot.analysis.geometry import ball_circles
 from flopshot.analysis.position import camera_lenses, position
 from flopshot.analysis.quality import (
     FLAG_NAMES,
-    FLASH_SPACING_CAUSE,
     LAUNCH_KEY,
     LIMITS,
+    SPACING_CAUSE,
     FlagResult,
     ambiguity_reasons,
     club_overlap_flashes,
@@ -350,7 +350,7 @@ def test_an_ambiguous_flash_spacing_gives_no_ball_speed_and_no_launch_time(shot)
     assoc, pos, f, angles = shot[:4]
     clean = quality(assoc, pos, replace(f, n_positions=2), angles)
     q = quality(assoc, pos, _spacing(f), angles)
-    (cause,) = [c for c in q.causes if c.name == FLASH_SPACING_CAUSE]
+    (cause,) = [c for c in q.causes if c.name == SPACING_CAUSE]
     assert cause.best == "none" and set(cause.keys) == {BS, LAUNCH_KEY, CS, SR, SA}
     assert "34.4 m/s to 86.1 m/s" in cause.text
     assert q.values[BS].status == "none" and q.values[BS].value is None
