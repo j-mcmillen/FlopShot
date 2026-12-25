@@ -25,6 +25,7 @@ from flopshot.link.client import (
     LinkProblem,
     LinkReady,
     LinkReleased,
+    NotConnectedNotSent,
 )
 from flopshot.link.transport import SerialTransport, TcpTransport, TransportError, WriteTimeout
 from flopshot.sim import SimServer
@@ -413,3 +414,120 @@ def test_an_open_that_fails_after_no_answer_is_tried_again(
     wait_item(client.items, _is(LinkDisconnected), 10.0)
     silent.clear()
     assert client.wait_ready(10.0) and failed.is_set()
+
+
+# --- reconnect_now(): from the request on, the old connection is closed for each line -----------
+
+
+class _SlowReader(TcpTransport):
+    """``read_line`` waits while ``hold`` is set: the reader is late for a request."""
+
+    def __init__(self, port: int) -> None:
+        super().__init__("127.0.0.1", port)
+        self.hold = threading.Event()
+        self.held = threading.Event()
+
+    def read_line(self, timeout: float) -> str | None:
+        while self.hold.is_set():
+            self.held.set()
+            time.sleep(0.002)
+        return super().read_line(timeout)
+
+
+@pytest.mark.parametrize("force", [True, False])
+def test_no_line_goes_to_the_old_connection_after_the_request(sim: SimServer, force: bool) -> None:
+    """The review of issue #426, Core 1: an arm command after the request must not reach the
+    controller just before the port closes."""
+    transport = _SlowReader(sim.port)
+    client = LinkClient(transport, **FAST, clock_interval_s=None)
+    if not force:
+        sim.faults.drop_filter = lambda kind, line: kind == "ack"  # the link is not ready
+    client.start()
+    try:
+        if force:
+            assert client.wait_ready(5.0)
+        else:
+            wait_item(client.items, _is(LinkProblem))
+        transport.hold.set()
+        assert transport.held.wait(5.0)  # the reader cannot close the port now
+        client.reconnect_now(force=force)
+        assert client.connected and not client.wait_ready(0)
+        with pytest.raises(NotConnectedNotSent):
+            client.request("ready 60")
+        with pytest.raises(NotConnectedNotSent):
+            client.send_console("status")
+        time.sleep(0.05)
+        lines = sim.controller.lines_received
+        assert not [line for line in lines if "ready" in line or "status" in line]
+        assert not sim.controller.armed
+        sim.faults.drop_filter = None
+        transport.hold.clear()
+        assert client.wait_ready(5.0)
+        assert client.request("get").ok and sim.connections == 2
+    finally:
+        transport.hold.clear()
+        client.stop()
+
+
+def test_a_write_on_its_way_ends_before_the_request_returns(sim: SimServer) -> None:
+    writing, go_on = threading.Event(), threading.Event()
+
+    class Slow(TcpTransport):
+        def _write_bytes(self, data: bytes) -> None:
+            if b"status" in data:
+                writing.set()
+                go_on.wait(5.0)
+            super()._write_bytes(data)
+
+    client = LinkClient(Slow("127.0.0.1", sim.port), **FAST, clock_interval_s=None)
+    client.start()
+    try:
+        assert client.wait_ready(5.0)
+        writer = threading.Thread(target=client.send_console, args=("status",))
+        writer.start()
+        assert writing.wait(5.0)
+        asked = threading.Thread(target=client.reconnect_now, kwargs={"force": True})
+        asked.start()
+        asked.join(0.2)
+        assert asked.is_alive() and client.connected  # it waits for the write
+        go_on.set()
+        asked.join(5.0)
+        writer.join(5.0)
+        assert not asked.is_alive() and not writer.is_alive()
+    finally:
+        go_on.set()
+        client.stop()
+
+
+def test_a_request_at_the_end_of_the_handshake(sim: SimServer) -> None:
+    """Without ``force``. Just before the link becomes ready: the connection closes and never
+    becomes ready. Just after it: no effect."""
+    client = LinkClient(TcpTransport("127.0.0.1", sim.port), **FAST, clock_interval_s=None)
+    set_ready = client._set_ready
+    done = threading.Event()
+
+    def request_around(conn_id: int, relation: Any) -> None:
+        if conn_id == 1:
+            client.reconnect_now()
+        set_ready(conn_id, relation)
+        if conn_id == 1:
+            assert not client.wait_ready(0)
+        else:
+            client.reconnect_now()
+            done.set()
+
+    client._set_ready = request_around  # type: ignore[method-assign]
+    client.start()
+    try:
+        assert done.wait(5.0)
+        time.sleep(0.3)  # three steps of the reader
+        assert client.wait_ready(0) and sim.connections == 2
+    finally:
+        client.stop()
+    events = [
+        type(i)
+        for i in drain(client.items)
+        if isinstance(i, LinkConnected | LinkReady | LinkDisconnected)
+    ]
+    assert events[:4] == [LinkConnected, LinkDisconnected, LinkConnected, LinkReady]
+    assert events[4:] == [LinkDisconnected]  # the end of the test

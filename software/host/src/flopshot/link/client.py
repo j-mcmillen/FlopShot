@@ -395,8 +395,9 @@ class LinkClient:
         self._no_answer_count = 0  # failures one after the other on this connection
         self._no_answer_text = ""
         self._no_answer_conn = 0  # the worker asks: close, wait reconnect_s, open
-        self._reconnect_conn = 0  # reconnect_now() asks: close, open at once
-        self._force_conn = 0  # with force: also if the link is ready
+        # reconnect_now() asks: close, open at once. From then on no line goes to this
+        # connection, and it does not become ready.
+        self._reconnect_conn = 0
         self._refused = False
         # release_port(): the port stays closed and no line goes out until resume_port().
         self._released = False
@@ -473,20 +474,24 @@ class LinkClient:
 
     def reconnect_now(self, force: bool = False) -> None:
         """Connect again now (design 12: connect again without a restart of the app). Does not
-        wait: the reader does it.
+        wait for the new connection: the reader does it.
 
         - The port is closed: open it now, not after ``reconnect_s``. Also after a
           ``LinkRefused`` (as ``retry``).
         - The port is open and the link is not ready: close the port and open it at once.
         - The port is open and the link is ready: no effect. With ``force``, the same as for a
           link that is not ready. The caller makes sure that the strobe is not armed.
-        - The port is released: no effect, also with ``force``."""
+        - The port is released: no effect, also with ``force``.
+
+        If the port closes: from the return of this call, the link is not ready and no line goes
+        to the old connection. A write that is on its way ends first (the write lock, as in
+        ``release_port``), and each later write raises ``NotConnectedNotSent``. Thus an arm
+        command cannot reach the controller just before the port closes."""
         self._refused = False
-        with self._lock:
+        with self._write_lock, self._lock:
             connected = self._connected
             if connected and (force or not self._ready.is_set()):
-                if force:
-                    self._force_conn = self._conn_id  # first: the reader has no lock here
+                self._ready.clear()
                 self._reconnect_conn = self._conn_id
         if not connected:
             self._wake.set()
@@ -605,6 +610,8 @@ class LinkClient:
                 raise NotConnectedNotSent("the port is released for another program")
             if not self._connected:
                 raise NotConnectedNotSent("the link is not connected")
+            if self._reconnect_conn == self._conn_id:
+                raise NotConnectedNotSent("the app closes the port for a new connection")
             sent_ns = self.clock.now_ns()
             if self.link_log is not None:
                 self.link_log.write(sent_ns, SENT, line)
@@ -737,12 +744,9 @@ class LinkClient:
             if not (at_once or self._released or self._stop.is_set()):
                 self._wait_reconnect()
             return True
-        if self._reconnect_conn == conn_id:
-            self._reconnect_conn = 0
-            # The handshake possibly completed after the request: then there is no effect
-            # without force.
-            force = self._force_conn == conn_id
-            return self._on_lost("a new connection on request", unless_ready=not force)
+        if self._reconnect_conn == conn_id:  # it stays set: no write until the port is closed
+            self._on_lost("a new connection on request")
+            return True
         return False
 
     def _wait_reconnect(self) -> None:
@@ -775,22 +779,12 @@ class LinkClient:
         self._tasks.put(("handshake", conn_id))
         return True
 
-    def _on_lost(
-        self,
-        reason: str,
-        emit: bool = True,
-        *,
-        no_answer: bool = False,
-        unless_ready: bool = False,
-    ) -> bool:
-        """Close the port and fail the waiting requests. Reader thread only. With
-        ``unless_ready``, a ready link stays open. False if it stays open."""
+    def _on_lost(self, reason: str, emit: bool = True, *, no_answer: bool = False) -> None:
+        """Close the port and fail the waiting requests. Reader thread only."""
         # No write lock here: the reader must not wait for a writer. A writer that passes the
         # check at the same moment gets a TransportError from the closed port.
         # _lock: the worker (_set_ready) must not make a closed link ready.
         with self._lock:
-            if unless_ready and self._ready.is_set():
-                return False
             was = self._connected
             self._connected = False
             self._ready.clear()
@@ -799,7 +793,6 @@ class LinkClient:
         if was and emit:
             name = self.transport.name
             self._emit(LinkDisconnected(self.clock.now_ns(), name, reason, no_answer))
-        return True
 
     def _fail_pending(self, reason: str) -> None:
         with self._lock:
@@ -993,6 +986,7 @@ class LinkClient:
                 or self._hello_conn_id != conn_id
                 or conn_id != self._conn_id
                 or conn_id == self._no_answer_conn
+                or conn_id == self._reconnect_conn
                 or not self._connected
             ):
                 return
