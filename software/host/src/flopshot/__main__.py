@@ -85,7 +85,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--opengolfsim",
         action="store_true",
-        help="turn on the OpenGolfSim output at the start (without it: off until Connect in "
+        help="each new session starts in OpenGolfSim mode (you can change it), with the "
+        "OpenGolfSim output on from the start (without the option: off until Connect in "
         "the OpenGolfSim tab of the settings window). It sends the live analysis result of "
         "each shot after the result is on the disk; the tab also sends a test shot",
     )

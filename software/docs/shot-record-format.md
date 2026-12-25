@@ -895,7 +895,7 @@ A field that is not there, or that has a value that is not correct, gets its def
 
 If `settings` of `session.json` is not an object, the app uses the defaults for the mode and for the reference data, and tells the problem. The next write of the mode or of these settings replaces it with an object.
 
-At this time the storage part of these settings exists (`flopshot.storage.reference`). The app writes them with issue #140.
+The app writes the mode and these settings at the start of a new session and when the user changes them (issue #140, `flopshot.storage.reference`).
 
 ### 6.2 events.jsonl
 
@@ -906,7 +906,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `type` | When |
 | --- | --- |
 | `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). |
-| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Also the change of the mode of the session (section 6.1; the app writes it with issue #140). Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`, or `"app"` for the mode), `name` (`"mode"` for the mode), `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
+| `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Also the change of the mode of the session (section 6.1). Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`, or `"app"` for the mode), `name` (`"mode"` for the mode), `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
 | `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session (section 3). |

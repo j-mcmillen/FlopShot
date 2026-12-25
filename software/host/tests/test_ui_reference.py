@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -13,7 +16,7 @@ from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
-from test_ui_main_window import assert_fits_the_screen, fill_with_long_texts
+from test_ui_main_window import NO_FONTS_CONF, assert_fits_the_screen, fill_with_long_texts
 from ui_rig import UiRig, process_events
 
 from flopshot.core import commands as cmd
@@ -732,6 +735,10 @@ def test_capture_mode_clears_connect_and_the_tab_tells_it(rig: UiRig) -> None:
 
 
 def test_the_window_fits_a_1366_x_768_screen_with_the_panel(tmp_path: Path) -> None:
+    panel_in_a_full_window(tmp_path)
+
+
+def panel_in_a_full_window(tmp_path: Path) -> None:
     with UiRig(tmp_path) as rig:
         fill_with_long_texts(rig)
         rig.emit(out.ReferenceCount(1, 1000, 1000))
@@ -751,3 +758,36 @@ def assert_inside(window: QWidget, widget: QWidget) -> None:
     corner = widget.mapTo(window, QPoint(widget.width() - 1, widget.height() - 1))
     assert widget.isVisible() and window.rect().contains(corner)
     assert widget.height() >= widget.minimumSizeHint().height()
+
+
+#: The child process of the test below: no fonts, thus each character is a box of 1 em, as on
+#: the Windows runner of CI (tests/fit_without_fonts.py gives the reason).
+NO_FONTS_CHILD = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from test_ui_reference import panel_in_a_full_window
+from ui_rig import font_boxes
+assert font_boxes()[0]
+panel_in_a_full_window(Path(sys.argv[2]))
+print("FITS")
+"""
+
+
+def test_the_window_with_the_panel_fits_with_one_em_for_each_character(tmp_path: Path) -> None:
+    (tmp_path / "fonts").mkdir()
+    (tmp_path / "rig").mkdir()
+    conf = tmp_path / "fonts.conf"
+    text = NO_FONTS_CONF.format(fonts=tmp_path / "fonts", cache=tmp_path / "cache")
+    conf.write_text(text, encoding="utf-8", newline="\n")
+    env = {**os.environ, "FONTCONFIG_FILE": str(conf), "QT_QPA_PLATFORM": "offscreen"}
+    tests = str(Path(__file__).resolve().parent)
+    result = subprocess.run(
+        [sys.executable, "-c", NO_FONTS_CHILD, tests, str(tmp_path / "rig")],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0 and "FITS" in result.stdout, result.stdout + result.stderr

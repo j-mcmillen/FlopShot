@@ -310,6 +310,8 @@ The reports apply to the last record: the newest record that has a number. A rec
 
 The tee watcher can set the false-trigger report of a record automatically when the ball is still on the tee after the shot (section 7.3). Its history entry has the source "auto". The false-trigger key and undo remove it.
 
+The reference data of a record (section 10.3) is not a label and not a report: it has its own file, its own keys and its own undo.
+
 Each report key is a toggle: push it again to remove the report. Each change goes into the `history` of `labels.json`, with the field name `reports.false_trigger` or `reports.bad_capture`. Thus undo also applies to a report.
 
 ### 8.3 Labels
@@ -536,15 +538,17 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the images, the checks and the radar data of the last session do not stay.
+The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the reference data, the images, the checks and the radar data of the last session do not stay.
+
+After the session name, the session row gives the mode of the session: "Capture" or "OpenGolfSim" (section 10.3). The tooltip gives the full name. In capture mode it also gives the count of the reference data, for example "reference 12 of 41": the records with reference data (values or "no reading") of all the complete records of the session. This count includes the records of an earlier run when the app opens a session again.
 
     +----------------------------------------------------------------------------+
     | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | 80 GB | NO BALL |ARMED|
     | [Connect]              | [Connect]   | [Connect]   | free  | Move it |287 s|
     |                        |             |             |       | 12 mm   |     |
     |                        |             |             |       | left    |     |
-    | Session: driver-tests  ball images in a row 37 / 100                       |
-    |   first-trigger complete sets 38 of 40 (target 95 of 100)                  |
+    | Session: driver-tests  Capture  reference 12 of 41                         |
+    |   ball images in a row 37 / 100   first-trigger complete 38 of 40          |
     |   false triggers 2   attempts 41  missed 1   auto 41 min                   |
     +----------------------------------------------------------------------------+
     |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Jordan |
@@ -554,6 +558,9 @@ The session row also gives the time that remains for automatic extensions and th
     | #0042       | measured     | measured | estimated | measured     | est. low|
     +----------------------------------------------------------------------------+
     | Club [7i]  Ball [normal]  Player [Jordan]  [L Apply]  [note field]         |
+    +----------------------------------------------------------------------------+
+    | Reference entry for   | Ball mph | Club mph | Launch ° | ... | [No reading]|
+    | #0042: Enter saves    | [125.3 ] | [      ] | [      ] |     | [Undo ref.] |
     +-------------------------------+-------------------------------+------------+
     |                               |                               | Checks     |
     |        Camera A image         |        Camera B image         | ok frame A |
@@ -568,7 +575,7 @@ The session row also gives the time that remains for automatic extensions and th
     | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
 
-The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. For the same reason the mock-up shows the shot data row in three lines, with "deg" for the degree sign and with a short mark for the spin rate: in the window, the row has two lines (the number with its unit, then the marks), and the mark of the spin rate is "estimated, low confidence". When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the session name, then the counts and the time for automatic extensions. A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts and the time for automatic extensions are complete.
+The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. For the same reason the mock-up shows the shot data row in three lines, with "deg" for the degree sign and with a short mark for the spin rate: in the window, the row has two lines (the number with its unit, then the marks), and the mark of the spin rate is "estimated, low confidence". When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the mode, then the session name, then the counts (also the count of the reference data) and the time for automatic extensions. A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts and the time for automatic extensions are complete. The targets of the counts are in the tooltips (the row shows "/ 100" for the ball images in a row).
 
 In the status row, the tee indicator has three lines at most. The arm state has two lines at most and is at the right. The free disk space is a badge in the free space between the connections and the tee indicator. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. Above 999 GB the badge shows TB (1 TB = 1024 GB, as Windows Explorer) with one decimal below 100 TB, for example "11.7 TB free". Thus the number has four characters or fewer. When the window is narrow, the badge shows only the number and "...". The tooltip gives the text of the core. The time for automatic extensions is only in the session row. The status row has no other column: the window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
 
@@ -587,6 +594,13 @@ The shot data row is below the verdict bar and above the labels (issue #91). It 
 - A new session starts with an empty row ("Shot data: no record yet" and "-" in each tile).
 - When the window is too narrow for all the texts of the row, the texts become shorter in this order: first the unit, the m/s text and the marks of each tile, then the result text at the left. A shorter text shows its start and "...". The tooltip of a tile gives all the texts of its value, and the tooltip of the result text gives all of that text. With the style of the app and a normal font, the short name and the number of each tile are complete down to a window width of 1100 pixels, and all the texts of the row are complete at 1366 pixels. With very wide fonts, the names and the numbers can also become shorter.
 
+The reference panel (issue #140) is a row below the labels. Section 10.3 gives its functions. It is hidden until the first key D (or the automatic open) of the session. Then it stays in the window until the session ends or the mode changes. The code is `flopshot.ui.reference_panel`; the parse rules and the range warnings are in `flopshot.dataset.reference_entry`.
+
+- At the left: the title and a status line. In the middle: one field for each field key of the session setting, in that sequence, with a short name and the unit above it. The tooltip gives the full name. At the right: the buttons "No reading" and "Undo reference". The buttons do not take the keyboard focus.
+- While a field has the focus, the panel has a blue frame and the title is "Reference entry for #0042: Enter saves". The letter keys of the main window do not operate then. Without the focus the title is "Reference #0042: D opens".
+- A text that is not a value has a red border. A value out of the usual range has an orange border. The status line gives the text of the error or of the warning, the text "saved" with the values, or the text of a change that failed.
+- While the panel shows, the minimum height of the radar plot is 44 pixels and not 92 pixels. Thus the window also fits 1366 x 768 pixels with the panel.
+
 The window fits 1366 x 768 pixels with the shot data row: the minimum height of the images is 84 pixels and the minimum height of the radar plot is 92 pixels. The message area has no height that depends on its width: on a small screen it gives its height to the images. The large line of the message area is always one line, with the height of one line of its font: it is not cut at any window size. A message that is longer than the width shows its start and "..."; the tooltip gives all of the message, and the list below the line has the message too.
 
 The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
@@ -597,7 +611,8 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 
 | Window | Contents |
 | --- | --- |
-| Start session | Name, players, current club, ball type, notes (location, light, setup) |
+| Start session | Name, players, current club, ball type, notes (location, light, setup). At the right: the mode of the session and the settings of the reference data (section 10.3). |
+| Reference data settings | The menu "Session", "Reference data settings...": the settings of the reference data of the running session, with the same fields as the start-session window. The window does not block the other windows. "Save" sends `SetReferenceSettings`. The settings apply to the next entries; the stored values do not change. |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
@@ -617,7 +632,7 @@ The tabs of the settings window:
   - "Send test shot" sends `TestOpenGolfSim` with the test shot (150 mph, VLA 12.5 degrees, HLA 0, 2500 rpm, spin axis 0). It operates only while the status is CONNECTED. The button has no keyboard focus. The tab and the tooltip tell that OpenGolfSim plays it as a real shot in its session. After the click the tab says "Test shot queued"; the result comes from `OpenGolfSimStatus.last_test_shot`: "Test shot sent" with the answer of OpenGolfSim, or "Test shot not sent" with the reason. The next result replaces it; Disconnect and a new session clear it.
   - The rpm field applies a typed number on Enter, on the loss of the focus or with the arrows, not each part of it. A bad port gives "The port is a number from 1 to 65535." (ASCII digits only).
 
-  The output belongs to the core of a session. The main window keeps the settings and the wish of the user for the run of the app (`OpenGolfSimControl`): when a session starts and the user turned the output on, the app sends `SetOpenGolfSim` again (with the modes of issue #140: only for a session in OpenGolfSim mode, section 10.3). Without a session the tab shows "NO SESSION". At each start of the app the output is off. Only the option `--opengolfsim` of `flopshot` turns it on at the start (the tab shows it as on). The preference store keeps the host, the port and the switches (when the user pushes Connect or changes a switch). It never keeps the host and the port of `--opengolfsim-host` and `--opengolfsim-port`: the app uses them for this run only. With `--opengolfsim` and a host that is not this computer (of the option or of the store), the main window gives a warning in its message area.
+  The output belongs to the core of a session. The main window keeps the settings and the wish of the user for the run of the app (`OpenGolfSimControl`): when a session starts and the user turned the output on, the app sends `SetOpenGolfSim` again (only for a session in OpenGolfSim mode, section 10.3). Without a session the tab shows "NO SESSION". At each start of the app the output is off. Only the option `--opengolfsim` of `flopshot` turns it on at the start (the tab shows it as on). The preference store keeps the host, the port and the switches (when the user pushes Connect or changes a switch). It never keeps the host and the port of `--opengolfsim-host` and `--opengolfsim-port`: the app uses them for this run only. With `--opengolfsim` and a host that is not this computer (of the option or of the store), the main window gives a warning in its message area.
 
   The store never keeps "on", although issue #61 asks to save the settings. This is a safety decision: the app never connects to OpenGolfSim (and never sends a shot into its session) without an action of the user in this run, Connect or the option `--opengolfsim`.
 
@@ -668,6 +683,12 @@ The shot browser:
 - The browser reads the records again after each new record, each label change and each new analysis result (event `AnalysisWritten`) of the session that this app records. Thus the record tab and the statistics show the shot data of a shot a short time after the capture: the record stays selected, and its images are not read again. The button "Read again" reads the list of the sessions and the selected sessions again: it finds the records and the analysis results that a different program wrote, for example the replay tool `flopshot-analyse`. This read never changes a label field that the user edits: a field with the keyboard focus, a text that the user changed and did not send, or a value that waits for its change.
 - A change of a record of the session that this app records goes to the core (command `EditRecordLabels` with a request number). The storage writer writes it, in sequence with the label keys. The core sends one answer for each command (`LabelEditResult`). The browser shows a refusal of the core in its message line, and the field shows the stored value again. A change of the running session waits until the core answered the change before it. Thus the change starts from the labels that the core accepted. The browser shows the labels of `LabelsChanged` until `labels.json` has them.
 - For a record of a different session, the browser takes the session lock for the time of the change. If a different app holds the lock, the browser shows an error and does not change the record.
+- Tab "Record", side tab "Reference" (issue #140): the editor of the reference data of the selected record (a shot or a missed shot, one record only). It is next to the side tab "Labels". The code is `ui/browser_reference.py` and `dataset/reference_edit.py`.
+  - The fields have the parse rules, the range warnings and the keys of the reference panel (section 10.3). "Save" (or Enter) writes all the values, "No reading" (or Ctrl+D) marks the record, "Clear" removes the reference data, and "Undo" (or Ctrl+Z) sets the state before the last change of the record again. The history of the file stays.
+  - The units and the fields come from the settings of the session of the record. A stored value keeps its unit. A record that has reference data keeps its device and its ball type; a record without it gets those of the settings.
+  - A record of the session that this app records: the change goes to the core (command `EditRecordReference`), in the two modes of the session. A record of a different session: the browser writes the file with the session lock, as for a label.
+  - The browser makes the change from the data that it shows. If the file changed after the browser read it, nothing is written: the editor tells it and shows the new data. The editor also shows a change of the reference panel of the main window.
+  - Esc in a field sends `stop`, as in all windows, and saves nothing. The browser does not close while a change waits.
 - Tab "Labels" (task V9-T2, issue #107): the labelling view. A person marks the ball images and the club head images in the frames of the selected record (`annotations.json`, [shot record format](shot-record-format.md), section 5.9). The code is in `ui/label_panel.py`, `ui/label_canvas.py` and `ui/label_model.py`. The rules:
   - The view shows one frame of one camera at a time: camera A first, then camera B, in the frame order. Only a frame with the status `ok` and an image shows. At the last frame, "next frame" selects the next row of the records table; at the first frame, "previous frame" selects the row before it (and shows its last frame). The view gets the record that the tab "Record" read. It reads `annotations.json` only while the tab is shown.
   - The view draws the current items of the frame: a ball circle with its centre, a club box with its club point, and the id of each item. The colour gives the source: a person green, the finder orange, a VLM violet. The selected item is yellow. A change that is not written yet has a dashed line. The list at the right gives each item with its values, its source and its confidence, the state of the frame for each kind (section 5.9.6) and the image tags.
@@ -704,7 +725,7 @@ The shot browser:
 
 ### 10.3 Capture mode and OpenGolfSim mode
 
-Issue #138 defines the two modes. **The storage part exists** (`settings.mode`, `settings.reference` and `reference.json`: [shot record format](shot-record-format.md), sections 5.10 and 6.1). **The code of the modes and of the reference panel comes with issue #140.** Until then, the app operates as before: it has no mode.
+Issue #138 defines the two modes, and issue #140 made the code. The mode, the settings and the data are in `settings.mode`, `settings.reference` and `reference.json` ([shot record format](shot-record-format.md), sections 5.10 and 6.1). The code of the core is `core/referencing.py`.
 
 - **Capture mode**: the app records the shots, and the user can type the reference data of each shot. The reference data is the shot data of a second launch monitor.
 - **OpenGolfSim mode**: the app records the shots and can send the shot data to OpenGolfSim.
@@ -730,6 +751,28 @@ Rules:
 
 The settings of the reference data are also settings of the session (`settings.reference`): the device, its position, the ball type of the device, the units, the sequence of the fields, and the automatic open of the panel. Each change of the reference data goes through the queue of the storage writer (`StorageWriter.submit_reference_command`). The reference data has its own history and its own undo. "Undo the last label" of the main window does not change it. The analysis does not read it.
 
+The start-session window keeps the settings of the reference data for the next session (as the club list). It does not keep the mode.
+
+The entry in the reference panel:
+
+- **Open.** Key D opens the panel for the last record: the newest record that has a number, as for the reports (section 8.2). The first field gets the focus. The fields show the stored values of the record. A click on a field also opens the panel. With `auto_open`, the panel opens and takes the focus when a record is complete.
+- **Type.** A number with a decimal point or a decimal comma. For a value with a direction: a sign ("-3.2") or a side letter ("3.2 L", "L3.2", "3.2r"), as the screen of the device shows it. The app does not accept a sign together with a side letter, and it does not accept a comma before three digits ("7,100"): it is not clear if this comma is a decimal comma.
+- **Tab and Shift+Tab** go to the next and the previous field, and stay in the panel.
+- **Enter** saves all the fields and leaves the panel: the letter keys operate again. If a text is not a value, nothing is saved, and that field gets the focus. If all the fields are empty, Enter saves nothing and leaves the panel.
+- **No reading**: Ctrl+D in a field, or the button, marks the record of the title. Ctrl+D without a text field active marks the last record.
+- **Undo**: Ctrl+Z in a field, or the button, undoes the last change that the panel made in this run of the app, also if this was a different record: the status line gives the record number. A second undo is the redo. Ctrl+Z without a text field active is the undo of the last label.
+- **Range warnings.** A value out of the usual range of a golf shot gives a warning. The app saves the value. The ranges are not data of the device.
+- **The record of the title.** The panel sends the number of the record that its title shows, and the core writes to this record only. When a new record starts while the user types, the panel stays at its record, and the status line tells it. With `auto_open`, the panel then opens for the new record after Enter. When nobody types in the panel, it goes to the new record. The automatic open does not take the focus from the note field: the panel opens after the note.
+- **Esc** is Stop (section 11). It saves nothing. A typed text stays for the same record: push D to continue. There is no automatic open after Esc until the next record.
+
+The commands of the core: `SetMode`, `SetReferenceSettings`, `EnterReference` (values or "no reading"), `UndoReference` and `EditRecordReference` (the shot browser). They never arm, never extend the arm and never send `stop`. The events: `ModeChanged`, `ReferenceSettingsChanged`, `ReferenceChanged` and `ReferenceCount`.
+
+- The core keeps the newest state of each record that it changed. Thus two changes in a short time are both written, in sequence.
+- An entry for a record that waits for its frames (or for its dump) waits too. The core gives it to the storage writer directly after the record. If the record is not written, the app tells the user that the entry is lost.
+- Each accepted change gives two `ReferenceChanged` events: `queued`, then the result of the write. If a write fails, the app tells it, and the panel keeps the texts: push D and Enter to try again. The core then reads the file before the next change.
+- The changes that are in the queue at the session end are written. A change that comes later is refused with a message.
+- The mode changes no arm rule. A change of the mode or of the reference data sends nothing to the controller.
+
 ## 11. Keyboard
 
 The keys operate when the main window has the focus and no text field of the main window is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
@@ -741,7 +784,7 @@ Rules for Esc (safety):
 - Esc in the main window always sends `stop`. This is also true when a text field has the focus.
 - Esc in a dialog of the main window also sends `stop`. Then the dialog gets the key as usual. Example: the setup preview closes.
 - The fault window does not close with Esc. Only its button and the close button of its title bar close it, because the close tells the core that the user read the fault.
-- The reference panel (section 10.3, issue #140) does not change these rules: Esc sends `stop` also when a field of the panel has the focus.
+- The reference panel (section 10.3, issue #140) does not change these rules. Esc in a field of the panel sends `stop` one time, with any modifier, also when the field has a typed text and also while the session ends. It sends no user activity before it. The panel is a row of the main window and not a dialog for this reason.
 - The Stop button always operates.
 - Stop sends no user extension.
 - Without a session, Esc and the Stop button show "No session: the app cannot send stop."
@@ -755,7 +798,7 @@ Rules for Esc (safety):
 | M | Missed shot |
 | F | False trigger (toggle) on the last record |
 | B | Bad capture (toggle) on the last record |
-| Ctrl+Z | Undo the last label change |
+| Ctrl+Z | Undo the last label change. In a field of the reference panel: undo the last change of the reference data. |
 | 1 to 9, 0 | Select a club from the first 10 clubs of the session list |
 | C, Shift+C | Next club, previous club |
 | T | Ball type: the next value of the list normal, radar, marked, radar-marked (after the last, the first) |
@@ -763,7 +806,12 @@ Rules for Esc (safety):
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record |
 | Ctrl+T | Manual trigger (`trig`) |
-| D | Open the reference panel for the last record, only in capture mode (section 10.3). The code comes with issue #140. |
+| D | Open the reference panel for the last record, only in capture mode (section 10.3) |
+| Ctrl+D | "No reading" for the last record, only in capture mode. In a field of the reference panel: for the record of its title. |
+| Enter (in a field of the reference panel) | Save the values and leave the panel. All the fields empty: leave the panel. |
+| Tab, Shift+Tab (in a field of the reference panel) | Next field, previous field |
+
+A held key sends its command one time.
 
 Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
 
