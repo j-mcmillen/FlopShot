@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -108,6 +109,48 @@ def test_the_fit_and_a_part_of_wrong_images() -> None:
     assert one("the last half of the flashes")["outcome"] != "right"
 
 
+@pytest.mark.parametrize("shift", (-1, 0, 1))
+def test_the_comparison_finds_a_shifted_flash_number(shift: int) -> None:
+    """The comparison with the truth, with right orientations and an injected shift of the flash
+    numbers. It does not use the associate step: it fails when the comparison does not tell the
+    shift, or when it calls the right orientations wrong."""
+    turn = 34.0
+    truth_r = [ori.rotvec_to_matrix(np.radians([0.0, turn * k, 0.0])) for k in range(6)]
+    # The ball moves 90 px in one flash time. Flash 0 is at rest; camera b does not see flash 4.
+    circles = {
+        cam: [None if (cam, k) == ("b", 4) else (100.0 + 90.0 * k, y) for k in range(6)]
+        for cam, y in (("a", 300.0), ("b", 420.0))
+    }
+
+    def camera(c: tuple[float, float] | None) -> dict:
+        return {} if c is None else {"x": c[0], "y": c[1]}
+
+    truth = {
+        "flashes": [
+            {"flash": k, "at_rest": k == 0, "cameras": {c: camera(circles[c][k]) for c in circles}}
+            for k in range(6)
+        ],
+        "objects": {
+            "marked_ball": {
+                "flashes": [{"flash": k, "R_unit_ball": r.tolist()} for k, r in enumerate(truth_r)]
+            }
+        },
+    }
+    images = [
+        (cam, k + shift, SimpleNamespace(x=c[k][0] + 0.2, y=c[k][1] - 0.1), truth_r[k])
+        for cam, c in circles.items()
+        for k in (2, 3, 4)
+        if c[k] is not None
+    ]
+    rows = ss.compare_images(truth, images)
+    assert len(rows) == 5
+    assert ss.shift_text(rows) == f"{shift:+d}:5"
+    for row in rows:
+        assert row["flash_given"] - row["flash_true"] == shift
+        assert row["err_true_deg"] == pytest.approx(0.0, abs=0.01)
+        assert row["err_given_deg"] == pytest.approx(abs(shift) * turn, abs=0.01)
+
+
 def test_the_known_case_is_a_shifted_flash_number(tmp_path: Path) -> None:
     """The case of the review of pull request #303 (``full-irons``): the error of 67 to 69
     degrees is the turn of the ball in one flash time. The associate step gives each image the
@@ -129,6 +172,67 @@ def test_the_known_case_is_a_shifted_flash_number(tmp_path: Path) -> None:
         assert float(r["err_given_deg"]) == pytest.approx(abs(shift) * turn, abs=5.0)
         # The impact time of the microphone removes the shift.
         assert float(r["err_mic_deg"]) < 5.0
+    # The launch time has the error of the flash numbers; the ball speed has not.
+    shifted = any(r["flash_given"] != r["flash_true"] for r in rows)
+    assert float(shot["launch_err_us"]) == pytest.approx(-1750.0 * shifted, abs=50.0)
+    assert float(shot["mic_launch_err_us"]) == pytest.approx(0.0, abs=50.0)
+    assert abs(float(shot["ball_speed_err_mps"])) < 0.1
+    # The part ``delay`` on the same record: the exact sound delay gives the right numbers.
+    argv = ["--size", "test", "--out", str(tmp_path / "out")]
+    delay = ["delay", *argv, "--sessions", str(tmp_path / "render")]
+    assert cli.main(delay, say=lambda t: None) == 0
+    with (tmp_path / "out" / "delay_shots.csv").open(encoding="utf-8") as f:
+        errors = {r["error_us"]: r for r in csv.DictReader(f)}
+    assert list(errors) == ["none", "0", "-1000"]
+    assert errors["none"]["flash_shift"] == shot["flash_shift"]
+    assert errors["0"]["flash_shift"].startswith("+0:")
+    assert cli.main(["tables", *argv], say=lambda t: None) == 0
+    text = (tmp_path / "out" / "symmetry.md").read_text(encoding="utf-8")
+    assert "### The sound delay of the microphone with an error" in text
+    assert "The errors of the other values of these shots" in text
+
+
+def test_the_forced_second_anchor_is_in_the_region_of_its_search() -> None:
+    """The analysis cannot give an orientation far from the region of the search, thus the
+    study does not give one."""
+    ds = sy.dotset("a1")
+    v = sy.views(ds, "real", 0.5, 3, 40, 305)[0]
+    lv = ori.Levels(sy.pixels(v, 0.5), sy.mark_pattern(ds))
+    around = sy.turn_matrix(10.0, 0.0, 0.0) @ v.R_unit_ball
+    found = sy.wrong_orientations(lv, v.R_unit_ball, around=around, within_deg=45.0)
+    assert found
+    for r, _ in found:
+        assert ori.angle_deg(r, around) <= 45.0 + sy.REGION_MOVE_DEG
+        assert ori.angle_deg(r, v.R_unit_ball) > sy.TRUE_DEG
+
+
+def test_the_delay_table_counts_the_shifted_shots() -> None:
+    def row(record: int, error: object, shift: str, a: str, result: str = "ok") -> dict:
+        return {
+            "profile": "measured",
+            "set": "spin-placed",
+            "distance_m": 0.5 if record == 1 else 0.7,
+            "record": record,
+            "true_delay_us": 2915.0,
+            "error_us": error,
+            "result": result,
+            "ambiguous": "" if result == "ok" else "hint-conflict",
+            "flash_shift": shift,
+            "launch_err_us": 0.0,
+            "orient_err_a_deg": a,
+            "orient_err_b_deg": 2.0,
+        }
+
+    rows = [
+        row(1, "none", "-1:2", "33.10 33.90"),
+        row(2, "none", "+0:2", "1.00 2.00", "partial"),
+        row(1, 0.0, "+0:2", "1.10 1.90"),
+        row(2, 0.0, "+0:2", "1.00 2.00"),
+    ]
+    none, exact = [x for x in cli.delay_table(rows) if x.startswith(("| no delay", "| 0 "))]
+    # Shifted, with orientations, ok, partial, another result, shifted with ok and no reason.
+    assert none.startswith("| no delay | - | 1 | 1 | 1 | 1 | 0 | 1 |") and none.endswith("fail |")
+    assert exact.startswith("| 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |") and exact.endswith("pass |")
 
 
 def test_the_parts_and_the_tables(tmp_path: Path) -> None:
@@ -153,6 +257,7 @@ def test_the_parts_and_the_tables(tmp_path: Path) -> None:
     assert views and all(math.isfinite(float(r["margin"])) for r in views)
 
 
-def test_the_records_part_needs_the_sessions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("part", cli.SESSION_PARTS)
+def test_a_part_with_records_needs_the_sessions(part: str, tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
-        cli.main(["records", "--out", str(tmp_path)], say=lambda t: None)
+        cli.main([part, "--out", str(tmp_path)], say=lambda t: None)

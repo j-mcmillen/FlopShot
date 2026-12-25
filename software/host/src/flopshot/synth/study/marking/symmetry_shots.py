@@ -1,6 +1,6 @@
 """The near-symmetry study with full shots (issue #305; ball-marking-pattern.md section 6.1).
 
-Four parts:
+Five parts:
 
 - **records** (``run_records``): rendered shot records with ``truth.json`` (for example the
   sessions of the benchmark of Vision 8). For each ball image that has an orientation: the
@@ -10,9 +10,13 @@ Four parts:
   not a wrong orientation: the flash number is wrong, and the error is the rotation of the ball
   between the two flashes. For each shot also the same analysis with the sound delay of the
   microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth: the benchmark
-  gives none), because the associate step then knows the impact time; and the prototype of a
+  gives none), because the associate step then knows the impact time; the errors of the other
+  values (ball speed, launch angles, launch time) with and without it; and the prototype of a
   check of the symmetric orientations (below). ``known_records`` renders the cases of issue
   #305 that are not in the sets of the part ``full``.
+- **delay** (``run_delay``): the same records with the sound delay and an error of it
+  (``DELAY_ERRORS_US``: the delay that the analysis gets less the true one). It tells how
+  accurate the distance from the ball to the microphone must be (an error of 300 us is 0.1 m).
 - **mix** (``run_mix``): the fit of the spin (``spin.fit_spin``, with the selection of the
   turns) of true orientations with a scatter of ``SCATTER_DEG``, where a part of the images has
   an extra turn of the ball frame. It tells what the fit does IF a part of the images is wrong.
@@ -21,7 +25,10 @@ Four parts:
   images (the true circle plus an error of 0.25 px in place of the detector, the true flash
   numbers). ``natural``: as it is. ``forced1`` and ``forced2``: the search of the first or of the
   second anchor gives the best WRONG orientation of its image in place of its result; the other
-  steps are the real ones. It tells whether the checks of the spin step stop a wrong anchor.
+  steps are the real ones. It tells whether the checks of the spin step stop a wrong anchor. The
+  search of the first anchor examines all orientations. The first search of the second anchor
+  examines only a region of 45 degrees around the prediction of the spin model, thus ``forced2``
+  gives the best wrong orientation of that region: the analysis cannot give one far from it.
 - **anchors** (``run_anchors``): the search of an anchor on many views, without a forced result:
   how often it loses the true orientation, how often the checks of the anchor accept the wrong
   one, and the result of the spin step for the whole shot of such a view.
@@ -160,6 +167,18 @@ IMAGE_COLUMNS = (
     "score",
     "reason",
 )
+#: The values of the shot without the spin: the result of the quality step, and the value less
+#: the truth (empty: no value). The marked ball of the sets without a club has no impact time in
+#: the truth: the impact time is then compared with the launch time.
+VALUE_COLUMNS = (
+    "result",
+    "ball_speed_err_mps",
+    "vla_err_deg",
+    "hla_err_deg",
+    "club_speed_err_mps",
+    "launch_err_us",
+    "impact_err_us",
+)
 SHOT_COLUMNS = (
     "profile",
     "set",
@@ -192,6 +211,9 @@ SHOT_COLUMNS = (
     "mic_reason",
     "mic_rate_err_pct",
     "mic_axis_err_deg",
+    "mic_flags",
+    *VALUE_COLUMNS,
+    *(f"mic_{c}" for c in VALUE_COLUMNS),
 )
 
 
@@ -204,6 +226,95 @@ def _place(folder: Path) -> tuple[str, str, float]:
     """The profile, the set and the distance from ``<profile>/<set>/<distance>m/<session>``."""
     distance, name, profile = folder.parts[-2], folder.parts[-3], folder.parts[-4]
     return profile, name, float(distance.rstrip("m"))
+
+
+def value_errors(res: Any, truth: dict[str, Any]) -> dict[str, Any]:
+    """The fields of ``VALUE_COLUMNS`` of one analysis."""
+    out: dict[str, Any] = {"result": str(res.quality.result)}
+    for col, key in (
+        ("ball_speed_err_mps", "ball_speed_mps"),
+        ("vla_err_deg", "vla_deg"),
+        ("hla_err_deg", "hla_deg"),
+        ("club_speed_err_mps", "club_speed_mps"),
+    ):
+        v = res.quality.values[key].value
+        out[col] = "" if v is None else sy._r(v - float(truth["shot"][key]), 3)
+    times = truth["times"]
+    launch = None if res.fit is None else res.fit.launch_us
+    impact = None if res.club is None else res.club.impact_us
+    out["launch_err_us"] = "" if launch is None else sy._r(launch - times["launch_us"], 1)
+    out["impact_err_us"] = "" if impact is None else sy._r(impact - impact_us(truth), 1)
+    return out
+
+
+def impact_us(truth: dict[str, Any]) -> float:
+    """The impact time of the truth (the launch time when the scene has no club)."""
+    t = truth["times"]
+    return float(t["launch_us"] if t["impact_us"] is None else t["impact_us"])
+
+
+def compare_images(
+    truth: dict[str, Any], images: Sequence[tuple[Any, int, Any, np.ndarray | None]]
+) -> list[dict[str, Any]]:
+    """The comparison with the truth. ``images``: the camera, the flash number that the analysis
+    gave, the circle (``x``, ``y``) and the orientation of each moving ball image. ``flash_true``
+    is the flash with the true circle nearest to the circle (-1: the camera sees none); the
+    orientation is compared with the truth of the flash given and of ``flash_true``."""
+    true_r = {
+        int(f[FLASH_KEY]): np.asarray(f["R_unit_ball"], dtype=float)
+        for f in truth["objects"]["marked_ball"]["flashes"]
+    }
+    rows = []
+    for cam, given, obs, r in images:
+        near = []
+        for f in truth["flashes"]:
+            c = f["cameras"].get(cam) or {}
+            if not f["at_rest"] and c.get("x") is not None:
+                near.append((math.hypot(c["x"] - obs.x, c["y"] - obs.y), int(f[FLASH_KEY])))
+        dist, k_true = min(near) if near else (float("nan"), -1)
+
+        def err(k: int, r: np.ndarray | None = r) -> Any:
+            return "" if r is None or k not in true_r else sy._r(ori.angle_deg(r, true_r[k]), 3)
+
+        rows.append(
+            {
+                "camera": cam,
+                "flash_given": given,
+                "flash_true": k_true,
+                "centre_px": sy._r(dist, 3),
+                "err_given_deg": err(given),
+                "err_true_deg": err(k_true),
+            }
+        )
+    return rows
+
+
+def shift_text(rows: Sequence[dict[str, Any]]) -> str:
+    """The flash number given less the true one, and the number of images: ``-1:8``."""
+    c = Counter(r["flash_given"] - r["flash_true"] for r in rows if r["flash_true"] >= 0)
+    return " ".join(f"{k:+d}:{v}" for k, v in sorted(c.items()))
+
+
+def spin_images(res: Any) -> list[tuple[Any, int, Any, np.ndarray | None]]:
+    """The images of the spin step for ``compare_images``."""
+    m, a = res.spin_measurement, res.association
+    return [
+        (im.camera, im.flash, b.obs, im.R_unit_ball)
+        for im in (() if m is None else m.images)
+        for b in a.moving[im.camera]
+        if b.flash == im.flash
+    ]
+
+
+def spin_errors(res: Any, truth: dict[str, Any]) -> tuple[Any, Any]:
+    """The errors of the spin rate (%) and of the spin axis (degrees) of a measured spin."""
+    q = res.quality.values
+    rate, axis = q["spin_rate_rpm"], q["spin_axis_deg"]
+    if rate.method != "pattern":
+        return "", ""
+    t = float(truth["shot"]["spin_rate_rpm"])
+    d = _axis_err(axis.value, float(truth["shot"]["spin_axis_deg"]))
+    return sy._r(100.0 * (rate.value - t) / t, 3), "" if axis.value is None else sy._r(d, 3)
 
 
 def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -226,9 +337,7 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
         res = analyse_record(inp)
         t_analysis = time.perf_counter() - t0
     truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
-    times = truth["times"]
-    impact_us = times["launch_us"] if times["impact_us"] is None else times["impact_us"]
-    delay = float((record.controller_record or {})["mic_us"]) - float(impact_us)
+    delay = float((record.controller_record or {})["mic_us"]) - impact_us(truth)
     heard = analyse_record(dataclasses.replace(inp, sound_delay_us=delay))
     profile, name, distance = _place(folder)
     head = {"profile": profile, "set": name, "distance_m": distance, "record": int(ref.number)}
@@ -240,45 +349,28 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
     omega = float(np.linalg.norm(truth["launch"]["omega_target_radps"]))
     m = res.spin_measurement
     # The error of each image in the analysis with the sound delay, by its circle.
-    mic_err: dict[tuple[str, float, float], float] = {}
-    mic_flash: dict[tuple[str, float, float], int] = {}
     m2, a2 = heard.spin_measurement, heard.association
-    for im in () if m2 is None else m2.images:
-        obs = next(b.obs for b in a2.moving[im.camera] if b.flash == im.flash)
-        key = (str(im.camera), obs.x, obs.y)
-        mic_flash[key] = im.flash
-        if im.R_unit_ball is not None:
-            mic_err[key] = ori.angle_deg(im.R_unit_ball, true_r[im.flash])
+    mic_items = spin_images(heard)
+    mic_rows = compare_images(truth, mic_items)
+    mic_err = {
+        (str(c), obs.x, obs.y): r["err_given_deg"]
+        for (c, _, obs, _), r in zip(mic_items, mic_rows, strict=True)
+    }
     pat = load_pattern()
-    mic_shifts: Counter[int] = Counter()
     rows: list[dict[str, Any]] = []
     used: list[tuple[ori.Pixels, np.ndarray]] = []
     used_rows: list[int] = []
     anchor = None
     a = res.association
-    for im in () if m is None else m.images:
-        obs = next(b.obs for b in a.moving[im.camera] if b.flash == im.flash)
-        near = []
-        for f in truth["flashes"]:
-            c = f["cameras"].get(im.camera) or {}
-            if not f["at_rest"] and c.get("x") is not None:
-                near.append((math.hypot(c["x"] - obs.x, c["y"] - obs.y), int(f[FLASH_KEY])))
-        dist, k_true = min(near) if near else (float("nan"), -1)
-        r = im.R_unit_ball
-        key = (str(im.camera), obs.x, obs.y)
-        if key in mic_flash and k_true >= 0:
-            mic_shifts[mic_flash[key] - k_true] += 1
+    items = spin_images(res)
+    compared = compare_images(truth, items)
+    for im, (_, _, obs, r), row in zip(() if m is None else m.images, items, compared, strict=True):
         rows.append(
             {
                 **head,
-                "camera": im.camera,
-                "flash_given": im.flash,
-                "flash_true": k_true,
-                "centre_px": sy._r(dist, 3),
-                "err_given_deg": "" if r is None else sy._r(ori.angle_deg(r, true_r[im.flash]), 3),
-                "err_true_deg": "" if r is None else sy._r(ori.angle_deg(r, true_r[k_true]), 3),
+                **row,
                 "err_checked_deg": "",
-                "err_mic_deg": sy._r(mic_err[key], 3) if key in mic_err else "",
+                "err_mic_deg": mic_err.get((str(im.camera), obs.x, obs.y), ""),
                 "score": "" if im.score is None else sy._r(im.score, 4),
                 "reason": im.reason or "",
             }
@@ -293,21 +385,18 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
         used_rows.append(len(rows) - 1)
         if anchor is None and im.search == "global":
             anchor = (px, r)
-    q = res.quality.values
-    rate, axis = q["spin_rate_rpm"], q["spin_axis_deg"]
-    measured = rate.method == "pattern"
-    t_rate = float(truth["shot"]["spin_rate_rpm"])
-    shifts = Counter(r["flash_given"] - r["flash_true"] for r in rows if r["flash_true"] >= 0)
+    rate_err, axis_err = spin_errors(res, truth)
+    mic_rate_err, mic_axis_err = spin_errors(heard, truth)
     shot = {
         **head,
         "club": record.labels.club,
-        "spin_rpm": sy._r(t_rate, 0),
+        "spin_rpm": sy._r(float(truth["shot"]["spin_rate_rpm"]), 0),
         "turn_per_flash_deg": sy._r(
             math.degrees(omega * float(np.median(np.diff(t_us))) * 1e-6) if len(t_us) > 1 else 0, 2
         ),
         "reason": "no_fit" if m is None else (m.reason or ""),
         "images": len(used),
-        "flash_shift": " ".join(f"{k:+d}:{v}" for k, v in sorted(shifts.items())),
+        "flash_shift": shift_text(rows),
         "ambiguous": " ".join(a.reasons) if a is not None else "",
         "rest_range": ""
         if a is None or a.flashes_at_rest_range is None
@@ -318,21 +407,19 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
         "err_true_max_deg": max(
             (r["err_true_deg"] for r in rows if r["err_true_deg"] != ""), default=""
         ),
-        "rate_err_pct": sy._r(100.0 * (rate.value - t_rate) / t_rate, 3) if measured else "",
-        "axis_err_deg": sy._r(_axis_err(axis.value, float(truth["shot"]["spin_axis_deg"])), 3)
-        if measured and axis.value is not None
-        else "",
+        "rate_err_pct": rate_err,
+        "axis_err_deg": axis_err,
         "flags": " ".join(f.name for f in res.quality.flags),
         "analysis_time_s": sy._r(t_analysis, 3),
-        "mic_flash_shift": " ".join(f"{k:+d}:{v}" for k, v in sorted(mic_shifts.items())),
+        "mic_flash_shift": shift_text(mic_rows),
         "mic_ambiguous": " ".join(a2.reasons) if a2 is not None else "",
         "mic_reason": "no_fit" if m2 is None else (m2.reason or ""),
+        "mic_rate_err_pct": mic_rate_err,
+        "mic_axis_err_deg": mic_axis_err,
+        "mic_flags": " ".join(f.name for f in heard.quality.flags),
+        **value_errors(res, truth),
+        **{f"mic_{k}": v for k, v in value_errors(heard, truth).items()},
     }
-    q2 = heard.quality.values
-    if q2["spin_rate_rpm"].method == "pattern":
-        d_axis = _axis_err(q2["spin_axis_deg"].value, float(truth["shot"]["spin_axis_deg"]))
-        shot["mic_rate_err_pct"] = sy._r(100.0 * (q2["spin_rate_rpm"].value - t_rate) / t_rate, 3)
-        shot["mic_axis_err_deg"] = sy._r(d_axis, 3)
     shot.update(dict.fromkeys(c for c in SHOT_COLUMNS if c not in shot))
     if used:
         ck = check_shot(used, pat)
@@ -356,21 +443,145 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
     return rows, shot
 
 
+def record_tasks(root: Path, limit: int | None) -> list[tuple[str, int]]:
+    """The session folder and the index of each record below ``root``."""
+    tasks = []
+    for folder in sessions(root):
+        n = len(read_session(folder).records)
+        tasks += [(str(folder), i) for i in range(n if limit is None else min(n, limit))]
+    return tasks
+
+
 def run_records(
     root: Path, *, workers: int = 1, limit: int | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The rows of the images and of the shots of all the sessions below ``root`` (``limit``:
     the first records of each session only)."""
-    tasks = []
-    for folder in sessions(root):
-        n = len(read_session(folder).records)
-        tasks += [(str(folder), i) for i in range(n if limit is None else min(n, limit))]
+    tasks = record_tasks(root, limit)
     rows: list[dict[str, Any]] = []
     shots: list[dict[str, Any]] = []
     for a, b in sy.parallel(run_record, tasks, workers):
         rows += a
         shots.append(b)
     return rows, shots
+
+
+# ---------------------------------------------------------------- delay: the sound delay
+
+
+#: The errors of the sound delay (us): the delay that the analysis gets less the true one.
+#: ``None``: the analysis gets no delay (as the benchmark and the app at the time of the study).
+DELAY_ERRORS_US: tuple[float | None, ...] = (
+    None,
+    0.0,
+    *(s * e for e in (150.0, 300.0, 600.0, 1000.0, 1200.0, 1500.0) for s in (-1.0, 1.0)),
+)
+DELAY_COLUMNS = (
+    "profile",
+    "set",
+    "distance_m",
+    "record",
+    "club",
+    "spin_rpm",
+    "true_delay_us",
+    "error_us",
+    "result",
+    "ambiguous",
+    "flags",
+    "flash_shift",
+    "launch_err_us",
+    "rate_err_pct",
+    "axis_err_deg",
+    "orient_err_a_deg",
+    "orient_err_b_deg",
+)
+
+
+def run_delay_one(task: tuple[str, int, tuple[float | None, ...]]) -> list[dict[str, Any]]:
+    """The rows (one for each error of the sound delay) of one record. The detector runs one
+    time: it does not use the sound delay. ``orient_err_*``: the orientation error of each image
+    against the flash number given (the error of rule 4 of the benchmark), with spaces."""
+    folder = Path(task[0])
+    session = read_session(folder)
+    ref = session.records[task[1]]
+    record = read_shot(ref.path, load_images=True)
+    inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
+    truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
+    delay = float((record.controller_record or {})["mic_us"]) - impact_us(truth)
+    profile, name, distance = _place(folder)
+    real = pipeline.detect_frames
+    kept: list[Any] = []
+
+    def detect(*a: Any) -> Any:
+        """``detect_frames`` one time (the last argument gets the images of the frames)."""
+        if not kept:
+            kept.extend((real(*a), dict(a[-1])))
+        a[-1].update(kept[1])
+        return kept[0]
+
+    rows = []
+    with mock.patch.object(pipeline, "detect_frames", detect):
+        for error in task[2]:
+            given = None if error is None else delay + error
+            res = analyse_record(dataclasses.replace(inp, sound_delay_us=given))
+            a = res.association
+            orient = {(im[0], im[1]): im[3] for im in spin_images(res)}
+            compared = compare_images(
+                truth,
+                [
+                    (cam, b.flash, b.obs, orient.get((cam, b.flash)))
+                    for cam in sy.CAMERAS
+                    for b in (() if a is None else a.moving[cam])
+                    if b.flash is not None
+                ],
+            )
+            errs = {
+                c: " ".join(
+                    f"{r['err_given_deg']:.2f}"
+                    for r in compared
+                    if r["camera"] == c and r["err_given_deg"] != ""
+                )
+                for c in sy.CAMERAS
+            }
+            rate_err, axis_err = spin_errors(res, truth)
+            values = value_errors(res, truth)
+            rows.append(
+                {
+                    "profile": profile,
+                    "set": name,
+                    "distance_m": distance,
+                    "record": int(ref.number),
+                    "club": record.labels.club,
+                    "spin_rpm": sy._r(float(truth["shot"]["spin_rate_rpm"]), 0),
+                    "true_delay_us": sy._r(delay, 1),
+                    "error_us": "none" if error is None else int(error),
+                    "result": values["result"],
+                    "ambiguous": "" if a is None else " ".join(a.reasons),
+                    "flags": " ".join(f.name for f in res.quality.flags),
+                    "flash_shift": shift_text(compared),
+                    "launch_err_us": values["launch_err_us"],
+                    "rate_err_pct": rate_err,
+                    "axis_err_deg": axis_err,
+                    "orient_err_a_deg": errs["a"],
+                    "orient_err_b_deg": errs["b"],
+                }
+            )
+    return rows
+
+
+def run_delay(
+    root: Path,
+    *,
+    errors: Sequence[float | None] = DELAY_ERRORS_US,
+    workers: int = 1,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """The rows of all the records below ``root`` for each error of the sound delay."""
+    tasks = [(*t, tuple(errors)) for t in record_tasks(root, limit)]
+    return [r for rows in sy.parallel(run_delay_one, tasks, workers) for r in rows]
+
+
+# ---------------------------------------------------------------- the known cases
 
 
 #: The cases of issue #305 outside the profile ``measured`` of the benchmark: (profile, set,
@@ -604,6 +815,7 @@ TRACKER_COLUMNS = (
     "used_turned",
     "forced_deg",
     "forced_score",
+    "forced_from_around_deg",
     "forced_used",
     "reason",
     "flashes_used",
@@ -736,17 +948,21 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
         def search(
             lv: ori.Levels, *, mode: str = mode, forced: dict[str, Any] = forced, **kw: Any
         ) -> ori.SearchResult:
-            """The search of the analysis, or for the forced anchor its best wrong result."""
+            """The search of the analysis, or for the forced anchor the best wrong orientation
+            that this search can give (for the second anchor: in the region of the search)."""
             second = kw.get("around") is not None
             res = real_search(lv, **kw)
             if forced or mode == "natural" or second != (mode == "forced2"):
                 return res
             r_true = min(truth.values(), key=lambda r: ori.angle_deg(r, res.R_unit_ball))
-            wrong = sy.wrong_orientations(lv, r_true)
+            region = {k: kw[k] for k in ("around", "within_deg") if second and k in kw}
+            wrong = sy.wrong_orientations(lv, r_true, **region)
             if not wrong:
                 return res
             r, s = wrong[0]
             forced.update(deg=ori.angle_deg(r, r_true), score=s, R=r)
+            if second:
+                forced.update(around=ori.angle_deg(r, kw["around"]))
             return dataclasses.replace(res, R_unit_ball=r, score=s)
 
         with mock.patch.object(ori, "search_global", search):
@@ -763,6 +979,7 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
             **rs.compare(m),
             "forced_deg": sy._r(forced["deg"], 1) if forced else "",
             "forced_score": sy._r(forced["score"], 4) if forced else "",
+            "forced_from_around_deg": sy._r(forced["around"], 1) if "around" in forced else "",
             "forced_used": any(ori.angle_deg(im.R_unit_ball, forced["R"]) < 3.0 for im in used)
             if forced
             else "",

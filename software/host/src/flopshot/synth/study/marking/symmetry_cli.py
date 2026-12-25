@@ -21,8 +21,9 @@ Run in ``software/host`` with ``OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1``::
   ``known_images.csv`` and ``known_shots.csv``. It renders them into ``--render`` (default: a
   temporary folder).
 - ``records``: each record of ``--sessions`` (the sessions of ``flopshot-benchmark-v8 --part
-  full``, only read): ``record_images.csv`` and ``record_shots.csv``. ``all`` without
-  ``--sessions`` does not run it.
+  full``, only read): ``record_images.csv`` and ``record_shots.csv``.
+- ``delay``: the same records with the sound delay of the microphone and an error of it:
+  ``delay_shots.csv``. ``all`` without ``--sessions`` does not run ``records`` and ``delay``.
 - ``tables``: ``symmetry.md`` from the files of the folder (``all`` runs it at the end).
 
 ``--size test`` is a very small run for the tests (0.5 m only). ``--seed`` changes
@@ -45,17 +46,22 @@ import numpy as np
 
 from flopshot.analysis import orientation as ori
 from flopshot.benchmark.vision8 import ORIENT_MAX_DEG, ORIENT_P95_MAX_DEG
+from flopshot.core.checks import SPEED_OF_SOUND_M_S
 from flopshot.synth.study.marking import measure as ms
 from flopshot.synth.study.marking import symmetry as sy
 from flopshot.synth.study.marking import symmetry_shots as ss
 
-PARTS = ("turns", "candidates", "mix", "tracker", "anchors", "known", "records", "tables")
+PARTS = ("turns", "candidates", "mix", "tracker", "anchors", "known", "records", "delay", "tables")
 #: Size: views of a1, views of the candidates, tries of the mix, shots of the tracker (for each
 #: family, kind and distance), views of the anchors.
 SIZES: dict[str, tuple[int, int, int, int, int]] = {
     "test": (1, 1, 1, 1, 2),
     "full": (400, 60, 10, 50, 4000),
 }
+#: The errors of the sound delay of the size ``test`` (``None``: no sound delay).
+TEST_DELAY_ERRORS_US = (None, 0.0, -1000.0)
+#: The parts that read the rendered sessions of ``--sessions``.
+SESSION_PARTS = ("records", "delay")
 #: The dot patterns of the comparison. ``a1-6large`` is the control: section 6 of the document
 #: found that it is ambiguous, thus the search of this study must find it too.
 CANDIDATES = ("a1-small", "a1-12", "a1-6large")
@@ -348,6 +354,122 @@ def known_table(shots: list[dict[str, Any]]) -> list[str]:
     )
 
 
+def _shifted(text: str) -> bool:
+    """True if a flash number of the shot is not the true one (``symmetry_shots.shift_text``)."""
+    return any(not t.startswith("+0:") for t in text.split())
+
+
+def values_table(shots: list[dict[str, Any]]) -> list[str]:
+    """The other values of the shots, without and with the sound delay (both, with ``/``)."""
+
+    def both(s: dict[str, Any], col: str) -> str:
+        return " / ".join(str(s[k]) if s[k] != "" else "none" for k in (col, f"mic_{col}"))
+
+    if not shots or "launch_err_us" not in shots[0]:
+        return []
+    cols = {
+        "Launch time (us)": "launch_err_us",
+        "Impact time (us)": "impact_err_us",
+        "Ball speed (m/s)": "ball_speed_err_mps",
+        "VLA (deg)": "vla_err_deg",
+        "HLA (deg)": "hla_err_deg",
+        "Club speed (m/s)": "club_speed_err_mps",
+        "Result": "result",
+    }
+    return [
+        "The errors of the other values of these shots, without / with the sound delay:",
+        "",
+        *_table(
+            ["Session", "Record", *cols, "Flags without the sound delay", "Flags with it"],
+            [
+                [
+                    f"{s['profile']} {s['set']} {s['distance_m']:g} m",
+                    f"{int(s['record'])}",
+                    *(both(s, c) for c in cols.values()),
+                    s["flags"],
+                    s["mic_flags"],
+                ]
+                for s in shots
+            ],
+        ),
+    ]
+
+
+def _rule4(errs: Sequence[float]) -> bool:
+    """Rule 4 of the benchmark for one camera and one distance."""
+    p95 = float(np.percentile(errs, 95)) if errs else math.inf
+    return p95 <= ORIENT_P95_MAX_DEG and max(errs) <= ORIENT_MAX_DEG
+
+
+def delay_table(rows: list[dict[str, Any]]) -> list[str]:
+    """The flash numbers, the results and rule 4 for each error of the sound delay."""
+    if not rows:
+        return []
+    keys = [(d, c) for d in ms.DISTANCES_M for c in sy.CAMERAS]
+    order = sorted(
+        dict.fromkeys(r["error_us"] for r in rows), key=lambda e: (e != "none", e == "none" or e)
+    )
+    body = []
+    for e in order:
+        sel = [r for r in rows if r["error_us"] == e]
+        bad = [r for r in sel if _shifted(r["flash_shift"])]
+        seen = [r for r in bad if r["orient_err_a_deg"] != "" or r["orient_err_b_deg"] != ""]
+        silent = [r for r in bad if r["result"] == "ok" and r["ambiguous"] == ""]
+        n = Counter(r["result"] for r in sel)
+        cells, good = [], True
+        for d, c in keys:
+            errs = [
+                float(x)
+                for r in sel
+                if r["set"] == "spin-placed" and r["distance_m"] == d
+                for x in str(r[f"orient_err_{c}_deg"]).split()
+            ]
+            good = good and _rule4(errs)
+            cells.append(f"{np.percentile(errs, 95):.2f} / {max(errs):.2f}" if errs else "")
+        launch = [abs(r["launch_err_us"]) for r in sel if r["launch_err_us"] != ""]
+        body.append(
+            [
+                "no delay" if e == "none" else f"{e:+.0f}" if e else "0",
+                "" if e == "none" else f"{e * 1e-6 * SPEED_OF_SOUND_M_S:+.2f}" if e else "0",
+                len(bad),
+                len(seen),
+                n["ok"],
+                n["partial"],
+                len(sel) - n["ok"] - n["partial"],
+                len(silent),
+                f"{max(launch):.0f}" if launch else "",
+                *cells,
+                "pass" if good else "fail",
+            ]
+        )
+    delays = sorted({r["true_delay_us"] for r in rows})
+    return [
+        "### The sound delay of the microphone with an error",
+        "",
+        f"Shots: {len({(r['profile'], r['set'], r['distance_m'], r['record']) for r in rows})}. "
+        f"The true sound delay of the records: {delays[0]:g} us to {delays[-1]:g} us. The error: "
+        "the delay that the analysis gets less the true one. Rule 4: the set `spin-placed`, the "
+        "orientation against the flash number given (95 % / largest, degrees).",
+        "",
+        *_table(
+            [
+                "Error (us)",
+                "Error of the microphone distance (m)",
+                "Shots with shifted flash numbers",
+                "Of them with orientations",
+                "Shots `ok`",
+                "Shots `partial`",
+                "Shots with another result",
+                "Shifted, `ok` and no reason",
+                "Largest error of the launch time (us)",
+                *(f"{d:g} m {c.upper()}" for d, c in keys),
+                "Rule 4",
+            ],
+            body,
+        ),
+    ]
+
+
 RULE4 = (
     ("as it is (the flash number given)", "err_given_deg"),
     ("with the prototype of the check, the true flash", "err_checked_deg"),
@@ -360,13 +482,14 @@ def record_tables(images: list[dict[str, Any]], shots: list[dict[str, Any]]) -> 
     if not shots:
         return []
     out = ["### The records of the benchmark: the shots with a shifted flash number", ""]
-    shifted = [s for s in shots if s["flash_shift"] and not s["flash_shift"].startswith("+0:")]
+    shifted = [s for s in shots if _shifted(s["flash_shift"])]
     with_images = [s for s in shots if s["flash_shift"]]
     out += [
         f"Shots: {len(shots)}. Shots with moving ball images in the spin step: "
         f"{len(with_images)}. With a shifted flash number: {len(shifted)}.",
         "",
-        *(known_table(shifted) if shifted else []),
+        *known_table(shifted),
+        *values_table(shifted),
         "### Rule 4 of the benchmark on these records (set `spin-placed`)",
         "",
     ]
@@ -385,8 +508,7 @@ def record_tables(images: list[dict[str, Any]], shots: list[dict[str, Any]]) -> 
                 ]
                 if e:
                     p95, mx = float(np.percentile(e, 95)), max(e)
-                    ok = p95 <= ORIENT_P95_MAX_DEG and mx <= ORIENT_MAX_DEG
-                    word = "pass" if ok else "fail"
+                    word = "pass" if _rule4(e) else "fail"
                     body.append(
                         [text, f"{d:g} m", cam.upper(), len(e), f"{p95:.2f}", f"{mx:.2f}", word]
                     )
@@ -451,7 +573,9 @@ def tables(folder: Path) -> str:
         *view_tables(get("views.csv"), get("turns.csv")),
         *view_tables(get("candidate_views.csv"), get("candidate_turns.csv")),
         *(["### The other known cases of issue #305", "", *known_table(known)] if known else []),
+        *values_table(known),
         *record_tables(get("record_images.csv"), get("record_shots.csv")),
+        *delay_table(get("delay_shots.csv")),
         *mix_table(get("mix.csv")),
         *tracker_table(get("tracker.csv")),
         *anchor_tables(get("anchors.csv")),
@@ -477,7 +601,7 @@ def parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--sessions", type=Path, help="the folder of the rendered sessions (read)")
     ap.add_argument("--render", type=Path, help="known: the folder of the rendered cases")
-    ap.add_argument("--limit", type=int, help="records: the first records of each session only")
+    ap.add_argument("--limit", type=int, help="the first records of each session only")
     return ap
 
 
@@ -505,6 +629,10 @@ def run_part(part: str, args: argparse.Namespace) -> None:
     elif part == "anchors":
         rows = ss.run_anchors(count=n_anchors, seed=seed, workers=workers)
         ms.write_csv(out / "anchors.csv", ss.ANCHOR_COLUMNS, rows)
+    elif part == "delay":
+        errors = TEST_DELAY_ERRORS_US if args.size == "test" else ss.DELAY_ERRORS_US
+        rows = ss.run_delay(args.sessions, errors=errors, workers=workers, limit=args.limit)
+        ms.write_csv(out / "delay_shots.csv", ss.DELAY_COLUMNS, rows)
     elif part == "tables":
         (out / "symmetry.md").write_text(tables(out), encoding="utf-8", newline="\n")
     else:
@@ -525,12 +653,12 @@ def main(
 ) -> int:
     ap = parser()
     args = ap.parse_args(argv)
-    if args.part == "records" and args.sessions is None:
-        ap.error("records needs --sessions")
+    if args.part in SESSION_PARTS and args.sessions is None:
+        ap.error(f"{args.part} needs --sessions")
     args.out.mkdir(parents=True, exist_ok=True)
     for part in PARTS if args.part == "all" else (args.part,):
-        if part == "records" and args.sessions is None:
-            say("records: not run (no --sessions)")
+        if part in SESSION_PARTS and args.sessions is None:
+            say(f"{part}: not run (no --sessions)")
             continue
         t0 = time.perf_counter()
         run_part(part, args)

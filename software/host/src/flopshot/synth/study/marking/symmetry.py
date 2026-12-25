@@ -73,6 +73,9 @@ TRUE_DEG = 12.0
 THOROUGH_KEEP = 60
 THOROUGH_MIDDLE = 30
 THOROUGH_FINE = 8
+#: The search of a region starts inside the region; its refinement can move a start out of it.
+#: ``wrong_orientations`` keeps the results of a region up to this far out of it (degrees).
+REGION_MOVE_DEG = 10.0
 #: The wrong orientations with a smaller margin are in the table of the turns.
 MARGIN_MAX = 0.20
 #: Two turns are the same near-symmetry when they are nearer than this (degrees).
@@ -227,13 +230,21 @@ def wrong_orientations(
     keep: int = THOROUGH_KEEP,
     middle: int = THOROUGH_MIDDLE,
     fine: int = THOROUGH_FINE,
+    around: np.ndarray | None = None,
+    within_deg: float = 45.0,
 ) -> list[tuple[np.ndarray, float]]:
     """The wrong orientations of one image with the highest fine scores (the thorough search of
     the module text), the best one first. All are more than ``TRUE_DEG`` from the truth and
-    from each other."""
+    from each other. With ``around``: only the orientations that a search of the region
+    (``around``, ``within_deg``) of ``orientation.search_global`` can give: the starts are in
+    the region, and the result is at most ``REGION_MOVE_DEG`` out of it."""
     coarse = lv.get(ori.SIGMA_COARSE_DEG)
     grid = ori.so3_grid(ori.GRID_SIZE)
     grid = grid[ori.angles_deg(grid, r_true) > TRUE_DEG]
+    if around is not None:
+        grid = grid[ori.angles_deg(grid, around) <= within_deg]
+        if not grid.shape[0]:
+            return []
     sc = ori.scores(coarse, grid)
     cur = grid[separated(grid, sc, keep, 12.0)]
     step = 0.6 * ori.SIGMA_COARSE_DEG
@@ -254,6 +265,7 @@ def wrong_orientations(
         (r, s)
         for r, s in fine_results(lv, cur, ori.SIGMA_LEVELS_DEG[-1])
         if ori.angle_deg(r, r_true) > TRUE_DEG
+        and (around is None or ori.angle_deg(r, around) <= within_deg + REGION_MOVE_DEG)
     ]
     return sorted(out, key=lambda x: -x[1])
 
