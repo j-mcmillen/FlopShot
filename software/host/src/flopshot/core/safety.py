@@ -7,10 +7,11 @@ Two paths to the controller:
   fault, Esc). This list must not get wider.
 - ``ArmLink`` (milestone 4): the separate path for the arm commands. The arm manager
   (core/arm.py) creates the only one, for its own use. It lets through only ``ready <s>``,
-  ``ready auto <s>`` and ``ready bench <s>`` with 1 to 600 s (firmware rule R5), and the gate
-  command of protocol 3 that lets a trigger start a shot (issues #53 and #54), nothing
-  else. ``stop`` never goes through it: ``stop`` must not wait for its send lock. ``ball
-  absent`` (close the gate) is on the ``SafeLink`` list: anybody may close it.
+  ``ready extend <s>`` (protocol 5: extends only), ``ready auto <s>`` and ``ready bench <s>``
+  with 1 to 600 s (firmware rule R5), and the gate command of protocol 3 that lets a trigger
+  start a shot (issues #53 and #54), nothing else. ``stop`` never goes through it: ``stop``
+  must not wait for its send lock. ``ball absent`` (close the gate) is on the ``SafeLink``
+  list: anybody may close it.
   After ``close()`` (session end) it refuses all commands. ``close()`` waits for an arm
   command that is in progress, so no arm command can reach the controller after it. It does
   not wait for the gate command (its ack can take seconds): the core sends ``stop`` at once,
@@ -71,16 +72,16 @@ def is_gate_open_command(command: str) -> bool:
 
 
 def check_arm_command(command: str) -> str:
-    """The command, stripped, if it is one of the three arm commands of the arm manager.
+    """The command, stripped, if it is one of the four arm commands of the arm manager.
 
-    Accepted: the arm word with the seconds; with ``auto`` and the seconds; with ``bench`` and
-    the seconds. The seconds are a whole number from 1 to 600. Raises ``SafetyError`` if not.
+    Accepted: the arm word with the seconds; with ``extend``, ``auto`` or ``bench`` and the
+    seconds. The seconds are a whole number from 1 to 600. Raises ``SafetyError`` if not.
     """
     text = command.strip()
     words = text.split()
     if len(words) not in (2, 3) or words[0] != "ready":
         raise SafetyError(f"not an arm command of the arm manager: {text!r}")
-    if len(words) == 3 and words[1] not in ("auto", "bench"):
+    if len(words) == 3 and words[1] not in ("auto", "bench", "extend"):
         raise SafetyError(f"unknown arm kind in {text!r}")
     seconds = words[-1]
     if not seconds.isascii() or not seconds.isdigit():

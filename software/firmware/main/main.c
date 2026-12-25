@@ -1,5 +1,5 @@
 /*
- * FlopShot controller firmware 0.6.1: the capture pipeline with controller link protocol version 4.
+ * FlopShot controller firmware 0.7.0: the capture pipeline with controller link protocol version 5.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console
  * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
@@ -9,6 +9,7 @@
  * 0.6.0 blanks the microphone only near each flash of a shot (issue #162): blank.c, blank_logic.c, mic.c.
  * 0.6.1 adds the setting mic_blank (default 0: the microphone is not blanked) and changes the default flash
  * pattern to 8 flashes, 1750 us apart.
+ * 0.7.0 adds 'ready extend': a user extension that never starts an arm (issue #50): shot.c, strobe_logic.c.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Nobody has run this version on hardware.
  */
@@ -43,7 +44,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.6.1"
+#define FW_VERSION "0.7.0"
 
 static const char *reset_reason_text(esp_reset_reason_t reason)
 {

@@ -2,6 +2,8 @@
  * FlopShot strobe: pure logic. No hardware access in this file.
  */
 #include "strobe_logic.h"
+#include <string.h>
+#include "settings.h"   /* settings_parse_u32() only: pure (settings_logic.c) */
 
 const char *strobe_check_sequence(uint32_t count, uint32_t width_us, uint32_t period_us)
 {
@@ -36,13 +38,51 @@ const char *strobe_check_arm_time(uint32_t seconds)
     return NULL;
 }
 
+/* A refusal text of strobe_ready_parse() names these limits as literal numbers. A change of a limit stops the build
+ * here: change the text with it. */
+_Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600, "strobe_ready_parse: the text names 1 to 600 s");
+
+const char *strobe_ready_parse(int argc, char **argv, strobe_ready_kind_t *kind, uint32_t *seconds)
+{
+    int next = 2;   /* the argument after the word of the form */
+    *seconds = STROBE_ARM_DEFAULT_S;
+    if (argc >= 2 && strcmp(argv[1], "bench") == 0) {
+        *kind = STROBE_READY_BENCH;
+    } else if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
+        *kind = STROBE_READY_AUTO;
+    } else if (argc >= 2 && strcmp(argv[1], "extend") == 0) {
+        *kind = STROBE_READY_EXTEND;   /* 0.7.0, issue #50: extends a normal arm, never arms (strobe_ready_decide) */
+    } else {
+        *kind = STROBE_READY_NORMAL;
+        next = 1;
+    }
+    if (argc > next + 1) {
+        return "Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto [seconds] "
+               "or ready extend [seconds].";
+    }
+    if (argc == next + 1 && !settings_parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, seconds)) {
+        return "The arm time must be a whole number of seconds from 1 to 600.";
+    }
+    return NULL;
+}
+
 strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_mode, strobe_ready_kind_t kind,
                                           const char **why)
 {
     *why = NULL;
+    /* 0.7.0: only the known forms go on. A form that this function does not know never arms and never extends. */
+    if (kind != STROBE_READY_NORMAL && kind != STROBE_READY_BENCH && kind != STROBE_READY_AUTO &&
+        kind != STROBE_READY_EXTEND) {
+        *why = "The form of the command 'ready' is not known.";
+        return STROBE_READY_DO_REFUSE;
+    }
     if (seq_idle) {
         if (kind == STROBE_READY_AUTO) {
             *why = "An automatic extension cannot start an arm. Use 'ready [seconds]'.";
+            return STROBE_READY_DO_REFUSE;
+        }
+        if (kind == STROBE_READY_EXTEND) {   /* 0.7.0, issue #50: also after a fault, 'stop' or the end of the arm */
+            *why = "An extend-only command cannot start an arm. Use 'ready [seconds]'.";
             return STROBE_READY_DO_REFUSE;
         }
         return STROBE_READY_DO_ARM;   /* normal arm or bench arm: a new arm session */
