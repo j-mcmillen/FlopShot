@@ -170,14 +170,20 @@ def test_a_short_lock_delays_its_own_record_only_a_short_time(
     """A lock a little longer than the first time of 0.2 s: the first idle try comes soon."""
     # The next shots wait for this time: it must stay small against their target (2 s).
     assert fileio.RENAME_FIRST_BUDGET_S <= 0.25
+    name = "0001_shot.partial"
+    refused.names = {name}
     with StorageWriter(session.folder, session.events) as w:
-        start = time.perf_counter()
-        refused.lock("0001_shot.partial", 0.25)
         w.submit(shot_record(session.allocate_record("shot")))
-        states = [w.results.get(timeout=30.0).state for _ in range(2)]
+        # The lock ends a short time after the first time budget. The test waits for the
+        # pending result first: the time of the write and of the first tries is different on
+        # each computer (on Windows a lock of 0.25 s from the start ended before the last
+        # first try, and the record had only one result).
+        assert w.results.get(timeout=30.0).state is WriteState.RENAME_PENDING
+        start = time.perf_counter()
+        refused.lock(name, 0.05)
+        assert w.results.get(timeout=30.0).state is WriteState.WRITTEN
         took = time.perf_counter() - start
-    assert states == [WriteState.RENAME_PENDING, WriteState.WRITTEN]
-    assert took < 0.8  # 0.3 s; with a first idle try after 1 s: 1.2 s
+    assert took < 0.7  # the idle try after 0.1 s; with a first idle try after 1 s: 1.0 s
 
 
 def test_the_idle_tries_become_slower_and_start_again_with_a_new_record(
