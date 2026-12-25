@@ -7,7 +7,8 @@ This module has no input or output of images and no analysis. It has:
   ``ci``, the small fixed part of each pull request; ``full``, the full run);
 - ``Shot``: one row for each shot, with the three values against the truth (made from the
   rows of ``flopshot.benchmark.compare``), and the CSV file of these rows;
-- the tables of the error report (by set, by ball speed, by tee position, by cause);
+- the tables of the error report (by set, by ball speed, by tee position, by cause, the scene
+  sets, the time of a shot);
 - the check of the targets (``check``) and the Markdown report (``markdown``).
 
 The comparison with the truth is here and in ``compare``, never in the analysis.
@@ -29,6 +30,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from flopshot.benchmark.compare import RecordOutcome, ShotRow, stats
@@ -64,6 +66,13 @@ MILESTONE_SETS: tuple[str, ...] = (
 #: The difficult sets that name V4-T7 in vision-plan.md section 4.8.1. The report gives their
 #: results; they are not in the "Complete when".
 DIFFICULT_SETS: tuple[str, ...] = ("difficult-glare", "difficult-round", "difficult-out")
+#: The scene sets: the sets with the objects of a real swing in the images (issue #416). The
+#: report gives their results in its own section. They are not in the "Complete when" and only
+#: rule 0 of the check counts them.
+SCENE_SETS: tuple[str, ...] = ("club-cover", "two-images")
+#: The profiles of each set that does not use ``PROFILES`` (``profiles_of``). Only a scene set
+#: can be here: the rules of the sets of full swings are for ``PROFILES``.
+SET_PROFILES: dict[str, tuple[str, ...]] = {}
 #: The "measured" limit of the standard uncertainty of each value, vision-design.md section 10.2
 #: (``relative``: a part of the value). The report uses it only to name a cause.
 MEASURED_SIGMA: dict[str, tuple[float, bool]] = {
@@ -89,27 +98,27 @@ class Part:
 PARTS: dict[str, Part] = {
     "ci": Part(
         "ci",
-        MILESTONE_SETS,
+        MILESTONE_SETS + SCENE_SETS,
         2,
         "The small fixed part of each pull request: the first 2 shots of each set of full "
-        "swings, full size.",
+        "swings and of each set with the objects of a real swing, full size.",
     ),
     "full": Part(
         "full",
-        MILESTONE_SETS + DIFFICULT_SETS,
+        MILESTONE_SETS + DIFFICULT_SETS + SCENE_SETS,
         None,
-        "The full run: all the shots of the sets of full swings and of the difficult sets, "
-        "full size.",
+        "The full run: all the shots of the sets of full swings, of the difficult sets and of "
+        "the sets with the objects of a real swing, full size.",
     ),
 }
 
-#: The check of the ``ci`` part, rule 3: the number of shots of the ``ci`` part (48 shots) with
-#: the three values ``measured`` and inside the limits (reading (b)) must be this number or
-#: more. It is the present count (48 of 48, analysis 0.5.0, settings 0.8.0, issue #231; before:
-#: 30 of 48 with analysis 0.4.0) less a margin of 4. The margin is a choice, not a measured
-#: difference: the shots are fixed, and no difference between platforms was measured
-#: (vision-design.md section 12.5.2). Increase it when the analysis gives more ``measured``
-#: values.
+#: The check of the ``ci`` part, rule 3: the number of shots of the sets of full swings of the
+#: ``ci`` part (48 shots; the scene sets are not in this count) with the three values
+#: ``measured`` and inside the limits (reading (b)) must be this number or more. It is the
+#: present count (48 of 48, analysis 0.5.0, settings 0.8.0, issue #231; before: 30 of 48 with
+#: analysis 0.4.0) less a margin of 4. The margin is a choice, not a measured difference: the
+#: shots are fixed, and no difference between platforms was measured (vision-design.md section
+#: 12.5.2). Increase it when the analysis gives more ``measured`` values.
 CI_MEASURED_MIN = 44
 #: The check of the ``full`` part, rule 3 (issue #231): in each cell of the sets of full swings
 #: at one of these distances, the count of the flashes at rest (``Shot.count_cause``) is the
@@ -132,10 +141,31 @@ UNUSED_ON_PATH = "unused-on-path"
 LAUNCH_AT_FLASH = "launch-at-flash"
 #: The column of ``shots.csv`` with the reasons of the associate step (added for issue #231).
 REASONS_COLUMN = "ambiguous_reasons"
+#: The column of ``shots.csv`` with the time of the analysis of the shot (added for issue #416).
+TIME_COLUMN = "analysis_ms"
 #: The check of the uncertainty of the ``measured`` ball speeds (``Shot.speed_z``): a value
 #: with |error / uncertainty| more than this is counted (an honest uncertainty gives about 3 of
 #: 1000 for a normal error).
 SPEED_Z_LIMIT = 3.0
+#: The live budget: the shot data less than 2 s after the impact (vision-plan.md section 5,
+#: Vision 5). The table of the times counts the shots whose analysis alone is above it. It is
+#: not a rule of the check.
+TIME_BUDGET_MS = 2000
+
+
+def profiles_of(set_name: str) -> tuple[str, ...]:
+    """The profiles of a set in the run: its entry of ``SET_PROFILES``, else ``PROFILES``."""
+    return SET_PROFILES.get(set_name, PROFILES)
+
+
+def profile_order(names: Iterable[str]) -> list[str]:
+    """Each profile of ``names`` one time: first those of ``PROFILES`` in their order, then the
+    other profiles by name (the order of the run and of the report)."""
+    return sorted(set(names), key=_profile_key)
+
+
+def _profile_key(profile: str) -> tuple[int, str]:
+    return (PROFILES.index(profile) if profile in PROFILES else len(PROFILES), profile)
 
 
 # ---------------------------------------------------------------- one shot
@@ -178,6 +208,10 @@ class Shot:
     #: space between them; "" if there is none. ``None``: not known (a file ``shots.csv`` of
     #: before issue #231 has no column ``ambiguous_reasons``).
     reasons: str | None = None
+    #: The time of the analysis of the shot (``BenchmarkRun.durations_ms``), in milliseconds.
+    #: ``None``: not known (a file ``shots.csv`` of before issue #416 has no column
+    #: ``analysis_ms``).
+    analysis_ms: int | None = None
 
     def value(self, key: str) -> Value:
         return self.values.get(key) or Value()
@@ -367,10 +401,12 @@ def shot_of(
     profile: str,
     set_name: str,
     seed: int,
+    analysis_ms: int | None = None,
 ) -> Shot:
     """One ``Shot`` from the outcome of a record and its rows of ``compare.compare_record``.
     ``set_name``: the name of the set in ``flopshot.synth.sets`` (the set name of the session
-    has the profile at the end, for example ``full-driver-study``)."""
+    has the profile at the end, for example ``full-driver-study``). ``analysis_ms``: the time of
+    the analysis of the record (``BenchmarkRun.durations_ms``), if it is known."""
     result = outcome.result
     mine = {r.key: r for r in rows if r.session == outcome.session and r.record == outcome.record}
     values = {}
@@ -404,6 +440,7 @@ def shot_of(
         # ``shots.csv`` has no form for "not known" in one row of a file that has the column,
         # and such a shot has no causes, thus it is in no class of ``Shot.reason_class``.
         reasons="" if result is None else " ".join(ambiguous_reasons(result)),
+        analysis_ms=analysis_ms,
     )
 
 
@@ -427,14 +464,16 @@ _BASE = (
     "analysis_error",
 )
 _VALUE = ("truth", "value", "uncertainty", "status", "error")
-#: The columns of ``shots.csv``. ``ambiguous_reasons`` is the last column (added for issue
-#: #231): the columns of a file of before have the same places.
+#: The columns of ``shots.csv``. New columns come at the end (``ambiguous_reasons`` for issue
+#: #231, then ``analysis_ms`` for issue #416): the columns of a file of before have the same
+#: places.
 SHOT_COLUMNS: tuple[str, ...] = (
     *_BASE,
     *(f"{k}_{f}" for k in KEYS for f in _VALUE),
     "inside_a",
     "inside_b",
     REASONS_COLUMN,
+    TIME_COLUMN,
 )
 
 
@@ -470,41 +509,51 @@ def shot_csv_row(s: Shot) -> list[str]:
     for k in KEYS:
         v = s.value(k)
         row += [_f(v.truth), _f(v.value), _f(v.uncertainty, 4), v.status, _f(v.error)]
-    return [*row, _yes(s.all_a), _yes(s.all_b), s.reasons or ""]
+    ms = "" if s.analysis_ms is None else str(s.analysis_ms)
+    return [*row, _yes(s.all_a), _yes(s.all_b), s.reasons or "", ms]
 
 
 def shots_csv(shots: Iterable[Shot]) -> str:
     """The text of ``shots.csv``. If no shot has its reasons (``Shot.reasons`` is None for
     each shot: the shots come from a file of before issue #231), the text has no column
-    ``ambiguous_reasons``, as that file: an empty column would tell "no reason"."""
+    ``ambiguous_reasons``, as that file: an empty column would tell "no reason". In the same
+    way, the text has no column ``analysis_ms`` if no shot has its time (a file of before issue
+    #416). An empty field ``analysis_ms`` is a time that is not known."""
     shots = list(shots)
-    known = any(s.reasons is not None for s in shots) or not shots
+    absent = set()
+    if shots and all(s.reasons is None for s in shots):
+        absent.add(REASONS_COLUMN)
+    if shots and all(s.analysis_ms is None for s in shots):
+        absent.add(TIME_COLUMN)
+    keep = [i for i, name in enumerate(SHOT_COLUMNS) if name not in absent]
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow(SHOT_COLUMNS if known else SHOT_COLUMNS[:-1])
+    w.writerow([SHOT_COLUMNS[i] for i in keep])
     for s in shots:
         row = shot_csv_row(s)
-        w.writerow(row if known else row[:-1])
+        w.writerow([row[i] for i in keep])
     return buf.getvalue()
 
 
 def read_shots_csv(text: str) -> list[Shot]:
     """The shots of a file of ``shots_csv`` (the report can be made again from the file). A
     file of before issue #231 has no column ``ambiguous_reasons``: its shots have ``reasons``
-    None (not known).
+    None (not known). A file of before issue #416 has no column ``analysis_ms``: its shots have
+    ``analysis_ms`` None (not known).
 
-    If the header has the column, each row must have the field: a row that is shorter than
-    the header raises ``ValueError``. Without this rule, the reasons of such a row would be
+    If the header has one of these columns, each row must have the field: a row that is shorter
+    than the header raises ``ValueError``. Without this rule, the reasons of such a row would be
     "not known" in a file that has the column, and ``shots_csv`` would write them again as
     "no reason"."""
     out = []
     reader = csv.DictReader(io.StringIO(text))
     for row in reader:
-        if REASONS_COLUMN in row and row[REASONS_COLUMN] is None:
-            raise ValueError(
-                f"shots.csv line {reader.line_num}: the row is shorter than the header (no "
-                f"field {REASONS_COLUMN})"
-            )
+        for name in (REASONS_COLUMN, TIME_COLUMN):
+            if name in row and row[name] is None:
+                raise ValueError(
+                    f"shots.csv line {reader.line_num}: the row is shorter than the header (no "
+                    f"field {name})"
+                )
         values = {
             k: Value(
                 _num(row[f"{k}_truth"] or None),
@@ -534,15 +583,15 @@ def read_shots_csv(text: str) -> list[Shot]:
                 analysis_error=row["analysis_error"],
                 values=values,
                 reasons=row.get(REASONS_COLUMN),
+                analysis_ms=int(row[TIME_COLUMN]) if row.get(TIME_COLUMN) else None,
             )
         )
     return out
 
 
 def sort_key(s: Shot) -> tuple[Any, ...]:
-    order = {n: i for i, n in enumerate(MILESTONE_SETS + DIFFICULT_SETS)}
-    p = PROFILES.index(s.profile) if s.profile in PROFILES else len(PROFILES)
-    return (p, s.profile, s.distance_m, order.get(s.set_name, 99), s.set_name, s.record)
+    order = {n: i for i, n in enumerate(MILESTONE_SETS + DIFFICULT_SETS + SCENE_SETS)}
+    return (*_profile_key(s.profile), s.distance_m, order.get(s.set_name, 99), s.set_name, s.record)
 
 
 # ---------------------------------------------------------------- tables
@@ -555,12 +604,11 @@ def cells(shots: Sequence[Shot]) -> list[tuple[str, float]]:
 
 
 def sort_key_cell(c: tuple[str, float]) -> tuple[Any, ...]:
-    p = PROFILES.index(c[0]) if c[0] in PROFILES else len(PROFILES)
-    return (p, c[0], c[1])
+    return (*_profile_key(c[0]), c[1])
 
 
 def set_names(shots: Sequence[Shot]) -> list[str]:
-    order = list(MILESTONE_SETS + DIFFICULT_SETS)
+    order = list(MILESTONE_SETS + DIFFICULT_SETS + SCENE_SETS)
     names = {s.set_name for s in shots}
     return [n for n in order if n in names] + sorted(names - set(order))
 
@@ -633,7 +681,8 @@ def cell_row(profile: str, distance: float, group: str, shots: Sequence[Shot]) -
 
 
 def cell_rows(shots: Sequence[Shot]) -> list[CellRow]:
-    """For each profile and distance: each set, then all the milestone sets together."""
+    """For each profile and distance: each set (also the scene sets), then all the milestone
+    sets together."""
     out = []
     for profile, d in cells(shots):
         mine = [s for s in shots if s.profile == profile and s.distance_m == d]
@@ -801,14 +850,42 @@ class StatusRow:
     p95: float | None
     max_abs: float | None
     measured_max_abs: float | None
+    group: str = ALL_FULL
+
+
+def scene_shots(shots: Sequence[Shot]) -> list[Shot]:
+    """The shots of the scene sets (``SCENE_SETS``)."""
+    return [s for s in shots if s.set_name in SCENE_SETS]
+
+
+def set_cells(shots: Sequence[Shot]) -> list[tuple[str, float, str, list[Shot]]]:
+    """(profile, distance, set, the shots) of each set at each profile and distance, in the
+    order of the report."""
+    out = []
+    for profile, d in cells(shots):
+        mine = [s for s in shots if s.profile == profile and s.distance_m == d]
+        for name in set_names(mine):
+            out.append((profile, d, name, [s for s in mine if s.set_name == name]))
+    return out
 
 
 def status_rows(shots: Sequence[Shot]) -> list[StatusRow]:
     """The status counts and the errors of each value, for the milestone sets."""
-    out = []
     full = [s for s in shots if s.set_name in MILESTONE_SETS]
-    for profile, d in cells(full):
-        mine = [s for s in full if s.profile == profile and s.distance_m == d]
+    return _status_rows(
+        (profile, d, ALL_FULL, [s for s in full if s.profile == profile and s.distance_m == d])
+        for profile, d in cells(full)
+    )
+
+
+def scene_status_rows(shots: Sequence[Shot]) -> list[StatusRow]:
+    """The status counts and the errors of each value, for each scene set."""
+    return _status_rows(set_cells(scene_shots(shots)))
+
+
+def _status_rows(groups: Iterable[tuple[str, float, str, list[Shot]]]) -> list[StatusRow]:
+    out = []
+    for profile, d, group, mine in groups:
         for k in KEYS:
             vs = [s.value(k) for s in mine]
             two = [s.value(k).error for s in mine if s.two_cameras and s.value(k).error is not None]
@@ -834,6 +911,7 @@ def status_rows(shots: Sequence[Shot]) -> list[StatusRow]:
                     st.p95_abs,
                     st.max_abs,
                     sm.max_abs,
+                    group,
                 )
             )
     return out
@@ -845,13 +923,90 @@ def cause_rows(shots: Sequence[Shot]) -> list[tuple[str, float, str, int]]:
     out = []
     full = [s for s in shots if s.set_name in MILESTONE_SETS]
     for profile, d in cells(full):
-        counts: dict[str, int] = {}
-        for s in full:
-            if s.profile == profile and s.distance_m == d and not s.all_b:
-                c = s.cause()
-                counts[c] = counts.get(c, 0) + 1
-        for c, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
-            out.append((profile, d, c, n))
+        mine = [s for s in full if s.profile == profile and s.distance_m == d]
+        out += [(profile, d, c, n) for c, n in _cause_counts(mine)]
+    return out
+
+
+def scene_cause_rows(shots: Sequence[Shot]) -> list[tuple[str, float, str, str, int]]:
+    """As ``cause_rows``, for each scene set: (profile, distance, set, cause, shots)."""
+    return [
+        (profile, d, name, c, n)
+        for profile, d, name, mine in set_cells(scene_shots(shots))
+        for c, n in _cause_counts(mine)
+    ]
+
+
+def _cause_counts(shots: Sequence[Shot]) -> list[tuple[str, int]]:
+    """The shots that are not inside by reading (b), counted by cause; the largest first."""
+    counts: dict[str, int] = {}
+    for s in shots:
+        if not s.all_b:
+            c = s.cause()
+            counts[c] = counts.get(c, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def scene_outside(shots: Sequence[Shot]) -> list[tuple[Shot, str]]:
+    """Each ``measured`` value from the two cameras outside its limit of the scene sets: the
+    shot and the key of the value, in the order of the shots. No rule of the check counts them,
+    thus the report names each one."""
+    return [(s, k) for s in scene_shots(shots) for k in KEYS if s.measured_outside(k)]
+
+
+def scene_lines(shots: Sequence[Shot]) -> list[str]:
+    """One line of text for each scene set at each profile and distance, for the command: no
+    rule counts these numbers."""
+    return [
+        f"{r.profile} {r.distance_m:.2f} m {r.group}: reading (a) {r.inside_a}, reading (b) "
+        f"{r.inside_b} of {r.shots}; one camera {r.one_camera}, no result {r.no_result}; shots "
+        f"with a measured value outside its limit {r.measured_outside}"
+        for r in cell_rows(scene_shots(shots))
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class TimeRow:
+    """The time of the analysis of a shot (``Shot.analysis_ms``) of one set, or of
+    ``ALL_FULL``, at one profile and one distance. ``known``: the shots whose time is known. The
+    times are None without one."""
+
+    profile: str
+    distance_m: float
+    group: str
+    shots: int
+    known: int
+    median_ms: float | None
+    p95_ms: float | None
+    max_ms: float | None
+    above_budget: int
+
+
+def time_rows(shots: Sequence[Shot]) -> list[TimeRow]:
+    """For each profile and distance: each set, then all the milestone sets together."""
+    out = []
+    for profile, d in cells(shots):
+        mine = [s for s in shots if s.profile == profile and s.distance_m == d]
+        groups = [(name, group) for _, _, name, group in set_cells(mine)]
+        full = [s for s in mine if s.set_name in MILESTONE_SETS]
+        if full:
+            groups.append((ALL_FULL, full))
+        for name, group in groups:
+            ms = [s.analysis_ms for s in group if s.analysis_ms is not None]
+            st = stats(ms)
+            out.append(
+                TimeRow(
+                    profile=profile,
+                    distance_m=d,
+                    group=name,
+                    shots=len(group),
+                    known=len(ms),
+                    median_ms=float(median(ms)) if ms else None,
+                    p95_ms=st.p95_abs,
+                    max_ms=st.max_abs,
+                    above_budget=sum(1 for v in ms if v > TIME_BUDGET_MS),
+                )
+            )
     return out
 
 
@@ -999,8 +1154,9 @@ class CheckLine:
 
 
 def part_counts(part: str) -> dict[str, int]:
-    """The number of shots of each set of a part, at each profile and distance (``PARTS``; for
-    a part without a count, the ``full`` size of ``flopshot.synth.sets.plan``)."""
+    """The number of shots of each set of a part, at each of its profiles (``profiles_of``) and
+    each distance (``PARTS``; for a part without a count, the ``full`` size of
+    ``flopshot.synth.sets.plan``)."""
     from flopshot.synth.sets.plan import SETS
 
     p = PARTS[part]
@@ -1014,21 +1170,24 @@ def _mm(d: float) -> float:
 
 
 def complete_line(shots: Sequence[Shot], part: str) -> CheckLine:
-    """Rule 0: the shots are the part: each set of the part at each profile of ``PROFILES`` and
-    each distance of ``DISTANCES_M``, with the number of shots of the part, and no other shot."""
+    """Rule 0: the shots are the part: each set of the part (also the scene sets) at each of
+    its profiles (``profiles_of``) and each distance of ``DISTANCES_M``, with the number of
+    shots of the part, and no other shot."""
     want = part_counts(part)
     have: dict[tuple[str, float, str], set[int]] = {}
     for s in shots:
         have.setdefault((s.profile, _mm(s.distance_m), s.set_name), set()).add(s.record)
     wrong = []
-    for profile in PROFILES:
+    for profile in profile_order(p for name in want for p in profiles_of(name)):
         for d in DISTANCES_M:
             for name, n in want.items():
+                if profile not in profiles_of(name):
+                    continue
                 got = len(have.pop((profile, _mm(d), name), ()))
                 if got != n:
                     wrong.append(f"{profile} {d:.2f} m {name}: {got} of {n} shots")
     wrong += [f"{p} {d:.2f} m {n}: not in the part" for (p, d, n) in sorted(have)]
-    total = len(PROFILES) * len(DISTANCES_M) * sum(want.values())
+    total = len(DISTANCES_M) * sum(n * len(profiles_of(name)) for name, n in want.items())
     return CheckLine(
         "0",
         not wrong and len(shots) == total,
@@ -1044,9 +1203,13 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     and distance of the part, with its number of shots; ``complete_line``); rule 1, no
     ``measured`` value from the two cameras outside its limit.
 
-    ``ci`` (the small fixed part, 48 shots): rule 2, reading (a) of all the shots together
-    obeys the rule "95 of 100" (46 of 48); rule 3, reading (b) of all the shots together is
-    ``CI_MEASURED_MIN`` or more.
+    Only rule 0 counts the scene sets (``SCENE_SETS``, issue #416). They are not in the
+    "Complete when": the report gives their results and names each of their ``measured`` values
+    outside its limit. "All the shots" in the other rules are the shots of the other sets.
+
+    ``ci`` (the small fixed part, 48 shots of the sets of full swings): rule 2, reading (a) of
+    all the shots together obeys the rule "95 of 100" (46 of 48); rule 3, reading (b) of all
+    the shots together is ``CI_MEASURED_MIN`` or more.
 
     ``full``: rule 2, reading (b) of each milestone set at each profile and distance obeys the
     rule "95 of 100" (the "Complete when" of Vision 4); rule 3 (the "Complete when" of issue
@@ -1071,6 +1234,8 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     if part not in PARTS:
         raise ValueError(f"unknown part {part!r}")
     lines: list[CheckLine] = [complete_line(shots, part)]
+    scene = set(SCENE_SETS)
+    shots = [s for s in shots if s.set_name not in scene]
     bad = [
         f"{s.profile} {s.distance_m:.2f} m {s.set_name} record {s.record} {KEY_NAMES[k]}"
         for s in shots
@@ -1284,13 +1449,276 @@ def _count_cause_table(shots: Sequence[Shot]) -> str:
     )
 
 
+def _group(name: str) -> str:
+    return f"**{name}**" if name == ALL_FULL else f"`{name}`"
+
+
+def _cell_table(rows: Sequence[CellRow]) -> str:
+    """The table "result against the targets"."""
+    return _md_table(
+        (
+            "Profile",
+            "D",
+            "Set",
+            "Shots",
+            "Two cameras",
+            "One camera",
+            "No result",
+            "(a) all three",
+            "(b) all three",
+            "(b) speed / VLA / HLA",
+            "Measured outside",
+            "Speed z: n / RMS / > 3",
+            "Required",
+            "(a)",
+            "(b)",
+            "Complete when",
+        ),
+        [
+            (
+                f"`{r.profile}`",
+                _d(r.distance_m),
+                _group(r.group),
+                r.shots,
+                r.two_cameras,
+                r.one_camera,
+                r.no_result,
+                r.inside_a,
+                r.inside_b,
+                " / ".join(str(r.inside_b_key[k]) for k in KEYS),
+                r.measured_outside,
+                f"{r.speed_z_n} / {_e(r.speed_z_rms, 2) or '-'} / {r.speed_z_above_3}",
+                r.required,
+                r.verdict_a,
+                r.verdict_b,
+                "yes" if r.milestone else "no",
+            )
+            for r in rows
+        ],
+    )
+
+
+def _status_table(rows: Sequence[StatusRow], *, with_set: bool) -> str:
+    """The table "status and errors of each value"."""
+    return _md_table(
+        (
+            "Profile",
+            "D",
+            *(("Set",) if with_set else ()),
+            "Value",
+            "Measured",
+            "Estimated",
+            "None",
+            "Measured, one camera",
+            "RMS",
+            "95th percentile",
+            "Max",
+            "Measured, max",
+            "Limit",
+        ),
+        [
+            (
+                f"`{r.profile}`",
+                _d(r.distance_m),
+                *((_group(r.group),) if with_set else ()),
+                KEY_NAMES[r.key],
+                r.measured,
+                r.estimated,
+                r.none,
+                r.measured_one_camera,
+                _e(r.rms),
+                _e(r.p95),
+                _e(r.max_abs),
+                _e(r.measured_max_abs),
+                _limit(r.key),
+            )
+            for r in rows
+        ],
+    )
+
+
+def _flags_and_causes(s: Shot) -> str:
+    names = s.flags.split() + [n for n in s.causes.split() if not club_cause(n)]
+    return " ".join(dict.fromkeys(names)) or (s.analysis_error or "-")
+
+
+def _set_texts(names: Iterable[str]) -> list[str]:
+    """One list line for each set with its purpose from ``flopshot.synth.sets.plan``."""
+    from flopshot.synth.sets.plan import SETS
+
+    return [f"- `{n}`: {SETS[n].purpose}" for n in names if n in SETS]
+
+
+def _scene_section(shots: Sequence[Shot]) -> list[str]:
+    """Section 7: the scene sets (issue #416)."""
+    lines = ["## 7. The sets with the objects of a real swing", ""]
+    scene = scene_shots(shots)
+    if not scene:
+        return [*lines, "The run has no shot of these sets.", ""]
+    lines += [
+        "These sets show how the analysis operates when the images have the objects of a real "
+        'swing (issue #416). They are not in the "Complete when", and no rule of the check '
+        "counts their results (rule 0 checks that the shots are there). The numbers of the "
+        "sections 2 to 6 do not include them. Bad numbers here are a result, not a fault of the "
+        "run.",
+        "",
+        *_set_texts(set_names(scene)),
+        "",
+        "Result against the targets, with the columns of section 2:",
+        "",
+        _cell_table(cell_rows(scene)),
+        "",
+        "Status and errors of each value, with the columns of section 3:",
+        "",
+        _status_table(scene_status_rows(shots), with_set=True),
+        "",
+        "Why shots are not inside by reading (b), with the causes of section 6:",
+        "",
+        _md_table(
+            ("Profile", "D", "Set", "Cause", "Shots"),
+            [(f"`{p}`", _d(d), f"`{s}`", c, n) for p, d, s, c, n in scene_cause_rows(shots)],
+        ),
+        "",
+    ]
+    outside = scene_outside(shots)
+    lines += [
+        "Each `measured` value from the two cameras outside its limit (its uncertainty is "
+        f"wrong): {len(outside)} values of {len({id(s) for s, _ in outside})} shots.",
+        "",
+    ]
+    if outside:
+
+        def number(key: str, v: float | None) -> str:
+            unit = " m/s" if key == "ball_speed_mps" else "°"
+            return "-" if v is None else f"{v:.3f}{unit}"
+
+        lines += [
+            _md_table(
+                (
+                    "Profile",
+                    "D",
+                    "Set",
+                    "Record",
+                    "Club",
+                    "Value",
+                    "Truth",
+                    "Result",
+                    "Uncertainty",
+                    "Error",
+                    "Limit",
+                    "Flags and causes",
+                ),
+                [
+                    (
+                        f"`{s.profile}`",
+                        _d(s.distance_m),
+                        f"`{s.set_name}`",
+                        s.record,
+                        s.club,
+                        KEY_NAMES[k],
+                        number(k, s.value(k).truth),
+                        number(k, s.value(k).value),
+                        number(k, s.value(k).uncertainty),
+                        _e(s.value(k).error) + (" %" if k == "ball_speed_mps" else "°"),
+                        _limit(k),
+                        _flags_and_causes(s),
+                    )
+                    for s, k in outside
+                ],
+            ),
+            "",
+        ]
+    return lines
+
+
+def _time_section(shots: Sequence[Shot], meta: Mapping[str, Any]) -> list[str]:
+    """Section 8: the time of the analysis of a shot (issues #416 and #418)."""
+    lines = ["## 8. The time of the analysis of a shot", ""]
+    rows = time_rows(shots)
+    if not any(r.known for r in rows):
+        return [*lines, f"Not known: the data table has no column `{TIME_COLUMN}`.", ""]
+
+    def seconds(ms: float | None) -> str:
+        return "-" if ms is None else f"{ms / 1000:.2f}"
+
+    return [
+        *lines,
+        "The time of the analysis of each shot, without the time to read the record "
+        f"(the column `{TIME_COLUMN}` of `shots.csv`), for each set. The times are of the "
+        f"computer of section 1 with {meta.get('jobs', 'an unknown number of')} processes at the "
+        "same time: compare the sets of one report with each other, not the seconds of two "
+        "computers. The first shot of a process also pays for the first use of the code. Above "
+        f"{TIME_BUDGET_MS / 1000:g} s: the shots whose analysis alone is longer than the live "
+        "budget (vision-plan.md section 5, Vision 5; issue #418). It is not a rule of the check.",
+        "",
+        _md_table(
+            (
+                "Profile",
+                "D",
+                "Set",
+                "Shots",
+                "Time known",
+                "Median, s",
+                "95th percentile, s",
+                "Max, s",
+                f"Above {TIME_BUDGET_MS / 1000:g} s",
+            ),
+            [
+                (
+                    f"`{r.profile}`",
+                    _d(r.distance_m),
+                    _group(r.group),
+                    r.shots,
+                    r.known,
+                    seconds(r.median_ms),
+                    seconds(r.p95_ms),
+                    seconds(r.max_ms),
+                    r.above_budget if r.known else "-",
+                )
+                for r in rows
+            ],
+        ),
+        "",
+    ]
+
+
+def _part_text(meta: Mapping[str, Any]) -> str:
+    """The part of the run, and the sets of the part that the run does not have."""
+    name = meta.get("part")
+    if name not in PARTS:
+        return str(name)
+    text = f"`{name}`: {PARTS[name].text}"
+    missing = [s for s in PARTS[name].sets if s not in (meta.get("sets") or {})]
+    if meta.get("sets") and missing:
+        text += f" This run does not have the sets {', '.join(f'`{s}`' for s in missing)}."
+    return text
+
+
+def _computer_text(meta: Mapping[str, Any]) -> str:
+    c = meta.get("computer") or {}
+    return (
+        f"{c.get('processor') or 'processor not known'}, "
+        f"{c.get('cpu_count') or 'an unknown number of'} logical processors"
+        if c
+        else "not known"
+    )
+
+
 def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str) -> str:
     """The report of a run: ``meta`` is ``run.json`` of the data folder (the versions, the
     commit, the seeds and the times of the run). ``data_folder``: the folder of the data tables,
     relative to the document."""
-    rows = cell_rows(shots)
+    rows = [r for r in cell_rows(shots) if r.group not in SCENE_SETS]
+    versions = meta.get("versions") or []
+    vtext = "; ".join(
+        f"analysis {v.get('analysis_version')}, settings {v.get('settings_version')}, detector "
+        f"{v.get('detector')} {v.get('detector_version')} ({v.get('shots')} shots)"
+        for v in versions
+    )
     lines: list[str] = [f"# {TITLE}", ""]
     lines += [
+        f"**Versions of this report:** {vtext or 'not given'}.",
+        "",
         "This document is the error report of task V4-T7 (issue #89). A command makes it: do not "
         "edit it by hand. To make it again, run the command of section 1 (vision-design.md "
         "section 12.5.2, `software/host/README.md`). The data tables are in "
@@ -1302,15 +1730,16 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         "## 1. The run",
         "",
     ]
-    versions = meta.get("versions") or []
-    vtext = "; ".join(
-        f"analysis {v.get('analysis_version')}, settings {v.get('settings_version')}, detector "
-        f"{v.get('detector')} {v.get('detector_version')} ({v.get('shots')} shots)"
-        for v in versions
-    )
     sets = meta.get("sets") or {}
     seeds = "; ".join(
-        f"`{n}` {d.get('seed')} (sessions {', '.join(str(x) for x in d.get('session_seeds', []))})"
+        f"`{n}` {d.get('seed')} ("
+        # A set with other profiles than the run (``SET_PROFILES``).
+        + (
+            f"profiles {', '.join(f'`{p}`' for p in d['profiles'])}; "
+            if d.get("profiles") and d["profiles"] != meta.get("profiles")
+            else ""
+        )
+        + f"sessions {', '.join(str(x) for x in d.get('session_seeds', []))})"
         for n, d in sets.items()
     )
     times = meta.get("time_s") or {}
@@ -1332,12 +1761,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         _md_table(
             ("Item", "Value"),
             [
-                (
-                    "Part",
-                    f"`{meta.get('part')}`: {PARTS[meta['part']].text}"
-                    if meta.get("part") in PARTS
-                    else str(meta.get("part")),
-                ),
+                ("Part", _part_text(meta)),
                 ("Versions", vtext),
                 ("Commit", f"`{meta.get('commit')}`"),
                 ("Date (UTC)", meta.get("created_utc", "")),
@@ -1354,6 +1778,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
                     "render are sums of the processes)",
                 ),
                 ("Platform", meta.get("platform", "")),
+                ("Computer", _computer_text(meta)),
                 ("Command", f"`{meta.get('command', '')}`"),
                 # The row is there only for a run with a note (``run --note``).
                 *([("Note", str(meta["note"]).replace("|", "/"))] if meta.get("note") else []),
@@ -1381,10 +1806,12 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         f"{SPEED_Z_LIMIT:g} in absolute value. An honest uncertainty gives an RMS of 1 or less "
         "and few above 3.",
         '- Complete when: "yes" for the sets of full swings; the difficult sets are reported only.',
+        "- The sets with the objects of a real swing are in section 7, not in this section.",
         "",
     ]
     goal = [r for r in rows if r.milestone and r.group != ALL_FULL]
-    outside = sum(r.measured_outside for r in rows)
+    outside = sum(r.measured_outside for r in rows if r.group != ALL_FULL)
+    scene = scene_shots(shots)
     z_n = sum(r.speed_z_n for r in rows if r.group != ALL_FULL)
     z_above = sum(r.speed_z_above_3 for r in rows if r.group != ALL_FULL)
     lines += [
@@ -1398,49 +1825,15 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         + _image_cause_result(shots),
         "",
     ]
-    lines.append(
-        _md_table(
-            (
-                "Profile",
-                "D",
-                "Set",
-                "Shots",
-                "Two cameras",
-                "One camera",
-                "No result",
-                "(a) all three",
-                "(b) all three",
-                "(b) speed / VLA / HLA",
-                "Measured outside",
-                "Speed z: n / RMS / > 3",
-                "Required",
-                "(a)",
-                "(b)",
-                "Complete when",
-            ),
-            [
-                (
-                    f"`{r.profile}`",
-                    _d(r.distance_m),
-                    f"**{r.group}**" if r.group == ALL_FULL else f"`{r.group}`",
-                    r.shots,
-                    r.two_cameras,
-                    r.one_camera,
-                    r.no_result,
-                    r.inside_a,
-                    r.inside_b,
-                    " / ".join(str(r.inside_b_key[k]) for k in KEYS),
-                    r.measured_outside,
-                    f"{r.speed_z_n} / {_e(r.speed_z_rms, 2) or '-'} / {r.speed_z_above_3}",
-                    r.required,
-                    r.verdict_a,
-                    r.verdict_b,
-                    "yes" if r.milestone else "no",
-                )
-                for r in rows
-            ],
-        )
-    )
+    if scene:
+        lines += [
+            "**The sets with the objects of a real swing** (section 7; not in the result above): "
+            f"{len(scene)} shots, reading (a) {sum(s.all_a for s in scene)}, reading (b) "
+            f"{sum(s.all_b for s in scene)}. Shots with a `measured` value outside its limit: "
+            f"{len({id(s) for s, _ in scene_outside(shots)})}.",
+            "",
+        ]
+    lines.append(_cell_table(rows))
     lines += ["", "## 3. Status and errors of each value", ""]
     lines += [
         "The sets of full swings together. The status counts are of all the shots. The errors are "
@@ -1450,41 +1843,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         "count).",
         "",
     ]
-    lines.append(
-        _md_table(
-            (
-                "Profile",
-                "D",
-                "Value",
-                "Measured",
-                "Estimated",
-                "None",
-                "Measured, one camera",
-                "RMS",
-                "95th percentile",
-                "Max",
-                "Measured, max",
-                "Limit",
-            ),
-            [
-                (
-                    f"`{r.profile}`",
-                    _d(r.distance_m),
-                    KEY_NAMES[r.key],
-                    r.measured,
-                    r.estimated,
-                    r.none,
-                    r.measured_one_camera,
-                    _e(r.rms),
-                    _e(r.p95),
-                    _e(r.max_abs),
-                    _e(r.measured_max_abs),
-                    _limit(r.key),
-                )
-                for r in status_rows(shots)
-            ],
-        )
-    )
+    lines.append(_status_table(status_rows(shots), with_set=False))
 
     def bins_table(brs: Sequence[BinRow], what: str) -> str:
         return _md_table(
@@ -1643,12 +2002,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
                         s.source,
                         " / ".join(s.value(k).status for k in KEYS),
                         " / ".join(_e(s.value(k).error) or "-" for k in KEYS),
-                        " ".join(
-                            dict.fromkeys(
-                                s.flags.split() + [n for n in s.causes.split() if not club_cause(n)]
-                            )
-                        )
-                        or (s.analysis_error or "-"),
+                        _flags_and_causes(s),
                     )
                     for s in fails
                 ],
@@ -1656,7 +2010,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         )
     else:
         lines.append("None.")
-    lines.append("")
+    lines += ["", *_scene_section(shots), *_time_section(shots, meta)]
     return "\n".join(lines)
 
 
@@ -1680,12 +2034,15 @@ __all__ = [
     "MILESTONE_SETS",
     "PARTS",
     "PROFILES",
+    "SCENE_SETS",
+    "SET_PROFILES",
     "CellRow",
     "CheckLine",
     "CountCauseRow",
     "ImageCauseRow",
     "Part",
     "Shot",
+    "TimeRow",
     "Value",
     "cell_rows",
     "cells_csv",
@@ -1697,11 +2054,18 @@ __all__ = [
     "image_cause_rows",
     "markdown",
     "part_counts",
+    "profile_order",
+    "profiles_of",
     "read_shots_csv",
+    "scene_cause_rows",
+    "scene_lines",
+    "scene_outside",
+    "scene_status_rows",
     "shot_of",
     "shots_csv",
     "speed_rows",
     "status_rows",
     "tee_rows",
+    "time_rows",
     "write_data",
 ]

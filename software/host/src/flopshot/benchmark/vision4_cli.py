@@ -2,8 +2,8 @@
 vision-design.md section 12.5.2).
 
     flopshot-benchmark-v4 run --work <folder> --data <folder> [--doc <file>]
-                              [--part ci|full] [--profile study,study-7] [--distance 0.5,0.7]
-                              [--count N] [--jobs N] [--check]
+                              [--part ci|full] [--profile <names>] [--any-profile]
+                              [--distance 0.5,0.7] [--count N] [--jobs N] [--check]
     flopshot-benchmark-v4 report --data <folder> --doc <file>
     flopshot-benchmark-v4 check --data <folder> --part ci|full
 
@@ -11,7 +11,10 @@ vision-design.md section 12.5.2).
 work folder, runs the benchmark on each session (``flopshot.benchmark.runner``, the analysis
 of ``flopshot.analysis``, no result files), and writes the data tables (``shots.csv``,
 ``cells.csv``, ``run.json``) into the data folder after each session and, with ``--doc``, the
-Markdown report at the end. A session that the index of the work folder (``sets.json``) has
+Markdown report at the end. Each set has its profiles (``vision4.profiles_of``). ``--profile``
+limits them: a set with no profile left is not run. With ``--any-profile``, each set is run with
+the profiles of ``--profile``, also with a profile that the plan does not use for the set (a
+measurement by hand, not a part). A session that the index of the work folder (``sets.json``) has
 with the same size, count and spec hash is not made again. Each session has its own folder
 ``<work>/<size>-<count>-<spec hash>/``: a session of another count or spec is not deleted. Only
 the main process reads and writes the index. ``report`` makes ``cells.csv`` and the Markdown
@@ -73,7 +76,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--data", type=Path, required=True, help="the folder of the data tables")
     r.add_argument("--doc", type=Path, default=None, help="write the Markdown report here")
     r.add_argument("--part", choices=list(vision4.PARTS), default="ci", help="(ci)")
-    r.add_argument("--profile", type=_names, default=list(vision4.PROFILES), help="(study,study-7)")
+    r.add_argument(
+        "--profile",
+        type=_names,
+        default=None,
+        help="only these profiles of each set; a set with no profile left is not run (all the "
+        "profiles of each set)",
+    )
+    r.add_argument(
+        "--any-profile",
+        action="store_true",
+        help="run each set with the profiles of --profile, also with a profile that the plan "
+        "does not use for the set",
+    )
     r.add_argument(
         "--distance", type=_floats, default=list(vision4.DISTANCES_M), help="m (0.5,0.7)"
     )
@@ -184,7 +199,14 @@ def one_session(
     run = run_benchmark([folder], resolve_analysis("auto"), write_results=False)
     analysis_s = time.perf_counter() - t0
     shots = [
-        vision4.shot_of(o, run.rows, profile=profile, set_name=set_name, seed=job.seed)
+        vision4.shot_of(
+            o,
+            run.rows,
+            profile=profile,
+            set_name=set_name,
+            seed=job.seed,
+            analysis_ms=run.durations_ms.get((o.session, o.record)),
+        )
         for o in run.outcomes
     ]
     return {
@@ -243,6 +265,25 @@ def commit_text() -> str:
     return head + (" +changes" if dirty else "")
 
 
+def computer() -> dict[str, Any]:
+    """The computer of the run, for ``run.json``: the times of two reports can be compared only
+    with it. ``processor``: the name of the processor, "" if it is not known."""
+    name = ""
+    try:
+        # Linux: ``platform.processor`` gives no name there.
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition(":")
+            if key.strip() == "model name":
+                name = value
+                break
+    except (OSError, ValueError):
+        pass
+    name = " ".join((name or platform.processor()).split())
+    if name in (platform.machine(), "unknown"):
+        name = ""  # only the type of the processor (``platform`` of ``run.json`` has it)
+    return {"cpu_count": os.cpu_count(), "processor": name}
+
+
 def _merge_versions(results: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     total: dict[tuple[str, ...], int] = {}
     for r in results:
@@ -264,6 +305,20 @@ def _merge_versions(results: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def plan_profiles(
+    sets: Sequence[str], profiles: Sequence[str] | None, any_profile: bool = False
+) -> dict[str, list[str]]:
+    """The profiles of each set of the run: those of the set (``vision4.profiles_of``) that are
+    in ``profiles`` (None: all of them). A set with no profile left is not in the result.
+    ``any_profile``: ``profiles`` for each set."""
+    if profiles is None:
+        return {s: list(vision4.profiles_of(s)) for s in sets}
+    if any_profile:
+        return {s: list(dict.fromkeys(profiles)) for s in sets}
+    out = {s: [p for p in vision4.profiles_of(s) if p in profiles] for s in sets}
+    return {s: ps for s, ps in out.items() if ps}
+
+
 def do_run(args: argparse.Namespace) -> int:
     from flopshot.synth.sets.build import INDEX_FILE
     from flopshot.synth.sets.manifest import read_json
@@ -273,16 +328,32 @@ def do_run(args: argparse.Namespace) -> int:
     part = vision4.PARTS[args.part]
     sets = args.sets or list(part.sets)
     count = args.count if args.count is not None else part.count
-    bad = [s for s in sets if s not in SETS] + [p for p in args.profile if p not in PROFILES]
+    bad = [s for s in sets if s not in SETS]
+    bad += [p for p in args.profile or () if p not in PROFILES]
+    if args.any_profile and not args.profile:
+        bad.append("--any-profile without --profile")
     if bad or args.jobs < 1 or (count is not None and count < 1):
         print(
             f"flopshot-benchmark-v4: bad arguments: {', '.join(bad) or 'count or jobs'}",
             file=sys.stderr,
         )
         return 2
+    plan = plan_profiles(sets, args.profile, args.any_profile)
+    left_out = [s for s in sets if s not in plan]
+    if left_out:
+        print(
+            f"Not run, the plan has no profile of --profile for the set: {', '.join(left_out)} "
+            "(--any-profile runs them)",
+            file=sys.stderr,
+        )
+    if not plan:
+        print("flopshot-benchmark-v4: no set to run", file=sys.stderr)
+        return 2
+    sets = list(plan)
+    profiles = vision4.profile_order(p for ps in plan.values() for p in ps)
     work: Path = args.work
     work.mkdir(parents=True, exist_ok=True)
-    todo = [(s, p, d) for p in args.profile for s in sets for d in args.distance]
+    todo = [(s, p, d) for p in profiles for s in sets if p in plan[s] for d in args.distance]
     try:
         # The index is read here one time. The processes of the pool get the entry of their
         # session and do not open the index: only this process writes it (finding F1 of the
@@ -298,6 +369,7 @@ def do_run(args: argparse.Namespace) -> int:
     t_all = time.perf_counter()
     results: list[dict[str, Any]] = []
     scale = SCALES[args.size]
+    machine = computer()
 
     def meta_of(complete: bool) -> dict[str, Any]:
         made = [r["made_s"] for r in results]
@@ -306,7 +378,7 @@ def do_run(args: argparse.Namespace) -> int:
             "created_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "commit": commit_text(),
             "versions": _merge_versions(results),
-            "profiles": list(args.profile),
+            "profiles": profiles,
             "distances_m": list(args.distance),
             "count": count,
             "image_size": f"{round(1280 * scale)} x {round(800 * scale)}",
@@ -316,6 +388,7 @@ def do_run(args: argparse.Namespace) -> int:
                     "session_seeds": sorted(
                         {r["session_seed"] for r in results if r["set"] == name}
                     ),
+                    "profiles": plan[name],
                 }
                 for name in sets
             },
@@ -334,11 +407,14 @@ def do_run(args: argparse.Namespace) -> int:
             "platform": (
                 f"{platform.system()} {platform.machine()}, Python {platform.python_version()}"
             ),
+            "computer": machine,
             "command": "flopshot-benchmark-v4 run --part "
             + part.name
             + (f" --count {args.count}" if args.count is not None else "")
             + (f" --set {','.join(args.sets)}" if args.sets else "")
-            + f" --profile {','.join(args.profile)} --distance "
+            + (f" --profile {','.join(args.profile)}" if args.profile else "")
+            + (" --any-profile" if args.any_profile else "")
+            + " --distance "
             + ",".join(f"{d:g}" for d in args.distance)
             + f" --jobs {args.jobs}",
             # A text of the person who starts the run (``--note``); "" if none.
@@ -402,6 +478,8 @@ def _print_check(shots: Sequence[vision4.Shot], part: str) -> int:
     lines = vision4.check(shots, part)
     for line in lines:
         print(f"{'PASS' if line.ok else 'FAIL'} rule {line.rule}: {line.text}")
+    for text in vision4.scene_lines(shots):
+        print(f"INFO (no rule) {text}")
     ok = all(line.ok for line in lines)
     print(f"Check of the targets ({part}): {'pass' if ok else 'fail'}")
     return 0 if ok else 1
