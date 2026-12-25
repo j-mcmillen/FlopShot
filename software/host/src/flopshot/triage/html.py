@@ -9,7 +9,9 @@ sequence for each session:
 
 1. The first failed step of the records, as a table with bars and with links to the records.
    These links are the filter "failed records": the page needs no script for it.
-2. The causes over the session, the most frequent first.
+2. The causes over the session. The causes that are most frequently in the first failed step are
+   first: a cause of a later step is frequently only an effect (for example the output refuses
+   each record that has another fault).
 3. The conditions of stages 3, 4 and 5.
 4. The records in the sequence of their numbers (as in the bench notes). A record where all the
    steps pass is folded.
@@ -310,8 +312,8 @@ def _first_failed_table(s: _Session) -> str:
 
 
 def _causes_table(s: _Session) -> str:
-    """The causes with the severity ``"fail"``, the most frequent first. A record counts one
-    time for each code."""
+    """The causes with the severity ``"fail"``, the ones of the first failed step first. A
+    record counts one time for each code."""
     found: dict[str, tuple[Cause, list[int], list[int]]] = {}
     for r in s.data.records:
         seen: set[str] = set()
@@ -330,7 +332,7 @@ def _causes_table(s: _Session) -> str:
         return '<p class="empty">No record has a cause of a failure.</p>'
     ranked = sorted(
         found.items(),
-        key=lambda kv: (-len(kv[1][1]), -len(kv[1][2]), _step_index(kv[1][0].step), kv[0]),
+        key=lambda kv: (-len(kv[1][2]), -len(kv[1][1]), _step_index(kv[1][0].step), kv[0]),
     )
     rows = [
         f'<tr><td class="num">{len(numbers)}</td><td class="num">{len(first)}</td>'
@@ -339,7 +341,13 @@ def _causes_table(s: _Session) -> str:
         for code, (c, numbers, first) in ranked
     ]
     return _table(
-        ("Records", "In the first failed step", "Step", "Cause (example text)", "Go to the record"),
+        (
+            "Records",
+            "In the first failed step",
+            "Step",
+            "Cause (text of the first record)",
+            "Go to the record",
+        ),
         rows,
         numbers=(0, 1),
     )
@@ -440,8 +448,9 @@ def _thumb(thumb: Thumb) -> str:
 def _camera_line(c: CameraFacts) -> str:
     parts = [
         f"status {c.status or _NOT_KNOWN}",
-        f"{c.frames_ok} of {_NOT_KNOWN if c.frames_expected is None else c.frames_expected} "
-        "frames ok",
+        f"{_count(c.frames_ok, 'frame')} ok (the expected number is not known)"
+        if c.frames_expected is None
+        else f"{c.frames_ok} of {c.frames_expected} frames ok",
         _count(len(c.flash_us), "flash", "flashes"),
     ]
     if c.ball_images is not None:
@@ -557,8 +566,10 @@ def _values_table(a: AnalysisFacts) -> str:
     )
 
 
-def _analysis_lines(a: AnalysisFacts) -> str:
-    """The facts of the analysis result file."""
+def _analysis_lines(a: AnalysisFacts, causes: Iterable[Cause]) -> str:
+    """The facts of the analysis result file. ``causes``: of the record. The output can accept the
+    values and refuse the record (the cause ``output:record``)."""
+    refused = next((c.text for c in causes if c.code == "output:record"), None)
     lines = [
         f"<li>File <code>{_t(a.file)}</code>: result {_t(a.result)}, run "
         f"{_t(_NOT_KNOWN if a.run is None else a.run)}, origin {_t(a.origin or _NOT_KNOWN)}, "
@@ -575,7 +586,7 @@ def _analysis_lines(a: AnalysisFacts) -> str:
     if not a.output_known:
         output = "the rule of the output was not applied"
     elif a.output_error is None:
-        output = "accepts the result"
+        output = "accepts the values" + (f". {refused}" if refused else "")
     else:
         output = f"refuses the result: {a.output_error}"
     lines.append(f"<li>OpenGolfSim output: {_t(_sentence(output))}</li>")
@@ -670,7 +681,9 @@ def _record(s: _Session, anchor: str, record: RecordTriage, thumbs: Sequence[Thu
                 "<h4>Analysis</h4><p>No analysis result file of this record can be used.</p>"
             )
         else:
-            result_text = _values_table(record.analysis) + _analysis_lines(record.analysis)
+            result_text = _values_table(record.analysis) + _analysis_lines(
+                record.analysis, record.causes
+            )
         body.append(
             f'<div class="columns">{_times_table(record)}'
             f'<div class="result">{result_text}</div></div>'
@@ -741,9 +754,10 @@ def _session(s: _Session) -> str:
     if data.records:
         out.append(f"<h3>Where the records fail</h3>{_first_failed_table(s)}")
         out.append(
-            '<h3>Causes over the session</h3><p class="meta">The most frequent cause is first. '
-            "A failed step can make a later step fail: look first at the causes with a high "
-            'number in the column "In the first failed step".</p>'
+            '<h3>Causes over the session</h3><p class="meta">The sequence: how frequently a cause '
+            'is in the first failed step of a record. A cause with 0 in the column "In the first '
+            'failed step" is only in a later step: it is possibly an effect of an earlier fault.'
+            "</p>"
             f"{_causes_table(s)}"
         )
     out.append(

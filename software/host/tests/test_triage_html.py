@@ -329,6 +329,23 @@ def test_the_causes_are_ranked() -> None:
     assert "c:exposure 1 2 4" in table
 
 
+def test_a_frequent_effect_comes_after_the_causes() -> None:
+    """The output refuses each record that has another fault: it is not the first cause."""
+    effect = _cause("output", "c:output")
+    records = [
+        _record(1, "exposure", causes=(_cause("exposure", "c:exposure"), effect)),
+        _record(2, "fit", causes=(_cause("fit", "c:fit"), effect)),
+    ]
+    table = _rows(_one(*records), "Causes over the session").split("Conditions of stages")[0]
+    assert re.findall(r"text of (c:\w+)", table) == ["c:exposure", "c:fit", "c:output"]
+
+
+def test_the_output_accepts_the_values_but_not_the_record() -> None:
+    cause = replace(_cause("output", "output:record"), text="The output does not send the record.")
+    text = _one(_record(1, "output", causes=(cause,))).text()
+    assert "accepts the values. The output does not send the record." in text
+
+
 # ---------------------------------------------------------------- the conditions
 
 
@@ -373,7 +390,7 @@ def test_the_values_and_the_times_of_a_record() -> None:
         "Launch 3.70",
         "Club detection 5.24 ms before the impact.",
         "analysis_2.json : result ok, run 2, origin live, analysis version 1.9.0, duration 812 ms",
-        "OpenGolfSim output: accepts the result.",
+        "OpenGolfSim output: accepts the values.",
         "analysis_3.json: not JSON",
         "Quality flags: few.",
         "flashes_in_exposure : Flash 8 is late.",

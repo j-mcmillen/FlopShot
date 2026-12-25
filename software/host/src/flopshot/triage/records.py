@@ -76,7 +76,9 @@ the spin, is a warning.
 ===============================  ============  ==================================================
 Flag                             Step          Severity
 ===============================  ============  ==================================================
-``ball_not_found``               ball_found    fail
+``ball_not_found``               ball_found    fail. Warning if the controller record is lost: the
+                                               flag then tells that no flash number is known, not
+                                               that no camera shows the ball
 ``saturated``                    exposure      warning (limits only a spin that is not measured)
 ``club_overlap``                 ball_found    warning
 ``few_ball_images``              association   fail if the flash numbers limit the values, else
@@ -642,7 +644,7 @@ class _ShotJudge(_Judge):
                     if self.cameras[cam].frames_ok == 0
                     else "has no result of the ball check"
                 )
-                self.not_known((m.BALL_FOUND,), f"{_CAMERA_NAMES[cam].capitalize()} {why}.")
+                self.not_known((m.BALL_FOUND,), f"Camera {cam.upper()} {why}.")
                 self.check(m.BALL_FOUND, check, _WARNING)
                 continue
             self.check(m.BALL_FOUND, check, _WARNING if shows else _FAIL)
@@ -664,6 +666,8 @@ class _ShotJudge(_Judge):
                 or any(shows is not True for shows in self.ball.values())
             ):
                 fail = False
+            if name == "ball_not_found" and self.lost:
+                fail = False  # the ball images have no flash number: see ``association``
             if name == "calibration_scale_not_known" and self.flag_for_ball("one_camera"):
                 fail = False
             text = _text(flag.get("text")) or f"The quality flag {name} is set."
@@ -702,7 +706,11 @@ class _ShotJudge(_Judge):
             self.add(m.ASSOCIATION, _FAIL, "cameras_used", text, "analysis", cam)
         self.passed[m.ASSOCIATION] = "The ball images have their flash numbers."
         if "ball_not_found" in self.flags:
-            text = "No camera has 2 ball images that move: there is nothing to associate."
+            text = (
+                "The controller record is lost: the ball images have no flash numbers."
+                if self.lost
+                else "No camera has 2 ball images that move: there is nothing to associate."
+            )
             self.not_known((m.ASSOCIATION,), text)
         elif self.failed(m.ASSOCIATION) or both:
             return
@@ -767,7 +775,7 @@ class _ShotJudge(_Judge):
             )
             self.add(m.FIT, _FAIL, f"value:{key}", text, "analysis", facts.uncertainty)
         if "none" in status.values():
-            self.not_known((m.FIT,), "There are no ball images for a fit.")
+            self.not_known((m.FIT,), "There are no ball images that the fit can use.")
         elif any(s != "measured" for s in status.values()):
             text = "The fit gave the values. They are only estimated because of another step."
             self.passed[m.FIT] = text

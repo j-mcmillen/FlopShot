@@ -133,6 +133,19 @@ def test_a_lost_controller_record_fails_the_frames(session):
     assert r.times == m.Times()
 
 
+def test_a_lost_controller_record_is_not_a_ball_that_is_not_found(session):
+    """The analysis has no flash numbers, thus no moving ball image with one. The checks and the
+    detector show the ball in the two cameras."""
+    flags = tr.quality(tr.flag("ball_not_found"))
+    record = tr.shot_with_result(session, result="failed", quality=flags)
+    tr.lose_controller_record(record)
+    r = one(session)
+    assert r.first_failed == m.FRAMES
+    assert states(r)[m.BALL_FOUND] == m.PASS and "flag:ball_not_found" in warnings(r)
+    assert states(r)[m.ASSOCIATION] == states(r)[m.FIT] == m.NOT_KNOWN
+    assert "no flash numbers" in r.step(m.ASSOCIATION).text
+
+
 def test_a_manual_trigger_is_not_a_fail(session):
     tr.good_shot(session, trigger="manual")
     r = one(session)
