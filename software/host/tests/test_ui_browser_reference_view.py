@@ -4,6 +4,9 @@ values are made for the tests. They are not from a device."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -14,7 +17,8 @@ from dataset_rig import add_analysis, add_missed, add_reference, add_shot, make_
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from test_ui_browser_reference import BrowserCase, CoreProxy
-from ui_rig import process_events
+from test_ui_main_window import NO_FONTS_CONF
+from ui_rig import process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.storage import reference as ref
@@ -159,34 +163,62 @@ def test_esc_with_the_focus_in_a_new_widget_sends_only_stop(case: BrowserCase) -
         assert case.proxy.commands == [cmd.Stop()]
 
 
-def test_the_window_fits_with_the_table(case: BrowserCase) -> None:
+@pytest.fixture
+def app_style() -> Iterator[None]:
+    """The style and the font of the app (it is larger than the default font of a test)."""
+    app = qapp()
+    old_palette, old_font = app.palette(), app.font()
+    style.apply_dark_style(app)
+    yield
+    app.setPalette(old_palette)
+    app.setFont(old_font)
+
+
+def test_the_new_widgets_do_not_make_the_window_larger(app_style: None, case: BrowserCase) -> None:
+    """With the style of the app, the least height of the browser is more than the height of a
+    768 pixel screen, because of the tab "Labels" (also before issue #144). Thus the test examines
+    the parts of issue #144: the record tab fits, and the table does not change the window."""
     case.select(1)
-    window = case.window
-    pages = {
-        "window": window,
-        "tabs": window.tabs,
-        "detail": window.detail,
-        "side tabs": window.side_tabs,
-        "label editor": window.edit_panel,
-        "reference": case.panel,
-        "labels": window.label_panel,
-        "left": window.filters.footer.parentWidget(),
-        "table": window.table,
-    }
-    least = {name: w.minimumSizeHint().toTuple() for name, w in pages.items()}
-    sizes = [window.size().toTuple(), window.minimumSize().toTuple()]
-    window.resize(1366, 740)
-    sizes.append(window.size().toTuple())
+    window, panel = case.window, case.panel
+    height, width = window.minimumSizeHint().height(), window.minimumSizeHint().width()
+    window.resize(width, height)
     process_events()
-    sizes.append(window.size().toTuple())
-    style_name = window.style().name()
-    window.setMinimumSize(0, 0)
-    case.panel.compare.hide()
-    case.panel.origin.hide()
+    assert panel.compare.height() >= 72  # it shows at the least size of the window
+    around = height - window.tabs.minimumSizeHint().height()  # the records table and the lines
+    with_table = window.side_tabs.minimumSizeHint().height()
+    assert around + with_table <= 740, (around, with_table)
+    for widget in (panel.compare, panel.origin):
+        widget.hide()
     process_events()
-    without = [window.minimumSizeHint().toTuple(), case.panel.minimumSizeHint().toTuple()]
-    print(f"{style_name} {sizes} {least} without the table {without}")
-    assert sizes[-1][1] <= 740
+    assert window.side_tabs.minimumSizeHint().height() < with_table  # the test sees the table
+    assert (window.minimumSizeHint().width(), window.minimumSizeHint().height()) == (width, height)
+    # The rows of the filters are not wider than the rows that were there.
+    filters = window.filters
+    wide = filters.minimumSizeHint().width()
+    for combo in (filters.has_reference, filters.no_reading, filters.reference_sources):
+        filters.form.setRowVisible(combo, False)
+    process_events()
+    assert filters.minimumSizeHint().width() == wide
+
+
+def test_the_new_widgets_without_fonts(tmp_path: Path) -> None:
+    """The same in a process where each character is a box of 1 em, as on the Windows runner
+    (``tests/fit_without_fonts.py`` tells the method)."""
+    (tmp_path / "fonts").mkdir()
+    conf = tmp_path / "fonts.conf"
+    text = NO_FONTS_CONF.format(fonts=tmp_path / "fonts", cache=tmp_path / "cache")
+    conf.write_text(text, encoding="utf-8", newline="\n")
+    test = test_the_new_widgets_do_not_make_the_window_larger.__name__
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", f"{Path(__file__).resolve()}::{test}"],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "FONTCONFIG_FILE": str(conf), "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0 and "1 passed" in result.stdout, result.stdout + result.stderr
 
 
 def test_a_change_of_the_running_session_changes_the_table(tmp_path: Path) -> None:

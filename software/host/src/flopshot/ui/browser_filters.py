@@ -110,7 +110,7 @@ class FilterPanel(QWidget):
         self._building = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        form = QFormLayout()
+        self.form = form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         verdicts = QHBoxLayout()
         self.verdict_boxes: dict[str, QCheckBox] = {}
@@ -166,7 +166,7 @@ class FilterPanel(QWidget):
         self.reference_sources = CheckList()
         self.reference_sources.set_values(SOURCES)
         self.reference_sources.changed.connect(self._emit)
-        form.addRow("Reference data", self.has_reference)
+        form.addRow("Reference", self.has_reference)
         form.addRow("No reading", self.no_reading)
         form.addRow("Ref. source", self.reference_sources)
 
