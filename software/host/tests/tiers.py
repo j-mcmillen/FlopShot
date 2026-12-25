@@ -68,8 +68,9 @@ How ``select`` finds the test files of a change:
    folder with no Python module counts as a change of the module that reads the folder
    (``DATA_FOLDERS``); a folder that is not in this list selects ALL test files.
 4. A change that this method cannot follow selects ALL test files: ``flopshot/__init__.py``,
-   ``conftest.py``, this module and its lists, ``pyproject.toml``, ``uv.lock``, the workflows,
-   the actions of ``.github/actions``, and each file of ``software/host`` that is not known.
+   ``conftest.py``, this module and its lists, ``pyproject.toml``, ``uv.lock``, the workflows
+   ``host.yml`` and ``host-full.yml``, the actions of ``.github/actions``, and each file of
+   ``software/host`` that is not known.
 5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
    sources as text (the scans of the safety rules in ``test_core_safety.py``, and the check of
    ``test_core_set.py`` that no source file names the core set of frames).
@@ -173,8 +174,11 @@ STALE_GROUPS_FACTOR = 1.15
 STALE_GROUPS = 4
 
 #: Paths (relative to the repository, POSIX) whose change selects all test files.
+#: Not the workflows host-wheel.yml and host-release.yml: no test reads them, and they do not run
+#: the tests.
 ALL_PREFIXES = (
-    ".github/workflows/host",
+    ".github/workflows/host.yml",
+    ".github/workflows/host-full.yml",
     ".github/actions/",
 )
 #: Files out of ``software/host`` that tests read (relative to the repository), with their test
