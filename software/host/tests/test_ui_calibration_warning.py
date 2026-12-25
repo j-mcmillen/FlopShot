@@ -1,0 +1,215 @@
+"""The warning that stays while OpenGolfSim gets shots without the full calibration
+(ui/calibration_warning.py, issue #411). The tests emit the events as the core does."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QPoint
+from test_ui_main_window import NO_FONTS_CONF, assert_fits_the_screen, fill_with_long_texts
+from ui_rig import UiRig, font_boxes, process_events
+
+from flopshot.core.analysis import (
+    MODE_FULL,
+    MODE_NO_SESSION,
+    MODE_NOMINAL,
+    MODE_SYNTHETIC,
+    NOMINAL_TEXT,
+)
+from flopshot.core.outputs import LiveCalibrationStatus, OpenGolfSimStatus
+from flopshot.ui.bridge import AppStarted
+from flopshot.ui.calibration_warning import HEADLINES, STILL_SENT_TEXT, calibration_warning
+from flopshot.ui.main_window import RADAR_LOWEST
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+
+MISMATCH = "The camera calibration is for the rotation 90, the shot has the rotation 270."
+WARNING_MODES = (MODE_NOMINAL, MODE_NO_SESSION)
+QUIET_MODES = (MODE_FULL, MODE_SYNTHETIC, "unknown")
+
+
+def live(mode: str, text: str = "", number: int | None = None) -> LiveCalibrationStatus:
+    return LiveCalibrationStatus(1, mode, "", text, number)
+
+
+def ogs(enabled: bool, connected: bool = True) -> OpenGolfSimStatus:
+    state = "connected" if enabled else "disabled"
+    return OpenGolfSimStatus(1, enabled, connected and enabled, "127.0.0.1", 3111, state, "")
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Iterator[UiRig]:
+    with UiRig(tmp_path) as r:
+        yield r
+
+
+def shown(rig: UiRig) -> str:
+    """The first line of the warning on the screen, or "" (hidden)."""
+    bar = rig.window.calibration_warning_bar
+    assert bar.isVisible() == (bar.warning is not None)
+    return bar.headline_label.text() if bar.isVisible() else ""
+
+
+# ---------------------------------------------------------------- the decision (no widget)
+
+
+@pytest.mark.parametrize("mode", WARNING_MODES)
+def test_a_mode_without_the_full_calibration_warns_only_with_the_output_on(mode: str) -> None:
+    assert calibration_warning(live(mode, MISMATCH), False) is None
+    warning = calibration_warning(live(mode, MISMATCH), True)
+    assert warning is not None
+    assert warning.headline == HEADLINES[mode] and "sent as 0" in warning.headline
+    assert warning.reason == MISMATCH
+    assert warning.detail.split("\n") == [HEADLINES[mode], MISMATCH, STILL_SENT_TEXT]
+
+
+@pytest.mark.parametrize("output_on", [False, True])
+def test_the_other_modes_do_not_warn(output_on: bool) -> None:
+    assert calibration_warning(None, output_on) is None
+    for mode in QUIET_MODES:
+        assert calibration_warning(live(mode, "a text"), output_on) is None
+
+
+def test_the_two_states_have_their_own_text() -> None:
+    assert HEADLINES[MODE_NOMINAL] != HEADLINES[MODE_NO_SESSION]
+    assert "one camera" in HEADLINES[MODE_NOMINAL]
+    assert "estimated" in HEADLINES[MODE_NOMINAL]
+    assert "NO SESSION CALIBRATION" in HEADLINES[MODE_NO_SESSION]
+
+
+# ---------------------------------------------------------------- the main window
+
+
+@pytest.mark.parametrize("mode", WARNING_MODES)
+def test_the_warning_stays_and_follows_the_output(rig: UiRig, mode: str) -> None:
+    rig.start()
+    assert shown(rig) == ""
+    rig.emit(live(mode, MISMATCH))
+    assert shown(rig) == ""  # the output is off
+    rig.emit(ogs(True, connected=False))  # on, but not connected yet: the output is on
+    assert shown(rig) == HEADLINES[mode]
+    bar = rig.window.calibration_warning_bar
+    assert bar.reason_label.isVisible() and bar.reason_label.text() == MISMATCH
+    assert MISMATCH in bar.toolTip()
+    rig.window.tick()
+    rig.window.messages.add("info", "", "another message")
+    assert shown(rig) == HEADLINES[mode]
+    rig.emit(ogs(False))
+    assert shown(rig) == ""
+    rig.emit(ogs(True))
+    assert shown(rig) == HEADLINES[mode]
+
+
+@pytest.mark.parametrize("quiet", QUIET_MODES)
+def test_another_state_removes_the_warning(rig: UiRig, quiet: str) -> None:
+    rig.start()
+    rig.emit(ogs(True), live(MODE_NOMINAL, MISMATCH))
+    assert shown(rig) == HEADLINES[MODE_NOMINAL]
+    rig.emit(live(quiet))
+    assert shown(rig) == ""
+
+
+def test_the_warning_changes_with_the_state_and_the_reason(rig: UiRig) -> None:
+    rig.start()
+    bar = rig.window.calibration_warning_bar
+    rig.emit(ogs(True), live(MODE_NOMINAL, "First reason."))
+    rig.emit(live(MODE_NOMINAL, "Second reason.", 4))
+    assert bar.reason_label.text() == "Second reason." and "First" not in bar.toolTip()
+    rig.emit(live(MODE_NO_SESSION, "Third reason."))
+    assert shown(rig) == HEADLINES[MODE_NO_SESSION]
+    assert bar.reason_label.text() == "Third reason."
+    rig.emit(live(MODE_NO_SESSION))  # no reason: no empty line
+    assert shown(rig) == HEADLINES[MODE_NO_SESSION] and not bar.reason_label.isVisible()
+
+
+def test_the_warning_ends_with_the_session(rig: UiRig) -> None:
+    rig.start()
+    rig.emit(ogs(True), live(MODE_NOMINAL, MISMATCH))
+    rig.window.end_session()
+    assert rig.proxy.wait_worker(5.0)
+    rig.drain()
+    assert rig.proxy.state == "none" and shown(rig) == ""
+    rig.start("second")  # nothing of the first session stays
+    assert shown(rig) == ""
+    rig.emit(ogs(True))
+    assert shown(rig) == ""
+    rig.emit(live(MODE_NO_SESSION))
+    assert shown(rig) == HEADLINES[MODE_NO_SESSION]
+
+
+def test_a_state_that_comes_before_the_end_of_the_start_stays(rig: UiRig) -> None:
+    """The core gives its first states in ``CaptureApp.start``, before ``AppStarted``."""
+    events = (ogs(True), live(MODE_NOMINAL, MISMATCH))
+    for event in events:
+        rig.proxy.queue.put(event)
+    rig.start()
+    assert shown(rig) == HEADLINES[MODE_NOMINAL]
+
+
+def test_a_failed_start_removes_the_warning(rig: UiRig) -> None:
+    for event in (ogs(True), live(MODE_NOMINAL, MISMATCH), AppStarted(False, "no port")):
+        rig.proxy.queue.put(event)
+    rig.drain()
+    assert shown(rig) == "" and rig.window.live_calibration is None
+
+
+# ---------------------------------------------------------------- the size
+
+
+def assert_the_window_fits_with_the_warning(rig: UiRig) -> None:
+    window = rig.window
+    fill_with_long_texts(rig)
+    without = window.minimumSizeHint()
+    long_reason = f"{NOMINAL_TEXT} {MISMATCH}"
+    rig.emit(ogs(True), live(MODE_NOMINAL, long_reason))
+    process_events()
+    bar = window.calibration_warning_bar
+    hint = assert_fits_the_screen(window)
+    # The radar plot gives the height of the bar: the minimum of the window stays.
+    assert hint == without
+    assert window.radar_plot.isVisible() and window.radar_plot.height() >= RADAR_LOWEST
+    assert bar.isVisible() and bar.height() >= bar.minimumSizeHint().height()
+    corner = bar.mapTo(window, QPoint(bar.width(), bar.height()))
+    assert window.rect().contains(corner - QPoint(1, 1))
+    window.resize(hint)
+    process_events()
+    assert bar.reason_label.is_elided() and bar.reason_label.text() == long_reason
+    assert long_reason in bar.reason_label.tooltip_text()
+    rig.emit(live(MODE_FULL))  # hidden: the bar takes no space
+    assert not bar.isVisible() and window.minimumSizeHint() == without
+    assert window.radar_plot.minimumHeight() == window.radar_min_height
+
+
+def test_the_window_fits_the_screen_with_the_warning(rig: UiRig) -> None:
+    assert_the_window_fits_with_the_warning(rig)
+
+
+def test_the_window_fits_with_the_warning_without_fonts(tmp_path: Path) -> None:
+    """Each character is a box of 1 em, as on the Windows runner (tests/fit_without_fonts.py)."""
+    (tmp_path / "fonts").mkdir()
+    conf = tmp_path / "fonts.conf"
+    text = NO_FONTS_CONF.format(fonts=tmp_path / "fonts", cache=tmp_path / "cache")
+    conf.write_text(text, encoding="utf-8", newline="\n")
+    (tmp_path / "rig").mkdir()
+    env = {**os.environ, "FONTCONFIG_FILE": str(conf), "QT_QPA_PLATFORM": "offscreen"}
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), str(tmp_path / "rig")],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+if __name__ == "__main__":  # the child process of the test above
+    assert font_boxes()[0], "this process has fonts"
+    with UiRig(Path(sys.argv[1])) as child_rig:
+        assert_the_window_fits_with_the_warning(child_rig)
+        print("FITS:", child_rig.window.minimumSizeHint())
