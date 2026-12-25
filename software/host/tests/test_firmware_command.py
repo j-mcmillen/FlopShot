@@ -110,7 +110,7 @@ def test_the_user_sees_the_change_and_can_say_no(firmware: Path, server: SimServ
         transport_factory=lambda: TcpTransport("127.0.0.1", server.port), timing=FAST,
     )  # fmt: skip
     assert code == 6 and flasher.writes == []
-    assert "Change: firmware 0.6.1-sim to firmware 0.7.0." in lines
+    assert "Change: firmware 0.7.0-sim to firmware 0.7.0." in lines
     assert any("SIMULATED" in ln for ln in lines)
     assert questions and "0.7.0" in questions[0]
     assert "stop" not in " ".join(server.controller.lines_received)
@@ -213,7 +213,7 @@ def test_the_command_refuses_an_armed_controller(firmware: Path, server: SimServ
     [
         ({"fail": FlashError(FlashFailure.NO_CHIP_ANSWER, log=("a", "b"))}, 1),
         ({"reported_fw": "0.6.0"}, 4),
-        ({"reported_proto": 5}, 5),
+        ({"reported_proto": 99}, 5),  # a protocol that no firmware has
     ],
 )
 def test_each_outcome_has_its_exit_code(
