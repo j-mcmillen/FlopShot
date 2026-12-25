@@ -1,0 +1,82 @@
+name: Capture app wheel
+
+# Builds the wheel of the capture app and compares its files with the files of src/flopshot that git
+# tracks: a missing file (also a data file) and an extra file are errors. Then it installs the wheel
+# in an empty environment out of the checkout and tests that it starts: each command with --help,
+# the import of each module, the load of the window code, and a short session with the simulated
+# controller and no screen (issue #430). The imports find a package that is not in the dependencies,
+# but not an import in a function that no step calls. The other checks (host.yml) run the app from
+# the checkout: they find none of these faults. A person can run the same check:
+# software/host/README.md, section "The check of the wheel in CI".
+
+on:
+  pull_request:
+    paths:
+      - "software/host/**"
+      - ".github/workflows/host-wheel.yml"
+  push:
+    branches: [main]
+    paths:
+      - "software/host/**"
+      - ".github/workflows/host-wheel.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# As in host.yml: a later push to the same pull request cancels the run of the earlier push. Each
+# other run has its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  wheel:
+    name: Wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows is the system of the capture computer. Linux costs little and finds a fault that
+        # depends on the system.
+        os: [windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        # Also on Windows (Git Bash): the same commands for the two systems.
+        shell: bash
+        working-directory: software/host
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Libraries of Qt and OpenCV (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libdbus-1-3 libegl1 libfontconfig1 libgl1 libglib2.0-0t64 libxkbcommon0
+      - name: Build the wheel
+        id: build
+        # uv makes the wheel from the source distribution, not from the checkout. There is no git
+        # there: the build hook gets the commit from FLOPSHOT_BUILD_COMMIT. For a pull request, this
+        # is the merge commit.
+        run: |
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          FLOPSHOT_BUILD_COMMIT="$commit" uv build --out-dir dist
+          uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt \
+            --output-file dist/requirements.txt
+          ls -l dist
+      - name: Install it in an empty environment and test it
+        # The Python version of the project (pyproject.toml, requires-python), not its environment.
+        env:
+          COMMIT: ${{ steps.build.outputs.commit }}
+        run: >-
+          uv run --no-project --python 3.13 python tools/wheel_smoke.py dist/*.whl
+          --requirements dist/requirements.txt
+          --source src/flopshot
+          --work "$RUNNER_TEMP/wheel-smoke"
+          --expect-commit "$COMMIT"
+          --require-commit
