@@ -23,7 +23,7 @@ from flopshot.output.integration import OpenGolfSimConfig
 from flopshot.storage import reference as ref
 from flopshot.storage.reference import MEASURED, Device, ReferenceSettings, ReferenceValue
 from flopshot.storage.session import Session
-from flopshot.storage.writer import StorageWriter
+from flopshot.storage.writer import StorageWriter, WriteResult
 
 UTC = "2026-12-27T15:04:05.000000Z"
 
@@ -153,6 +153,176 @@ def test_undo_applies_to_the_record_of_the_last_change_not_to_the_last_record(ri
     assert stored(first).history == history
 
 
+def refused(rig: Rig, text: str) -> None:
+    """The last change was refused with this text."""
+    assert not changes(rig)[-1].ok and text in changes(rig)[-1].text
+
+
+def test_undo_after_an_entry_without_a_change(rig: Rig) -> None:
+    """The entry that changed nothing is not the last change (review R1)."""
+    first, second = shoot(rig), shoot(rig, 2)
+    rig.core.handle(cmd.EnterReference(speed(100.0), number=1))
+    rig.core.handle(cmd.EnterReference(speed(110.0), number=2))
+    rig.written()
+    rig.core.handle(cmd.EnterReference(speed(100.0), number=1))
+    rig.core.handle(cmd.UndoReference())
+    rig.written()
+    assert ball_speed(stored(first)) == 100.0 and stored(second).state.reading == ref.NONE
+    rig.core.handle(cmd.UndoReference())  # the redo
+    rig.written()
+    assert ball_speed(stored(first)) == 100.0 and ball_speed(stored(second)) == 110.0
+
+
+def test_undo_after_a_failed_write_changes_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = shoot(rig), shoot(rig, 2)
+    rig.core.handle(cmd.EnterReference(speed(100.0), number=1))
+    rig.written()
+    for number in (1, 2):  # the same record, and a different record
+        with monkeypatch.context() as patch:
+            patch.setattr(ref, "write_json_atomic", disk_full)
+            rig.core.handle(cmd.EnterReference(speed(101.0), number=number))
+            rig.written()
+        rig.core.handle(cmd.UndoReference())
+        rig.written()
+        refused(rig, f"(record {number}) was not written")
+    assert ball_speed(stored(first)) == 100.0 and len(stored(first).history) == 1
+    assert not (second / "reference.json").exists()
+
+
+def test_an_undo_that_was_not_written_can_be_done_again(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = shoot(rig)
+    rig.core.handle(cmd.EnterReference(speed(100.0)))
+    rig.core.handle(cmd.EnterReference(speed(101.0)))
+    rig.written()
+    with monkeypatch.context() as patch:
+        patch.setattr(ref, "write_json_atomic", disk_full)
+        rig.core.handle(cmd.UndoReference())
+        rig.core.handle(cmd.UndoReference())
+        rig.written()
+    assert ball_speed(stored(folder)) == 101.0
+    for value in (100.0, 101.0):  # the undo, then the redo
+        rig.core.handle(cmd.UndoReference())
+        rig.written()
+        assert ball_speed(stored(folder)) == value
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_undo_does_not_undo_a_change_of_the_shot_browser(
+    rig: Rig, known: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``known`` False: the core does not know the content of the file (a write failed)."""
+    folder = shoot(rig)
+    rig.core.handle(cmd.EnterReference(speed(100.0)))
+    rig.written()
+    rig.core.handle(edit(rig, browser_values(stored(folder), 120.0)))
+    rig.written()
+    if not known:
+        with monkeypatch.context() as patch:
+            patch.setattr(ref, "write_json_atomic", disk_full)
+            rig.core.handle(edit(rig, browser_values(stored(folder), 130.0)))
+            rig.written()
+    rig.core.handle(cmd.UndoReference())
+    rig.written()
+    refused(rig, "for example in the shot browser")
+    assert ball_speed(stored(folder)) == 120.0 and len(stored(folder).history) == 2
+
+
+def test_undo_only_for_the_record_that_the_panel_shows(rig: Rig) -> None:
+    first, _ = shoot(rig), shoot(rig, 2)
+    rig.core.handle(cmd.EnterReference(speed(100.0), number=1))
+    rig.core.handle(cmd.UndoReference(3, number=2))
+    refused(rig, "is of record 1")
+    rig.core.handle(cmd.UndoReference(4, number=1))
+    rig.written()
+    assert stored(first).state.reading == ref.NONE
+
+
+def test_undo_of_two_records(rig: Rig) -> None:
+    """Only the last change: a second undo is the redo, not the undo of the change before."""
+    first, second = shoot(rig), shoot(rig, 2)
+    rig.core.handle(cmd.EnterReference(speed(100.0), number=1))
+    rig.core.handle(cmd.EnterReference(speed(110.0), number=2))
+    rig.core.handle(cmd.UndoReference())
+    rig.written()
+    assert ball_speed(stored(first)) == 100.0 and stored(second).state.reading == ref.NONE
+    rig.core.handle(cmd.UndoReference())
+    rig.written()
+    assert ball_speed(stored(first)) == 100.0 and ball_speed(stored(second)) == 110.0
+
+
+def test_undo_when_the_state_was_not_known(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The changes after a failed write read the file first: their undo operates too."""
+    folder = shoot(rig)
+    with monkeypatch.context() as patch:
+        patch.setattr(ref, "write_json_atomic", disk_full)
+        rig.core.handle(cmd.EnterReference(speed(99.0)))
+        rig.written()
+    rig.core.handle(cmd.EnterReference(speed(100.0)))
+    rig.core.handle(cmd.EnterReference(speed(100.0), 7))  # changes nothing
+    rig.core.handle(cmd.UndoReference(8))
+    rig.written()
+    refused(rig, "changed nothing")
+    rig.core.handle(cmd.UndoReference())
+    rig.written()
+    assert stored(folder).state.reading == ref.NONE
+
+
+def fail_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the first write fails."""
+    real, calls = ref.write_json_atomic, []
+
+    def write(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args)
+        if len(calls) == 1:
+            raise OSError("full")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ref, "write_json_atomic", write)
+
+
+def test_the_entries_after_a_failed_write_have_the_correct_reason(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review R10: one warning, and a later entry is written."""
+    folder = shoot(rig)
+    fail_first(monkeypatch)
+    for n in (1, 2, 3):
+        rig.core.handle(cmd.EnterReference(speed(100.0 + n), n))
+    rig.written()
+    assert rig.messages("warning") == [
+        "The reference data of record 1 was not written: full. The 2 changes after it were not "
+        "written either."
+    ]
+    failed = [c for c in changes(rig) if not c.queued]
+    assert [(c.request, c.ok) for c in failed] == [(1, False), (2, False), (3, False)]
+    assert all("full" in c.text for c in failed)
+    assert rig.of(out.ReferenceCount)[-1].with_data == 0
+    rig.core.handle(cmd.EnterReference(speed(104.0), 4))
+    rig.core.handle(cmd.EnterReference(speed(105.0), 5))
+    rig.written()
+    assert ball_speed(stored(folder)) == 105.0 and len(stored(folder).history) == 2
+    assert len(rig.messages("warning")) == 1
+
+
+def test_one_warning_at_the_session_end_for_the_entries_after_a_failed_write(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shoot(rig)
+    for n in (1, 2):
+        rig.core.put(cmd.EnterReference(speed(100.0 + n), n))
+    rig.core.end_session()
+    fail_first(monkeypatch)
+    rig.writer.flush()
+    assert rig.core.reference.unwritten() == [
+        "The reference data of record 1 was not written: full. The change after it was not "
+        "written either."
+    ]
+
+
 def test_the_same_values_again_are_no_change(rig: Rig) -> None:
     folder = shoot(rig)
     rig.core.handle(cmd.EnterReference(speed(100.0)))
@@ -231,9 +401,19 @@ def test_a_record_that_is_never_written_gives_a_warning(
     rig.at(9.0)
     failed = [c for c in changes(rig) if c.request == 3][-1]
     assert not failed.ok
+    count = rig.of(out.ReferenceCount)[-1]
+    assert (count.with_data, count.records) == (0, 1)
     assert any("The reference data of record 1 was not" in m for m in rig.messages("warning"))
     rig.core.handle(cmd.EnterReference(speed(100.0), 4))
     assert "was not written: it cannot have reference data" in rig.messages("warning")[-1]
+
+
+def test_a_record_whose_write_failed_is_not_in_the_count(rig: Rig) -> None:
+    shoot(rig, 1)
+    shoot(rig, 2)
+    assert rig.of(out.ReferenceCount)[-1].records == 2
+    rig.core.handle(WriteResult("shot", 2, False, None, "the disk is full (test)", 0.1))
+    assert rig.of(out.ReferenceCount)[-1].records == 1
 
 
 def drain(rig: Rig) -> None:
@@ -401,6 +581,24 @@ def test_an_entry_in_the_queue_at_the_session_end_is_written(rig: Rig) -> None:
     assert ball_speed(stored(folder)) == 101.0 and len(stored(folder).history) == 2
     assert isinstance(stale.done.exception(0), ref.ConflictError)
     assert len(rig.core.reference.unwritten()) == 1  # the app tells it at the end
+
+
+def test_a_change_of_the_mode_in_the_queue_at_the_session_end_is_written(rig: Rig) -> None:
+    rig.core.put(cmd.SetMode("opengolfsim"))
+    rig.core.end_session()
+    finish_session(rig.writer, rig.session)
+    assert session_settings(rig)["mode"] == "opengolfsim"
+
+
+def test_an_entry_that_waits_for_a_record_at_the_end_is_told(rig: Rig) -> None:
+    rig.feed(rig.lines(1, 5.0), at_s=5.2)  # the record waits for its frames
+    rig.core.handle(cmd.EnterReference(speed(100.0), 1))
+    rig.core.reference.end()  # the last step of the session end, and the record did not go out
+    assert rig.messages("warning")[-1] == (
+        "The reference data of record 1 was not written: the record was not written: the session "
+        "ended."
+    )
+    assert changes(rig)[-1].request == 1 and not changes(rig)[-1].ok
 
 
 def test_a_change_after_the_session_end_is_refused(rig: Rig) -> None:
@@ -585,6 +783,18 @@ def test_the_new_commands_send_nothing_to_the_controller(rig: Rig) -> None:
 
 
 # ---------------------------------------------------------------- CaptureApp and the runner
+
+
+def test_the_app_tells_the_entries_that_were_not_written_after_the_end(
+    tmp_path: Path, sim_setup: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from integration_rig import start_app
+
+    app, _ = start_app(tmp_path, sim_setup)
+    assert app.core is not None
+    monkeypatch.setattr(app.core.reference, "unwritten", lambda: ["record 1 (test)"])
+    app.end()
+    assert "record 1 (test)" in app.end_errors
 
 
 def test_the_app_writes_the_mode_and_the_settings_at_the_start(tmp_path: Path) -> None:

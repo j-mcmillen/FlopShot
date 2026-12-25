@@ -193,6 +193,7 @@ def test_a_different_program_changed_the_file(case: BrowserCase, session: Path) 
     assert panel.message.text() == edit.CONFLICT_TEXT.format(number=1)
     assert stored(folder).state.reading == ref.NO_READING
     assert panel.reading.text() == "no reading"  # the browser read the file again
+    assert panel.fields.edits["ball_speed"].text() == ""  # and shows the new data
     # A damaged file is not replaced.
     (folder / "reference.json").write_text("{", "utf-8")
     case.window.read_again()
@@ -210,6 +211,46 @@ def test_a_session_that_another_app_has_open(case: BrowserCase, session: Path) -
     finally:
         lock.release()
     assert not (session / "records" / "0001_shot" / "reference.json").exists()
+
+
+def typed(case: BrowserCase) -> dict[str, str]:
+    case.type_text("spin_rate", "7000")
+    case.type_text("ball_speed", "200")
+    case.press("ball_speed", KEY.Key_Return)
+    return case.panel.fields.texts()
+
+
+TYPED = {"spin_rate": "7000", "ball_speed": "200"}
+
+
+def test_a_refused_write_keeps_the_typed_values(case: BrowserCase, session: Path) -> None:
+    """Review R3: another app has the session open. The user pushes Save again later."""
+    case.select(1)
+    lock = SessionLock.acquire(session)
+    try:
+        assert typed(case) == TYPED
+        assert "The reference data was not changed" in case.panel.message.text()
+    finally:
+        lock.release()
+    case.panel.save_button.click()
+    case.wait()
+    state = stored(session / "records" / "0001_shot").state
+    assert {k: v.value for k, v in state.values.items()} == {"spin_rate": 7000, "ball_speed": 200}
+
+
+def test_a_failed_write_keeps_the_typed_values(
+    case: BrowserCase, session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_args: Any) -> None:
+        raise OSError("full")
+
+    case.select(1)
+    with monkeypatch.context() as patch:
+        patch.setattr(ref, "write_json_atomic", full)
+        assert typed(case) == TYPED
+        assert "full" in case.panel.message.text()
+    case.press("ball_speed", KEY.Key_Return)
+    assert stored(session / "records" / "0001_shot").state.values["spin_rate"].value == 7000
 
 
 def test_only_one_record_can_change(case: BrowserCase) -> None:
@@ -306,6 +347,7 @@ def test_a_change_after_the_session_end_is_told(running: BrowserCase) -> None:
     running.type_text("ball_speed", "125")
     running.press("ball_speed", KEY.Key_Return)
     assert ENDED_TEXT in running.panel.message.text()
+    assert running.panel.fields.edits["ball_speed"].text() == "125"  # nothing is lost
     assert not (proxy.rig.session.records_dir / "0001_shot" / "reference.json").exists()
 
 

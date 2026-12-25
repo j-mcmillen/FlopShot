@@ -9,6 +9,11 @@ The manager keeps the newest expected ``Reference`` of each record that it chang
 It makes each command from this state and sets the new state at once. Thus two changes of one
 record in a short time are both written, in order, without a conflict. When a write fails, the
 manager forgets the state of that record: the next change reads the file in the writer thread.
+The changes that were made from the state that was not written are lost with it: the user gets
+one warning for all of them, with the reason of the first one.
+
+``UndoReference`` undoes only the last change of the reference panel, and only while it is the
+last entry of the history of its record.
 
 A record that is still open (it waits for its frames or its dump) keeps its changes here. The
 core gives them to the storage writer directly after the record. Each accepted change gives the
@@ -22,7 +27,7 @@ import dataclasses
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +61,8 @@ OUTPUT_OFF_TEXT = (
 )
 NO_RECORD_TEXT = "Reference data: there is no record yet."
 ENDED_TEXT = "The session ended. The reference data was not changed. Do the change again."
+
+NOTHING_TO_UNDO_TEXT = "Reference data: there is no change of this run of the app to undo."
 
 _TASK_NAME = re.compile(rf"{re.escape(ref.REFERENCE_FILE)} of record (\d+)\b")
 
@@ -98,7 +105,8 @@ class _Change:
     """One change of the reference data of one record, until its result is known.
 
     ``command`` None: the state of the record is not known; ``make`` makes the command in the
-    writer thread, from the file. ``advanced``: the change set the expected state."""
+    writer thread, from the file. ``advanced``: the change set the expected state. ``lost``: the
+    reason of an earlier change that was not written; this change cannot be written either."""
 
     number: int
     kind: str
@@ -108,6 +116,13 @@ class _Change:
     advanced: bool = False
     done: Future[Any] | None = None
     future: Future[Any] | None = None
+    lost: str | None = None
+    # For the undo of the reference panel:
+    undo: bool = False
+    previous: _Change | None = None  # the change of the panel before it
+    mark: tuple[int, str, str] | None = None  # its history entry (``_mark``), when it is known
+    unchanged: bool = False  # the file had the same data: no history entry
+    failed: bool = False
 
 
 class ReferenceManager:
@@ -124,7 +139,7 @@ class ReferenceManager:
         self._states: dict[int, Reference | None] = {}
         self._waiting: dict[int, list[_Change]] = {}  # the record is still open
         self._flights: dict[int, list[_Change]] = {}  # given to the writer, no result yet
-        self.last_change: int | None = None  # the record of the last change of the main window
+        self._last_change: _Change | None = None  # of the main window
         self._records: set[int] = set()
         self._with_data: set[int] = set()
 
@@ -221,25 +236,50 @@ class ReferenceManager:
                 ball=settings.ball,
             )
 
-        if self._change(number, entry.kind, make, c.request):
-            self.last_change = number
+        self._change(_Change(number, entry.kind, c.request, make))
 
     def undo(self, c: cmd.UndoReference) -> None:
-        """Undo the last change of the record that the main window changed last. A second undo
-        is the redo."""
-        number = self.last_change
-        entry = None if number is None else self.host.labels.get(number)
-        if number is None or entry is None:
-            text = "Reference data: there is no change of this run of the app to undo."
-            self._refuse(number, "", c.request, text)
+        """Undo the last change of the main window. A second undo is the redo."""
+        target = self._undo_target()
+        number = c.number if target is None else target.number
+        problem = None
+        if target is None or self.host.labels.get(target.number) is None:
+            problem = NOTHING_TO_UNDO_TEXT
+        elif c.number is not None and c.number != target.number:
+            problem = (
+                f"Nothing to undo for record {c.number}: the last change of the reference panel is "
+                f"of record {target.number}. Use the shot browser to change that record."
+            )
+        elif target.failed:
+            problem = (
+                f"Nothing to undo: the last change of the reference panel (record {number}) was "
+                "not written. The data in the file did not change."
+            )
+        if target is None or problem is not None:
+            self._refuse(number, "", c.request, problem or NOTHING_TO_UNDO_TEXT)
             return
         utc = self.host.utc_text()
-        self._change(
-            number,
-            entry.kind,
-            lambda reference: ref.undo(reference, utc=utc, history_source=MANUAL),
-            c.request,
-        )
+
+        def make(reference: Reference) -> Command:
+            # Also in the writer thread, after the change before it.
+            if target.unchanged:
+                raise LookupError("the last entry changed nothing. Push Undo again.")
+            if target.mark is None or _mark(reference) != target.mark:
+                raise LookupError(
+                    "nothing to undo: the data changed after the last change of the reference "
+                    "panel (for example in the shot browser). Use the undo of the shot browser."
+                )
+            return ref.undo(reference, utc=utc, history_source=MANUAL)
+
+        self._change(_Change(target.number, target.kind, c.request, make, undo=True))
+
+    def _undo_target(self) -> _Change | None:
+        """The last change of the main window. An entry that changed nothing, and an undo that
+        was not written, do not count."""
+        change = self._last_change
+        while change is not None and (change.unchanged or (change.failed and change.undo)):
+            change = change.previous
+        return change
 
     def edit(self, c: cmd.EditRecordReference) -> None:
         """The shot browser changed the reference data of a record of this session. The browser
@@ -280,11 +320,15 @@ class ReferenceManager:
     def record_given(self, number: int, problem: str | None = None) -> None:
         """The core gave the record to the storage writer: its changes follow it. ``problem``:
         the writer did not take the record."""
-        for change in self._waiting.pop(number, []):
-            if problem is None:
+        waiting = self._waiting.pop(number, [])
+        if problem is None:
+            for change in waiting:
                 self._submit(change)
-            else:
-                self._failed(change, f"the record was not written: {problem}")
+        elif waiting:
+            first, *others = waiting
+            self._failed(first, f"the record was not written: {problem}", others)
+            for change in others:
+                self._failed(change, problem)
 
     def record_written(self, number: int, ok: bool) -> None:
         if not ok:
@@ -311,7 +355,9 @@ class ReferenceManager:
                 self._states[number] = result.value
             self._written(change, result.value)
         else:
-            self._failed(change, _reason(change, result.error))
+            # The changes that were made from the state of this one cannot be written.
+            others = [c for c in flights if c.advanced and c.lost is None]
+            self._failed(change, _reason(change, result.error), others)
         return True
 
     def end(self) -> None:
@@ -325,12 +371,25 @@ class ReferenceManager:
         result did not reach the core (it had ended)."""
         texts = []
         for number, flights in self._flights.items():
+            reason, others = None, 0  # of the first change that was not written
             for change in flights:
                 future = change.future
+                if change.lost is not None:
+                    continue  # it is in the warning of an earlier change
                 if future is None or not future.done():
-                    texts.append(_not_written_text(number, "the storage writer did not write it"))
+                    problem = "the storage writer did not write it"
                 elif (exc := future.exception()) is not None:
-                    texts.append(_not_written_text(number, str(exc)))
+                    problem = str(exc)
+                else:
+                    continue
+                if reason is None:
+                    reason = problem
+                elif change.advanced:
+                    others += 1
+                else:
+                    texts.append(_not_written_text(number, problem))
+            if reason is not None:
+                texts.append(_not_written_text(number, reason, others))
         return texts
 
     def refuse_after_end(
@@ -352,33 +411,32 @@ class ReferenceManager:
             return self._states[number]
         return ref.EMPTY if self.host.labels.get(number) is not None else None
 
-    def _change(
-        self, number: int, kind: str, make: Callable[[Reference], Command], request: int
-    ) -> bool:
-        """A change of the main window. True: accepted (also when it changes nothing)."""
-        change = _Change(number, kind, request, make)
+    def _change(self, change: _Change) -> None:
+        """A change of the main window. When it changes something, it is the last change."""
+        number, kind, request = change.number, change.kind, change.request
         known = self._known(number)
         expected: Reference | None = None
         entry = self.host.labels.get(number)
         if entry is not None and entry.state == FAILED:
             text = f"record {number} was not written: it cannot have reference data."
             self._refuse(number, kind, request, text)
-            return False
+            return
         if known is not None:
             try:
-                change.command = make(known)
+                change.command = change.make(known)
                 expected = ref.apply_command(known, change.command)
             except Exception as exc:  # a bad value, nothing to undo
                 self._refuse(number, kind, request, f"Reference data of record {number}: {exc}")
-                return False
+                return
             if expected is known:
                 text = f"record {number}: the reference data did not change"
                 self._emit(change, known, True, False, text)
-                return True
+                return
             self._states[number] = expected
             change.advanced = True
+            change.mark = _mark(expected)
+        change.previous, self._last_change = self._last_change, change
         self._accept(change, expected)
-        return True
 
     def _accept(self, change: _Change, expected: Reference | None) -> None:
         number = change.number
@@ -417,6 +475,8 @@ class ReferenceManager:
             try:
                 current = ref.read_reference(folder).reference
                 new = ref.write_command(folder, change.make(current))
+                change.mark = _mark(new)
+                change.unchanged = len(new.history) == len(current.history)
             except Exception as exc:
                 future.set_exception(exc)
                 raise
@@ -428,6 +488,8 @@ class ReferenceManager:
 
     def _written(self, change: _Change, reference: Reference) -> None:
         number = change.number
+        if not change.unchanged:
+            change.previous = None
         if ref.has_data(reference):
             self._with_data.add(number)
         else:
@@ -435,13 +497,18 @@ class ReferenceManager:
         self._emit(change, reference, True, False, f"record {number}: reference data written")
         self._emit_count()
 
-    def _failed(self, change: _Change, reason: str) -> None:
+    def _failed(self, change: _Change, reason: str, others: Sequence[_Change] = ()) -> None:
+        """``others``: the changes that are lost with this one. Its warning tells them too."""
+        change.failed = True
         if change.advanced:
             self._states[change.number] = None  # the next change reads the file first
-        text = _not_written_text(change.number, reason)
+        for other in others:
+            other.lost = reason
+        text = _not_written_text(change.number, change.lost or reason, len(others))
         if change.done is not None:
             _set_exception(change.done, RuntimeError(text))
-        self.host.warn(SOURCE, text)
+        if change.lost is None:
+            self.host.warn(SOURCE, text)
         self._emit(change, None, False, False, text)
 
     def _refuse(self, number: int | None, kind: str, request: int, text: str) -> None:
@@ -491,8 +558,21 @@ def _check_values(values: Any) -> None:
         raise ValueError("the values are not reference values")
 
 
-def _not_written_text(number: int, reason: str) -> str:
-    return f"The reference data of record {number} was not written: {reason.rstrip('.')}."
+def _mark(reference: Reference) -> tuple[int, str, str] | None:
+    """The last history entry: its position, its time and its source."""
+    if not reference.history:
+        return None
+    last = reference.history[-1]
+    return len(reference.history), last.utc, last.source
+
+
+def _not_written_text(number: int, reason: str, others: int = 0) -> str:
+    """``others``: the later changes of the record that are lost too."""
+    text = f"The reference data of record {number} was not written: {reason.rstrip('.')}."
+    if others:
+        what = "change" if others == 1 else f"{others} changes"
+        text += f" The {what} after it {'was' if others == 1 else 'were'} not written either."
+    return text
 
 
 def _reason(change: _Change, error: str | None) -> str:

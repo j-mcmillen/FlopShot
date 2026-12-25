@@ -30,7 +30,7 @@ from flopshot.core.app import CaptureApp, SessionParams
 from flopshot.core.outputs import OpenGolfSimStatus
 from flopshot.link.transport import TcpTransport
 from flopshot.output.integration import OpenGolfSimBridge, OpenGolfSimShotOutcome
-from flopshot.output.opengolfsim import OpenGolfSimShot
+from flopshot.output.opengolfsim import OpenGolfSimShot, SendKind, SendResult
 from flopshot.output.shotvalues import NOTE_HLA_ZERO, NOTE_SPIN_MODEL
 from flopshot.runner.simulate import SimSetup
 from flopshot.ui import opengolfsim_settings as ogs
@@ -333,17 +333,20 @@ def test_the_test_shot_goes_only_while_connected_and_its_values_are_shown(rig: U
     assert tab.result.text() == "carry 212.2, total 230.6, lateral 0"
 
 
+#: The result of a shot that OpenGolfSim answers with its echo.
+ECHOED = SendResult(SendKind.SENT, "sent: shot echoed", "shot echoed")
+
+
 def outcome(
     shot: OpenGolfSimShot,
     record: int | None,
     notes: tuple[str, ...] = (),
     *,
-    sent: bool = True,
-    text: str = "sent: shot echoed",
+    result: SendResult = ECHOED,
     test_number: int = 0,
 ) -> OpenGolfSimShotOutcome:
     """An ``OpenGolfSimShotOutcome`` as the bridge gives it."""
-    return OpenGolfSimShotOutcome(shot, record, notes, sent, text, test_number)
+    return OpenGolfSimShotOutcome(shot, record, notes, result, test_number)
 
 
 def test_a_sent_record_shows_the_values_and_the_notes_of_that_shot(rig: UiRig) -> None:
@@ -387,9 +390,9 @@ class HeldOutput:
     def close(self, timeout_s: float | None = None) -> bool:
         return True
 
-    def deliver(self, text: str = "sent: shot echoed") -> None:
+    def deliver(self, result: SendResult = ECHOED) -> None:
         token, _shot = self.shots.pop(0)
-        self.on_shot_status(token, text)
+        self.on_shot_status(token, result)
 
 
 def bridge_for_tab(rig: UiRig) -> tuple[OpenGolfSimBridge, list[HeldOutput]]:
@@ -461,6 +464,43 @@ def test_last_shot_sent_shows_what_went_after_a_change_of_the_settings_or_the_fi
         assert tab.last_shot.text() == text
     finally:
         bridge.close()
+
+
+@pytest.mark.parametrize(
+    ("result", "answer", "notice"),
+    [
+        (ECHOED, "shot echoed", "Test shot sent. OpenGolfSim: shot echoed."),
+        (
+            SendResult(SendKind.SENT, "sent: Shot received.", "Shot received."),
+            "Shot received",
+            "Test shot sent. OpenGolfSim: Shot received.",
+        ),
+        (
+            SendResult(SendKind.SENT, "sent (no acknowledgement)", "no acknowledgement"),
+            "no acknowledgement",
+            "Test shot sent. OpenGolfSim: no acknowledgement.",
+        ),
+        # The text starts as the text of a sent shot: the kind decides, not the text.
+        (
+            SendResult(SendKind.REFUSED, "sent: a text of the server"),
+            "",
+            "Test shot not sent: sent: a text of the server.",
+        ),
+        (
+            SendResult(SendKind.NOT_SENT, "send failed (not sent): timed out"),
+            "",
+            "Test shot not sent: send failed (not sent): timed out.",
+        ),
+    ],
+)
+def test_the_tab_reads_the_answer_from_the_result_of_the_send(
+    result: SendResult, answer: str, notice: str
+) -> None:
+    assert ogs.answer_of(result) == answer
+    assert ogs.result_of_test_shot(outcome(ogs.TEST_SHOT, None, result=result)) == notice
+    if result.sent:
+        text = ogs.shot_text(outcome(ogs.TEST_SHOT, None, result=result))
+        assert text.endswith(f" OpenGolfSim: {answer}.")
 
 
 def test_a_refused_shot_shows_its_reason(rig: UiRig) -> None:
@@ -578,9 +618,8 @@ def test_the_texts_of_the_status_area_are_cleared_at_a_new_session(rig: UiRig) -
     assert tab.result.text() == "none yet"
     assert tab.notice.text() == ""
     # The new output counts its test shots from 1 again: its first outcome is shown.
-    failed = outcome(
-        ogs.TEST_SHOT, None, sent=False, text="send failed (not sent): timed out", test_number=1
-    )
+    timed_out = SendResult(SendKind.NOT_SENT, "send failed (not sent): timed out")
+    failed = outcome(ogs.TEST_SHOT, None, result=timed_out, test_number=1)
     rig.emit(status("error", last_test_shot=failed))
     assert tab.notice.text() == "Test shot not sent: send failed (not sent): timed out."
     assert tab.last_shot.text() == "No shot sent yet."  # a shot that did not go is not "sent"

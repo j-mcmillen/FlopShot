@@ -13,8 +13,9 @@ With ``player`` (a ``flopshot.sim.play.SessionPlayer``, task V2-T7) the simulate
 plays the records of a synthetic session, and the test cameras give the frames of that
 session (``PlayedImages``): the stored image of the record at the camera trigger of each
 played shot, and the watch frames that the player made from ``truth.json``. The calibration
-frames of the player come at ``SimSetup.trigger_calibration`` (an interface for Vision 3: the
-app has no session calibration yet).
+frames of the player come at ``SimSetup.trigger_calibration``. This trigger is only an
+interface: no part of the app calls it, thus the session calibration of the app does not get
+these frames.
 """
 
 from __future__ import annotations

@@ -15,6 +15,7 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from types import MappingProxyType
 
 from flopshot.storage import reference as ref
@@ -159,16 +160,20 @@ def _short_number(value: float) -> str:
     return f"{value:.1f}" if abs(value) < 10 and not value.is_integer() else f"{value:.0f}"
 
 
+def number_text(number: float) -> str:
+    """The shortest decimal text of a number, without an exponent (``parse_field`` accepts it
+    and gives the same number)."""
+    text = format(Decimal(repr(number)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
 def value_text(value: ReferenceValue, *, with_unit: bool = False) -> str:
     """The value as the user types it (``parse_field`` gives the same number and side), or with
     its unit for a text of a window."""
     number = value.value
-    if isinstance(number, str):
-        text = number
-    else:
-        text = repr(number)
-        if isinstance(number, float) and number.is_integer() and abs(number) < 1e15:
-            text = str(int(number))
+    text = number if isinstance(number, str) else number_text(number)
     unit = unit_text(value.unit) if with_unit else ""
     text += unit if unit in ("", "°") else f" {unit}"
     return text if value.side is None else f"{text} {value.side}"

@@ -34,6 +34,7 @@ flopshot-record = "flopshot.runner.cli:main"
 flopshot-opengolfsim-test = "flopshot.output.cli:main"
 flopshot-opengolfsim-send = "flopshot.output.session_send:main"
 flopshot-compare = "flopshot.dataset.comparison:main"
+flopshot-triage = "flopshot.triage.cli:main"
 flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
 flopshot-benchmark-v4 = "flopshot.benchmark.vision4_cli:main"
@@ -42,6 +43,11 @@ flopshot-analyse = "flopshot.analysis.cli:main"
 flopshot-calibrate = "flopshot.calibration.cli:main"
 flopshot-compare-reference = "flopshot.dataset.reference_comparison:main"
 flopshot-firmware-update = "flopshot.firmware.cli:main"
+flopshot-radar-bench = "flopshot.radarbench.cli:main"
+
+[project.gui-scripts]
+# The capture app with no terminal (Windows, issue #422): the same options as flopshot.
+flopshot-app = "flopshot.gui:main"
 
 [dependency-groups]
 dev = [

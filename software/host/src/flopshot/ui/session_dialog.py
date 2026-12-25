@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -26,12 +27,14 @@ from PySide6.QtWidgets import (
 from flopshot.core.app import SessionParams
 from flopshot.storage.model import SessionNotes
 from flopshot.ui import style
+from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.keys import BALL_TYPES
 from flopshot.ui.preferences import Preferences, split_list
 from flopshot.ui.reference_settings import ReferenceSettingsForm
 from flopshot.ui.status import MODE_TEXTS
 
 NONE_TEXT = "(none)"
+MIN_WIDTH_PX = 1000
 
 
 class SessionDialog(QDialog):
@@ -47,9 +50,9 @@ class SessionDialog(QDialog):
         mode). The user can change it."""
         super().__init__(parent)
         self.setWindowTitle("FlopShot: start a session")
-        self.setMinimumWidth(1000)
         self.data_root = data_root
         outer = QVBoxLayout(self)
+        outer.addStrut(MIN_WIDTH_PX)  # not setMinimumWidth: the texts can need more
         columns = QHBoxLayout()  # two columns: the window fits a 1366 x 768 screen
         outer.addLayout(columns)
         form = QFormLayout()
@@ -83,7 +86,9 @@ class SessionDialog(QDialog):
         form.addRow("Setup", self.setup_edit)
         form.addRow("Notes", self.text_edit)
         root = "default (%USERPROFILE%\\FlopShot\\data)" if data_root is None else str(data_root)
-        form.addRow("Data root", QLabel(root))
+        root_label = ElidedLabel(root)  # a long path does not make the window wider
+        root_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        form.addRow("Data root", root_label)
         right = QVBoxLayout()
         columns.addLayout(right, 1)
         self.mode_combo = QComboBox()

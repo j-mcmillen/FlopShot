@@ -149,6 +149,31 @@ def test_the_text_of_a_reading() -> None:
     assert entry.reading_text(None) == entry.reading_text(State()) == "no reference data"
 
 
+@pytest.mark.parametrize(
+    ("number", "text"),
+    [
+        (0.00001, "0.00001"),
+        (1.25e-7, "0.000000125"),
+        (317000000000000001.0, "317000000000000000"),
+        (1e22, "10000000000000000000000"),
+        (-2.5e-6, "-0.0000025"),
+        (125.0, "125"),
+        (-0.0, "0"),
+        (100, "100"),
+        (0.1, "0.1"),
+        (5e-324, None),
+        (1.7976931348623157e308, None),
+    ],
+)
+def test_the_text_of_a_stored_number_has_no_exponent(number: float, text: str | None) -> None:
+    """The user can type the shown text again (review R13)."""
+    value = ReferenceValue(number, "deg", MEASURED)
+    shown = entry.value_text(value)
+    assert "e" not in shown.lower() and (text is None or shown == text)
+    again = entry.parse_field("launch_direction", shown, UNITS)
+    assert again.error is None and again.value == value
+
+
 # ---------------------------------------------------------------- one entry
 
 

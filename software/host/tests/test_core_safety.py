@@ -34,7 +34,9 @@ from flopshot.link.protocol import dumps_record
 from flopshot.storage.reference import ReferenceSettings
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "flopshot"
-ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(ready|bench)\b|\bready\s+(auto|bench)\b", re.IGNORECASE)
+ARM_TEXT = re.compile(
+    r"^\s*(@\d+\s+)?(ready|bench)\b|\bready\s+(auto|bench|extend)\b", re.IGNORECASE
+)
 #: The firmware console commands that arm the strobe or fire the emitters (firmware main.c:
 #: ``arm``, ``arm bench``, ``flash``, ``flashtest``, ``hold``, ``selftest``). The firmware
 #: compares the command word with strcmp: lower case only.
@@ -88,6 +90,8 @@ def is_arm_command(line: str) -> bool:
         "READY 30",
         " ready bench 60",
         "ready auto 300",
+        "ready extend",
+        "ready extend 300",
         "bench",
         "@5 ready",
         "flash 3 12 1000",
@@ -119,8 +123,9 @@ def test_allowed_commands() -> None:
     rec = Recorder()
     link = SafeLink(rec)
     link.request("stop")
-    with pytest.raises(SafetyError):
-        link.request("ready 300")
+    for refused in ("ready 300", "ready extend 300"):
+        with pytest.raises(SafetyError):
+            link.request(refused)
     assert rec.sent == ["stop"]
 
 
@@ -704,9 +709,9 @@ def test_the_scan_finds_a_command_built_from_the_data_key(tmp_path: Path) -> Non
     ]
 
 
-def test_the_arm_manager_has_the_three_arm_commands() -> None:
+def test_the_arm_manager_has_the_four_arm_commands() -> None:
     texts = [t for _, t in _string_constants(ARM_MODULE)]
-    for prefix in ("ready ", "ready auto ", "ready bench "):
+    for prefix in ("ready ", "ready extend ", "ready auto ", "ready bench "):
         assert prefix in texts
     assert "ball present" in texts  # the gate command: only the arm manager has its text
     # The manager sends them only through its ArmLink: no other module makes one.
@@ -741,6 +746,15 @@ def test_the_arm_manager_has_the_three_arm_commands() -> None:
         ("ready 300", True),
         ("ready auto 300", True),
         ("ready bench 60", True),
+        ("ready extend 1", True),
+        ("ready extend 600", True),
+        ("ready extend 0", False),
+        ("ready extend 601", False),
+        ("ready extend", False),
+        ("ready extend 30 30", False),
+        ("ready extend bench 5", False),
+        ("ready extend auto", False),
+        ("ready Extend 30", False),
         ("  ready  600 ", True),
         ("ready 1", True),
         ("ready 0", False),
@@ -1175,7 +1189,7 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any, monkeypatch: pytest.Mo
     rig.run_jobs()
     _release_and_take_back(rig)  # not armed
     link: Any = rig.link
-    assert link.port_calls[-3:] == ["release", "resume", "reconnect"]
+    assert link.port_calls[-3:] == ["release", "reconnect", "resume"]
     assert link.port_calls.count("release") == 1  # the release while armed was refused
     rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "x"))
     rig.core.handle(cmd.EndSession())

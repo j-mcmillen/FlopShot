@@ -7,6 +7,7 @@ import platform
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from flopshot import __version__
 
@@ -25,8 +26,28 @@ def environment_report() -> str:
     )
 
 
+class _StoreCameraMode(argparse.Action):
+    """``--camera-mode``. It also records that the option was given: a given option has
+    priority over the stored connection, the default has not."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        namespace.camera_mode = values
+        namespace.camera_mode_given = True
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="flopshot", description="FlopShot capture app")
+    p = argparse.ArgumentParser(
+        prog="flopshot",
+        description="FlopShot capture app. Without --sim, --port and --tcp, the connection page "
+        "asks for the controller and the cameras. It shows the last selection.",
+    )
+    p.set_defaults(camera_mode_given=False)
     p.add_argument("--version", action="version", version=f"flopshot {__version__}")
     p.add_argument("--env", action="store_true", help="show the versions and the clock resolution")
     where = p.add_mutually_exclusive_group()
@@ -70,6 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-cameras", action="store_true", help="do not open the cameras")
     p.add_argument(
         "--camera-mode",
+        action=_StoreCameraMode,
         choices=("stream", "trigger"),
         default="stream",
         help="mode of the real cameras (default stream). trigger: the controller triggers "
@@ -139,7 +161,7 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
             ]
             if unused:
                 out.append(f"{', '.join(unused)} is ignored without --play.")
-    else:
+    elif args.port is not None or args.tcp is not None:
         unused = [
             name
             for name, given in (
@@ -150,6 +172,30 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
         ]
         if unused:
             out.append(f"{', '.join(unused)} is ignored without --sim.")
+    else:  # the connection page selects the controller later
+        for condition, options in (
+            (
+                "is used only if you select the simulated controller",
+                (("--every", args.every is not None), ("--seed", args.seed is not None)),
+            ),
+            (
+                "is ignored if you select the simulated controller",
+                (
+                    ("--no-cameras", args.no_cameras),
+                    ("--camera-a", args.camera_a is not None),
+                    ("--camera-b", args.camera_b is not None),
+                    ("--camera-mode", args.camera_mode_given),
+                    ("--camera-stream-focus", args.camera_stream_focus is not None),
+                ),
+            ),
+            (
+                "is ignored without --play",
+                (("--speed", args.speed != 1.0), ("--play-calibration", args.play_calibration)),
+            ),
+        ):
+            unused = [name for name, given in options if given]
+            if unused:
+                out.append(f"{', '.join(unused)} {condition}.")
     if not getattr(args, "opengolfsim", False):
         unused = [
             name
@@ -174,8 +220,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.env:
         print(environment_report())
         return 0
-    if not (args.sim or args.port or args.tcp is not None):
-        parser.error("give --sim, --port PORT or --tcp HOST:PORT")
+    if args.port is not None and not args.port.strip():
+        parser.error("--port needs the name of a serial port, for example COM5")
     if args.play is not None and not args.sim:
         from flopshot.sim.play import PLAY_SIM_ONLY
 
@@ -220,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
         every=DEFAULT_EVERY_S if args.every is None else args.every,
         seed=args.seed,
         camera_mode=args.camera_mode,
+        camera_mode_given=args.camera_mode_given,
         camera_stream_focus=args.camera_stream_focus,
         play=args.play,
         play_every=args.every,

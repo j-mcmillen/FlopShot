@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -45,6 +45,11 @@ FOCUS_COLOUR = "#4a90ff"
 NOTHING_TYPED_TEXT = "Nothing typed: nothing saved."
 
 
+#: The space above and below the text of a field and of a button of the panel, together. The
+#: styles give more: the panel is low, because the window must fit a small screen.
+TEXT_SPACE_PX = 6
+
+
 class ReferenceField(QLineEdit):
     """One value of the reference device."""
 
@@ -61,6 +66,12 @@ class ReferenceField(QLineEdit):
         self.step: Callable[[ReferenceField, bool], None] | None = None
         self.setMinimumWidth(FIELD_MIN_PX)
         self.setAccessibleName(FIELDS[key].title)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        return QSize(super().sizeHint().width(), self.fontMetrics().height() + TEXT_SPACE_PX)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        return QSize(super().minimumSizeHint().width(), self.sizeHint().height())
 
     def focusNextPrevChild(self, next: bool) -> bool:  # noqa: N802, A002 (Qt name)
         """Tab and Shift+Tab: the next or the previous field of the same entry."""
@@ -101,6 +112,13 @@ class ReferenceField(QLineEdit):
         self.focus_changed.emit(False)
 
 
+class _LowButton(ElidedButton):
+    """A button of the panel: not higher than its text needs."""
+
+    def _size_for(self, text: str) -> QSize:
+        return QSize(super()._size_for(text).width(), self.fontMetrics().height() + TEXT_SPACE_PX)
+
+
 class ReferenceFields(QWidget):
     """The fields of one entry. ``columns`` 0: all the fields in one row."""
 
@@ -125,31 +143,52 @@ class ReferenceFields(QWidget):
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setHorizontalSpacing(4)
-        self._grid.setVerticalSpacing(1)
+        self._grid.setVerticalSpacing(0)
         self._make_fields(self.settings.fields)
 
     def _make_fields(self, keys: Sequence[str]) -> None:
-        for widget in (*self.titles.values(), *self.edits.values()):
-            self._grid.removeWidget(widget)
-            widget.hide()
-            widget.deleteLater()
+        """The fields ``keys`` in this sequence. A field that stays keeps its widget, thus also
+        its text and the focus."""
+        old_titles, old_edits, old_marks = self.titles, self.edits, self.marks
         self.titles, self.edits, self.marks = {}, {}, {}
+        for widget in (*old_titles.values(), *old_edits.values()):
+            self._grid.removeWidget(widget)
         columns = self._columns or max(1, len(keys))
         for index, key in enumerate(keys):
             row, column = divmod(index, columns)
-            title = ElidedLabel(min_text="")
-            style.set_font(title, 9)
-            edit = ReferenceField(key)
-            style.set_font(edit, 12)
-            edit.step = self._step
-            edit.save_requested.connect(self.save_requested)
-            edit.no_reading_requested.connect(self.no_reading_requested)
-            edit.undo_requested.connect(self.undo_requested)
-            edit.focus_changed.connect(lambda on, k=key: self._on_focus(k, on))
-            edit.textEdited.connect(lambda _t, k=key: self._on_edited(k))
+            if key in old_edits:
+                title, edit = old_titles.pop(key), old_edits.pop(key)
+                self.marks[key] = old_marks.get(key, "")
+            else:
+                title, edit = self._make_field(key)
             self._grid.addWidget(title, 2 * row, column)
             self._grid.addWidget(edit, 2 * row + 1, column)
             self.titles[key], self.edits[key] = title, edit
+        had_focus = any(edit.hasFocus() for edit in old_edits.values())
+        for edit in old_edits.values():
+            # Qt deletes the field later: a key or a focus change until then does nothing here.
+            edit.blockSignals(True)
+            edit.step = lambda _field, _forward: None
+        if had_focus and self.edits:
+            first = next(iter(self.edits.values()))
+            first.show()  # a new field gets the focus only when it shows
+            first.setFocus(Qt.FocusReason.OtherFocusReason)
+        for widget in (*old_titles.values(), *old_edits.values()):
+            widget.hide()
+            widget.deleteLater()
+
+    def _make_field(self, key: str) -> tuple[ElidedLabel, ReferenceField]:
+        title = ElidedLabel(min_text="")
+        style.set_font(title, 9)
+        edit = ReferenceField(key)
+        style.set_font(edit, 12)
+        edit.step = self._step
+        edit.save_requested.connect(self.save_requested)
+        edit.no_reading_requested.connect(self.no_reading_requested)
+        edit.undo_requested.connect(self.undo_requested)
+        edit.focus_changed.connect(lambda on: self._on_focus(key, on))
+        edit.textEdited.connect(lambda _t: self._on_edited(key))
+        return title, edit
 
     def _step(self, field: ReferenceField, forward: bool) -> None:
         keys = list(self.edits)
@@ -168,12 +207,13 @@ class ReferenceFields(QWidget):
         *,
         ball: str | None = None,
         keep_changed: bool = False,
-        keep_all: bool = False,
+        texts: Mapping[str, str] | None = None,
     ) -> None:
         """Show the stored values. ``keep_changed``: a text that the user changed stays.
-        ``keep_all``: each text stays (a write failed: the texts are not stored)."""
-        keys = list(self.edits) if keep_all else self.changed_keys() if keep_changed else []
-        kept = {k: self.edits[k].text() for k in keys}
+        ``texts``: texts that were not written, to show in place of the stored values."""
+        kept = dict(texts or {})
+        if keep_changed:
+            kept.update((k, self.edits[k].text()) for k in self.changed_keys())
         if tuple(self.edits) != tuple(settings.fields):
             self._make_fields(settings.fields)
         self.state, self.settings, self.ball = state, settings, ball
@@ -200,6 +240,17 @@ class ReferenceFields(QWidget):
             for key, start in self._starts.items()
             if self.edits[key].text() not in (start.text, self._sent.get(key))
         ]
+
+    def typed_units(self) -> dict[str, str | None]:
+        """The units of the texts that the user changed (field key -> unit of its title)."""
+        return {key: self._starts[key].unit for key in self.changed_keys()}
+
+    def typed_text(self) -> str:
+        """The texts that the user changed, for a message."""
+        return ", ".join(
+            f"{FIELDS[key].title.lower()} {self.edits[key].text().strip() or '(empty)'}"
+            for key in self.changed_keys()
+        )
 
     def mark_sent(self) -> None:
         """The texts went to the core: they are not a change of the user any more."""
@@ -279,6 +330,8 @@ class ReferencePanel(QFrame):
     leave_requested = Signal()
     #: The user clicked a field of a panel that did not have the focus (the field key).
     clicked = Signal(str)
+    #: The focus left the fields of the panel.
+    left = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -291,14 +344,14 @@ class ReferencePanel(QFrame):
         style.set_font(self.title_label, 11, bold=True)
         self.status_label = ElidedLabel(min_text="")
         style.set_font(self.status_label, 10)
-        self.no_reading_button = ElidedButton("Ctrl+D  No reading", min_text="No")
+        self.no_reading_button = _LowButton("Ctrl+D  No reading", min_text="No")
         self.no_reading_button.setToolTip(
             "The reference device did not read the shot of this record (Ctrl+D)"
         )
-        self.undo_button = ElidedButton("Undo reference", min_text="Undo")
+        self.undo_button = _LowButton("Undo reference", min_text="Undo")
         self.undo_button.setToolTip(
-            "Undo the last change of the reference data (Ctrl+Z in a field of this row). "
-            "Again: redo."
+            "Undo the last change of this row, if it is of the record in the title (Ctrl+Z in a "
+            "field of this row). Again: redo."
         )
         for button in (self.no_reading_button, self.undo_button):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space never pushes a button
@@ -312,7 +365,7 @@ class ReferencePanel(QFrame):
         buttons.addWidget(self.no_reading_button)
         buttons.addWidget(self.undo_button)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 1, 6, 1)
+        layout.setContentsMargins(6, 0, 6, 0)
         layout.setSpacing(6)
         layout.addLayout(texts, 3)
         layout.addWidget(self.fields, 9)
@@ -335,14 +388,25 @@ class ReferencePanel(QFrame):
         return self.fields.has_entry_focus()
 
     @property
-    def busy(self) -> bool:
-        """The user types now: another record does not take the panel."""
-        return self.active and self.fields.changed
+    def typed(self) -> bool:
+        """The panel has a typed text that is not saved, with or without the focus: another
+        record does not take the panel."""
+        return self.fields.changed
 
-    def show_record(self, number: int, state: State | None, settings: ReferenceSettings) -> None:
+    def show_record(
+        self,
+        number: int,
+        state: State | None,
+        settings: ReferenceSettings,
+        *,
+        keep_typed: bool = True,
+        texts: Mapping[str, str] | None = None,
+    ) -> None:
         """Show a record. The texts of another record go; a text that the user typed for the
-        same record and did not save stays."""
-        self.fields.load(state, settings, keep_changed=number == self.number)
+        same record and did not save stays (``keep_typed``). ``texts``: the texts of an entry
+        that was not written."""
+        keep = keep_typed and number == self.number
+        self.fields.load(state, settings, keep_changed=keep, texts=texts)
         if number != self.number:
             no_reading = state is not None and state.reading == NO_READING
             self.set_status(f"#{number:04d}: no reading" if no_reading else "")
@@ -363,15 +427,11 @@ class ReferencePanel(QFrame):
         """Show the stored values: the texts that the user typed go."""
         self.fields.load(self.fields.state, self.fields.settings)
 
-    def warnings(self) -> str:
-        """The range warnings of the shown values."""
-        marks = self.fields.marks
-        return " ".join(self.fields.mark_text(k) for k, m in marks.items() if m == "warning")
-
     def reset(self) -> None:
         """No session, or not in capture mode."""
         self.number = None
         self.fields.load(None, self.fields.settings)
+        self._show_active()
         self.set_status("")
         self.hide()
 
@@ -404,8 +464,8 @@ class ReferencePanel(QFrame):
     # ------------------------------------------------------------------ display
 
     def _on_focus(self) -> None:
-        active = self.active
-        if active and not self._was_active and not self._opening:
+        active, was_active = self.active, self._was_active
+        if active and not was_active and not self._opening:
             focus = self.window().focusWidget()
             self._was_active = True
             if isinstance(focus, ReferenceField):
@@ -416,6 +476,8 @@ class ReferencePanel(QFrame):
         if active and marked and not self.status_label.text():
             level = self.fields.marks[marked[0]]
             self.set_status(self.fields.mark_text(marked[0]), level)
+        if was_active and not active:
+            self.left.emit()
 
     def _show_active(self) -> None:
         name = "-" if self.number is None else f"#{self.number:04d}"
@@ -423,7 +485,8 @@ class ReferencePanel(QFrame):
             self.title_label.setText(f"Reference entry for {name}: Enter saves")
             css = f"border: 2px solid {FOCUS_COLOUR};"
         else:
-            self.title_label.setText(f"Reference {name}: D opens")
+            not_saved = " not saved" if self.number is not None and self.typed else ""
+            self.title_label.setText(f"Reference {name}{not_saved}: D opens")
             css = f"border: 2px solid {style.NEUTRAL};"
         self.setStyleSheet(f"QFrame#reference_panel {{ {css} border-radius: 4px; }}")
 

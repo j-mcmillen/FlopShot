@@ -271,7 +271,7 @@ Two more checks do not use a ball that moves (the vision plan, section 7):
 - The times of the club detection, the impact and the images agree for each of these shots.
 - The speed of the club from the images and from the side radar agree in 10 percent (first target).
 - The speed of the ball from the images and from the side radar agree in 10 percent (first target).
-- The launch angles have no second source, except in a session with reference data. Examine them with the scale check and with the flight that the simulator software shows.
+- The launch angles have no second source. Examine them with the scale check and with the flight that the simulator software shows.
 - The software gives the shot data for a live shot in less than 2 seconds (first target).
 
 ## 9. Stage 5: OpenGolfSim integration

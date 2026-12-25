@@ -283,6 +283,8 @@ def link_text(status: Any | None) -> tuple[str, str]:
         return f"Controller connecting{version}", style.WARNING
     if getattr(status, "released", False):  # the app closed the port itself (design 10.2)
         return "Controller RELEASED (firmware update)", style.WARNING
+    if getattr(status, "no_answer", False):  # the port opens, the controller is silent (12)
+        return "Controller NO ANSWER", style.FAIL
     return "Controller DISCONNECTED", style.FAIL
 
 
@@ -333,9 +335,10 @@ def calibration_text(cal: Any | None) -> tuple[str, str, str]:
     provisional = cal is not None and getattr(cal, "camera_optics", None) == "provisional"
     if provisional and text.startswith(("Cal ok", "Cal warn", "Cal fail", "No sess cal")):
         text += " (provisional)"
+        used = "" if getattr(cal, "camera_waiting", False) else ": the analysis uses it"
         tip += (
-            "\nThe camera calibration is provisional (no IR filters or focus not locked): "
-            "the analysis uses it. Calibrate again with the IR filters and locked focus."
+            "\nThe camera calibration is provisional (no IR filters or focus not locked)"
+            f"{used}. Calibrate again with the IR filters and locked focus."
         )
     return text, colour, tip
 
@@ -373,6 +376,13 @@ def _calibration_badge(cal: Any | None) -> tuple[str, str, str]:
     sc_id = getattr(cal, "session_calibration_id", None)
     status = getattr(cal, "status", None)
     dist = getattr(cal, "distance_m", None)
+    if not sc_id and getattr(cal, "camera_waiting", False):
+        return (
+            "No sess cal",
+            style.NEUTRAL,
+            f"The app waits for the second camera before it uses the calibration {cid}: the "
+            "first camera is on the USB port that the other camera had at the calibration.",
+        )
     if not sc_id:
         return (
             "No sess cal",

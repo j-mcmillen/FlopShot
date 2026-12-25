@@ -6,7 +6,9 @@ Threads:
   parses them and puts the items on ``LinkClient.items`` (a thread-safe queue). It matches
   ``ack`` records to the waiting requests and finds restarts of the controller. It never
   waits for another thread: it only sets events and puts items on unbounded queues. If the
-  port disappears, it opens it again every ``reconnect_s`` (2 s). After ``release_port()``
+  port disappears, it opens it again every ``reconnect_s`` (2 s). Only the reader opens
+  and closes the port during the operation: the worker (the controller does not answer,
+  issue #426) and ``reconnect_now()`` only ask for it (``_close_asked``). After ``release_port()``
   (the firmware update of the capture app, issue #195) it closes the port and does not open
   it until ``resume_port()``.
 - **Worker** (``link-worker``): the slow jobs that wait for acks: the handshake after each
@@ -41,7 +43,7 @@ from flopshot.link.protocol import (
     format_request,
     parse_line,
 )
-from flopshot.link.transport import Transport, TransportError
+from flopshot.link.transport import Transport, TransportError, WriteTimeout
 
 # --- Time-outs (controller link section 7.1) --------------------------------------------
 #: Commands with "1 s or less" to the ack. The first word, or the first two words.
@@ -64,6 +66,11 @@ RECONNECT_S = 2.0
 #: Wait for the ``hello`` record after ``info``.
 HELLO_TIMEOUT_S = 1.0
 HELLO_TRIES = 3
+#: Number of failed clock measurements, one after the other, before "does not answer". Also
+#: the number of failed handshakes of one connection (issue #426).
+SILENT_AFTER = 2
+#: Start of the ``reason`` of a ``LinkDisconnected`` with ``no_answer`` True.
+NO_ANSWER_REASON = "the controller does not answer"
 
 
 def ack_timeout(command: str, margin_s: float = TIMEOUT_MARGIN_S) -> float:
@@ -92,8 +99,17 @@ class NotConnectedNotSent(LinkNotConnected):
     """The port was not open before the write: the line did not go to the controller."""
 
 
+class WriteStalled(LinkNotConnected):
+    """The write timed out: the port is open, but the controller does not read. The controller
+    possibly received a part of the line."""
+
+
 class RequestTimeout(LinkError):
     """No ack arrived in the time-out."""
+
+
+class NoClockAck(LinkError):
+    """A clock measurement got no ack at all: the controller does not answer."""
 
 
 class ProtocolVersionError(LinkError):
@@ -190,6 +206,10 @@ class LinkDisconnected:
     t_ns: int
     port: str
     reason: str
+    #: True: the port was open, but the controller gave no answer, and the client closed the
+    #: port itself. False: each other cause (the port disappeared, release, refused, stop,
+    #: a reconnect on request).
+    no_answer: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,6 +335,7 @@ class LinkClient:
         hello_timeout_s: float = HELLO_TIMEOUT_S,
         timeout_margin_s: float = TIMEOUT_MARGIN_S,
         arm_guard: bool = False,
+        silent_after: int | None = SILENT_AFTER,
     ) -> None:
         """
         ``min_proto``: the client refuses a controller with a lower protocol version.
@@ -333,7 +354,13 @@ class LinkClient:
         ``ARM_WORDS`` and the ``ball`` lines other than ``ball`` and ``ball absent`` unless the
         call gives the arm key (``arm_key()``, one holder only), and then only ``ready`` and
         ``ball present``. ``send_console`` refuses them always.
+
+        ``silent_after``: the client closes the port and opens it again after this number of
+        failed clock measurements one after the other (a ready link), or of failed handshakes
+        of one connection (``LinkDisconnected.no_answer``). None: the detection is off.
         """
+        if silent_after is not None and silent_after < 1:
+            raise ValueError("silent_after must be 1 or more, or None")
         self.transport = transport
         self.clock = clock or AppClock()
         self.link_log = link_log
@@ -345,6 +372,7 @@ class LinkClient:
         self._hello_timeout_s = hello_timeout_s
         self._margin_s = timeout_margin_s
         self._arm_guard = arm_guard
+        self._silent_after = silent_after
         self._arm_key: object | None = None
 
         self._lock = threading.Lock()  # short sections only: the pending table, the counters
@@ -362,6 +390,14 @@ class LinkClient:
 
         self._connected = False
         self._conn_id = 0
+        # The controller does not answer (issue #426). The two requests to the reader hold the
+        # number of the connection to close: a request for an old connection has no effect.
+        self._no_answer_count = 0  # failures one after the other on this connection
+        self._no_answer_text = ""
+        self._no_answer_conn = 0  # the worker asks: close, wait reconnect_s, open
+        # reconnect_now() asks: close, open at once. From then on no line goes to this
+        # connection, and it does not become ready.
+        self._reconnect_conn = 0
         self._refused = False
         # release_port(): the port stays closed and no line goes out until resume_port().
         self._released = False
@@ -436,11 +472,29 @@ class LinkClient:
         self._refused = False
         self._wake.set()
 
-    def reconnect_now(self) -> None:
-        """Try to open the port now, not after ``reconnect_s`` (design 12: connect again
-        without a restart of the app). Also after a ``LinkRefused`` (as ``retry``). No
-        effect while the port is open, and no effect while the port is released."""
-        self.retry()
+    def reconnect_now(self, force: bool = False) -> None:
+        """Connect again now (design 12: connect again without a restart of the app). Does not
+        wait for the new connection: the reader does it.
+
+        - The port is closed: open it now, not after ``reconnect_s``. Also after a
+          ``LinkRefused`` (as ``retry``).
+        - The port is open and the link is not ready: close the port and open it at once.
+        - The port is open and the link is ready: no effect. With ``force``, the same as for a
+          link that is not ready. The caller makes sure that the strobe is not armed.
+        - The port is released: no effect, also with ``force``.
+
+        If the port closes: from the return of this call, the link is not ready and no line goes
+        to the old connection. A write that is on its way ends first (the write lock, as in
+        ``release_port``), and each later write raises ``NotConnectedNotSent``. Thus an arm
+        command cannot reach the controller just before the port closes."""
+        self._refused = False
+        with self._write_lock, self._lock:
+            connected = self._connected
+            if connected and (force or not self._ready.is_set()):
+                self._ready.clear()
+                self._reconnect_conn = self._conn_id
+        if not connected:
+            self._wake.set()
 
     def release_port(self) -> None:
         """Give the port free for another program, for example esptool for the firmware
@@ -556,11 +610,15 @@ class LinkClient:
                 raise NotConnectedNotSent("the port is released for another program")
             if not self._connected:
                 raise NotConnectedNotSent("the link is not connected")
+            if self._reconnect_conn == self._conn_id:
+                raise NotConnectedNotSent("the app closes the port for a new connection")
             sent_ns = self.clock.now_ns()
             if self.link_log is not None:
                 self.link_log.write(sent_ns, SENT, line)
             try:
                 self.transport.write_line(line)
+            except WriteTimeout as exc:
+                raise WriteStalled(str(exc)) from exc
             except TransportError as exc:
                 raise LinkNotConnected(str(exc)) from exc
         return sent_ns
@@ -570,23 +628,36 @@ class LinkClient:
     def measure_clock(self, tries: int | None = None) -> ClockRelation:
         """Measure the clock relation (section 7.2) and keep it. Blocks for some 10 ms.
 
-        Raises ``LinkError`` if no ack arrived or the controller restarted meanwhile.
+        Raises ``LinkError`` if no ack arrived (``NoClockAck``) or the controller restarted
+        meanwhile.
         """
         tries = tries or self._clock_tries
         with self._clock_lock:
             generation, boot = self._generation, self._boot
             samples: list[ClockSample] = []
+            answered = False
+            note = ""
+            done = 0
             for _ in range(tries):
+                done += 1
                 try:
                     reply = self.request("clock")
                 except RequestTimeout:
                     continue
+                except WriteStalled as exc:
+                    note = f" ({exc})"
+                    break  # each more try would wait for the time-out of the write
+                answered = True
                 if reply.ok and reply.ack.now_us is not None:
                     samples.append(ClockSample(reply.sent_ns, reply.received_ns, reply.ack.now_us))
-            if not samples:
-                raise LinkError(f"no clock ack in {tries} tries")
+            if answered:
+                self._no_answer_count = 0
             if generation != self._generation:
                 raise LinkError("the controller restarted during the clock measurement")
+            if not samples:
+                error = LinkError if answered else NoClockAck  # a refusal is an answer
+                count = "1 try" if done == 1 else f"{done} tries"
+                raise error(f"no clock ack in {count}{note}")
             relation = ClockRelation.from_samples(samples, tries, boot, generation)
             self._relation = relation
         self._emit(ClockMeasured(self.clock.now_ns(), relation))
@@ -630,6 +701,8 @@ class LinkClient:
             if not self._try_open():
                 self._wait_reconnect()
             return
+        if self._close_asked():
+            return
         try:
             line = self.transport.read_line(0.1)
         except TransportError as exc:
@@ -661,6 +734,24 @@ class LinkClient:
         self._wake.wait(0.2)
         self._wake.clear()
 
+    def _close_asked(self) -> bool:
+        """Close the port if the worker (no answer) or ``reconnect_now()`` asked for it. True
+        if the port is closed now; the next step of the reader opens it."""
+        conn_id = self._conn_id  # only the reader changes it
+        if self._no_answer_conn == conn_id:
+            # An old _wake must not shorten the wait. A stop, a release or a reconnect_now()
+            # just before this line loses its _wake here, thus the check of the flags below.
+            self._wake.clear()
+            self._on_lost(f"{NO_ANSWER_REASON}: {self._no_answer_text}", no_answer=True)
+            at_once = self._reconnect_conn == conn_id
+            if not (at_once or self._released or self._stop.is_set()):
+                self._wait_reconnect()
+            return True
+        if self._reconnect_conn == conn_id:  # it stays set: no write until the port is closed
+            self._on_lost("a new connection on request")
+            return True
+        return False
+
     def _wait_reconnect(self) -> None:
         """Wait ``reconnect_s`` before the next open. ``stop()`` and ``reconnect_now()`` end
         the wait (both set ``_wake``)."""
@@ -686,20 +777,25 @@ class LinkClient:
             self._conn_id += 1
             conn_id = self._conn_id
             self._connected = True
+            self._no_answer_count = 0
         self._emit(LinkConnected(self.clock.now_ns(), self.transport.name))
         self._tasks.put(("handshake", conn_id))
         return True
 
-    def _on_lost(self, reason: str, emit: bool = True) -> None:
-        was = self._connected
+    def _on_lost(self, reason: str, emit: bool = True, *, no_answer: bool = False) -> None:
+        """Close the port and fail the waiting requests. Reader thread only."""
         # No write lock here: the reader must not wait for a writer. A writer that passes the
         # check at the same moment gets a TransportError from the closed port.
-        self._connected = False
-        self._ready.clear()
+        # _lock: the worker (_set_ready) must not make a closed link ready.
+        with self._lock:
+            was = self._connected
+            self._connected = False
+            self._ready.clear()
         self.transport.close()
         self._fail_pending(f"the link closed: {reason}")
         if was and emit:
-            self._emit(LinkDisconnected(self.clock.now_ns(), self.transport.name, reason))
+            name = self.transport.name
+            self._emit(LinkDisconnected(self.clock.now_ns(), name, reason, no_answer))
 
     def _fail_pending(self, reason: str) -> None:
         with self._lock:
@@ -719,6 +815,8 @@ class LinkClient:
     def _on_hello(self, hello: Hello, t_ns: int) -> None:
         self._hello = hello
         self._hello_conn_id = self._conn_id
+        with self._lock:
+            self._no_answer_count = 0  # a hello is an answer, also after a restart
         if hello.proto is None or hello.proto < self._min_proto:
             self._refuse(hello, t_ns)
         elif hello.boot is not None:
@@ -767,6 +865,8 @@ class LinkClient:
                 break
             if conn_id != self._conn_id or not self._connected:
                 continue  # for a connection that is gone
+            if self._no_answer_conn == conn_id:
+                continue  # the reader closes this connection
             if task == "handshake":
                 self._handshake(conn_id)
             elif task == "measure":  # after a restart: only if the relation is old
@@ -788,7 +888,7 @@ class LinkClient:
     def _measure_and_maybe_ready(self, conn_id: int) -> None:
         """Measure. If the handshake of this connection failed only in its clock measurement,
         a good measurement now completes it."""
-        relation = self._measure_quietly()
+        relation = self._measure_quietly(count=self._ready.is_set())
         if relation is not None:
             self._set_ready(conn_id, relation)
 
@@ -800,16 +900,37 @@ class LinkClient:
             return  # protocol 1 has no clock request
         rel = self._relation
         if rel is None or rel.age_s(self.clock.now_ns()) >= self._clock_interval_s:
-            self._measure_quietly()
+            self._measure_quietly(count=True)
 
-    def _measure_quietly(self) -> ClockRelation | None:
+    def _measure_quietly(self, *, count: bool) -> ClockRelation | None:
+        """Measure. An error gives a ``LinkProblem``. With ``count``, a measurement without an
+        ack is a failure for the detection of a controller that does not answer."""
+        conn_id = self._conn_id
         try:
             return self.measure_clock()
         except LinkNotConnected:
             return None
         except LinkError as exc:
             self._emit(LinkProblem(self.clock.now_ns(), f"clock relation: {exc}"))
+            if count and isinstance(exc, NoClockAck):
+                self._count_no_answer(conn_id, str(exc))
             return None
+
+    def _count_no_answer(self, conn_id: int, text: str) -> None:
+        """Count one failure of ``conn_id``: a clock measurement or a handshake without an
+        answer. After ``silent_after`` failures one after the other, the link is not ready and
+        the reader gets the request to close the port. Worker thread only."""
+        if self._silent_after is None:
+            return
+        with self._lock:
+            if conn_id != self._conn_id or not self._connected:
+                return
+            self._no_answer_count += 1
+            if self._no_answer_count < self._silent_after:
+                return
+            self._no_answer_text = f"{self._no_answer_count} failures in sequence, last: {text}"
+            self._ready.clear()
+            self._no_answer_conn = conn_id  # last: the reader reads it without the lock
 
     def _handshake(self, conn_id: int) -> None:
         """Get the hello with ``info`` (a console command: it operates also in protocol 1),
@@ -823,45 +944,60 @@ class LinkClient:
             self._hello_event.clear()
             try:
                 self.send_console("info")
+            except WriteStalled as exc:
+                self._no_hello(conn_id, f"no hello record after 'info' ({exc})")
+                return
             except LinkNotConnected:
                 return
             if self._hello_event.wait(self._hello_timeout_s):
                 break
-            if self._stop.is_set() or conn_id != self._conn_id:
+            if self._stop.is_set() or conn_id != self._conn_id or not self._connected:
                 return
         else:
-            self._emit(LinkProblem(self.clock.now_ns(), "no hello record after 'info'"))
-            self._schedule_handshake_retry(conn_id)
+            self._no_hello(conn_id, "no hello record after 'info'")
             return
         hello = self._hello
         if hello is None or self._refused or conn_id != self._conn_id:
             return
         relation = None
         if (hello.proto or 0) >= 2:
-            relation = self._measure_quietly()
+            relation = self._measure_quietly(count=True)
             if relation is None:
                 self._schedule_handshake_retry(conn_id)
                 return
         self._set_ready(conn_id, relation)
 
+    def _no_hello(self, conn_id: int, text: str) -> None:
+        self._emit(LinkProblem(self.clock.now_ns(), text))
+        self._count_no_answer(conn_id, text)
+        self._schedule_handshake_retry(conn_id)
+
     def _schedule_handshake_retry(self, conn_id: int) -> None:
+        if self._no_answer_conn == conn_id:
+            return  # the reader closes this connection
         if not self._stop.is_set() and conn_id == self._conn_id and self._connected:
             self._handshake_retry = (time.monotonic() + self._reconnect_s, conn_id)
 
     def _set_ready(self, conn_id: int, relation: ClockRelation | None) -> None:
         """Complete the handshake of ``conn_id``, once. Worker thread only."""
-        hello = self._hello
-        if (
-            self._ready.is_set()
-            or hello is None
-            or self._refused
-            or self._hello_conn_id != conn_id
-            or conn_id != self._conn_id
-            or not self._connected
-        ):
-            return
-        if (hello.proto or 0) >= 2 and relation is None:
-            return
-        self._handshake_retry = None
-        self._ready.set()
-        self._emit(LinkReady(self.clock.now_ns(), hello, relation))
+        # _lock: the reader (_on_lost) must not close the link between the check and the set,
+        # and LinkReady must be on the queue before the LinkDisconnected of this connection.
+        with self._lock:
+            hello = self._hello
+            if (
+                self._ready.is_set()
+                or hello is None
+                or self._refused
+                or self._hello_conn_id != conn_id
+                or conn_id != self._conn_id
+                or conn_id == self._no_answer_conn
+                or conn_id == self._reconnect_conn
+                or not self._connected
+            ):
+                return
+            if (hello.proto or 0) >= 2 and relation is None:
+                return
+            self._handshake_retry = None
+            self._no_answer_count = 0
+            self._ready.set()
+            self._emit(LinkReady(self.clock.now_ns(), hello, relation))

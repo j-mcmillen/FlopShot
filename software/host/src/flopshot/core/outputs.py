@@ -22,7 +22,10 @@ class LinkStatus:
     """The link to the controller. ``hello``: the ``hello`` record of a ready link.
     ``port``: the name of the port of the link (``COM5``, ``tcp:127.0.0.1:7878``) after it
     opened one time; it stays while the link is lost. ``released``: the port is released for
-    the firmware update (``ReleaseController``)."""
+    the firmware update (``ReleaseController``). ``no_answer``: the port was open, but the
+    controller gave no answer. The link client closes the port and opens it again; until the
+    controller answers, the core sends no other status, and ``connected`` stays False.
+    ``asked``: the app closed the port because the user asked for a new connection."""
 
     t_ns: int
     connected: bool
@@ -31,6 +34,8 @@ class LinkStatus:
     hello: dict[str, Any] | None = None
     port: str | None = None
     released: bool = False
+    no_answer: bool = False
+    asked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +237,37 @@ class AnalysisWritten:
 
 
 @dataclass(frozen=True, slots=True)
+class LiveCalibrationStatus:
+    """The calibration of the live analysis (issue #411; ``flopshot.core.analysis``).
+
+    The core gives it at the start of a session with a live analysis, after each change of
+    the calibration state of the session (a camera calibration, a session calibration), and
+    after the live result of each shot record, when a field differs from the last event.
+
+    ``mode``: ``"synthetic"``, ``"full"`` (a camera calibration and a session calibration
+    apply), ``"no_session"`` (a camera calibration, but no session calibration: no horizontal
+    launch angle), ``"nominal"`` (no camera calibration: the default lens and one camera, the
+    shot data is estimated) or ``"unknown"`` (the analysis thread did not answer yet).
+    ``reason_code``, ``text``: as ``LiveCalibration``. With ``"full"`` they are empty, or
+    ``"session_calibration_old_camera"``: the session calibration was made with another camera
+    calibration than the active one, and the user must do it again. ``number``: the shot record
+    that the state comes from; None: the state that the next shot record gets.
+
+    The user interface shows a warning that stays while ``mode`` is ``"nominal"`` or
+    ``"no_session"``, or ``"full"`` with a ``reason_code``, and the OpenGolfSim output is on
+    (``OpenGolfSimStatus.enabled``).
+    """
+
+    t_ns: int
+    mode: str
+    reason_code: str = ""
+    text: str = ""
+    number: int | None = None
+    calibration_id: str | None = None
+    session_calibration_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class DumpProgress:
     """Missed shot: "receiving data" (design 8.1, step 2)."""
 
@@ -399,6 +435,9 @@ class CalibrationStatusEvent:
     #: Why the active camera calibration is not used: it cannot be read, or it does not apply
     #: to the rotation of the cameras (review I1, I2). Empty: no problem.
     camera_problem: str = ""
+    #: The camera calibration is not used yet: only one camera connected, and it is on the USB
+    #: port that the other camera had at the calibration (issue #422).
+    camera_waiting: bool = False
     #: The aim and the level of the session calibration (review F12 of #202): the angle in
     #: degrees of the aim (column 1 of ``R_unit_fixture``) from the X axis of camera A, and of
     #: the level (column 3) from the up direction of camera A (-Y). None without a result.
@@ -459,7 +498,8 @@ class ReferenceCount:
 
 
 CoreEvent = (
-    LinkStatus
+    LiveCalibrationStatus
+    | LinkStatus
     | ControllerRestarted
     | ControllerReleased
     | ArmState

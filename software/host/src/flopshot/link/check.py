@@ -481,9 +481,17 @@ def _client_checks(
 ) -> int:
     """Steps 2 to 5 with the link client. Returns the exit code (0, 1 or 2)."""
     # No periodic clock measurement: the clock step measures it, and extra clock requests
-    # during the dump would change the numbers of the dump step.
+    # during the dump would change the numbers of the dump step. No detection of a controller
+    # that does not answer: the check opens the port one time and reports what it finds.
     transport = factory()
-    client = LinkClient(transport, clock=clock, link_log=log, min_proto=1, clock_interval_s=None)
+    client = LinkClient(
+        transport,
+        clock=clock,
+        link_log=log,
+        min_proto=1,
+        clock_interval_s=None,
+        silent_after=None,
+    )
     client.start()
     try:
         if not client.wait_ready(10.0):

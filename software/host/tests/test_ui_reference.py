@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSettings, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QPushButton, QWidget
 from test_ui_main_window import NO_FONTS_CONF, assert_fits_the_screen, fill_with_long_texts
-from ui_rig import UiRig, process_events
+from ui_rig import UiRig, process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -34,8 +34,9 @@ from flopshot.storage.reference import (
 )
 from flopshot.ui import fake, settings_window
 from flopshot.ui.app import AppOptions, start_opengolfsim
+from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.keys import Action
-from flopshot.ui.main_window import ENDING_TEXT, NO_SESSION_TEXT
+from flopshot.ui.main_window import END_TEXT, ENDING_TEXT, NO_SESSION_TEXT
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferenceField, ReferencePanel
 from flopshot.ui.reference_settings import ReferenceSettingsDialog, parse_fields
@@ -262,7 +263,10 @@ def test_enter_with_all_the_fields_empty_leaves_the_panel(rig: UiRig) -> None:
     panel = opened(rig)
     press(rig, KEY.Key_Enter)
     assert rig.fake_app.commands == [] and not panel.active
-    assert panel.status_label.text() == NOTHING_TYPED_TEXT
+    assert not panel.isVisible()  # the panel hides, and key D shows it again
+    assert rig.window.messages.line.text() == f"reference: {NOTHING_TYPED_TEXT}"
+    press(rig, KEY.Key_D)
+    assert panel.isVisible() and panel.active and panel.number == 1
 
 
 def test_enter_with_a_bad_text_does_not_save(rig: UiRig) -> None:
@@ -419,14 +423,105 @@ def test_a_text_that_was_not_saved_stays_for_the_same_record(rig: UiRig) -> None
     press(rig, KEY.Key_D)
     assert field(rig).text() == "125" and panel.number == 1
     press(rig, KEY.Key_Escape)
+    # A newer record does not delete the text, also without the focus (review R4).
+    for number in (2, 3):
+        shot(rig, number)
+        assert panel.number == 1 and field(rig).text() == "125" and not panel.active
+        assert panel.title_label.text() == "Reference #0001 not saved: D opens"
+        text = f"New record #000{number}. The typed text of #0001 is not saved: push D, then Enter."
+        assert panel.status_label.text() == text
+        assert rig.window.messages.line.text() == f"reference: {text}"
+    press(rig, KEY.Key_D)
+    assert panel.active and panel.number == 1 and field(rig).text() == "125"
+    press(rig, KEY.Key_Return)
+    save = rig.fake_app.commands[-1]
+    assert save.number == 1 and save.values["ball_speed"].value == 125.0
+    assert panel.number == 3 and field(rig).text() == ""
+
+
+def test_an_empty_enter_leaves_the_text_of_an_older_record(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Escape)
     shot(rig, 2)
     press(rig, KEY.Key_D)
-    assert field(rig).text() == "" and panel.number == 2
+    type_text(rig, "x")
+    field(rig).clear()
+    press(rig, KEY.Key_Return)
+    assert not panel.isVisible() and "EnterReference" not in rig.sent()
+    press(rig, KEY.Key_D)
+    assert panel.number == 2 and panel.active
+
+
+@pytest.mark.parametrize("way", ["key D", "Ctrl+D", "No reading", "Undo"])
+def test_the_keys_and_the_buttons_use_the_record_of_the_title(rig: UiRig, way: str) -> None:
+    """Review R2: record 2 comes while the user types the values of record 1."""
+    panel = opened(rig)
+    type_text(rig, "125")
+    shot(rig, 2)
+    press(rig, KEY.Key_Return)
+    assert rig.fake_app.commands[-1].number == 1
+    assert panel.number == 2 and panel.title_label.text() == "Reference #0002: D opens"
+    answer(rig, rig.fake_app.commands[-1], values_state(ball_speed=125.0))
+    assert panel.number == 2 and field(rig).text() == ""
+    assert panel.status_label.text().startswith("#0001 saved: ball speed 125 mph")
+    rig.clear_sent()
+    if way == "key D":
+        press(rig, KEY.Key_D)
+        assert panel.number == 2 and panel.active
+        type_text(rig, "99")
+        press(rig, KEY.Key_Return)
+    elif way == "Ctrl+D":
+        press(rig, KEY.Key_D, CTRL)
+    else:
+        button = panel.no_reading_button if way == "No reading" else panel.undo_button
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert rig.fake_app.commands[-1].number == 2
+
+
+def test_ctrl_d_applies_to_the_older_record_of_the_title(rig: UiRig) -> None:
+    """A typed text keeps the panel at record 1: Ctrl+D without the focus marks record 1."""
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Escape)
+    shot(rig, 2)
+    press(rig, KEY.Key_D, CTRL)
+    command = rig.fake_app.commands[-1]
+    assert command.values is None and command.number == 1
+    assert panel.number == 2 and not panel.typed
+    press(rig, KEY.Key_D, CTRL)
+    assert rig.fake_app.commands[-1].number == 2
+
+
+def test_an_undo_of_an_older_record_lets_the_panel_go_to_the_last_record(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Return)
+    answer(rig, rig.fake_app.commands[-1], values_state(ball_speed=125.0))
+    press(rig, KEY.Key_D)
+    type_text(rig, "130")
+    shot(rig, 2)
+    press(rig, KEY.Key_Z, CTRL)
+    undo = rig.fake_app.commands[-1]
+    assert undo.number == 1 and panel.number == 1
+    answer(rig, undo, Reference())
+    assert panel.number == 2 and panel.active and field(rig).text() == ""
+
+
+def test_a_new_record_after_the_text_was_erased_and_the_focus_left(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "1")
+    shot(rig, 2)
+    press(rig, KEY.Key_Backspace)
+    assert panel.number == 1 and panel.active  # the user can type again: the record stays
+    press(rig, KEY.Key_Escape)
+    assert panel.number == 2
 
 
 def test_a_click_on_a_field_opens_the_panel_for_the_last_record(rig: UiRig) -> None:
     panel = opened(rig)
-    press(rig, KEY.Key_Return)
+    press(rig, KEY.Key_Escape)
+    rig.clear_sent()
     assert not panel.active
     QTest.mouseClick(field(rig, "spin_rate"), Qt.MouseButton.LeftButton)
     process_events()
@@ -446,6 +541,66 @@ def test_a_failed_write_keeps_the_texts_for_a_new_try(rig: UiRig) -> None:
     press(rig, KEY.Key_Return)
     values = rig.fake_app.commands[-1].values
     assert values["ball_speed"].value == 125.0
+
+
+def saved_then_new_record(rig: UiRig, typed: str = "") -> tuple[ReferencePanel, Any]:
+    """125 for record 1 (its write is not done), then record 2, and a typed text for it."""
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Return)
+    save = rig.fake_app.commands[-1]
+    shot(rig, 2)
+    if typed:
+        press(rig, KEY.Key_D)
+        type_text(rig, typed)
+    assert panel.number == 2
+    return panel, save
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_failed_write_brings_the_panel_back_to_its_record(rig: UiRig, hidden: bool) -> None:
+    """Review R4: the panel shows record 2 when the write of record 1 fails."""
+    panel, save = saved_then_new_record(rig)
+    if hidden:
+        press(rig, KEY.Key_D)
+        press(rig, KEY.Key_Return)
+        assert not panel.isVisible()
+    answer(rig, save, values_state(ball_speed=125.0), error="not written: full.")
+    assert panel.isVisible() and panel.number == 1 and field(rig).text() == "125"
+    assert panel.title_label.text() == "Reference #0001 not saved: D opens"
+    assert panel.status_label.text() == "not written: full."
+    press(rig, KEY.Key_D)
+    press(rig, KEY.Key_Return)
+    again = rig.fake_app.commands[-1]
+    assert again.number == 1 and again.values == save.values and panel.number == 2
+
+
+def test_a_failed_write_names_the_values_when_the_user_types_for_a_newer_record(
+    rig: UiRig,
+) -> None:
+    panel, save = saved_then_new_record(rig, "99")
+    answer(rig, save, values_state(ball_speed=125.0), error="not written: full.")
+    assert panel.number == 2 and field(rig).text() == "99" and panel.active
+    text = "Not written for record #0001: ball speed 125 mph. Use the shot browser."
+    assert rig.window.messages.line.text() == f"reference: {text}"
+    assert "full" in panel.status_label.text()
+
+
+def test_the_texts_of_the_last_of_the_failed_entries_come_back(rig: UiRig) -> None:
+    opened(rig)
+    saves = []
+    for text in ("101", "102"):
+        type_text(rig, text)
+        press(rig, KEY.Key_Return)
+        saves.append(rig.fake_app.commands[-1])
+        press(rig, KEY.Key_D)
+    press(rig, KEY.Key_Escape)
+    for save, value in zip(saves, (101.0, 102.0), strict=True):
+        state = values_state(ball_speed=value)
+        rig.emit(out.ReferenceChanged(1, 1, "shot", state, True, save.request, True, "", True))
+    for save in saves:
+        rig.emit(out.ReferenceChanged(1, 1, "shot", None, False, save.request, False, "full"))
+    assert field(rig).text() == "102" and panel_of(rig).typed
 
 
 def test_two_changes_that_fail_give_the_state_of_the_disk_back(rig: UiRig) -> None:
@@ -562,6 +717,39 @@ def test_after_stop_no_automatic_open_for_the_record_that_waited(auto: UiRig) ->
     assert auto.sent()[-1] == "Ready" and not panel_of(auto).active
 
 
+@pytest.mark.parametrize("button", [False, True])
+def test_no_automatic_open_for_a_shot_that_was_in_work_at_the_stop(
+    auto: UiRig, button: bool
+) -> None:
+    """Review R11: after Stop, R must operate, also when the record is complete later."""
+    auto.emit(out.ShotStarted(1, 1, 1))
+    if button:
+        QTest.mouseClick(auto.window.buttons[Action.STOP], Qt.MouseButton.LeftButton)
+    else:
+        press(auto, KEY.Key_Escape)
+    auto.emit(fake.completed(fake.make_shot_record(1, with_images=False)))
+    assert auto.sent() == ["Stop"] and not panel_of(auto).active
+    press(auto, KEY.Key_R)
+    assert auto.sent()[-1] == "Ready"
+    shot(auto, 2)  # the next record opens the panel again
+    assert panel_of(auto).active and panel_of(auto).number == 2
+
+
+def test_the_record_that_waited_at_the_stop_does_not_open_later(auto: UiRig) -> None:
+    """Review R12: also not after a later note or Enter."""
+    shot(auto, 1)
+    press(auto, KEY.Key_Return)
+    press(auto, KEY.Key_N)
+    shot(auto, 2)  # waits for the note field
+    press(auto, KEY.Key_Escape)
+    press(auto, KEY.Key_N)
+    type_text(auto, "wind")
+    press(auto, KEY.Key_Return)
+    assert not panel_of(auto).active
+    press(auto, KEY.Key_R)
+    assert auto.sent()[-1] == "Ready"
+
+
 # ---------------------------------------------------------------- the mode in the windows
 
 
@@ -625,6 +813,71 @@ def test_the_settings_window_of_the_reference_data(rig: UiRig) -> None:
     assert Preferences.load(rig.store).reference == settings  # also for the next session
 
 
+def flush_deleted() -> None:
+    for _ in range(3):
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        process_events()
+
+
+def test_new_settings_while_the_user_types(rig: UiRig) -> None:
+    """Review R9: the texts of the fields that stay are kept, and no key gives an error."""
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Tab)
+    press(rig, KEY.Key_Tab)
+    type_text(rig, "7000")
+    old = field(rig, "spin_rate")
+    units = {**SETTINGS.units, "speed": "km/h"}
+    settings = ReferenceSettings(ball="rpt", fields=("carry", "ball_speed"), units=units)
+    rig.emit(out.ReferenceSettingsChanged(1, settings))
+    # Before Qt deletes the old field: keys that arrive there do nothing, Esc is Stop.
+    for key in (KEY.Key_1, KEY.Key_Tab, KEY.Key_Return):
+        QTest.keyClick(old, key)
+    assert rig.sent() == []
+    old.clearFocus()
+    flush_deleted()
+    assert panel.fields.texts() == {"carry": "", "ball_speed": "125"}
+    assert panel.fields.titles["ball_speed"].text() == "Ball km/h"
+    assert panel.active and rig.window.focusWidget() is field(rig, "carry")
+    text = "The units changed: check the typed values of #0001 before you save."
+    assert panel.status_label.text() == text
+    assert any(text in e for e in rig.window.messages.entries())
+    assert any("spin rate 7000" in e for e in rig.window.messages.entries())
+    press(rig, KEY.Key_Escape)
+    assert rig.fake_app.commands == [cmd.Stop()]
+
+
+def test_new_settings_without_a_change_of_the_typed_unit_give_no_message(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    focused = rig.window.focusWidget()
+    units = {**SETTINGS.units, "distance": "m"}
+    before = rig.window.messages.entries()
+    fields = ("spin_rate", "ball_speed", "carry")
+    rig.emit(out.ReferenceSettingsChanged(1, ReferenceSettings(fields=fields, units=units)))
+    flush_deleted()
+    assert list(panel.fields.edits) == list(fields)
+    assert field(rig).text() == "125" and rig.window.focusWidget() is focused
+    assert rig.window.messages.entries() == before
+
+
+def test_new_settings_with_only_other_fields_keep_the_focus_in_the_panel(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    rig.emit(out.ReferenceSettingsChanged(1, ReferenceSettings(fields=("carry", "total"))))
+    flush_deleted()
+    assert panel.active and rig.window.focusWidget() is field(rig, "carry") and not panel.typed
+    assert any("ball speed 125" in e for e in rig.window.messages.entries())
+
+
+def test_the_settings_show_a_distance_with_all_its_digits() -> None:
+    from flopshot.ui.reference_settings import ReferenceSettingsForm
+
+    base = ReferenceSettings(behind_ball_m=2.3456789, offset_right_m=-0.00001)
+    form = ReferenceSettingsForm(base)
+    assert form.offset_edit.text() == "-0.00001" and form.settings() == base
+
+
 def test_the_settings_keep_the_content_that_the_form_does_not_know() -> None:
     from flopshot.ui.reference_settings import ReferenceSettingsForm
 
@@ -644,6 +897,54 @@ def test_a_new_session_starts_without_the_panel(rig: UiRig) -> None:
     rig.start("second", reference=SETTINGS)
     press(rig, KEY.Key_D)
     assert not panel_of(rig).isVisible() and rig.window.last_number is None
+
+
+def test_a_new_session_does_not_show_the_values_of_the_old_one(rig: UiRig) -> None:
+    shot(rig, 1)
+    stored = values_state(ball_speed=100.0)
+    rig.emit(out.ReferenceChanged(1, 1, "shot", stored, True, 0, True, "browser"))
+    press(rig, KEY.Key_D)
+    assert field(rig).text() == "100"
+    end(rig)
+    rig.start("second", reference=SETTINGS)
+    opened(rig, 1)
+    assert field(rig).text() == ""
+
+
+@pytest.mark.parametrize("way", ["menu", "close"])
+def test_the_end_of_the_session_names_a_typed_text(rig: UiRig, way: str) -> None:
+    """Review R5: the question, and a message after the end. Esc has no question."""
+    panel, asked = opened(rig), []
+    type_text(rig, "125")
+
+    def confirm(text: str) -> bool:
+        asked.append(text)
+        return len(asked) > 1
+
+    rig.window.confirm = confirm  # type: ignore[method-assign]
+    press(rig, KEY.Key_Escape)
+    assert asked == [] and rig.fake_app.commands == [cmd.Stop()]
+    for _ in range(2):  # "No", then "Yes"
+        if way == "menu":
+            rig.window.end_action.trigger()
+        else:
+            rig.window.close()
+        assert field(rig).text() == "125" and panel.number == 1
+    assert len(asked) == 2
+    assert all("not saved, record #0001: ball speed 125" in text for text in asked)
+    rig.window.close_after_end = False
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    text = "The typed text was not saved, record #0001: ball speed 125"
+    assert any(text in e for e in rig.window.messages.entries())
+
+
+def test_the_end_of_the_session_without_a_typed_text(rig: UiRig) -> None:
+    asked: list[str] = []
+    rig.window.confirm = lambda text: bool(asked.append(text))  # type: ignore[method-assign]
+    opened(rig)
+    rig.window.end_action.trigger()
+    assert asked == [END_TEXT]
 
 
 # ---------------------------------------------------------------- the start-session window
@@ -688,6 +989,40 @@ def test_the_start_session_window_has_the_mode_and_the_reference_device(tmp_path
     assert again.session_params().reference == params.reference
     assert again.session_params().mode == "capture"
     assert dialog.sizeHint().height() <= 698 and dialog.sizeHint().width() <= 1366
+
+
+def cut_widgets(dialog: QWidget) -> list[str]:
+    """The widgets of a window that show less than their text."""
+    cut = []
+    for widget in dialog.findChildren(QWidget):
+        if isinstance(widget, ElidedLabel) or not widget.isVisible():
+            continue
+        wraps = isinstance(widget, QLabel) and widget.wordWrap()
+        if isinstance(widget, QLabel | QCheckBox | QPushButton | QComboBox) and not wraps:
+            hint = widget.sizeHint()
+            if widget.width() < hint.width() or widget.height() < hint.height():
+                cut.append(f"{widget} {widget.size()} {hint}")
+    return cut
+
+
+def dialogs_at_their_opening_size() -> None:
+    root = Path("C:/a very long path of a data folder") / ("x" * 80)
+    settings = ReferenceSettings(ball="rpt")
+    prefs = Preferences(reference=settings)
+    for dialog in (SessionDialog(prefs, root), ReferenceSettingsDialog(settings)):
+        dialog.show()
+        process_events()
+        for size in (dialog.size(), dialog.sizeHint(), dialog.minimumSizeHint()):
+            assert size.width() <= 1366 and size.height() <= 698, size
+        assert cut_widgets(dialog) == []
+        dialog.close()
+
+
+def test_the_reference_settings_and_the_start_session_window_show_all_their_texts() -> None:
+    """Review R7. ``test_the_window_with_the_panel_fits_in_a_child_process`` does it with the
+    style of the app and without fonts too."""
+    qapp()
+    dialogs_at_their_opening_size()
 
 
 def test_the_field_list() -> None:
@@ -780,10 +1115,38 @@ def panel_in_a_full_window(tmp_path: Path) -> None:
         process_events()
         assert panel.active and len(panel.fields.edits) == len(ref.FIELD_KEYS)
         assert_fits_the_screen(rig.window)
+        # The height of the panel comes from the list of the messages, not from the radar plot.
+        assert rig.window.radar_plot.height() >= 92
+        line = rig.window.messages.line
+        assert line.isVisible() and line.height() >= line.minimumSizeHint().height()
+        assert_inside(rig.window, line)
+        # With the warning of the live calibration too (issue #411). In the app the two do not
+        # show together (the output is off in capture mode), but not in the time of a change of
+        # the mode.
+        status = out.OpenGolfSimStatus(1, True, True, "127.0.0.1", 1, "connected", "")
+        rig.emit(status, out.LiveCalibrationStatus(1, "nominal", "", "a reason " * 30, None))
+        assert rig.window.calibration_warning_bar.isVisible()
+        assert_fits_the_screen(rig.window)
+        assert_inside(rig.window, rig.window.calibration_warning_bar)
+        rig.emit(out.LiveCalibrationStatus(1, "full", "", "", None))
+        assert rig.window.radar_plot.minimumHeight() == 92
         for widget in (panel, *panel.fields.edits.values(), panel.no_reading_button):
             assert_inside(rig.window, widget)
         rig.window.hide_reference_panel()
         assert rig.window.radar_plot.minimumHeight() == 92
+        process_events()
+        rig.window.resize(1366, 698)
+        process_events()
+        log = rig.window.messages.log
+        assert log.isVisible() and log.height() >= 36
+        # Key D at the size of a small screen does not make the window higher.
+        rig.window.open_reference_panel()
+        process_events()
+        assert (rig.window.width(), rig.window.height()) == (1366, 698)
+        rig.window.resize(1366, 1000)  # there is space: the list shows with the panel too
+        process_events()
+        assert log.isVisible() and log.height() >= 36
+        assert rig.window.messages.height() <= 140 - panel.height()
 
 
 def assert_inside(window: QWidget, widget: QWidget) -> None:
@@ -800,18 +1163,19 @@ import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from flopshot.ui.style import apply_dark_style
-from test_ui_reference import panel_in_a_full_window
+from test_ui_reference import dialogs_at_their_opening_size, panel_in_a_full_window
 from ui_rig import font_boxes, qapp
-if sys.argv[3] == "style":
+if "style" in sys.argv[3]:
     apply_dark_style(qapp())
-else:
+if "no fonts" in sys.argv[3]:
     assert font_boxes()[0]
 panel_in_a_full_window(Path(sys.argv[2]))
+dialogs_at_their_opening_size()
 print("FITS")
 """
 
 
-@pytest.mark.parametrize("case", ["style", "no fonts"])
+@pytest.mark.parametrize("case", ["style", "no fonts", "style, no fonts"])
 def test_the_window_with_the_panel_fits_in_a_child_process(tmp_path: Path, case: str) -> None:
     (tmp_path / "fonts").mkdir()
     (tmp_path / "rig").mkdir()
@@ -819,7 +1183,7 @@ def test_the_window_with_the_panel_fits_in_a_child_process(tmp_path: Path, case:
     text = NO_FONTS_CONF.format(fonts=tmp_path / "fonts", cache=tmp_path / "cache")
     conf.write_text(text, encoding="utf-8", newline="\n")
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
-    if case == "no fonts":
+    if "no fonts" in case:
         env["FONTCONFIG_FILE"] = str(conf)
     tests = str(Path(__file__).resolve().parent)
     result = subprocess.run(

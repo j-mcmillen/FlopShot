@@ -126,9 +126,9 @@ class Ready:
 class UserActivity:
     """The UI sends it BEFORE the command of each key or button of the main window (design 9).
 
-    Owner decision (milestone 4): no effect on the arm until firmware issue #50 (an
-    extend-only command). The core ignores it: no extension, no change of the arm time or of
-    the time of the last user extension. Only ``Ready`` extends a normal arm."""
+    It extends the normal arm that the app started, with the extend-only command of protocol
+    5. It never arms. With older firmware (protocol 4 or less) it has no effect: then only
+    ``Ready`` extends."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,10 +311,13 @@ class EnterReference:
 
 @dataclass(frozen=True, slots=True)
 class UndoReference:
-    """Undo the last ``EnterReference`` of this run (the last change of the reference data of
-    its record). A second one is the redo."""
+    """Undo the last change of the reference panel (``EnterReference``) that was written. A
+    second one is the redo. The core refuses it when the last change was not written, and when
+    the shot browser changed the record after it. ``number``: the record that the panel showed;
+    the core refuses it when the last change is of a different record. None: any record."""
 
     request: int = 0
+    number: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

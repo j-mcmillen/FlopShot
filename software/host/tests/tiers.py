@@ -179,6 +179,7 @@ ALL_PREFIXES = (
 #: files. A path that ends with ``/`` is a folder with all its files. The path filter of the
 #: workflow host.yml has the same paths (a folder with ``**`` at the end).
 READ_BY_TESTS = {
+    "docs/critical-path.md": ("test_triage_conditions.py",),
     "hardware/ball-marking-jig/dot-pattern-a1.json": (
         "test_analysis_spin.py",
         "test_synth_marked_dotset.py",
@@ -188,7 +189,21 @@ READ_BY_TESTS = {
     "software/firmware/main/main.c": ("test_firmware_image.py",),
     # The comparison of the simulator with the firmware reads the sources of the folder
     # (``FILES`` of ``tests/firmware_source.py``).
-    "software/firmware/main/": ("test_sim_firmware_agree.py",),
+    # The tests of the radar bench compile the detectors of the folder and the C side of the tool
+    # (``FIRMWARE`` of ``flopshot.radarbench.replay``).
+    "software/firmware/main/": (
+        "test_radarbench_cli.py",
+        "test_radarbench_replay.py",
+        "test_radarbench_report.py",
+        "test_radarbench_v1.py",
+        "test_sim_firmware_agree.py",
+    ),
+    "software/firmware/test/radar_replay.c": (
+        "test_radarbench_cli.py",
+        "test_radarbench_replay.py",
+        "test_radarbench_report.py",
+        "test_radarbench_v1.py",
+    ),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
     "software/docs/shot-record-format.md": (
         "test_analysis_result.py",
