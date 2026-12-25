@@ -173,6 +173,9 @@ class ShadedCircle:
     noise_dn: float = math.nan
     #: The slopes of the background plane (grey levels for each pixel, x and y).
     background_slope: tuple[float, float] = (0.0, 0.0)
+    #: The RMS of the residuals of the used pixels outside the start circle (grey levels): large if
+    #: the background around the ball is not a plane. ``nan`` without such a pixel.
+    outside_rms_dn: float = math.nan
 
     @property
     def fit_ratio(self) -> float:
@@ -1334,6 +1337,8 @@ def refine_circle(
     if outline is None:
         return None
     ox, oy, orr = outline
+    around = used & outside
+    outside_rms = float(np.sqrt(np.mean(res[around] ** 2))) if around.any() else math.nan
     return ShadedCircle(
         x=ox,
         y=oy,
@@ -1350,6 +1355,7 @@ def refine_circle(
         robust_dn=robust_dn,
         noise_dn=noise,
         background_slope=(float(p[8]) / reach, float(p[9]) / reach),
+        outside_rms_dn=outside_rms,
     )
 
 

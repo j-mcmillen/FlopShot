@@ -6,10 +6,10 @@
 ``measure`` renders the shots of the core set (62 m/s and 45 m/s) with the profiles ``study`` and
 ``measured`` at 0.5 m and 0.7 m, with a dotted ball and with a plain ball, and multiplies the light
 of the frame (electrons) for each strobe energy of ``STROBES`` (e/us; the default of the simulator
-is 700, the render ``x12`` of the review of pull request #312 has 4000). Each frame gets its noise for
-each seed. It runs ``detect()`` on each frame and writes each circle near the ball at rest with its
-error, its uncertainty and the numbers of its refinement: the fit ratio, if the fit converged, and
-the part of the ring outside the circle that is saturated (``ring_saturated``).
+is 700, the render ``x12`` of the review of pull request #312 has 4000). Each frame gets its noise
+for each seed. It runs ``detect()`` on each frame and writes each circle near the ball at rest with
+its error, its uncertainty and the numbers of its refinement: the fit ratio, if the fit converged,
+and the part of the ring outside the circle that is saturated (``ring_saturated``).
 ``table`` counts the balls at rest that are found, the circles more than 1 px wrong and those more
 than 3 x their uncertainty wrong.
 """

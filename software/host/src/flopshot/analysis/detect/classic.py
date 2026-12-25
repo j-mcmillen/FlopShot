@@ -326,6 +326,23 @@ FIT_RATIO_MAX_SATURATED = 6.0
 #: more than 1.5 px wrong, against 0.019 x r (1.03 px) or less for a refinement within 1 px of
 #: the truth. See vision-design.md section 7.3, step 6a.
 SATURATED_AGREE_FRACTION = 0.04
+#: Step 6a (version 1.10.0, issue #318): the mat beside a very bright ball at rest can be saturated
+#: too. There the outline has no edge (255 against 255), and the background is not the plane of the
+#: model: the refinement can stop at a wrong circle (up to 9 px on synthetic frames). The fit ratio
+#: does not show it: a disc that is almost fully saturated has no pixel noise. A refined circle with
+#: a saturated disc is not used if more than ``SATURATED_RING_MAX`` of the pixels
+#: ``SATURATED_RING_IN_PX`` to ``SATURATED_RING_OUT_PX`` outside it are at 255 and the RMS of the
+#: residuals of the background is more than ``SATURATED_RING_RMS_DN`` grey levels
+#: (``_background_saturated``; vision-design.md section 7.3, step 6a).
+SATURATED_RING_MAX = 0.15
+SATURATED_RING_IN_PX = 2.0
+SATURATED_RING_OUT_PX = 6.0
+SATURATED_RING_RMS_DN = 15.0
+#: Step 7 (the same case, not so strong): above these two values, a refined circle with a saturated
+#: disc whose fit ratio is not known gets the uncertainty of the fit ratio ``FIT_RATIO_MAX`` (else
+#: it gets that of a perfect fit: 0.15 px to 0.2 px for an error of 1 px to 2.6 px).
+SATURATED_RING_SIGMA = 0.05
+SATURATED_RING_SIGMA_RMS_DN = 10.0
 #: Step 7, a refined circle: the part of the model error relative to the radius (it covers
 #: the motion blur and the other errors of the model that remain on synthetic frames), its
 #: growth with the excess of the fit ratio over 1, and the part of a saturated ball (times the
@@ -816,6 +833,27 @@ def _sigma_ratio(ratio: float, saturated: float) -> float:
     return ratio
 
 
+def _background_saturated(
+    image: np.ndarray, c: shading.ShadedCircle, ring_max: float, rms_dn: float
+) -> bool:
+    """Steps 6a and 7 (version 1.10.0, issue #318): the disc of ``c`` is saturated, more than
+    ``ring_max`` of the background around it too, and the background is not a plane: the RMS of its
+    residuals is more than ``rms_dn`` (``SATURATED_RING_MAX``)."""
+    if not c.outside_rms_dn > rms_dn:
+        return False
+    if _disc_stats(image, c.x, c.y, c.r)[1] < SATURATED_FIT_FRACTION:
+        return False
+    h, w = image.shape
+    reach = c.r + SATURATED_RING_OUT_PX
+    x0, x1 = max(0, math.floor(c.x - reach)), min(w, math.ceil(c.x + reach) + 1)
+    y0, y1 = max(0, math.floor(c.y - reach)), min(h, math.ceil(c.y + reach) + 1)
+    if x0 >= x1 or y0 >= y1:
+        return False
+    d = np.hypot(np.arange(x0, x1)[None, :] - c.x, np.arange(y0, y1)[:, None] - c.y)
+    ring = image[y0:y1, x0:x1][(d > c.r + SATURATED_RING_IN_PX) & (d < reach)]
+    return np.count_nonzero(ring == 255) > ring_max * max(1, ring.size)
+
+
 def _saturated_move(again: shading.ShadedCircle | None, shaded: shading.ShadedCircle) -> float:
     """Step 6a (version 1.8.0): the move (px) of the run ``again`` from the result ``shaded``:
     the larger of the move of the centre and of the change of the radius; ``math.inf`` without a
@@ -933,6 +971,8 @@ def _refine(
             and context.ball_r_min_px <= c.r <= context.ball_r_max_px
         ):
             return False
+        if _background_saturated(image, c, SATURATED_RING_MAX, SATURATED_RING_RMS_DN):
+            return False
         if not c.fit_ratio > FIT_RATIO_MAX:
             return True
         if not saturated_limit:
@@ -987,6 +1027,11 @@ def _refine(
         return _NO_OBSERVATION if cut5 > 0.0 or part > 0.0 else None
     _, saturated = _disc_stats(image, shaded.x, shaded.y, shaded.r)
     c_sig, r_sig = _model_sigma(shaded, saturated)
+    if not math.isfinite(shaded.fit_ratio) and _background_saturated(
+        image, shaded, SATURATED_RING_SIGMA, SATURATED_RING_SIGMA_RMS_DN
+    ):
+        extra = MODEL_SIGMA_FRACTION * (1.0 + FIT_RATIO_GAIN * (FIT_RATIO_MAX - 1.0)) * shaded.r
+        c_sig, r_sig = math.hypot(c_sig, extra), math.hypot(r_sig, extra)
     if part > 0.0:
         extra = cut_sigma_px(part, shaded.r)
         c_sig, r_sig = math.hypot(c_sig, extra), math.hypot(r_sig, extra)
