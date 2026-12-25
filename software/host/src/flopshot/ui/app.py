@@ -78,6 +78,13 @@ class AppOptions:
     #: each shot record that is written gets its ``analysis.json`` (issue #90).
     live_analysis: bool = True
 
+    @property
+    def offer_open_sessions(self) -> bool:
+        """The start-session window offers to continue a session with no end (issue #428). Not
+        with the simulated controller: its shots must not go into a session of real shots, and
+        a played session is always a new session."""
+        return not self.sim and self.play is None
+
 
 #: The modes of the real cameras (``--camera-mode``).
 CAMERA_MODES = ("stream", "trigger")
@@ -220,7 +227,13 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
     store = settings_store()
     factory, cleanup = make_factory(options, store)
     proxy = AppProxy(factory)
-    window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
+    window = MainWindow(
+        proxy,
+        Preferences.load(store),
+        store=store,
+        data_root=options.data_root,
+        offer_open_sessions=options.offer_open_sessions,
+    )
     window.showMaximized()  # the window fits a 1366 x 768 screen too
     play_timer = None
     if options.sim and options.play is not None:

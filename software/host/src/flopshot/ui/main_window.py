@@ -130,13 +130,18 @@ class MainWindow(QMainWindow):
         *,
         store: QSettings | None = None,
         data_root: Path | None = None,
+        offer_open_sessions: bool = False,
         parent: QWidget | None = None,
     ) -> None:
+        """``offer_open_sessions``: the start-session window offers to continue a session with
+        no end (issue #428). ``ui/app.py`` switches it on for a real controller only
+        (``AppOptions.offer_open_sessions``)."""
         super().__init__(parent)
         self.proxy = proxy
         self.prefs = prefs or Preferences()
         self.store = store
         self.data_root = data_root
+        self.offer_open_sessions = offer_open_sessions
         self.mapper = ActionMapper(proxy.now_ns, self.prefs.clubs, self.prefs.players)
         self.records: OrderedDict[int, Any] = OrderedDict()  # newest last
         self.checks_of: dict[int, dict[str, Any] | None] = {}
@@ -442,7 +447,9 @@ class MainWindow(QMainWindow):
         if self.proxy.state != "none":
             self.messages.add("info", "", "A session is open. End it first.")
             return
-        root = self.data_root if self.data_root is not None else default_data_root()
+        root = None
+        if self.offer_open_sessions:
+            root = self.data_root if self.data_root is not None else default_data_root()
         dialog = SessionDialog(self.prefs, self.data_root, self, offer_root=root)
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:

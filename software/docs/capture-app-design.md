@@ -551,7 +551,7 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the images, the checks and the radar data of the last session do not stay. A session that the app continues starts with the counts and with the last 10 records (in the history) of its earlier part (section 10.2).
+The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the images, the checks and the radar data of the last session do not stay. A session that the app continues starts with the counts and with the last 10 records (in the history) of its earlier part (section 10.2). The start-session window offers to continue a session only when the app runs with a controller (`--port` or `--tcp`). With `--sim` or `--play` there is no offer, and the app does not examine the data root: simulated shots must not go into a session of real shots, and a played session is always a new session.
 
     +----------------------------------------------------------------------------+
     | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | 80 GB | NO BALL |ARMED|
