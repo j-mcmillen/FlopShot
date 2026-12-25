@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
 
 from flopshot import problemreport
 from flopshot.core import commands as cmd
+from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.storage.session import default_data_root
 from flopshot.ui import (
     browser_window,
@@ -55,7 +57,7 @@ from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_w
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
-from flopshot.ui.history import HistoryStrip, RecordSummary
+from flopshot.ui.history import NO_OUTCOME_REASON, HistoryStrip, RecordSummary
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
@@ -313,6 +315,13 @@ class MainWindow(QMainWindow):
         self.opengolfsim_action = QAction("OpenGolfSim...", self)
         self.opengolfsim_action.triggered.connect(self.open_opengolfsim)
         connection.addAction(self.opengolfsim_action)
+        # The same action object as the button of the OpenGolfSim tab (issue #425).
+        self.ogs_again_action = QAction("", self)
+        self.ogs_again_action.triggered.connect(lambda: self.opengolfsim.again.trigger(self))
+        connection.addAction(self.ogs_again_action)
+        connection.setToolTipsVisible(True)  # the tooltip tells why it is not possible
+        self.opengolfsim.changed.connect(self._show_ogs_again)
+        self._show_ogs_again()
         help_menu = bar.addMenu("&Help")
         self.log_folder_action = QAction("Open the log folder", self)
         self.log_folder_action.setEnabled(self.log_dir is not None)
@@ -657,6 +666,11 @@ class MainWindow(QMainWindow):
         for number, entry in list(self.shot_data.items()):
             if entry.pending:
                 self.set_shot_data(number, no_data_entry(SESSION_ENDED_TEXT))
+        for summary in list(self.history.summaries):
+            send = summary.send
+            if send is not None and send.state is RecordSendState.PENDING:
+                state = RecordSendState.NOT_SENT
+                self.set_send(replace(send, state=state, reason=NO_OUTCOME_REASON))
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
 
@@ -761,10 +775,6 @@ class MainWindow(QMainWindow):
         self.live_calibration = event
         self.update_calibration_warning()
 
-    def on_opengolfsim_status(self, event: Any) -> None:
-        self.opengolfsim_on = bool(event.enabled)
-        self.update_calibration_warning()
-
     def update_calibration_warning(self) -> None:
         """The warning stays while the output is on and the live analysis has no full
         calibration. Its tooltip follows the switch "Send estimated values" of the output."""
@@ -850,6 +860,7 @@ class MainWindow(QMainWindow):
     def on_record_completed(self, event: Any) -> None:
         summary = RecordSummary.from_completed(event)
         self.history.add(summary)
+        self.update_sends(self.status_row.opengolfsim)
         self.records[event.number] = event.record
         self.checks_of[event.number] = event.checks
         while len(self.records) > RECORDS_IN_MEMORY:
@@ -930,6 +941,33 @@ class MainWindow(QMainWindow):
         if self.history.summary(event.number) is None:
             return  # the record left the history
         self.set_shot_data(event.number, entry_of_event(event))
+
+    def on_opengolfsim_status(self, status: Any) -> None:
+        """The state of the OpenGolfSim output: the badge and the send state of each record
+        (issue #425; a send state can come after the next record), and the calibration
+        warning (issue #411)."""
+        # The control got this status before the window: its last error is the one of the tab.
+        self.status_row.set_opengolfsim(status, self.opengolfsim.last_error)
+        self.update_sends(status)
+        # The calibration warning of issue #411 shows only while the output is on.
+        self.opengolfsim_on = bool(status.enabled)
+        self.update_calibration_warning()
+
+    def _show_ogs_again(self) -> None:
+        """The menu action "Send the last shot again", at each change of the control."""
+        again = self.opengolfsim.again.state()
+        self.ogs_again_action.setText(again.text)
+        self.ogs_again_action.setEnabled(again.enabled)
+        self.ogs_again_action.setToolTip(again.tooltip)
+
+    def update_sends(self, status: Any) -> None:
+        for send in () if status is None else status.sends:
+            self.set_send(send)
+
+    def set_send(self, send: RecordSend) -> None:
+        summary = self.history.set_send(send.record, send)
+        if summary is not None and self.shown_number == send.record:
+            self.verdict_bar.show_send(summary)
 
     def set_shot_data(self, number: int, entry: ShotDataEntry) -> None:
         self.shot_data[number] = entry

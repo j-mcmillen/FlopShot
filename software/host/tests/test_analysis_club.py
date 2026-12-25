@@ -877,7 +877,10 @@ def test_the_oracle_result_is_a_valid_analysis_object(oracle) -> None:
         assert obj["settings_version"] == SETTINGS_VERSION
         # The synthetic records have no sound delay (task V5-T1): no microphone difference.
         assert obj["times"]["mic_difference_us"] is None
-        assert obj["times"]["impact_us"] is not None
+        # The impact time comes from the launch time of the fit. A result with an ambiguous
+        # flash spacing has no launch time (issue #415), thus no impact time.
+        assert (obj["times"]["impact_us"] is None) == (obj["times"]["launch_us"] is None)
+        assert (obj["times"]["launch_us"] is None) == ("spacing" in res.ambiguous_reasons)
 
 
 def _physical_radar(record, truth: dict[str, Any], distance_m: float) -> RadarInfo:
