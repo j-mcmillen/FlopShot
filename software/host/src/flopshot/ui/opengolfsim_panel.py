@@ -78,8 +78,8 @@ class OpenGolfSimControl(QObject):
         #: The user (or ``--opengolfsim``) turned the output on in this run of the app.
         self.wanted = False
         #: ``--opengolfsim``: the output goes on at the start of each new session in OpenGolfSim
-        #: mode, until the user pushes Disconnect.
-        self._each_session = False
+        #: mode. Disconnect ends this until the next Connect.
+        self._option = self._each_session = False
         #: The last ``OpenGolfSimStatus`` of the session, or None.
         self.status: Any = None
         self._conn = ogs.OFF
@@ -144,7 +144,7 @@ class OpenGolfSimControl(QObject):
             self.notice = OUTPUT_OFF_TEXT
             self.changed.emit()
             return False
-        self.wanted = True
+        self.wanted, self._each_session = True, self._option
         self.notice = ""
         self._send_config()
         self.changed.emit()
@@ -180,7 +180,7 @@ class OpenGolfSimControl(QObject):
         )
         ogs.make_config(settings, True)  # the entry point checked the values
         self.settings = settings
-        self.wanted = self._each_session = True
+        self.wanted = self._option = self._each_session = True
         self._send_config()
         self.changed.emit()
 

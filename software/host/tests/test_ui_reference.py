@@ -734,6 +734,13 @@ def test_the_option_opengolfsim_and_the_modes_of_the_sessions(tmp_path: Path) ->
         end(rig)
         rig.start("four", mode="opengolfsim")
         assert ogs_sent(rig) == []
+        control = rig.window.opengolfsim
+        assert control.turn_on(control.settings)  # Connect: the option has its effect again
+        end(rig)
+        rig.start("five", mode="capture")
+        end(rig)
+        rig.start("six", mode="opengolfsim")
+        assert ogs_sent(rig) == [True]
 
 
 def test_capture_mode_clears_connect_and_the_tab_tells_it(rig: UiRig) -> None:
