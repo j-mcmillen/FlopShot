@@ -28,6 +28,7 @@ from flopshot.analysis.result import to_json
 from flopshot.calibration.store import (
     RealCalibrationProvider,
     link_session_camera_calibration,
+    record_frames,
     save_camera_calibration,
     save_session_calibration,
 )
@@ -314,12 +315,12 @@ def test_a_camera_calibration_that_cannot_be_used_gives_the_nominal_calibration(
     assert message.level == "warning"
     assert used.text in message.text and "estimated" in message.text
     assert any(part in r.getMessage() for r in caplog.records)
-    # Without a record: a damaged file is known, the rotation and the size are not.
-    state = world.check()
-    if code == live.REASON_CAMERA_CALIBRATION_MISMATCH:
-        assert state.mode == live.MODE_FULL
-    else:
-        assert state == used
+    # Without a record: the core gives the rotation and the size of the frames, and the state
+    # is that of the shot (review finding 3 of #449).
+    assert world.analysis is not None
+    rotations, sizes = record_frames(read_shot(world.records[0]))
+    world.analysis.camera_state(live.CameraState(rotations=rotations, sizes=sizes))
+    assert world.check() == used
 
 
 def test_a_calibration_that_the_analysis_itself_refuses(
@@ -338,6 +339,141 @@ def test_a_calibration_that_the_analysis_itself_refuses(
     )
     assert used.session_calibration_id == sc_id
     assert "horizontal launch angle" not in world.messages[0].text
+
+
+@pytest.mark.parametrize("error", [TypeError("bad code"), KeyError("fx"), ValueError("no")])
+def test_a_program_error_gives_a_failed_result_and_not_the_nominal_calibration(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Review finding 8 of #449: the fallback is only for the errors of a calibration."""
+    _stored(world)
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(RealCalibrationProvider, "_camera_result", broken)
+    analysis = world.start()
+    assert analysis.submit(1, world.records[0])[0]
+    with world._new:
+        assert world._new.wait_for(lambda: 1 in world.writes, 60.0)
+    summary = world.writes[1].summary
+    assert summary.result == "failed" and type(error).__name__ in summary.error
+    assert world.writes[1].calibration is None and world.messages == []
+    (logged,) = [r for r in caplog.records if "record 1 stopped" in r.getMessage()]
+    assert logged.exc_info is not None and logged.exc_info[1] is error
+    # The check: no answer, but a message and the traceback in the log.
+    analysis.check_calibration()
+    with world._new:
+        assert world._new.wait_for(lambda: bool(world.messages), 30.0)
+    assert world.states == []
+    assert world.messages[0].level == "error" and type(error).__name__ in world.messages[0].text
+    assert any(
+        r.exc_info and r.exc_info[1] is error and "check of the calibration" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_a_file_that_the_system_does_not_give_is_the_nominal_calibration(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stored(world)
+
+    def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise PermissionError("the file is open (test)")
+
+    monkeypatch.setattr(RealCalibrationProvider, "_camera_result", refused)
+    world.start()
+    used, _ = world.shot(1)
+    assert (used.mode, used.reason_code) == (
+        live.MODE_NOMINAL,
+        live.REASON_CAMERA_CALIBRATION_FILE,
+    )
+    assert world.check() == used
+
+
+# ------------------------------------- another camera calibration than the active one
+
+
+def test_a_session_calibration_of_an_earlier_camera_calibration_has_a_reason(
+    world: World,
+) -> None:
+    """The analysis uses the earlier pair (mode "full"), and the reason tells it. It comes
+    from the files, thus it is there also after the app opened the session again."""
+    _stored(world)
+    sc_id = world.session_calibration(1, world.times[0] - timedelta(minutes=1))
+    old = world.camera.calibration_id
+    analysis = world.start()
+    assert world.shot(1)[0].reason_code == ""
+    world.link("cam-00000000000000aa")
+    analysis.camera_state(live.CameraState(solving=True))
+    assert world.check().reason_code == ""  # a solve is coming
+    analysis.camera_state(live.CameraState())
+    used, obj = world.shot(2)
+    assert used == LiveCalibration(
+        live.MODE_FULL,
+        live.REASON_SESSION_CALIBRATION_OLD_CAMERA,
+        "The session calibration was made with another camera calibration: do the session "
+        "calibration again.",
+        old,
+        sc_id,
+    )
+    assert world.check() == used
+    assert obj["shot"]["hla_deg"]["status"] != "none"
+    (message,) = world.messages
+    assert message.level == "warning" and used.text in message.text and old in message.text
+    # A late record that has an older session calibration than the newest: no reason.
+    camera = world.camera
+    world.camera = dataclasses.replace(
+        camera, created_utc="2026-12-13T00:00:00.000000Z"
+    ).with_identifier()
+    _stored(world)
+    world.session_calibration(2, world.times[2] + timedelta(seconds=1))
+    assert world.shot(3)[0] == LiveCalibration(live.MODE_FULL, "", "", old, sc_id)
+
+
+def test_an_active_camera_calibration_of_no_use_beside_a_session_calibration(
+    world: World,
+) -> None:
+    """The user selected a camera calibration that does not apply to the cameras: the session is
+    not linked to it, and the shots use the pair of the session calibration."""
+    _stored(world)
+    world.session_calibration(1, world.times[0] - timedelta(minutes=1))
+    analysis = world.start()
+    analysis.camera_state(
+        live.CameraState(
+            problem_code=live.REASON_CAMERA_CALIBRATION_MISMATCH,
+            problem="camera A: another rotation.",
+            problem_id="cam-00000000000000aa",
+        )
+    )
+    used, _ = world.shot(1)
+    assert (used.mode, used.reason_code) == (
+        live.MODE_FULL,
+        live.REASON_SESSION_CALIBRATION_OLD_CAMERA,
+    )
+    assert "is not used: camera A: another rotation." in used.text
+    assert world.check() == used
+
+
+def test_a_problem_of_the_active_calibration_is_the_reason_without_a_link(world: World) -> None:
+    """Review finding 2 of #449."""
+    analysis = world.start()
+    analysis.camera_state(
+        live.CameraState(
+            problem_code=live.REASON_CAMERA_CALIBRATION_FILE, problem="cam-1.json is not JSON"
+        )
+    )
+    used, _ = world.shot(1)
+    assert used == LiveCalibration(
+        live.MODE_NOMINAL,
+        live.REASON_CAMERA_CALIBRATION_FILE,
+        "Camera calibration not used: cam-1.json is not JSON.",
+    )
+    assert world.check() == used
+    assert "No camera calibration" not in world.messages[0].text
 
 
 def test_a_long_reason_is_cut() -> None:

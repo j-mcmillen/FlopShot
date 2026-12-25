@@ -1355,6 +1355,7 @@ class Core:
         """Give a finished shot record to the live analysis. If the analysis refuses it, the
         outputs get the record now (they tell that it has no result)."""
         assert self.analysis is not None
+        self._give_camera_state()
         accepted, text = self.analysis.submit(number, record_dir)
         if text is not None:
             self.warn("analysis", text)
@@ -1415,6 +1416,7 @@ class Core:
         that are in its queue now."""
         if self.analysis is None:
             return
+        self._give_camera_state()
         try:
             self._writer.submit_task(lambda: None, name=LIVE_CHECK_TASK)
         except Exception as exc:  # the writer is closed: the session ended
@@ -1427,7 +1429,15 @@ class Core:
         check = getattr(self.analysis, "check_calibration", None)
         if check is not None:
             self._live_checks += 1
+            self._give_camera_state()
             check()
+
+    def _give_camera_state(self) -> None:
+        """Give the live analysis what the core knows about the cameras and the active camera
+        calibration, and what the files do not tell."""
+        give = getattr(self.analysis, "camera_state", None)
+        if give is not None:  # as ``_check_live_calibration``
+            give(self.calibration.live_camera_state())
 
     def _on_live_calibration_state(self, item: LiveCalibrationState) -> None:
         self._emit_live_calibration(item.calibration, None)

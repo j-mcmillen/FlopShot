@@ -802,13 +802,17 @@ class RealCalibrationProvider:
         return None, read_session_calibration_id(session.info.extra)
 
     def stored_camera_calibration(
-        self, session: SessionData, calibration_id: str | None
+        self,
+        session: SessionData,
+        calibration_id: str | None,
+        rotations: Mapping[str, int] | None = None,
+        sizes: Mapping[str, tuple[int, int]] | None = None,
     ) -> CameraCalibration | None:
-        """The camera calibration without a check of the frames (no record), or None if it is
-        not in the store. It raises as ``calibration``, but it cannot find another rotation or
-        another image size."""
+        """The camera calibration without a record, or None if it is not in the store. It raises
+        as ``calibration``. ``rotations`` and ``sizes``: what the caller knows about the frames
+        (None, or a camera that is not there: not checked)."""
         result = self._camera_result(calibration_id, self.store_for(Path(session.folder)))
-        return None if result is None else result.camera_calibration()
+        return None if result is None else result.camera_calibration(rotations, sizes)
 
     def selected_calibration(
         self,
