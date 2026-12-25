@@ -51,6 +51,7 @@ from flopshot.ui import (
     style,
 )
 from flopshot.ui.bridge import AppProxy
+from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_warning
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
@@ -84,6 +85,8 @@ log = logging.getLogger(__name__)
 #: Records kept in memory with their images and radar data (the history keeps 10 summaries).
 RECORDS_IN_MEMORY = 3
 COUNTDOWN_INTERVAL_MS = 250
+#: The lowest minimum height of the radar plot while the calibration warning shows (px).
+RADAR_LOWEST = 30
 #: The size of the window before it is maximised. The window also fits a 1366 x 768 screen.
 DEFAULT_SIZE = (1500, 1000)
 
@@ -154,6 +157,10 @@ class MainWindow(QMainWindow):
         #: The shot data of each record of the history (issue #91). It is small: the window
         #: keeps it also for the records whose images left the memory.
         self.shot_data: dict[int, ShotDataEntry] = {}
+        #: The last ``LiveCalibrationStatus`` of the session and the state of the OpenGolfSim
+        #: output: the warning that stays (issue #411).
+        self.live_calibration: Any = None
+        self.opengolfsim_on = False
         self.fault_window: FaultWindow | None = None
         self.close_after_end = False
         self.end_after_start = False
@@ -203,6 +210,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(4)
         self.status_row = StatusRow()
         self.session_row = SessionRow()
+        self.calibration_warning_bar = CalibrationWarningBar()
         self.verdict_bar = VerdictBar()
         self.shot_data_row = ShotDataRow()
         self.labels_bar = LabelsBar()
@@ -210,6 +218,7 @@ class MainWindow(QMainWindow):
         self.image_pair = ImagePair()
         self.checks_list = ChecksList()
         self.radar_plot = RadarPlot()
+        self.radar_min_height = self.radar_plot.minimumHeight()
         self.history = HistoryStrip()
         self.messages = MessagePanel()
         top = QSplitter(Qt.Orientation.Horizontal)
@@ -225,6 +234,7 @@ class MainWindow(QMainWindow):
         middle.setStretchFactor(1, 2)
         layout.addWidget(self.status_row)
         layout.addWidget(self.session_row)
+        layout.addWidget(self.calibration_warning_bar)
         layout.addWidget(self.verdict_bar)
         layout.addWidget(self.shot_data_row)
         layout.addWidget(self.labels_bar)
@@ -336,6 +346,9 @@ class MainWindow(QMainWindow):
         ev.tee_watch_sent.connect(self.on_tee_watch_sent)
         ev.analysis_written.connect(self.on_analysis_written)
         ev.calibration_status.connect(self.on_calibration_status)
+        ev.live_calibration_status.connect(self.on_live_calibration_status)
+        ev.opengolfsim_status.connect(self.on_opengolfsim_status)
+        self.opengolfsim.changed.connect(self.update_calibration_warning)
         self.status_row.reconnect.connect(self.reconnect)
         self.status_row.calibration_clicked.connect(self.open_calibration)
         self.labels_bar.current_changed.connect(self.on_current_selected)
@@ -607,6 +620,7 @@ class MainWindow(QMainWindow):
                 self.end_session()
             return
         self.messages.add("error", "app", event.text)
+        self.clear_calibration_warning()
         self.session_row.clear()
         self.status_row.clear(self.proxy.maybe_armed_until_s)
         self.end_after_start = False
@@ -634,6 +648,7 @@ class MainWindow(QMainWindow):
         self.messages.add(level, "app", f"{event.text}{counts}")
         for text in event.errors:
             self.messages.add("error", "app", text)
+        self.clear_calibration_warning()
         self.session_row.clear()
         self.status_row.clear(self.proxy.maybe_armed_until_s)
         self.verdict_bar.clear_dump()
@@ -742,6 +757,40 @@ class MainWindow(QMainWindow):
     def on_calibration_status(self, event: Any) -> None:
         self.status_row.set_calibration(event)
 
+    def on_live_calibration_status(self, event: Any) -> None:
+        self.live_calibration = event
+        self.update_calibration_warning()
+
+    def on_opengolfsim_status(self, event: Any) -> None:
+        self.opengolfsim_on = bool(event.enabled)
+        self.update_calibration_warning()
+
+    def update_calibration_warning(self) -> None:
+        """The warning stays while the output is on and the live analysis has no full
+        calibration. Its tooltip follows the switch "Send estimated values" of the output."""
+        self.calibration_warning_bar.show_warning(
+            calibration_warning(
+                self.live_calibration,
+                self.opengolfsim_on,
+                self.opengolfsim.settings.allow_estimated,
+            )
+        )
+        # The minimum height of the window has no free space for the bar on a 1366 x 768
+        # screen: the radar plot can be lower by the height of the bar while the bar shows.
+        # On a larger screen the minimum of the plot has no effect.
+        bar = self.calibration_warning_bar
+        used = 0
+        if bar.warning is not None:
+            used = bar.minimumSizeHint().height() + self.centralWidget().layout().spacing()
+        self.radar_plot.setMinimumHeight(max(RADAR_LOWEST, self.radar_min_height - used))
+
+    def clear_calibration_warning(self) -> None:
+        """The session is gone. Not at ``AppStarted``: the core can give the first states of
+        a session before the start is complete."""
+        self.live_calibration = None
+        self.opengolfsim_on = False
+        self.update_calibration_warning()
+
     # ================================================================== core events
 
     def tick(self) -> None:
@@ -752,6 +801,10 @@ class MainWindow(QMainWindow):
     def on_link_status(self, status: Any) -> None:
         old = self.status_row.link_status
         self.status_row.set_link(status)
+        if getattr(status, "no_answer", False):
+            return  # the warning of the core tells it (design 12): one entry, not two
+        if getattr(status, "asked", False):
+            return  # the user asked for the close: the message of the core tells it, no warning
         if old is None or (old.connected, old.ready) != (status.connected, status.ready):
             level = "info" if status.connected else "warning"
             self.messages.add(level, "controller", status.text)
