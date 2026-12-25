@@ -58,6 +58,8 @@ class Action(Enum):
     NOTE = auto()
     MANUAL_TRIGGER = auto()
     CLUB_SLOT = auto()  # with a slot number 0 to 9
+    REFERENCE = auto()  # key D: open the reference panel (capture mode, issue #140)
+    NO_READING = auto()  # Ctrl+D: the reference device did not read the last shot
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +78,7 @@ _PLAIN = {
     Qt.Key.Key_P.value: Action.PLAYER_NEXT,
     Qt.Key.Key_L.value: Action.APPLY,
     Qt.Key.Key_N.value: Action.NOTE,
+    Qt.Key.Key_D.value: Action.REFERENCE,
 }
 
 
@@ -101,6 +104,8 @@ def action_for_key(key: int, modifiers: Any = Qt.KeyboardModifier.NoModifier) ->
             return KeyAction(Action.UNDO)
         if key == Qt.Key.Key_T.value:
             return KeyAction(Action.MANUAL_TRIGGER)
+        if key == Qt.Key.Key_D.value:
+            return KeyAction(Action.NO_READING)
         return None
     if key == Qt.Key.Key_C.value:
         return KeyAction(Action.CLUB_PREVIOUS if shift else Action.CLUB_NEXT)
@@ -178,7 +183,8 @@ class ActionMapper:
             player = _next(self.players, self.current["player"], 1)
             if player is not None:
                 out.append(cmd.SetCurrent("player", player))
-        # Action.NOTE: only the activity; the window opens the note field.
+        # Action.NOTE, REFERENCE and NO_READING: only the activity. The window opens the note
+        # field or the reference panel, or sends EnterReference with the record number.
         return out
 
 

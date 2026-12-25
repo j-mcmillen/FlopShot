@@ -7,7 +7,8 @@ records.
 - Left: the sessions (several at a time) and the filters, with the count of the records.
 - Middle: the records table (sortable, several rows at a time).
 - Bottom, tab "Record": the selected record with the widgets of the last-shot view (images,
-  checks, radar plot), read from the disk in a worker thread, and the label editor.
+  checks, radar plot), read from the disk in a worker thread, the label editor, and the editor
+  of the reference data (issue #140, ``browser_reference``).
 - Bottom, tab "Labels": the labelling view (task V9-T2, ``label_panel``): the frames of the
   selected record with their image labels (annotations.json). It gets the record that the
   record tab read, only while the tab is shown.
@@ -21,7 +22,8 @@ The data work runs in worker threads (``browser_jobs``): the index, the edits, t
 the record files, the export. The capture never waits for the browser. Qt objects stay in the
 UI thread. The records of the session that this app records go to the core as
 ``EditRecordLabels`` (contract RULE, ``browser_api.ProxyRunningSession``). The window reads
-that session again after ``record_written``, ``labels_changed`` and ``analysis_written`` (the
+that session again after ``record_written``, ``labels_changed``, ``reference_changed`` and
+``analysis_written`` (the
 live analysis wrote the result of a record: the record tab and the statistics show the new
 shot data, issue #92). "Read again" reads the selected sessions again: it finds the records
 and the analysis results that another program wrote (for example the replay tool).
@@ -84,6 +86,7 @@ from flopshot.ui.browser_model import (
     session_text,
     session_title,
 )
+from flopshot.ui.browser_reference import ReferenceEditPanel
 from flopshot.ui.browser_stats import StatsPanel
 from flopshot.ui.keys import DEFAULT_CLUBS
 from flopshot.ui.label_panel import LabelPanel
@@ -110,6 +113,7 @@ NO_ANSWER_TEXT = "No answer from the session for {n} label changes. Look at the 
 CLOSE_EDIT_TEXT = "Label changes are not complete. Wait, then close."
 CLOSE_EXPORT_TEXT = "The export runs. Wait until it is complete, then close."
 CLOSE_LABELS_TEXT = "Image labels are not written yet. Wait, then close."
+CLOSE_REFERENCE_TEXT = "Reference data is not written yet. Wait, then close."
 #: The history sources that undo can revert: a change of the user, and the automatic
 #: false-trigger report of the tee watcher (source "auto").
 USER_SOURCES = lab.CHANGE_SOURCES
@@ -366,6 +370,7 @@ class BrowserWindow(QWidget):
             ("analysis_written", self.on_analysis_written),
             ("label_edit_result", self.on_label_edit_result),
             ("labels_not_written", self.on_labels_not_written),
+            ("reference_changed", self.on_reference_changed),
             ("app_started", self.on_app_started),
             ("app_ended", self.on_app_ended),
         ):
@@ -402,13 +407,20 @@ class BrowserWindow(QWidget):
         record_layout.setContentsMargins(0, 0, 0, 0)
         self.detail = DetailPanel()
         self.edit_panel = EditPanel()
-        self.edit_panel.setFixedWidth(330)
         self.edit_panel.ask = self.ask
         self.edit_panel.edit_requested.connect(self.on_edit_requested)
         self.edit_panel.undo_requested.connect(self.on_undo_requested)
         self.edit_panel.mark_requested.connect(self.on_mark_requested)
         record_layout.addWidget(self.detail, 1)
-        record_layout.addWidget(self.edit_panel)
+        # The editor of the reference data (issue #140) is next to the label editor.
+        self.reference_panel = ReferenceEditPanel()
+        self.reference_panel.submit = self.runner.submit
+        self.reference_panel.changed.connect(self.on_reference_written)
+        self.side_tabs = QTabWidget()
+        self.side_tabs.setFixedWidth(330)
+        self.side_tabs.addTab(self.edit_panel, "Labels")
+        self.side_tabs.addTab(self.reference_panel, "Reference")
+        record_layout.addWidget(self.side_tabs)
         self.stats_panel = StatsPanel()
         self.stats_panel.save_csv_requested.connect(self.save_csv)
         self.stats_panel.save_report_requested.connect(self.save_report)
@@ -504,7 +516,7 @@ class BrowserWindow(QWidget):
         header.setSortIndicator(COL_TIME, Qt.SortOrder.DescendingOrder)
         self.table.setItemDelegateForColumn(COL_VERDICT, VerdictDelegate(self.table))
         self.table.setSortingEnabled(True)
-        for column, width in enumerate((140, 50, 150, 80, 70, 60, 70, 90, 150, 170)):
+        for column, width in enumerate((140, 50, 150, 80, 70, 60, 70, 90, 80, 150, 170)):
             self.table.setColumnWidth(column, width)
         selection = self.table.selectionModel()
         selection.selectionChanged.connect(self.on_table_selection)
@@ -612,6 +624,7 @@ class BrowserWindow(QWidget):
         self.load_sessions(folders)
         if folders:
             self.load_records()
+        self.reference_panel.read_again()
 
     def on_index_error(self, exc: BaseException) -> None:
         self.show_message(f"The data root cannot be read: {error_text(exc)}", error=True)
@@ -831,6 +844,7 @@ class BrowserWindow(QWidget):
     def on_table_selection(self, *_args: Any) -> None:
         self._selection = None
         self.edit_panel.show_records(self.selected_records())
+        self._show_reference()
         self.load_detail()
 
     # ================================================================== detail
@@ -877,6 +891,29 @@ class BrowserWindow(QWidget):
                 self._show_labels(f"The record cannot be read: {error_text(exc)}")
 
         self.runner.submit("detail", lambda: read_detail(folder), done, failed)
+
+    def _show_reference(self) -> None:
+        """Give the selected record to the editor of the reference data (one record only)."""
+        selected = self.selected_records()
+        self.reference_panel.running = self._running()
+        self.reference_panel.show_record(selected[0] if len(selected) == 1 else None)
+
+    def on_reference_changed(self, event: Any) -> None:
+        """The core wrote reference data of the running session (also of the main window)."""
+        number, own = getattr(event, "number", None), self.own_folder
+        if own is None or number is None or event.queued or not event.ok:
+            return
+        self.reference_panel.on_reference_changed(number, own)
+        self._schedule_refresh()  # the table and the filters
+
+    def on_reference_written(self, folder: Path, text: str, error: bool) -> None:
+        """The editor of the reference data wrote a file: the index reads the session again. The
+        record can leave the table (filter), thus the message shows in the window too."""
+        if self._closed:
+            return
+        self.show_message(text, error)
+        self.load_sessions([folder])
+        self.load_records()
 
     # ================================================================== labelling view
 
@@ -1401,6 +1438,8 @@ class BrowserWindow(QWidget):
             return CLOSE_EDIT_TEXT
         if self.label_panel.busy or self.review_panel.busy:
             return CLOSE_LABELS_TEXT
+        if self.reference_panel.busy:
+            return CLOSE_REFERENCE_TEXT
         return None
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)

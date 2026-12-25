@@ -88,6 +88,18 @@ def test_link_log_flushes_each_line(tmp_path: Path) -> None:
         assert path.read_text(encoding="utf-8").endswith("\t<\tone\n")
 
 
+def test_link_log_after_a_line_that_was_cut(tmp_path: Path) -> None:
+    """A continued session appends to the file: the cut line stays a line of its own."""
+    path = tmp_path / "link.log"
+    good = "2026-12-20T19:30:05.123456Z\t<\t"
+    path.write_text(f"{good}one\n{good}cut li", encoding="utf-8", newline="\n")
+    for line in ("two", "three"):
+        with LinkLog(path, AppClock()) as log:
+            log.write(log._clock.now_ns(), ">", line)
+    assert [r.line for r in read_link_log(path)] == ["one", "cut li", "two", "three"]
+    assert path.read_text(encoding="utf-8").count("\n") == 4  # no empty line
+
+
 def test_read_example_link_log_and_skip_bad_lines(tmp_path: Path) -> None:
     rows = list(read_link_log(EXAMPLE / "link.log"))
     assert len(rows) == 25 and rows[0].direction == "<"

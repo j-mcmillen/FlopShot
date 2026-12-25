@@ -281,6 +281,8 @@ def _counts_table(s: SessionStats) -> str:
         ),
         ("False triggers", s.false_triggers),
         ("Bad captures", s.bad_captures),
+        ("Records with reference data", s.reference_records),
+        ("Reference data: no reading", s.no_readings),
         ("First record (local)", _local(s.first_utc)),
         ("Last record (local)", _local(s.last_utc)),
     ]

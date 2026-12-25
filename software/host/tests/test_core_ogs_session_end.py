@@ -95,6 +95,7 @@ def _rig(
             detector_factory=lambda: None,
             analyse=analyse,
         )
+    rig.core.handle(cmd.SetMode("opengolfsim"))  # the output needs this mode (#140)
     rig.core.handle(cmd.SetOpenGolfSim(config))
     return rig
 
@@ -432,6 +433,7 @@ def test_without_the_live_analysis_a_line_in_the_inbox_shows_at_the_session_end(
     is in the inbox at the session end. It is not dropped."""
     rig = Rig(tmp_path)
     assert rig.core.analysis is None
+    rig.core.handle(cmd.SetMode("opengolfsim"))  # the output needs this mode (#140)
     rig.core.handle(cmd.SetOpenGolfSim(_config(no_receiver, persistent=True)))
     rig.ready()
     rig.frame("a", 5.0 + 0.035, image=ball_image())
@@ -460,6 +462,7 @@ def test_a_flush_that_raises_gives_one_warning_and_the_output_still_closes(
 ) -> None:
     """Review of #257 (R6.3): a fault of ``flush`` does not stop the session end."""
     rig = Rig(tmp_path)
+    rig.core.handle(cmd.SetMode("opengolfsim"))  # the output needs this mode (#140)
     rig.core.handle(cmd.SetOpenGolfSim(_config(no_receiver, persistent=False)))
     bridge = rig.core.opengolfsim
     assert bridge is not None
@@ -487,6 +490,7 @@ def test_a_close_that_raises_gives_one_warning_and_the_session_ends(
 ) -> None:
     """Review of #257 (R6.3): a fault of ``close`` does not stop the session end."""
     rig = Rig(tmp_path)
+    rig.core.handle(cmd.SetMode("opengolfsim"))  # the output needs this mode (#140)
     rig.core.handle(cmd.SetOpenGolfSim(_config(no_receiver, persistent=False)))
     bridge = rig.core.opengolfsim
     assert bridge is not None

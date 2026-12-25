@@ -1,6 +1,7 @@
-"""Time of the dataset index for a large data root (not a test: run it by hand).
+r"""Time of the dataset index for a large data root (not a test: run it by hand).
 
-    uv run python tests/bench_dataset_index.py [SESSIONS] [RECORDS] [THREADS] [RESULTS] [LABELS]
+    uv run python tests/bench_dataset_index.py [SESSIONS] [RECORDS] [THREADS] [RESULTS] \
+        [LABELS] [REFERENCE]
 
 Makes SESSIONS x RECORDS records (default 50 x 500) in a temporary folder with the JSON files
 of the example session (no images: the index does not read them), then measures the first
@@ -10,6 +11,8 @@ RESULTS (default 1): 1 gives each record the ``analysis.json`` of the example se
 the index reads the shot data of each record (issue #92); 0 gives no analysis result file.
 LABELS (default 0): 1 gives each record 4 frames for each camera (with empty image files) and an
 ``annotations.json`` with the items of two sources for each frame (issue #357).
+REFERENCE (default 0): 1 gives each record a ``reference.json`` with all the fields, entered and
+corrected one time (issue #144). The values are made.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from pathlib import Path
 
 from flopshot.dataset import DataIndex, Filter, apply, stats_by_session
 from flopshot.storage import annotations as an
+from flopshot.storage import reference as ref
 
 EXAMPLE = (
     Path(__file__).resolve().parents[2] / "docs/examples/shot-record/2026-12-20_143005_example"
@@ -66,11 +70,39 @@ def label_files(shot: bytes) -> dict[str, bytes]:
     return files
 
 
+def reference_file() -> bytes:
+    """A reference.json with a made value in each field and two history entries."""
+    reference = ref.EMPTY
+    for n in (1.0, 2.0):
+        values = {}
+        for key, spec in ref.FIELDS.items():
+            unit = (ref.UNITS[spec.group] or (None,))[0]
+            value = "Straight" if spec.group == "text" else n
+            values[key] = ref.ReferenceValue(value, unit, ref.default_kind(key, "rpt"))
+        command = ref.set_values(
+            reference,
+            values,
+            utc="2026-12-21T09:00:00.000000Z",
+            source="manual",
+            device=ref.Device(ref.DEFAULT_MODEL),
+            ball="rpt",
+        )
+        reference = ref.apply_command(reference, command)
+    return json.dumps(ref.reference_to_json(reference), indent=1).encode()
+
+
 def make_root(
-    root: Path, sessions: int, records: int, results: bool = True, image_labels: bool = False
+    root: Path,
+    sessions: int,
+    records: int,
+    results: bool = True,
+    image_labels: bool = False,
+    reference: bool = False,
 ) -> None:
     shot = (EXAMPLE / "records/0001_shot/shot.json").read_bytes()
     more = label_files(shot) if image_labels else {}
+    if reference:
+        more[ref.REFERENCE_FILE] = reference_file()
     labels = (EXAMPLE / "records/0001_shot/labels.json").read_bytes()
     session = (EXAMPLE / "session.json").read_bytes()
     analysis = (EXAMPLE / "records/0001_shot/analysis.json").read_bytes()
@@ -95,14 +127,16 @@ def main() -> None:
     threads = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     results = (int(sys.argv[4]) if len(sys.argv) > 4 else 1) != 0
     image_labels = (int(sys.argv[5]) if len(sys.argv) > 5 else 0) != 0
+    reference = (int(sys.argv[6]) if len(sys.argv) > 6 else 0) != 0
     root = Path(tempfile.mkdtemp(prefix="flopshot-bench-"))
     try:
         t0 = time.perf_counter()
-        make_root(root, sessions, records, results, image_labels)
+        make_root(root, sessions, records, results, image_labels, reference)
         with_results = "with" if results else "without"
         print(
             f"made {sessions} x {records} records {with_results} analysis results "
             f"{'with' if image_labels else 'without'} image labels "
+            f"{'with' if reference else 'without'} reference data "
             f"in {time.perf_counter() - t0:.1f} s"
         )
         index = DataIndex(root, read_threads=threads)

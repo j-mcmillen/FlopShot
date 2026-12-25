@@ -87,6 +87,16 @@ CLUB_SHAFT_MIN_RADII = 2.0
 CLUB_SHAFT_ELONGATION = 3.0
 CLUB_SHAFT_END_ROWS = 4
 CLUB_SHAFT_GAP_RADII = 3.5
+#: ``long_shaft`` (detector 1.10.0, issue #327): the image of a shaft that opens step 13 is this
+#: high (rows, relative to ``r``) and this elongated. Measured on synthetic frames (102 shots of 9
+#: sets without a club and 208 shots with a club, 0.5 m to 0.7 m, two cameras): without a club, the
+#: highest parts have 4.5 ``r`` (elongation 4.8), and the most elongated ones 6.5 (0.8 ``r`` high)
+#: and 6.1 (3.4 ``r`` high): pieces of ball images that overlap, the tee, the edge of the mat. Thus
+#: only the elongation separates the highest parts. With a club, 412 of 416 frames have a part of
+#: 4.7 ``r`` or more with an elongation of 9.5 or more; the other 4 frames have no such part, and
+#: step 13 does not run there. A stick, a leg or a bright stripe can also pass.
+CLUB_LONG_SHAFT_RADII = 4.0
+CLUB_LONG_SHAFT_ELONGATION = 8.0
 #: Step 6: a part that touches the lower ends of two shafts or more (within this distance,
 #: relative to ``r``) holds two head images or more.
 CLUB_SHAFT_TOUCH_RADII = 0.35
@@ -130,6 +140,33 @@ def _morph_cropped(mask: np.ndarray, op: int, kern: np.ndarray) -> np.ndarray:
     return out
 
 
+def open_mask(mask: np.ndarray, kern: np.ndarray) -> np.ndarray:
+    """``cv2.morphologyEx(mask, cv2.MORPH_OPEN, kern)`` of a mask of 0 and 1 for a kernel of
+    ``_disc``, faster for a mask with few large parts (issue #323).
+
+    A pixel that stays in the erosion with the disc also stays in the erosion with a square
+    inside the disc, and that erosion is fast. Thus the erosion with the disc is made only in the
+    box of the pixels of the square, and the dilation only as far as the disc reaches from it."""
+    out = np.zeros(mask.shape, dtype=np.uint8)
+    half = kern.shape[0] // 2
+    s = half
+    while s > 0 and not kern[half - s : half + s + 1, half - s : half + s + 1].all():
+        s -= 1
+    square = cv2.erode(mask, np.ones((2 * s + 1, 2 * s + 1), np.uint8))
+    bx, by, bw, bh = cv2.boundingRect(square)
+    if bw == 0:
+        return out
+    h, w = mask.shape
+    x0, x1 = max(0, bx - half), min(w, bx + bw + half)
+    y0, y1 = max(0, by - half), min(h, by + bh + half)
+    eroded = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+    # The disc at a pixel of the box does not reach over the window, only over the image.
+    inner = (slice(by - y0, by - y0 + bh), slice(bx - x0, bx - x0 + bw))
+    eroded[inner] = cv2.erode(mask[y0:y1, x0:x1], kern)[inner]
+    out[y0:y1, x0:x1] = cv2.dilate(eroded, kern)
+    return out
+
+
 def club_background(image: np.ndarray, level: float) -> np.ndarray:
     """Step 1: the background of each pixel (float32, the shape of the image), not below
     ``level`` (the background level of the region stage): in each column, the lower convex
@@ -158,16 +195,11 @@ def club_pixels(
     search: RegionSearch,
     context: DetectContext,
     balls: Sequence[BallObservation],
+    closed: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Steps 1 to 3: the club pixels (uint8 0 or 1, the shape of the image)."""
-    r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
-    level = float(search.background_level)
-    background = club_background(image, level)
-    mask = (image.astype(np.float32) - background) >= CLUB_ABOVE
-    if not mask.any():
-        return np.zeros(image.shape, dtype=np.uint8)
-    kern = _disc(CLUB_CLOSE_BALL_RADII * r)
-    out = _morph_cropped(mask.astype(np.uint8), cv2.MORPH_CLOSE, kern)
+    """Steps 1 to 3: the club pixels (uint8 0 or 1, the shape of the image). ``closed``: the
+    result of ``closed_pixels`` for this frame, if the caller has it (it does not change)."""
+    out = closed_pixels(image, search, context) if closed is None else closed.copy()
     for b in balls:
         if not (math.isfinite(b.x) and math.isfinite(b.y) and math.isfinite(b.r)):
             continue
@@ -181,9 +213,25 @@ def club_pixels(
     return out
 
 
-def _shaft_ends(thin: np.ndarray, r: float) -> list[tuple[float, float]]:
-    """Step 5: the lower end of each shaft: the mean of its pixels in its lowest
-    ``CLUB_SHAFT_END_ROWS`` rows (a shaft goes up from its head to the hands)."""
+def closed_pixels(image: np.ndarray, search: RegionSearch, context: DetectContext) -> np.ndarray:
+    """Steps 1 and 2: the pixels before the balls are removed. They do not depend on the balls,
+    thus a frame needs them one time (issue #323)."""
+    r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
+    if not (math.isfinite(r) and r > 0.0):
+        return np.zeros(image.shape, dtype=np.uint8)
+    level = float(search.background_level)
+    background = club_background(image, level)
+    mask = (image.astype(np.float32) - background) >= CLUB_ABOVE
+    if not mask.any():
+        return np.zeros(image.shape, dtype=np.uint8)
+    kern = _disc(CLUB_CLOSE_BALL_RADII * r)
+    return _morph_cropped(mask.astype(np.uint8), cv2.MORPH_CLOSE, kern)
+
+
+def _shafts(thin: np.ndarray, r: float) -> list[tuple[float, float, int, float]]:
+    """Step 5: the lower end (x, y) of each shaft, its height (rows) and its elongation. The lower
+    end is the mean of its pixels in its lowest ``CLUB_SHAFT_END_ROWS`` rows (a shaft goes up from
+    its head to the hands)."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(thin, connectivity=8)
     ends = []
     for k in range(1, n):
@@ -197,14 +245,41 @@ def _shaft_ends(thin: np.ndarray, r: float) -> list[tuple[float, float]]:
         mean, spread = 0.5 * (a + c), math.hypot(0.5 * (a - c), b)
         small, large = mean - spread, mean + spread
         # Length / width of the ellipse with the same second moments, and its length.
-        if small > 0.0 and math.sqrt(large / small) < CLUB_SHAFT_ELONGATION:
+        elongation = math.sqrt(large / small) if small > 0.0 else math.inf
+        if elongation < CLUB_SHAFT_ELONGATION:
             continue
         if 4.0 * math.sqrt(large / m["m00"]) < CLUB_SHAFT_MIN_RADII * r:
             continue
         ys, xs = np.nonzero(mask)
         low = ys >= ys.max() - CLUB_SHAFT_END_ROWS
-        ends.append((float(x0 + xs[low].mean()), float(y0 + ys[low].mean())))
+        ends.append((float(x0 + xs[low].mean()), float(y0 + ys[low].mean()), h, elongation))
     return ends
+
+
+def long_shaft(
+    image: np.ndarray,
+    search: RegionSearch,
+    context: DetectContext,
+    balls: Sequence[BallObservation],
+) -> bool:
+    """True if the frame has the image of a club shaft of ``CLUB_LONG_SHAFT_RADII`` x ``r`` rows or
+    more and an elongation of ``CLUB_LONG_SHAFT_ELONGATION`` or more (steps 1 to 5). A club
+    observation is not a proof of a club: ball images that overlap give narrow parts, and a part
+    near them gets a confidence of 0.3 or more (issue #244)."""
+    r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
+    if search.threshold >= 255 or not (math.isfinite(r) and r > 0.0):
+        return False
+    pixels = club_pixels(image, search, context, balls)
+    opened = open_mask(pixels, _disc(CLUB_OPEN_BALL_RADII * r))
+    thin = (pixels.astype(bool) & ~opened.astype(bool)).astype(np.uint8)
+    return _has_long_shaft(_shafts(thin, r), r)
+
+
+def _has_long_shaft(shafts: Sequence[tuple[float, float, int, float]], r: float) -> bool:
+    return any(
+        rows >= CLUB_LONG_SHAFT_RADII * r and elongation >= CLUB_LONG_SHAFT_ELONGATION
+        for _, _, rows, elongation in shafts
+    )
 
 
 def _round(labels: np.ndarray, stats: np.ndarray, k: int) -> bool:
@@ -224,6 +299,7 @@ def find_clubs(
     context: DetectContext,
     balls: Sequence[BallObservation],
     regions: Sequence[Region],
+    closed: np.ndarray | None = None,
 ) -> tuple[ClubObservation, ...]:
     """The club head images of one frame (section 7.3.2).
 
@@ -231,26 +307,40 @@ def find_clubs(
     all the ball observations of the frame. ``regions``: the regions of ``search`` that are not
     a piece of step 3a. This version does not use them: the club pixels of step 2 also contain
     the dark parts of a head, and step 3a makes the inner part of a large head background.
+    ``closed``: ``closed_pixels`` of this frame, if the caller has it.
     """
     del regions  # Kept in the interface for a later version (see the docstring).
+    return clubs_and_shaft(image, search, context, balls, closed)[0]
+
+
+def clubs_and_shaft(
+    image: np.ndarray,
+    search: RegionSearch,
+    context: DetectContext,
+    balls: Sequence[BallObservation],
+    closed: np.ndarray | None = None,
+) -> tuple[tuple[ClubObservation, ...], bool]:
+    """``find_clubs`` and ``long_shaft`` for the same balls: the two need the same shafts, thus
+    they are found one time (issue #323). Without a club image the second value is false."""
     if search.threshold >= 255 or image.ndim != 2 or image.size == 0:
-        return ()
+        return (), False
     r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
     if not (math.isfinite(r) and r > 0.0):
-        return ()
+        return (), False
     ball_area = math.pi * r * r
-    pixels = club_pixels(image, search, context, balls)
+    pixels = club_pixels(image, search, context, balls, closed)
     if not pixels.any():
-        return ()
-    opened = _morph_cropped(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
+        return (), False
+    opened = open_mask(pixels, _disc(CLUB_OPEN_BALL_RADII * r))
     n, heads, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
     h, w = image.shape
     big_ball = CLUB_BALL_MAX_AREAS * math.pi * context.ball_r_max_px**2
     keep = [k for k in range(1, n) if stats[k, cv2.CC_STAT_AREA] >= CLUB_MIN_BALL_AREAS * ball_area]
     if not keep:
-        return ()
+        return (), False
     thin = (pixels.astype(bool) & ~opened.astype(bool)).astype(np.uint8)
-    ends = _shaft_ends(thin, r)
+    shafts_found = _shafts(thin, r)
+    ends = [(x, y) for x, y, _, _ in shafts_found]
     # The pixels of each part, and the shafts whose lower end is near it.
     part_px: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for k in keep:
@@ -314,4 +404,4 @@ def find_clubs(
             )
         )
     out.sort(key=lambda o: (o.x, o.y))
-    return tuple(out)
+    return tuple(out), bool(out) and _has_long_shaft(shafts_found, r)

@@ -22,9 +22,18 @@ from flopshot.output.integration import OpenGolfSimSnapshot
 from flopshot.output.sendstate import SendEvent
 from flopshot.storage import labels as lab
 from flopshot.storage.disk import DiskLevel, DiskStatus
+from flopshot.storage.reference import ReferenceSettings
 from flopshot.storage.writer import WriteResult
 
 CAPTURE, OUTPUT, LAST = _EndStep.CAPTURE, _EndStep.OUTPUT, _EndStep.LAST
+#: The commands of the mode and of the reference data (issue #140): handled in each step.
+REFERENCE = {
+    "mode",
+    "reference settings",
+    "reference entry",
+    "reference undo",
+    "reference edit",
+}
 
 
 def _inputs(rig: Rig) -> dict[str, object]:
@@ -35,6 +44,11 @@ def _inputs(rig: Rig) -> dict[str, object]:
         "frame": FrameExpired(frame),
         "labels": cmd.EditRecordLabels(1, "shot", labels, 1),
         "annotations": cmd.EditRecordAnnotations(1, "shot", None, Future(), folder),
+        "mode": cmd.SetMode("opengolfsim"),
+        "reference settings": cmd.SetReferenceSettings(ReferenceSettings(ball="rpt")),
+        "reference entry": cmd.EnterReference(None),
+        "reference undo": cmd.UndoReference(),
+        "reference edit": cmd.EditRecordReference(1, "shot", None, Future(), folder),
         "ogs status": _OgsStatus(OpenGolfSimSnapshot(False, False, "h", 1, "off", "")),
         "ogs message": _OgsMessage("info", "x"),
         "ogs send": _OgsSend(SendEvent(1, "sent", "sent")),
@@ -91,7 +105,7 @@ def test_the_inputs_that_a_step_handles(
         after = (len(rig.writer.items), len(rig.writer.task_names), len(rig.arm_jobs.tags))
         if rig.events or after != before:
             seen.add(name)
-    assert seen == handled
+    assert seen == handled | REFERENCE
 
 
 def test_the_session_end_handles_the_inputs_in_their_order(tmp_path: Path) -> None:

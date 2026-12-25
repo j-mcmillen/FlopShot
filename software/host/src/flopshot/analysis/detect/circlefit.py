@@ -97,25 +97,33 @@ def taubin_circle(points: np.ndarray) -> tuple[float, float, float]:
     return mx + cx, my + cy, r
 
 
+_Circle = tuple[float, float, float]
+
+
 def _gauss_newton(
     points: np.ndarray, weights: np.ndarray, start: tuple[float, float, float]
 ) -> tuple[float, float, float]:
     cx, cy, r = start
+    x, y = points[:, 0], points[:, 1]
+    # The derivatives (n, 3) for x, y and r; the last column does not change.
+    j = np.empty((points.shape[0], 3), dtype=np.float64)
+    j[:, 2] = -1.0
     for _ in range(ITERATIONS):
-        dx = points[:, 0] - cx
-        dy = points[:, 1] - cy
+        dx = x - cx
+        dy = y - cy
         d = np.maximum(np.hypot(dx, dy), 1e-9)
         res = d - r
         a = np.abs(res)
         w = weights * np.where(a <= HUBER_PX, 1.0, HUBER_PX / np.maximum(a, 1e-12))
-        j = np.stack([-dx / d, -dy / d, -np.ones_like(d)], axis=1)
+        np.divide(-dx, d, out=j[:, 0])
+        np.divide(-dy, d, out=j[:, 1])
         jtw = j.T * w
         try:
             step = np.linalg.solve(jtw @ j, -(jtw @ res))
         except np.linalg.LinAlgError:
             break
         cx, cy, r = cx + float(step[0]), cy + float(step[1]), r + float(step[2])
-        if float(np.max(np.abs(step))) < 1e-7:
+        if float(np.abs(step).max()) < 1e-7:
             break
     return cx, cy, r
 
@@ -134,13 +142,17 @@ def arc_coverage_deg(points: np.ndarray, cx: float, cy: float) -> float:
     return float(min(360.0, np.minimum(gaps, typical).sum()))
 
 
-def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleFit:
-    """The circle through the edge points of the caller (see the module text).
+def circle_only(points: np.ndarray, weights: np.ndarray | None = None) -> _Circle:
+    """``x``, ``y``, ``r`` of ``fit_circle`` (the same bits, the same errors), without the arc and
+    the uncertainty: for a caller that only needs the circle (issue #323)."""
+    return _robust_circle(points, weights)[2]
 
-    ``points``: (n, 2) image coordinates. ``weights``: (n,) values of 0 or more (None: all 1).
-    Raises ValueError for fewer than 3 points, for points on one line or at one position, and
-    for weights that do not agree with the points.
-    """
+
+def _robust_circle(
+    points: np.ndarray, weights: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray, _Circle, np.ndarray, np.ndarray]:
+    """Steps 1 to 3 of ``fit_circle``: the points, the weights (largest 1), the circle, the points
+    that stay and the residuals of all the points."""
     p = np.asarray(points, dtype=np.float64)
     if p.ndim != 2 or p.shape[1] != 2:
         raise ValueError("points must have the shape (n, 2)")
@@ -168,6 +180,17 @@ def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleF
         res = _residuals(p, *circle)
     else:
         keep = np.ones(n, dtype=bool)
+    return p, w, circle, keep, res
+
+
+def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleFit:
+    """The circle through the edge points of the caller (see the module text).
+
+    ``points``: (n, 2) image coordinates. ``weights``: (n,) values of 0 or more (None: all 1).
+    Raises ValueError for fewer than 3 points, for points on one line or at one position, and
+    for weights that do not agree with the points.
+    """
+    p, w, circle, keep, res = _robust_circle(points, weights)
     cx, cy, r = circle
     used = int(keep.sum())
     rms = float(np.sqrt(np.mean(res[keep] ** 2)))
