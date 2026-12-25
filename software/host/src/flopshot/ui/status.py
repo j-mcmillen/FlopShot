@@ -410,10 +410,9 @@ OPENGOLFSIM_OFF_TIP = (
 )
 
 
-def opengolfsim_text(status: Any | None) -> tuple[str, str, str]:
-    """``(text, colour, tooltip)`` of the OpenGolfSim badge for an ``OpenGolfSimStatus``, or
-    None (no session, or no status yet: OFF)."""
-    link = LinkState.OFF if status is None else status.link
+def opengolfsim_text(link: LinkState, status: Any | None) -> tuple[str, str, str]:
+    """``(text, colour, tooltip)`` of the OpenGolfSim badge for an ``OpenGolfSimStatus`` and
+    its ``link``. ``status`` None (no session, or no status yet): ``link`` is OFF."""
     text, colour = OPENGOLFSIM_BADGES[link]
     if status is None or link is LinkState.OFF:
         lines = [OPENGOLFSIM_OFF_TIP]
@@ -631,7 +630,10 @@ class StatusRow(QFrame):
         self.cal_button.setStyleSheet(style.button_css(colour, padding=2))
 
     def _refresh_opengolfsim(self) -> None:
-        text, colour, tip = opengolfsim_text(self.opengolfsim)
+        # The status row reads the field itself: the scan of tests/test_core_safety.py permits
+        # ``.link`` only for the own objects of a widget.
+        link = LinkState.OFF if self.opengolfsim is None else self.opengolfsim.link
+        text, colour, tip = opengolfsim_text(link, self.opengolfsim)
         self.opengolfsim_label.min_text = text  # the text is short: show all of it
         _set_badge(self.opengolfsim_label, text, colour, tip)
 
