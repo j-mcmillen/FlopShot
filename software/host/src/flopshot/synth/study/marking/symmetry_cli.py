@@ -426,7 +426,7 @@ def delay_table(rows: list[dict[str, Any]]) -> list[str]:
             ]
             good = good and _rule4(errs)
             cells.append(f"{np.percentile(errs, 95):.2f} / {max(errs):.2f}" if errs else "")
-        launch = [abs(r["launch_err_us"]) for r in sel if r["launch_err_us"] != ""]
+        launch = [r["launch_err_us"] for r in bad if r["launch_err_us"] != ""]
         body.append(
             [
                 "no delay" if e == "none" else f"{e:+.0f}" if e else "0",
@@ -437,7 +437,7 @@ def delay_table(rows: list[dict[str, Any]]) -> list[str]:
                 n["partial"],
                 len(sel) - n["ok"] - n["partial"],
                 len(silent),
-                f"{max(launch):.0f}" if launch else "",
+                f"{min(launch):+.0f} to {max(launch):+.0f}" if launch else "",
                 *cells,
                 "pass" if good else "fail",
             ]
@@ -461,7 +461,7 @@ def delay_table(rows: list[dict[str, Any]]) -> list[str]:
                 "Shots `partial`",
                 "Shots with another result",
                 "Shifted, `ok` and no reason",
-                "Largest error of the launch time (us)",
+                "Error of the launch time of the shifted shots (us)",
                 *(f"{d:g} m {c.upper()}" for d, c in keys),
                 "Rule 4",
             ],

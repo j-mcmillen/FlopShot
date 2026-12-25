@@ -118,6 +118,16 @@ Made by `uv run python -m flopshot.synth.study.marking.symmetry_cli tables` from
 | study spin-nominal 0.5 m | 1 (5i, 4502 RPM) | 47.3 | -1:10 | 0-2 | 47.335 | 0.216 | 0.9948 | 0.4955 | 0.032 / 0.027 | +0:10 |
 | study spin-placed 0.5 m | 1 (5i, 4502 RPM) | 47.3 | -1:10 | 0-2 | 49.307 | 3.108 | 0.8655 | 0.4829 | -1.26 / -0.123 | +0:10 |
 
+The errors of the other values of these shots, without / with the sound delay:
+
+| Session | Record | Launch time (us) | Impact time (us) | Ball speed (m/s) | VLA (deg) | HLA (deg) | Club speed (m/s) | Result | Flags without the sound delay | Flags with it |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| measured-7 spin-placed 0.5 m | 1 | -1987.2 / 12.8 | -2182.2 / -182.2 | -0.002 / -0.002 | 0.002 / 0.002 | 0.011 / 0.011 | none / none | ok / ok | few_ball_images movement_not_known level_not_confirmed | movement_not_known level_not_confirmed |
+| measured full-irons 0.5 m | 1 | -1742.4 / 7.6 | -1758.6 / -8.6 | 0.026 / 0.026 | -0.018 / -0.018 | -0.074 / -0.074 | none / none | ok / ok | few_ball_images club_overlap movement_not_known level_not_confirmed club_not_found spin_few_flashes | few_ball_images club_overlap movement_not_known level_not_confirmed club_not_found spin_few_flashes |
+| study-7 spin-placed 0.5 m | 1 | -2000.4 / -0.4 | -2195.4 / -195.4 | 0.001 / 0.001 | -0.005 / -0.005 | 0.012 / 0.012 | none / none | ok / ok | few_ball_images movement_not_known level_not_confirmed | movement_not_known level_not_confirmed |
+| study spin-nominal 0.5 m | 1 | -1750.3 / -0.3 | -1945.3 / -195.3 | -0.004 / -0.004 | 0.001 / 0.001 | 0.01 / 0.01 | none / none | ok / ok | few_ball_images movement_not_known level_not_confirmed | movement_not_known level_not_confirmed |
+| study spin-placed 0.5 m | 1 | -1751.0 / -1.0 | -1946.0 / -196.0 | -0.004 / -0.004 | 0.002 / 0.002 | 0.014 / 0.014 | none / none | ok / ok | few_ball_images movement_not_known level_not_confirmed | movement_not_known level_not_confirmed |
+
 ### The records of the benchmark: the shots with a shifted flash number
 
 Shots: 208. Shots with moving ball images in the spin step: 208. With a shifted flash number: 2.
@@ -126,6 +136,13 @@ Shots: 208. Shots with moving ball images in the spin step: 208. With a shifted 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | measured spin-placed 0.5 m | 47 (DR, 3233 RPM) | 33.9 | -1:10 | 0-2 | 34.095 | 1.833 | 0.9189 | 0.5006 | 0.132 / 0.32 | +0:10 |
 | measured spin-nominal 0.5 m | 40 (DR, 2195 RPM) | 23.1 | -1:9 | 0-2 | 23.12 | 0.18 | 0.9954 | 0.5375 | 0.052 / 0.057 | +0:9 |
+
+The errors of the other values of these shots, without / with the sound delay:
+
+| Session | Record | Launch time (us) | Impact time (us) | Ball speed (m/s) | VLA (deg) | HLA (deg) | Club speed (m/s) | Result | Flags without the sound delay | Flags with it |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| measured spin-placed 0.5 m | 47 | -1746.3 / 3.7 | -1941.3 / -191.3 | 0.001 / 0.001 | 0.004 / 0.004 | 0.008 / 0.008 | none / none | ok / ok | few_ball_images movement_not_known level_not_confirmed | movement_not_known level_not_confirmed |
+| measured spin-nominal 0.5 m | 40 | -1545.3 / 204.7 | -1740.3 / 9.7 | -0.002 / -0.002 | -0.002 / -0.002 | 0.011 / 0.011 | none / none | ok / ok | few_ball_images movement_not_known level_not_confirmed | movement_not_known level_not_confirmed |
 
 ### Rule 4 of the benchmark on these records (set `spin-placed`)
 
@@ -159,8 +176,29 @@ Shots: 208. Shots with moving ball images in the spin step: 208. With a shifted 
 | Shots that the check changes | 0 |
 | Shots whose anchor changes with 4 times the starts | 0 of 192 (0.0 %) |
 | Score of the result less the best other turn, all images of the shot: median / least | 0.440 / 0.131 |
-| Time of the check for one shot: median / largest (s) | 0.51 / 1.15 |
-| Time of the anchor search with 4 times the starts: median / largest (s) | 0.62 / 1.50 |
+| Time of the check for one shot: median / largest (s) | 0.20 / 1.39 |
+| Time of the anchor search with 4 times the starts: median / largest (s) | 0.23 / 0.88 |
+
+### The sound delay of the microphone with an error
+
+Shots: 208. The true sound delay of the records: 2915 us to 2915 us. The error: the delay that the analysis gets less the true one. Rule 4: the set `spin-placed`, the orientation against the flash number given (95 % / largest, degrees).
+
+| Error (us) | Error of the microphone distance (m) | Shots with shifted flash numbers | Of them with orientations | Shots `ok` | Shots `partial` | Shots with another result | Shifted, `ok` and no reason | Error of the launch time of the shifted shots (us) | 0.5 m A | 0.5 m B | 0.7 m A | 0.7 m B | Rule 4 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| no delay | - | 2 | 2 | 198 | 10 | 0 | 0 | -1746 to -1545 | 2.89 / 33.61 | 3.26 / 34.09 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
+| -1500 | -0.51 | 46 | 46 | 44 | 164 | 0 | 40 | -1746 to +2201 | 55.24 / 61.55 | 55.39 / 61.00 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
+| -1200 | -0.41 | 46 | 46 | 39 | 169 | 0 | 37 | -1746 to +2201 | 55.24 / 61.55 | 55.39 / 61.00 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
+| -1000 | -0.34 | 46 | 46 | 41 | 167 | 0 | 37 | -1746 to +2201 | 55.24 / 61.55 | 55.39 / 61.00 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
+| -600 | -0.21 | 1 | 1 | 3 | 205 | 0 | 0 | -1746 to -1746 | 2.89 / 33.61 | 3.26 / 34.09 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
+| -300 | -0.10 | 0 | 0 | 200 | 8 | 0 | 0 | - | 2.67 / 4.68 | 3.12 / 3.60 | 2.92 / 4.07 | 2.90 / 3.78 | pass |
+| -150 | -0.05 | 0 | 0 | 200 | 8 | 0 | 0 | - | 2.67 / 4.68 | 3.12 / 3.60 | 2.92 / 4.07 | 2.90 / 3.78 | pass |
+| 0 | 0 | 0 | 0 | 200 | 8 | 0 | 0 | - | 2.67 / 4.68 | 3.12 / 3.60 | 2.92 / 4.07 | 2.90 / 3.78 | pass |
+| +150 | +0.05 | 0 | 0 | 199 | 9 | 0 | 0 | - | 2.67 / 4.68 | 3.12 / 3.60 | 2.92 / 4.07 | 2.90 / 3.78 | pass |
+| +300 | +0.10 | 0 | 0 | 197 | 11 | 0 | 0 | - | 2.67 / 4.68 | 3.12 / 3.60 | 2.92 / 4.07 | 2.90 / 3.78 | pass |
+| +600 | +0.21 | 1 | 1 | 190 | 18 | 0 | 0 | -1545 to -1545 | 2.67 / 4.68 | 3.12 / 3.60 | 2.92 / 4.07 | 2.90 / 3.78 | pass |
+| +1000 | +0.34 | 10 | 10 | 2 | 206 | 0 | 0 | -1746 to -1101 | 39.42 / 49.00 | 34.70 / 48.39 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
+| +1200 | +0.41 | 10 | 10 | 3 | 205 | 0 | 1 | -1545 to -1101 | 44.71 / 67.54 | 45.08 / 68.02 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
+| +1500 | +0.51 | 26 | 26 | 20 | 188 | 0 | 2 | -1758 to -1101 | 92.33 / 107.20 | 92.53 / 106.70 | 2.92 / 4.07 | 2.90 / 3.78 | fail |
 
 ### The fit of the spin when a part of the images has an extra turn
 
