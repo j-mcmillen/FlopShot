@@ -8,6 +8,8 @@
 - Issue #231: the column ``ambiguous_reasons`` of ``shots.csv`` (and a file without it), the
   class of the reasons of a shot, the table "the flash count is a cause" and rule 3 of the
   check of the ``full`` part.
+- Issue #416: the scene sets (the sets with the objects of a real swing) and the profiles of each
+  set in the plan, the check, the command and the report; the time of each shot.
 - The command on a small run (``--size ci``, one shot for each session, two processes): the data
   tables, the report made again from the tables, the check.
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +50,7 @@ from flopshot.benchmark.vision4 import (
     image_cause_rows,
     markdown,
     part_counts,
+    profiles_of,
     read_shots_csv,
     shot_of,
     shots_csv,
@@ -72,6 +76,7 @@ def _shot(
     flags: str = "",
     sigma: float = 0.01,
     reasons: str | None = "",
+    ms: int | None = None,
 ) -> Shot:
     truths = {"ball_speed_mps": speed, "vla_deg": 12.0, "hla_deg": 1.0}
     values = {
@@ -96,6 +101,7 @@ def _shot(
         analysis_error="",
         values=values,
         reasons=reasons,
+        analysis_ms=ms,
     )
 
 
@@ -183,10 +189,83 @@ def test_the_causes_are_only_the_causes_of_the_three_ball_values() -> None:
     assert cause_names(result) == "few_ball_images radar_disagrees"
 
 
+def _no_speed(**kw) -> Shot:
+    """A shot of the two cameras whose flash spacing is ambiguous (issue #415): no ball speed,
+    correct ``measured`` angles."""
+    s = _shot(**({"causes": "spacing_ambiguous", "reasons": "spacing"} | kw))
+    truth = s.value("ball_speed_mps").truth
+    return replace(s, values={**s.values, "ball_speed_mps": Value(truth=truth)})
+
+
+def test_a_shot_of_the_two_cameras_without_a_ball_speed_names_the_value_and_the_causes() -> None:
+    s = _no_speed()
+    assert s.source == "two cameras" and s.inside_b("vla_deg") and s.inside_b("hla_deg")
+    assert not s.all_a and not s.all_b
+    assert s.cause() == "no ball speed: spacing_ambiguous"
+    two = _no_speed(causes="spacing_ambiguous few_ball_images few_club_images")
+    assert two.cause() == "no ball speed: spacing_ambiguous few_ball_images"
+    assert _no_speed(causes="", reasons="").cause() == "no ball speed"
+    # Each value that is not there has its name; without the three values: "no value".
+    angles = replace(s, values={"ball_speed_mps": s.value("ball_speed_mps")})
+    assert replace(angles, causes="").cause() == "no value"
+    assert angles.cause() == "no value: spacing_ambiguous"
+    vla = replace(s, values={**s.values, "vla_deg": Value()}, causes="one")
+    assert vla.cause() == "no ball speed, VLA: one"
+
+
+def test_the_report_shows_the_shots_without_a_ball_speed() -> None:
+    shots = [
+        _shot(set_name="full-irons"),
+        _no_speed(set_name="full-irons", record=2),
+        _no_speed(set_name="two-images"),
+        _no_speed(set_name="two-images", record=2),
+    ]
+    assert vision4.cause_rows(shots) == [("study", 0.5, "no ball speed: spacing_ambiguous", 1)]
+    assert vision4.scene_cause_rows(shots) == [
+        ("study", 0.5, "two-images", "no ball speed: spacing_ambiguous", 2)
+    ]
+    rows = {r.group: r for r in cell_rows(shots)}
+    irons, two = rows["full-irons"], rows["two-images"]
+    assert (irons.two_cameras, irons.inside_a, irons.inside_b) == (2, 1, 1)
+    assert (two.two_cameras, two.no_result, two.inside_a, two.inside_b) == (2, 0, 0, 0)
+    assert two.inside_b_key == {"ball_speed_mps": 0, "vla_deg": 2, "hla_deg": 2}
+    parts = _sections(markdown(shots, {"part": "ci"}, data_folder="data"))
+    assert "| `study` | 0.5 m | no ball speed: spacing_ambiguous | 1 |" in parts["6"]
+    assert "| `study` | 0.5 m | `two-images` | no ball speed: spacing_ambiguous | 2 |" in parts["7"]
+    # The legend: the text, the cause with its reason, and the reason ``spacing``.
+    assert '"no ball speed: <names>" (also "no VLA", "no HLA"): a result from the two' in parts["6"]
+    assert "whose flash spacing is ambiguous gives no ball speed" in parts["6"]
+    assert "the reason `spacing` of the fit" in parts["6"]
+
+
 # ---------------------------------------------------------------- the check
 
 
+@pytest.fixture
+def two_scene_sets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A plan with the scene sets ``club-cover`` and ``two-images`` only, each at ``PROFILES``:
+    the numbers of a test do not change when the plan gets one more scene set."""
+    scene = ("club-cover", "two-images")
+    monkeypatch.setattr(vision4, "SCENE_SETS", scene)
+    monkeypatch.setattr(vision4, "SET_PROFILES", {})
+    others = {"ci": MILESTONE_SETS, "full": MILESTONE_SETS + vision4.DIFFICULT_SETS}
+    parts = {n: replace(p, sets=others[n] + scene) for n, p in vision4.PARTS.items()}
+    monkeypatch.setattr(vision4, "PARTS", parts)
+
+
+def _scene_shots(part: str = "ci", **kw) -> list[Shot]:
+    """The shots of the scene sets of a part, at the profiles of each set."""
+    return [
+        _shot(profile=profile, d=d, set_name=name, record=i + 1, **kw)
+        for name in vision4.SCENE_SETS
+        for profile in profiles_of(name)
+        for d in (0.5, 0.7)
+        for i in range(part_counts(part)[name])
+    ]
+
+
 def _ci_shots(bad_a: int = 0, bad_b: int = 0) -> list[Shot]:
+    """All the shots of the part ``ci``: the 48 shots of the sets of full swings first."""
     out = []
     for profile in ("study", "study-7"):
         for d in (0.5, 0.7):
@@ -200,14 +279,14 @@ def _ci_shots(bad_a: int = 0, bad_b: int = 0) -> list[Shot]:
         out[i] = replace(
             out[i], values={k: replace(v, status="estimated") for k, v in out[i].values.items()}
         )
-    return out
+    return out + _scene_shots()
 
 
 def test_the_check_of_the_small_part(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vision4, "CI_MEASURED_MIN", 40)
     lines = check(_ci_shots(), "ci")
     assert [line.rule for line in lines] == ["0", "1", "2", "3"] and all(line.ok for line in lines)
-    assert lines[0].text == "the shots of the part: 48 of 48"
+    assert lines[0].text == "the shots of the part: 68 of 68"
     # Rule 2: "95 of 100" of 48 shots is 46: 2 shots outside pass, 3 fail.
     assert check(_ci_shots(bad_a=2), "ci")[2].ok
     lines = check(_ci_shots(bad_a=3), "ci")
@@ -243,7 +322,7 @@ def test_the_check_requires_each_set_profile_distance_and_shot_of_the_part() -> 
     assert "40 of 48" in lines[2].text and "46 required" in lines[2].text
     # A missing shot.
     lines = check(shots[1:], "ci")
-    assert not lines[0].ok and "47 of 48" in lines[0].text and "1 of 2 shots" in lines[0].text
+    assert not lines[0].ok and "67 of 68" in lines[0].text and "1 of 2 shots" in lines[0].text
     # A missing profile.
     assert not check([s for s in shots if s.profile == "study"], "ci")[0].ok
     # A shot that is not in the part (another set).
@@ -252,14 +331,75 @@ def test_the_check_requires_each_set_profile_distance_and_shot_of_the_part() -> 
     assert not lines[0].ok and "not in the part" in lines[0].text
 
 
+def test_only_rule_0_counts_the_scene_sets() -> None:
+    # Issue #416: bad numbers of the scene sets are a result of the report, not a fault of the
+    # other rules. Measured values outside the limits, and no result at all:
+    for part, shots in (("ci", _ci_shots()), ("full", _full_shots())):
+        good = [s for s in shots if s.set_name not in vision4.SCENE_SETS]
+        for bad in (
+            _scene_shots(part, errors=(9.0, 3.0, 3.0)),
+            _scene_shots(part, two=False, cameras="", status="none"),
+            _scene_shots(part, status="estimated", causes="few_ball_images", reasons="rival"),
+        ):
+            lines = check([*good, *bad], part)
+            assert [x.text for x in lines] == [x.text for x in check(shots, part)]
+            assert all(x.ok for x in lines)
+        # Good scene sets do not replace shots of the sets of full swings.
+        lines = check([*_scene_shots(part)], part)
+        assert not any(x.ok for x in lines if x.rule in "0123")
+        # Rule 0 needs each shot of the scene sets.
+        lines = check(good, part)
+        assert [x.rule for x in lines if not x.ok] == ["0"]
+        assert "study 0.50 m club-cover: 0 of" in lines[0].text
+
+
+@pytest.mark.usefixtures("two_scene_sets")
+def test_a_set_has_its_own_profiles_in_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Issue #416: a scene set can use other profiles than ``PROFILES``.
+    monkeypatch.setattr(vision4, "SET_PROFILES", {"club-cover": ("measured",)})
+    assert profiles_of("club-cover") == ("measured",)
+    assert profiles_of("two-images") == profiles_of("full-driver") == ("study", "study-7")
+    shots = _ci_shots()
+    assert {s.profile for s in shots if s.set_name == "club-cover"} == {"measured"}
+    lines = check(shots, "ci")
+    assert all(x.ok for x in lines) and lines[0].text == "the shots of the part: 60 of 60"
+    # The set at a profile of the other sets is not in the part; its own profile is missing.
+    moved = [replace(s, profile="study") if s.profile == "measured" else s for s in shots]
+    line = check(moved, "ci")[0]
+    assert not line.ok
+    assert "measured 0.50 m club-cover: 0 of 2 shots" in line.text
+    assert "study 0.50 m club-cover: not in the part" in line.text
+    # The jobs of the command: ``--profile`` limits the profiles of each set.
+    sets = ["full-driver", "club-cover"]
+    own = {"full-driver": ["study", "study-7"], "club-cover": ["measured"]}
+    assert cli.plan_profiles(sets, None) == own
+    assert cli.plan_profiles(sets, ["study-7", "measured"]) == {
+        "full-driver": ["study-7"],
+        "club-cover": ["measured"],
+    }
+    assert cli.plan_profiles(sets, ["study"]) == {"full-driver": ["study"]}
+    assert cli.plan_profiles(sets, ["default"]) == {}
+    # A measurement by hand with a profile that the plan does not use.
+    assert cli.plan_profiles(sets, ["measured"], True) == {s: ["measured"] for s in sets}
+    # The order of the report: the profiles of ``PROFILES`` first.
+    assert vision4.profile_order(["measured", "study-7", "default", "study"]) == [
+        "study",
+        "study-7",
+        "default",
+        "measured",
+    ]
+
+
 def _full_shots(bad: dict[tuple[str, float, str], int] | None = None) -> list[Shot]:
     """All the shots of the part ``full``; ``bad``: the number of ``estimated`` shots of a set,
     profile and distance."""
     bad = bad or {}
     out = []
-    for profile in ("study", "study-7"):
+    for profile in vision4.profile_order(p for n in part_counts("full") for p in profiles_of(n)):
         for d in (0.5, 0.7):
             for name, n in part_counts("full").items():
+                if profile not in profiles_of(name):
+                    continue
                 k = bad.get((profile, d, name), 0)
                 out += [
                     _shot(
@@ -280,7 +420,7 @@ def test_the_check_of_the_full_run_is_the_complete_when() -> None:
     # each of the 12 cells at 0.5 m.
     assert [line.rule for line in lines] == ["0", "1"] + ["2"] * 24 + ["3"] * 12 + ["4"] * 12
     assert all(line.ok for line in lines)
-    assert lines[0].text == "the shots of the part: 3000 of 3000"
+    assert lines[0].text == "the shots of the part: 4000 of 4000"
     irons = next(line for line in lines if "study 0.70 m full-irons" in line.text)
     assert "reading (b) 95 of 100, 95 required (reading (a) 100)" in irons.text
     lines = check(_full_shots({("study", 0.7, "full-irons"): 6}), "full")
@@ -331,6 +471,11 @@ def test_the_class_of_the_reasons_of_a_failed_shot() -> None:
     ):
         s = _failed(reasons)
         assert s.reason_class() == name and not s.count_cause, reasons
+    # Issue #415: ``spacing`` of the fit is not removed, thus only ``rival`` alone is counted.
+    for reasons, name in (("rival", "rival"), ("rival spacing", "other"), ("spacing", "other")):
+        s = _no_speed(causes="spacing_ambiguous few_ball_images", reasons=reasons)
+        assert s.reason_class() == name and s.count_cause == (name == "rival"), reasons
+    assert _no_speed().reason_class() == ""
     # A shot that is inside by reading (b), a shot of one camera, and a failed shot with
     # another cause only (the rival assignments agree: ``few_ball_images`` is not a cause of
     # the three values) are not in the count.
@@ -645,6 +790,28 @@ def test_the_csv_file_of_the_shots_gives_the_same_shots() -> None:
     assert [s.all_a for s in back] == [s.all_a for s in shots]
 
 
+def test_the_time_of_a_shot_is_the_last_column_of_the_csv_file() -> None:
+    # Issue #416, the interface with the command ``compare``.
+    shots = [_shot(ms=812, reasons="rival"), _shot(record=2, ms=None), _shot(record=3, ms=0)]
+    text = shots_csv(shots)
+    lines = text.splitlines()
+    assert lines[0].endswith(",inside_a,inside_b,ambiguous_reasons,analysis_ms")
+    assert lines[0].split(",") == list(vision4.SHOT_COLUMNS)
+    assert lines[1].endswith(",yes,yes,rival,812")
+    # An empty field is a time that is not known; 0 is a time.
+    assert lines[2].endswith(",yes,yes,,") and lines[3].endswith(",yes,yes,,0")
+    assert read_shots_csv(text) == shots and shots_csv(read_shots_csv(text)) == text
+    # A file of before: the same text without the column. It is read, and written again the same.
+    old = "\n".join(line.rsplit(",", 1)[0] for line in lines) + "\n"
+    back = read_shots_csv(old)
+    assert back == [replace(s, analysis_ms=None) for s in shots] and shots_csv(back) == old
+    # A row that is shorter than the header is refused; a time that is not a number also.
+    with pytest.raises(ValueError, match="line 2: the row is shorter than the header"):
+        read_shots_csv("\n".join([lines[0], lines[1].rsplit(",", 1)[0]]) + "\n")
+    with pytest.raises(ValueError):
+        read_shots_csv("\n".join([lines[0], lines[1] + "x"]) + "\n")
+
+
 def test_the_markdown_report_has_the_run_and_the_tables() -> None:
     shots = _ci_shots(bad_a=1)
     meta = {
@@ -696,6 +863,114 @@ def test_the_markdown_report_has_the_run_and_the_tables() -> None:
         '100 or fewer" (the largest count of a row: 0).',
     ):
         assert part in text, part
+
+
+def _sections(text: str) -> dict[str, str]:
+    """The text of each section of a report, by its number ("0": the part before section 1)."""
+    head, *rest = text.split("\n## ")
+    return {"0": head, **{part.split(".", 1)[0]: part for part in rest}}
+
+
+@pytest.mark.usefixtures("two_scene_sets")
+def test_the_report_gives_the_scene_sets_in_their_own_section() -> None:
+    # Issue #416: bad numbers of the scene sets are named and do not change the other sections.
+    good = [
+        replace(s, analysis_ms=1000) for s in _ci_shots() if s.set_name not in vision4.SCENE_SETS
+    ]
+    bad = _scene_shots(errors=(2.5, 0.1, -0.75), ms=2600, flags="club_overlap")
+    bad[0] = _shot(set_name="club-cover", two=False, cameras="", ms=2000)
+    bad[1] = _shot(set_name="club-cover", record=2, status="estimated", causes="one", ms=None)
+    version = {
+        "analysis_version": "9.9.9",
+        "settings_version": "8.8.8",
+        "detector": "classic",
+        "detector_version": "1.0",
+        "shots": 64,
+    }
+    meta = {
+        "part": "ci",
+        "versions": [version],
+        "profiles": ["study", "study-7"],
+        "sets": {"club-cover": {"seed": 72108, "session_seeds": [1], "profiles": ["measured"]}},
+        "computer": {"cpu_count": 4, "processor": "A processor"},
+        "jobs": 2,
+    }
+    text = markdown([*good, *bad], meta, data_folder="data")
+    parts = _sections(text)
+    assert list(parts) == [str(i) for i in range(9)]
+    # The versions are above the first section, and the computer is in the table of the run.
+    assert "analysis 9.9.9, settings 8.8.8, detector classic 1.0 (64 shots)" in parts["0"]
+    assert "| Computer | A processor, 4 logical processors |" in parts["1"]
+    assert "`club-cover` 72108 (profiles `measured`; sessions 1)" in parts["1"]
+    # Sections 2 to 6 are those of a report without the scene sets, but for one line of text.
+    other = _sections(markdown(good, meta, data_folder="data"))
+    line = (
+        "**The sets with the objects of a real swing** (section 7; not in the result above): 16 "
+        "shots, reading (a) 1, reading (b) 0. Shots with a `measured` value outside its limit: "
+        "14.\n\n"
+    )
+    assert line in parts["2"] and parts["2"].replace(line, "") == other["2"]
+    assert all(parts[n] == other[n] for n in "3456")
+    assert "value outside its limit: 0." in parts["2"]
+    # Section 7: the result, the status, the causes, and each measured value outside its limit.
+    s7 = parts["7"]
+    assert "- `club-cover`: The club head; camera A 0.20 m behind the reference point" in s7
+    assert "| `study` | 0.5 m | `club-cover` | 2 | 1 | 0 | 1 | 1 | 0 | 0 / 0 / 0 | 0 |" in s7
+    assert "| `study` | 0.7 m | `club-cover` | 2 | 2 | 0 | 0 | 0 | 0 | 0 / 2 / 0 | 2 |" in s7
+    assert "| `study` | 0.7 m | `club-cover` | HLA | 2 | 0 | 0 | 0 | 0.750 |" in s7
+    assert "| `study` | 0.5 m | `club-cover` | no result | 1 |" in s7
+    assert "| `study` | 0.7 m | `club-cover` | outside the limit | 2 |" in s7
+    assert "28 values of 14 shots" in s7
+    assert (
+        "| `study` | 0.7 m | `club-cover` | 1 | DR | HLA | 1.000° | 1.000° | 0.010° | -0.750° | "
+        "0.5° | club_overlap |"
+    ) in s7
+    assert s7.count("| club_overlap |") == 28
+    # Section 8: the time of each set, also of the sets without objects.
+    s8 = parts["8"]
+    assert "with 2 processes" in s8
+    assert "| `study` | 0.5 m | `full-driver` | 2 | 2 | 1.00 | 1.00 | 1.00 | 0 |" in s8
+    assert "| `study` | 0.5 m | **all full swings** | 12 | 12 | 1.00 | 1.00 | 1.00 | 0 |" in s8
+    assert "| `study` | 0.5 m | `club-cover` | 2 | 1 | 2.00 | 2.00 | 2.00 | 0 |" in s8
+    assert "| `study-7` | 0.7 m | `two-images` | 2 | 2 | 2.60 | 2.60 | 2.60 | 2 |" in s8
+    # The lines of the command.
+    assert vision4.scene_lines([*good, *bad])[1] == (
+        "study 0.50 m two-images: reading (a) 0, reading (b) 0 of 2; one camera 0, no result 0; "
+        "shots with a measured value outside its limit 2"
+    )
+
+
+def test_the_median_and_the_percentile_of_the_times() -> None:
+    shots = [_shot(record=i + 1, ms=100 * (i + 1)) for i in range(21)]
+    shots += [_shot(record=30, ms=9000, set_name="difficult-out")]
+    rows = {r.group: r for r in vision4.time_rows(shots)}
+    assert list(rows) == ["full-driver", "difficult-out", ALL_FULL]
+    r = rows[ALL_FULL]
+    assert (r.shots, r.known, r.median_ms, r.above_budget) == (21, 21, 1100.0, 1)
+    assert r.p95_ms == pytest.approx(2000.0) and r.max_ms == 2100.0
+
+
+@pytest.mark.usefixtures("two_scene_sets")
+def test_the_report_of_a_table_of_before_the_scene_sets_and_the_times() -> None:
+    # Issue #416: a file of before has no scene sets, no time, no computer.
+    shots = [s for s in _full_shots() if s.set_name not in vision4.SCENE_SETS]
+    back = read_shots_csv(shots_csv(shots))
+    sets = {s.set_name: {"seed": 1, "session_seeds": [1]} for s in shots}
+    text = markdown(back, {"part": "full", "sets": sets}, data_folder="data")
+    parts = _sections(text)
+    assert "The run has no shot of these sets." in parts["7"]
+    assert "Not known: the data table has no column `analysis_ms`." in parts["8"]
+    assert "| Computer | not known |" in parts["1"]
+    assert "This run does not have the sets `club-cover`, `two-images`. |" in parts["1"]
+    assert "**The sets with the objects" not in parts["2"]
+
+
+def test_the_result_line_counts_each_shot_outside_one_time() -> None:
+    shots = _ci_shots()
+    shots[0] = replace(shots[0], values=_shot(errors=(2.0, 0.0, 0.0)).values)
+    text = markdown(shots, {"part": "ci"}, data_folder="data")
+    # The row "all full swings" has the same shot again.
+    assert "Shots with a `measured` value outside its limit: 1. `measured` ball" in text
 
 
 # ---------------------------------------------------------------- shot_of
@@ -830,13 +1105,19 @@ def test_the_command_runs_writes_the_tables_and_makes_the_report_again(tmp_path:
     ]
     # Issue #231: the real analysis gives the reasons of the associate step (no reason: "").
     header = (data / "shots.csv").read_text(encoding="utf-8").splitlines()[0]
-    assert header.endswith(",inside_b,ambiguous_reasons")
+    assert header.endswith(",inside_b,ambiguous_reasons,analysis_ms")
     assert all(s.reasons is not None for s in shots)
+    # Issue #416: the time of the analysis of each shot, and the computer of the run.
+    assert all(s.analysis_ms is not None and s.analysis_ms > 0 for s in shots)
     meta = json.loads((data / "run.json").read_text(encoding="utf-8"))
     assert meta["part"] == "ci" and meta["image_size"] == "320 x 200"
     assert (meta["complete"], meta["sessions_done"], meta["sessions_total"]) == (True, 2, 2)
     assert meta["time_s"]["render"] == meta["time_s"]["render_in_run"] > 0
     assert meta["sets"]["full-driver"]["seed"] == 72001
+    assert meta["sets"]["full-driver"]["profiles"] == ["study"]
+    assert meta["computer"]["cpu_count"] == os.cpu_count()
+    assert isinstance(meta["computer"]["processor"], str)
+    assert sum(s.analysis_ms or 0 for s in shots) <= meta["time_s"]["analysis"] * 1000 + 100
     assert len(meta["sets"]["full-driver"]["session_seeds"]) == 2
     assert meta["versions"] and meta["versions"][0]["shots"] == 2
     assert (data / "cells.csv").read_text(encoding="utf-8").startswith("profile,distance_m,set")
@@ -853,7 +1134,11 @@ def test_the_command_runs_writes_the_tables_and_makes_the_report_again(tmp_path:
     assert cli.main([*argv[:-2], "--jobs", "1"]) == 0
     index = json.loads((work / "sets.json").read_text(encoding="utf-8"))["sessions"]
     assert {k: v["folder"] for k, v in index.items()} == stamp
-    assert read_shots_csv((data / "shots.csv").read_text(encoding="utf-8")) == shots
+    again = read_shots_csv((data / "shots.csv").read_text(encoding="utf-8"))
+    # The same shots; the times are of the new run.
+    assert [replace(s, analysis_ms=None) for s in again] == [
+        replace(s, analysis_ms=None) for s in shots
+    ]
     # The render time of the run that made the sessions stays in the report (F10).
     again = json.loads((data / "run.json").read_text(encoding="utf-8"))["time_s"]
     assert again["render_in_run"] == 0
@@ -882,6 +1167,64 @@ def _small_run(tmp_path: Path, *, sets: str, count: int, jobs: int) -> list[str]
         "--jobs",
         str(jobs),
     ]
+
+
+@pytest.mark.usefixtures("two_scene_sets")
+def test_the_command_runs_each_set_at_its_profiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #416. No render: the sessions are made by hand.
+    monkeypatch.setattr(vision4, "SET_PROFILES", {"two-images": ("measured",)})
+    calls = []
+
+    def one_session(work, set_name, profile, d, count, size, old=None) -> dict:
+        calls.append((profile, set_name, d))
+        shots = [_shot(profile=profile, d=d, set_name=set_name, record=i + 1) for i in range(count)]
+        return {
+            "key": f"{profile}/{set_name}/{d}",
+            "entry": None,
+            "set": set_name,
+            "set_seed": 1,
+            "session_seed": 2,
+            "shots": shots,
+            "versions": [],
+            "render_s": 0.0,
+            "made_s": 0.0,
+            "analysis_s": 0.0,
+        }
+
+    monkeypatch.setattr(cli, "one_session", one_session)
+    data = tmp_path / "data"
+    base = ["run", "--work", str(tmp_path / "work"), "--data", str(data)]
+
+    def meta() -> dict:
+        return json.loads((data / "run.json").read_text(encoding="utf-8"))
+
+    # The part, with no option: each set at its profiles, and the check passes.
+    assert cli.main([*base, "--part", "ci", "--check"]) == 0
+    assert "PASS rule 0: the shots of the part: 60 of 60" in capsys.readouterr().out
+    assert len(calls) == len(set(calls)) == 30
+    assert {p for p, s, _ in calls if s == "two-images"} == {"measured"}
+    assert [p for p, _, _ in calls] == ["study"] * 14 + ["study-7"] * 14 + ["measured"] * 2
+    assert meta()["profiles"] == ["study", "study-7", "measured"]
+    assert meta()["sets"]["two-images"]["profiles"] == ["measured"]
+    assert meta()["sets"]["club-cover"]["profiles"] == ["study", "study-7"]
+    assert "--profile" not in meta()["command"]
+    # ``--profile`` limits the profiles; a set with no profile left is not run, and the
+    # command tells it.
+    calls.clear()
+    argv = [*base, "--set", "full-driver,two-images", "--distance", "0.5"]
+    assert cli.main([*argv, "--profile", "study"]) == 0
+    assert calls == [("study", "full-driver", 0.5)]
+    assert "for the set: two-images" in capsys.readouterr().err
+    assert list(meta()["sets"]) == ["full-driver"] and "--profile study " in meta()["command"]
+    calls.clear()
+    assert cli.main([*argv, "--profile", "default"]) == 2 and not calls
+    # ``--any-profile``: each set at the given profiles.
+    assert cli.main([*argv, "--profile", "default", "--any-profile"]) == 0
+    assert calls == [("default", "full-driver", 0.5), ("default", "two-images", 0.5)]
+    assert "--profile default --any-profile " in meta()["command"]
+    assert cli.main([*argv, "--any-profile"]) == 2
 
 
 def test_a_run_with_more_processes_does_not_open_the_index_in_the_processes(
