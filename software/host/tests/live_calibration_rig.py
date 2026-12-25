@@ -120,6 +120,15 @@ def camera_result(source: Path, *, rotation: Mapping[str, int] | None = None) ->
     return result
 
 
+def changed_camera_result(result: CalibrationResult, focal: float = 1.002) -> CalibrationResult:
+    """Another camera calibration (another identifier): the focal lengths times ``focal``."""
+    cameras = {
+        c: dataclasses.replace(lens, fx_px=lens.fx_px * focal, fy_px=lens.fy_px * focal)
+        for c, lens in result.cameras.items()
+    }
+    return dataclasses.replace(result, cameras=cameras).with_identifier()
+
+
 def make_store(data_root: Path, camera: CalibrationResult | None) -> Path:
     """The calibration store of ``data_root``: the fixture definition and, if given, the
     active camera calibration."""
@@ -184,9 +193,11 @@ class Calibrate:
 @dataclass(frozen=True)
 class StoreCamera:
     """Keep a camera calibration in the store during the session and make it active, as the
-    calibration window does."""
+    calibration window does. ``solves_again``: the app then solves the session calibration
+    again; wait for its result."""
 
     result: CalibrationResult
+    solves_again: bool = False
 
 
 Step = Shot | Calibrate | StoreCamera
@@ -196,13 +207,15 @@ Step = Shot | Calibrate | StoreCamera
 class Played:
     """A played session. ``live``: record number to its live ``analysis.json``.
     ``calibrations``: record number to ``LiveWrite.calibration``. ``session_calibrations``: the
-    identifiers of the ``Calibrate`` steps, in sequence."""
+    identifiers of the ``Calibrate`` steps, in sequence. ``solved_again``: those of the
+    ``StoreCamera`` steps with ``solves_again``."""
 
     folder: Path
     events: Events
     live: dict[int, dict[str, Any]] = field(default_factory=dict)
     calibrations: dict[int, Any] = field(default_factory=dict)
     session_calibrations: list[str] = field(default_factory=list)
+    solved_again: list[str] = field(default_factory=list)
     end_errors: list[str] = field(default_factory=list)
 
     @property
@@ -326,6 +339,11 @@ def _do(
             timeout=WAIT_S,
             pred=lambda e: e.camera_calibration_id == step.result.calibration_id,
         )
+        if step.solves_again:
+            before = {*played.session_calibrations, *played.solved_again}
+            found = _new_session_calibration(events, before)
+            assert found.status != "fail", found
+            played.solved_again.append(found.session_calibration_id)
         assert app.writer is not None and app.writer.wait_idle(WAIT_S)  # session.json
     else:
         if step.of_the_player:
@@ -334,7 +352,7 @@ def _do(
             images = background_calibration_images(source)
         else:
             images = turned_calibration_images(source, step.turn_deg)
-        before = set(played.session_calibrations)
+        before = {*played.session_calibrations, *played.solved_again}
         app.command(
             cmd.RunSessionCalibration(
                 fixture_path=str(played.folder / "no-fixture.json") if step.fail else None,
@@ -342,13 +360,7 @@ def _do(
                 frames_b=(images["b"],),
             )
         )
-        found = events.wait(
-            out.CalibrationStatusEvent,
-            timeout=WAIT_S,
-            pred=lambda e: (
-                e.session_calibration_id is not None and e.session_calibration_id not in before
-            ),
-        )[-1]
+        found = _new_session_calibration(events, before)
         assert (found.status == "fail") is step.fail, found
         played.session_calibrations.append(found.session_calibration_id)
         app.command(cmd.SetSessionCalibrationState(False))
@@ -359,6 +371,17 @@ def _do(
             pred=lambda e: e.text == "Session calibration idle.",
         )
         assert app.writer is not None and app.writer.wait_idle(WAIT_S)  # session.json
+
+
+def _new_session_calibration(events: Events, before: set[str]) -> out.CalibrationStatusEvent:
+    """Wait for the result of a session calibration that is not in ``before``."""
+    return events.wait(
+        out.CalibrationStatusEvent,
+        timeout=WAIT_S,
+        pred=lambda e: (
+            e.session_calibration_id is not None and e.session_calibration_id not in before
+        ),
+    )[-1]
 
 
 # ---------------------------------------------------------------- the replay and the comparison

@@ -28,6 +28,7 @@ from live_calibration_rig import (
     Shot,
     StoreCamera,
     camera_result,
+    changed_camera_result,
     comparable,
     flags,
     make_store,
@@ -307,6 +308,88 @@ def test_live_uses_a_new_camera_calibration_from_the_next_shot(
         no_camera, 2, live_module.MODE_NO_SESSION, live_module.REASON_NO_SESSION_CALIBRATION
     )
     assert no_camera.modes[-2:] == [live_module.MODE_NOMINAL, live_module.MODE_NO_SESSION]
+
+
+# ------------------------------------- a new camera calibration after a session calibration
+
+
+@pytest.fixture(scope="module")
+def new_camera(source: Path, make_root: MakeRoot) -> Played:
+    data_root = make_root("new-camera")
+    first = camera_result(source)
+    make_store(data_root, first)
+    second = StoreCamera(changed_camera_result(first), solves_again=True)
+    return play(source, data_root, [Calibrate(), Shot(), second, Shot()], calibration=LIVE)
+
+
+def test_a_new_camera_calibration_applies_with_a_new_session_calibration(
+    source: Path, new_camera: Played, tmp_path: Path
+) -> None:
+    """Owner decision of 25 December 2026: the shots use the new camera calibration, and the
+    horizontal launch angle stays. ``flopshot-analyse`` finds the same."""
+    played = new_camera
+    _assert_equal(played, replay(played, tmp_path / "real", "real"), [1, 2])
+    first = camera_result(source)
+    new_id = changed_camera_result(first).calibration_id
+    assert [played.live[n]["calibration_id"] for n in (1, 2)] == [first.calibration_id, new_id]
+    assert [played.live[n]["session_calibration_id"] for n in (1, 2)] == [
+        *played.session_calibrations,
+        *played.solved_again,
+    ]
+    for n in (1, 2):
+        assert played.live[n]["shot"]["hla_deg"]["status"] != "none"
+        _assert_mode(played, n, live_module.MODE_FULL)
+    # The new pair is not the old one with another name: the solve used the other lens.
+    old, new = load_session_calibrations(played.folder)
+    assert (old.calibration_id, new.calibration_id) == (first.calibration_id, new_id)
+    assert abs(new.distance_m - old.distance_m) > 1e-5
+    # No warning at any time, and the session names the new camera calibration.
+    states = [e for e in played.events.of(out.LiveCalibrationStatus) if e.mode == "full"]
+    assert {e.reason_code for e in states} == {""}
+    assert states[-1].session_calibration_id == played.solved_again[0]
+    assert read_session_info(played.folder).extra["calibration_id"] == new_id
+
+
+# --------------------------- the state between the shots with a camera calibration of no use
+
+
+def test_a_rotation_mismatch_at_the_start_is_not_no_camera_calibration(
+    source: Path, make_root: MakeRoot, tmp_path: Path
+) -> None:
+    """The core does not link the session to the active camera calibration (rotation 180, the
+    frames 0): the reason is the mismatch, not that there is no camera calibration."""
+    data_root = make_root("mismatch-start")
+    make_store(data_root, camera_result(source, rotation={"a": 180, "b": 180}))
+    played = play(source, data_root, [Shot()], calibration=LIVE)
+    assert "calibration_id" not in read_session_info(played.folder).extra
+    _assert_equal(played, replay(played, tmp_path / "none", "none"), [1])
+    code = live_module.REASON_CAMERA_CALIBRATION_MISMATCH
+    _assert_mode(played, 1, live_module.MODE_NOMINAL, code)
+    text = played.calibrations[1].text
+    assert "rotation 180 degrees, the frames have the rotation 0" in text
+    status = _last_status(played)
+    assert (status.mode, status.reason_code, status.text) == ("nominal", code, text)
+    messages = [m.text for m in played.events.of(out.Message) if m.source == "analysis"]
+    assert any(text in m for m in messages)
+    assert not any("No camera calibration" in m for m in messages)
+
+
+def test_the_state_does_not_get_better_between_two_shots_with_a_mismatch(
+    source: Path, make_root: MakeRoot
+) -> None:
+    """Camera A applies (the session is linked), then camera B connects with another
+    rotation. A check without a record gives the state of the shots."""
+    data_root = make_root("mismatch-between")
+    camera = camera_result(source, rotation={"a": 0, "b": 180})
+    make_store(data_root, camera)
+    steps = [Shot(), StoreCamera(camera), Shot()]
+    played = play(source, data_root, steps, calibration=LIVE, linked_id=camera.calibration_id)
+    code = live_module.REASON_CAMERA_CALIBRATION_MISMATCH
+    for n in (1, 2):
+        _assert_mode(played, n, live_module.MODE_NOMINAL, code)
+    states = [(e.mode, e.reason_code) for e in played.events.of(out.LiveCalibrationStatus)]
+    first = states.index(("nominal", code))
+    assert states[first:] == [("nominal", code)]
 
 
 # ---------------------------------------------------------------- a movement of the unit

@@ -514,12 +514,6 @@ class CalibrationManager:
         rotation check again. A new problem gives a warning; the session is linked to the
         calibration when the check passes."""
         before = self.camera_problem
-        for cam, settings in self.core._camera_settings.items():
-            # Another image size: the size of the next frame is not known.
-            now = {k: (settings or {}).get(k) for k in ("width", "height")}
-            size = self._frame_sizes.get(cam)
-            if size is not None and None not in now.values() and tuple(now.values()) != size:
-                del self._frame_sizes[cam]
         self.check_cameras()
         if self.camera_problem and self.camera_problem != before:
             self.core.warn("calibration", self._problem_warning())
