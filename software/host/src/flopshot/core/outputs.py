@@ -145,9 +145,27 @@ class ControllerSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionContinued:
+    """The app continues a session that had no end (issue #428). It comes at the start, before
+    ``CurrentValues`` and the first ``SessionCountsEvent``. ``records``: the newest records of
+    the earlier part, the oldest first, without images and radar data (at most
+    ``CONTINUED_RECORDS``). ``count``: the number of all its records."""
+
+    t_ns: int
+    folder: str
+    count: int
+    records: tuple[Any, ...]
+    text: str
+
+
+#: The records in ``SessionContinued`` (the history strip of the main window shows 10).
+CONTINUED_RECORDS = 10
+
+
+@dataclass(frozen=True, slots=True)
 class SessionCountsEvent:
     """The session row of design 10.1 (critical path stage 3), at the session start (all
-    zero), after each record and after each report change.
+    zero for a new session), after each record and after each report change.
 
     An attempt: a shot record with the trigger "radar" or "mic" and no false-trigger report,
     or a missed-shot record. Manual-trigger and false-trigger records are not attempts.
@@ -157,7 +175,7 @@ class SessionCountsEvent:
     ``attempts_in_window`` attempts (at most 100), those with the trigger "radar" and the
     verdict "pass" (target 95 of 100). ``false_trigger_count``: records with the
     false-trigger report. ``attempts``, ``missed``: all attempts and the missed records of the
-    session (this run of the app).
+    session (for a session that the app continues, also those before the continue).
     """
 
     t_ns: int

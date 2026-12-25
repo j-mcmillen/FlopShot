@@ -140,6 +140,7 @@ from flopshot.storage.model import (
     SessionInfo,
     ShotRecord,
 )
+from flopshot.storage.recovery import EarlierRecords
 from flopshot.storage.session import Session
 from flopshot.storage.writer import WriteResult, WriteState
 
@@ -284,7 +285,9 @@ class Core:
         opengolfsim_bridge: OpenGolfSimBridge | None = None,
         calibration_root: Path | None = None,
         live_analysis: bool | LiveAnalysis = False,
+        earlier: EarlierRecords | None = None,
     ) -> None:
+        """``earlier``: the part of a continued session that is on the disk (issue #428)."""
         self.session = session
         self.clock = clock
         self.config = config or CoreConfig()
@@ -326,6 +329,10 @@ class Core:
         self.preview_open = False
         self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
         self._camera_devices: dict[str, CameraDevice | None] = {}
+        # A continued session: session.json keeps the data of a camera that does not connect
+        # again. A new session has none.
+        self._stored_cameras = dict(session.info.cameras)
+        self._stored_camera_settings = dict(session.info.camera_settings)
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
         # The device status for OpenGolfSim (issue #425): ``emit`` gives it each event, also
@@ -371,6 +378,9 @@ class Core:
         # change needs them: the writer can still have the first one in its queue.
         self._browser_labels: dict[int, Labels] = {}
         self.counts = SessionCounter()
+        self._earlier = earlier
+        if earlier is not None:
+            self._take_earlier(earlier)
         # The arm manager (design 9): the only part that sends the arm commands. A session
         # that the app opens again keeps its arm time (session.json settings.arm_time_s).
         self.arm = ArmManager(
@@ -462,7 +472,10 @@ class Core:
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
-        self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
+        if self._earlier is not None:
+            self._emit_continued(self._earlier)
+        # The session row: zero, or the counts of the earlier part of a continued session.
+        self.emit(self.counts.event(self.clock.now_ns()))
         self.calibration.publish()
         self.calibration.warn_at_start()
         if self.opengolfsim is not None:
@@ -475,6 +488,23 @@ class Core:
             self._check_live_calibration()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
+
+    def _take_earlier(self, earlier: EarlierRecords) -> None:
+        """A continued session (issue #428): the counts, the labels of the last records (the
+        report keys change the last record) and the start-up number of the controller."""
+        for record in earlier.records:
+            self.counts.add(record)
+            self.labels.add(record.number, record.kind, record.labels)
+            self.labels.written(record.number, True)
+        self.boot = earlier.boot
+
+    def _emit_continued(self, earlier: EarlierRecords) -> None:
+        now, count = self.clock.now_ns(), len(earlier.records)
+        text = f"The session continues: it has {count} record{'' if count == 1 else 's'}."
+        last = earlier.records[-out.CONTINUED_RECORDS :]
+        self.emit(out.SessionContinued(now, str(self.session.folder), count, last, text))
+        c = self.current
+        self.emit(out.CurrentValues(now, c.club, c.ball, c.player))
 
     @property
     def running(self) -> bool:
@@ -1105,6 +1135,8 @@ class Core:
         self.hello = hello
         if self.boot == 0:
             self.boot = 1
+        elif first and self._earlier is not None and self._earlier.boot_id != hello.boot:
+            self.boot += 1  # a restart of the controller while no app had the session open
         self.boot_id = hello.boot
         self.link_ready = True
         # A request that came when the handshake was complete: the client did not close the port.
@@ -1123,9 +1155,9 @@ class Core:
                 failed=hello.failed or (),
             )
         )
-        if first:
+        session = self.session
+        if first and session.info.controller is None:  # a continued session has it already
             raw = dict(hello.raw)
-            session = self.session
             self._write_task("session.json controller", lambda: session.set_controller(raw))
         if self.session_settings is None:
             self._link_job("get_initial", "get")
@@ -1371,7 +1403,26 @@ class Core:
         self.controller_settings = dict(settings)
         if self.session_settings is None:
             self.session_settings = dict(settings)
+            self._compare_earlier_settings(settings)
         self.controls.check_exposures()
+
+    def _compare_earlier_settings(self, settings: dict[str, Any]) -> None:
+        """A continued session: a warning when the controller has other settings than in the
+        earlier part of the session (for example after a power failure). The app does not send
+        the earlier values. The settings of the tee watcher are its own: not compared."""
+        earlier = None if self._earlier is None else self._earlier.controller_settings
+        changed = [
+            f"{name} {old} -> {settings[name]}"
+            for name, old in (earlier or {}).items()
+            if name in settings and name not in TEE_SETTINGS and settings[name] != old
+        ]
+        if changed:
+            self.warn(
+                "controller",
+                "The controller settings are not those of the earlier part of this session: "
+                f"{', '.join(changed)}. The app did not change them. Look at the Controller tab "
+                "of the settings window.",
+            )
 
     def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
         # The tee watcher settings are not restored: the tee watcher sends them in IDLE and
@@ -1482,9 +1533,25 @@ class Core:
                 self.calibration.on_camera_settings()
             return
         self._camera_devices[camera] = device
+        self._compare_camera(camera, device)
         self.controls.first_settings(camera, detail.get("settings"))
         self._write_session_cameras()
         self._check_rotations()
+
+    def _compare_camera(self, camera: CameraId, device: CameraDevice | None) -> None:
+        """A continued session: a warning when the camera is not the camera of the earlier
+        part. Its session calibration is then not valid."""
+        old = self._stored_cameras.get(camera)
+        if self._earlier is None or old is None or device is None:
+            return
+        before, now = ((d.serial or d.path or d.name) for d in (old, device))
+        if before and now and before != now:
+            self.warn(
+                "cameras",
+                f"Camera {camera.upper()} is not the camera of the earlier part of this session "
+                f"({now}, before: {before}), or it is on another USB port. If the camera is "
+                "another one, do the camera calibration and the session calibration again.",
+            )
 
     def _check_rotations(self) -> None:
         """A warning when camera A and camera B turn their frames by different angles
@@ -1509,7 +1576,8 @@ class Core:
         self._write_session_cameras()
 
     def _write_session_cameras(self) -> None:
-        devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
+        devices = {**self._stored_cameras, **self._camera_devices}
+        all_settings = {**self._stored_camera_settings, **self._camera_settings}
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
         self.calibration.on_camera_settings()  # the rotation check of the camera calibration
@@ -2118,7 +2186,7 @@ class Core:
     def _browser_labels_changed(self, number: int, labels: Labels, queued: bool, text: str) -> None:
         now = self.clock.now_ns()
         self.emit(out.LabelsChanged(now, number, labels, queued, text))
-        # The counts are for the records of this run of the app (counts.py).
+        # The counts have the records that the core knows (counts.py).
         if any(e.number == number for e in self.counts.entries):
             self.counts.labels(number, labels)
             self.emit(self.counts.event(now))
