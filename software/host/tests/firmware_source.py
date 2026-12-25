@@ -12,9 +12,10 @@ from pathlib import Path
 FIRMWARE_MAIN = Path(__file__).resolve().parents[2] / "firmware" / "main"
 #: The files that the comparison reads.
 FILES = (
-    "blank_logic.h", "cmdreq.h", "dump.c", "dump.h", "evring.h", "link_fmt.c", "link_fmt.h",
-    "main.c", "radar.h", "radar_dsp.h", "settings.c", "settings.h", "settings_logic.c", "shot.c",
-    "strobe.c", "strobe_logic.c", "strobe_logic.h", "watch_logic.c", "watch_logic.h",
+    "blank_logic.h", "cal_logic.c", "cal_logic.h", "cmdreq.h", "dump.c", "dump.h", "evring.h",
+    "link_fmt.c", "link_fmt.h", "main.c", "radar.h", "radar_dsp.h", "settings.c", "settings.h",
+    "settings_logic.c", "shot.c", "strobe.c", "strobe_logic.c", "strobe_logic.h", "watch_logic.c",
+    "watch_logic.h",
 )  # fmt: skip
 
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')

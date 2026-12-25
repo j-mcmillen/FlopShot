@@ -45,7 +45,7 @@ from flopshot.firmware.update import (
 from flopshot.link.guard import UnsafeCommand
 from flopshot.link.protocol import dumps_record
 from flopshot.link.transport import TcpTransport, Transport
-from flopshot.sim import SimFaults, SimServer
+from flopshot.sim import SimFaults, SimServer, controller
 from flopshot.sim.controller import SimController
 from flopshot.sim.output import SimOutput
 
@@ -102,8 +102,8 @@ def test_the_update_writes_the_file_and_confirms_the_new_version(
     )  # fmt: skip
     assert result.outcome is Outcome.UPDATED, result.text
     assert result.stage is Stage.CONFIRM
-    assert result.after_fw == "0.7.0" and result.after_proto == 5
-    assert result.before is not None and result.before.fw == "0.7.0-sim"
+    assert result.after_fw == "0.7.0" and result.after_proto == controller.PROTO
+    assert result.before is not None and result.before.fw == controller.FW_VERSION
     assert result.before.simulated and result.stop_sent and not result.recovery
     assert result.verified is True
     # The written bytes are the checked bytes, on the given port.
@@ -139,7 +139,12 @@ def test_the_update_is_refused_while_the_strobe_is_armed(
 
 def test_read_controller_reports_the_version_and_the_state(server: SimServer) -> None:
     info = read_controller("COM5", transport_factory=_tcp(server), timing=FAST)
-    assert info.answered and info.fw == "0.7.0-sim" and info.proto == 5 and info.simulated
+    assert (
+        info.answered
+        and info.fw == controller.FW_VERSION
+        and info.proto == controller.PROTO
+        and info.simulated
+    )
     assert info.strobe == "disarmed" and info.sequencer == "idle"
     assert info.refusal() is None
     assert "stop" not in _commands(server)
