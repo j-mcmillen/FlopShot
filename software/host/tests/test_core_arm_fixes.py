@@ -1,6 +1,6 @@
 """Regression tests of the milestone 4 arm review (core-arm, core-verify): the reviewers'
 proofs with the assertions inverted to the safe behaviour, and the fix set of core-verify
-(rules 1 to 6, owner decision 1: only Ready extends).
+(rules 1 to 6). The rig has protocol 2: no extend-only command, thus only Ready extends.
 
 The rig runs the arm jobs by hand. ``take_job`` removes a job from the queue as the runner
 thread would take it, so that a test can change the state between the take and the send.
@@ -145,7 +145,7 @@ def test_arm_ack_while_the_fault_window_is_open_gets_a_stop(tmp_path: Path) -> N
 
 def test_user_activity_cannot_arm_an_idle_controller(tmp_path: Path) -> None:
     """F2 proof: the firmware disarmed and its idle record was lost. A key other than R sends
-    nothing (owner decision 1), also when the ack would time out."""
+    nothing (protocol 2: no extend-only command), also when the ack would time out."""
     rig, ctl = armed_rig(tmp_path)
     ctl.mode = None
     late_ack(rig, ctl)
@@ -319,7 +319,7 @@ def test_arm_not_sent_is_not_possibly_done(tmp_path: Path) -> None:
 
 def test_arm_ack_timeout_with_state_record_is_the_apps_arm(tmp_path: Path) -> None:
     """F5: the state record arrived, the ack was late: the arm is the app's arm, so a real
-    shot gives the automatic extension. UserActivity still gives nothing."""
+    shot gives the automatic extension. UserActivity gives nothing (protocol 2)."""
     rig, ctl = make(tmp_path)
     inner = late_ack(rig, ctl)
     rig.core.handle(cmd.Ready())
