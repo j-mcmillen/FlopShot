@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from flopshot.benchmark import vision4_compare as vc
-from flopshot.benchmark.vision4 import KEYS, SHOT_COLUMNS
+from flopshot.benchmark.vision4 import KEY_NAMES, KEYS, SHOT_COLUMNS
 
 COMMITTED = Path(__file__).resolve().parents[2] / "docs" / "vision-benchmark-vision-4"
 PC = {"cpu_count": 4, "processor": "Test Processor 1"}
@@ -249,6 +249,64 @@ def test_larger_percentiles_inside_the_limits_are_a_regression(tmp_path, key):
     if key == "ball_speed_mps":
         names.remove("largest")
     assert [f.text.split(", ")[1].split(" of ")[0] for f in c.findings] == names
+
+
+#: The absolute errors of 21 shots, from the smallest to the largest. With 21 values, the 50th, 90th
+#: and 95th percentile are the values number 11, 19 and 20, with no interpolation.
+KNOWN = (
+    *(0.001 * n for n in range(10)),
+    0.05,
+    *(0.07 + 0.001 * n for n in range(7)),
+    0.1,
+    0.2,
+    0.3,
+)
+
+
+def _known_errors(key: str, errors: tuple[float, ...]) -> list[Row]:
+    """The shots of one set with these errors of ``key``: mixed in the records, with the two
+    signs."""
+    rows = _rows(len(errors), ("full-driver",))
+    for n, e in enumerate(errors):
+        rows[n * 8 % len(errors)][f"{key}_error"] = str(-e if n % 2 else e)
+    return rows
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_the_values_of_the_percentiles(tmp_path, key):
+    base = vc.read_report(_write(tmp_path / "base", _known_errors(key, KNOWN)))
+    half = tuple(e / 2 for e in KNOWN)
+    run = vc.read_report(_write(tmp_path / "run", _known_errors(key, half)))
+    c = vc.compare(base, run)
+    assert c.ok
+    (cell,) = c.cells
+    value = cell.values[KEYS.index(key)]
+    assert value.shots == 21
+    assert value.baseline == pytest.approx({50: 0.05, 90: 0.1, 95: 0.2, 100: 0.3})
+    assert value.run == pytest.approx({50: 0.025, 90: 0.05, 95: 0.1, 100: 0.15})
+    name = KEY_NAMES[key]
+    assert f"{name} 0.2 to 0.1, largest 0.3 to 0.15" in vc.text_output(c)
+    row = f"| {name} | 21 | 0.05 to 0.025 | 0.1 to 0.05 | 0.2 to 0.1 | 0.3 to 0.15 |"
+    assert row in vc.markdown(c)
+    assert "| Shots | p50 | p90 | p95 | largest |" in vc.markdown(c)
+
+
+@pytest.mark.parametrize("key", KEYS)
+@pytest.mark.parametrize(
+    ("index", "error", "name"),
+    [(10, 0.069, "p50"), (18, 0.19, "p90"), (19, 0.29, "p95"), (20, 0.48, "largest")],
+)
+def test_only_one_percentile_that_is_larger_gives_its_own_finding(
+    tmp_path, key, index, error, name
+):
+    worse = tuple(error if n == index else e for n, e in enumerate(KNOWN))
+    base = vc.read_report(_write(tmp_path / "base", _known_errors(key, KNOWN)))
+    c = vc.compare(base, vc.read_report(_write(tmp_path / "run", _known_errors(key, worse))))
+    (finding,) = c.findings
+    assert (finding.rule, finding.where) == ("error", "study 0.50 m full-driver")
+    before = KNOWN[index]
+    text = f"{KEY_NAMES[key]}, {name} of |error| of 21 shots: {before:g} to {error:g} "
+    assert finding.text.startswith(text)
 
 
 def test_smaller_errors_and_a_small_noise_are_not_a_regression(tmp_path):
