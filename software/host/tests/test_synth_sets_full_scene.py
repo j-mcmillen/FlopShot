@@ -66,7 +66,7 @@ def _index(out: Path) -> dict[str, Any]:
 
 def test_the_set_is_a_full_swing_with_all_the_objects() -> None:
     d = SETS[NAME]
-    assert d.seed == 72_112 and d.objects == "scene"
+    assert d.seed == 72_113 and d.objects == "scene"
     assert d.counts == {"full": 100, "ci": 2} and d.shots_per_session is None
     (session,) = plan_set(NAME, "full")
     assert session.objects == "scene" and "scene" in plans.OBJECTS

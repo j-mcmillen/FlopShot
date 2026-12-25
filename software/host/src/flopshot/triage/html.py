@@ -11,7 +11,7 @@ sequence for each session:
    These links are the filter "failed records": the page needs no script for it.
 2. The causes over the session. The causes that are most frequently in the first failed step are
    first: a cause of a later step is frequently only an effect (for example the output refuses
-   each record that has another fault).
+   each record with a bad-capture report).
 3. The conditions of stages 3, 4 and 5.
 4. The records in the sequence of their numbers (as in the bench notes). A record where all the
    steps pass is folded, but not if one of its image files has a problem (``FRAME_FILE``).
@@ -586,10 +586,14 @@ def _values_table(a: AnalysisFacts) -> str:
     )
 
 
+#: The causes of the step "output" that refuse the record, not the values (``records``).
+_RECORD_REFUSED = ("output:record", "output:practice_swing")
+
+
 def _analysis_lines(a: AnalysisFacts, causes: Iterable[Cause]) -> str:
     """The facts of the analysis result file. ``causes``: of the record. The output can accept the
-    values and refuse the record (the cause ``output:record``)."""
-    refused = next((c.text for c in causes if c.code == "output:record"), None)
+    values and refuse the record (a cause of ``_RECORD_REFUSED``)."""
+    refused = next((c.text for c in causes if c.code in _RECORD_REFUSED), None)
     lines = [
         f"<li>File <code>{_t(a.file)}</code>: result {_t(a.result)}, run "
         f"{_t(_NOT_KNOWN if a.run is None else a.run)}, origin {_t(a.origin or _NOT_KNOWN)}, "

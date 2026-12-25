@@ -153,6 +153,8 @@ def scene_options(objects: str) -> SceneOptions:
                 round_objects=base.round_objects + plans.NEAR_ROUND_OBJECTS
             )
         )
+    if objects == "player":
+        return SceneOptions(player=PlayerOptions(), background=BackgroundOptions())
     if objects == "scene":
         # The player: the default stance (the ball in the middle of the stance, the feet 0.55 m
         # from the target line, 0.42 m apart), thus the legs and the shoes are behind the flight
