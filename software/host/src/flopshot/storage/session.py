@@ -55,6 +55,7 @@ from flopshot.storage.model import (
     SessionInfo,
     SessionNotes,
 )
+from flopshot.storage.reference import REFERENCE_FILE
 from flopshot.storage.results import parse_analysis_file_name
 
 log = logging.getLogger(__name__)
@@ -613,7 +614,8 @@ def remove_stale_temp_files(session_folder: Path) -> list[Path]:
     """Remove the temporary files that a stop of the app left (format section 3).
 
     ``session.json.<id>.tmp``, and in the record folders ``labels.json.<id>.tmp``,
-    ``annotations.json.<id>.tmp`` (format section 5.9.9), ``analysis.json.<id>.tmp`` and
+    ``annotations.json.<id>.tmp`` (format section 5.9.9), ``reference.json.<id>.tmp``
+    (section 5.10.5), ``analysis.json.<id>.tmp`` and
     ``analysis_<n>.json.<id>.tmp`` (section 12.2, step 4) and ``movement.json.<id>.tmp``
     (section 6.5). For a file that a program changes, the old file is complete. An analysis
     result or a movement check that a stop interrupted can be made again. For these two, the
@@ -631,6 +633,7 @@ def remove_stale_temp_files(session_folder: Path) -> list[Path]:
         f"{names.SESSION_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.LABELS_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.ANNOTATIONS_JSON}.*.tmp",
+        f"{names.RECORDS_DIR}/*/{REFERENCE_FILE}.*.tmp",
         *added,
     )
     for pattern in patterns:
