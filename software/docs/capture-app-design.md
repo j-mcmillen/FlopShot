@@ -866,12 +866,18 @@ Limits of the removal:
 - For an account name or a folder name of two words, the app replaces only the complete name: `John` or `Doe` of `John Doe` alone stays.
 - A first name or a family name alone changes only if it starts with a capital letter in the player list and also in the text. For the player `Joe Bridge`, `Bridge` and `BRIDGE` change; `bridge` alone stays, because it is possibly a usual word, a name of the format or the name of a logger (`flopshot.ui.bridge`). The complete name changes also in small letters (`joe_bridge`). A name of a player that has only one word is a complete name.
 - A first name or a family name alone that is a usual name of an account or of a computer (for example `Guest`, `Home`, `Root`) stays.
+- A first name or a family name of two letters alone stays: `Li` of `Ming Li`.
+- For a name with a hyphen, only the complete name has the forms with other separators. For the player `Anne-Marie Li`, `anne_marie_li` and `Anne-Marie` change; `Anne Marie`, `Anne_Marie` and `Marie` alone stay.
+- An apostrophe in its URL form stays, and the name with it: `O%27Neil`.
 - The host name of the OpenGolfSim computer stays (in the settings and in the logs).
 - A device path in `camera_a` or `camera_b` changes only in the first lines of the log files.
-- The app replaces a name only as a whole word: `alex` in `alexander` or in `alex2` stays. A name of two letters (for example `al`) changes only with the same capital letters, or as a folder of a path. A name of one letter or of digits only changes only in the player fields and in the path of the user folder.
+- The app replaces a name only as a whole word: `alex` in `alexander` or in `alex2` stays. A complete name of two letters (for example `al`) changes only with the same capital letters, or as a folder of a path. A name of one letter or of digits only changes only in the player fields and in the path of the user folder.
 - An account name that is also a usual word (for example `admin`, `root`, `user`, `owner`) changes only in the path of the user folder.
 - A name that is also a usual word changes that word in the logs and in the notes. The code fields of the formats (for example `verdict` and `status`) do not change.
 - The app does not know other names: a person in a note, a nickname, the name of a player of a record that is not selected and not in `session.json`, or the user name of another computer outside the path of its user folder. The notes, the location and the session name stay, without the names that the app knows. The user looks at the text in the window before the save.
+- The value of a secret setting is always hidden in `settings.json`. In the other texts (for example in a log line) the app replaces it only with the same capital letters, and it stays there if it has less than 6 characters, if it has only digits, or if it is a usual name of an account (for example `administrator`).
+- A secret with more than one line can stay in part or completely in the other texts: at the limit between two blocks of a long text (the app changes a long text in blocks of approximately 32,000 characters), and in a text that also has radar data. The view of a long text in the window can also show a part of it, at the place where the view leaves out the middle of the text.
+- The login in a URL is hidden in the report, but not in the log file. A key in the query of a URL (`?key=...`) stays in the two of them.
 - The app replaces a camera serial number of less than 6 characters only in the fields that have it. The USB path of the camera stays.
 
 ## 13. Checks (first set)

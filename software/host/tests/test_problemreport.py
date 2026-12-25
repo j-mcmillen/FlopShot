@@ -770,6 +770,28 @@ def test_a_secret_with_more_than_one_line(tmp_path: Path, eol: str) -> None:
     assert pr.entry_bytes(entry).decode() == f"the key is <set> here{eol}'<set>'{eol}"
 
 
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_a_damaged_json_text_with_a_secret_name_in_a_file_of_the_session(
+    session: Path, tmp_path: Path, eol: str
+) -> None:
+    """The settings do not have this secret, thus only its name tells it."""
+    events = [
+        {"type": "error", "text": '{"backend": "x", "api_key": "sk-in-event'},
+        {"type": "error", "text": '{"backend": "x", "api_key": "sk-in-event"}'},
+        {"type": "error", "text": '{"backend": "x", "model": "Jordan'},
+    ]
+    path = session / names.EVENTS_JSONL
+    path.write_bytes("".join(json.dumps(e) + eol for e in events).encode("utf-8"))
+    found = read_zip(pr.write(pr.plan(options(session)), tmp_path / "r.zip"))
+    text = found["session/events.jsonl"].decode()
+    assert text.count(eol) == text.count("\n") == 3
+    assert [json.loads(line)["text"] for line in text.splitlines()] == [
+        "<set>",
+        '{"backend": "x", "api_key": "<set>"}',
+        '{"backend": "x", "model": "player 1',
+    ]
+
+
 # ---------------------------------------------------------------- the log at the save
 
 

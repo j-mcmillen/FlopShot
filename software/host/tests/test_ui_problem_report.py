@@ -229,6 +229,27 @@ def test_the_save_reads_the_list_of_the_logs_again(
     dialog.reject()
 
 
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_an_empty_list_of_the_logs_at_the_save_keeps_the_logs(
+    rig: UiRig, tmp_path: Path, eol: str
+) -> None:
+    """The app cannot read the log folder at the save. The files of the list are possibly good."""
+    log = tmp_path / LOG_NAME
+    log.write_bytes(f"THE FAULT{eol}".encode())
+    logs = [log]
+    rig.window.report_sources = ReportSources(log_files=lambda: list(logs))
+    dialog = open_dialog(rig)
+    before = listed(dialog)
+    assert f"logs/{LOG_NAME}" in before
+    logs.clear()
+    dialog.save_to(tmp_path / "out.zip")
+    settle(dialog)
+    with zipfile.ZipFile(tmp_path / "out.zip") as archive:
+        assert archive.namelist() == before == listed(dialog)
+        assert archive.read(f"logs/{LOG_NAME}") == f"THE FAULT{eol}".encode()
+    dialog.reject()
+
+
 def test_no_zip_in_a_session_folder(rig: UiRig, root: Path) -> None:
     dialog = open_dialog(rig)
     target = root / "2026-12-20_143005_old" / "records" / "out.zip"

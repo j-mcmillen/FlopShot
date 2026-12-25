@@ -157,7 +157,7 @@ Select "End the session" in the menu "Session", or close the main window. The ap
 The app writes its log lines in the console window (the terminal) where you started it, and in the log file (section "The log file").
 
 - Do not close the console window while a session is open. This stops the app immediately: the app cannot send `stop`, and the strobe stays armed until the end of its arm time (a maximum of 600 s). Close the main window of the app first.
-- Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes.
+- Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes. If the app still writes the zip file of a problem report at that time, the session ends too, but the window stays open and shows a message. Close it again after the save (or push Ctrl+C again).
 - Do not select text in the console window while the app operates. In a Windows console with QuickEdit mode, a selection stops the log output of the app until you push Enter or Esc. This can also delay the work of the app (for example `stop`). To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
 
 ### The log file
