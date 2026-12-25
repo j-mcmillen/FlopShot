@@ -5,9 +5,10 @@ the selected record in the fields of the reference panel (``ReferenceFields``: t
 the same parse rules) and changes them: Enter or "Save" (all the values), "No reading",
 "Clear" and "Undo". Esc in a field is Stop: the event filter of the browser window takes it.
 
-Below the editor, a table compares each stored value with the FlopShot value of the best analysis
-result, which the index read (issue #144; ``dataset.reference_view`` gives the texts). The table
-takes no focus and no key.
+Below the editor, a table compares each stored value with the FlopShot value that the report
+``flopshot-compare-reference`` uses (issue #144; ``dataset.reference_view`` gives the values and the
+texts). The panel reads the analysis results of the selected record itself: the check of the report
+is stricter than the check of the index. The table takes no focus and no key.
 
 The files are read and written only in a worker lane of the browser, through
 ``dataset.reference_edit.ReferenceEditor``. While a write waits, the buttons do not operate.
@@ -34,10 +35,15 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.dataset import reference_edit as edit
-from flopshot.dataset.analysis_index import analysis_of
 from flopshot.dataset.reference_edit import ReferenceData, ReferenceEditor
 from flopshot.dataset.reference_entry import SHORT_TITLES, reading_text
-from flopshot.dataset.reference_view import ReferenceRow, entry_text, reference_rows
+from flopshot.dataset.reference_view import (
+    ReferenceRow,
+    entry_text,
+    reference_rows,
+    report_shot_data,
+)
+from flopshot.dataset.shotdata import ShotData, no_shot_data
 from flopshot.storage import reference as ref
 from flopshot.storage.reference import Command
 from flopshot.ui import style
@@ -56,9 +62,10 @@ COMPARE_TIPS = (
     "The value of the reference device",
     "The value as the device showed it",
     "Measured or calculated by the device, from the published data of the manufacturer",
-    "The value of the best analysis result of FlopShot",
+    "The value of the best analysis result of FlopShot that agrees with the format",
     "FlopShot minus reference, with the sign of FlopShot. Grey: it does not count in the report, "
-    "because one of the two values is not measured. The sign rules of the device are not "
+    "because one of the two values is not measured, or because the record has the report false "
+    "trigger or bad capture. The sign rules of the device are not "
     "confirmed on the device.",
 )
 #: The smallest height of the table: the header and two rows.
@@ -109,6 +116,7 @@ class ReferenceEditPanel(QGroupBox):
         self.running: Any = None  # the RunningSession of the browser, or None
         self.summary: Any = None
         self.data: ReferenceData | None = None
+        self.shot_data: ShotData = no_shot_data()  # of the report, for the comparison table
         self.pending = 0  # writes that wait or run
         self._generation = 0
         self.title = QLabel("No record selected")
@@ -169,10 +177,12 @@ class ReferenceEditPanel(QGroupBox):
         )
         self.summary = summary
         if same:
-            self._show_compare()  # the analysis result can be new
+            self._show_compare()  # the reports can be new
+            self._read_shot_data()  # the analysis result can be new
             return
         self._generation += 1
         self.data = None
+        self.shot_data = no_shot_data()
         self.show_message("")
         self._show()
         self.read_again()
@@ -187,10 +197,11 @@ class ReferenceEditPanel(QGroupBox):
         editor = ReferenceEditor(self.running)
         session, folder = Path(summary.session_folder), Path(summary.folder)
 
-        def done(data: ReferenceData) -> None:
+        def done(result: tuple[ReferenceData, ShotData]) -> None:
             if generation != self._generation:
                 return
             first = self.data is None
+            data, self.shot_data = result
             self.data = data
             if data.problems:
                 self.show_message("; ".join(data.problems), error=True)
@@ -202,7 +213,23 @@ class ReferenceEditPanel(QGroupBox):
                 self._show()
                 self.show_message(f"The reference data cannot be read: {exc}", error=True)
 
-        self.submit(LANE, lambda: editor.read(session, folder), done, failed)
+        def job() -> tuple[ReferenceData, ShotData]:
+            return editor.read(session, folder), report_shot_data(folder)
+
+        self.submit(LANE, job, done, failed)
+
+    def _read_shot_data(self) -> None:
+        """Read the analysis results of the same record again (worker lane)."""
+        if self.submit is None:
+            return
+        generation, folder = self._generation, Path(self.summary.folder)
+
+        def done(shot_data: ShotData) -> None:
+            if generation == self._generation:
+                self.shot_data = shot_data
+                self._show_compare()
+
+        self.submit(LANE, lambda: report_shot_data(folder), done)
 
     def _show(self, *, keep: bool = False) -> None:
         """The stored values. ``keep``: the texts that the user typed stay."""
@@ -224,8 +251,9 @@ class ReferenceEditPanel(QGroupBox):
     def _show_compare(self) -> None:
         state = ref.NO_DATA if self.data is None else self.data.reference.state
         self.origin.setText(entry_text(state))
-        shot_data = analysis_of(self.summary).shot_data
-        self.compare.show_rows(reference_rows(state, shot_data))
+        summary = self.summary
+        reported = summary is not None and (summary.false_trigger or summary.bad_capture)
+        self.compare.show_rows(reference_rows(state, self.shot_data, reported=reported))
 
     def _enable(self) -> None:
         data = self.data

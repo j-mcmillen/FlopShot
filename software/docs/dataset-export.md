@@ -336,8 +336,10 @@ The command `flopshot-compare-reference` (issue #144, module `flopshot.dataset.r
 
 - **Quantities.** The six shot data keys (shot record format, section 12.5).
 - **Difference.** FlopShot minus reference, in the unit and with the sign of the key. For example, a positive difference of `hla_deg` tells that the FlopShot value is more to the right. The difference of two angles is in −180 to +180 degrees. The code is `flopshot.dataset.reference_view`; the shot browser uses the same rule.
-- **Which rows count.** The statistics use only the shot records with reference values, and only the differences of a FlopShot value with the status `"measured"` and a reference value with the kind `"measured"`. For each quantity, a shot record that does not count is in one column only, the first one that applies: `n_no_reference_value`, `n_no_flopshot_value`, `n_estimated` (the FlopShot value is estimated), `n_reference_calculated`. Thus `n` and these four columns together give `records`.
-- **Reports.** A record with the report "false trigger" or "bad capture" counts as each other record. The shots file has the reports, and the page gives the number of the false triggers with reference values.
+- **Which rows count.** The statistics use only the shot records with reference values and without a report, and only the differences of a FlopShot value with the status `"measured"` and a reference value with the kind `"measured"`. For each quantity, a shot record that does not count is in one column only, the first one that applies: `n_reported` (the record has the report "false trigger" or "bad capture"), `n_no_reference_value`, `n_no_flopshot_value`, `n_estimated` (the FlopShot value is estimated), `n_reference_calculated`. Thus `n` and these five columns together give `records`.
+- **Reports.** A record with the report "false trigger" or "bad capture" does not count, for each quantity: the user marked it as a record without a hit, or as a record that is not usable. The record and its differences stay in the shots file with the two reports. The page marks these records in the table of the records and in the charts, and it gives the number of the false triggers and of the bad captures with reference values for each session.
+- **A `labels.json` that cannot be read.** The club and the reports of the record are not known. Thus the record is in the group `(no club)`, and it counts as a record without a report. The notes at the top of the page and the output of the command name these records.
+- **Numbers that are not finite.** If a value is so large that a statistic is not a finite number, the cell of the statistic is empty, and the page has a note.
 - **Groups.** Each session, each club, each session and club, and all together. The club is the club of `labels.json`; a record without a club is in the group `(no club)`.
 - **Synthetic sessions** are never counted together with real sessions (shot record format, section 6.1). They have their own groups.
 - **Missed shots.** A missed-shot record with reference values is a row of the shots file, but it does not count in the statistics: FlopShot has no value.
@@ -348,7 +350,7 @@ The page shows these limits at the top:
 
 - The reference values are not true values. A difference does not tell which of the two values is wrong.
 - The sign rules of the device are not confirmed on the device. The page gives each rule with its source and the mark "not confirmed" (shot record format, section 5.10.6).
-- The difference of the horizontal launch angle contains the angle between the aim line of the device and the target line of the session calibration. This angle is a constant of the session ([vision frames](vision-frames.md), section 10.3). Thus its bias is not an error of FlopShot alone. Look at the spread of each session. A group with more than one session also contains the differences between the angles of these sessions.
+- The difference of the horizontal launch angle contains the angle between the aim line of the device and the target line of the session calibration. This angle is a constant of the session ([vision frames](vision-frames.md), section 10.3). Thus its bias is not an error of FlopShot alone. Look at the spread of each session. A group with more than one session also contains the differences between the angles of these sessions. If the report has more than one session, the tables "By club" and "All sessions and clubs" tell this next to each angle.
 - If the level of a session is not confirmed (flag `level_not_confirmed`, vision frames, section 6.4), the launch angles and the spin axis of FlopShot are relative to the mat. The page gives the level of each session, and the summary gives the number of these shots.
 - The definition of the spin rate and of the spin axis of the device was not found. The report assumes the definition of FlopShot.
 
@@ -369,8 +371,8 @@ The CSV files have the rules of section 6.9.
 | `<key>`, `<key>_status` | For each of the six keys: the FlopShot value and its status |
 | `reference_<key>`, `reference_<key>_kind` | The reference value in the unit and with the sign of FlopShot, and its kind |
 | `<key>_difference` | FlopShot minus reference. Empty if one of the two values is not known. |
-| `<key>_use` | `counts`, or why the row does not count: `estimated`, `reference_calculated`, `no_flopshot_value`, `no_reference_value`. Empty for a record that is not in the statistics. |
-| `note` | The problems of the files, for example `no analysis result` |
+| `<key>_use` | `counts`, or why the row does not count: `reported` (a false trigger or a bad capture), `estimated`, `reference_calculated`, `no_flopshot_value`, `no_reference_value`. Empty for a record that is not in the statistics. |
+| `note` | The problems of the files, for example `no analysis result` or `labels.json cannot be read` |
 
 `reference_summary.csv`: one row for each group and quantity, first the real sessions, then the synthetic sessions.
 
@@ -382,18 +384,18 @@ The CSV files have the rules of section 6.9.
 | `quantity` | The shot data key |
 | `records` | The shot records of the group with reference values |
 | `n` | The differences in the statistics |
-| `n_estimated`, `n_reference_calculated`, `n_no_flopshot_value`, `n_no_reference_value` | The shot records that do not count (section 10.2) |
+| `n_reported`, `n_estimated`, `n_reference_calculated`, `n_no_flopshot_value`, `n_no_reference_value` | The shot records that do not count (section 10.2) |
 | `n_level_not_confirmed` | Those of `n` whose result has the flag `level_not_confirmed`. 0 for a quantity that the flag does not apply to. |
 | `mean`, `sd` | The mean of the differences (the bias) and their sample standard deviation (the spread; divisor n - 1; empty for fewer than 2 values) |
 | `median`, `mean_abs`, `min`, `max` | The median, the mean of the absolute values, the smallest and the largest difference |
 
-`reference_report.html`: one page without a script or a link to another file. It has the limits and the sign rules; the device, its ball type, its position and the level of each session; the counts of each session (shot records, with reference values, no reading, without reference data, false triggers with reference values, missed shots with reference values, files with a problem); the summary; for each quantity a chart of FlopShot against the reference (with the line of equal values) and a chart of the differences by club; and the table of the records. A hollow mark is a difference that does not count. A speed shows in m/s and in mph. The files keep m/s.
+`reference_report.html`: one page without a script or a link to another file. It has the limits and the sign rules; the device, its ball type, its position and the level of each session; the counts of each session (shot records, with reference values, no reading, without reference data, false triggers and bad captures with reference values, missed shots with reference values, files with a problem, `.partial` folders, which the report ignores); the summary; for each quantity a chart of FlopShot against the reference (with the line of equal values) and a chart of the differences by club; and the table of the records. A hollow mark is a difference that does not count; a hollow mark with a broken line is a record with a report. A speed shows in m/s and in mph. The files keep m/s.
 
 ### 10.5 Exit status
 
 | Status | Meaning |
 | --- | --- |
-| 0 | The files are written. This is also the status for a session without reference data and for a `reference.json` that cannot be read: the page and the output tell it. |
+| 0 | The files are written. This is also the status for a session without reference data and for a `reference.json` or a `labels.json` that cannot be read (`flopshot-compare` has the same rule for a `shot.json` that cannot be read): the page and the output tell it. |
 | 1 | The files are written, but a shot record with reference values has no analysis result that can be read. Also: the files cannot be written. |
 | 2 | A bad argument: also `--out` in a session folder, or two different session folders with the same name |
 | 3 | A session folder cannot be read. No file is written. |

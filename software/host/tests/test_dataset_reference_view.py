@@ -3,10 +3,18 @@ tests. They are not from a device."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
-from dataset_rig import value_object
+from dataset_rig import (
+    add_analysis,
+    add_shot,
+    analysis_json,
+    make_session,
+    value_object,
+    write_json,
+)
 
 from flopshot.dataset import reference_view as view
 from flopshot.dataset.shotdata import KEY_NAMES, no_shot_data, shot_data_from_shot
@@ -91,8 +99,61 @@ def test_the_reason_why_a_difference_does_not_count() -> None:
     assert reason(guess, calculated) == view.ESTIMATED
     assert reason(no_shot_data(), measured) == view.NO_FLOPSHOT_VALUE
     assert reason(good, state()) == reason(no_shot_data(), state()) == view.NO_REFERENCE_VALUE
+    # A report is the first reason.
+    for shot, reference in ((good, measured), (guess, calculated), (no_shot_data(), state())):
+        assert view.pair(key, shot, reference, reported=True).reason == view.REPORTED
     unknown = state(ball_speed=ReferenceValue(100, "knots", MEASURED))
     assert reason(good, unknown) == view.NO_REFERENCE_VALUE
+
+
+def tip(key: str, flopshot: float, value: float, **more: Any) -> str:
+    """The tooltip of an angle; the device shows a number to the right (the letter R)."""
+    stored = state(**{view.REFERENCE_FIELDS[key]: ReferenceValue(value, "deg", MEASURED, "R")})
+    return view.reference_rows(stored, data(**{key: flopshot}), **more)[0].tip
+
+
+def test_the_words_of_the_side_of_a_difference() -> None:
+    assert "+2.0° (FlopShot: more to the right)" in tip("hla_deg", 3.0, 1.0)
+    assert "-2.0° (FlopShot: more to the left)" in tip("hla_deg", -1.0, 1.0)
+    # The spin axis of FlopShot is positive to the left; 4 R of the device is -4.
+    assert "+9.0° (FlopShot: more curve to the left)" in tip("spin_axis_deg", 5.0, 4.0)
+    assert "-1.0° (FlopShot: more curve to the right)" in tip("spin_axis_deg", -5.0, 4.0)
+
+
+@pytest.mark.parametrize(("key", "flopshot"), [("hla_deg", 0.98), ("spin_axis_deg", -1.02)])
+def test_a_difference_that_rounds_to_zero_has_no_side(key: str, flopshot: float) -> None:
+    lines = tip(key, flopshot, 1.0).splitlines()
+    assert lines[2] == "FlopShot minus reference: 0.0°"
+    assert "more" in tip(key, flopshot - 0.04, 1.0)  # -0.06 rounds to -0.1
+
+
+def test_a_row_of_a_record_with_a_report() -> None:
+    stored = state(launch_direction=ReferenceValue(1.0, "deg", MEASURED, "R"))
+    for reported in (False, True):
+        row = view.reference_rows(stored, data(hla_deg=3.0), reported=reported)[0]
+        assert row.difference == "+2.0°" and row.counts is not reported
+        assert ("The report: counts in the statistics." in row.tip) is not reported
+    assert "The report: does not count: the record has a report (false trigger or bad" in row.tip
+
+
+def test_the_shot_data_of_the_report_has_the_full_check(tmp_path: Path) -> None:
+    record = add_shot(make_session(tmp_path), 1)
+    none = view.report_shot_data(record)
+    assert (none.result, none.error) == (None, "no analysis result")
+    add_analysis(record, 1)
+    assert view.report_shot_data(record).file == "analysis.json"
+    # A name of a flag that is not a text: the index accepts the file, the report does not.
+    bad = analysis_json(1, 2)
+    bad["quality"]["flags"] = [{"name": 5}]
+    write_json(record / "analysis_2.json", bad)
+    assert view.report_shot_data(record).file == "analysis.json"
+    (record / "analysis.json").unlink()
+    refused = view.report_shot_data(record)
+    assert refused.result is None and refused.error is not None
+    assert "analysis_2.json does not agree with the format" in refused.error
+    row = view.reference_rows(state(ball_speed=ReferenceValue(100, "mph", MEASURED)), refused)[0]
+    assert (row.flopshot, row.difference, row.counts) == ("-", "-", False)
+    assert "The report: no FlopShot value (no analysis result; analysis_2.json does" in row.tip
 
 
 def test_the_rows_of_a_record() -> None:

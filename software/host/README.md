@@ -862,9 +862,10 @@ The command only reads the sessions. It writes three files into the report folde
 
 - The reference values are not true values, and the sign rules of the device are not confirmed on the device. Read the part "Limits" of the page before you use a number.
 - Only a pair of two measured values counts in the statistics.
+- A record with the report false trigger or bad capture does not count. The file `reference_summary.csv` gives the number of these records in the column `n_reported`.
 - Synthetic sessions are not counted together with real sessions.
 
-Exit status: 0, 1 when the files are written but a shot record with reference values has no analysis result that can be read (or when the files cannot be written), 2 for a bad argument, 3 when a session folder cannot be read. [The data set export](../docs/dataset-export.md), section 10, gives the rules and the columns of the files.
+Exit status: 0, 1 when the files are written but a shot record with reference values has no analysis result that can be read (or when the files cannot be written), 2 for a bad argument, 3 when a session folder cannot be read. A `labels.json` that cannot be read does not change the status: the output and the page name the record. [The data set export](../docs/dataset-export.md), section 10, gives the rules and the columns of the files.
 
 ### Test bench of the radar club detectors (flopshot-radar-bench)
 

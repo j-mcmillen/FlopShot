@@ -49,7 +49,7 @@ from typing import Any
 from flopshot import __version__
 from flopshot.dataset.analysis_index import NO_ANALYSIS, manifest_analysis, read_record_analysis
 from flopshot.dataset.annotation_index import LabelFile, read_label_file
-from flopshot.dataset.comparison import csv_text
+from flopshot.dataset.csv_text import csv_text
 from flopshot.dataset.index import (
     RecordSummary,
     failed_check_names,

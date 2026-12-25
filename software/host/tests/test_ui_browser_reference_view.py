@@ -4,16 +4,25 @@ values are made for the tests. They are not from a device."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from browser_rig import FakeProxy
 from core_rig import Rig
-from dataset_rig import add_analysis, add_missed, add_reference, add_shot, make_session
+from dataset_rig import (
+    add_analysis,
+    add_missed,
+    add_reference,
+    add_shot,
+    make_session,
+    write_json,
+)
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from test_ui_browser_reference import BrowserCase, CoreProxy
@@ -21,7 +30,9 @@ from test_ui_main_window import NO_FONTS_CONF
 from ui_rig import process_events, qapp
 
 from flopshot.core import commands as cmd
+from flopshot.dataset.reference_edit import CONFLICT_TEXT
 from flopshot.storage import reference as ref
+from flopshot.storage.lock import SessionLock
 from flopshot.ui import style
 from flopshot.ui.browser_model import COL_REFERENCE, cell_text
 
@@ -105,6 +116,119 @@ def test_a_new_analysis_result_shows_in_the_comparison(case: BrowserCase, sessio
     case.window.read_again()
     case.wait()
     assert compare(case)[0][3:] == ["117.0 mph", "+2.0 mph"]
+
+
+def test_a_result_that_the_report_refuses_does_not_count(case: BrowserCase, session: Path) -> None:
+    """The check of the index is lighter than the check of the report: the record tab shows the
+    shot data, but the comparison gives the answer of the report."""
+    path = session / "records" / "0001_shot" / "analysis.json"
+    good = json.loads(path.read_text("utf-8"))
+    case.select(1)
+    assert "The report: counts in the statistics." in case.panel.compare.item(0, 0).toolTip()
+    bad = json.loads(path.read_text("utf-8"))
+    bad["quality"]["flags"] = [{"name": 5}]
+    write_json(path, bad)
+    case.window.read_again()
+    case.wait()
+    assert case.panel.summary.shot_data.value("ball_speed_mps").has_value  # the index
+    assert compare(case)[0] == ["Ball", "115 mph", "meas.", "-", "-"]
+    tip = case.panel.compare.item(0, 0).toolTip()
+    assert "counts in the statistics" not in tip and "does not agree with the format" in tip
+    # Also when the record is selected for the first time.
+    case.select(3)
+    case.select(1)
+    assert compare(case)[0][3:] == ["-", "-"]
+    write_json(path, good)
+    case.window.read_again()
+    case.wait()
+    assert compare(case)[0][3:] == ["117.0 mph", "+2.0 mph"]
+
+
+def test_a_record_with_a_report_does_not_count(case: BrowserCase, session: Path) -> None:
+    path = session / "records" / "0001_shot" / "labels.json"
+    labels = json.loads(path.read_text("utf-8"))
+    case.select(1)
+    assert case.panel.compare.item(0, 4).foreground().style() == Qt.BrushStyle.NoBrush
+    for report in ("false_trigger", "bad_capture"):
+        reports = {"false_trigger": False, "bad_capture": False, report: True}
+        write_json(path, {**labels, "reports": reports})
+        case.window.read_again()
+        case.wait()
+        item = case.panel.compare.item(0, 4)
+        assert item.text() == "+2.0 mph"
+        assert item.foreground().color().name() == style.MUTED.lower()
+        assert "The report: does not count: the record has a report" in item.toolTip()
+
+
+# ---------------------------------------------------------------- the end of a write
+
+
+def table_text(case: BrowserCase, number: int) -> str:
+    return next(
+        cell_text(r, COL_REFERENCE) for r in case.window.model.records if r.number == number
+    )
+
+
+def test_a_conflict_reads_the_session_again(case: BrowserCase, session: Path) -> None:
+    """The write has an error, because a different program changed the file: the table and the
+    filters must show the new data."""
+    case.select(3)
+    case.type_text("ball_speed", "115")
+    add_reference(session / "records" / "0003_shot", reading=ref.NO_READING)
+    assert table_text(case, 3) == ""
+    case.press("ball_speed", Qt.Key.Key_Return)
+    assert case.window.message.text() == CONFLICT_TEXT.format(number=3)
+    assert table_text(case, 3) == "no reading"
+
+
+def test_a_refused_write_reads_the_session_again_and_keeps_the_text(
+    case: BrowserCase, session: Path
+) -> None:
+    """Another app has the session open and wrote a different record."""
+    case.select(3)
+    lock = SessionLock.acquire(session)
+    try:
+        case.type_text("ball_speed", "115")
+        (session / "records" / "0004_shot" / "reference.json").unlink()
+        assert table_text(case, 4) == "file error"
+        case.press("ball_speed", Qt.Key.Key_Return)
+    finally:
+        lock.release()
+    assert "The reference data was not changed" in case.window.message.text()
+    assert table_text(case, 4) == ""
+    assert case.panel.fields.edits["ball_speed"].text() == "115"
+
+
+def test_a_write_that_ends_after_another_record_was_selected(
+    case: BrowserCase, session: Path
+) -> None:
+    """The table shows the change of record 3, and the text of record 5 stays."""
+    case.select(3)
+    case.type_text("ball_speed", "115")
+    wait = threading.Event()
+    case.window.runner.submit("detail", lambda: wait.wait(20.0))
+    try:
+        QTest.keyClick(case.panel.fields.edits["ball_speed"], Qt.Key.Key_Return)
+        assert case.panel.busy
+        rows = [i for i, r in enumerate(case.window.model.records) if r.number == 5]
+        case.window.select_rows(rows)
+        process_events()
+        assert case.panel.summary.number == 5 and table_text(case, 3) == ""
+    finally:
+        wait.set()
+    case.wait()
+    assert table_text(case, 3) == "values" and not case.panel.busy
+    assert case.window.message.text().startswith("#0003: saved.")
+    # The editor has the data of record 5. A text that the user types stays when the window
+    # reads the session again.
+    assert case.panel.title.text().endswith("#0005")
+    assert case.panel.reading.text() == "apex 20 yd"
+    assert case.panel.fields.edits["ball_speed"].text() == ""
+    case.type_text("ball_speed", "99")
+    case.panel.changed.emit(session, "#0003: saved.", False)
+    case.wait()
+    assert case.panel.fields.edits["ball_speed"].text() == "99"
+    assert not (session / "records" / "0005_shot" / "reference.json").read_text().count("ball_s")
 
 
 def test_the_filters_alone_and_together(case: BrowserCase) -> None:

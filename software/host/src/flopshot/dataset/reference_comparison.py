@@ -16,23 +16,27 @@ Rules:
 
 - The difference is FlopShot minus reference, in the unit and with the sign of the key
   (``dataset.reference_view``). The sign rules of the device are not confirmed.
-- Only a difference of two measured values counts in the statistics. Each other row is in one of
-  the columns ``n_estimated``, ``n_reference_calculated``, ``n_no_flopshot_value`` and
-  ``n_no_reference_value``. Thus ``n`` and these four columns give ``records``.
-- Real and synthetic sessions are never counted together. No rule removes a record with a report
-  (false trigger, bad capture): the shots file has the reports.
-- The CSV files have the rules of ``flopshot-compare`` (``dataset.comparison``).
+- Only a difference of two measured values counts in the statistics, and only for a record without
+  a report (false trigger, bad capture). Each other row is in one of the columns ``n_reported``,
+  ``n_estimated``, ``n_reference_calculated``, ``n_no_flopshot_value`` and
+  ``n_no_reference_value``. Thus ``n`` and these five columns give ``records``.
+- If ``labels.json`` of a record cannot be read, its club and its reports are not known: it is in
+  the group ``(no club)`` and counts as a record without a report. The page and the output tell it.
+- Real and synthetic sessions are never counted together.
+- A statistic that is not a finite number is empty, and the page has a note.
+- The CSV files have the rules of ``flopshot-compare`` (``dataset.csv_text``).
 
 Exit status, the values of ``flopshot-compare``: 0; 1 when the files are written, but a shot record
 with reference values has no analysis result that can be read (or when the files cannot be
 written); 2 for a bad argument; 3 when a session folder cannot be read. A session without reference
-data, and a reference.json that cannot be read, do not change the exit status: the report and the
-output tell it.
+data, and a reference.json or a labels.json that cannot be read, do not change the exit status (as
+a shot.json that ``flopshot-compare`` cannot read): the report and the output tell it.
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
@@ -40,6 +44,8 @@ from dataclasses import astuple, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from flopshot import __version__
 from flopshot.dataset.analysis_index import FILE_UNITS, KEY_LABELS, key_title
@@ -62,11 +68,11 @@ from flopshot.dataset.comparison import (
     _utc,
     _write_atomic,
     checked_folders,
-    csv_text,
     equal_values_svg,
     read_sessions,
     summary_row,
 )
+from flopshot.dataset.csv_text import csv_text
 from flopshot.dataset.reference_entry import value_text
 from flopshot.dataset.reference_index import RecordReference, read_record_reference
 from flopshot.dataset.reference_view import (
@@ -77,8 +83,10 @@ from flopshot.dataset.reference_view import (
     REASON_TEXTS,
     REFERENCE_CALCULATED,
     REFERENCE_FIELDS,
+    REPORTED,
     SPEED_KEYS,
     Pair,
+    _signed,
     pair,
 )
 from flopshot.dataset.shotdata import (
@@ -116,7 +124,8 @@ GROUPS = ("session", "club", "session_club", "all")
 class ReferenceShot:
     """One record with reference data, or with a reference.json that has a problem. ``pairs``: one
     for each shot data key. ``reading``: empty if the file cannot be read.
-    ``level_not_confirmed``: None without an analysis result."""
+    ``level_not_confirmed``: None without an analysis result. ``labels_read``: False if labels.json
+    cannot be read; the club and the reports are then not known."""
 
     session: str
     synthetic: bool
@@ -135,10 +144,12 @@ class ReferenceShot:
     level_not_confirmed: bool | None = None
     pairs: tuple[Pair, ...] = ()
     note: str = ""
+    labels_read: bool = True
 
     @property
     def in_statistics(self) -> bool:
-        """A shot record with reference values: its pairs are the rows of the statistics."""
+        """A shot record with reference values: its pairs are the rows of the statistics. The
+        reason of each pair tells if it counts."""
         return self.kind == names.SHOT and self.reading == ref.VALUES
 
     @property
@@ -149,6 +160,14 @@ class ReferenceShot:
     def no_result(self) -> bool:
         """A shot record with reference values and without a result that can be read."""
         return self.in_statistics and not self.analysis_file
+
+    @property
+    def reports_text(self) -> str:
+        """The reports of the user: ``false trigger, bad capture``. Empty without a report."""
+        if not self.labels_read:
+            return "not known"
+        found = (("false trigger", self.false_trigger), ("bad capture", self.bad_capture))
+        return ", ".join(text for text, on in found if on)
 
     @property
     def club_name(self) -> str:
@@ -214,6 +233,7 @@ def reference_shot(
     try:
         labels = read_labels(record.path)
         values = {
+            "labels_read": True,
             "club": labels.club,
             "ball": labels.ball,
             "false_trigger": labels.false_trigger,
@@ -221,6 +241,8 @@ def reference_shot(
         }
     except (OSError, FormatError, ValueError) as exc:  # the text can have the path
         notes.append(f"{names.LABELS_JSON} cannot be read ({type(exc).__name__})")
+        values = {"labels_read": False}
+    reported = bool(values.get("false_trigger") or values.get("bad_capture"))
     data: ShotData = no_shot_data()
     if record.kind == names.SHOT:
         chosen, more = _best(record.path)
@@ -243,7 +265,7 @@ def reference_shot(
         **values,
         reading="" if found.error is not None else found.reading,
         state=found.state if found.has_data else NO_DATA,
-        pairs=tuple(pair(key, data, found.state) for key in KEY_NAMES),
+        pairs=tuple(pair(key, data, found.state, reported=reported) for key in KEY_NAMES),
         note="; ".join(notes),
     )
 
@@ -295,6 +317,10 @@ class ReferenceSession:
     @property
     def false_with_values(self) -> int:
         return self.count(lambda r: r.in_statistics and r.false_trigger is True)
+
+    @property
+    def bad_with_values(self) -> int:
+        return self.count(lambda r: r.in_statistics and r.bad_capture is True)
 
     @property
     def level_text(self) -> str:
@@ -377,6 +403,7 @@ class SummaryRow:
     quantity: str
     records: int
     n: int = 0
+    n_reported: int = 0
     n_estimated: int = 0
     n_reference_calculated: int = 0
     n_no_flopshot_value: int = 0
@@ -390,8 +417,18 @@ class SummaryRow:
     min: float | None = None
     max: float | None = None
 
+    @property
+    def not_finite(self) -> bool:
+        """A statistic of the row is not a finite number: its field is None."""
+        stats = (self.mean, self.median, self.mean_abs, self.min, self.max)
+        return self.n > 0 and (None in stats or (self.n > 1 and self.sd is None))
+
 
 SUMMARY_COLUMNS = tuple(f.name for f in fields(SummaryRow))
+
+
+def _finite(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) else None
 
 
 def _summary(
@@ -403,7 +440,8 @@ def _summary(
         counted = [s for s in shots if s.pairs[i].reason == COUNTS]
         values = [d for s in counted if (d := s.pairs[i].difference) is not None]
         level = sum(1 for s in counted if s.level_not_confirmed) if key in LEVEL_KEYS else 0
-        stats = summary_row(session, len(shots), len(shots), key, values)
+        with np.errstate(all="ignore"):  # an overflow gives a number that is not finite
+            stats = summary_row(session, len(shots), len(shots), key, values)
         mean_abs = sum(abs(v) for v in values) / len(values) if values else None
         out.append(
             SummaryRow(
@@ -414,17 +452,16 @@ def _summary(
                 key,
                 len(shots),
                 stats.n,
+                reasons[REPORTED],
                 reasons[ESTIMATED],
                 reasons[REFERENCE_CALCULATED],
                 reasons[NO_FLOPSHOT_VALUE],
                 reasons[NO_REFERENCE_VALUE],
                 level,
-                stats.mean,
-                stats.sd,
-                stats.median,
-                mean_abs,
-                stats.min,
-                stats.max,
+                *(
+                    _finite(v)
+                    for v in (stats.mean, stats.sd, stats.median, mean_abs, stats.min, stats.max)
+                ),
             )
         )
     return out
@@ -469,6 +506,7 @@ def summary_csv(rows: Iterable[SummaryRow]) -> str:
 # ---------------------------------------------------------------- HTML
 
 _MORE_CSS = """
+svg .reported { stroke: var(--serious); stroke-dasharray: 2 2; }
 svg .bias { stroke: var(--series-2); stroke-width: 3; }
 .limits { border-left: 4px solid var(--serious); padding: 4px 16px; background: var(--surface-2); }
 """
@@ -476,8 +514,9 @@ svg .bias { stroke: var(--series-2); stroke-width: 3; }
 _LEGEND = (
     '<p class="meta"><span style="color: var(--series-1)">&#9679;</span> a shot whose difference '
     "counts &nbsp; a hollow mark: the difference does not count, because one of the two values is "
-    'not measured &nbsp; <span style="color: var(--series-2)">|</span> the mean (bias) of the club '
-    "&nbsp; dashed line: equal values</p>"
+    "not measured &nbsp; a hollow mark with an orange broken line: the record has a report (false "
+    'trigger or bad capture) and does not count &nbsp; <span style="color: var(--series-2)">|'
+    "</span> the mean (bias) of the club &nbsp; dashed line: equal values</p>"
 )
 _NO_PAIR = (
     '<p class="empty">No value to show: no shot record has a FlopShot value and a reference value '
@@ -517,19 +556,31 @@ def _value(key: str, value: float | None, *, signed: bool = False) -> str:
 def _tip(s: ReferenceShot, p: Pair) -> str:
     assert p.flopshot is not None and p.reference is not None and p.difference is not None
     unit, digits = FILE_UNITS[p.key]
+    use = "" if p.reason == COUNTS else f"; {REASON_TEXTS[p.reason]}"
     return (
-        f"{s.session} record {s.record}, {s.club_name}: FlopShot {p.flopshot:.{digits}f} {unit} "
-        f"({p.status}), reference {p.reference:.{digits}f} {unit} ({p.kind}), difference "
-        f"{p.difference:+.{digits}f} {unit}"
+        f"{s.session} record {s.record}, {s.club_name}: FlopShot {_fixed(p.flopshot, digits)} "
+        f"{unit} ({p.status}), reference {_fixed(p.reference, digits)} {unit} ({p.kind}), "
+        f"difference {_signed(p.difference, digits)} {unit}{use}"
     )
+
+
+#: A chart does not show a point with a larger number: the scale would not be a finite number.
+_CHART_LIMIT = 1e300
+
+
+def _in_chart(p: Pair) -> bool:
+    return all(abs(v or 0.0) <= _CHART_LIMIT for v in (p.flopshot, p.reference, p.difference))
 
 
 def _points(shots: Iterable[ReferenceShot], key: str) -> list[tuple[ReferenceShot, Pair]]:
     i = KEY_NAMES.index(key)
-    return [(s, s.pairs[i]) for s in shots if s.pairs[i].difference is not None]
+    pairs = ((s, s.pairs[i]) for s in shots)
+    return [(s, p) for s, p in pairs if p.difference is not None and _in_chart(p)]
 
 
 def _mark(p: Pair) -> str:
+    if p.reason == REPORTED:
+        return "club hollow reported"
     return "club" if p.reason == COUNTS else "club hollow"
 
 
@@ -589,7 +640,7 @@ def club_chart(shots: Sequence[ReferenceShot], key: str) -> str:
         counted = [p.difference or 0.0 for _, p in own if p.reason == COUNTS]
         if counted:
             mean = sum(counted) / len(counted)
-            text = f"{club}: mean {mean:+.{digits}f} {unit}, n = {len(counted)}"
+            text = f"{club}: mean {_signed(mean, digits)} {unit}, n = {len(counted)}"
             parts.append(
                 f'<line class="bias" x1="{xp(mean):.1f}" y1="{y - 9:.1f}" x2="{xp(mean):.1f}" '
                 f'y2="{y + 9:.1f}"><title>{_e(text)}</title></line>'
@@ -597,7 +648,7 @@ def club_chart(shots: Sequence[ReferenceShot], key: str) -> str:
     for t in (-span, 0.0, span):
         parts.append(
             f'<text class="muted" x="{xp(t):.1f}" y="{height - 6}" text-anchor="middle">'
-            f"{t:.{min(digits, 1)}f} {unit}</text>"
+            f"{_fixed(t, min(digits, 1))} {unit}</text>"
         )
     parts.append("</svg>")
     return _figure(title, "".join(parts))
@@ -613,7 +664,15 @@ _GROUP_TITLES = {
 }
 
 
-def _summary_table(group: str, rows: Sequence[SummaryRow]) -> str:
+#: The note of an angle in a table whose groups can contain more than one session.
+_SESSIONS_NOTE = (
+    "<br><small>More than one session: the spread contains<br>"
+    "the differences between the angles of the sessions.</small>"
+)
+
+
+def _summary_table(group: str, rows: Sequence[SummaryRow], *, many: bool) -> str:
+    """``many``: the report has more than one session with reference values of this part."""
     own = {
         "session": ("Session",),
         "club": ("Club",),
@@ -625,6 +684,7 @@ def _summary_table(group: str, rows: Sequence[SummaryRow]) -> str:
         "Quantity",
         "Shots",
         "n",
+        "With a report",
         "FlopShot estimated",
         "Reference calculated",
         "No FlopShot value",
@@ -640,12 +700,14 @@ def _summary_table(group: str, rows: Sequence[SummaryRow]) -> str:
     body = []
     for s in rows:
         cells = [_e(s.session if name == "Session" else s.club) for name in own]
-        cells.append(_e(key_title(s.quantity)))
+        joined = many and group in ("club", "all") and s.quantity in LEVEL_KEYS
+        cells.append(_e(key_title(s.quantity)) + (_SESSIONS_NOTE if joined else ""))
         cells += [
             str(v)
             for v in (
                 s.records,
                 s.n,
+                s.n_reported,
                 s.n_estimated,
                 s.n_reference_calculated,
                 s.n_no_flopshot_value,
@@ -675,7 +737,10 @@ def _part(
     head = f'<h2>{_e(title)}</h2><p class="meta">{_e(note)}</p>'
     if not shots:
         return head + '<p class="empty">No shot record has reference values.</p>'
-    tables = "".join(_summary_table(g, [r for r in summary if r.group == g]) for g in _TABLES)
+    many = sum(1 for s in sessions if s.with_values) > 1
+    tables = "".join(
+        _summary_table(g, [r for r in summary if r.group == g], many=many) for g in _TABLES
+    )
     charts = "".join(
         f'<div class="charts">{value_chart(shots, k)}{club_chart(shots, k)}</div>'
         for k in KEY_NAMES
@@ -728,7 +793,8 @@ def _limits(sessions: Sequence[ReferenceSession]) -> str:
         "<li>Horizontal launch angle: the difference contains the angle between the aim line of "
         "the device and the target line of the session calibration. This angle is a constant of "
         "the session. Thus the bias is not an error of FlopShot alone: look at the spread of each "
-        "session.</li>"
+        "session. A group with more than one session also contains the differences between the "
+        "angles of these sessions.</li>"
         "<li>Launch angles and spin axis: if the level of a session is not confirmed, these values "
         f"of FlopShot are relative to the mat, not to the horizontal plane. {_e(level)}</li>"
         "<li>The definition of the spin rate and of the spin axis of the reference device was not "
@@ -767,9 +833,11 @@ def _sessions_part(sessions: Sequence[ReferenceSession]) -> str:
             "No reading",
             "Without reference data",
             "False triggers with reference values",
+            "Bad captures with reference values",
             "Missed-shot records",
             "Missed shots with reference values",
             "Reference files with a problem",
+            ".partial folders (ignored)",
         ),
         (
             (
@@ -782,9 +850,11 @@ def _sessions_part(sessions: Sequence[ReferenceSession]) -> str:
                         s.no_reading,
                         s.without,
                         s.false_with_values,
+                        s.bad_with_values,
                         s.missed,
                         s.missed_with_values,
                         s.problems,
+                        s.partial,
                     )
                 ),
             )
@@ -795,20 +865,22 @@ def _sessions_part(sessions: Sequence[ReferenceSession]) -> str:
         f"<h2>Sessions</h2>{devices}{counts}"
         '<p class="meta">Device, ball type and position: the settings of the session. The columns '
         "from &quot;With reference values&quot; to &quot;Without reference data&quot; count the "
-        "shot records. A missed shot with reference values: the device read a shot that FlopShot "
-        "missed.</p>"
+        "shot records. A false trigger or a bad capture (reports of the user) does not count in "
+        "the statistics; a record can have the two reports. A missed shot with reference values: "
+        "the device read a shot that FlopShot missed.</p>"
     )
 
 
 def _shot_table(shots: Sequence[ReferenceShot]) -> str:
-    head = ("Session", "Record", "Club", "Analysis", *(KEY_LABELS[k] for k in KEY_NAMES), "Note")
+    keys = (KEY_LABELS[k] for k in KEY_NAMES)
+    head = ("Session", "Record", "Club", "Report", "Analysis", *keys, "Note")
 
     def cell(s: ReferenceShot, p: Pair) -> str:
         shown = s.state.values.get(REFERENCE_FIELDS[p.key])
         device = "" if shown is None else f", device: {_e(value_text(shown, with_unit=True))}"
         status = "" if p.flopshot is None else f" ({_e(p.status)})"
         kind = "" if p.kind is None else f" ({_e(p.kind)})"
-        left_out = s.in_statistics and p.reason in (ESTIMATED, REFERENCE_CALCULATED)
+        left_out = s.in_statistics and p.reason in (REPORTED, ESTIMATED, REFERENCE_CALCULATED)
         use = f"<br><small>{_e(REASON_TEXTS[p.reason])}</small>" if left_out else ""
         return (
             f"FlopShot: {_value(p.key, p.flopshot)}{status}<br>"
@@ -826,9 +898,49 @@ def _shot_table(shots: Sequence[ReferenceShot]) -> str:
             cells = [_e(word)] * len(KEY_NAMES)
         session = f"{s.session} (synthetic)" if s.synthetic else s.session
         body.append(
-            (_e(session), str(s.record), _e(s.club_name), _e(what) or _none(), *cells, _e(s.note))
+            (
+                _e(session),
+                str(s.record),
+                _e(s.club_name),
+                _e(s.reports_text),
+                _e(what) or _none(),
+                *cells,
+                _e(s.note),
+            )
         )
     return _table(head, body, ("Note",))
+
+
+def _labels_notes(sessions: Sequence[ReferenceSession]) -> list[str]:
+    """The records whose labels.json cannot be read."""
+    found = {s.name: [r.record for r in s.rows if not r.labels_read] for s in sessions}
+    count = sum(len(numbers) for numbers in found.values())
+    if not count:
+        return []
+    where = "; ".join(
+        f"{name} record {', '.join(f'{n:04d}' for n in numbers)}"
+        for name, numbers in found.items()
+        if numbers
+    )
+    return [
+        f"{_count(count, 'record')} with a {names.LABELS_JSON} that cannot be read ({where}): the "
+        f"club and the reports are not known. Such a record is in the group {NO_CLUB} and counts "
+        "as a record without a report."
+    ]
+
+
+def _number_notes(sessions: Sequence[ReferenceSession], summary: Sequence[SummaryRow]) -> list[str]:
+    """The numbers that are too large for a statistic or for a chart."""
+    keys = {r.quantity for r in summary if r.not_finite}
+    pairs = [p for s in sessions for r in s.rows if r.in_statistics for p in r.pairs]
+    keys |= {p.key for p in pairs if p.difference is not None and not _in_chart(p)}
+    if not keys:
+        return []
+    titles = ", ".join(KEY_LABELS[k] for k in KEY_NAMES if k in keys)
+    return [
+        f"{titles}: a value is too large. A statistic that is not a finite number has an empty "
+        "cell, and the charts do not show such a value."
+    ]
 
 
 def report_html(
@@ -860,11 +972,15 @@ def report_html(
             f"{_count(problems, 'record')} with a reference.json that has a problem or cannot be "
             "read: the column Note of the shot records gives the reason."
         )
+    notes += _labels_notes(sessions)
+    notes += _number_notes(sessions, summary)
     rule = (
         "A difference is FlopShot minus reference, in the unit and with the sign of FlopShot. The "
         "statistics use only the differences of a measured FlopShot value and a measured "
-        "reference value (column n). The next four columns give the shots that do not count: each "
-        "shot is in one of them."
+        "reference value (column n). A shot record with the report false trigger or bad capture "
+        "does not count for any quantity. The next five columns give the shots that do not count: "
+        "each shot is in one of them, the first one that applies in this sequence: with a report, "
+        "no reference value, no FlopShot value, FlopShot estimated, reference calculated."
     )
     real = [s for s in sessions if not s.synthetic]
     synthetic = [s for s in sessions if s.synthetic]
@@ -969,7 +1085,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         for r in s.rows:
             missing += 1 if r.no_result else 0
-            if r.note and (r.no_result or not r.has_data):
+            if r.note and (r.no_result or not r.has_data or not r.labels_read):
                 print(f"record {r.record:04d}: {r.note}", flush=True)
     print(f"Report: {args.out / REPORT_HTML}")
     return EXIT_NO_RESULT if missing else EXIT_OK

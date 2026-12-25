@@ -60,9 +60,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import csv
 import html
-import io
 import math
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -77,7 +75,7 @@ from flopshot import __version__
 from flopshot.core.checks import SPEED_OF_SOUND_M_S
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.dataset.analysis_index import result_notes, unusable_note
-from flopshot.dataset.stats import csv_cell
+from flopshot.dataset.csv_text import TIME_COLUMNS, csv_text, fmt, fmt_time
 from flopshot.storage import names
 from flopshot.storage.fileio import write_bytes_atomic
 from flopshot.storage.reader import FormatError, RecordRef, SessionData, read_session, read_shot
@@ -477,51 +475,6 @@ def summarise(sessions: Sequence[SessionRows]) -> list[SummaryRow]:
 # ---------------------------------------------------------------- CSV
 
 
-def fmt(v: float | None) -> str:
-    """A number for a file: 6 significant digits, empty for None."""
-    if v is None:
-        return ""
-    text = f"{v:.6g}"
-    return "0" if text == "-0" else text
-
-
-TIME_COLUMNS = frozenset(
-    ("launch_us", "impact_us", "mic_us", "mic_impact_us", "radar_us", "first_flash_us")
-)
-"""The columns of a controller time. A controller time is large (the us since the start of
-the controller: 3.6e9 after one hour), thus 6 significant digits are not sufficient. These
-columns have the full value, with 0.1 us at most (``fmt_time``)."""
-
-
-def fmt_time(v: float | None) -> str:
-    """A controller time for a file: the value with one decimal, without a ``.0``."""
-    if v is None:
-        return ""
-    text = f"{v:.1f}".removesuffix(".0")
-    return "0" if text == "-0" else text
-
-
-def _cell(name: str, v: Any) -> str:
-    if isinstance(v, bool):
-        return "yes" if v else "no"
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, float) or v is None:
-        return fmt_time(v) if name in TIME_COLUMNS else fmt(v)
-    return str(csv_cell(v))
-
-
-def csv_text(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
-    """The text of a CSV file with the rules of the module text. The exports of the reference data
-    use it too."""
-    buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow(header)
-    for row in rows:
-        w.writerow([_cell(name, v) for name, v in zip(header, row, strict=True)])
-    return buf.getvalue()
-
-
 def shots_csv(rows: Iterable[ShotRow]) -> str:
     return csv_text(SHOT_COLUMNS, (astuple(r) for r in rows))
 
@@ -641,9 +594,9 @@ def equal_values_svg(
         parts.append(
             f'<line class="axis" x1="{left}" y1="{yp(t):.1f}" x2="{left + plot}" '
             f'y2="{yp(t):.1f}"/><text class="muted" x="{left - 6}" y="{yp(t) + 4:.1f}" '
-            f'text-anchor="end">{t:.{digits}f}</text>'
+            f'text-anchor="end">{_fixed(t, digits)}</text>'
             f'<text class="muted" x="{xp(t):.1f}" y="{top_pad + plot + 16}" '
-            f'text-anchor="middle">{t:.{digits}f}</text>'
+            f'text-anchor="middle">{_fixed(t, digits)}</text>'
         )
     parts.append(
         f'<line class="equal" x1="{xp(lo):.1f}" y1="{yp(lo):.1f}" x2="{xp(hi):.1f}" '
