@@ -192,7 +192,7 @@ def test_the_shot_values_are_the_values_of_the_quality_step(analysed) -> None:
 
 
 def test_the_cameras_times_and_ball_at_rest_come_from_the_steps(analysed) -> None:
-    record, result, _inp = analysed
+    record, result, inp = analysed
     obj = _obj(record, result)
     assert obj["cameras_used"] == list(result.cameras_used) == ["a", "b"]
     for cam in ("a", "b"):
@@ -209,12 +209,14 @@ def test_the_cameras_times_and_ball_at_rest_come_from_the_steps(analysed) -> Non
     assert times["flash_us"] == expected and len(expected) >= 2
     assert all(isinstance(t, int) for t in times["flash_us"])
     assert times["launch_us"] == pytest.approx(result.fit.launch_us)
-    # The club step (task V6-T2): the impact is 195 us before the launch. The synthetic
-    # record input has no sound delay (task V5-T1): no microphone difference.
+    # The club step (task V6-T2): the impact is 195 us before the launch. The sound
+    # delay comes from the session calibration (issue #335): the microphone difference is the
+    # impact minus the microphone time minus this delay.
     assert times["impact_us"] == pytest.approx(result.club.impact_us)
     assert times["impact_us"] == pytest.approx(result.fit.launch_us - 195.0)
     assert (times["impact_utc"] is None) == (record.clock is None)
-    assert times["mic_difference_us"] is None
+    mic_impact_us = record.controller_record["mic_us"] - inp.sound_delay_us
+    assert times["mic_difference_us"] == pytest.approx(times["impact_us"] - mic_impact_us)
     assert times["duration_ms"] == 123
     rest = obj["ball_at_rest"]
     b = result.ball_at_rest
