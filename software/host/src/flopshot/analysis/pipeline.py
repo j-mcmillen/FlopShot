@@ -196,7 +196,7 @@ def sound_delay_us(
     An approximation. ``distance_m`` is the distance from the optical centre of camera A to the
     reference point of the fixture (vision-frames.md section 6.3), not from the microphone to the
     ball. The microphone is on the board, 0.08 m from camera A, and the ball is above the
-    reference point. The calculated error is approximately 0.05 ms or less for the usual
+    reference point. The calculated error is approximately 0.07 ms or less for the usual
     placement and 0.11 ms or less in the full placement range (vision-design.md section 6.4).
     This is less than ``AnalysisSettings.impact_sigma_us`` (0.3 ms).
     """
