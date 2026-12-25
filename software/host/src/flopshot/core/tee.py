@@ -52,6 +52,13 @@ The parts:
   watch frame of the schedule, stay in the rings until the ``shot`` record (the frames near
   a camera trigger of the shot stay for the shot) or until ``radar_post_ms`` +
   ``lockout_ms`` + 0.5 s (then they are watch frames).
+- **The calibration frames** (protocol 6, issue #132). Frame 0 can come 9 ms after the last
+  watch trigger, and the next watch run can start a short time after the last frame. The
+  frames at the end of the run that they stopped wait for the ``cal`` start record
+  (``on_cal``). It gives the limit for each camera: the camera trigger of frame 0 minus
+  ``CAL_MARGIN_NS``, plus the camera delay (as the split before a shot). The next run starts
+  after the last calibration frame in the same way. The tee watcher never takes a calibration
+  frame.
 - **Each arm** starts with a cleared status and a reset detector (the still time too).
 
 The detector runs in its own job thread (``tee_jobs``): the core thread does no image work.
@@ -100,7 +107,7 @@ from flopshot.core.tee_phase import (
     zone_mean,
 )
 from flopshot.link.client import Reply
-from flopshot.link.protocol import Shot, State, Watch
+from flopshot.link.protocol import Cal, CalFrame, Shot, State, Watch
 from flopshot.storage import labels as lab
 from flopshot.storage.model import Labels, ShotRecord, TeeInfo
 from flopshot.storage.tee import (
@@ -182,6 +189,11 @@ MAX_FEEDS_OUT = 8
 #: The frames of a run that ``ball present`` closed wait for the shot record this time after
 #: ``radar_post_ms`` + ``lockout_ms`` (then they are watch frames; review N15).
 HOLD_AFTER_POST_S = 0.5
+#: A frame belongs to the watch run before calibration frames if its camera trigger is this
+#: time or more before frame 0. The last watch trigger is 9 ms or more before frame 0 (the end
+#: of the watch frame, then 5 ms, controller link 11.3): the middle of the shortest time. A
+#: longer time before frame 0 does not change it.
+CAL_MARGIN_NS = 4_500_000
 #: ``radar_post_ms`` and ``lockout_ms`` if the settings do not give them (firmware defaults).
 DEFAULT_RADAR_POST_MS = 100
 DEFAULT_LOCKOUT_MS = 500
@@ -247,6 +259,8 @@ class WatchRun:
     resolved: bool = False
     #: After the shot record: from this time on, the frames of a camera are for the shot.
     split_ns: dict[CameraId, int] = field(default_factory=dict)
+    #: After calibration frames: the frames of a camera before this time are not of this run.
+    from_ns: dict[CameraId, int] = field(default_factory=dict)
     cursor: dict[CameraId, int] = field(default_factory=dict)
     last_ns: dict[CameraId, int] = field(default_factory=dict)
     #: The first frame time of each camera in this run (review N6).
@@ -369,6 +383,13 @@ class TeeManager:
         self._run_ids: dict[int, WatchRun] = {}
         self._next_run_id = 0
         self._last_shot: Shot | None = None
+
+        # The calibration frames (``on_cal``): for each camera the first frame time of the last
+        # command, the camera delay then, and the frame time where the next watch run starts.
+        self._cal_from: dict[CameraId, int] = {}
+        self._cal_delay: dict[CameraId, float] = {}
+        self._cal_until: dict[CameraId, int] = {}
+        self._cal_last_us: int | None = None
 
         # The detector results.
         self.status: TeeStatus | None = None
@@ -870,6 +891,7 @@ class TeeManager:
             self._run_ids[self._next_run_id] = run
             while len(self._run_ids) > KEEP_RUNS:
                 self._run_ids.pop(next(iter(self._run_ids)))
+            self._after_cal(run)
             self.runs.append(run)
             self.watch = True
             self._gate_ok = False
@@ -889,9 +911,51 @@ class TeeManager:
                     self._check_no_frames(run, t_ns)
                 run.fw_frames = rec.frames
         elif rec.ev == "stop":
-            self._close_runs(t_ns, hold=rec.why == "ball present")
+            # Before calibration frames: the frames at the end wait for the cal start record.
+            self._close_runs(t_ns, hold=rec.why in ("ball present", "calibration"))
             self.watch = False
             self.publish()
+
+    def on_cal(self, t_ns: int, rec: Cal | CalFrame) -> None:
+        """The calibration frames (protocol 6): the limits between them and the watch frames."""
+        relation = self.core.relation(self.core.boot_id)
+        run = self.runs[-1] if self.runs else None
+        if isinstance(rec, CalFrame):
+            self._cal_last_us = rec.camera_us if rec.camera_us is not None else self._cal_last_us
+            return
+        if rec.ev == "start" and rec.start_us is not None and relation is not None:
+            self._close_runs(t_ns, hold=True)  # no watch frame comes during the frames
+            self.watch = False
+            self._cal_from, self._cal_until, self._cal_last_us = {}, {}, None
+            first = relation.to_app_ns(rec.start_us) - CAL_MARGIN_NS
+            for camera in CAMERA_IDS:
+                delay = self._known_delay(camera) or 0.0
+                start = None if run is None else self._run_start(run)
+                if run is not None and start is not None:
+                    delay = sum(self._last_delay(run, camera, start))
+                self._cal_delay[camera] = delay
+                self._cal_from[camera] = limit = first + round(delay)
+                if run is not None:
+                    run.split_ns[camera] = min(limit, run.split_ns.get(camera, limit))
+        if run is not None and run.hold:
+            run.resolved = True  # also an end without a start: the frames are watch frames
+        self.collect()
+
+    def _after_cal(self, run: WatchRun) -> None:
+        """A watch run after calibration frames: its first frame time for each camera is in the
+        middle between the last calibration frame and its frame 0 (plus the camera delay)."""
+        relation = self.core.relation(run.boot_id)
+        last, self._cal_last_us = self._cal_last_us, None
+        if last is None or relation is None:
+            return
+        middle = relation.to_app_ns((last + run.start_us) // 2)
+        for camera, delay in self._cal_delay.items():
+            run.from_ns[camera] = self._cal_until[camera] = middle + round(delay)
+
+    def cal_limits(self, camera: CameraId) -> tuple[int | None, int | None]:
+        """The frame times of a camera that can be calibration frames of the last command:
+        (from, before). None: no limit."""
+        return self._cal_from.get(camera), self._cal_until.get(camera)
 
     def on_shot_line(self, t_ns: int, rec: Shot) -> None:
         """A ``shot`` record (before the shot assembly): the watch frames ended before it. The
@@ -1204,21 +1268,26 @@ class TeeManager:
         whole = max(0, round((first - start - d) / p))
         return min(whole, UNKNOWN_DELAY_MAX_PERIODS) * p
 
+    def _last_delay(self, run: WatchRun, camera: CameraId, start: int) -> tuple[int, int]:
+        """The camera delay for the last frames of a run, and the whole periods that are not
+        known."""
+        d = round(self._delay_ns(run, camera))
+        learned = self._learned.get(camera)
+        if run.shift.get(camera) and learned is not None:
+            d = max(d, round(learned))  # the index fix of this run tells the whole periods
+        return d, self._unknown_periods_ns(run, camera, start)
+
     def _bounds(self, run: WatchRun, camera: CameraId, now: int) -> tuple[int, int, int] | None:
         """(first, last, take up to) frame times of the run for a camera, or None."""
         start = self._run_start(run)
         if start is None:
             return None
         p = run.period_ns
-        lo = start - p // 4
+        lo = max(start - p // 4, run.from_ns.get(camera, start - p // 4))
         if run.stop_ns is None:
             return lo, 2**62, 2**62
-        d = round(self._delay_ns(run, camera))
-        learned = self._learned.get(camera)
-        if run.shift.get(camera) and learned is not None:
-            d = max(d, round(learned))  # the index fix of this run tells the whole periods
+        d, ext = self._last_delay(run, camera, start)
         f_last = start + max(0, (run.stop_ns - start) // p) * p
-        ext = self._unknown_periods_ns(run, camera, start)
         if not run.hold:
             hi = self._before_next_run(run, f_last + d + ext + p // 4)
             return lo, hi, hi
@@ -1614,6 +1683,19 @@ class TeeManager:
             return "No tee watcher status of this arm yet."
         if self.core.now_ns() / 1e9 - status.t > STATUS_FRESH_S:
             return "The tee watcher status is old."
+        return ""
+
+    def calibration_frames_reason(self, closed: bool) -> str:
+        """Why no calibration frames can go now (empty: they can). ``closed``: also the ball
+        gate must be closed. Any thread: reads only."""
+        if not self.active:
+            return "The tee watch does not operate for this arm. Switch it on, then push Ready."
+        if any(self.core.session_camera_modes.get(c) != "trigger" for c in CAMERA_IDS):
+            return "The calibration frames need the two cameras in the trigger mode."
+        if self.gate is None:
+            return "The ball gate is not known."
+        if closed and (self.gate != "closed" or self._gate_unknown):
+            return "The ball gate is not closed."
         return ""
 
     def _gate_decision(self) -> None:
