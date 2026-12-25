@@ -186,7 +186,7 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
 
 def open_tab(rig: UiRig, *, answer: bool = False) -> tuple[OpenGolfSimTab, Asked]:
     """The tab in a session with the output on. The port is not 3111, and nothing connects."""
-    rig.start()
+    rig.start(mode="opengolfsim")
     rig.window.open_opengolfsim()
     process_events()
     found = settings_window.find_settings(rig.window)
@@ -281,7 +281,7 @@ def test_a_yes_for_an_old_state_sends_nothing(rig: UiRig, change: str) -> None:
             rig.proxy.end_session()
             assert rig.proxy.wait_worker(5.0)
             rig.drain()
-            rig.start("second")
+            rig.start("second", mode="opengolfsim")
         return True
 
     tab.control.again.ask = ask

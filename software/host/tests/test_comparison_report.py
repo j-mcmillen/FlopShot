@@ -23,6 +23,7 @@ import ast
 import copy
 import csv
 import hashlib
+import html
 import io
 import json
 import math
@@ -404,6 +405,21 @@ def test_a_session_name_that_the_output_cannot_encode_gives_no_error(
     assert b"\\u30bb" in buffer.getvalue()
     _, rows = _read_csv(out / SHOTS_CSV)
     assert {r["session"] for r in rows} == {folder.name}
+
+
+def test_the_median_is_not_the_mean() -> None:
+    row = comparison.summary_row("s", 3, 3, "mic_difference_us", [1.0, 2.0, 6.0])
+    assert (row.mean, row.median) == (3.0, 2.0)
+
+
+def test_the_chart_escapes_each_text() -> None:
+    """The HTML text: a parser reads the content of ``<title>`` as text."""
+    texts = ['<b>title"&', '<i>tip"&', '<u>x"&', '<s>y"&']
+    chart = comparison.equal_values_svg(
+        texts[0], [("club", 1.0, 2.0, texts[1])], texts[2], texts[3]
+    )
+    for text in texts:
+        assert html.escape(text) in chart and text not in chart
 
 
 def test_a_summary_of_one_value_has_no_standard_deviation() -> None:

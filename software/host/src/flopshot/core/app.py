@@ -51,6 +51,14 @@ from flopshot.storage.disk import UsageFunction
 from flopshot.storage.model import AppInfo, SessionInfo, SessionNotes
 from flopshot.storage.reader import read_session_info
 from flopshot.storage.recovery import EarlierRecords, read_earlier_records
+from flopshot.storage.reference import (
+    DEFAULT_MODE,
+    ReferenceSettings,
+    read_reference_settings,
+    session_mode,
+    with_reference_settings,
+    with_session_mode,
+)
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
 
@@ -76,6 +84,18 @@ class SessionParams:
     #: example the synthetic mark of a played session (shot record format section 6.1).
     extra: Mapping[str, Any] = field(default_factory=dict)
     continue_folder: Path | None = None
+    #: The mode of the session (design 10.3): "capture" or "opengolfsim". None: capture mode.
+    mode: str | None = None
+    #: The settings of the reference data. None: the defaults (they are not written).
+    #: A continued session has the mode and the settings of its session.json, not these.
+    reference: ReferenceSettings | None = None
+
+    def session_extra(self) -> dict[str, Any]:
+        """``extra`` with ``settings.mode`` and ``settings.reference`` (format section 6.1)."""
+        extra = with_session_mode(self.extra, self.mode or DEFAULT_MODE)
+        if self.reference is not None:
+            extra = with_reference_settings(extra, self.reference)
+        return extra
 
 
 @dataclass
@@ -290,7 +310,7 @@ class CaptureApp:
             players=players,
             notes=notes,
             now=self._utc_now,
-            extra=dict(p.extra) or None,
+            extra=p.session_extra(),
         )
         return self.session
 
@@ -325,6 +345,9 @@ class CaptureApp:
             club=earlier.club if p.club is None else p.club,
             ball=earlier.ball if p.ball is None else p.ball,
             player=earlier.player if p.player is None else p.player,
+            # The file wins (design 10.3): the mode and the settings of the reference data.
+            mode=session_mode(info.extra.get("settings"))[0],
+            reference=read_reference_settings(info)[0],
         )
         return session, earlier
 
@@ -420,6 +443,8 @@ class CaptureApp:
             info, error = finish_session(writer, session, timeout)
             if error is not None:
                 self._end_error(error)
+            for text in core.reference.unwritten():  # issue #140: the user typed this data
+                self._end_error(text)
             core.emit(
                 out.SessionEnded(self.clock.now_ns(), str(session.folder), info.counts.to_json())
             )
