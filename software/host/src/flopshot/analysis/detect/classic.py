@@ -167,8 +167,10 @@ Steps (all thresholds are first values):
    ball image without the club. Its uncertainty has a part for the sectors that are not used
    (``CLUB_LIGHT_SIGMA_FRACTION``) and the move between the two runs. It replaces an observation of
    steps 4 to 12 of the same ball image that is ``merged`` or not refined and has a larger
-   uncertainty. With a new ball, step 9 runs again. In a frame without a club the observations are
-   those of 1.9.0.
+   uncertainty. With a new ball, step 9 runs again. The step does not know if the long thin object
+   is a club: a stick, a leg or a bright stripe can open the gate, and then the step can change
+   the observations of a frame without a club. In a frame without a long, thin, bright object it
+   does not run (all the benchmark frames without a club).
 
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
@@ -234,10 +236,11 @@ DETECTOR_NAME = "classic"
 #: there (the same ball image, ``_replace_same_image``). 1.9.0 (issue #370): less time in step 12:
 #: the start stops early for an area that is not a chain (``overlap._outline_start``). 1.10.0
 #: (issue #327): step 13, the ball images in the light of the club head (``clublight.py``), only in
-#: a frame with a club; the observations of a frame without a club do not change. Faster steps
-#: 3a, 6a, 9, 10, 12 and 13 with the same bits (issue #323). A very bright ball at rest beside a
-#: saturated mat (issue #318, ``_background_saturated``): this rule can change an observation of a
-#: frame without a club, but only for approximately 4 times the designed strobe light or more.
+#: a frame with a club, or with a different long, thin, bright object (a stick, a leg): there it can
+#: change the observations without a club. Faster steps 3a, 6a, 9, 10, 12 and 13 with the same
+#: bits (issue #323). A very bright ball at rest beside a saturated mat (issue #318,
+#: ``_background_saturated``): this rule can change an observation of a frame without a club, in
+#: the measured frames only for 3.5 times the designed strobe light or more.
 DETECTOR_VERSION = "1.10.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -346,11 +349,6 @@ SATURATED_RING_RMS_DN = 15.0
 SATURATED_RING_SIDE_MIN = 0.1
 SATURATED_RING_SIDE_FROM_DEG = 15.0
 SATURATED_RING_SIDE_TO_DEG = 30.0
-#: Step 7 (the same case, not so strong): above these two values, a refined circle with a saturated
-#: disc whose fit ratio is not known gets the uncertainty of the fit ratio ``FIT_RATIO_MAX`` (else
-#: it gets that of a perfect fit: 0.15 px to 0.2 px for an error of 1 px to 2.6 px).
-SATURATED_RING_SIGMA = 0.05
-SATURATED_RING_SIGMA_RMS_DN = 10.0
 #: Step 7, a refined circle: the part of the model error relative to the radius (it covers
 #: the motion blur and the other errors of the model that remain on synthetic frames), its
 #: growth with the excess of the fit ratio over 1, and the part of a saturated ball (times the
@@ -841,14 +839,12 @@ def _sigma_ratio(ratio: float, saturated: float) -> float:
     return ratio
 
 
-def _background_saturated(
-    image: np.ndarray, c: shading.ShadedCircle, ring_max: float, rms_dn: float
-) -> bool:
-    """Steps 6a and 7 (version 1.10.0, issue #318): the disc of ``c`` is saturated, more than
-    ``ring_max`` of the background around it too (the mat, on the two sides of the tee), and the
-    background is not a plane: the RMS of its residuals is more than ``rms_dn``
-    (``SATURATED_RING_MAX``)."""
-    if not c.outside_rms_dn > rms_dn:
+def _background_saturated(image: np.ndarray, c: shading.ShadedCircle) -> bool:
+    """Step 6a (version 1.10.0, issue #318): the disc of ``c`` is saturated, more than
+    ``SATURATED_RING_MAX`` of the background around it too (the mat, on the two sides of the
+    tee), and the background is not a plane: the RMS of its residuals is more than
+    ``SATURATED_RING_RMS_DN``."""
+    if not c.outside_rms_dn > SATURATED_RING_RMS_DN:
         return False
     if _disc_stats(image, c.x, c.y, c.r)[1] < SATURATED_FIT_FRACTION:
         return False
@@ -862,7 +858,7 @@ def _background_saturated(
     d = np.hypot(dx, dy)
     inside = (d > c.r + SATURATED_RING_IN_PX) & (d < reach)
     ring = image[y0:y1, x0:x1][inside] == 255
-    if not np.count_nonzero(ring) > ring_max * max(1, ring.size):
+    if not np.count_nonzero(ring) > SATURATED_RING_MAX * max(1, ring.size):
         return False
     # The angle from the direction down in the image: positive to the right.
     down = np.degrees(np.arctan2(*np.broadcast_arrays(dx, dy)))[inside]
@@ -990,7 +986,7 @@ def _refine(
             and context.ball_r_min_px <= c.r <= context.ball_r_max_px
         ):
             return False
-        if _background_saturated(image, c, SATURATED_RING_MAX, SATURATED_RING_RMS_DN):
+        if _background_saturated(image, c):
             return False
         if not c.fit_ratio > FIT_RATIO_MAX:
             return True
@@ -1046,11 +1042,6 @@ def _refine(
         return _NO_OBSERVATION if cut5 > 0.0 or part > 0.0 else None
     _, saturated = _disc_stats(image, shaded.x, shaded.y, shaded.r)
     c_sig, r_sig = _model_sigma(shaded, saturated)
-    if not math.isfinite(shaded.fit_ratio) and _background_saturated(
-        image, shaded, SATURATED_RING_SIGMA, SATURATED_RING_SIGMA_RMS_DN
-    ):
-        extra = MODEL_SIGMA_FRACTION * (1.0 + FIT_RATIO_GAIN * (FIT_RATIO_MAX - 1.0)) * shaded.r
-        c_sig, r_sig = math.hypot(c_sig, extra), math.hypot(r_sig, extra)
     if part > 0.0:
         extra = cut_sigma_px(part, shaded.r)
         c_sig, r_sig = math.hypot(c_sig, extra), math.hypot(r_sig, extra)

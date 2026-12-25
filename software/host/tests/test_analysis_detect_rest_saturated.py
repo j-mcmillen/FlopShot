@@ -1,6 +1,6 @@
 """A very bright ball at rest beside a saturated mat (issue #318, the render ``x12`` of the review
 of pull request #312): the detector gives no wrong circle for it (vision-design.md section 7.3,
-steps 6a and 7)."""
+step 6a)."""
 
 from __future__ import annotations
 
@@ -49,6 +49,11 @@ def _x12() -> tuple[Any, np.ndarray, dict[str, Any], Any]:
     return s, frames.electrons["b"], truth, context
 
 
+def _moving() -> list[dict[str, Any]]:
+    """The truth of the moving ball images of camera B."""
+    return core_set._shot_truth(_x12()[0])["cameras"]["b"]["moving"]
+
+
 def _frame(strobe: float, seed: int) -> np.ndarray:
     s, electrons, _, _ = _x12()
     return expose(electrons * (strobe / 4000.0), s.rig.sensor("b"), camera_rng(seed, "b"))
@@ -62,9 +67,13 @@ def _frame(strobe: float, seed: int) -> np.ndarray:
 def test_no_wrong_circle_of_a_ball_at_rest_beside_a_saturated_mat(strobe: float, seed: int) -> None:
     _, _, t, context = _x12()
     balls = classic.ClassicDetector().detect(_frame(strobe, seed), context).balls
-    near = [b for b in balls if math.hypot(b.x - t["x"], b.y - t["y"]) < 0.5 * t["r"]]
-    for b in near:
-        assert math.hypot(b.x - t["x"], b.y - t["y"]) <= 1.0
+    # The expected result: no circle of the ball at rest (a refinement cannot give the true one),
+    # and the moving ball images of the same frame are found.
+    assert not [b for b in balls if math.hypot(b.x - t["x"], b.y - t["y"]) < 0.5 * t["r"]]
+    moving = [m for m in _moving() if m["visible"]]
+    assert len(moving) >= 3
+    for m in moving:
+        assert min(math.hypot(b.x - m["x"], b.y - m["y"]) for b in balls) <= 1.0
 
 
 def test_the_ball_at_rest_with_the_light_of_the_rig_is_found() -> None:
@@ -80,23 +89,22 @@ def test_the_rule_needs_a_saturated_disc_a_saturated_mat_and_a_bad_background() 
     image = _frame(4000.0, 312)
     c = refine_circle(image, t["x"], t["y"], t["r"], camera_model=context.camera_model)
     assert isinstance(c, ShadedCircle)
-    limits = (classic.SATURATED_RING_MAX, classic.SATURATED_RING_RMS_DN)
     c = dataclasses.replace(c, outside_rms_dn=classic.SATURATED_RING_RMS_DN + 1.0)
-    assert classic._background_saturated(image, c, *limits)
+    assert classic._background_saturated(image, c)
     # The background fits, or its residuals are not known.
     for rms in (classic.SATURATED_RING_RMS_DN - 1.0, math.nan):
         other = dataclasses.replace(c, outside_rms_dn=rms)
-        assert not classic._background_saturated(image, other, *limits)
+        assert not classic._background_saturated(image, other)
     yy, xx = np.mgrid[0 : image.shape[0], 0 : image.shape[1]]
     inside = np.hypot(xx - c.x, yy - c.y) <= c.r
     # The mat is not saturated.
-    assert not classic._background_saturated(np.where(inside, image, 100), c, *limits)
+    assert not classic._background_saturated(np.where(inside, image, 100), c)
     # The saturated pixels are the next ball image (one side only), or the tee (below the ball).
     for other in (xx > c.x, np.abs(xx - c.x) < 0.2 * c.r):
         near = np.where(inside | other, image, 100)
-        assert not classic._background_saturated(near, c, *limits)
+        assert not classic._background_saturated(near, c)
     # The ball is not saturated.
-    assert not classic._background_saturated(np.where(inside, 200, image), c, *limits)
+    assert not classic._background_saturated(np.where(inside, 200, image), c)
     # A circle outside the frame has no ring.
     away = dataclasses.replace(c, x=-1000.0)
-    assert not classic._background_saturated(image, away, *limits)
+    assert not classic._background_saturated(image, away)

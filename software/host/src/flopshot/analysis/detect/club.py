@@ -87,11 +87,14 @@ CLUB_SHAFT_MIN_RADII = 2.0
 CLUB_SHAFT_ELONGATION = 3.0
 CLUB_SHAFT_END_ROWS = 4
 CLUB_SHAFT_GAP_RADII = 3.5
-#: ``long_shaft`` (detector 1.10.0, issue #327): the image of a shaft that is a proof of a club in
-#: the frame is this high (rows, relative to ``r``) and this elongated. Measured on synthetic
-#: frames: each frame with a club has a shaft image of 4.7 ``r`` or more with an elongation of 9.4
-#: or more; without a club the parts have 4.3 ``r`` or less with an elongation of 5.4 or less
-#: (pieces of ball images that overlap, the tee, the edge of the mat).
+#: ``long_shaft`` (detector 1.10.0, issue #327): the image of a shaft that opens step 13 is this
+#: high (rows, relative to ``r``) and this elongated. Measured on synthetic frames (102 shots of 9
+#: sets without a club and 208 shots with a club, 0.5 m to 0.7 m, two cameras): without a club, the
+#: highest parts have 4.5 ``r`` (elongation 4.8), and the most elongated ones 6.5 (0.8 ``r`` high)
+#: and 6.1 (3.4 ``r`` high): pieces of ball images that overlap, the tee, the edge of the mat. Thus
+#: only the elongation separates the highest parts. With a club, 412 of 416 frames have a part of
+#: 4.7 ``r`` or more with an elongation of 9.5 or more; the other 4 frames have no such part, and
+#: step 13 does not run there. A stick, a leg or a bright stripe can also pass.
 CLUB_LONG_SHAFT_RADII = 4.0
 CLUB_LONG_SHAFT_ELONGATION = 8.0
 #: Step 6: a part that touches the lower ends of two shafts or more (within this distance,
