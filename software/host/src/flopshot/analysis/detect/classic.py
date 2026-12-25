@@ -192,8 +192,13 @@ import cv2
 import numpy as np
 
 from flopshot.analysis.detect import clublight, overlap, shading
-from flopshot.analysis.detect.circlefit import SIGMA_MIN_PX, CircleFit, fit_circle
-from flopshot.analysis.detect.club import CLUB_CONFIDENCE_NO_SHAFT, find_clubs, long_shaft
+from flopshot.analysis.detect.circlefit import SIGMA_MIN_PX, CircleFit, circle_only, fit_circle
+from flopshot.analysis.detect.club import (
+    CLUB_CONFIDENCE_NO_SHAFT,
+    closed_pixels,
+    clubs_and_shaft,
+    find_clubs,
+)
 from flopshot.analysis.detect.interface import DetectContext
 from flopshot.analysis.detect.regions import (
     ROUND_MIN_MOMENT_RATIO,
@@ -1309,6 +1314,7 @@ def _circle_search(
     found: list[tuple[CircleFit, np.ndarray]] = []
     tried: list[tuple[float, float, float]] = [(f.x, f.y, f.r) for f in before]
     separation = MERGED_SEPARATION_FRACTION * context.ball_r_min_px
+    fits: dict[bytes, CircleFit] = {}
 
     def known(x: float, y: float, r: float) -> bool:
         return any(
@@ -1345,11 +1351,15 @@ def _circle_search(
             tried.append((float(ux[best]), float(uy[best]), float(ur[best])))
             sel = idx[near[best]]
             try:
-                fit = fit_circle(pts[sel], wts[sel])
+                fx, fy, fr = circle_only(pts[sel], wts[sel])
                 # Again with all the free candidates near the fitted circle.
-                d1 = np.abs(np.hypot(pts[idx, 0] - fit.x, pts[idx, 1] - fit.y) - fit.r)
-                sel = idx[d1 < max(MERGED_TOLERANCE_MIN_PX, MERGED_TOLERANCE_FRACTION * fit.r)]
-                fit = _binned_arc(fit_circle(pts[sel], wts[sel]), pts[sel])
+                d1 = np.abs(np.hypot(pts[idx, 0] - fx, pts[idx, 1] - fy) - fr)
+                sel = idx[d1 < max(MERGED_TOLERANCE_MIN_PX, MERGED_TOLERANCE_FRACTION * fr)]
+                # More than one trial can come to the same candidates: the same fit (issue #323).
+                key = sel.tobytes()
+                if key not in fits:
+                    fits[key] = _binned_arc(fit_circle(pts[sel], wts[sel]), pts[sel])
+                fit = fits[key]
             except ValueError:
                 continue
             tried.append((fit.x, fit.y, fit.r))
@@ -2047,19 +2057,11 @@ def balls_in_saturated_core(
 # --- Step 13: ball images in the light of the club head -------------------------------------
 
 
-def _club_in_frame(
-    image: np.ndarray,
-    context: DetectContext,
-    search: RegionSearch,
-    balls: Sequence[BallObservation],
-    clubs: Sequence[ClubObservation],
-) -> bool:
+def _club_in_frame(clubs: Sequence[ClubObservation], shaft: bool) -> bool:
     """Step 13 runs only in a frame with a club: a club observation with a shaft (also one that the
     club step ignores: heads that overlap, a head at the edge of the frame), and the image of a
-    long shaft (``club.long_shaft``)."""
-    if not any(c.confidence != CLUB_CONFIDENCE_NO_SHAFT for c in clubs):
-        return False
-    return long_shaft(image, search, context, balls)
+    long shaft (``shaft``; ``club.clubs_and_shaft``)."""
+    return shaft and any(c.confidence != CLUB_CONFIDENCE_NO_SHAFT for c in clubs)
 
 
 def lost_area(
@@ -2267,14 +2269,15 @@ class ClassicDetector:
                     occluders.append(box)
         # Step 9 (section 7.3.2): the club heads, after the balls of all the regions are known.
         candidates = [r for r in search.regions if not r.piece]
-        clubs = find_clubs(image, search, context, balls, candidates)
+        closed = None if search.threshold >= 255 else closed_pixels(image, search, context)
+        clubs, shaft = clubs_and_shaft(image, search, context, balls, closed)
         # Step 13 (version 1.10.0): the ball images in the light of the club head, only in a frame
         # with a club. Before step 11: the circles of step 13 are refined.
-        if _club_in_frame(image, context, search, balls, clubs):
+        if _club_in_frame(clubs, shaft):
             lit = balls_in_club_light(image, context, search, balls)
             if lit != balls:
                 balls = lit
-                clubs = find_clubs(image, search, context, balls, candidates)
+                clubs = find_clubs(image, search, context, balls, candidates, closed)
         # Step 11 (version 1.4.0): a ball image in the saturated core of a region that is lost,
         # only in a frame with a club head that the club step can use.
         if search.threshold < SATURATED_CORE_LEVEL and any(
@@ -2288,7 +2291,7 @@ class ClassicDetector:
             if added:
                 balls.extend(added)
                 # The club pixels must not contain the new ball (step 3 of section 7.3.2).
-                clubs = find_clubs(image, search, context, balls, candidates)
+                clubs = find_clubs(image, search, context, balls, candidates, closed)
         return self._result(
             context, "ok", tuple(balls), clubs, search.background_level, tuple(occluders)
         )

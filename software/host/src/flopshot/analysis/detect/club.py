@@ -165,16 +165,11 @@ def club_pixels(
     search: RegionSearch,
     context: DetectContext,
     balls: Sequence[BallObservation],
+    closed: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Steps 1 to 3: the club pixels (uint8 0 or 1, the shape of the image)."""
-    r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
-    level = float(search.background_level)
-    background = club_background(image, level)
-    mask = (image.astype(np.float32) - background) >= CLUB_ABOVE
-    if not mask.any():
-        return np.zeros(image.shape, dtype=np.uint8)
-    kern = _disc(CLUB_CLOSE_BALL_RADII * r)
-    out = _morph_cropped(mask.astype(np.uint8), cv2.MORPH_CLOSE, kern)
+    """Steps 1 to 3: the club pixels (uint8 0 or 1, the shape of the image). ``closed``: the
+    result of ``closed_pixels`` for this frame, if the caller has it (it does not change)."""
+    out = closed_pixels(image, search, context) if closed is None else closed.copy()
     for b in balls:
         if not (math.isfinite(b.x) and math.isfinite(b.y) and math.isfinite(b.r)):
             continue
@@ -186,6 +181,21 @@ def club_pixels(
             -1,
         )
     return out
+
+
+def closed_pixels(image: np.ndarray, search: RegionSearch, context: DetectContext) -> np.ndarray:
+    """Steps 1 and 2: the pixels before the balls are removed. They do not depend on the balls,
+    thus a frame needs them one time (issue #323)."""
+    r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
+    if not (math.isfinite(r) and r > 0.0):
+        return np.zeros(image.shape, dtype=np.uint8)
+    level = float(search.background_level)
+    background = club_background(image, level)
+    mask = (image.astype(np.float32) - background) >= CLUB_ABOVE
+    if not mask.any():
+        return np.zeros(image.shape, dtype=np.uint8)
+    kern = _disc(CLUB_CLOSE_BALL_RADII * r)
+    return _morph_cropped(mask.astype(np.uint8), cv2.MORPH_CLOSE, kern)
 
 
 def _shafts(thin: np.ndarray, r: float) -> list[tuple[float, float, int, float]]:
@@ -232,9 +242,13 @@ def long_shaft(
     pixels = club_pixels(image, search, context, balls)
     opened = _morph_cropped(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
     thin = (pixels.astype(bool) & ~opened.astype(bool)).astype(np.uint8)
+    return _has_long_shaft(_shafts(thin, r), r)
+
+
+def _has_long_shaft(shafts: Sequence[tuple[float, float, int, float]], r: float) -> bool:
     return any(
         rows >= CLUB_LONG_SHAFT_RADII * r and elongation >= CLUB_LONG_SHAFT_ELONGATION
-        for _, _, rows, elongation in _shafts(thin, r)
+        for _, _, rows, elongation in shafts
     )
 
 
@@ -255,6 +269,7 @@ def find_clubs(
     context: DetectContext,
     balls: Sequence[BallObservation],
     regions: Sequence[Region],
+    closed: np.ndarray | None = None,
 ) -> tuple[ClubObservation, ...]:
     """The club head images of one frame (section 7.3.2).
 
@@ -262,26 +277,40 @@ def find_clubs(
     all the ball observations of the frame. ``regions``: the regions of ``search`` that are not
     a piece of step 3a. This version does not use them: the club pixels of step 2 also contain
     the dark parts of a head, and step 3a makes the inner part of a large head background.
+    ``closed``: ``closed_pixels`` of this frame, if the caller has it.
     """
     del regions  # Kept in the interface for a later version (see the docstring).
+    return clubs_and_shaft(image, search, context, balls, closed)[0]
+
+
+def clubs_and_shaft(
+    image: np.ndarray,
+    search: RegionSearch,
+    context: DetectContext,
+    balls: Sequence[BallObservation],
+    closed: np.ndarray | None = None,
+) -> tuple[tuple[ClubObservation, ...], bool]:
+    """``find_clubs`` and ``long_shaft`` for the same balls: the two need the same shafts, thus
+    they are found one time (issue #323). Without a club image the second value is false."""
     if search.threshold >= 255 or image.ndim != 2 or image.size == 0:
-        return ()
+        return (), False
     r = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
     if not (math.isfinite(r) and r > 0.0):
-        return ()
+        return (), False
     ball_area = math.pi * r * r
-    pixels = club_pixels(image, search, context, balls)
+    pixels = club_pixels(image, search, context, balls, closed)
     if not pixels.any():
-        return ()
+        return (), False
     opened = _morph_cropped(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
     n, heads, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
     h, w = image.shape
     big_ball = CLUB_BALL_MAX_AREAS * math.pi * context.ball_r_max_px**2
     keep = [k for k in range(1, n) if stats[k, cv2.CC_STAT_AREA] >= CLUB_MIN_BALL_AREAS * ball_area]
     if not keep:
-        return ()
+        return (), False
     thin = (pixels.astype(bool) & ~opened.astype(bool)).astype(np.uint8)
-    ends = [(x, y) for x, y, _, _ in _shafts(thin, r)]
+    shafts_found = _shafts(thin, r)
+    ends = [(x, y) for x, y, _, _ in shafts_found]
     # The pixels of each part, and the shafts whose lower end is near it.
     part_px: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for k in keep:
@@ -345,4 +374,4 @@ def find_clubs(
             )
         )
     out.sort(key=lambda o: (o.x, o.y))
-    return tuple(out)
+    return tuple(out), bool(out) and _has_long_shaft(shafts_found, r)

@@ -49,6 +49,8 @@ STEPS: tuple[tuple[Any, str, str], ...] = (
     (classic, "_finish_step_10", "10 refinements"),
     (classic, "balls_in_chain", "12 joint fit"),
     (overlap, "_outline_start", "12 start"),
+    (classic, "closed_pixels", "9 club head"),
+    (classic, "clubs_and_shaft", "9 club head"),
     (classic, "find_clubs", "9 club head"),
     (classic, "long_shaft", "13 gate (shaft)"),
     (classic, "balls_in_club_light", "13 refinements"),

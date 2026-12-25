@@ -45,7 +45,7 @@ import numpy as np
 
 from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.detect import shading
-from flopshot.analysis.detect.circlefit import fit_circle
+from flopshot.analysis.detect.circlefit import circle_only
 
 # --- First values (vision-design.md section 7.3, step 13) ---------------------------------------
 
@@ -234,10 +234,9 @@ def _fit_near(edges: EdgePixels, x: float, y: float, r: float) -> Candidate | No
         if n < POINTS_MIN:
             return None
         try:
-            fit = fit_circle(np.stack([edges.x[near], edges.y[near]], axis=1), np.ones(n))
+            x, y, r = circle_only(np.stack([edges.x[near], edges.y[near]], axis=1), np.ones(n))
         except ValueError:
             return None
-        x, y, r = fit.x, fit.y, fit.r
         if not (math.isfinite(x + y + r) and r > 0.0):
             return None
     near = _near_circle(edges, x, y, r, FIT_TOLERANCES_PX[-1])

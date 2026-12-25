@@ -97,6 +97,9 @@ def taubin_circle(points: np.ndarray) -> tuple[float, float, float]:
     return mx + cx, my + cy, r
 
 
+_Circle = tuple[float, float, float]
+
+
 def _gauss_newton(
     points: np.ndarray, weights: np.ndarray, start: tuple[float, float, float]
 ) -> tuple[float, float, float]:
@@ -134,13 +137,17 @@ def arc_coverage_deg(points: np.ndarray, cx: float, cy: float) -> float:
     return float(min(360.0, np.minimum(gaps, typical).sum()))
 
 
-def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleFit:
-    """The circle through the edge points of the caller (see the module text).
+def circle_only(points: np.ndarray, weights: np.ndarray | None = None) -> _Circle:
+    """``x``, ``y``, ``r`` of ``fit_circle`` (the same bits, the same errors), without the arc and
+    the uncertainty: for a caller that only needs the circle (issue #323)."""
+    return _robust_circle(points, weights)[2]
 
-    ``points``: (n, 2) image coordinates. ``weights``: (n,) values of 0 or more (None: all 1).
-    Raises ValueError for fewer than 3 points, for points on one line or at one position, and
-    for weights that do not agree with the points.
-    """
+
+def _robust_circle(
+    points: np.ndarray, weights: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray, _Circle, np.ndarray, np.ndarray]:
+    """Steps 1 to 3 of ``fit_circle``: the points, the weights (largest 1), the circle, the points
+    that stay and the residuals of all the points."""
     p = np.asarray(points, dtype=np.float64)
     if p.ndim != 2 or p.shape[1] != 2:
         raise ValueError("points must have the shape (n, 2)")
@@ -168,6 +175,17 @@ def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleF
         res = _residuals(p, *circle)
     else:
         keep = np.ones(n, dtype=bool)
+    return p, w, circle, keep, res
+
+
+def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleFit:
+    """The circle through the edge points of the caller (see the module text).
+
+    ``points``: (n, 2) image coordinates. ``weights``: (n,) values of 0 or more (None: all 1).
+    Raises ValueError for fewer than 3 points, for points on one line or at one position, and
+    for weights that do not agree with the points.
+    """
+    p, w, circle, keep, res = _robust_circle(points, weights)
     cx, cy, r = circle
     used = int(keep.sum())
     rms = float(np.sqrt(np.mean(res[keep] ** 2)))
