@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
+from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.storage.session import default_data_root
 from flopshot.ui import (
     browser_window,
@@ -53,7 +55,7 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
-from flopshot.ui.history import HistoryStrip, RecordSummary
+from flopshot.ui.history import NO_OUTCOME_REASON, HistoryStrip, RecordSummary
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
@@ -316,6 +318,7 @@ class MainWindow(QMainWindow):
         ev.tee_watch_sent.connect(self.on_tee_watch_sent)
         ev.analysis_written.connect(self.on_analysis_written)
         ev.calibration_status.connect(self.on_calibration_status)
+        ev.opengolfsim_status.connect(self.on_opengolfsim_status)
         self.status_row.reconnect.connect(self.reconnect)
         self.status_row.calibration_clicked.connect(self.open_calibration)
         self.labels_bar.current_changed.connect(self.on_current_selected)
@@ -614,6 +617,11 @@ class MainWindow(QMainWindow):
         for number, entry in list(self.shot_data.items()):
             if entry.pending:
                 self.set_shot_data(number, no_data_entry(SESSION_ENDED_TEXT))
+        for summary in list(self.history.summaries):
+            send = summary.send
+            if send is not None and send.state is RecordSendState.PENDING:
+                state = RecordSendState.NOT_SENT
+                self.set_send(replace(send, state=state, reason=NO_OUTCOME_REASON))
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
 
@@ -715,6 +723,7 @@ class MainWindow(QMainWindow):
     def on_record_completed(self, event: Any) -> None:
         summary = RecordSummary.from_completed(event)
         self.history.add(summary)
+        self.update_sends(self.status_row.opengolfsim)
         self.records[event.number] = event.record
         self.checks_of[event.number] = event.checks
         while len(self.records) > RECORDS_IN_MEMORY:
@@ -795,6 +804,21 @@ class MainWindow(QMainWindow):
         if self.history.summary(event.number) is None:
             return  # the record left the history
         self.set_shot_data(event.number, entry_of_event(event))
+
+    def on_opengolfsim_status(self, status: Any) -> None:
+        """The state of the OpenGolfSim output (issue #425): the badge and the send state of
+        each record. A send state can come after the next record."""
+        self.status_row.set_opengolfsim(status)
+        self.update_sends(status)
+
+    def update_sends(self, status: Any) -> None:
+        for send in () if status is None else status.sends:
+            self.set_send(send)
+
+    def set_send(self, send: RecordSend) -> None:
+        summary = self.history.set_send(send.record, send)
+        if summary is not None and self.shown_number == send.record:
+            self.verdict_bar.show_send(summary)
 
     def set_shot_data(self, number: int, entry: ShotDataEntry) -> None:
         self.shot_data[number] = entry

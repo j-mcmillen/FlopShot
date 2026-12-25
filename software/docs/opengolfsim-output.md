@@ -251,7 +251,46 @@ A stop that is not confirmed has the arm state "stopped", thus row 5 applies bef
 
 ## 11. The state in the main window (issue #425)
 
-Not written yet (part 1 of issue #425).
+The main window shows the state of the link and the result of each send. The user does not have to open the settings. The code is `flopshot.ui.status` (the badge), `flopshot.ui.last_shot` and `flopshot.ui.history` (the send state of a record). The data come from the event `OpenGolfSimStatus`.
+
+**The badge.** The status row has a small badge below the button of the calibration. It shows `OpenGolfSimStatus.link`:
+
+| Text | Colour | `link` | When |
+| --- | --- | --- | --- |
+| `OGS OFF` | Grey | OFF | The output is off, no session operates, or no status came yet. The output is off at each start of the app. |
+| `OGS ...` | Grey | CONNECTING | The output is on, and no connection attempt has a result yet. In per-shot mode: no shot was sent yet. |
+| `OGS OK` | Green | CONNECTED | The connection is there. In per-shot mode: the last send had a connection. |
+| `OGS ERR` | Orange | DISCONNECTED | The connection is lost, or an attempt failed. In per-shot mode: the last send had no connection. |
+
+The texts have seven characters or fewer. Thus the badge always shows all of its text, and the window fits a screen of 1366 x 768 pixels. OFF is grey, not an alarm: a user without OpenGolfSim sees it all the time.
+
+The tooltip of the badge has these lines (a line without data is not there):
+
+- the state in full, with the host and the port, for example "OpenGolfSim: CONNECTED (127.0.0.1:3111)";
+- the text of the output (`text`);
+- the device status and its reason (section 10), for example "OpenGolfSim shows: busy (not armed)";
+- "Last error: ..." (`last_error`);
+- "Played session: shots held back" (`played_held`, section 13).
+
+While the output is off, the first line tells how to turn it on, and there is no address, no text of the output and no device status.
+
+**The send state of a record.** The second line of the verdict bar shows the send state of the record that the window shows: the last shot, or the record that the user selected in the history. The text is "OpenGolfSim: " and `RecordSend.text`:
+
+| Text | Colour |
+| --- | --- |
+| "OpenGolfSim: sending..." | Grey |
+| "OpenGolfSim: sent", "OpenGolfSim: sent (no acknowledgement)" | Green |
+| "OpenGolfSim: not sent: the spin rate is none: no spin: select a club" | Orange |
+
+A second attempt adds "(attempt 2)". The tooltip gives all of the text and the notes of the shot.
+
+In the history strip, a shot record that was not sent has the mark "no OGS" and orange letters. The letters show the state also when the entry is too narrow for the mark. A missed-shot record gets no mark: the app never sends it. The tooltip of each entry gives the send state and the notes.
+
+- A record without a send state shows nothing. Thus a user who does not use OpenGolfSim sees only the grey badge.
+- When the user turns the output off, the records keep the send states that they have.
+- An outcome can come after the next record, or during the end of the session. The window changes only the record of that outcome.
+- A record that is still "sending..." when the session ended shows "not sent: no outcome before the end of the session".
+- A new session starts without send states.
 
 ## 12. The record of a send, and "send the last shot again" (issue #425)
 
