@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from flopshot.buildinfo import git_commit
 from flopshot.link.clock import AppClock, ClockRelation, parse_utc
 from flopshot.storage import names
 
@@ -81,9 +82,10 @@ class AppInfo:
 
     @classmethod
     def current(cls, commit: str | None = None) -> AppInfo:
+        """This app. Without ``commit``: the commit of the code that runs (``buildinfo``)."""
         from flopshot import __version__
 
-        return cls(__version__, commit)
+        return cls(__version__, commit if commit is not None else git_commit())
 
     def to_json(self) -> Json:
         return _with_extra({"version": self.version, "commit": self.commit}, self.extra)

@@ -1,0 +1,29 @@
+# Weekly pull requests for new versions of the actions and of the Python packages (issue #430). An
+# update is one pull request for each group. The checks of the pull request run as for each other
+# change; a person merges it.
+version: 2
+updates:
+  # An action that is fixed to a commit gets the new commit and the new version in its comment.
+  # The entry "/" is .github/workflows; the other entry is the local actions.
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/render-cache/*"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # pyproject.toml and uv.lock of the capture app. Read the notes of a new version of numpy, OpenCV
+  # and PySide6 before the merge: they can change the results of the analysis and the window.
+  - package-ecosystem: uv
+    directory: "/software/host"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      python-small-updates:
+        patterns: ["*"]
+        update-types: [minor, patch]

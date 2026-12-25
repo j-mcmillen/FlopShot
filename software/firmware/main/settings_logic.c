@@ -74,6 +74,11 @@ static const sdesc_t DESC[] = {
     U32(mic_blank_after_us, 0, BLANK_MIC_AFTER_MAX_US, "us", "microphone ignored after each flash (first value)"),
     /* 0.6.1, controller-link.md section 9.5: the microphone blank on or off. */
     U32(mic_blank, 0, 1, "", "1: the microphone is ignored near each flash; 0: not ignored"),
+    /* 0.8.0, controller-link.md section 11.1 (issue #132, R14): the same limits as the flashes of a shot. */
+    U32(cal_flash_count, 1, STROBE_COUNT_MAX, "", "flashes per calibration frame"),
+    U32(cal_flash_width_us, STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, "us", "time of one calibration flash"),
+    U32(cal_flash_period_us, STROBE_WIDTH_MIN_US + STROBE_GAP_MIN_US, STROBE_PERIOD_MAX_US, "us",
+        "start to start, calibration flashes; the rules of flash_period_us"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
@@ -106,6 +111,9 @@ void settings_defaults(settings_t *s)
         .mic_blank_after_us = BLANK_MIC_AFTER_DEFAULT_US,   /* 0.6.1: 0 (0.6.0: 1500 us, the value of 0.5.0) */
         .mic_blank = 0,                  /* 0.6.1, owner decision of 12 December 2026: off until a measurement on
                                             the board shows that a flash disturbs the microphone */
+        .cal_flash_count = 8,            /* 0.8.0, owner decision of 24 December 2026 (issue #132) */
+        .cal_flash_width_us = 40,        /* docs/safety.md section 2.5 has the exposure calculation of this pattern */
+        .cal_flash_period_us = 1500,
     };
 }
 
@@ -188,7 +196,12 @@ const char *settings_check(const settings_t *s)
         return why;
     }
     /* The strobe module checks the same again before each flash (R2, R3, R4). */
-    return strobe_check_sequence(s->flash_count, s->flash_width_us, s->flash_period_us);
+    why = strobe_check_sequence(s->flash_count, s->flash_width_us, s->flash_period_us);
+    if (why != NULL) {
+        return why;
+    }
+    /* 0.8.0: the calibration flashes, the same check (R2, R3, R4). The strobe module checks them again (R14). */
+    return strobe_check_sequence(s->cal_flash_count, s->cal_flash_width_us, s->cal_flash_period_us);
 }
 
 const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed)

@@ -9,6 +9,8 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 | [Capture app design](../docs/capture-app-design.md) | The design |
 | [Shot record format](../docs/shot-record-format.md) | How the app stores the shots |
 | [Controller link](../docs/controller-link.md) | The records from the controller |
+| [Compatibility table](../docs/compatibility.md) | The app, firmware, protocol and format versions that operate together |
+| [Changelog](CHANGELOG.md) | The changes of each version |
 
 ## Install (Windows)
 
@@ -16,6 +18,56 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 2. Open a terminal in this folder (`software\host`).
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 4. Optional: the VLM labeller (vision plan, Vision 10) with the Claude API or the Gemini API needs the SDKs. Do the command `uv sync --extra vlm`. The command line backends (Claude Code, Gemini CLI) need no package, but the tool must be installed and logged in. Put an API key only in an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never in a file of the app.
+
+### Install from a release
+
+A release has the built app for a computer without the source code. The steps above are for the work on the code. **No release exists yet.**
+
+A release on [the page "Releases"](https://github.com/j-mcmillen/flopshot/releases) has the tag `app-v<version>` and these files:
+
+| File | Contents |
+| --- | --- |
+| `flopshot-<version>-py3-none-any.whl` | The app (the wheel) |
+| `flopshot-<version>-requirements.txt` | The exact versions and the hashes of the packages that the app needs, from `uv.lock` |
+| `flopshot-<version>-SHA256SUMS.txt` | The SHA-256 checksums of the other files |
+| `flopshot-<version>.tar.gz` | The source distribution. It is not necessary for the installation. |
+
+1. Download the first three files into one folder. Open PowerShell in that folder. The example is version 0.1.0.
+2. Compare the checksums of the two files that you install. Each command must show `True`. Do not install a file if the result is `False`.
+
+    ```powershell
+    foreach ($f in "flopshot-0.1.0-py3-none-any.whl", "flopshot-0.1.0-requirements.txt") {
+        (Select-String -SimpleMatch $f .\flopshot-0.1.0-SHA256SUMS.txt).Line.Split(' ')[0] -eq (Get-FileHash $f).Hash
+    }
+    ```
+
+3. Install the packages, then the app, in a new environment. The folder `flopshot-app` is an example: select a folder that stays there. With [Python 3.13](https://www.python.org/downloads/) (64-bit):
+
+    ```powershell
+    py -3.13 -m venv flopshot-app
+    .\flopshot-app\Scripts\python -m pip install --require-hashes -r flopshot-0.1.0-requirements.txt
+    .\flopshot-app\Scripts\python -m pip install --no-deps flopshot-0.1.0-py3-none-any.whl
+    ```
+
+    Or with uv, which also installs Python 3.13:
+
+    ```powershell
+    uv venv --python 3.13 flopshot-app
+    uv pip install --python flopshot-app --require-hashes -r flopshot-0.1.0-requirements.txt
+    uv pip install --python flopshot-app --no-deps flopshot-0.1.0-py3-none-any.whl
+    ```
+
+4. Do the command `.\flopshot-app\Scripts\flopshot --version`. It must show the version of the release.
+5. Start the app without hardware: `.\flopshot-app\Scripts\flopshot --sim`. All the commands of this document are in the folder `flopshot-app\Scripts`: use `.\flopshot-app\Scripts\flopshot-record` in place of `uv run flopshot-record`.
+6. Optional: the VLM labeller with the Claude API or the Gemini API needs the SDKs. Install them in the same environment (`uv sync --extra vlm` operates only with the source code). These packages are not in the requirements file of the release: their versions are not fixed and pip does not compare their hashes with a list.
+
+    ```powershell
+    .\flopshot-app\Scripts\python -m pip install "anthropic>=0.80" "google-genai>=1.30"
+    ```
+
+    With uv: `uv pip install --python flopshot-app "anthropic>=0.80" "google-genai>=1.30"`.
+
+For a new version, make a new environment with the same steps. The sessions and the settings are not in the environment: they stay.
 
 ## Run the app
 
@@ -200,7 +252,7 @@ With `--sim`, `--port` or `--tcp`, the app does not show the connection page and
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: the simulated controller plays the records of this synthetic session (section "Play a synthetic session") |
 | `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
-| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
+| `--play-calibration N` | With `--play`: make N calibration frames for the test cameras (section "Play a synthetic session") |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
@@ -327,7 +379,55 @@ The total is the sum of the stages. Not in the total:
 
     uv run python -m flopshot.runner.livetime --set spin-placed --set full-irons --profile measured --note "no other program"
 
-The tool has no hook in the app. Stages 1, 2 and 7 use the public events of the app. For the stages 3 to 6 the tool puts a wrapper around two functions of the `LiveAnalysis` object of its own app (`_one` and `_submit_write`); the wrappers only take times. `analysis.json` has no new field. The report also compares its times with the file: `created_utc` minus `times.impact_utc`.
+**Live against offline (issue #325).** With `--compare` the tool does not make the report of issue #93. It measures the calculation of the same records live and offline, in turn, to find why a shot is slower in the live analysis. It sends nothing to OpenGolfSim. The two commands for the issue (PowerShell, in the folder `software\host`). Start with the short one: only the marked set, and the variants that matter most:
+
+    uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --profile measured --variants "live,offline,live-sim-loop,live-blas1,offline-blas1" --note "no other program"
+
+The full one, with a plain set and all the variants:
+
+    uv run python -m flopshot.runner.livetime --compare --set spin-placed:12 --set full-irons:12 --profile measured --note "no other program"
+
+**The duration.** The computer must be idle for the full time: start no other program and do not use the computer. A measured run (3 sessions of 12 shots, 2 rounds, the 5 variants of the short command, a shot each 4 s) took 26 minutes on a cloud container with 4 cores. From this, the short command (2 sessions: 0.5 m and 0.7 m) takes approximately 20 minutes, and the full command (all 9 variants) approximately 45 to 60 minutes. The first run also renders the sets, which takes more time. These two times are estimates: another computer has other times.
+
+Each variant of each round runs in a new Python process. The first live run of a session writes the played records; the offline variants calculate these records with the same functions of the live analysis and write no file into the session. The first shot of each process does not count. The even rounds have the reversed sequence.
+
+| Variant | What runs |
+| --- | --- |
+| `live` | The app plays the session, a shot each `--every` seconds (default with `--compare`: 4) |
+| `offline` | No app, the records one after the other |
+| `offline-pause` | As `offline`, with the pause of `live` between two records (an idle processor before the calculation) |
+| `app-threads` | As `offline`, in a process with a started app that gets no shot (the threads of the app) |
+| `live-sim-loop` | As `live`, but the simulated controller keeps its fast loop (each 2 ms) during a calculation, as before issue #325 |
+| `live-blas1`, `offline-blas1` | As `live` and `offline`, with one thread in the BLAS library |
+| `live-workers1`, `offline-workers1` | As `live` and `offline`, the spin step without its thread pool |
+
+Options: `--rounds N` (default 2), `--variants NAMES` (names with commas; `live` and `offline` always run), and `--set`, `--sessions`, `--every`, `--output`, `--note` as above. The report is `live-compare.md` and `live-compare.json` in the output folder; the text is also on the console. It has the time of the calculation, the difference from `offline` for the same record, the times of the parts (the detector, and the parts of the spin step), the processor time of the threads of the app and the number of BLAS threads. "Different results" counts the shots whose values are not the same as offline, only for the same record files, thus not for the other live runs ("-"). The exit code is 1 if the run was stopped or if the tables were not made. The tool refuses an output folder that already has a comparison.
+
+- **Missing shots.** The line "Result" tells `COMPLETE`, `SHOTS ARE MISSING` or `STOPPED`. A shot is missing if it has no result `ok` or `partial` (the analysis failed, or the shot is lost), or if the app halted it. The report gives the numbers for each session and variant, and the warnings and the errors of the app. A missing shot is not in the medians: a failed analysis is fast.
+- **The data stays.** The tool writes the measured data into `live-compare.json` before it makes the tables. If a table cannot be made, a message tells it, and the data is in the file (`jobs`).
+- **Two sessions with the same name** (for example the same set with two counts) are two sessions in the report. Their names get the number of the session in the run and the number of its shots.
+- **The threads of the app.** The time of a thread is the sum over all the counted shots divided by their number. Windows counts this time in steps of approximately 15.6 ms: there, one shot tells nothing, and with few shots a small value (or no value) is not exact. The threads `sim-...` are the simulated controller: the real app does not have them.
+
+How to read the differences (the report has the same text):
+
+- `offline-pause` minus `offline` is the effect of the pause between two shots (an idle processor before the calculation). In `live` the processor is not idle there: the app does the work of the shot itself (the frames, the write and the read of the record) directly before the calculation.
+- `app-threads` minus `offline` is the effect of the threads of the app. `live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller (only in this tool). `live` minus `offline-pause` is the rest of the live path.
+- When a variant with one BLAS thread or without the pool has no difference between live and offline, but the usual variants have one, these threads are a part of the cause.
+- When one BLAS thread makes live AND offline faster, the threads of the calculation compete for the processor (more on a busy computer). Then a limit of the BLAS threads is a gain for both paths, but it is not the cause of a difference between live and offline.
+- One BLAS thread can change the last digits of a result (the column "Different results").
+- Look at the median of each round: when the rounds do not agree, the difference is not conclusive.
+
+**The loop of the simulated controller (issue #325).** The simulated controller runs in the process of the tool, and its loop runs each 2 ms. Each turn needs the lock of the Python interpreter that the calculation also uses. The real app has no simulated controller in its process. Thus the loop now runs each 20 ms while a calculation runs. The measured effect (a cloud container with Linux and 4 cores, no other work, 22 shots for each number):
+
+| Session | `live` against `offline`, the same record | `live-sim-loop` against `offline`, the same record |
+| --- | --- | --- |
+| `spin-placed` 0.5 m (marked) | +18 ms | +166 ms |
+| `spin-placed` 0.7 m (marked) | +53 ms | +114 ms |
+| `full-irons` 0.5 m (plain) | +166 ms | +78 ms |
+
+Thus the fast loop makes the calculation of a marked shot approximately 60 ms to 150 ms longer. The thread `sim-controller` uses 61 ms to 63 ms of processor time in one calculation of a marked shot with the fast loop, and approximately 10 ms with the slower loop. For the plain session the two rounds do not agree: not conclusive. This effect does NOT explain the 0.4 s to 0.8 s of issue #325, and there is no measure on Windows. The report of the time test has a line that tells the slower loop. A report without this line is from before the change, and its stage 5 and its total contain the effect: do not compare the two reports without this difference.
+
+The tool has no hook in the app. Stages 1, 2 and 7 use the public events of the app. For the stages 3 to 6 the tool puts a wrapper around two functions of the `LiveAnalysis` object of its own app (`_one` and `_submit_write`). The wrappers take times; the wrapper around `_one` also makes the loop of the simulated controller slower during the job (see above). `analysis.json` has no new field. The report also compares its times with the file: `created_utc` minus `times.impact_utc`.
 
 **How to read the report.** The top gives the result word, the computer (processor, cores, memory, system, Python; no name of the computer or of the user), the load of all the processor cores during the run, your note, the commit and the versions of the analysis. Then:
 
@@ -913,7 +1013,7 @@ What occurs:
 
 The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
 
-`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). This trigger is only an interface: no part of the app calls it, thus the session calibration of the app does not get these frames. The tests of the live calibration (`tests/live_calibration_rig.py`) give the frames to the session calibration of the app core themselves.
+`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at the camera triggers of the command `calframes` of the simulated controller (section "Simulated controller"). The app sends `calframes 8` for a session calibration, thus N = 8 gives one image for each frame. With fewer images they come again. With `--play` and without this option, the calibration frames are dark. With `--sim` and without `--play`, the test cameras show the scene of the simulated set-up, not a calibration fixture. The tests of the live calibration (`tests/live_calibration_rig.py`) give the frames to the session calibration of the app core themselves.
 
 ## Make the example session again
 
@@ -990,7 +1090,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
 | `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
 | `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
-| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
+| `--play-calibration N` | With `--play`: make N calibration frames for the test cameras (section "Play a synthetic session") |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--name NAME` | The session name (default `record`) |
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
@@ -1006,9 +1106,19 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 5 (firmware 0.7.0: the command `ready extend [seconds]` of issue #50, and all that protocol version 4 has), protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart) with `--proto 4`, protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 6 (firmware 0.8.0: the calibration frames of issue #132, and all that protocol version 5 has), protocol version 5 (firmware 0.7.0: the command `ready extend [seconds]` of issue #50, and all that protocol version 4 has) with `--proto 5`, protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart) with `--proto 4`, protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
 The test `tests/test_sim_firmware_agree.py` reads the source of the firmware (`software/firmware/main`) as text and compares it with the simulated controller: the settings (name, range, default), the limits, the constants of the protocol, the refusals of `set`, the names of the states, of the arm modes and of the triggers, and the texts of `status`, `ball` and `shot`. It also compares the state words that the firmware update uses. If you change one of these in the firmware, change the simulated controller also. `set`, `ready` and `dump` accept only the numbers that the firmware accepts: digits only, no sign, no `_` and no exponent. The command `shot` only shows the state of the sequencer and the last shot. It starts no shot. The simulated controller refuses the other commands of the firmware console (for example `pins`, `bank`, `radar` and the test commands of the strobe). `ready extend [seconds]` extends a normal arm that runs, as a user extension. It never arms: in IDLE, in bench arm, and after a fault, a `stop` or the end of the arm time, it is refused. With `--proto 4`, `--proto 3` or `--proto 2`, it is refused in each state and it changes nothing, as with the old firmware. The texts of the answers to `ready` and `set` are shorter than those of the firmware. For a request (`@<n> get <name>`), the firmware sends an empty text and the values in the fields `settings` and `ranges`. The simulated controller sends the same fields, but its text has the value of the setting.
+
+`calframes [frames]` (protocol version 6) gives 1 to 8 calibration frames, 255 ms or more apart. Each frame is one camera trigger with one sequence of calibration flashes. Three settings give the sequence:
+
+| Setting | Default | Range | Function |
+| --- | --- | --- | --- |
+| `cal_flash_count` | 8 | 1 to 16 | Calibration flashes in one calibration frame |
+| `cal_flash_width_us` | 40 µs | 1 to 40 µs | Time of one calibration flash |
+| `cal_flash_period_us` | 1500 µs | 401 to 100000 µs | Start of one calibration flash to the start of the next |
+
+The command operates only in a normal arm with `ball_gate` 1 and with the ball gate closed. It never arms, it does not change the end of the arm time, and it does not open the ball gate. The simulated controller enforces rule R14 as the firmware does: 250 ms or more between the calibration sequences, and a maximum of 16 in each 60 s. A `stop` and a new `ready` do not give a new budget. Only a restart does. The watch frames stop during the calibration frames and start again after them. The records are `cal` (start and end) and `calframe` (one for each frame). With `--proto 5` or less, the command is not known. As in the firmware, a late frame moves the frames after it, and a frame after the first one that is more than 62.5 ms later than its due time ends the frames. The camera triggers before and after a command are one watch period or more apart. A `stop`, a `disarm`, a fault or the end of the arm time in a frame, also in the last one, gives a `cal` end record with `complete` `false`. In a test, the hook `cal_late_us` of `SimController` makes a frame late, and the hook `on_cal_frame` of `SimController` tells the time, the index and the command number of each camera trigger.
 
 The simulated controller does not model these parts of the firmware. A test that needs one of them must use the controller board:
 
@@ -1018,6 +1128,8 @@ The simulated controller does not model these parts of the firmware. A test that
 - The short text of the line `Last fault` of `status`. The simulated controller shows the full text of the `fault` record.
 - The refusal of an argument that is not necessary. The firmware refuses `info x`, `clock 1`, `trig 7` and `get flash_count 2`. The simulated controller accepts them.
 - The text for a command that is not known. The firmware sends "Refused: The command 'x' is not known. Type 'help'." The simulated controller sends "Unknown command 'x'. Type 'help'."
+- The small differences of the shutter times between the calibration frames, and a calibration frame that starts late. In the simulated controller, the shutters always open after the same time, and each camera trigger has its due time. Only the test hook `cal_late_us`, or a frame before it with a long flash sequence, makes a frame late. A slow computer does not: the simulated controller then sends the records late, but with their planned times, and the command does not end.
+- The count `gated` of the `watch` records for a radar or microphone trigger during the calibration frames. The firmware counts it after the frames, thus the new `watch` records contain it. The simulated controller counts it at once, and no `watch` record contains it.
 - The time of the `shot` record with a long flash pattern or a long shutter time-out. The firmware sends the record after the last flash, and after the shutters closed or the time-out passed. The simulated controller sends it `radar_post_ms` + 30 ms after the trigger.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
@@ -1048,9 +1160,10 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--silent` | Give no answer from the start. The connection stays open. |
 | `--silent-after 30` | Give no answer from 30 s after the start. Not together with `--silent`. |
 | `--silent-for 20` | With `--silent` or `--silent-after`: answer again after 20 s |
-| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 5. |
+| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 6. |
 | `--proto 3` | Simulate the firmware 0.5.0 (protocol version 3): no setting `mic_blank_after_us`, no fields `mic_blank_us` and `mic_blanked`. |
 | `--proto 4` | Simulate the firmware 0.6.1 (protocol version 4): no command `ready extend`. |
+| `--proto 5` | Simulate the firmware 0.7.0 (protocol version 5): no command `calframes`, no settings `cal_flash_count`, `cal_flash_width_us` and `cal_flash_period_us`. |
 
 Do the command `uv run flopshot-sim --help` for all the options.
 
@@ -1252,6 +1365,28 @@ Exit status: 0 when each selected shot record was sent (or, with `--dry-run`, wo
 
 With small images (`--scale 0.25`) the analysis gives most values with the status `estimated`, and the HLA of some shots has no value: thus the example needs `--allow-estimated` and `--missing-hla-as-zero`. Without them the command prints the reason for each record and sends nothing. `--analyse` in step 3 does step 2 in the same command.
 
+## The check of the wheel in CI
+
+The other checks run the app from the checkout. The workflow "Capture app wheel" (`.github/workflows/host-wheel.yml`) tests the built package. It fails when a file of `src/flopshot` that git tracks is not in the wheel (a module or a data file), when the wheel has a file that git does not track, when a module cannot be imported (for example because its package is not in the dependencies), and when a step below fails. It does not find a fault that shows only in a function that no step calls, for example an import in that function of a package that is not in the dependencies. It runs on Windows and on Linux for each pull request and each push to `main` that changes `software/host` or the workflow, and by hand. The release workflow does the same check with the files of the release.
+
+The script `tools/wheel_smoke.py` does the check:
+
+1. It compares the files of the package in the wheel with the files that git tracks in `src/flopshot` (`--source`). A missing file and an extra file are errors, and the message names the files. The file of the commit (`_build_commit.txt`) is the one permitted extra file. Without `--source` (no checkout), the script tells that it skipped this step.
+2. It makes a new environment out of the checkout and installs the locked dependencies with their hashes, then the wheel. These are the steps of a user (section "Install from a release"). `pip check` tells if the wheel needs a package or a version that is not in the lock.
+3. It runs each command of the installed package with `--help`, then `flopshot --version` and `flopshot --env`. The list of the commands comes from the package: a new command is tested with no change of the script.
+4. It imports each module of the installed package, in one process with no screen. The packages of the extra `vlm` are not installed: the app runs without them, thus a module that needs one of them for its import is an error (the modules of `flopshot.vlm` import them in functions).
+5. It loads the code of the main window with no screen (`QT_QPA_PLATFORM=offscreen`). It does not open the window: the window reads the settings of the user, and it has no option to end by itself.
+6. It records a session of 11 s with `flopshot-record --sim`. The session must have `session.json` and at least one record with `shot.json`.
+7. It compares the commit in the wheel and in the records with the commit of the build (`--expect-commit`). If there is no commit, it shows a notice; with `--require-commit`, this is an error.
+
+The script uses only the simulated controller. The commands get a home folder in the work folder, and none of them reads the settings of the app. A command that does not end is stopped at a time limit with all the processes that it started, and the script shows its output. To run the check by hand, in this folder (Windows PowerShell; the work folder must be new or empty):
+
+    uv build --out-dir dist
+    uv export --quiet --locked --no-dev --no-emit-project --format requirements-txt --output-file dist\requirements.txt
+    uv run --no-project --python 3.13 python tools\wheel_smoke.py (Get-Item dist\*.whl) --requirements dist\requirements.txt --source src\flopshot --work $env:TEMP\wheel-smoke
+
+Delete the folders `dist` and `wheel-smoke` after the check.
+
 ## Tests and checks
 
     uv run pytest
@@ -1274,7 +1409,7 @@ The test files of the changes of your branch against `main`:
 
 The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. A changed module of `src/flopshot` that no test file can load (for example a new module that only a command runs) selects the test files of its nearest package: the module itself if it is a package, then each package above it, down to the package below `flopshot`. A test file of a package can load the package or a module in it, also in a sub-package (a test file that loads `flopshot.synth.objects` is a test file of `flopshot.synth`). If no such package has a test file, the change selects all test files. The reason in the summary of the job names the module and the package, for example `no test file imports flopshot.synth.study.flashpattern.heldout: the test files of flopshot.synth.study.flashpattern`. The helpers that many test files use (`EXAMPLE`, `wait_item`, `drain`, `record_of`) are in `tests/helpers.py`, not in `conftest.py`: a change of `conftest.py` selects all test files. A module of `tests` that `conftest.py` can load, also through other modules of `tests` (for example `core_rig.py`), selects all test files. Each change of a Python file of `tests` also selects `test_tiers.py`, because it examines the paths in all of them (see below). A changed helper of `tests` that no test file imports (for example a helper that runs only as a subprocess) selects all test files. A changed data file of a package (not a Python file) counts as a change of each module of its folder, with the same rule of the nearest package. A data file in a folder with no Python module counts as a change of the module that reads the folder (`DATA_FOLDERS`); a folder that is not in that list selects all test files. A Python module of `src/flopshot` that is gone selects all test files: a test file that still imports it must run. Each change of `src/flopshot` also selects `test_core_safety.py` and `test_core_set.py`, which read all the sources as text (the scans of the safety rules, and the check that no source file names the core set of frames). A change that it cannot follow selects all test files (for example `conftest.py`, `pyproject.toml`, `uv.lock`, the workflows `host.yml` and `host-full.yml`, the actions of `.github/actions`). A data file of `tests/data` (the core set of frames) selects the test files that import `core_set.py`. The top of `tests/tiers.py` gives the complete rules.
 
-A file out of this folder that a test reads selects its test files (`READ_BY_TESTS` in `tests/tiers.py`): `docs/critical-path.md`, `software/docs/shot-record-format.md`, `software/docs/capture-app-design.md`, the folder `software/docs/camera-geometry-study`, `software/docs/vision-flash-pattern-study/contract.md`, the folder `software/docs/vision-marking-pattern-study/ci`, `hardware/ball-marking-jig/dot-pattern-a1.json`, `CMakeLists.txt` of the firmware, and the sources in the folder `main` of the firmware (the comparison of the simulator with the firmware reads them, and the tests of the radar bench compile the detectors in it; `main/main.c` also selects the test of the firmware image), and `test/radar_replay.c` of the firmware. A file of the example record selects the test files that make a path to the record. The README and `make_example.py` of the examples select no test; each other file of `software/docs/examples` selects all test files. Other documents select no test. When a test reads a new file out of this folder, add the file to `READ_BY_TESTS` and to the two path lists of `host.yml`: a test of `test_tiers.py`, which runs in each pull request that changes a Python file of `tests`, fails without the entry when the test file makes the path from `__file__`. It does not see a path that a module of `src/flopshot` makes, a path from the current folder or from pytest, and some paths with a hidden part `..`: add the entry by hand for these (the top of `tests/tiers.py` gives the list).
+A file out of this folder that a test reads selects its test files (`READ_BY_TESTS` in `tests/tiers.py`): `docs/critical-path.md`, `software/docs/shot-record-format.md`, `software/docs/capture-app-design.md`, `software/docs/compatibility.md`, the folder `software/docs/camera-geometry-study`, `software/docs/vision-flash-pattern-study/contract.md`, the folder `software/docs/vision-marking-pattern-study/ci`, `hardware/ball-marking-jig/dot-pattern-a1.json`, `CMakeLists.txt` of the firmware, and the sources in the folder `main` of the firmware (the comparison of the simulator with the firmware reads them, and the tests of the radar bench compile the detectors in it; `main/main.c` also selects the test of the firmware image), and `test/radar_replay.c` of the firmware. A file of the example record selects the test files that make a path to the record. The README and `make_example.py` of the examples select no test; each other file of `software/docs/examples` selects all test files. `CHANGELOG.md` selects `test_release.py`. Other documents select no test. When a test reads a new file out of this folder, add the file to `READ_BY_TESTS` and to the two path lists of `host.yml`: a test of `test_tiers.py`, which runs in each pull request that changes a Python file of `tests`, fails without the entry when the test file makes the path from `__file__`. It does not see a path that a module of `src/flopshot` makes, a path from the current folder or from pytest, and some paths with a hidden part `..`: add the entry by hand for these (the top of `tests/tiers.py` gives the list).
 
 The selection does not see a subprocess, and it sees an import by name at run time only when the module name is a text constant. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
 
@@ -1352,7 +1487,50 @@ The last line of a test run tells what the cache did (with `pytest -n`, the sum 
 
   The command reads the parameters of each scene from the manifest, renders it, and writes the files, the truth and the hashes. To add a scene, add its name, kind and parameters to the manifest and run `uv run python tests/core_set.py make <name>`. Make the set again only when the renderer changed on purpose: each file changes then. The last bits of a render are not the same on Windows and Linux, thus the comparison of the full tier is not bit for bit.
 
+## How to make a release
+
+The version of the app is `X.Y.Z`. Its one source is `__version__` in `src/flopshot/__init__.py`: `pyproject.toml` and the metadata of the package read it from there. Between two releases, `main` has a development version `X.Y.Z.devN` (for example `0.1.0.dev0`): the next release is `X.Y.Z`. The tag of a release is `app-v<version>`. The firmware has its own version and its own tag (`firmware-v<version>`, [the firmware README](../firmware/README.md), section "Builds from CI").
+
+The owner makes a release. The example is version 0.1.0.
+
+1. Make a branch from the current `main`. Set `__version__ = "0.1.0"`.
+2. In [CHANGELOG.md](CHANGELOG.md), move the lines of "Unreleased" into the part of the version. Keep the heading "Unreleased". Give the version its date: `## [0.1.0] - 2027-01-15`.
+3. In [the compatibility table](../docs/compatibility.md), remove the text `(not released yet)` from the first row. For the first release, also remove the sentence "**No release exists yet.**" from the section "Install from a release" of this document: the text of the release has a link to this document.
+4. Run `uv run pytest tests/test_release.py`. It compares the version, the changelog and the table. Then open the pull request.
+5. After the merge, start two workflows by hand, the second one immediately after the first one, so that they use the same commit. On GitHub, select Actions, "Capture app full tests", "Run workflow", branch `main`. Then make a dry run of the release: select "Capture app release", "Run workflow", branch `main`, and give the tag `app-v0.1.0`. Wait for a good result of the two runs. The dry run does all the checks and builds, and it makes no release. Its files are the artifacts `capture-app-files` and `capture-app-release-notes`: examine them.
+
+    Each run uses the newest commit of `main` at its start. The two runs must have the same commit. The page of a run shows the short commit. These commands show the full commit (`headSha`) and the result of the last runs by hand:
+
+       gh run list --workflow host-full.yml --event workflow_dispatch --limit 3 --json headSha,conclusion,createdAt
+       gh run list --workflow host-release.yml --event workflow_dispatch --limit 3 --json headSha,conclusion,createdAt
+
+    If the commits are different (`main` moved between the two starts), start the two runs again.
+6. Put the tag on the tested commit: the commit of the two runs of step 5. This is not always the merge commit of the release pull request, and not always the newest commit of `main`. The tested commit must be on `main` and must contain the merge of the release pull request. The two `merge-base` commands must each show `True`. If `main` moved after the runs, put the tag on the tested commit, or do step 5 again for the newest commit. Push only this tag (Windows PowerShell):
+
+       git fetch origin
+       git merge-base --is-ancestor <tested commit> origin/main; $?
+       git merge-base --is-ancestor <merge commit of the release pull request> <tested commit>; $?
+       git tag app-v0.1.0 <tested commit>
+       git push origin app-v0.1.0
+
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheel on Windows and on Linux. Then it makes the GitHub release with these 4 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub.
+
+    If the workflow fails, look if the page "Releases" shows a release for the tag:
+
+    - **There is no release, and the fault is temporary** (for example a network fault): keep the tag. On the page of the run, select "Re-run failed jobs".
+    - **There is no release, and the fault is real** (in the code, the version, the changelog, the workflow or the place of the tag): delete the tag on GitHub and on your computer, make the correction on `main` with a pull request, and start again from step 5. You can delete this tag, because it was never a release:
+
+          git push origin --delete app-v0.1.0
+          git tag --delete app-v0.1.0
+
+    - **The job "Release" failed after it made a release:** delete that release on GitHub, keep the tag, and run the failed job again.
+8. Make a second pull request: set `__version__` to the next development version (for example `0.2.0.dev0`), add the heading `## [0.2.0] - not released yet` below "Unreleased", and add a new first row `0.2.0 (not released yet)` to the compatibility table.
+
+A built package contains the git commit of the build (`flopshot/_build_commit.txt`, written by `hatch_build.py`). The environment variable `FLOPSHOT_BUILD_COMMIT` gives the commit for a build without git. A commit that ends with `-dirty` tells that tracked files had changes: do not publish such a package. `uv build` makes the package in the folder `dist`. The source package contains each file of `software/host` that git does not ignore, also a file that git does not track (the commit does not show this): the release workflow builds a release from a clean checkout, so do not publish a package that you built by hand.
+
 ## Rules for the code
+
+- Each pull request that changes the behaviour for a user adds a line to [CHANGELOG.md](CHANGELOG.md).
 
 - Read the design before you change the code.
 - The modules out of `flopshot.ui` (for example the parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware`) must not import Qt. The test `tests/test_no_qt.py` (tier "Light") imports each module out of `flopshot.ui` and fails if a Qt module is loaded. A new module is examined with no change of the test.

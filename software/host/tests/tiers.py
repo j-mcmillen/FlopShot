@@ -68,8 +68,9 @@ How ``select`` finds the test files of a change:
    folder with no Python module counts as a change of the module that reads the folder
    (``DATA_FOLDERS``); a folder that is not in this list selects ALL test files.
 4. A change that this method cannot follow selects ALL test files: ``flopshot/__init__.py``,
-   ``conftest.py``, this module and its lists, ``pyproject.toml``, ``uv.lock``, the workflows,
-   the actions of ``.github/actions``, and each file of ``software/host`` that is not known.
+   ``conftest.py``, this module and its lists, ``pyproject.toml``, ``uv.lock``, the workflows
+   ``host.yml`` and ``host-full.yml``, the actions of ``.github/actions``, and each file of
+   ``software/host`` that is not known.
 5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
    sources as text (the scans of the safety rules in ``test_core_safety.py``, and the check of
    ``test_core_set.py`` that no source file names the core set of frames).
@@ -81,6 +82,8 @@ How ``select`` finds the test files of a change:
    other file of ``software/docs/examples`` (for example a new record) selects ALL test files.
 7. A data file of ``tests/data`` (the core set of frames) counts as a change of the module
    that reads it (``core_set.py``).
+7a. ``CHANGELOG.md`` selects the test file that reads it (``CHANGELOG_CHECK``). ``README.md``
+   selects no test.
 8. Other files out of these folders (documents, firmware, hardware) select no test.
 
 How ``example_readers`` finds a path (``outside_paths``): it computes the path expressions of the
@@ -171,8 +174,11 @@ STALE_GROUPS_FACTOR = 1.15
 STALE_GROUPS = 4
 
 #: Paths (relative to the repository, POSIX) whose change selects all test files.
+#: Not the workflows host-wheel.yml and host-release.yml: no test reads them, and they do not run
+#: the tests.
 ALL_PREFIXES = (
-    ".github/workflows/host",
+    ".github/workflows/host.yml",
+    ".github/workflows/host-full.yml",
     ".github/actions/",
 )
 #: Files out of ``software/host`` that tests read (relative to the repository), with their test
@@ -188,6 +194,7 @@ READ_BY_TESTS = {
     "software/docs/capture-app-design.md": ("test_runner_livetime.py",),
     # The committed report is the baseline of the command ``compare``.
     "software/docs/vision-benchmark-vision-4/": ("test_benchmark_vision4_compare.py",),
+    "software/docs/compatibility.md": ("test_release.py",),
     "software/firmware/main/main.c": ("test_firmware_image.py",),
     # The comparison of the simulator with the firmware reads the sources of the folder
     # (``FILES`` of ``tests/firmware_source.py``).
@@ -198,6 +205,7 @@ READ_BY_TESTS = {
         "test_radarbench_replay.py",
         "test_radarbench_report.py",
         "test_radarbench_v1.py",
+        "test_release.py",
         "test_sim_firmware_agree.py",
     ),
     "software/firmware/test/radar_replay.c": (
@@ -230,6 +238,9 @@ DATA_FOLDERS = {
 #: The test file whose check of the paths reads each Python file of ``tests``. Each change of such a
 #: file selects it.
 PATH_CHECK = "test_tiers.py"
+#: The test file that reads ``CHANGELOG.md``. Most pull requests change that file: it must not
+#: select all test files.
+CHANGELOG_CHECK = "test_release.py"
 #: The module of ``tests`` that reads the data files of ``tests/data`` (the core set of frames).
 #: A changed data file selects each test file that imports this module.
 DATA_READER = "core_set"
@@ -695,6 +706,8 @@ def select(changed: list[str]) -> tuple[list[str], str]:
             changed_modules.add(DATA_READER)
         elif rel.as_posix() == "README.md":
             continue
+        elif rel.as_posix() == "CHANGELOG.md":
+            chosen |= {CHANGELOG_CHECK} & set(tests)
         else:
             return tests, f"all: {s} is not a known file of the capture app"
     if changed_modules:
