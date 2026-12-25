@@ -937,8 +937,10 @@ class CalibrationWindow(QDialog):
         """The instructions of the session tab for the controller (issue #79): the calibration
         frames of the controller, or the lit watch frames with firmware older than 0.8.0.
         Before the window knows the controller: the calibration frames."""
-        frames = getattr(event, "calibration_frames", True)
-        self.session_notice.setText(CALIBRATION_FRAMES_TEXT if frames else WATCH_FRAMES_TEXT)
+        # None: no hello yet (the controller is not known). False: protocol 5 or less.
+        frames = getattr(event, "calibration_frames", None)
+        watch = frames is False
+        self.session_notice.setText(WATCH_FRAMES_TEXT if watch else CALIBRATION_FRAMES_TEXT)
 
     def on_calibration_status(self, event: Any) -> None:
         running = self.proxy.running

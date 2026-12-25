@@ -676,6 +676,10 @@ def test_the_window_shows_the_instructions_for_the_controller(tmp_path: Path) ->
     win.on_calibration_status(event(calibration_frames=False))
     win.on_calibration_status(event())
     assert notice.text() == CALIBRATION_FRAMES_TEXT
+    # None: the core has no hello yet (the controller is not known).
+    win.on_calibration_status(event(calibration_frames=False))
+    win.on_calibration_status(event(calibration_frames=None))
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
     win.close()
     rig.close()
 
