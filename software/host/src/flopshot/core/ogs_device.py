@@ -11,7 +11,9 @@ The inputs:
   link until the end of the arm time, thus the link is an input of its own.
 - ``FaultRaised``, ``FaultCleared``: the fault window.
 - ``ArmState``: ``state``, ``armed`` and ``unconfirmed``.
-- ``TeeEvent``: ``enabled`` and ``gate``.
+- ``TeeEvent``: ``enabled``, ``gate`` and ``gate_known``. A gate that the core does not know is
+  "unknown": it counts as closed. This is the case when ``ball present`` got no answer, and after
+  a lost link until a new gate value comes from the controller.
 
 The start of an arm with the tee watcher: the ``ArmState`` "armed" comes before the first
 ``TeeEvent`` with the gate of this arm. Until then the last ``TeeEvent`` has the gate None, but
@@ -79,7 +81,10 @@ class DeviceTracker:
         elif isinstance(event, out.FaultCleared):
             self._raw = replace(self._raw, fault=False)
         elif isinstance(event, out.TeeEvent):
-            self._raw = replace(self._raw, tee_enabled=event.enabled, gate=event.gate)
+            gate: str | None = event.gate
+            if gate is not None and not event.gate_known:
+                gate = "unknown"
+            self._raw = replace(self._raw, tee_enabled=event.enabled, gate=gate)
             if event.gate is not None and self._raw.armed:
                 self._gate_seen = True
         else:

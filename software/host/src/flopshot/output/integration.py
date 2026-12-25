@@ -26,7 +26,7 @@ import math
 import numbers
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -80,7 +80,7 @@ from flopshot.output.shotvalues import (
     check_result,
     decide_shot,
 )
-from flopshot.storage.model import MissedRecord, ShotRecord
+from flopshot.storage.model import Labels, MissedRecord, ShotRecord
 
 __all__ = [
     "ANALYSIS_FILENAME",
@@ -99,6 +99,7 @@ __all__ = [
     "decide_shot",
     "failed_capture_checks",
     "is_eligible_record",
+    "label_refusal",
     "live_reason",
     "load_live_analysis",
     "load_live_analysis_result",
@@ -152,6 +153,10 @@ BALL_SEEN_CHECKS = ("ball_seen_a", "ball_seen_b")
 NO_MOVED_BALL_FLAGS = ("one_camera", "few_ball_images")
 
 MessageLevel = Literal["info", "warning", "error"]
+#: ``RecordSend.earlier``.
+EARLIER_SENT = "sent"
+EARLIER_POSSIBLY = "possibly sent"
+
 ShotAnalyzer = Callable[[ShotRecord], "ShotResult | Mapping[str, Any] | None"]
 OutputFactory = Callable[..., OpenGolfSimOutput]
 
@@ -200,9 +205,17 @@ def load_live_analysis(
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         return ShotDecision(None, reason=f"analysis.json is not JSON ({exc})", refusal="file")
-    return decide_shot(
-        data, rules or ValueRules(), record_number=record_number, analysis_file=ANALYSIS_FILENAME
-    )
+    except ValueError as exc:  # an integer with too many digits for Python
+        return ShotDecision(None, reason=f"analysis.json cannot be read ({exc})", refusal="file")
+    try:
+        return decide_shot(
+            data,
+            rules or ValueRules(),
+            record_number=record_number,
+            analysis_file=ANALYSIS_FILENAME,
+        )
+    except (OverflowError, ValueError) as exc:  # an integer that is too large for a float
+        return ShotDecision(None, reason=f"analysis.json cannot be read ({exc})", refusal="file")
 
 
 def load_live_analysis_result(
@@ -376,6 +389,16 @@ class OpenGolfSimSnapshot:
     device_status: str | None = None
     device_reason: str = ""
     played_held: bool = False
+    #: Each snapshot of a bridge has a larger number than the one before. The snapshots of the
+    #: worker and of the core thread can come to the listener in another order.
+    sequence: int = field(default=0, compare=False)
+
+
+def label_refusal(labels: Labels) -> str:
+    """The report of the labels that stops each send of the record, or empty."""
+    if labels.false_trigger:
+        return "false trigger"
+    return "bad capture" if labels.bad_capture else ""
 
 
 def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[bool, str]:
@@ -388,10 +411,9 @@ def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[b
         return False, "not a shot record"
     if record.controller_record is None:
         return False, REASON_INCOMPLETE
-    if record.labels.false_trigger:
-        return False, "false trigger"
-    if record.labels.bad_capture:
-        return False, "bad capture"
+    report = label_refusal(record.labels)
+    if report:
+        return False, report
     trigger = (
         record.trigger if record.trigger is not None else record.controller_record.get("trigger")
     )
@@ -524,9 +546,10 @@ class OpenGolfSimBridge:
 
     The non-blocking rule (docs/opengolfsim-output.md, section 5): the core thread calls
     ``configure``, ``__call__``, ``on_analysis_written``, ``send_again``, ``send_test_shot``,
-    ``set_device_status``, ``set_played``, ``snapshot``, ``record_send`` and ``close``. None of
-    them waits on the network or on the worker thread, except ``close`` (the app end): it waits
-    at most ``CLOSE_WAIT_S``, and each shot that has no outcome gets one (issue #243).
+    ``set_device_status``, ``set_played``, ``set_labels``, ``snapshot``, ``record_send`` and
+    ``close``. None of them waits on the network or on the worker thread, except ``close`` (the
+    app end): it waits at most ``CLOSE_WAIT_S``, and each shot that has no outcome gets one
+    (issue #243).
     ``configure`` retires the old output without a wait: its daemon worker ends by itself, and
     the bridge ignores each later status of it (a generation number), except the outcome of a
     shot: it gives its message, its send state and its event (each attempt gets exactly one
@@ -580,9 +603,12 @@ class OpenGolfSimBridge:
         #: The send state of each record that had an attempt: its last attempt, by the record
         #: number. A record in it gets no second attempt by itself.
         self._sends: dict[int, RecordSend] = {}
-        #: The records that OpenGolfSim has or possibly has from one of their attempts: a second
-        #: send needs a confirmation, also after a later attempt that did not go.
-        self._possibly_there: set[int] = set()
+        #: The attempts of each record that went (``EARLIER_SENT``) or possibly went
+        #: (``EARLIER_POSSIBLY``): a second send needs a confirmation, also after a later
+        #: attempt that did not go.
+        self._possibly_there: dict[int, dict[int, str]] = {}
+        #: The records with the label "false trigger" or "bad capture" now (``set_labels``).
+        self._reported: set[int] = set()
         self._device: DeviceDecision | None = device
         self._played = bool(played)
         self._played_warned = False
@@ -606,6 +632,7 @@ class OpenGolfSimBridge:
         self._last_refusal: str | None = None
         #: The number of the current output; a status of an older output is ignored.
         self._generation = 0
+        self._snapshots = 0  # the number of the last snapshot
 
         if self._config.enabled:
             self._start_output(self._config)
@@ -643,6 +670,7 @@ class OpenGolfSimBridge:
 
     def _snapshot_locked(self) -> OpenGolfSimSnapshot:
         c = self._config
+        self._snapshots += 1
         return OpenGolfSimSnapshot(
             enabled=c.enabled,
             connected=self._connected,
@@ -662,6 +690,7 @@ class OpenGolfSimBridge:
             device_status=self._device_locked(),
             device_reason="" if self._device is None or self._closed else self._device.reason,
             played_held=self._held_locked(),
+            sequence=self._snapshots,
         )
 
     def _emit_status(self, snap: OpenGolfSimSnapshot) -> None:
@@ -860,6 +889,7 @@ class OpenGolfSimBridge:
         with self._lock:
             cfg = self._config
             last = self._sends.get(record.number) if isinstance(record, ShotRecord) else None
+            possibly_there = number in self._possibly_there
             closed = self._closed or self._closing
             off = not cfg.enabled or self._output is None
         eligible, gate = is_eligible_record(record, allow_manual=cfg.send_manual)
@@ -872,7 +902,7 @@ class OpenGolfSimBridge:
             reason = "the last send has no outcome yet"
         elif not eligible:
             reason = gate
-        elif last is not None and last.again is SendAgain.CONFIRM and not confirmed:
+        elif possibly_there and not confirmed:
             reason = "OpenGolfSim has the shot or possibly has it, and the user did not confirm"
         if reason is None:
             decision = load_live_analysis(record_folder, cfg.value_rules(), record_number=number)
@@ -986,19 +1016,50 @@ class OpenGolfSimBridge:
             self._emit_message(level, text)
 
     def _set_send_locked(self, send: RecordSend) -> None:
-        """Keep the new send state of a record, with its ``again`` (the caller holds the lock).
+        """Keep the new send state of a record, with its ``again`` and ``earlier`` (the caller
+        holds the lock).
 
-        ``send_again_rule``, and: a record that can never be sent gets ``NO``; a record that
-        went or possibly went in one of its attempts stays at ``CONFIRM``."""
+        ``send_again_rule``, and: a record that can never be sent and a record with the label
+        "false trigger" or "bad capture" get ``NO``; a record that went or possibly went in one
+        of its attempts stays at ``CONFIRM``."""
+        self._keep_gone_locked(send.record, send.attempt, send.sent, send.kind)
+        gone = self._possibly_there.get(send.record, {})
+        before = [text for attempt, text in gone.items() if attempt < send.attempt]
         again = send_again_rule(send.state, send.kind, send.answer)
         if again is not SendAgain.NO:
-            if again is SendAgain.CONFIRM:
-                self._possibly_there.add(send.record)
-            if send.kind is None and send.reason == REASON_INCOMPLETE:
+            incomplete = send.kind is None and send.reason == REASON_INCOMPLETE
+            if incomplete or send.record in self._reported:
                 again = SendAgain.NO
-            elif send.record in self._possibly_there:
+            elif gone:
                 again = SendAgain.CONFIRM
-        self._sends[send.record] = replace(send, again=again)
+        earlier = EARLIER_SENT if EARLIER_SENT in before else (before[0] if before else "")
+        self._sends[send.record] = replace(send, again=again, earlier=earlier)
+
+    def _keep_gone_locked(
+        self, record: int, attempt: int, sent: bool, kind: SendKind | None
+    ) -> None:
+        """Remember an attempt that went or possibly went (the caller holds the lock)."""
+        if sent or kind is SendKind.FAILED:
+            gone = self._possibly_there.setdefault(record, {})
+            gone[attempt] = EARLIER_SENT if sent else EARLIER_POSSIBLY
+
+    def set_labels(self, number: int, labels: Labels) -> None:
+        """The labels of record ``number`` changed. With the label "false trigger" or "bad
+        capture", ``again`` of the record is ``NO``; without them it is the value of the rule
+        again. A change of a send state gives a status."""
+        with self._lock:
+            if label_refusal(labels):
+                self._reported.add(number)
+            else:
+                self._reported.discard(number)
+            old = self._sends.get(number)
+            if old is None or self._closed:
+                return
+            self._set_send_locked(old)
+            if self._sends[number] == old:
+                return
+            snap = self._snapshot_locked()
+        self._emit_status(snap)
 
     def _finish_locked(self, entry: _Pending, result: SendResult) -> SendEvent:
         """The outcome of a submitted shot (the caller holds the lock and took the entry of the
@@ -1025,7 +1086,7 @@ class OpenGolfSimBridge:
             elif result.sent or result.kind is SendKind.FAILED:
                 # A late outcome of an older attempt: the newer state stays, but OpenGolfSim has
                 # the shot or possibly has it.
-                self._possibly_there.add(entry.record)
+                self._keep_gone_locked(entry.record, number, result.sent, result.kind)
                 self._set_send_locked(last)
         return SendEvent(
             entry.record,

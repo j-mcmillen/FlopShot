@@ -113,6 +113,7 @@ from flopshot.output.integration import (
     OpenGolfSimConfig,
     OpenGolfSimSnapshot,
     ShotAnalyzer,
+    is_eligible_record,
 )
 from flopshot.output.sendstate import MAX_RECORD_SENDS, SendEvent
 from flopshot.storage import labels as lab
@@ -142,6 +143,11 @@ OGS_PENDING_LIMIT = LIVE_QUEUE_LIMIT + 16
 #: example a false trigger) also has a place here, and each record of ``OpenGolfSimStatus.sends``
 #: must be here. A record has no image here, thus it is small.
 OGS_AGAIN_LIMIT = 4 * MAX_RECORD_SENDS
+
+#: The refusal of a record that waits for its write or its analysis.
+OGS_OPEN_TEXT = "its write or its analysis did not end yet"
+#: The refusal of a record that the storage writer could not write.
+OGS_LOST_TEXT = "it was not written"
 
 #: The longest wait at the session end for the OpenGolfSim shots of the last live results.
 OGS_END_FLUSH_S = 1.0
@@ -342,6 +348,10 @@ class Core:
         # The finished shot records of the session for ``SendOpenGolfSimAgain``: the reduced
         # record with its labels of now, and its folder.
         self._ogs_records: dict[int, tuple[ShotRecord, Path]] = {}
+        self._ogs_lost = 0  # the last shot record that was not written
+        # The last shot record that the user interface knows (``_ogs_last_record``).
+        self._ogs_last_told: tuple[int | None, str] = (None, "")
+        self._ogs_sequence = 0  # ``OpenGolfSimSnapshot.sequence`` of the last status
         # The live analysis (issue #90, core/analysis.py): True makes it for this session;
         # the tests can give their own. None: off (the outputs read analysis.json at the
         # write of the record, as before).
@@ -547,6 +557,8 @@ class Core:
                 listener(event)
             except Exception:
                 log.exception("core: a listener failed")
+        if isinstance(event, out.LabelsChanged):
+            self._ogs_tell_last_record()
 
     def _ogs_observe(self, event: out.CoreEvent) -> None:
         """What the OpenGolfSim output needs of each event (issue #425): the device status, and
@@ -554,6 +566,8 @@ class Core:
         try:
             if isinstance(event, out.LabelsChanged):
                 self._ogs_keep_labels(event.number, event.labels)
+                if self.opengolfsim is not None:
+                    self.opengolfsim.set_labels(event.number, event.labels)
             decision = self._ogs_device.update(event)
             if decision is not None and self.opengolfsim is not None:
                 self.opengolfsim.set_device_status(decision)
@@ -597,7 +611,13 @@ class Core:
             bridge.set_device_status(decision)
 
     def _on_ogs_status(self, item: _OgsStatus) -> None:
-        self._emit_ogs_snapshot(item.snapshot)
+        """A status of the bridge. The worker and the core thread put their snapshots into the
+        inbox without an order: for one that is older than the last status, the user interface
+        gets the state of now."""
+        snap, bridge = item.snapshot, self.opengolfsim
+        if bridge is not None and snap.sequence < self._ogs_sequence:
+            snap = bridge.snapshot()
+        self._emit_ogs_snapshot(snap)
 
     def _on_ogs_message(self, item: _OgsMessage) -> None:
         self.message(item.level, "opengolfsim", item.text)
@@ -606,7 +626,37 @@ class Core:
         """One finished send attempt: the event ``opengolfsim_send`` (format section 6.2)."""
         self._jsonl("opengolfsim_send", item.event.fields())
 
+    def _ogs_last_record(self) -> tuple[int | None, str]:
+        """``OpenGolfSimStatus.last_record`` and ``last_record_refusal``."""
+        number = max((*self._ogs_pending, *self._ogs_records), default=0)
+        if not number and not self._ogs_lost:
+            return None, ""
+        # Never an older record under the name "the last shot".
+        if self._ogs_lost > number:
+            return self._ogs_lost, OGS_LOST_TEXT
+        if number in self._ogs_pending:
+            return number, OGS_OPEN_TEXT
+        bridge = self.opengolfsim
+        manual = bridge is not None and bridge.config.send_manual
+        return number, is_eligible_record(self._ogs_records[number][0], allow_manual=manual)[1]
+
+    def _ogs_tell_last_record(self) -> None:
+        """A status when the last shot record or its refusal changed. The bridge does not know
+        the records without an attempt, thus it gives no status for them. The status goes
+        through the inbox: after those of the bridge that wait there."""
+        bridge = self.opengolfsim
+        try:
+            # Without an output, its first status (``SetOpenGolfSim``) tells it.
+            last = self._ogs_last_record()
+            if bridge is not None and last != self._ogs_last_told:
+                self._ogs_last_told = last
+                self.put(_OgsStatus(bridge.snapshot()))
+        except Exception:
+            log.exception("core: no status of the OpenGolfSim output")
+
     def _emit_ogs_snapshot(self, snap: OpenGolfSimSnapshot) -> None:
+        self._ogs_last_told = self._ogs_last_record()
+        self._ogs_sequence = snap.sequence
         self.emit(
             out.OpenGolfSimStatus(
                 self.clock.now_ns(),
@@ -628,6 +678,7 @@ class Core:
                 snap.device_status,
                 snap.device_reason,
                 snap.played_held,
+                *self._ogs_last_told,
             )
         )
 
@@ -841,6 +892,7 @@ class Core:
                 self.warn(
                     "opengolfsim", f"OpenGolfSim output failed with record {record.number}: {exc}"
                 )
+        self._ogs_tell_last_record()
 
     # ================================================================== link
 
@@ -1416,16 +1468,24 @@ class Core:
         """Give a written shot record to the OpenGolfSim output (one time). ``record_dir``
         None: the record was not written, and the output does not get it."""
         rec = self._ogs_pending.pop(number, None)
-        if rec is None or record_dir is None:
+        if rec is None:
+            return
+        if record_dir is None:
+            self._ogs_lost = max(self._ogs_lost, number)
+            self._ogs_tell_last_record()
             return
         self._ogs_keep(rec, record_dir)
         if self.opengolfsim is None:
             return
+        # The record with its labels of now: a "false trigger" or "bad capture" that came after
+        # the record was complete (the key, the tee watcher) stops the send.
+        rec = self._ogs_records.get(number, (rec, record_dir))[0]
         try:
             self.opengolfsim.on_analysis_written(rec, record_dir)
         except Exception as exc:
             log.exception("core: OpenGolfSim analysis read failed")
             self.warn("opengolfsim", f"OpenGolfSim analysis read failed for record {number}: {exc}")
+        self._ogs_tell_last_record()
 
     def _ogs_keep(self, record: ShotRecord, record_dir: Path) -> None:
         """Keep a finished shot record (its analysis ended) for ``SendOpenGolfSimAgain``."""
@@ -1461,7 +1521,7 @@ class Core:
         elif number in self._ogs_pending:
             self.warn(
                 "opengolfsim",
-                f"Record {number} not sent again: its write or its analysis did not end yet.",
+                f"Record {number} not sent again: {OGS_OPEN_TEXT}.",
             )
         else:
             self.warn(

@@ -22,13 +22,13 @@ from typing import Any
 import core_rig
 import pytest
 from core_rig import Rig, ball_image
-from ogs_server import SILENT, SimOpenGolfSim
+from ogs_server import SILENT, Answer, SimOpenGolfSim
 from test_core_arm import Controller
 from test_core_ogs_session_end import _end, _rig
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.core import OGS_AGAIN_LIMIT, _OgsSend
+from flopshot.core.core import OGS_AGAIN_LIMIT, OGS_LOST_TEXT, OGS_OPEN_TEXT, _OgsSend, _OgsStatus
 from flopshot.output import OpenGolfSimConfig, session_send
 from flopshot.output.integration import OpenGolfSimBridge
 from flopshot.output.sendlog import read_send_events, sent_records
@@ -41,7 +41,9 @@ from flopshot.output.sendstate import (
     SendAgain,
     SendEvent,
 )
+from flopshot.storage import labels as lab
 from flopshot.storage import names
+from flopshot.storage.model import Labels
 from flopshot.storage.reader import read_events
 
 WAIT_S = 20.0
@@ -324,6 +326,119 @@ def test_a_failed_capture_check_gives_a_note_and_the_shot_goes(
     # The synthetic radar of the rig also fails two checks that are not required.
     (note,) = [n for n in event["notes"] if n.startswith("capture check failed: ")]
     assert note.startswith("capture check failed: radar_data")
+
+
+@pytest.mark.parametrize("code", [200, 400])
+def test_an_answer_that_utf_8_cannot_write_gives_its_event(
+    ogs: SimOpenGolfSim, make: Make, code: int
+) -> None:
+    ogs.on_shot(Answer(f'{{"Code":{code},"Message":"text \\ud800"}}\n'.encode()))
+    app = make(config(ogs))
+    app.shot()
+    send = app.finished()
+    (event,) = app.events(1)
+    assert event["answer" if code == 200 else "reason"] == "text ?"
+    assert send.sent is (code == 200)
+    assert not [m for m in app.rig.of(out.Message) if m.source == "storage"]
+
+
+@pytest.mark.parametrize("who", ["key", "tee watcher"])
+@pytest.mark.parametrize("report", ["false_trigger", "bad_capture"])
+def test_a_label_before_the_end_of_the_analysis_stops_the_automatic_send(
+    ogs: SimOpenGolfSim, make: Make, who: str, report: str
+) -> None:
+    """The record is complete and its analysis runs (review of #452, finding 2)."""
+    app = make(config(ogs))
+    core = app.core
+    on_analysis_written = core._on_analysis_written
+
+    def label_first(result: Any) -> None:
+        if who == "key":
+            core.handle(cmd.ToggleReport(report))  # type: ignore[arg-type]
+        else:
+
+            def update(labels: Labels) -> Labels:
+                return lab.set_field(labels, f"reports.{report}", True, lab.AUTO, core.utc_text())
+
+            core.tee_label_change(1, update, "tee watcher", lambda: report == "false_trigger")
+        on_analysis_written(result)
+
+    core._on_analysis_written = label_first  # type: ignore[method-assign]
+    app.shot()
+    why = report.replace("_", " ")
+    app.pump(lambda: app.status.last_record_refusal == why, "status of the label")
+    assert app.status.last_record == 1
+    assert app.send(1) is None and core.opengolfsim is not None
+    core.opengolfsim.flush(2.0)
+    assert ogs.shots == [] and app.messages("warning") == []
+    core._on_analysis_written = on_analysis_written  # type: ignore[method-assign]
+    app.shot()  # the next shot goes
+    assert app.finished(2).sent and len(ogs.shots) == 1
+
+
+# ---------------------------------------------------------------- the status
+
+
+def test_a_status_that_comes_late_gives_the_state_of_now(ogs: SimOpenGolfSim, make: Make) -> None:
+    """The core thread and the worker give their snapshots without an order."""
+    app = make(config(ogs))
+    app.shot()
+    app.pump(lambda: app.send(1), "send state")
+    assert app.core.opengolfsim is not None
+    old = app.core.opengolfsim.snapshot()
+    app.finished()
+    stale = dataclasses.replace(old, sends=(), device_status="ready", link=LinkState.OFF)
+    app.core.handle(_OgsStatus(stale))
+    assert app.send(1) == app.core.opengolfsim.record_send(1)
+    assert app.status.device_status == "busy" and app.status.link is LinkState.CONNECTED
+
+
+@pytest.mark.parametrize("bridge", [True, False])
+def test_the_status_names_the_last_shot_record_also_with_the_output_off(
+    ogs: SimOpenGolfSim, make: Make, bridge: bool
+) -> None:
+    app = make(OpenGolfSimConfig())
+    if not bridge:
+        app.core.opengolfsim = None  # no SetOpenGolfSim in this session yet
+    app.shot()
+    app.command(cmd.SetOpenGolfSim(config(ogs)))
+    app.pump(lambda: app.rig.of(out.OpenGolfSimStatus) and app.status.enabled, "status on")
+    app.pump(lambda: app.status.link is LinkState.CONNECTED, "connection")
+    assert (app.status.last_record, app.status.last_record_refusal) == (1, "")
+    assert app.status.sends == ()
+    # The next shot is the last one also before the end of its analysis, not record 1.
+    count = len(app.rig.events)
+    app.shot()
+    app.finished(2)
+    first = next(e for e in app.rig.events[count:] if isinstance(e, out.OpenGolfSimStatus))
+    assert (first.last_record, first.last_record_refusal) == (2, OGS_OPEN_TEXT)
+    assert first.sends == ()
+    assert (app.status.last_record, app.status.last_record_refusal) == (2, "")
+
+
+def test_a_record_that_was_not_written_stays_the_last_one(ogs: SimOpenGolfSim, make: Make) -> None:
+    app = make(config(ogs))
+    app.shot()
+    app.finished()
+    app.core._ogs_pending[2] = app.core._ogs_records[1][0]
+    app.core._to_output(2, None)
+    app.pump(lambda: app.status.last_record == 2, "status of record 2")
+    assert app.status.last_record_refusal == OGS_LOST_TEXT
+
+
+def test_a_label_of_the_last_record_changes_the_status(ogs: SimOpenGolfSim, make: Make) -> None:
+    app = make(config(ogs))
+    app.shot()
+    app.finished()
+    for refusal, again in (("false trigger", SendAgain.NO), ("", SendAgain.CONFIRM)):
+        app.command(cmd.ToggleReport("false_trigger"))
+
+        def told(refusal: str = refusal, again: SendAgain = again) -> bool:
+            send = app.send(1)
+            assert send is not None
+            return app.status.last_record_refusal == refusal and send.again is again
+
+        app.pump(told, "status of the label")
 
 
 # ---------------------------------------------------------------- send again

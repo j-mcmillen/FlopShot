@@ -12,6 +12,7 @@ from test_tee_core import TeeRig
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.ogs_device import DeviceTracker
+from flopshot.link.client import LinkDisconnected, RequestTimeout
 from flopshot.output.sendstate import DeviceDecision
 
 
@@ -24,8 +25,8 @@ def _arm(state: str, armed: bool | None = None, unconfirmed: bool = False) -> ou
     return out.ArmState(0, on, "", state, unconfirmed=unconfirmed)
 
 
-def _tee(enabled: bool, gate: out.TeeGate | None) -> out.TeeEvent:
-    return out.TeeEvent(0, enabled, "", None, gate, False, False, None)
+def _tee(enabled: bool, gate: out.TeeGate | None, known: bool = True) -> out.TeeEvent:
+    return out.TeeEvent(0, enabled, "", None, gate, False, False, None, gate_known=known)
 
 
 def _shown(d: DeviceDecision | None) -> tuple[str | None, str] | None:
@@ -35,6 +36,8 @@ def _shown(d: DeviceDecision | None) -> tuple[str | None, str] | None:
 READY = ("ready", "armed")
 OPEN = ("ready", "armed, ball gate open")
 CLOSED = ("busy", "ball gate closed")
+NOT_KNOWN = ("busy", "ball gate not known")
+NO_LINK = ("busy", "controller link not ready")
 IDLE = ("busy", "not armed")
 
 
@@ -141,6 +144,13 @@ def test_an_open_gate_is_not_for_the_next_arm(tracker: DeviceTracker) -> None:
     assert _shown(tracker.update(_arm("armed"))) == CLOSED
 
 
+def test_a_gate_that_the_core_does_not_know_counts_as_closed(tracker: DeviceTracker) -> None:
+    tracker.update(_arm("armed"))
+    assert _shown(tracker.update(_tee(True, "open", known=False))) == NOT_KNOWN
+    assert _shown(tracker.update(_tee(True, "open"))) == OPEN
+    assert _shown(tracker.update(_tee(True, "closed"))) == CLOSED
+
+
 # ====================================================================== the events of a core
 
 
@@ -197,3 +207,72 @@ def test_core_arm_without_the_tee_watcher(tmp_path: Path) -> None:
     assert seen == [READY]
     rig.core.arm.app_fault("test", "a test fault")
     assert seen == [READY, ("busy", "fault")]
+
+
+def _lose_link(rig: Rig) -> None:
+    rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "x", "lost"))
+    rig.run_jobs()
+
+
+def _armed_with_a_ball(t: TeeRig) -> list[tuple[str | None, str]]:
+    """Armed with the tee watcher, and the ball is placed: the app sent ``ball present``."""
+    _tracker, seen = _follow(t.rig)
+    t.enable()
+    t.tick(1.1)
+    t.arm()
+    t.state(gate="closed", watch=True)
+    t.watch_start(1.5)
+    t.watch_frames(2.0)
+    return seen
+
+
+def test_after_a_lost_link_the_gate_counts_as_closed_until_a_new_gate_value(
+    tmp_path: Path,
+) -> None:
+    """The firmware can close the gate while the link is lost (a shot, ``ball_hold_s``)."""
+    t = TeeRig(tmp_path)
+    seen = _armed_with_a_ball(t)
+    t.watch_stop()
+    t.state(gate="open", watch=False)
+    assert seen[-1] == OPEN
+    seen.clear()
+    sent = len(t.sent())
+    _lose_link(t.rig)
+    t.rig.at(10.0)
+    t.rig.ready(proto=3)
+    t.tick(10.5)
+    t.tick(20.0)
+    assert seen == [NO_LINK, NOT_KNOWN]
+    assert t.core.tee.gate == "open"  # the tee watcher did not change its work
+    assert t.sent()[sent:] == []
+    t.state(gate="open", watch=False)  # the same value, but new from the controller
+    assert seen == [NO_LINK, NOT_KNOWN, OPEN]
+    t.state(gate="closed", watch=False)
+    assert seen[-1] == CLOSED
+
+
+def test_ball_present_without_an_answer_is_a_gate_that_is_not_known(tmp_path: Path) -> None:
+    t = TeeRig(tmp_path)
+    for command in ("ball present", "ball absent"):
+        t.rig.link.replies[command] = RequestTimeout("no answer")
+    seen = _armed_with_a_ball(t)
+    assert t.core.tee._gate_unknown and t.core.tee.gate == "open"
+    assert seen[-1] == NOT_KNOWN
+    assert OPEN not in seen
+    t.state(gate="open", watch=False)
+    assert seen[-1] == OPEN
+
+
+def test_without_the_tee_watcher_a_reconnect_gives_ready_again(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    _tracker, seen = _follow(rig)
+    rig.at(1.0)
+    rig.ready()
+    rig.core.handle(cmd.Ready())
+    rig.run_jobs()
+    rig.state_ready()
+    seen.clear()
+    _lose_link(rig)
+    rig.at(2.0)
+    rig.ready()
+    assert seen == [NO_LINK, READY]

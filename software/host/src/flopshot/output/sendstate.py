@@ -90,7 +90,8 @@ class SendAgain(StrEnum):
 
     NO = "no"
     """Not possible now: the shot has no outcome yet, or the record can never be sent (a
-    missed-shot record, a false trigger, a bad capture)."""
+    missed-shot record, an incomplete controller record), or it has the label "false trigger"
+    or "bad capture" now."""
     FREE = "free"
     """Possible without a question: OpenGolfSim does not have the shot."""
     CONFIRM = "confirm"
@@ -132,7 +133,8 @@ class RecordSend:
     (``SendResult.answer``), empty when it gave none (no acknowledgement). ``notes``: the
     notes of the shot (the rule of the values, a failed capture check of issue #432).
     ``shot``: the payload that went or that would go; None when no payload was made.
-    ``again``: see ``SendAgain``.
+    ``again``: see ``SendAgain``. ``earlier``: ``"sent"`` or ``"possibly sent"`` when an attempt
+    before this one went or possibly went (OpenGolfSim has or possibly has the shot), else empty.
     """
 
     record: int
@@ -144,6 +146,7 @@ class RecordSend:
     notes: tuple[str, ...] = ()
     shot: OpenGolfSimShot | None = None
     again: SendAgain = SendAgain.NO
+    earlier: str = ""
 
     @property
     def sent(self) -> bool:
@@ -158,14 +161,19 @@ class RecordSend:
     def text(self) -> str:
         """The short text for the shot row and the history: ``"sending..."``, ``"sent"``,
         ``"sent (no acknowledgement)"`` or ``"not sent: <reason>"``. A second attempt adds
-        ``" (attempt N)"``."""
+        ``" (attempt N)"``. After a send that did not go, ``earlier`` is also in the text:
+        ``"not sent: <reason> (attempt 2); an earlier attempt was sent"``."""
         if self.state is RecordSendState.PENDING:
             text = "sending..."
         elif self.sent:
             text = "sent" if self.answer else "sent (no acknowledgement)"
         else:
             text = f"not sent: {self.reason}" if self.reason else "not sent"
-        return text if self.attempt <= 1 else f"{text} (attempt {self.attempt})"
+        if self.attempt > 1:
+            text += f" (attempt {self.attempt})"
+        if self.state is RecordSendState.NOT_SENT and self.earlier:
+            text += f"; an earlier attempt was {self.earlier}"
+        return text
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,7 +265,8 @@ class DeviceInputs:
     "armed", "bench", "stopped", "fault"). ``armed``: ``ArmState.armed``. ``unconfirmed``:
     ``ArmState.unconfirmed``. ``fault``: a fault window is open (``FaultRaised`` with no
     ``AcknowledgeFault`` yet). ``tee_enabled``: the tee watcher operates
-    (``TeeEvent.enabled``). ``gate``: the ball gate ("open", "closed", None: no gate).
+    (``TeeEvent.enabled``). ``gate``: the ball gate ("open", "closed", "unknown": there is a gate
+    and the core does not know its state, None: no gate).
 
     The defaults are the state before the first event of the core, with the output off: row 1 of
     the table, thus the status is None (no device message). With a persistent output on

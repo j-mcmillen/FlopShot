@@ -19,6 +19,7 @@ __all__ = [
     "REASON_FAULT",
     "REASON_GATE_CLOSED",
     "REASON_GATE_OPEN",
+    "REASON_GATE_UNKNOWN",
     "REASON_LINK",
     "REASON_NOT_ARMED",
     "REASON_NO_GATE",
@@ -40,6 +41,8 @@ REASON_STOPPED = "stop not confirmed"
 REASON_BENCH = "strobe armed for the bench test"
 REASON_UNCONFIRMED = "the arm is not confirmed"
 REASON_GATE_CLOSED = "ball gate closed"
+#: Row 8 when the core does not know the state of the gate: it counts as closed.
+REASON_GATE_UNKNOWN = "ball gate not known"
 REASON_GATE_OPEN = "armed, ball gate open"
 REASON_NO_GATE = "armed"
 
@@ -68,6 +71,8 @@ def device_status(inputs: DeviceInputs) -> DeviceDecision:
         return DeviceDecision(DEVICE_BUSY, REASON_UNCONFIRMED, 7)
     if i.tee_enabled and i.gate == "closed":
         return DeviceDecision(DEVICE_BUSY, REASON_GATE_CLOSED, 8)
+    if i.tee_enabled and i.gate == "unknown":
+        return DeviceDecision(DEVICE_BUSY, REASON_GATE_UNKNOWN, 8)
     if i.gate == "open":
         return DeviceDecision(DEVICE_READY, REASON_GATE_OPEN, 9)
     return DeviceDecision(DEVICE_READY, REASON_NO_GATE, 10)

@@ -39,6 +39,7 @@ from flopshot.output.sendstate import (
     SendEvent,
 )
 from flopshot.output.shotvalues import ShotResult
+from flopshot.storage.model import Labels
 
 ECHOED = SendResult(SendKind.SENT, "sent: shot echoed", "shot echoed")
 NO_ACK = SendResult(SendKind.SENT, "sent (no acknowledgement)", "no acknowledgement")
@@ -567,6 +568,64 @@ def test_a_late_outcome_of_an_older_attempt_does_not_change_the_newer_one(rig: B
     after = rig.send(1)
     assert (after.attempt, after.kind, after.reason) == (2, SendKind.REFUSED, "bad shot")
     assert after.again is CONFIRM  # but OpenGolfSim possibly has the shot of attempt 1
+    assert after.earlier == "sent"
+
+
+@pytest.mark.parametrize("label", ["false_trigger", "bad_capture"])
+def test_a_later_label_stops_send_again_until_it_goes(rig: BridgeRig, label: str) -> None:
+    rig.shot(1, NO_CONNECTION)
+    rig.shot(2, ECHOED)
+    reported = Labels(**{label: True})
+    for number, before in ((1, FREE), (2, CONFIRM)):
+        assert rig.send(number).again is before
+        count = len(rig.snaps)
+        rig.bridge.set_labels(number, reported)
+        assert rig.send(number).again is NO and len(rig.snaps) == count + 1
+        rig.bridge.set_labels(number, reported)  # no change: no status
+        assert len(rig.snaps) == count + 1
+        rig.bridge.set_labels(number, Labels())
+        assert rig.send(number).again is before and len(rig.snaps) == count + 2
+    # A label during the send: the outcome does not bring the action back.
+    rig.shot(3)
+    rig.bridge.set_labels(3, reported)
+    rig.output.deliver(ECHOED)
+    assert rig.send(3).sent and rig.send(3).again is NO
+    # The question stays necessary, also when the bridge does not know that the label went.
+    assert rig.again(3) is False and "did not confirm" in rig.msgs[-1][1]
+
+
+@pytest.mark.parametrize(("first", "earlier"), [(ECHOED, "sent"), (FAILED, "possibly sent")])
+def test_a_later_attempt_that_did_not_go_tells_the_earlier_one(
+    rig: BridgeRig, first: SendResult, earlier: str
+) -> None:
+    rig.shot(1, first)
+    assert rig.send(1).earlier == ""
+    rig.again(1, confirmed=True)
+    rig.output.deliver(REFUSED)
+    send = rig.send(1)
+    assert send.earlier == earlier
+    assert send.text == f"not sent: bad shot (attempt 2); an earlier attempt was {earlier}"
+    assert rig.events[-1].reason == "bad shot"
+    rig.again(1, confirmed=True)
+    rig.output.deliver(ECHOED)
+    assert rig.send(1).text == "sent (attempt 3)"
+
+
+@pytest.mark.parametrize("digits", [400, 5000])
+def test_a_very_large_integer_in_the_file_is_a_file_that_cannot_be_read(
+    rig: BridgeRig, digits: int
+) -> None:
+    folder = rig.analysis(1, ball_speed_mps=("@", "measured"))
+    path = folder / "analysis.json"
+    text = path.read_text(encoding="utf-8")
+    assert '"@"' in text
+    path.write_text(text.replace('"@"', "1" + "0" * digits), encoding="utf-8")
+    assert rig.bridge.on_analysis_written(_shot_record(1), folder) is False
+    send = rig.send(1)
+    assert send.reason.startswith("analysis.json cannot be read (")
+    (event,) = rig.events
+    assert (event.kind, event.file) == ("refused_by_rule", "analysis.json")
+    assert rig.again(1) is False and rig.send(1).attempt == 2
 
 
 # ------------------------------------------------------------------ the connection

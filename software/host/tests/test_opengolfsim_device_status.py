@@ -28,6 +28,7 @@ ARMED = DeviceInputs(output_on=True, controller_ready=True, arm_state="armed", a
         ({"arm_state": "bench"}, "busy", "strobe armed for the bench test", 6),
         ({"unconfirmed": True}, "busy", "the arm is not confirmed", 7),
         ({"tee_enabled": True, "gate": "closed"}, "busy", "ball gate closed", 8),
+        ({"tee_enabled": True, "gate": "unknown"}, "busy", "ball gate not known", 8),
         ({"tee_enabled": True, "gate": "open"}, "ready", "armed, ball gate open", 9),
         ({"tee_enabled": True, "gate": None}, "ready", "armed", 10),
         ({"tee_enabled": False, "gate": None}, "ready", "armed", 10),
@@ -65,10 +66,10 @@ def test_ready_only_when_all_is_known() -> None:
     confirmed arm, and a gate that the tee watcher does not hold closed."""
     for on, link, fault, armed, unconfirmed, tee in itertools.product((False, True), repeat=6):
         for state in ("idle", "armed", "bench", "stopped", "fault", "a new state"):
-            for gate in (None, "open", "closed"):
+            for gate in (None, "open", "closed", "unknown"):
                 i = DeviceInputs(on, True, link, state, armed, unconfirmed, fault, tee, gate)
                 ready = on and link and not fault and armed and state == "armed"
-                ready = ready and not unconfirmed and not (tee and gate == "closed")
+                ready = ready and not unconfirmed and not (tee and gate in ("closed", "unknown"))
                 assert (device_status(i).status == "ready") is ready, i
 
 
