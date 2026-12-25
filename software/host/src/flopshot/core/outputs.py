@@ -12,6 +12,7 @@ from typing import Any, Literal
 from flopshot.output.integration import OpenGolfSimShotOutcome
 from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
+from flopshot.storage.reference import Reference, ReferenceSettings
 from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
 Level = Literal["info", "warning", "error"]
@@ -494,6 +495,68 @@ class CalibrationStatusEvent:
     frames_running: bool = False
 
 
+# ---------------------------------------------------------------- capture mode and the
+# reference data (design section 10.3, issue #140; core/referencing.py)
+
+
+@dataclass(frozen=True, slots=True)
+class ModeChanged:
+    """The mode of the session (``"capture"`` or ``"opengolfsim"``), at the start of the core
+    and after each change."""
+
+    t_ns: int
+    mode: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceSettingsChanged:
+    """The settings of the reference data, at the start of the core and after each change."""
+
+    t_ns: int
+    settings: ReferenceSettings
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceChanged:
+    """The reference data of a record changed (or a change failed).
+
+    Each accepted change gives this event two times: with ``queued`` True (the writer has the
+    change, or the record is still open), then with the result of the write. A refused change
+    or a change without a difference gives it one time. ``number``: None if the command named
+    no record. ``reference``: the new content; None if it is not known. ``request``: the number
+    of the command (0: the shot browser)."""
+
+    t_ns: int
+    number: int | None
+    kind: str
+    reference: Reference | None
+    has_data: bool
+    request: int
+    ok: bool
+    text: str
+    queued: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceLoaded:
+    """A continued session (issue #428), at the start of the core: the reference data of its last
+    record, for the reference panel. ``reference``: None if the file cannot be read."""
+
+    t_ns: int
+    number: int
+    reference: Reference | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceCount:
+    """The records of the session (also those of an earlier run of the app), and those with
+    reference data (values or "no reading")."""
+
+    t_ns: int
+    with_data: int
+    records: int
+
+
 CoreEvent = (
     LiveCalibrationStatus
     | LinkStatus
@@ -520,4 +583,9 @@ CoreEvent = (
     | TeeEvent
     | OpenGolfSimStatus
     | CalibrationStatusEvent
+    | ModeChanged
+    | ReferenceSettingsChanged
+    | ReferenceChanged
+    | ReferenceLoaded
+    | ReferenceCount
 )

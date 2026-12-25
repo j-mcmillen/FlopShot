@@ -44,6 +44,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from flopshot.core.health import failed_text
 from flopshot.core.outputs import ArmState, ArmStateName
+from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.sendstate import LinkState
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
@@ -58,7 +59,7 @@ ATTEMPTS_WINDOW = 100
 
 NO_SESSION_TEXT = "Arm state not known (no session)"
 #: The space between two texts of the session row (pixels).
-SESSION_ROW_GAP_PX = 16
+SESSION_ROW_GAP_PX = 12
 #: The characters of "Session: <name>" that the session row shows at its minimum width.
 SESSION_NAME_MIN_CHARS = 16
 
@@ -263,14 +264,14 @@ def counts_texts(counts: Any | None) -> tuple[str, str, str, str]:
     if counts is None:
         return (
             "ball images in a row -",
-            "first-trigger complete sets -",
+            "first-trigger complete -",
             "false triggers -",
             "attempts -",
         )
     return (
         f"ball images in a row {counts.ball_images_in_a_row} / {ROW_TARGET}",
-        f"first-trigger complete sets {counts.first_trigger_complete} of "
-        f"{counts.attempts_in_window} (target {FIRST_TRIGGER_TARGET} of {ATTEMPTS_WINDOW})",
+        # The tooltip gives the target (the row also has the reference data, issue #140).
+        f"first-trigger complete {counts.first_trigger_complete} of {counts.attempts_in_window}",
         f"false triggers {counts.false_trigger_count}",
         f"attempts {counts.attempts}  missed {counts.missed}",
     )
@@ -433,6 +434,8 @@ OPENGOLFSIM_OFF_TIP = (
     "OpenGolfSim: OFF. The app sends no shots to OpenGolfSim. To turn the output on: menu "
     "Connection, OpenGolfSim..., Connect."
 )
+#: In capture mode, Connect does nothing (issue #140).
+OPENGOLFSIM_CAPTURE_TIP = f"OpenGolfSim: OFF. {OUTPUT_OFF_TEXT}"
 
 
 def opengolfsim_text(
@@ -525,6 +528,8 @@ class StatusRow(QFrame):
         self.cal_status: Any | None = None
         self.opengolfsim: Any | None = None
         self.opengolfsim_error: str | None = None
+        #: The session is in capture mode: the output stays off (issue #140).
+        self.capture_mode = False
         #: The core message of an arm request that did not arm, after the last ``ArmState``
         #: (review note N13), or "".
         self.arm_not_sent = ""
@@ -625,6 +630,11 @@ class StatusRow(QFrame):
         self.opengolfsim_error = last_error
         self._refresh_opengolfsim()
 
+    def set_capture_mode(self, on: bool) -> None:
+        """In capture mode the tooltip of the OpenGolfSim badge tells why the output is off."""
+        self.capture_mode = on
+        self._refresh_opengolfsim()
+
     def clear(self, maybe_armed_until_s: float | None = None) -> None:
         """No session. ``maybe_armed_until_s``: the arm of the last session that can still
         be on (``AppProxy.maybe_armed_until_s``)."""
@@ -669,6 +679,8 @@ class StatusRow(QFrame):
         # ``.link`` only for the own objects of a widget.
         link = LinkState.OFF if self.opengolfsim is None else self.opengolfsim.link
         text, colour, tip = opengolfsim_text(link, self.opengolfsim, self.opengolfsim_error)
+        if self.capture_mode:
+            tip = tip.replace(OPENGOLFSIM_OFF_TIP, OPENGOLFSIM_CAPTURE_TIP)
         self.opengolfsim_label.min_text = text  # the text is short: show all of it
         _set_badge(self.opengolfsim_label, text, colour, tip)
 
@@ -694,6 +706,21 @@ class StatusRow(QFrame):
         self.tee_label.show_indicator(tee_indicator(self.tee, can_be_armed(self.arm)))
 
 
+MODE_TEXTS = {"capture": "Capture mode", "opengolfsim": "OpenGolfSim mode"}
+
+
+def mode_text(mode: str | None) -> str:
+    return "" if mode is None else MODE_TEXTS.get(mode, mode)
+
+
+def reference_count_text(mode: str | None, count: Any | None) -> str:
+    """``reference 12 of 41`` in capture mode, else no text."""
+    if mode != "capture":
+        return ""
+    with_data, records = (0, 0) if count is None else (count.with_data, count.records)
+    return f"reference {with_data} of {records}"
+
+
 class SessionRow(QFrame):
     """Session name, the counts of critical path stage 3 (``SessionCountsEvent``), the time
     for automatic extensions and the reason why the app cannot arm."""
@@ -706,7 +733,7 @@ class SessionRow(QFrame):
         self._now_ns = 0
         # One line (design 10.1). A narrow window shows the start of each text; the tooltip
         # gives all of it. The width goes first to the counts and the time for automatic
-        # extensions, then to the session name, then to the reason why the app cannot arm
+        # extensions, then to the session name, the mode and the reason why the app cannot arm
         # (which also has the free width). Thus at 1366 px the counts are complete (review F3).
         layout = PriorityRow(self)
         layout.setContentsMargins(6, 2, 6, 2)
@@ -717,6 +744,15 @@ class SessionRow(QFrame):
         self.false_label = ElidedLabel()
         self.attempts_label = ElidedLabel()
         self.auto_label = ElidedLabel()
+        #: The mode of the session, and in capture mode the records with reference data (design
+        #: 10.3, issue #140).
+        self.mode: str | None = None
+        self.reference_count: Any | None = None
+        self.mode_label = ElidedLabel(min_text="")
+        self.reference_label = ElidedLabel()
+        self.reference_label.setToolTip(
+            "Records of the session with reference data (values or 'no reading')"
+        )
         self.auto_label.setToolTip(
             "Time that remains for automatic extensions of the arm time after real shots"
         )
@@ -733,6 +769,8 @@ class SessionRow(QFrame):
         )
         for label in (
             self.name_label,
+            self.mode_label,
+            self.reference_label,
             self.row_label,
             self.first_trigger_label,
             self.false_label,
@@ -740,8 +778,9 @@ class SessionRow(QFrame):
             self.auto_label,
         ):
             style.set_font(label, 12, bold=label is self.name_label)
-            layout.add(label, priority=1 if label is self.name_label else 0)
-        layout.add(self.reason_label, priority=2, stretch=1)
+            priority = {self.name_label: 1, self.mode_label: 2}.get(label, 0)
+            layout.add(label, priority=priority)
+        layout.add(self.reason_label, priority=3, stretch=1)
         self.refresh()
 
     def set_name(self, name: str) -> None:
@@ -756,9 +795,18 @@ class SessionRow(QFrame):
         self.arm = arm
         self.refresh()
 
+    def set_mode(self, mode: str | None) -> None:
+        self.mode = mode
+        self.refresh()
+
+    def set_reference_count(self, count: Any | None) -> None:
+        self.reference_count = count
+        self.refresh()
+
     def clear(self) -> None:
         """No session: no name, no counts, no arm."""
         self.name, self.counts, self.arm = "", None, None
+        self.mode, self.reference_count = None, None
         self.refresh()
 
     def tick(self, now_ns: int) -> None:
@@ -770,6 +818,13 @@ class SessionRow(QFrame):
         # At its minimum width the name shows its start (the other texts show less).
         self.name_label.min_text = name[:SESSION_NAME_MIN_CHARS]
         self.name_label.setText(name)
+        text = mode_text(self.mode)
+        self.mode_label.setText(text.removesuffix(" mode"))  # short: the row is full at 1366 px
+        self.mode_label.setToolTip(f"{text} (menu Session, Mode)" if text else "")
+        self.mode_label.setVisible(bool(text))
+        text = reference_count_text(self.mode, self.reference_count)
+        self.reference_label.setText(text)
+        self.reference_label.setVisible(bool(text))
         row, first, false, attempts = counts_texts(self.counts)
         self.row_label.setText(row)
         self.first_trigger_label.setText(first)
