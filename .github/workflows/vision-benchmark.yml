@@ -55,18 +55,32 @@ jobs:
         run: uv sync --locked
       # The sessions of the last run. The command makes a session again only if the plan of the
       # set changes (the spec hash in the index of the folder), and it does not see a change of
-      # the renderer. Thus the key has the state of the renderer sources with the versions of
-      # Python, NumPy and OpenCV (as the cache of the tests, .github/actions/render-cache) and all
-      # the code of the synthetic sessions: after a change of one of them, all the sessions are
-      # made again. An entry of the cache cannot be changed, thus each save has a new key, and a
-      # restore takes the newest entry with the same start.
+      # the code that writes a session. Thus the key has:
+      # - the state of the renderer sources with the versions of Python, NumPy and OpenCV (as the
+      #   cache of the tests, .github/actions/render-cache; it has analysis/types.py);
+      # - each source and data file of the package flopshot and uv.lock: a session is written with
+      #   code of synth, sim, storage, link, core and cameras. The folders analysis and benchmark
+      #   are not in it: they change frequently, and a change there must not make the sessions
+      #   again. One file of analysis is in it: the ball finder of the checks before a capture
+      #   (core/ballfind.py), whose results are in a session, calls analysis/detect/regions.py.
+      # After a change of one of them, all the sessions are made again. An entry of the cache
+      # cannot be changed, thus each save has a new key, and a restore takes the newest entry with
+      # the same start.
       - name: State of the renderer sources
         id: state
         run: |
           state="$(uv run python tests/render_cache.py key)"
-          echo "key=v4-sets-$RUNNER_OS-$state-$SYNTH-" >> "$GITHUB_OUTPUT"
+          echo "key=v4-sets-$RUNNER_OS-$state-$SOURCES-" >> "$GITHUB_OUTPUT"
         env:
-          SYNTH: ${{ hashFiles('software/host/src/flopshot/synth/**/*.py') }}
+          # The last pattern that agrees with a file decides: regions.py comes after its folder.
+          SOURCES: >-
+            ${{ hashFiles(
+            'software/host/src/flopshot/**',
+            '!software/host/src/flopshot/**/__pycache__/**',
+            '!software/host/src/flopshot/analysis/**',
+            '!software/host/src/flopshot/benchmark/**',
+            'software/host/src/flopshot/analysis/detect/regions.py',
+            'software/host/uv.lock') }}
       - name: Restore the sessions
         uses: actions/cache/restore@v4
         with:
