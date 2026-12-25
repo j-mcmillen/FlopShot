@@ -519,6 +519,7 @@ class CalibrationManager:
                 calibration_frames=None
                 if self.core.hello is None
                 else self.core.arm.has_calibration_frames,
+                frames_running=self._run is not None,
             )
         )
 
@@ -1178,6 +1179,7 @@ class CalibrationManager:
             started_ns=now,
             deadline_ns=now + GATE_WAIT_NS,
         )
+        self.publish(self._text)  # ``frames_running``
         self.poll()
         return True
 

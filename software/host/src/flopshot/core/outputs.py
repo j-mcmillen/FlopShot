@@ -446,6 +446,10 @@ class CalibrationStatusEvent:
     #: later): the session calibration uses it. False: older firmware, the lit watch frames.
     #: None: no ``hello`` yet.
     calibration_frames: bool | None = None
+    #: A session calibration with calibration frames is in work: from the accepted request
+    #: until its frames ended (with a solve job or without). The window disables the button
+    #: "Run session calibration" in this time.
+    frames_running: bool = False
 
 
 CoreEvent = (
