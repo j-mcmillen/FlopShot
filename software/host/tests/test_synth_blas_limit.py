@@ -18,7 +18,7 @@ from flopshot.synth import session as synth_session
 from flopshot.synth.sets import build as sets_build
 from flopshot.synth.sets import jobs
 from flopshot.synth.sets.build import write_job
-from flopshot.synth.sets.manifest import files_digest
+from flopshot.synth.sets.manifest import bytes_digest
 
 #: Sets with different objects in the frame: a full swing, a slow shot with ball images that
 #: touch, a club that covers the ball, and two ball images in one exposure.
@@ -67,7 +67,7 @@ def test_the_files_are_the_same_with_the_limit_and_with_no_limit(
 
     files = 0
     for a, b in zip(limited, unlimited, strict=True):
-        assert files_digest(a.folder) == files_digest(b.folder), a.folder.name
+        assert bytes_digest(a.folder) == bytes_digest(b.folder), a.folder.name
         names = sorted(p.relative_to(a.folder) for p in a.folder.rglob("*") if p.is_file())
         assert names == sorted(p.relative_to(b.folder) for p in b.folder.rglob("*") if p.is_file())
         for name in names:

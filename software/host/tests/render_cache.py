@@ -18,9 +18,13 @@ The key of a result is the SHA-256 of:
 - the scene, the rig, the render settings, the camera and the flashes: all their fields, also the
   arrays and the fields of each object of the scene (``fingerprint``);
 - the source files of the renderer (``source_hash``): the modules that run during a render
-  (``PIXEL_MODULES``), the modules of the app that they import directly, and the data files in
-  their folders. The other files of ``src/flopshot/synth`` (studies, sets, commands) give only
-  the parameters of a scene: a change of them does not change the state of the sources;
+  (``PIXEL_MODULES``), the modules of the app that they import directly (not the file
+  ``analysis/types.py``, see the next point), and the data files in their folders. The other
+  files of ``src/flopshot/synth`` (studies, sets, commands) give only the parameters of a scene:
+  a change of them does not change the state of the sources;
+- the constants of ``flopshot.analysis.types`` whose names occur in the source of these modules:
+  their names and values, not the hash of the file, because the file changes frequently for other
+  reasons (issue #394, ``constants_in_key``);
 - the versions of Python, NumPy and OpenCV and the type of the computer (the last bits of a
   render are not the same on Windows and Linux).
 
@@ -61,6 +65,7 @@ processes write. ``counts`` gives the counts of one process, ``summary`` adds th
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import dataclasses
 import enum
@@ -69,6 +74,7 @@ import getpass
 import hashlib
 import importlib
 import importlib.metadata
+import importlib.util
 import json
 import os
 import platform
@@ -97,8 +103,10 @@ FORMAT = 2
 ALWAYS_RENDER = ("test_synth_", "test_render_cache")
 #: The modules that run during a render (the renderer, the camera model, the objects of a
 #: scene). ``source_hash`` reads these files and each module of the app that one of them
-#: imports directly (their constants). The other modules of the app, also the other modules of
-#: ``src/flopshot/synth``, give only the parameters of a scene, and the key has the parameters.
+#: imports directly (their constants), but not the file of ``CONSTANTS_MODULE``: of that module
+#: the key has the values of the constants (``constants_in_key``). The other modules of the app,
+#: also the other modules of ``src/flopshot/synth``, give only the parameters of a scene, and the
+#: key has the parameters.
 #: Two tests examine that the list is complete: one reads the imports of these modules, one
 #: records the modules whose code runs during a render.
 PIXEL_MODULES = (
@@ -123,6 +131,9 @@ PIXEL_MODULES = (
     "flopshot.synth.objects.target",
     "flopshot.synth.objects.watch",
 )
+#: This module of the app is in the key only with the values of the constants whose names occur
+#: in the other modules of the key (``constants_in_key``).
+CONSTANTS_MODULE = "flopshot.analysis.types"
 #: The distribution of OpenCV in ``pyproject.toml``: its version is a part of the state of the
 #: sources (some objects of a scene use OpenCV).
 OPENCV_DISTRIBUTION = "opencv-python"
@@ -189,11 +200,151 @@ def data_files() -> list[Path]:
     return sorted(out)
 
 
+class WholeFileNeeded(Exception):
+    """The values of some constants are not sufficient for the key: the text tells why."""
+
+
+def imported_constants(tree: ast.AST, name: str, is_package: bool = False) -> set[str]:
+    """The names that the source of the module ``name`` imports from ``CONSTANTS_MODULE`` (at each
+    place of the source). ``WholeFileNeeded``: the source can get the module itself or all its
+    names. Then this search cannot tell what the source uses."""
+    parent = CONSTANTS_MODULE.rpartition(".")[0]
+    top = CONSTANTS_MODULE.partition(".")[0]
+    known = tiers._modules()
+    package = name if is_package else name.rpartition(".")[0]
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        whole = False
+        if isinstance(node, ast.Import):
+            # "import flopshot.x" gives the name "flopshot", and with it each loaded module.
+            whole = any(
+                a.name in (top, parent, CONSTANTS_MODULE)
+                or (a.asname is None and a.name.partition(".")[0] == top)
+                for a in node.names
+            )
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                base = importlib.util.resolve_name("." * node.level + base, package)
+            imported = {a.name for a in node.names}
+            if base == CONSTANTS_MODULE:
+                whole = "*" in imported
+                names |= imported
+            elif base == parent:
+                # A different module of the package does not need the whole file: a constant that
+                # comes through it is found by its name (``used_names``). Each other name can
+                # come from the constants module.
+                whole = any(
+                    f"{base}.{n}" == CONSTANTS_MODULE or f"{base}.{n}" not in known
+                    for n in imported
+                )
+            elif base == top:
+                whole = bool(imported & {"*", parent.rpartition(".")[2]})
+        elif isinstance(node, ast.Constant):
+            whole = node.value in (parent, CONSTANTS_MODULE)  # an import by name at run time
+        if whole:
+            raise WholeFileNeeded(f"{name}, line {node.lineno}: not an import of named constants")
+    return names
+
+
+def used_names(tree: ast.AST) -> set[str]:
+    """Each name that occurs in the source: a name of an import, a variable, an attribute, and a
+    text (for example of ``getattr(module, "NAME")``). It does not tell where a name comes from."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names.update(a.name for a in node.names)
+        elif isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names.add(node.value)
+    return names
+
+
+def _is_constant(value: Any) -> bool:
+    """True for a plain value whose fingerprint is the same in each process: a number, a text, None,
+    or a tuple or frozenset of them. The type must be equal: not an enum, not a NumPy value."""
+    if type(value) in (tuple, frozenset):
+        return all(_is_constant(v) for v in value)
+    return type(value) in (type(None), bool, int, float, complex, str, bytes)
+
+
+def _is_data(name: str, value: Any) -> bool:
+    """True for a name of ``CONSTANTS_MODULE`` that has data: a plain constant, or for example an
+    array or a table. Not a class, a function, a module or a type of ``typing``: an equal name of
+    them in a render module is usually a different object (``Flash``, ``Path``). Not a name that
+    each module has (``__file__`` is different on each computer), and not ``TYPE_CHECKING``."""
+    if name.startswith("__") or name == "TYPE_CHECKING":
+        return False
+    if isinstance(value, types.ModuleType) or callable(value):
+        return False
+    return type(value).__module__ not in ("typing", "types", "__future__")
+
+
+def _run_constants_module() -> dict[str, Any]:
+    """The names and the values of ``CONSTANTS_MODULE``, from a run of its source file in a new
+    module. The normal import is not used: it loads all of ``flopshot.analysis``, and a test can
+    have changed a value of the loaded module. The new module is in ``sys.modules`` only during the
+    run (``dataclass`` looks for it there). What the file prints goes to the standard error: a
+    workflow reads the standard output of the command ``key``."""
+    path = tiers._modules()[CONSTANTS_MODULE]
+    module = types.ModuleType(f"{CONSTANTS_MODULE}_for_the_key")
+    module.__file__ = str(path)
+    module.__package__ = CONSTANTS_MODULE.rpartition(".")[0]
+    sys.modules[module.__name__] = module
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            exec(compile(path.read_bytes(), str(path), "exec"), vars(module))
+    except Exception as exc:
+        raise WholeFileNeeded(f"{path.name} does not run: {type(exc).__name__} {exc}") from exc
+    finally:
+        del sys.modules[module.__name__]
+    return vars(module)
+
+
+@functools.cache
+def constants_in_key() -> tuple[dict[str, Any], str | None]:
+    """The constants of ``CONSTANTS_MODULE`` whose names occur in the source of the other modules of
+    the key, with their values, and None. If the values are not sufficient (a render module imports
+    a class, a function or the module itself, or uses the name of an array ...), it gives no
+    constant and the reason: then the whole file is in the key.
+
+    The search is by name, not only by the imports from ``CONSTANTS_MODULE``: a constant can come
+    through a module that is not in the key (``from flopshot.analysis.geometry import NAME``). A
+    different object with an equal name only adds a value to the key. A constant that a render
+    module starts to use is in the key with no change here. Not found: a constant that a module
+    out of the key gives under a different name or uses itself (README, "When the cache is not
+    used")."""
+    known = tiers._modules()
+    imported: set[str] = set()
+    used: set[str] = set()
+    try:
+        for user in sorted(pixel_modules() - {CONSTANTS_MODULE}):
+            path = known[user]
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            imported |= imported_constants(tree, user, path.name == "__init__.py")
+            used |= used_names(tree)
+        values = _run_constants_module()
+        names = imported | {n for n in used & values.keys() if _is_data(n, values[n])}
+        for name in sorted(names):
+            if name not in values or not _is_constant(values[name]):
+                raise WholeFileNeeded(f"{name} is not a plain constant")
+        return {name: values[name] for name in sorted(names)}, None
+    except WholeFileNeeded as exc:
+        return {}, str(exc)
+
+
 def renderer_sources() -> list[Path]:
     """The files whose change makes each cached image invalid: the modules of ``pixel_modules``
-    and the data files in the folders of ``PIXEL_MODULES`` (``data_files``)."""
+    and the data files in the folders of ``PIXEL_MODULES`` (``data_files``). Not the file of
+    ``CONSTANTS_MODULE``, if the values of its constants are in the key (``constants_in_key``)."""
     known = tiers._modules()
-    return sorted({*(known[name] for name in pixel_modules()), *data_files()})
+    names = pixel_modules()
+    if constants_in_key()[1] is None:
+        names -= {CONSTANTS_MODULE}
+    return sorted({*(known[name] for name in names), *data_files()})
 
 
 @functools.cache
@@ -249,12 +400,14 @@ def opencv_version() -> str:
 @functools.cache
 def source_hash() -> str:
     """The SHA-256 of the renderer sources (paths and contents; line ends do not count), of
-    the versions of Python, NumPy and OpenCV, and of the type of the computer."""
+    the constants of ``constants_in_key`` (names, types and values), of the versions of Python,
+    NumPy and OpenCV, and of the type of the computer."""
     h = hashlib.sha256()
     h.update(f"format {FORMAT}\n".encode())
     for path in renderer_sources():
         h.update(path.relative_to(tiers.SRC).as_posix().encode() + b"\0")
         h.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+    h.update(f"constants {fingerprint(constants_in_key()[0])}\n".encode())
     machine = (
         platform.python_implementation(),
         sys.version_info[:3],
@@ -996,6 +1149,11 @@ def main(argv: list[str] | None = None) -> int:
     size = sum(p.stat().st_size for p in files)
     print(f"folder: {root}")
     print(f"files: {len(files)} ({size / 1e6:.1f} MB), {len(here)} of the current renderer sources")
+    constants, reason = constants_in_key()
+    if reason is None:
+        print(f"constants of {CONSTANTS_MODULE} in the key: {', '.join(constants) or 'none'}")
+    else:
+        print(f"the whole file of {CONSTANTS_MODULE} is in the key: {reason}")
     return 0
 
 

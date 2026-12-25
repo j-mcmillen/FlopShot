@@ -605,6 +605,7 @@ def _loads_qt(path: Path) -> bool:
 TIME_LIMIT_FILES = frozenset(
     {
         "test_checks_ballfind.py",
+        "test_storage_rename_pending.py",
         "test_teewatch_robust.py",
     }
 )
