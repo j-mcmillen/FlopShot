@@ -172,11 +172,11 @@ void link_bulk_pause(uint32_t max_ms)
     }
 }
 
-void link_hello(const char *fw_version)
+void link_hello(const char *fw_version, const char *reset, uint32_t failed)
 {
     jsonw_t w;
     if (!line_begin(&w)) return;
-    linkf_hello(&w, fw_version, esp_timer_get_time(), s_boot, RADAR_RING_S);
+    linkf_hello(&w, fw_version, esp_timer_get_time(), s_boot, RADAR_RING_S, reset, failed);
     line_end(&w);
 }
 

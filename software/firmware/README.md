@@ -7,12 +7,13 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 ## Status
 
-The firmware is version 0.8.0. Version 0.8.0 adds the command `calframes`: calibration frames with calibration flashes for the session calibration (rule R14, [controller link](../docs/controller-link.md), section 11). Version 0.7.0 added the command `ready extend`: it extends a normal arm and never starts an arm ([controller link](../docs/controller-link.md), section 10). Version 0.6.1 added the setting `mic_blank` and changed three defaults (section 9.5 of the same document). The other texts of this file about 0.6.0, 0.6.1 and 0.7.0 apply to 0.8.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 6 of [the controller link](../docs/controller-link.md) (section 11).
+The firmware is version 0.9.0. Version 0.9.0 adds the health of the controller to the `hello` record: the reason of the last reset and the parts that did not start ([controller link](../docs/controller-link.md), section 12). Version 0.8.0 added the command `calframes`: calibration frames with calibration flashes for the session calibration (rule R14, [controller link](../docs/controller-link.md), section 11). Version 0.7.0 added the command `ready extend`: it extends a normal arm and never starts an arm ([controller link](../docs/controller-link.md), section 10). Version 0.6.1 added the setting `mic_blank` and changed three defaults (section 9.5 of the same document). The other texts of this file about 0.6.0, 0.6.1, 0.7.0 and 0.8.0 apply to 0.9.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 7 of [the controller link](../docs/controller-link.md) (section 12).
 
-**Nobody has run version 0.8.0, 0.7.0 or 0.6.1 on hardware. Version 0.6.0 ran on the controller board alone on 12 December 2026: the start, the console and the link (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar of version 0.6.0, 0.6.1, 0.7.0 or 0.8.0 on hardware.** CI builds version 0.8.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"; commit 452dbde, 25 December 2026, `flopshot.bin` 0x5bd10 bytes). The builds of version 0.7.0, 0.6.1, 0.6.0 and 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions or the radar on a board.
+**Nobody has run version 0.9.0, 0.8.0, 0.7.0 or 0.6.1 on hardware. Version 0.6.0 ran on the controller board alone on 12 December 2026: the start, the console and the link (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar of version 0.6.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware.** The result of the CI build of version 0.9.0 is not in this text yet. CI built version 0.8.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"; commit 452dbde, 25 December 2026, `flopshot.bin` 0x5bd10 bytes). The builds of version 0.7.0, 0.6.1, 0.6.0 and 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions or the radar on a board.
 
 - It sets the flash command (GPIO8) and ARM (GPIO9) to low before all other work.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
+- It tells the computer in the `hello` record why the last reset occurred and which parts did not start (0.9.0, section "The health in the hello record").
 - It gives a console on the USB port of the ESP32-S3.
 - It arms the strobe, gives flashes, and monitors the bank voltage while ARM is high.
 - It has the hold test and the flash test for the first power procedure.
@@ -272,6 +273,14 @@ The capture app uses these functions to find the ball on the tee ([controller li
 - `ball present` waits a maximum of `trigger_high_us` + `shutter_timeout_us` + the time to the flash (`flash_delay_us` or `camera_delay_us`) + `watch_flash_width_us` + 50 ms. With the default settings this is 72 ms. If the last frame does not end in this time, the firmware refuses the command and the gate stays closed.
 - Bench arm has no gate and no watch frames.
 
+### The health in the hello record (0.9.0)
+
+`app_main()` starts the parts one after the other. It keeps the result of each start and sends it in the field `failed` of the `hello` record. The field `reset` gives the reason of the last reset. The firmware sends the record at start-up and after `info`. The console texts do not change. The start sequence, the strobe rules and the arm rules do not change: a failure in `failed` refuses no command that was permitted before.
+
+A name in `failed` tells that the firmware could not start its own driver, timer, task or memory for that part. It does not tell that the part on the cable is good or bad: the radar, the microphone and the cameras give no answer that the start examines. A disconnected radar gives samples that are zeros or noise, and `failed` is empty.
+
+If `link` fails, the firmware can usually send no record. Thus the computer probably never sees this name.
+
 ### The calibration frames (0.8.0)
 
 The session calibration of the app needs pictures of a fixture on the mat. One longer flash is not possible: the board stops each flash after 40 us to 52 us. Thus a calibration frame has more than one flash in one exposure ([controller link](../docs/controller-link.md), section 11).
@@ -359,7 +368,7 @@ Do this test only on a controller board without the timing and strobe board. Do 
 5. Type `@5 dump 10`, and immediately after it `@6 dump 1`. Result: the second dump is refused (`"ok":false`). `dump_end` of the first dump has `radar_chunks` 1067 if the radar runs. Record `send_ms`: it gives the speed of the link.
 6. During a third `dump 10`, type `stop`. Result: the console shows "Disarmed" immediately. The dump continues.
 7. Type `ready bench 60`. Then type `@7 ready 60`. Result: `"ok":false`. A bench arm cannot be extended. Type `stop`. Result: a `state` record with `"fault":false`.
-8. Type `info`. Result: a `hello` record with `"proto":6` (firmware 0.8.0; firmware 0.7.0 gave 5, firmware 0.6.0 and 0.6.1 gave 4, firmware 0.5.0 gave 3, firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
+8. Type `info`. Result: a `hello` record with `"proto":7` (firmware 0.9.0; firmware 0.8.0 gave 6, firmware 0.7.0 gave 5, firmware 0.6.0 and 0.6.1 gave 4, firmware 0.5.0 gave 3, firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
 9. Optional, for the extension rules: replace the jumper on GPIO10 with a voltage divider from 3V3 (10 kOhm from 3V3 to GPIO10, 12 kOhm from GPIO10 to GND). The firmware then reads a bank voltage of approximately 13.8 V. Type `@8 ready 30`, then `@9 ready auto 60`, then `@10 ready 20`. Each extension gives a `state` record with the new `seconds`. Type `@11 set auto_limit_s 5`, wait 6 s, type `@12 ready auto 30`. Result: `"ok":false`. Type `stop`.
 10. Dump during a shot with the largest radar window. Type `set radar_pre_ms 500` and `set radar_post_ms 1000`. Type `ready bench 60`. Type `@13 dump 10`, and immediately after it `trig`. Result: the lines of the shot (`shot`, 160 `radar` records and 2 `shot_det` records if the radar runs, and `shot_end`) and the lines of the dump come in mixed order. No line of the shot is missing: `shot_end` gives the numbers of records. The dump ends with `"complete":true`. If the link is slow, the shot can hold the link for more than 2 s. Then the dump ends with `"complete":false` and the reason "The link was busy for more than 2 s.". This result is permitted. Record `send_ms` and the reason. Type `stop`. Type `set radar_pre_ms 50` and `set radar_post_ms 100` (the default values).
 
@@ -375,7 +384,7 @@ Do this test only on a controller board without the timing and strobe board. The
 6. Type `@7 ball present`. Result: `"ok":false`, "Refused: The sequencer is IDLE. The ball gate is only in a normal arm.".
 7. Type `@8 ball absent`. Result: `"ok":true`, "The ball gate was not open.".
 8. Type `@9 ball`. Result: `"ok":true`. The text shows "Ball gate none", "Watch frames not running (settings: watch_hz 19, watch_flash_div 2, ball_gate 1)" and the counts.
-9. Type `info`. Result: a `hello` record with `"fw":"0.8.0"` and `"proto":6` (firmware 0.5.0 gave `"fw":"0.5.0"` and `"proto":3`).
+9. Type `info`. Result: a `hello` record with `"fw":"0.9.0"` and `"proto":7` (firmware 0.5.0 gave `"fw":"0.5.0"` and `"proto":3`).
 10. Type `@10 set watch_hz 0`, `@11 set watch_flash_div 0` and `@12 set ball_gate 0`. Result: `"ok":true` for each. The settings are the default values again.
 
 Optional, for the watch frames. Do these steps only on a controller board without the timing and strobe board. Install the voltage divider of step 9 of the test of protocol version 2 (approximately 13.8 V). Do the steps 1 to 5 of the bench procedure with nothing attached. Connect a logic analyser to GPIO8, GPIO17 and GPIO11.
@@ -457,10 +466,24 @@ Optional, for the frames. Install the voltage divider of step 9 of the test of p
 
 On the first board with the timing and strobe board: measure the time from the shutter signal to the first calibration flash, the time between the sequences, and the bank voltage after 8 frames. Do it with the default pattern and with 16 flashes, 440 us apart. With 16 flashes, also examine the flash limiter (each light pulse 52 us or less), and make sure that no low-voltage fault occurs. Nobody measured the radiation of the calibration flashes: section 2.5 of the safety document is a calculation. Read [the safety document](../../docs/safety.md), section 2.5, first.
 
+### Bench test of protocol version 7 (0.9.0)
+
+Do this test only on a controller board without the timing and strobe board. It does not arm the strobe.
+
+1. Push the RESET button, open the port and type `info`. Result: a `hello` record that ends with `"reset":"power_on","failed":[]}`. The RESET button of the board pulls the pin EN low, and the ESP32-S3 gives the same reason for it as for a power cycle. This is from the documents of the chip: record the word that comes.
+2. Disconnect all USB cables, connect the cable again, open the port and type `info`. Result: `"reset":"power_on"`, and a different `boot` value.
+3. Load the firmware again with `flopshot-firmware-update`. Then type `info`. Record the word: `"usb"` or `"power_on"` is expected (esptool resets the chip through the USB port).
+4. Type `info` two times. Result: `boot`, `reset` and `failed` do not change.
+5. Start the capture app with this controller. Result: no message about a start failure or about the reset. The tab "Firmware" shows the reset reason.
+6. Optional, with the radar and the microphone disconnected: push RESET and type `info`. The expected result is `"failed":[]` (section "The health in the hello record").
+
+No step makes a start fail. Nobody has a method for this without a change of the firmware.
+
 ## Known limits
 
+- 0.9.0: `failed` does not find a part that is disconnected (section "The health in the hello record"). Nobody has seen a start failure on a board.
 - 0.8.0: nobody ran the calibration frames on a board. The light that the fixture needs is not known. The 5 ms to the first frame, the 255 ms between the frames, the limit of 62.5 ms for a late frame and the wait of 5 ms at most before a sequence are first values.
-- Nobody has run version 0.8.0, 0.7.0 or 0.6.1 on hardware. Only the start, the console and the link of version 0.6.0 ran on hardware (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar on hardware.
+- Nobody has run version 0.9.0, 0.8.0, 0.7.0 or 0.6.1 on hardware. Only the start, the console and the link of version 0.6.0 ran on hardware (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar on hardware.
 - 0.5.0: the watch frames, the watch flashes and the ball gate were not run on a board. The jitter of the frame times and the time from `ball present` to the `ack` are not measured.
 - 0.5.0: a watch frame that is late by a quarter period or less comes late. The firmware skips a frame that is late by more. Frames are late only if the work of a frame takes longer than one period, for example `shutter_timeout_us` near `period_us`, or a slow link when the sequencer sends a `state` or `watch` record.
 - 0.5.0: the sequencer finds the end of the arm time within 50 ms. A trigger in this time with the gate open starts a shot that has no flash (as 0.4.0).
@@ -500,7 +523,7 @@ On the first board with the timing and strobe board: measure the time from the s
 2. Go to this folder.
 3. Do the command `idf.py set-target esp32s3`.
 4. Do the command `idf.py build`.
-5. Do the command `idf.py merge-bin -o flopshot-firmware-0.8.0-esp32s3.bin`. This makes one file in the folder `build/`.
+5. Do the command `idf.py merge-bin -o flopshot-firmware-0.9.0-esp32s3.bin`. This makes one file in the folder `build/`.
 
 The version of the firmware is in one place: the line `#define FW_VERSION "x.y.z"` in `main/main.c`. The `hello` record sends it. `CMakeLists.txt` reads the same line and sets `PROJECT_VER`, so the application description of the image (`esp_app_desc_t`) has the same version. Without this, ESP-IDF takes the version from `git describe` (a commit hash). The capture app compares the two versions after an update. Keep the line in this form: `CMakeLists.txt` and the CI build read it. When `main/main.c` changes, the build configures the project again.
 
@@ -529,7 +552,7 @@ The job "Build" keeps one artifact for 30 days. Its name is `flopshot-firmware-<
 To get the files: open the run on the page Actions of the repository, then download the artifact at the bottom of the page (you must be signed in to GitHub). The artifact is a zip file. Before you load the merged file, compare its SHA-256 with the `.sha256` file. In PowerShell, in the folder of the files, this command shows `True` if the checksum agrees and `False` if it does not:
 
 ```powershell
-(Get-FileHash .\flopshot-firmware-0.8.0-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.8.0-esp32s3.bin.sha256).Split(' ')[0]
+(Get-FileHash .\flopshot-firmware-0.9.0-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.9.0-esp32s3.bin.sha256).Split(' ')[0]
 ```
 
 Do not load the file if the result is `False`.
@@ -564,6 +587,8 @@ The run for version 0.7.0 on a computer (24 December 2026, issue #50): 1410 chec
 The run after the review of version 0.7.0 (25 December 2026, issue #50): 1695 checks pass. The new 285 checks are for `strobe_ready_parse()`, which reads the arguments of `ready`: the form, the arm time and the refusal text for each kind of line, and the chain from the text to the decision (a line that starts with `ready extend` never arms).
 
 The run for version 0.8.0 on a computer (25 December 2026, issue #132, after the corrections of the review): 1839 checks pass (1695 of version 0.7.0 after its review, and 144 new). The new 144 checks are for the calibration frames: each refusal of rule R14 and of the command `calframes`, all combinations of the conditions, the limit of 250 ms and of 16 sequences in 60 s, a model that asks for a sequence each 1 ms for 10 minutes, a model of the schedule with frames that are 0 to 60 ms late and shutter times that vary (no refusal; with a fixed schedule or with 250 ms: refusals), the wait before a sequence, frame 0 that is never too late, the distance of the camera triggers around a command to the watch frames, the three settings, and the new records.
+
+The run for version 0.9.0 on a computer (25 December 2026, issue #429): 2413 checks pass. The new checks are for the health in `hello`: the exact text with no failure, with all parts failed and with two parts failed, and the worst line (232 characters).
 
 The limit texts of the console name the limits as numbers. In `main.c`, `shot.c`, `strobe.c`, `strobe_logic.c` and `cmdline.c`, and in the help texts of the settings table in `settings_logic.c`, each such number that has a constant is made from the constant, or a `_Static_assert` stops the build if the constant changes and the text does not. The asserts are next to the texts, except for `strobe_logic.c` (the asserts are in `strobe.c`, because `strobe_logic.c` is safety logic and does not change for this check; 0.7.0: the assert for the arm time text of `strobe_ready_parse()` is next to that text) and for the texts of `hold`, `flashtest` and `selftest` in `main.c` that name values of `strobe.c` (1 ms, 5 ms, +/- 1 us: the asserts are in `strobe.c`, where the constants are), and for the default 30 s in the help of `ready` in `shot.c` (the assert of `STROBE_ARM_DEFAULT_S` is in `main.c`). The exceptions that stay:
 
