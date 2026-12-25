@@ -8,8 +8,9 @@ the core give the same answer.
 A value must obey two types of rules:
 
 - its own range, as ``get`` gives it (controller link 7.3);
-- the rules that use more than one setting: the flash sequence (period, count and width) and
-  the rate of the watch flashes. ``flopshot.sim.settings`` has these rules, and a test compares
+- the rules that use more than one setting: the flash sequence (period, count and width), the
+  sequence of the calibration flashes (the same rule, controller link 11.1) and the rate of
+  the watch flashes. ``flopshot.sim.settings`` has these rules, and a test compares
   that module with the source of the firmware (tests/test_sim_firmware_agree.py). The firmware
   examines them at EACH ``set``. For this reason the order of the commands is important:
   ``next_setting`` selects an order in which each step obeys the rules.
@@ -18,7 +19,7 @@ A value must obey two types of rules:
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,7 +33,15 @@ NOT_KNOWN_TEXT = "not known by this controller"
 NO_RANGE_TEXT = "the controller gives no range for it"
 
 FLASH_RULE = ("flash_count", "flash_width_us", "flash_period_us")
+CAL_RULE = ("cal_flash_count", "cal_flash_width_us", "cal_flash_period_us")
 WATCH_RULE = ("watch_hz", "watch_flash_div")
+#: Each rule with its check. The firmware uses the same check for the flashes of a shot and for
+#: the calibration flashes (``settings_check`` in settings_logic.c).
+RULES: tuple[tuple[tuple[str, ...], Callable[..., None]], ...] = (
+    (FLASH_RULE, check_flash_pattern),
+    (CAL_RULE, check_flash_pattern),
+    (WATCH_RULE, check_watch_rate),
+)
 
 
 def is_number(value: object) -> bool:
@@ -82,12 +91,12 @@ def _broken_rules(values: Mapping[str, object]) -> dict[tuple[str, ...], str]:
     """The rules of more than one setting that ``values`` does not obey, with the text of the
     firmware. A rule with an unknown value is not examined (the controller decides)."""
     broken: dict[tuple[str, ...], str] = {}
-    for names, check in ((FLASH_RULE, check_flash_pattern), (WATCH_RULE, check_watch_rate)):
+    for names, check in RULES:
         numbers = [values.get(n) for n in names]
         if not all(is_number(n) for n in numbers):
             continue
         try:
-            check(*(int(n) for n in numbers))  # type: ignore[call-overload,arg-type]
+            check(*(int(n) for n in numbers))  # type: ignore[call-overload]
         except ValueError as exc:
             broken[names] = str(exc)
     return broken
@@ -120,7 +129,7 @@ def plan_settings(
                 plan.send[name] = value
     # The controller must not keep one half of a flash pattern (or of a watch rate). If a value
     # of the group is not permitted by its range, no changed value of the group goes.
-    for names in (FLASH_RULE, WATCH_RULE):
+    for names, _check in RULES:
         reasons = [f"{n}: {out_of_range[n]}" for n in names if n in out_of_range]
         for name in names:
             if reasons and name in plan.send:

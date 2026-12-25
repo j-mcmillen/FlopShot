@@ -10,6 +10,7 @@ import pytest
 
 from flopshot.core.core import setting_ranges
 from flopshot.core.settings_rules import (
+    CAL_RULE,
     NO_RANGE_TEXT,
     NOT_KNOWN_TEXT,
     is_number,
@@ -104,6 +105,57 @@ def test_a_value_out_of_its_range_stops_its_complete_group() -> None:
     assert "watch_hz: 1000 is out of the range" in plan.problems["watch_flash_div"]
 
 
+#: Count, width and period of the calibration flashes at each limit of the firmware
+#: (``strobe_check_sequence`` in strobe_logic.c), and the refusal, or "" if they are permitted.
+CAL_LIMITS: list[tuple[int, int, int, str]] = [
+    (8, 40, 440, ""),
+    (8, 40, 439, cfg.BAD_GAP),
+    (8, 1, 401, ""),
+    (8, 2, 401, cfg.BAD_GAP),
+    (8, 40, 71_422, ""),  # 7 x 71422 + 40 = 499994
+    (8, 40, 71_423, cfg.BAD_LENGTH),  # 500001
+    (6, 40, 99_992, ""),  # 500000
+    (6, 40, 99_993, cfg.BAD_LENGTH),
+    (5, 40, 100_000, ""),
+    (6, 1, 100_000, cfg.BAD_LENGTH),
+    (16, 40, 33_330, ""),  # 499990
+    (16, 40, 33_331, cfg.BAD_LENGTH),  # 500005
+    (0, 40, 1500, "0 is out of the range 1 to 16"),
+    (17, 40, 1500, "17 is out of the range 1 to 16"),
+    (8, 0, 1500, "0 is out of the range 1 to 40"),
+    (8, 41, 1500, "41 is out of the range 1 to 40"),
+    (8, 1, 400, "400 is out of the range 401 to 100000"),
+    (1, 40, 100_001, "100001 is out of the range 401 to 100000"),
+]
+
+
+@pytest.mark.parametrize(("count", "width", "period", "refusal"), CAL_LIMITS)
+def test_each_limit_of_the_calibration_flashes(
+    count: int, width: int, period: int, refusal: str
+) -> None:
+    """Issue #132: the values go only if the controller takes them together. If not, no changed
+    value of the three goes, and the other values go."""
+    wanted: dict[str, Any] = dict(zip(CAL_RULE, (count, width, period), strict=True))
+    present = cfg.default_settings()
+    changed = {n: v for n, v in wanted.items() if v != present[n]}
+    plan = plan_settings(present, RANGES, {**wanted, "flash_count": 4})
+    if refusal:
+        assert plan.send == {"flash_count": 4}
+        assert set(plan.problems) == set(changed)
+        assert all(refusal in text for text in plan.problems.values())
+    else:
+        assert plan.send == {**changed, "flash_count": 4} and plan.problems == {}
+    # The simulated controller gives the same answer, in the order of the app.
+    left, refused = dict(changed), False
+    while left:
+        name = next_setting(present, left)
+        try:
+            cfg.apply_setting(present, name, str(left.pop(name)))
+        except ValueError:
+            refused = True
+    assert refused == bool(refusal)
+
+
 def test_the_order_has_no_step_that_the_firmware_refuses() -> None:
     """From each permitted state to each other one: ``apply_setting`` has the rules of the
     firmware, and it refuses no step."""
@@ -116,12 +168,16 @@ def test_the_order_has_no_step_that_the_firmware_refuses() -> None:
             values["flash_count"] = rng.choice([1, 2, 6, 16, rng.randint(1, 16)])
             values["flash_width_us"] = rng.choice([1, 40, rng.randint(1, 40)])
             values["flash_period_us"] = rng.choice([401, 440, 33_333, 99_960, 100_000])
+            values["cal_flash_count"] = rng.choice([1, 2, 6, 16, rng.randint(1, 16)])
+            values["cal_flash_width_us"] = rng.choice([1, 40, rng.randint(1, 40)])
+            values["cal_flash_period_us"] = rng.choice([401, 440, 33_333, 99_960, 100_000])
             values["watch_hz"] = rng.choice([0, 9, 19, 20])
             values["watch_flash_div"] = rng.choice([0, 1, 2, 3])
             try:
                 cfg.check_flash_pattern(
                     values["flash_count"], values["flash_width_us"], values["flash_period_us"]
                 )
+                cfg.check_flash_pattern(*(values[n] for n in CAL_RULE))
                 cfg.check_watch_rate(values["watch_hz"], values["watch_flash_div"])
             except ValueError:
                 continue

@@ -193,7 +193,7 @@ def test_without_a_store() -> None:
 def test_the_old_default_pattern_gives_differences_in_the_strobe_group() -> None:
     """Issue #427: firmware 0.6.0 starts with 3 flashes 1500 us apart, 0.6.1 with 8 flashes
     1750 us apart, with the same protocol version."""
-    p = UnitProfile("Unit 1", cfg.default_settings())
+    p = UnitProfile("Unit 1", cfg.default_settings(4))  # those of 0.6.1
     old = pr.firmware_defaults("0.6.0")
     assert old is not None
     found = {d.name: d for d in pr.controller_differences(p, old, RANGES)}
@@ -278,7 +278,7 @@ def test_the_defaults_of_known_and_unknown_versions() -> None:
     names = ("flash_count", "flash_period_us", "mic_blank_after_us", "mic_blank")
     assert [new.get(n) for n in names] == [8, 1750, 0, 0]
     assert [old.get(n) for n in names] == [3, 1500, 1500, None]  # controller link 9.1 and 9.5
-    for version in ("0.6.2", "0.7.1", "0.7.1-sim", "0.7", "0.8.0", "", None):
+    for version in ("0.6.2", "0.7.1", "0.7.1-sim", "0.7", "0.8", "0.8.1", "0.8.1-sim", "", None):
         with pytest.raises(ProfileError, match="not known"):
             pr.defaults_profile(version)
 
@@ -320,6 +320,45 @@ def test_the_defaults_of_firmware_0_7_0_and_0_6_1(version: str) -> None:
     p = pr.defaults_profile(version)
     assert dict(p.controller) == DEFAULTS_0_7_0
     assert p.name == f"Defaults of firmware {version.removesuffix('-sim')}"
+
+
+@pytest.mark.parametrize("version", ["0.8.0", "0.8.0-sim"])
+def test_the_defaults_of_firmware_0_8_0(version: str) -> None:
+    """The defaults of 0.7.0 and the three calibration flash settings (controller link 11.1)."""
+    p = pr.defaults_profile(version)
+    cal = {"cal_flash_count": 8, "cal_flash_width_us": 40, "cal_flash_period_us": 1500}
+    assert dict(p.controller) == {**DEFAULTS_0_7_0, **cal}
+    assert p.name == "Defaults of firmware 0.8.0"
+
+
+# ----- the calibration flashes (protocol 6) ----------------------------------------------------
+
+
+@pytest.mark.parametrize("proto", [4, 5, 6])
+def test_the_calibration_flashes_on_each_protocol(proto: int) -> None:
+    """Only protocol 6 has the three settings. They are strobe values. With an older protocol
+    they are "not known", as the watch settings with protocol 2, and the other values go."""
+    cal = {"cal_flash_count": 4, "cal_flash_width_us": 30, "cal_flash_period_us": 2000}
+    present, ranges = cfg.default_settings(proto), setting_ranges(cfg.ranges(proto))
+    found = pr.controller_differences(profile(flash_count=4, **cal), present, ranges)
+    assert [(d.name, d.group) for d in found] == [
+        (n, pr.STROBE_GROUP) for n in ("flash_count", *cal)
+    ]
+    problem = "" if proto == 6 else NOT_KNOWN_TEXT
+    assert [d.problem for d in found] == ["", problem, problem, problem]
+    assert all(d.note == "" for d in found)
+    # A profile of an older controller does not have them: no difference, on each protocol.
+    without = UnitProfile("Unit 1", cfg.default_settings(5))
+    assert pr.controller_differences(without, present, ranges) == []
+
+
+def test_a_stored_profile_without_the_calibration_flashes_loads() -> None:
+    """The text is as the app wrote it before firmware 0.8.0."""
+    old = {"flash_count": 4, "mic_blank": 0}
+    p = UnitProfile.from_json(text_of(controller=old))
+    assert dict(p.controller) == old
+    new = UnitProfile("Unit 1", cfg.default_settings(6))
+    assert UnitProfile.from_json(new.to_json()) == new
 
 
 # ----- the other parts of the store ------------------------------------------------------------

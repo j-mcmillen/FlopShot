@@ -55,9 +55,12 @@ STROBE_SETTINGS: tuple[str, ...] = (
     "watch_hz",
     "watch_flash_div",
     "watch_flash_width_us",
+    "cal_flash_count",
+    "cal_flash_width_us",
+    "cal_flash_period_us",
 )
 #: The controller settings that a profile can contain: the settings of ``get`` (controller link
-#: sections 7.3, 8 and 9). A new setting of the firmware needs an entry here.
+#: sections 7.3, 8, 9 and 11). A new setting of the firmware needs an entry here.
 PROFILE_SETTINGS: tuple[str, ...] = (
     *STROBE_SETTINGS,
     "camera_sync",
@@ -320,6 +323,8 @@ def firmware_defaults(firmware: object) -> dict[str, SettingValue] | None:
     ``tests/test_ui_profiles.py`` compares it with the simulated controller, and
     ``tests/test_sim_firmware_agree.py`` compares that one with the firmware source."""
     version = str(firmware or "").removesuffix("-sim")
+    if version == "0.8.0":  # with the calibration flashes (controller link 11.1)
+        return default_settings(6)
     if version in ("0.7.0", "0.6.1"):  # 0.7.0 changed no setting (controller link 10)
         return default_settings(4)
     if version == "0.6.0":  # controller link 9.5

@@ -21,7 +21,7 @@ from flopshot.cameras.test_layer import EXPOSURE_UNIT
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.core import setting_ranges
-from flopshot.runner.simulate import SimSetup
+from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.sim import settings as cfg
 from flopshot.ui import profile_window as pw
 from flopshot.ui import profiles as pr
@@ -696,14 +696,15 @@ def test_an_armed_controller_gets_no_set(
         app.close()
 
 
+@pytest.mark.parametrize("name", ["flash_count", "cal_flash_count"])
 def test_an_extension_by_a_key_does_not_let_the_values_go(
-    tmp_path: Path, arm_sim_setup: SimSetup, questions: list[str]
+    tmp_path: Path, arm_sim_setup: SimSetup, questions: list[str], name: str
 ) -> None:
     """Protocol 5 (issue #50): a key of the main window extends the arm. Before and after the
     extension, the values of a profile do not go. After Stop they go, and nothing arms."""
     app = EndToEnd(tmp_path, arm_sim_setup)
     try:
-        pr.save_profile(app.store, UnitProfile("Unit 1", {"flash_count": 4}))
+        pr.save_profile(app.store, UnitProfile("Unit 1", {name: 4}))
         app.start_from_the_dialog()
         control = app.window.profiles
         control.select("Unit 1")
@@ -715,22 +716,69 @@ def test_an_extension_by_a_key_does_not_let_the_values_go(
         app.key(Qt.Key.Key_C)  # the extension, then the club
         answers: list[Any] = []
         app.proxy.events.settings_applied.connect(answers.append)
-        app.proxy.command(cmd.ApplySettings({"flash_count": 4}))  # around the window
+        app.proxy.command(cmd.ApplySettings({name: 4}))  # around the window
         app.wait(lambda: bool(answers), what="the answer")
         app.wait(lambda: len(app.arm_lines()) > n, what="the extension")
         assert app.arm_lines()[n:] == ["ready extend 300"]
         assert not answers[0].ok and "armed" in answers[0].text
         app.settle(0.3)
         assert app.ctl.armed and not control.apply(found)
-        assert "set flash_count 4" not in app.sent()
+        assert f"set {name} 4" not in app.sent()
         app.key(Qt.Key.Key_Escape)
         app.wait(lambda: control.refusal() == "", what="not armed")
         assert control.apply(found)
-        app.wait(lambda: app.ctl.settings["flash_count"] == 4, what="the value")
+        app.wait(lambda: app.ctl.settings[name] == 4, what="the value")
         app.settle(0.3)
         assert not app.ctl.armed and len(app.arm_lines()) == n + 1
     finally:
         app.close()
+
+
+@pytest.mark.parametrize("proto", [5, 6])
+def test_the_calibration_flashes_with_the_simulated_controller(
+    tmp_path: Path, questions: list[str], proto: int
+) -> None:
+    """Protocol 6 (issue #132): the three values go in an order that the firmware permits, also
+    back to the defaults. The naive order breaks the length of the sequence in one of the two
+    directions. With protocol 5 the other values go and these do not."""
+    cal = {"cal_flash_count": 5, "cal_flash_width_us": 30, "cal_flash_period_us": 100_000}
+    sim = make_sim_setup(seed=11, proto=proto)
+    try:
+        app = EndToEnd(tmp_path, sim)
+        try:
+            before = dict(app.ctl.settings)
+            pr.save_profile(app.store, UnitProfile("Unit 1", {"flash_count": 4, **cal}))
+            pr.set_active(app.store, "Unit 1")
+            app.start_from_the_dialog()
+            control = app.window.profiles
+            app.wait(lambda: control.window is not None and control.window.isVisible(), what="it")
+            window = control.window
+            assert window is not None
+            found = rows(window)["STROBE"]
+            assert [r[0] for r in found] == ["flash_count", *cal]
+            answers: list[Any] = []
+            app.proxy.events.settings_applied.connect(answers.append)
+            window.apply_button.click()
+            app.wait(lambda: bool(answers), what="the answer")
+            assert answers[0].ok, answers[0]
+            if proto == 5:
+                assert all("not known by this controller" in r[3] for r in found[1:])
+                assert app.ctl.settings == {**before, "flash_count": 4}
+            else:
+                assert [r[1:3] for r in found[1:]] == [("8", "5"), ("40", "30"), ("1500", "100000")]
+                assert all(f"{n}" in questions[-1] for n in cal)
+                assert app.ctl.settings == {**before, "flash_count": 4, **cal}
+                window.defaults_button.click()
+                app.wait(lambda: window.apply_button.isEnabled(), what="differences")
+                window.apply_button.click()
+                app.wait(lambda: len(answers) == 2, what="the second answer")
+                assert answers[1].ok, answers[1]
+                assert app.ctl.settings == cfg.default_settings(6)
+            assert not [line for line in app.sent() if is_arm_command(line)]
+        finally:
+            app.close()
+    finally:
+        sim.close()
 
 
 def test_a_restart_during_the_apply_shows_the_true_values(
