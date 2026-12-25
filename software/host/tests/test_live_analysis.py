@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from core_rig import Rig, ball_image
 from helpers import EXAMPLE
+from test_opengolfsim_integration import _StubServer
 
 from flopshot.analysis import cli as analyse_cli
 from flopshot.core import analysis as live
@@ -31,6 +32,7 @@ from flopshot.core.analysis import (
 from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core
 from flopshot.core.jobs import JobDone
+from flopshot.output import MPS_PER_MPH, OpenGolfSimBridge, OpenGolfSimConfig
 from flopshot.runner import cli
 from flopshot.storage.disk import DiskLevel, DiskStatus
 from flopshot.storage.model import AppInfo
@@ -274,7 +276,10 @@ class FakeBridge:
         self.written.append((record.number, (Path(record_dir) / "analysis.json").is_file()))
         return True
 
-    def on_tee_gate(self, _gate: Any) -> None:
+    def set_device_status(self, _decision: Any) -> None:
+        pass
+
+    def set_played(self, _played: bool) -> None:
         pass
 
     def flush(self, _timeout_s: float = 2.0) -> bool:
@@ -351,6 +356,44 @@ def test_the_output_gets_the_record_only_when_its_analysis_json_is_on_the_disk(
         assert obj["origin"] == "live" and obj["run"] == 1
     finally:
         rig.core.end_session()
+
+
+def test_a_shot_with_a_lost_radar_record_goes_from_its_live_result_to_the_simulator(
+    tmp_path: Path,
+) -> None:
+    """Issue #432, the path of the app: the lines of the simulated controller without one
+    ``radar`` line, the storage writer, ``analysis.json`` and ``on_analysis_written``."""
+    server = _StubServer().start()
+    rig = _live_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=1.0)
+    )
+    rig.core.opengolfsim = bridge
+    try:
+        rig.ready()
+        rig.frame("a", 5.0 + 0.035, image=ball_image())
+        rig.frame("b", 5.0 + 0.035, image=ball_image())
+        lines = rig.lines(1, 5.0)
+        lost = [i for i, line in enumerate(lines) if '"t":"radar"' in line][2]
+        rig.feed(lines[:lost] + lines[lost + 1 :], at_s=5.2)
+        rig.at(10.0)  # the wait for the lost line ends
+        written = _shot_written(rig)
+        assert written.verdict == "fail"
+        rig.core.handle(written)
+        assert server.shots() == []  # no result yet
+        _wait_queue(rig, 1)
+        for result in rig.writer.flush():
+            rig.core.handle(result)
+        (shot,) = server.wait_shots(1)
+        speed = _example()["shot"]["ball_speed_mps"]["value"]
+        assert shot["shot"]["ballSpeed"] == pytest.approx(speed / MPS_PER_MPH)
+        assert bridge.flush(2.0)
+        text = bridge.snapshot().text
+        assert text.startswith("OpenGolfSim record 1: sent") and "radar_data" in text
+    finally:
+        rig.core.end_session()
+        bridge.close()
+        server.close()
 
 
 def test_a_result_that_cannot_be_written_is_told_and_the_output_tells_no_result(

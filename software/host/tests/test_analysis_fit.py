@@ -714,7 +714,8 @@ def test_the_radar_catches_a_spacing_error(case):
 def test_known_gap_a_merged_first_image_without_the_radar_is_measured():
     """The default profile (2 moving positions): the first position halfway to the ball at
     rest gives a speed 23 % high, a path through the ball at rest and a launch inside its
-    window. With 2 positions there is no residual. Only the radar finds it."""
+    window. With 2 positions there is no residual. Only the radar finds it: the ball speed of
+    2 positions that contradicts the radar has no value (issue #415)."""
     f, q, speed = _honesty("default-0.5", _merged_first, mic=True)
     assert _speed_error_pct(f, speed) > 20.0
     assert f.chi2_per_dof is None and f.checks.launch_outside_window is False
@@ -722,7 +723,8 @@ def test_known_gap_a_merged_first_image_without_the_radar_is_measured():
     assert q.values["ball_speed_mps"].status == "measured"
     f, q, _ = _honesty("default-0.5", _merged_first, radar=True)
     assert f.checks.radar_contradiction is True
-    assert q.values["ball_speed_mps"].status == "estimated"
+    assert q.values["ball_speed_mps"].status == "none"
+    assert {"spacing_ambiguous", "radar_disagrees"} <= set(_causes(q))
 
 
 @pytest.mark.parametrize(

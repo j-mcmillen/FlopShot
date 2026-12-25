@@ -17,13 +17,13 @@ import hashlib
 import json
 import shutil
 import socket
-import threading
 import time
 import tomllib
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from ogs_server import UNABLE_TO_PARSE, Answer, SimOpenGolfSim
 
 from flopshot.analysis import cli as analysis_cli
 from flopshot.analysis.spinmodel import MODEL_SIGMA_RATIO, model_spin
@@ -47,63 +47,22 @@ SEND_ALL = ("--allow-estimated", "--missing-hla-as-zero")
 # ---------------------------------------------------------------- the fake OpenGolfSim
 
 
-class FakeOpenGolfSim:
-    """A TCP server on a free local port that takes newline JSON lines, as the Developer API of
-    OpenGolfSim does, and answers each shot line with ``answer``."""
+#: The answer in the form of the help pages of OpenGolfSim.
+RECEIVED = b'{"Code":200,"Message":"Shot received"}\n'
 
-    def __init__(self, answer: bytes = b'{"Code":200,"Message":"Shot received"}\n') -> None:
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.bind(("127.0.0.1", 0))
-        self._sock.listen(8)
-        self._sock.settimeout(0.1)
-        self.port = int(self._sock.getsockname()[1])
-        self.answer = answer
-        self.messages: list[dict[str, Any]] = []
-        #: The time (time.monotonic) when each shot line arrived.
-        self.arrivals: list[float] = []
-        self.connections = 0
-        self._lock = threading.Lock()
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._serve, daemon=True)
 
-    def __enter__(self) -> FakeOpenGolfSim:
-        self._thread.start()
-        return self
+def fake_opengolfsim(answer: bytes = RECEIVED) -> SimOpenGolfSim:
+    """A simulated OpenGolfSim that answers each shot line with ``answer`` and then closes the
+    connection."""
+    server = SimOpenGolfSim()
+    server.on_shot(Answer(answer).then_close())
+    return server
 
-    def __exit__(self, *exc: object) -> None:
-        self._stop.set()
-        self._thread.join(2.0)
-        self._sock.close()
 
-    def _serve(self) -> None:
-        while not self._stop.is_set():
-            try:
-                conn, _ = self._sock.accept()
-            except TimeoutError:
-                continue
-            except OSError:
-                return
-            with self._lock:
-                self.connections += 1
-            self._handle(conn)
-
-    def _handle(self, conn: socket.socket) -> None:
-        with conn:
-            conn.settimeout(2.0)
-            buf = b""
-            try:
-                while b"\n" not in buf:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        return
-                    buf += chunk
-                line = buf.split(b"\n", 1)[0]
-                with self._lock:
-                    self.arrivals.append(time.monotonic())
-                    self.messages.append(json.loads(line.decode("utf-8")))
-                conn.sendall(self.answer)
-            except OSError:
-                return
+def _sent(server: SimOpenGolfSim) -> list[dict[str, Any]]:
+    """The JSON object of each line that arrived."""
+    assert all(m.data is not None for m in server.messages)
+    return [m.data for m in server.messages if m.data is not None]
 
 
 # ---------------------------------------------------------------- the session
@@ -232,14 +191,14 @@ def test_a_synthetic_shot_goes_through_the_analysis_to_opengolfsim_with_the_righ
 ) -> None:
     folder = _copy(written, tmp_path)
     assert all(analysis_files(r) == [] for r in _records(folder))
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(folder, "--analyse", *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_OK, out
     assert "Analysis of 3 record(s) without a result" in out
     assert f"Session {folder.name}: 3 sent, 0 not sent, 0 never sent" in out
     assert len(server.messages) == SHOTS
-    for record_dir, message in zip(_records(folder), server.messages, strict=True):
+    for record_dir, message in zip(_records(folder), _sent(server), strict=True):
         result = read_analysis_file(record_dir / "analysis.json")
         assert result["origin"] == "replay"
         shot = result["shot"]
@@ -292,7 +251,7 @@ def test_a_synthetic_shot_goes_through_the_analysis_to_opengolfsim_with_the_righ
 def test_by_default_estimated_values_are_refused_and_nothing_is_sent(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_NOT_SENT
@@ -306,12 +265,12 @@ def test_by_default_estimated_values_are_refused_and_nothing_is_sent(
 def test_allow_estimated_sends_estimated_values_but_not_a_record_without_hla(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, "--allow-estimated", port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_NOT_SENT
     assert len(server.messages) == 2
-    for message, number in zip(server.messages, (1, 2), strict=True):
+    for message, number in zip(_sent(server), (1, 2), strict=True):
         hla = _current(_record(session, number))["shot"]["hla_deg"]["value"]
         assert message["shot"]["horizontalLaunchAngle"] == pytest.approx(hla, abs=1e-12)
     assert "the HLA is none (give --missing-hla-as-zero to send HLA 0)" in out
@@ -327,7 +286,7 @@ def test_measured_values_go_without_an_option_and_an_estimated_hla_needs_allow_e
     values = _measured(two)
     values["hla_deg"] = (values["hla_deg"][0], "estimated")
     _add_result(two, **values)
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, "--records", "1-2", port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_NOT_SENT
@@ -347,13 +306,13 @@ def test_missing_hla_as_zero_sends_hla_0_only_for_a_record_without_hla(
     hla_one = _current(_record(session, 1))["shot"]["hla_deg"]["value"]
     assert hla_one is not None and abs(hla_one) > 0.1
     assert _current(_record(session, 3))["shot"]["hla_deg"]["status"] == "none"
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         assert _run(session, "--records", "1,3", port=server.port) == 1
         assert len(server.messages) == 1
-        server.messages.clear()
+        server.clear()
         assert _run(session, "--records", "1,3", "--missing-hla-as-zero", port=server.port) == 0
     out = capsys.readouterr().out
-    angles = [m["shot"]["horizontalLaunchAngle"] for m in server.messages]
+    angles = [m["shot"]["horizontalLaunchAngle"] for m in _sent(server)]
     assert angles == [pytest.approx(hla_one, abs=1e-12), 0.0]
     assert "HLA 0.00 deg (none: sent as 0)" in out
 
@@ -366,15 +325,15 @@ def test_spin_if_none_sends_the_given_spin_only_for_a_record_without_spin(
     two = _record(session, 2)
     _add_result(two, **_measured(two))
     spin_two = _current(two)["shot"]["spin_rate_rpm"]["value"]
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         assert _run(session, "--records", "1-2", port=server.port) == 1
         assert len(server.messages) == 1
-        assert server.messages[0]["shot"]["spinSpeed"] == pytest.approx(spin_two, rel=1e-12)
-        server.messages.clear()
+        assert _sent(server)[0]["shot"]["spinSpeed"] == pytest.approx(spin_two, rel=1e-12)
+        server.clear()
         assert _run(session, "--records", "1-2", "--spin-if-none", "3000", port=server.port) == 0
     out = capsys.readouterr().out
     assert "the spin rate is none (give --spin-if-none RPM to send a spin rate)" in out
-    spins = [m["shot"]["spinSpeed"] for m in server.messages]
+    spins = [m["shot"]["spinSpeed"] for m in _sent(server)]
     assert spins == [3000.0, pytest.approx(spin_two, rel=1e-12)]
     assert "spin 3000 rpm (none: the value of --spin-if-none)" in out
 
@@ -423,7 +382,7 @@ def test_a_failed_result_a_missed_record_and_labelled_records_are_never_sent(
     missed.mkdir()
     (missed / names.MISSED_JSON).write_text('{"format": "flopshot-record"}', encoding="utf-8")
     shutil.copy(_record(session, 2) / "analysis.json", missed / "analysis.json")
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, *SEND_ALL, "--spin-if-none", "3000", port=server.port)
     out = capsys.readouterr().out
     assert server.messages == [] and server.connections == 0
@@ -444,7 +403,7 @@ def test_a_manual_trigger_is_never_sent_and_does_not_change_the_exit_status(
         path.read_text(encoding="utf-8").replace('"trigger": "radar"', '"trigger": "manual"'),
         encoding="utf-8",
     )
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_OK
@@ -457,11 +416,11 @@ def test_the_capture_checks_are_not_a_gate_for_a_recorded_result(
 ) -> None:
     """Record 1 of this session fails the check "ball seen in both cameras" of the capture
     (small images). The analysis found the ball: the record goes, with a note."""
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         assert _run(session, *SEND_ALL, "--records", "1", port=server.port) == 0
     out = capsys.readouterr().out
     assert len(server.messages) == 1
-    assert "capture checks: ball not seen in both cameras (a gate of the live output only)" in out
+    assert "; capture check failed: ball_seen_" in out
 
 
 # ---------------------------------------------------------------- dry run, errors, the session
@@ -470,7 +429,7 @@ def test_the_capture_checks_are_not_a_gate_for_a_recorded_result(
 def test_dry_run_opens_no_connection_and_shows_each_payload(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, "--dry-run", *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_OK
@@ -504,7 +463,7 @@ def test_an_unreachable_server_gives_exit_1_and_no_traceback(
 def test_a_send_changes_nothing_in_the_session_and_takes_no_lock(session: Path) -> None:
     before = _snapshot(session)
     assert LOCK_FILE not in before
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         assert _run(session, *SEND_ALL, port=server.port) == session_send.EXIT_OK
         assert len(server.messages) == SHOTS
     assert _snapshot(session) == before
@@ -592,7 +551,7 @@ def test_a_value_that_cannot_be_converted_stops_only_its_record(
     values = _measured(one)
     values["ball_speed_mps"] = (1e308, "measured")  # finite, but not finite in mph
     _add_result(one, **values)
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_NOT_SENT
@@ -620,7 +579,7 @@ def test_an_error_in_the_handling_of_one_record_does_not_stop_the_run(
 
     monkeypatch.setattr(session_send, "current_result", current)
     monkeypatch.setattr(session_send, "describe", describe)
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_NOT_SENT
@@ -654,7 +613,7 @@ def test_a_record_without_a_shot_trigger_is_never_sent(
     session: Path, capsys: pytest.CaptureFixture[str], fields: dict[str, Any], reason: str
 ) -> None:
     _set_shot_json(_record(session, 2), **fields)
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         status = _run(session, *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_OK
@@ -670,12 +629,12 @@ def test_the_trigger_of_the_controller_record_counts_when_shot_json_has_none(
     data = json.loads((record_dir / names.SHOT_JSON).read_text(encoding="utf-8"))
     assert data["controller_record"]["trigger"] == "radar"
     _set_shot_json(record_dir, trigger=None)
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         assert _run(session, *SEND_ALL, "--records", "2", port=server.port) == 0
         assert len(server.messages) == 1
     controller = dict(data["controller_record"], trigger="mic")
     _set_shot_json(record_dir, trigger=None, controller_record=controller)
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         assert _run(session, *SEND_ALL, "--records", "2", port=server.port) == 0
         assert len(server.messages) == 1
     controller["trigger"] = "manual"
@@ -708,7 +667,6 @@ def test_the_reason_texts_of_is_eligible_record_are_the_ones_this_command_reads(
         clock=None,
         press_utc=base.created_utc,
     )
-    passed = {"verdict": "pass"}
     cases = [
         (missed, session_send.REASON_MISSED),
         (object(), session_send.REASON_NOT_SHOT),
@@ -716,24 +674,17 @@ def test_the_reason_texts_of_is_eligible_record_are_the_ones_this_command_reads(
         (changed(labels=Labels(false_trigger=True)), session_send.REASON_FALSE_TRIGGER),
         (changed(labels=Labels(bad_capture=True)), session_send.REASON_BAD_CAPTURE),
         (changed(trigger="manual"), session_send.REASON_MANUAL),
-        (changed(checks={"verdict": "fail"}), session_send.REASON_CHECKS_FAILED),
-        (changed(checks=passed), session_send.REASON_NOT_SEEN),
     ]
     for record, reason in cases:
         assert is_eligible_record(record) == (False, reason)
+    assert is_eligible_record(changed(checks={"verdict": "fail"})) == (True, "")
     assert session_send.REASON_MISSED == "missed record"
     assert session_send.REASON_NOT_SHOT == "not a shot record"
     assert session_send.REASON_INCOMPLETE == "incomplete controller record"
     assert session_send.REASON_FALSE_TRIGGER == "false trigger"
     assert session_send.REASON_BAD_CAPTURE == "bad capture"
     assert session_send.REASON_MANUAL == "manual trigger"
-    assert session_send.REASON_CHECKS_FAILED == "capture checks failed"
-    assert session_send.REASON_NOT_SEEN == "ball not seen in both cameras"
-    assert set(session_send.LIVE_ONLY_REASONS) == {
-        "incomplete controller record",
-        "capture checks failed",
-        "ball not seen in both cameras",
-    }
+    assert session_send.LIVE_ONLY_REASONS == ("incomplete controller record",)
 
 
 def test_a_refusal_of_opengolfsim_is_told_from_a_connection_that_failed() -> None:
@@ -798,7 +749,7 @@ def test_a_large_record_range_builds_no_numbers_and_names_only_a_few(
 def test_an_answer_that_is_not_understood_says_that_the_shot_arrived(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with FakeOpenGolfSim(answer=b"garbage \xff\n") as server:
+    with fake_opengolfsim(answer=b"garbage \xff\n") as server:
         status = _run(session, *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_NOT_SENT
@@ -817,8 +768,7 @@ def test_an_answer_that_is_not_understood_says_that_the_shot_arrived(
 def test_a_refusal_of_one_shot_does_not_stop_the_next_records(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    answer = b'{"status":400,"error":"Unable to parse payload"}\n'
-    with FakeOpenGolfSim(answer=answer) as server:
+    with fake_opengolfsim(answer=UNABLE_TO_PARSE) as server:
         status = _run(session, *SEND_ALL, port=server.port)
     out = capsys.readouterr().out
     assert status == session_send.EXIT_NOT_SENT
@@ -831,9 +781,9 @@ def test_the_gap_is_kept_between_two_sent_shots(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     gap = 0.3
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         assert _run(session, *SEND_ALL, "--gap", str(gap), port=server.port) == 0
-    times = server.arrivals
+    times = [m.t for m in server.shots]
     assert len(times) == SHOTS
     for before, after in zip(times, times[1:], strict=False):
         assert gap * 0.9 <= after - before < gap + 2.0
@@ -845,7 +795,7 @@ def test_the_gap_waits_only_between_two_sends(session: Path) -> None:
     rules = session_send.SendRules(allow_estimated=True, missing_hla_as_zero=True)
     session_send.run_send(session, rules=rules, dry_run=True, sleep=waits.append)
     assert waits == []  # no wait in a dry run
-    with FakeOpenGolfSim() as server:
+    with fake_opengolfsim() as server:
         summary = session_send.run_send(session, port=server.port, rules=rules, sleep=waits.append)
     assert summary.count(session_send.SENT) == SHOTS
     # The default gap, before the second and the third shot; no wait after the last.

@@ -380,6 +380,8 @@ def test_a_real_list_of_more_than_six_rivals_is_not_complete():
         dets, flashes, cal, image_sizes=sizes, settings=replace(S, rival_check_max=100)
     )
     assert more.rivals_complete and len(more.rivals) > S.rival_check_max
+    # Issue #415: a rival has no count of the flashes at rest, thus no independent count.
+    assert not any(a.flashes_at_rest_independent for a in more.rivals)
 
 
 def test_the_difference_to_the_rivals_is_in_the_uncertainty(study):
