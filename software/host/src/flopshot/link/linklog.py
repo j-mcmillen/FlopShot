@@ -5,6 +5,9 @@ Each line of the file: UTC time, a tab, ``<`` (received) or ``>`` (sent), a tab,
 The writer has its own thread. The link reader thread only puts the line in a queue, so it
 never waits for the disk. The writer thread writes each line and flushes the file
 immediately, so the file is complete up to the last line if the app stops.
+
+If the last line of an existing file has no line end (for example after a loss of power), the
+writer first adds a line end. Thus the next line is not joined to the damaged line.
 """
 
 from __future__ import annotations
@@ -40,7 +43,11 @@ class LinkLog:
         self.path = Path(path)
         self._clock = clock
         self._queue: queue.SimpleQueue[tuple[int, str, str] | None] = queue.SimpleQueue()
+        torn = _ends_without_newline(self.path)
         self._file: TextIO = self.path.open("a", encoding="utf-8", newline="\n")
+        if torn:
+            self._file.write("\n")
+            self._file.flush()
         self._thread = threading.Thread(target=self._run, name="link-log", daemon=True)
         self._closed = False
         self.error: OSError | None = None
@@ -82,6 +89,19 @@ class LinkLog:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def _ends_without_newline(path: Path) -> bool:
+    """True if the file exists, is not empty and its last byte is not a line end. (The same as
+    in ``storage/events.py``: the storage package imports this module.)"""
+    try:
+        with path.open("rb") as f:
+            if f.seek(0, 2) == 0:
+                return False
+            f.seek(-1, 2)
+            return f.read(1) != b"\n"
+    except FileNotFoundError:
+        return False
 
 
 def read_link_log(path: Path) -> Iterator[LogLine]:
