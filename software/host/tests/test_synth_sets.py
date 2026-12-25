@@ -67,6 +67,8 @@ ISSUE_SETS = {
     "club-cover",
     "two-images",
 }
+#: All the sets: the sets of the issue, then the sets that came later.
+ALL_SETS = ISSUE_SETS | {"difficult-player"}
 
 
 @pytest.fixture(scope="module")
@@ -105,7 +107,7 @@ def _entries(out: Path, set_name: str) -> list[dict[str, Any]]:
 
 
 def test_each_issue_bullet_has_a_set_with_a_fixed_seed() -> None:
-    assert set(SETS) == ISSUE_SETS
+    assert set(SETS) == ALL_SETS
     seeds = [d.seed for d in SETS.values()]
     assert len(set(seeds)) == len(seeds)
     assert DISTANCES_M == (0.5, 0.6, 0.7)
@@ -198,7 +200,8 @@ def test_the_first_three_profiles_do_not_change() -> None:
     """Owner decision of 13 December 2026 (issue #219): a new profile does not change the
     profiles ``default``, ``study`` and ``study-7``. Their place in ``PROFILES`` (thus their
     seeds), their manifest entry and the spec hash of each of their sessions are those of the
-    manifest before the new profiles. The fixed hashes of this test do not come from the
+    manifest before the new profiles (the sets ``ISSUE_SETS``; a set that came later is not in
+    that manifest). The fixed hashes of this test do not come from the
     code: ``--write-manifest`` cannot change them."""
     assert tuple(PROFILES)[: len(FIRST_PROFILES)] == FIRST_PROFILES
     assert DEFAULT_PROFILE == "study"
@@ -219,7 +222,8 @@ def test_the_first_three_profiles_do_not_change() -> None:
         ]
     specs = {}
     for size in plans.SIZES:
-        for job in jobs(profiles=list(FIRST_PROFILES), size=size):
+        first_sets = [name for name in SETS if name in ISSUE_SETS]
+        for job in jobs(sets=first_sets, profiles=list(FIRST_PROFILES), size=size):
             # The seed: the seed of the set, then the index of the profile, of the distance
             # and of the session.
             index = FIRST_PROFILES.index(job.profile)
@@ -238,7 +242,7 @@ def test_the_first_three_profiles_do_not_change() -> None:
 
 def test_each_ci_set_twice_gives_the_same_bytes(ci_out: Path, tmp_path: Path) -> None:
     index = _index(ci_out)
-    assert {e["set"] for e in index.values()} == ISSUE_SETS
+    assert {e["set"] for e in index.values()} == ALL_SETS
     assert {e["distance_m"] for e in index.values()} == set(DISTANCES_M)
     again = tmp_path / "again"
     for job in jobs(size="ci", distances=[0.5]):
@@ -653,6 +657,9 @@ def test_difficult_images_have_their_objects(ci_out: Path) -> None:
         rounds = t["objects"]["background"]["round_objects"]
         assert len(rounds) == 5
         assert all(o["cameras"][c]["visible"] for o in rounds[2:] for c in "ab")
+    for e in _entries(ci_out, "difficult-player"):
+        for t in _truths(ci_out, e):
+            assert set(t["objects"]) == {"player", "background"}
 
 
 # ---------------------------------------------------------------- the benchmark
@@ -668,7 +675,7 @@ def test_the_ci_sets_run_through_the_benchmark(ci_out: Path, tmp_path: Path) -> 
     with (report / "summary.csv").open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
     groups = {(r["group_kind"], r["group"]) for r in rows}
-    assert {g for k, g in groups if k == "set"} == {f"{s}-study" for s in ISSUE_SETS}
+    assert {g for k, g in groups if k == "set"} == {f"{s}-study" for s in ALL_SETS}
     assert {g for k, g in groups if k == "distance"} == {"0.50 m", "0.60 m", "0.70 m"}
     shots = sum(len(_truths(ci_out, e)) for e in _index(ci_out).values())
     total = [r for r in rows if r["group_kind"] == "all" and r["key"] == "ball_speed_mps"]

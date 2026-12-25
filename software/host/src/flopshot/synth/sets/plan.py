@@ -37,6 +37,10 @@ use it):
     image in camera B.
 ``two-images``
     The club head, and only 2 flashes after the impact (the other flashes before it).
+``difficult-player``
+    The legs and the shoes of the player and a background, no club head (issue #415). The flight
+    of the ball is in front of the legs in camera A: the detector can lose the ball images there
+    (issue #414), and then only two moving images stay.
 
 The spin sets of Vision 8 (``SPIN_SETS``, task V8-T4, issue #105) are not in ``SETS``: the
 benchmark of Vision 8 (``flopshot.benchmark.vision8``) makes them, and the manifest of the
@@ -67,7 +71,7 @@ from flopshot.synth.sets.clubs import CHIP_CLUBS, CLUB_DATA, CLUB_GROUPS, MIXED_
 #: 0.6 m in the middle).
 DISTANCES_M: tuple[float, ...] = (0.5, 0.6, 0.7)
 #: Objects of the scene of a set (``build.scene_options``).
-OBJECTS = ("none", "club", "background", "glare", "round")
+OBJECTS = ("none", "club", "background", "glare", "round", "player")
 #: The time from the impact to the image time of the first flash after the impact, as a window
 #: (us). The impact is ``launch_us`` for a shot without the club head, and the start of the
 #: contact phase with it (``ShotSpec.impact_us``). The upper limit None is the flash period
@@ -451,6 +455,18 @@ def _defs() -> list[SetDef]:
             "club",
             _counts(100, 1),
             _with(_swings(MIXED_CLUBS, two_after=True), objects="club"),
+        ),
+        # New sets go at the end, with a new seed (72_110 and 72_111: the spin sets).
+        SetDef(
+            "difficult-player",
+            72_112,
+            "Full swings with the legs and the shoes of the player and a background (no club "
+            "head): the ball flies in front of the legs in camera A, where the detector can lose "
+            "ball images (issues #414 and #415).",
+            "V4-T1, V4-T2, V4-T5, V4-T7",
+            "player",
+            _counts(50, 1),
+            _with(_swings(MIXED_CLUBS), objects="player"),
         ),
     ]
     return out
