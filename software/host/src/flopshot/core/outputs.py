@@ -12,6 +12,7 @@ from typing import Any, Literal
 from flopshot.output.integration import OpenGolfSimShotOutcome
 from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
+from flopshot.storage.reference import Reference, ReferenceSettings
 from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
 Level = Literal["info", "warning", "error"]
@@ -179,9 +180,27 @@ class SettingsApplied:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionContinued:
+    """The app continues a session that had no end (issue #428). It comes at the start, before
+    ``CurrentValues`` and the first ``SessionCountsEvent``. ``records``: the newest records of
+    the earlier part, the oldest first, without images and radar data (at most
+    ``CONTINUED_RECORDS``). ``count``: the number of all its records."""
+
+    t_ns: int
+    folder: str
+    count: int
+    records: tuple[Any, ...]
+    text: str
+
+
+#: The records in ``SessionContinued`` (the history strip of the main window shows 10).
+CONTINUED_RECORDS = 10
+
+
+@dataclass(frozen=True, slots=True)
 class SessionCountsEvent:
     """The session row of design 10.1 (critical path stage 3), at the session start (all
-    zero), after each record and after each report change.
+    zero for a new session), after each record and after each report change.
 
     An attempt: a shot record with the trigger "radar" or "mic" and no false-trigger report,
     or a missed-shot record. Manual-trigger and false-trigger records are not attempts.
@@ -191,7 +210,7 @@ class SessionCountsEvent:
     ``attempts_in_window`` attempts (at most 100), those with the trigger "radar" and the
     verdict "pass" (target 95 of 100). ``false_trigger_count``: records with the
     false-trigger report. ``attempts``, ``missed``: all attempts and the missed records of the
-    session (this run of the app).
+    session (for a session that the app continues, also those before the continue).
     """
 
     t_ns: int
@@ -510,6 +529,68 @@ class CalibrationStatusEvent:
     frames_running: bool = False
 
 
+# ---------------------------------------------------------------- capture mode and the
+# reference data (design section 10.3, issue #140; core/referencing.py)
+
+
+@dataclass(frozen=True, slots=True)
+class ModeChanged:
+    """The mode of the session (``"capture"`` or ``"opengolfsim"``), at the start of the core
+    and after each change."""
+
+    t_ns: int
+    mode: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceSettingsChanged:
+    """The settings of the reference data, at the start of the core and after each change."""
+
+    t_ns: int
+    settings: ReferenceSettings
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceChanged:
+    """The reference data of a record changed (or a change failed).
+
+    Each accepted change gives this event two times: with ``queued`` True (the writer has the
+    change, or the record is still open), then with the result of the write. A refused change
+    or a change without a difference gives it one time. ``number``: None if the command named
+    no record. ``reference``: the new content; None if it is not known. ``request``: the number
+    of the command (0: the shot browser)."""
+
+    t_ns: int
+    number: int | None
+    kind: str
+    reference: Reference | None
+    has_data: bool
+    request: int
+    ok: bool
+    text: str
+    queued: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceLoaded:
+    """A continued session (issue #428), at the start of the core: the reference data of its last
+    record, for the reference panel. ``reference``: None if the file cannot be read."""
+
+    t_ns: int
+    number: int
+    reference: Reference | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceCount:
+    """The records of the session (also those of an earlier run of the app), and those with
+    reference data (values or "no reading")."""
+
+    t_ns: int
+    with_data: int
+    records: int
+
+
 CoreEvent = (
     LiveCalibrationStatus
     | LinkStatus
@@ -537,4 +618,9 @@ CoreEvent = (
     | TeeEvent
     | OpenGolfSimStatus
     | CalibrationStatusEvent
+    | ModeChanged
+    | ReferenceSettingsChanged
+    | ReferenceChanged
+    | ReferenceLoaded
+    | ReferenceCount
 )

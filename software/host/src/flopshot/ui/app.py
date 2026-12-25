@@ -15,7 +15,8 @@
   result is stored. A camera option of the command line fixes its field of the page. The start
   never arms the strobe.
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
-  (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
+  (``--opengolfsim-host``, ``--opengolfsim-port``), and the start-session window shows
+  OpenGolfSim mode (issue #140). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
 - With ``--play`` and the OpenGolfSim output on, the app asks before the played shots go
   (issue #425, ``flopshot.ui.opengolfsim_played``).
@@ -102,6 +103,13 @@ class AppOptions:
     #: ``log_dir`` None: the folder ``FlopShot/logs`` of the user.
     log_level: str = applog.DEFAULT_LEVEL
     log_dir: Path | None = None
+
+    @property
+    def offer_open_sessions(self) -> bool:
+        """The start-session window offers to continue a session with no end (issue #428). Not
+        with the simulated controller: its shots must not go into a session of real shots, and
+        a played session is always a new session."""
+        return not self.sim and self.play is None
 
 
 def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
@@ -354,6 +362,7 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConn
         Preferences.load(store),
         store=store,
         data_root=options.data_root,
+        offer_open_sessions=options.offer_open_sessions,
         log_dir=None if run is None else run.log_dir,
     )
     if run is not None:
@@ -411,6 +420,7 @@ def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
     Connect in the OpenGolfSim tab."""
     if not options.opengolfsim:
         return
+    window.new_session_mode = "opengolfsim"  # the output needs this mode (design 10.3)
     control = window.opengolfsim
     control.start_from_option(options.opengolfsim_host, options.opengolfsim_port)
     where = f"{control.settings.host}:{control.settings.port}"

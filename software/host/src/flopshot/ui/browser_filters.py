@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot.dataset.reference_index import reference_of
+from flopshot.storage.reference import SOURCES
 from flopshot.ui.history import failed_check_text
 
 VERDICTS: tuple[tuple[str, str], ...] = (("pass", "Pass"), ("fail", "Fail"), ("missed", "Missed"))
@@ -108,7 +110,7 @@ class FilterPanel(QWidget):
         self._building = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        form = QFormLayout()
+        self.form = form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         verdicts = QHBoxLayout()
         self.verdict_boxes: dict[str, QCheckBox] = {}
@@ -138,6 +140,7 @@ class FilterPanel(QWidget):
         form.addRow("False trigger", self.false_trigger)
         form.addRow("Bad capture", self.bad_capture)
         form.addRow("Failed check", self.failed)
+        self._add_reference_rows(form)
         layout.addLayout(form)
         layout.addStretch(1)
         # The count and the clear button: the window shows them below the (scrolled) panel.
@@ -149,6 +152,23 @@ class FilterPanel(QWidget):
         self.clear_button.clicked.connect(self.clear)
         bottom.addWidget(self.count_label, 1)
         bottom.addWidget(self.clear_button)
+
+    def _add_reference_rows(self, form: QFormLayout) -> None:
+        """The reference data of a second launch monitor (issue #144)."""
+        self.has_reference = QComboBox()
+        self.has_reference.setToolTip('Yes: values, or the mark "no reading"')
+        self.no_reading = QComboBox()
+        self.no_reading.setToolTip("Yes: the device did not read the shot")
+        for combo in (self.has_reference, self.no_reading):
+            for text, value in REPORT_CHOICES:
+                combo.addItem(text, value)
+            combo.currentIndexChanged.connect(self._emit)
+        self.reference_sources = CheckList()
+        self.reference_sources.set_values(SOURCES)
+        self.reference_sources.changed.connect(self._emit)
+        form.addRow("Reference", self.has_reference)
+        form.addRow("No reading", self.no_reading)
+        form.addRow("Ref. source", self.reference_sources)
 
     def _add_date_and_note_rows(self, form: QFormLayout) -> None:
         today = QDate.currentDate()
@@ -186,6 +206,8 @@ class FilterPanel(QWidget):
             self.players.set_values({r.player or None for r in records})
             names = {name for r in records for name in r.failed_checks}
             self.failed.set_values(names, lambda n: f"{n} ({failed_check_text(n)})")
+            found = {source for r in records if (source := reference_of(r).source) is not None}
+            self.reference_sources.set_values({*SOURCES, *found})
         finally:
             self._building = False
 
@@ -195,10 +217,21 @@ class FilterPanel(QWidget):
         try:
             for box in self.verdict_boxes.values():
                 box.setChecked(False)
-            for widget in (self.clubs, self.balls, self.players, self.failed):
+            for widget in (
+                self.clubs,
+                self.balls,
+                self.players,
+                self.failed,
+                self.reference_sources,
+            ):
                 widget.set_checked(())
-            self.false_trigger.setCurrentIndex(0)
-            self.bad_capture.setCurrentIndex(0)
+            for combo in (
+                self.false_trigger,
+                self.bad_capture,
+                self.has_reference,
+                self.no_reading,
+            ):
+                combo.setCurrentIndex(0)
             self.from_box.setChecked(False)
             self.to_box.setChecked(False)
             self.text.clear()
@@ -220,11 +253,17 @@ class FilterPanel(QWidget):
             ("balls", self.balls),
             ("players", self.players),
             ("failed_check", self.failed),
+            ("reference_sources", self.reference_sources),
         ):
             values = widget.checked()
             if values:
                 fields[name] = values
-        reports = (("false_trigger", self.false_trigger), ("bad_capture", self.bad_capture))
+        reports = (
+            ("false_trigger", self.false_trigger),
+            ("bad_capture", self.bad_capture),
+            ("has_reference", self.has_reference),
+            ("no_reading", self.no_reading),
+        )
         for name, combo in reports:
             value = combo.currentData()
             if value is not None:
@@ -257,11 +296,17 @@ def describe_filter(fields: Mapping[str, Any], session_names: Iterable[str]) -> 
         ("balls", "ball"),
         ("players", "player"),
         ("failed_check", "failed check"),
+        ("reference_sources", "reference source"),
     )
     for name, label in labels:
         if fields.get(name):
             parts.append(f"{label}: {_set_text(fields[name])}")
-    for name, label in (("false_trigger", "false trigger"), ("bad_capture", "bad capture")):
+    for name, label in (
+        ("false_trigger", "false trigger"),
+        ("bad_capture", "bad capture"),
+        ("has_reference", "reference data"),
+        ("no_reading", "no reading"),
+    ):
         if fields.get(name) is not None:
             parts.append(f"{label}: {'yes' if fields[name] else 'no'}")
     if fields.get("date_from") is not None:

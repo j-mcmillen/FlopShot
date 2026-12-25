@@ -16,6 +16,9 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelInd
 from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
+from flopshot.dataset.reference_entry import reading_text
+from flopshot.dataset.reference_index import reference_of
+from flopshot.storage.reference import NO_READING, NONE, VALUES
 from flopshot.ui import style
 from flopshot.ui.history import failed_check_text
 
@@ -32,13 +35,17 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("Club", "The club label"),
     ("Ball", "The ball type label"),
     ("Player", "The player label"),
+    (
+        "Reference",
+        "The reference data of the second launch monitor: values, no reading, or file error",
+    ),
     ("Reports", "False trigger, bad capture"),
     ("Failed checks", "The checks that failed"),
     ("Note", "The note of the record"),
 )
 COL_SESSION, COL_NUMBER, COL_TIME, COL_VERDICT = 0, 1, 2, 3
 COL_TRIGGER, COL_CLUB, COL_BALL, COL_PLAYER = 4, 5, 6, 7
-COL_REPORTS, COL_FAILED, COL_NOTE = 8, 9, 10
+COL_REFERENCE, COL_REPORTS, COL_FAILED, COL_NOTE = 8, 9, 10, 11
 
 
 def record_key(record: Any) -> RecordKey:
@@ -86,6 +93,23 @@ def failed_text(record: Any) -> str:
     return ", ".join(failed_check_text(name) for name in record.failed_checks)
 
 
+#: The texts of the column "Reference" for each reading of the reference data.
+REFERENCE_TEXTS = {VALUES: "values", NO_READING: "no reading", NONE: ""}
+
+
+def reference_text(record: Any) -> str:
+    """``values``, ``no reading``, ``file error`` (reference.json cannot be read), or empty."""
+    found = reference_of(record)
+    return "file error" if found.error is not None else REFERENCE_TEXTS[found.reading]
+
+
+def reference_tip(record: Any) -> str | None:
+    """The values as the device showed them, and the problems of the file."""
+    found = reference_of(record)
+    lines = [reading_text(found.state)] if found.has_data else []
+    return "\n".join([*lines, *found.notes]) or None
+
+
 #: The mark of a synthetic session (shot record format, section 6.1) in the browser.
 SYNTHETIC_MARK = "[synthetic]"
 
@@ -129,6 +153,8 @@ def cell_text(record: Any, column: int) -> str:
         return reports_text(record)
     if column == COL_FAILED:
         return failed_text(record)
+    if column == COL_REFERENCE:
+        return reference_text(record)
     if column == COL_NOTE:
         return record.note or ""
     return ""
@@ -189,6 +215,8 @@ class RecordsModel(QAbstractTableModel):
                 return local_text(record.created_utc)
             if column == COL_SESSION:
                 return str(record.session_folder)
+            if column == COL_REFERENCE:
+                return reference_tip(record)
             return cell_text(record, column) or None
         if column == COL_VERDICT:
             if role == Qt.ItemDataRole.BackgroundRole:

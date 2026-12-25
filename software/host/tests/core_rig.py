@@ -223,6 +223,16 @@ class FakeWriter:
         self.task_names.append(name)
         self.queue.append((name, lambda: self.real._apply_labels(number, kind, labels)))
 
+    def submit_reference_command(self, number: int, kind: str, command: Any) -> Any:
+        """As the real writer: the task has the name and the future of ``_submit_command``."""
+        if self.closed:
+            raise RuntimeError("the storage writer is closed")
+        future = self.real.submit_reference_command(number, kind, command)
+        task: Any = self.real._queue.get_nowait()  # the real writer thread does not run
+        self.task_names.append(task.name)
+        self.queue.append((task.name, task.fn))
+        return future
+
     def close(self, timeout: float | None = None) -> bool:
         self.flush()
         self.closed = True

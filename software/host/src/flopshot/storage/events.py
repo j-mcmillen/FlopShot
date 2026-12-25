@@ -99,8 +99,9 @@ class EventLog:
     def session_start(self, utc: str | None = None, **extra: Any) -> dict[str, Any]:
         return self.append(SESSION_START, utc, **extra)
 
-    def session_end(self, utc: str | None = None) -> dict[str, Any]:
-        return self.append(SESSION_END, utc)
+    def session_end(self, utc: str | None = None, **extra: Any) -> dict[str, Any]:
+        """``extra``: ``recovered=True`` for the later end of a session after a crash."""
+        return self.append(SESSION_END, utc, **extra)
 
     def settings(
         self, target: str, name: str, old: Any, new: Any, utc: str | None = None

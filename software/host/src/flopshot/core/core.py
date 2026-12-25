@@ -83,6 +83,7 @@ from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
 from flopshot.core.ogs_device import DeviceTracker
+from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
@@ -141,6 +142,7 @@ from flopshot.storage.model import (
     SessionInfo,
     ShotRecord,
 )
+from flopshot.storage.recovery import EarlierRecords
 from flopshot.storage.session import Session
 from flopshot.storage.writer import WriteResult, WriteState
 
@@ -298,7 +300,9 @@ class Core:
         opengolfsim_bridge: OpenGolfSimBridge | None = None,
         calibration_root: Path | None = None,
         live_analysis: bool | LiveAnalysis = False,
+        earlier: EarlierRecords | None = None,
     ) -> None:
+        """``earlier``: the part of a continued session that is on the disk (issue #428)."""
         self.session = session
         self.clock = clock
         self.config = config or CoreConfig()
@@ -340,6 +344,10 @@ class Core:
         self.preview_open = False
         self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
         self._camera_devices: dict[str, CameraDevice | None] = {}
+        # A continued session: session.json keeps the data of a camera that does not connect
+        # again. A new session has none.
+        self._stored_cameras = dict(session.info.cameras)
+        self._stored_camera_settings = dict(session.info.camera_settings)
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
         # The device status for OpenGolfSim (issue #425): ``emit`` gives it each event, also
@@ -381,6 +389,9 @@ class Core:
         # change needs them: the writer can still have the first one in its queue.
         self._browser_labels: dict[int, Labels] = {}
         self.counts = SessionCounter()
+        self._earlier = earlier
+        if earlier is not None:
+            self._take_earlier(earlier)
         # The arm manager (design 9): the only part that sends the arm commands. A session
         # that the app opens again keeps its arm time (session.json settings.arm_time_s).
         self.arm = ArmManager(
@@ -442,6 +453,17 @@ class Core:
         # each record: a result with a smaller value is older than the last check.
         self._live_checks = 0
         self._live_checks_at: dict[int, int] = {}
+        # The mode of the session and the reference data (design 10.3, core/referencing.py).
+        self.reference = ReferenceManager(
+            self,
+            lambda: self._writer,
+            earlier=() if earlier is None else [r.number for r in earlier.records],
+        )
+        #: The shot records that waited for their analysis at a change of the mode.
+        self._ogs_mode_before: set[int] = set()
+        self._ogs_refused_at_start = opengolfsim is not None and self._ogs_refused(opengolfsim)
+        if opengolfsim is not None and self._ogs_refused_at_start:
+            opengolfsim = dataclasses.replace(opengolfsim, enabled=False)
         # A given bridge keeps its own listeners (``on_status``, ``on_message``, ``on_send``):
         # the core gets its status, its messages and its send events only if its maker gives
         # them to the core.
@@ -466,15 +488,21 @@ class Core:
     def put(self, item: object) -> None:
         """Give an input to the core (any thread)."""
         self.inbox.put(item)
-        if self.ended and isinstance(item, cmd.EditRecordAnnotations):
+        if self.ended and isinstance(item, _LATE_COMMANDS):
             self._refuse_late_annotations()  # the core reads the inbox no more
 
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
-        self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
+        if self._earlier is not None:
+            self._emit_continued(self._earlier)
+        # The session row: zero, or the counts of the earlier part of a continued session.
+        self.emit(self.counts.event(self.clock.now_ns()))
         self.calibration.publish()
         self.calibration.warn_at_start()
+        self.reference.publish()
+        if self._ogs_refused_at_start:
+            self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         if self.opengolfsim is not None:
             self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
@@ -485,6 +513,23 @@ class Core:
             self._check_live_calibration()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
+
+    def _take_earlier(self, earlier: EarlierRecords) -> None:
+        """A continued session (issue #428): the counts, the labels of the last records (the
+        report keys change the last record) and the start-up number of the controller."""
+        for record in earlier.records:
+            self.counts.add(record)
+            self.labels.add(record.number, record.kind, record.labels)
+            self.labels.written(record.number, True)
+        self.boot = earlier.boot
+
+    def _emit_continued(self, earlier: EarlierRecords) -> None:
+        now, count = self.clock.now_ns(), len(earlier.records)
+        text = f"The session continues: it has {count} record{'' if count == 1 else 's'}."
+        last = earlier.records[-out.CONTINUED_RECORDS :]
+        self.emit(out.SessionContinued(now, str(self.session.folder), count, last, text))
+        c = self.current
+        self.emit(out.CurrentValues(now, c.club, c.ball, c.player))
 
     @property
     def running(self) -> bool:
@@ -542,6 +587,8 @@ class Core:
         if self.ended:
             if isinstance(item, cmd.EditRecordAnnotations):
                 _refuse_after_end(item)
+            elif isinstance(item, _REFERENCE_CHANGES):
+                self.reference.refuse_after_end(item)
             return
         if isinstance(item, LineReceived):
             self._on_line(item)
@@ -945,6 +992,7 @@ class Core:
         """The session row (design 10.1) and the arm (design 9) after each record."""
         self.counts.add(record)
         self.emit(self.counts.event(self.clock.now_ns()))
+        self.reference.record_added(record.number)
         checks = record.checks if isinstance(record, ShotRecord) else None
         self.arm.on_record(record.kind, checks)
 
@@ -956,11 +1004,14 @@ class Core:
         """
         record.labels = self.labels.add(record.number, record.kind, record.labels)
         self.calibration.mark_record(record)  # calibration_id in the record (issue #76)
+        problem: str | None = None
         try:
             self._writer.submit(record)
         except Exception as exc:
+            problem = str(exc)
             self.labels.written(record.number, False)
             self.error("storage", f"record {record.number} not given to the writer: {exc}")
+        self.reference.record_given(record.number, problem)  # its reference data follows it
         for consumer in self._consumers:
             try:
                 consumer(record)
@@ -1114,6 +1165,8 @@ class Core:
         self.hello = hello
         if self.boot == 0:
             self.boot = 1
+        elif first and self._earlier is not None and self._earlier.boot_id != hello.boot:
+            self.boot += 1  # a restart of the controller while no app had the session open
         self.boot_id = hello.boot
         self.link_ready = True
         # A request that came when the handshake was complete: the client did not close the port.
@@ -1131,9 +1184,9 @@ class Core:
                 self.link_port,
             )
         )
-        if first:
+        session = self.session
+        if first and session.info.controller is None:  # a continued session has it already
             raw = dict(hello.raw)
-            session = self.session
             self._write_task("session.json controller", lambda: session.set_controller(raw))
         if self.session_settings is None:
             self._link_job("get_initial", "get")
@@ -1348,7 +1401,26 @@ class Core:
         self.controller_settings = dict(settings)
         if self.session_settings is None:
             self.session_settings = dict(settings)
+            self._compare_earlier_settings(settings)
         self.controls.check_exposures()
+
+    def _compare_earlier_settings(self, settings: dict[str, Any]) -> None:
+        """A continued session: a warning when the controller has other settings than in the
+        earlier part of the session (for example after a power failure). The app does not send
+        the earlier values. The settings of the tee watcher are its own: not compared."""
+        earlier = None if self._earlier is None else self._earlier.controller_settings
+        changed = [
+            f"{name} {old} -> {settings[name]}"
+            for name, old in (earlier or {}).items()
+            if name in settings and name not in TEE_SETTINGS and settings[name] != old
+        ]
+        if changed:
+            self.warn(
+                "controller",
+                "The controller settings are not those of the earlier part of this session: "
+                f"{', '.join(changed)}. The app did not change them. Look at the Controller tab "
+                "of the settings window.",
+            )
 
     def _restore_values(self) -> dict[str, Any]:
         """The session values that a restore sends now (core thread and link job thread).
@@ -1469,9 +1541,25 @@ class Core:
                 self.calibration.on_camera_settings()
             return
         self._camera_devices[camera] = device
+        self._compare_camera(camera, device)
         self.controls.first_settings(camera, detail.get("settings"))
         self._write_session_cameras()
         self._check_rotations()
+
+    def _compare_camera(self, camera: CameraId, device: CameraDevice | None) -> None:
+        """A continued session: a warning when the camera is not the camera of the earlier
+        part. Its session calibration is then not valid."""
+        old = self._stored_cameras.get(camera)
+        if self._earlier is None or old is None or device is None:
+            return
+        before, now = ((d.serial or d.path or d.name) for d in (old, device))
+        if before and now and before != now:
+            self.warn(
+                "cameras",
+                f"Camera {camera.upper()} is not the camera of the earlier part of this session "
+                f"({now}, before: {before}), or it is on another USB port. If the camera is "
+                "another one, do the camera calibration and the session calibration again.",
+            )
 
     def _check_rotations(self) -> None:
         """A warning when camera A and camera B turn their frames by different angles
@@ -1496,7 +1584,8 @@ class Core:
         self._write_session_cameras()
 
     def _write_session_cameras(self) -> None:
-        devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
+        devices = {**self._stored_cameras, **self._camera_devices}
+        all_settings = {**self._stored_camera_settings, **self._camera_settings}
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
         self.calibration.on_camera_settings()  # the rotation check of the camera calibration
@@ -1510,6 +1599,8 @@ class Core:
         then it gets no live analysis and no output. The next records do not wait for it."""
         self._show_warnings(result)
         self._note_rename(result)
+        if result.kind == "task" and self.reference.on_task(result):
+            return
         if result.kind == "task" and task_number(result.name) is not None:
             self._on_analysis_written(result)
             return
@@ -1545,6 +1636,7 @@ class Core:
             lost = self.labels.written(result.number, result.ok)
             if lost is not None:
                 self.warn("labels", lost)
+            self.reference.record_written(result.number, result.ok)
         text = (
             f"record {result.number} written ({result.seconds:.2f} s)"
             if result.ok
@@ -1745,6 +1837,8 @@ class Core:
         """Give a written shot record to the OpenGolfSim output (one time). ``record_dir``
         None: the record was not written, and the output does not get it."""
         rec = self._ogs_pending.pop(number, None)
+        mode_before = number in self._ogs_mode_before
+        self._ogs_mode_before.discard(number)
         if rec is None:
             return
         if record_dir is None:
@@ -1753,6 +1847,9 @@ class Core:
             return
         self._ogs_keep(rec, record_dir)
         if self.opengolfsim is None:
+            return
+        if mode_before:  # only "Send the last shot again" can send it (issue #140)
+            self._ogs_tell_last_record()
             return
         # The record with its labels of now: a "false trigger" or "bad capture" that came after
         # the record was complete (the key, the tee watcher) stops the send.
@@ -1956,6 +2053,10 @@ class Core:
             self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
             self.tee.set_tee_watch(c.enabled, c.config)
+        elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
+            self.warn("opengolfsim", OUTPUT_OFF_TEXT)
+        elif isinstance(c, cmd.SendOpenGolfSimAgain) and self.reference.capture_mode:
+            self.warn("opengolfsim", f"Not sent again. {OUTPUT_OFF_TEXT}")
         elif isinstance(c, cmd.SetOpenGolfSim):
             self._set_opengolfsim(c.config)
         elif isinstance(c, cmd.TestOpenGolfSim):
@@ -1971,6 +2072,8 @@ class Core:
             self.calibration.run_session_calibration(c)
         elif isinstance(c, cmd.ReloadCameraCalibration):
             self.calibration.reload_camera_calibration(c.calibration_id)
+        else:
+            self._on_reference_command(c)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()
@@ -2107,10 +2210,51 @@ class Core:
     def _browser_labels_changed(self, number: int, labels: Labels, queued: bool, text: str) -> None:
         now = self.clock.now_ns()
         self.emit(out.LabelsChanged(now, number, labels, queued, text))
-        # The counts are for the records of this run of the app (counts.py).
+        # The counts have the records that the core knows (counts.py).
         if any(e.number == number for e in self.counts.entries):
             self.counts.labels(number, labels)
             self.emit(self.counts.event(now))
+
+    # ------------------------------------------------------------------ issue #140 commands
+    # Capture mode, OpenGolfSim mode and the reference data (design 10.3, core/referencing.py).
+
+    def _on_reference_command(self, c: cmd.Command) -> None:
+        if isinstance(c, cmd.SetMode):
+            self._set_mode(c.mode)
+        elif isinstance(c, cmd.SetReferenceSettings):
+            self.reference.set_settings(c.settings)
+        elif isinstance(c, cmd.EnterReference):
+            self.reference.enter(c)
+        elif isinstance(c, cmd.UndoReference):
+            self.reference.undo(c)
+        elif isinstance(c, cmd.EditRecordReference):
+            self.reference.edit(c)
+
+    def _set_mode(self, mode: str) -> None:
+        if not self.reference.set_mode(mode):
+            return
+        # No shot of the mode before goes to the simulator by itself after the change. The
+        # records stay known: the last shot record of the session is still correct (#425).
+        self._ogs_mode_before.update(self._ogs_pending)
+        if self.reference.capture_mode and self._ogs_off():
+            self.info("opengolfsim", "The OpenGolfSim output is off in capture mode.")
+
+    def _ogs_refused(self, config: OpenGolfSimConfig) -> bool:
+        return config.enabled and self.reference.capture_mode
+
+    def _ogs_off(self) -> bool:
+        """Turn the OpenGolfSim output off (no wait on the network). True: it was on."""
+        bridge = self.opengolfsim
+        if bridge is None or not bridge.config.enabled:
+            return False
+        # As Disconnect: the device status tracker knows it, and the permission of a played
+        # session goes (issue #425).
+        self._set_opengolfsim(dataclasses.replace(bridge.config, enabled=False, send_played=False))
+        return True
+
+    def jsonl_mode(self, old: str, new: str) -> None:
+        """The ``settings`` event of a change of the mode (format section 6.2)."""
+        self._jsonl("settings", "app", "mode", old, new)
 
     # ------------------------------------------------------------------ milestone 4 commands
 
@@ -2438,6 +2582,8 @@ class Core:
         for item in self._drain():
             if isinstance(item, cmd.EditRecordAnnotations):
                 _refuse_after_end(item)
+            elif isinstance(item, _REFERENCE_CHANGES):
+                self.reference.refuse_after_end(item)
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
@@ -2492,6 +2638,7 @@ class Core:
                 self._calibration_jobs.close(max(0.0, deadline - time.monotonic()))
         # The changes of the image labels that came during the last steps (issue #339).
         self._end_drain(_EndStep.LAST)
+        self.reference.end()  # each change that still waits for its record is told
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -2961,6 +3108,12 @@ _END_INPUTS: dict[type, _EndInput] = {
     # The caller of a label change waits for the result (issues #406 and #339).
     cmd.EditRecordLabels: _EndInput(Core._edit_record_labels, _EndStep.LAST),
     cmd.EditRecordAnnotations: _EndInput(Core._edit_record_annotations, _EndStep.LAST),
+    # The mode and the reference data (issue #140): an entry of the user is not lost.
+    cmd.SetMode: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.SetReferenceSettings: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.EnterReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.UndoReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.EditRecordReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
     # Each shot gets its message, its status and its send event (issues #243 and #425).
     _OgsStatus: _EndInput(Core._on_ogs_status, _EndStep.OUTPUT),
     _OgsMessage: _EndInput(Core._on_ogs_message, _EndStep.OUTPUT),
@@ -2975,6 +3128,11 @@ _END_INPUTS: dict[type, _EndInput] = {
     # Only the movement check of a shot record (issue #411).
     JobDone: _EndInput(Core._on_end_job, _EndStep.CAPTURE, live_only=True),
 }
+
+#: The changes of the reference data (issue #140), and all the commands that get an answer also
+#: after the session end.
+_REFERENCE_CHANGES = (cmd.EnterReference, cmd.UndoReference, cmd.EditRecordReference)
+_LATE_COMMANDS = (cmd.EditRecordAnnotations, *_REFERENCE_CHANGES)
 
 
 def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:
