@@ -22,6 +22,8 @@ from ui_rig import UiRig, process_events, qapp
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.referencing import CAPTURE_ONLY_TEXT, NO_RECORD_TEXT, OUTPUT_OFF_TEXT
+from flopshot.output.opengolfsim import SendKind
+from flopshot.output.sendstate import LinkState, RecordSend, RecordSendState, SendAgain
 from flopshot.storage import reference as ref
 from flopshot.storage.reference import (
     MEASURED,
@@ -33,14 +35,18 @@ from flopshot.storage.reference import (
     State,
 )
 from flopshot.ui import fake, settings_window
-from flopshot.ui.app import AppOptions, start_opengolfsim
+from flopshot.ui import opengolfsim_again as again_module
+from flopshot.ui.app import AppOptions, ask_before_played_shots, start_opengolfsim
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import END_TEXT, ENDING_TEXT, NO_SESSION_TEXT
+from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
+from flopshot.ui.opengolfsim_settings import OgsSettings
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferenceField, ReferencePanel
 from flopshot.ui.reference_settings import ReferenceSettingsDialog, parse_fields
 from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.status import OPENGOLFSIM_OFF_TIP
 from flopshot.ui.stop_path import NO_SESSION_STOP_TEXT
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -1096,6 +1102,93 @@ def test_capture_mode_clears_connect_and_the_tab_tells_it(rig: UiRig) -> None:
     rig.emit(out.ModeChanged(3, "opengolfsim"))
     assert ogs_sent(rig) == [True]  # the user pushes Connect again
     window.close()
+
+
+def ogs_status(*sends: RecordSend, on: bool = True, **fields: Any) -> out.OpenGolfSimStatus:
+    link = LinkState.CONNECTED if on else LinkState.OFF
+    state = "connected" if on else "disabled"
+    return out.OpenGolfSimStatus(
+        1, on, on, "127.0.0.1", 4000, state, "", link=link, sends=sends, **fields
+    )
+
+
+def connected(rig: UiRig) -> OpenGolfSimControl:
+    """OpenGolfSim mode, and Connect. The port is not 3111, and nothing connects."""
+    rig.emit(out.ModeChanged(1, "opengolfsim"))
+    control = rig.window.opengolfsim
+    assert control.turn_on(OgsSettings(port=4000))
+    rig.clear_sent()
+    return control
+
+
+def test_the_badge_and_send_again_tell_the_mode_and_the_send_states_stay(rig: UiRig) -> None:
+    window, badge = rig.window, rig.window.status_row.opengolfsim_label
+    again = window.ogs_again_action
+    assert badge.text() == "OGS OFF" and OUTPUT_OFF_TEXT in badge.toolTip()
+    assert not again.isEnabled() and again.toolTip() == OUTPUT_OFF_TEXT
+    connected(rig)
+    shot(rig, 1)
+    sent = RecordSend(1, RecordSendState.SENT, kind=SendKind.SENT, again=SendAgain.CONFIRM)
+    rig.emit(ogs_status(sent, last_record=1))
+    assert badge.text() == "OGS OK" and again.isEnabled()
+    send_label = window.verdict_bar.send_label
+    assert send_label.text().startswith("OpenGolfSim: sent")
+    rig.emit(out.ModeChanged(2, "capture"), ogs_status(sent, on=False, last_record=1))
+    assert badge.text() == "OGS OFF" and OUTPUT_OFF_TEXT in badge.toolTip()
+    assert not again.isEnabled() and again.toolTip() == OUTPUT_OFF_TEXT
+    assert send_label.text().startswith("OpenGolfSim: sent")  # as after Disconnect
+    rig.emit(out.ModeChanged(3, "opengolfsim"))
+    assert OPENGOLFSIM_OFF_TIP in badge.toolTip() and again.toolTip() == again_module.OFF_TEXT
+
+
+def test_a_yes_to_send_again_after_a_change_to_capture_mode_sends_nothing(rig: UiRig) -> None:
+    control = connected(rig)
+    shot(rig, 1)
+    sent = RecordSend(1, RecordSendState.SENT, kind=SendKind.SENT, again=SendAgain.CONFIRM)
+    rig.emit(ogs_status(sent, last_record=1))
+    rig.clear_sent()
+
+    def ask(_parent: QWidget | None, _text: str) -> bool:
+        rig.emit(out.ModeChanged(2, "capture"))  # while the question is open
+        return True
+
+    control.again.ask = ask
+    assert not control.again.trigger()
+    assert rig.fake_app.commands == []
+
+
+@pytest.mark.parametrize("when", ["during the question", "after the answer"])
+def test_capture_mode_ends_the_permission_of_a_played_session(rig: UiRig, when: str) -> None:
+    during = when == "during the question"
+    asked: list[str] = []
+
+    def ask(text: str) -> bool:
+        asked.append(text)
+        if during and len(asked) == 1:
+            rig.emit(out.ModeChanged(2, "capture"))
+        return True
+
+    question = ask_before_played_shots(rig.window, ask)
+    assert question is not None
+    # The state of a played session in capture mode: no question, no command.
+    rig.emit(ogs_status(on=False, played_held=False))
+    assert asked == [] and ogs_sent(rig) == []
+    control = connected(rig)
+    rig.emit(ogs_status(played_held=True))
+    assert len(asked) == 1 and ogs_sent(rig) == ([] if during else [True])
+    if not during:
+        assert control.send_played
+        rig.emit(out.ModeChanged(2, "capture"))
+    assert not control.send_played and not control.wanted
+    rig.clear_sent()
+    control.set_options(OgsSettings(allow_estimated=False))
+    rig.emit(ogs_status(played_held=True))  # an old status
+    assert ogs_sent(rig) == [] and len(asked) == 1
+    # The next Connect in OpenGolfSim mode starts without the permission and asks again.
+    connected(rig)
+    assert not control.config().send_played
+    rig.emit(ogs_status(played_held=True))
+    assert len(asked) == 2
 
 
 # ---------------------------------------------------------------- the size of the window

@@ -19,7 +19,7 @@ from flopshot.core import outputs as out
 from flopshot.core import referencing
 from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core, finish_session
-from flopshot.output.integration import OpenGolfSimConfig
+from flopshot.output.integration import OpenGolfSimConfig, OpenGolfSimSnapshot
 from flopshot.storage import reference as ref
 from flopshot.storage.reference import MEASURED, Device, ReferenceSettings, ReferenceValue
 from flopshot.storage.session import Session
@@ -697,7 +697,12 @@ class FakeBridge:
         self.config = config
         self.configs.append(config)
 
-    def on_tee_gate(self, _gate: object) -> None: ...
+    def set_device_status(self, _decision: object) -> None: ...
+
+    def set_labels(self, _number: int, _labels: object) -> None: ...
+
+    def snapshot(self) -> OpenGolfSimSnapshot:
+        return OpenGolfSimSnapshot(self.config.enabled, False, "h", 1, "off", "")
 
     def __call__(self, _record: object) -> None: ...
 

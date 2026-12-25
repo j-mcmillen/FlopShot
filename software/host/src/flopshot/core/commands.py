@@ -249,6 +249,20 @@ class TestOpenGolfSim:
 
 
 @dataclass(frozen=True, slots=True)
+class SendOpenGolfSimAgain:
+    """Send a shot record to OpenGolfSim again (issue #425, docs/opengolfsim-output.md,
+    section 12). Only an action of the user makes this command: the app never sends it by
+    itself.
+
+    ``record``: the record number; None: the last shot record of the session.
+    ``confirmed``: the user answered the question for a shot that OpenGolfSim has or possibly
+    has (``SendAgain.CONFIRM``). Without it the bridge does not send such a record."""
+
+    record: int | None = None
+    confirmed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class SetSessionCalibrationState:
     """Enter or leave the session calibration state (closes the ball gate until absent)."""
 
@@ -362,6 +376,7 @@ Command = (
     | SetTeeWatch
     | SetOpenGolfSim
     | TestOpenGolfSim
+    | SendOpenGolfSimAgain
     | SetSessionCalibrationState
     | RunSessionCalibration
     | ReloadCameraCalibration
