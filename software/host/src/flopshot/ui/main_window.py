@@ -109,6 +109,8 @@ DEFAULT_SIZE = (1500, 1000)
 ROW_SPACING_PX = 3
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
+#: The shot data row for a record of the earlier part of a continued session (issue #428).
+EARLIER_TEXT = "before the continue: refer to the shot browser"
 END_TEXT = "End the session? The app sends stop to the controller."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
@@ -163,14 +165,19 @@ class MainWindow(QMainWindow):
         *,
         store: QSettings | None = None,
         data_root: Path | None = None,
+        offer_open_sessions: bool = False,
         log_dir: Path | None = None,
         parent: QWidget | None = None,
     ) -> None:
+        """``offer_open_sessions``: the start-session window offers to continue a session with
+        no end (issue #428). ``ui/app.py`` switches it on for a real controller only
+        (``AppOptions.offer_open_sessions``)."""
         super().__init__(parent)
         self.proxy = proxy
         self.prefs = prefs or Preferences()
         self.store = store
         self.data_root = data_root
+        self.offer_open_sessions = offer_open_sessions
         #: The folder of the app log (menu Help), or None: this app writes no log file.
         self.log_dir = log_dir
         #: The data of the app for the problem report. The start of the app can replace a
@@ -408,6 +415,7 @@ class MainWindow(QMainWindow):
         ev.disk_status.connect(self.status_row.set_disk)
         ev.message.connect(self.on_message)
         ev.session_counts.connect(self.session_row.set_counts)
+        ev.session_continued.connect(self.on_session_continued)
         ev.fault_raised.connect(self.on_fault_raised)
         ev.fault_cleared.connect(self.on_fault_cleared)
         ev.session_ended.connect(self.on_session_ended)
@@ -425,6 +433,7 @@ class MainWindow(QMainWindow):
         ev.mode_changed.connect(self.on_mode_changed)
         ev.reference_settings_changed.connect(self.on_reference_settings)
         ev.reference_changed.connect(self.on_reference_changed)
+        ev.reference_loaded.connect(self.on_reference_loaded)
         ev.reference_count.connect(self.session_row.set_reference_count)
         ev.dump_progress.connect(lambda event: self.record_seen(event.number))
         panel = self.reference_panel
@@ -809,6 +818,13 @@ class MainWindow(QMainWindow):
             self.reference_panel.set_status(text, "warning")
             self.messages.add("warning", "reference", text)
 
+    def on_reference_loaded(self, event: Any) -> None:
+        """A continued session: key D opens the last record of its earlier part, with the stored
+        values, until a new shot comes (as the report keys, which change this record)."""
+        if event.reference is not None:
+            self.references[event.number] = event.reference
+        self.record_seen(event.number)
+
     def on_reference_changed(self, event: Any) -> None:
         """The answer of the core to a change of the reference data (also of the browser)."""
         number, panel = event.number, self.reference_panel
@@ -897,7 +913,12 @@ class MainWindow(QMainWindow):
         if self.proxy.state != "none":
             self.messages.add("info", "", "A session is open. End it first.")
             return
-        dialog = SessionDialog(self.prefs, self.data_root, self, mode=self.new_session_mode)
+        root = None
+        if self.offer_open_sessions:
+            root = self.data_root if self.data_root is not None else default_data_root()
+        dialog = SessionDialog(
+            self.prefs, self.data_root, self, offer_root=root, mode=self.new_session_mode
+        )
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -924,8 +945,10 @@ class MainWindow(QMainWindow):
         if not self.proxy.start_session(params):
             self.messages.add("warning", "", "A session is open. End it first.")
             return False
+        self.clear_records()  # before the first event of the new session
         self.session_row.set_name(params.name)
-        self.messages.add("info", "", f"The session '{params.name}' starts. Wait.")
+        verb = "starts" if params.continue_folder is None else "continues"
+        self.messages.add("info", "", f"The session '{params.name}' {verb}. Wait.")
         self.update_session_state()
         return True
 
@@ -1042,7 +1065,6 @@ class MainWindow(QMainWindow):
 
     def on_app_started(self, event: Any) -> None:
         self.update_session_state()
-        self.clear_records()
         if event.ok:
             folder = f" Folder: {event.folder}." if event.folder else ""
             self.messages.add("info", "", f"{event.text}{folder} Push R to arm the strobe.")
@@ -1078,6 +1100,18 @@ class MainWindow(QMainWindow):
         self._entries.clear()
         self._no_open_until = 0
         self.hide_reference_panel()
+
+    def on_session_continued(self, event: Any) -> None:
+        """The last records of the earlier part go into the history (summaries only)."""
+        for record in event.records:
+            try:
+                self.history.add(RecordSummary.from_record(record))
+            except Exception:  # a record of the disk with strange values: the session continues
+                log.exception("history of record %s", getattr(record, "number", None))
+                continue
+            text = MISSED_TEXT if record.kind == "missed" else EARLIER_TEXT
+            self.shot_data[record.number] = no_data_entry(text)
+        self.messages.add("info", "app", event.text)
 
     def on_app_ended(self, event: Any) -> None:
         self.update_session_state()

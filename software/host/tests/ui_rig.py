@@ -67,7 +67,11 @@ class UiRig:
         self.factory = fake.FakeFactory(fail_start=fail_start)
         self.proxy = AppProxy(self.factory, autostart_timer=False)
         self.store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
-        self.window = MainWindow(self.proxy, Preferences(), store=self.store)
+        # Not the default data root: the start-session window examines its sessions (#428).
+        self.data_root = tmp_path / "data-root"
+        self.window = MainWindow(
+            self.proxy, Preferences(), store=self.store, data_root=self.data_root
+        )
         self.window.confirm = lambda text: True  # type: ignore[method-assign]
         self.window.show()
         self.window.activateWindow()

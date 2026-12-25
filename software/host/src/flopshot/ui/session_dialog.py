@@ -4,6 +4,10 @@ Name, players, current player, club list, current club, ball type, notes (locati
 setup, text), and at the right the mode of the session and the settings of the reference data
 (design 10.3, issue #140). ``session_params()`` gives the ``SessionParams`` of the core; ``clubs()``
 gives the club list of the session (a UI setting: keys 1 to 9, 0 and C use it).
+
+With ``offer_root``, the window shows the sessions of that data root that have no end
+(``ContinueOffer``, issue #428). "Continue the session" closes the window; ``session_params()``
+then gives the parameters that continue it, and the values of the form are not used.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from PySide6.QtWidgets import (
 from flopshot.core.app import SessionParams
 from flopshot.storage.model import SessionNotes
 from flopshot.ui import style
+from flopshot.ui.continue_offer import ContinueOffer
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.keys import BALL_TYPES
 from flopshot.ui.preferences import Preferences, split_list
@@ -44,6 +49,7 @@ class SessionDialog(QDialog):
         data_root: Path | None = None,
         parent: QWidget | None = None,
         *,
+        offer_root: Path | None = None,
         mode: str = "capture",
     ) -> None:
         """``mode``: the mode that the window shows first (``--opengolfsim``: OpenGolfSim
@@ -55,8 +61,20 @@ class SessionDialog(QDialog):
         outer.addStrut(MIN_WIDTH_PX)  # not setMinimumWidth: the texts can need more
         columns = QHBoxLayout()  # two columns: the window fits a 1366 x 768 screen
         outer.addLayout(columns)
+        left = QVBoxLayout()  # the offer and the form
+        columns.addLayout(left, 1)
+        self._prefs = prefs
+        self._continue_params: SessionParams | None = None
+        #: The sessions with no end, or None without ``offer_root``.
+        self.offer: ContinueOffer | None = None
+        if offer_root is not None:
+            self.offer = ContinueOffer(offer_root, self)
+            self.offer.continue_requested.connect(self._on_continue)
+            self.offer.changed.connect(self._on_offer_changed)
+            left.addWidget(self.offer)
         form = QFormLayout()
-        columns.addLayout(form, 1)
+        left.addLayout(form)
+        left.addStretch(1)
         self.name_edit = QLineEdit(prefs.name)
         self.players_edit = QLineEdit(", ".join(prefs.players))
         self.players_edit.setPlaceholderText("Names, separated by commas")
@@ -120,6 +138,7 @@ class SessionDialog(QDialog):
         self._fill_clubs(prefs.club)
         self.players_edit.textChanged.connect(lambda _t: self._fill_players(self.player()))
         self.clubs_edit.textChanged.connect(lambda _t: self._fill_clubs(self.club()))
+        self.name_edit.setFocus()
 
     # ------------------------------------------------------------------ values
 
@@ -168,7 +187,31 @@ class SessionDialog(QDialog):
             return
         self.accept()
 
+    def _on_offer_changed(self) -> None:
+        """The window gets the size for the offer. It must fit a 1366 x 768 screen."""
+        assert self.offer is not None
+        shown = not self.offer.isHidden()
+        self.text_edit.setFixedHeight(40 if shown else 70)
+        # The width comes from the layout: the offer has its minimum width in the left column.
+        # ``activate`` alone does nothing here: the layout is active already.
+        self.layout().invalidate()
+        self.layout().activate()
+        self.adjustSize()
+
+    def _on_continue(self, _folder: Path) -> None:
+        assert self.offer is not None
+        self._continue_params = self.offer.session_params()
+        if self._continue_params is not None:
+            self.accept()
+
+    def done(self, result: int) -> None:
+        if self.offer is not None:
+            self.offer.stop()
+        super().done(result)
+
     def session_params(self) -> SessionParams:
+        if self._continue_params is not None:
+            return self._continue_params
         notes = SessionNotes(
             location=self.location_edit.text().strip(),
             light=self.light_edit.text().strip(),
@@ -188,7 +231,9 @@ class SessionDialog(QDialog):
         )
 
     def preferences(self) -> Preferences:
-        """The values to keep for the next start."""
+        """The values to keep for the next start. A continued session does not change them."""
+        if self._continue_params is not None:
+            return self._prefs
         params = self.session_params()
         return Preferences(
             clubs=self.clubs(),

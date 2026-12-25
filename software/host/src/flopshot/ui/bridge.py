@@ -117,6 +117,8 @@ class UiEvents(QObject):
     disk_status = Signal(object)
     message = Signal(object)
     session_counts = Signal(object)
+    # A session that the app continues (issue #428): its last records, before its counts.
+    session_continued = Signal(object)
     controller_settings = Signal(object)
     fault_raised = Signal(object)
     fault_cleared = Signal(object)
@@ -143,6 +145,7 @@ class UiEvents(QObject):
     mode_changed = Signal(object)
     reference_settings_changed = Signal(object)
     reference_changed = Signal(object)
+    reference_loaded = Signal(object)
     reference_count = Signal(object)
 
 
@@ -162,6 +165,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "DiskStatusEvent": "disk_status",
     "Message": "message",
     "SessionCountsEvent": "session_counts",
+    "SessionContinued": "session_continued",
     "ControllerSettings": "controller_settings",
     "FaultRaised": "fault_raised",
     "FaultCleared": "fault_cleared",
@@ -179,6 +183,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "ModeChanged": "mode_changed",
     "ReferenceSettingsChanged": "reference_settings_changed",
     "ReferenceChanged": "reference_changed",
+    "ReferenceLoaded": "reference_loaded",
     "ReferenceCount": "reference_count",
 }
 

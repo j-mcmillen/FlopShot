@@ -3,7 +3,8 @@
 
 The reference data is the shot data of a second launch monitor (``flopshot.storage.reference``,
 shot record format section 5.10). The core never reads or writes ``reference.json``: each change
-is a command for the storage writer, in order with the records.
+is a command for the storage writer, in order with the records. One exception: at the start of a
+continued session (issue #428), ``publish`` reads the file of the last record.
 
 The manager keeps the newest expected ``Reference`` of each record that it changed in this run.
 It makes each command from this state and sets the new state at once. Thus two changes of one
@@ -27,7 +28,7 @@ import dataclasses
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
@@ -126,10 +127,14 @@ class _Change:
 
 
 class ReferenceManager:
-    def __init__(self, host: Core, writer: Callable[[], Any]) -> None:
-        """``writer``: gives the storage writer of the core."""
+    def __init__(
+        self, host: Core, writer: Callable[[], Any], earlier: Collection[int] = ()
+    ) -> None:
+        """``writer``: gives the storage writer of the core. ``earlier``: the records of the
+        earlier part of a continued session."""
         self.host = host
         self._writer = writer
+        self._earlier = frozenset(earlier)
         info = host.session.info
         self.mode, problem = ref.session_mode(info.extra.get("settings"))
         #: ``settings.reference`` of the session: the device, the ball type and the units.
@@ -151,15 +156,31 @@ class ReferenceManager:
 
     def publish(self) -> None:
         """The start of the core: the mode, the settings and the count for the windows. A
-        writer task counts the records of a session that the app opened again."""
+        writer task counts the records of a session that the app opened again. A continued
+        session also gives the reference data of its last record."""
         now = self.host.now_ns()
         for text in self._problems:
             self.host.warn(SOURCE, f"session.json: {text}")
         self.host.emit(out.ModeChanged(now, self.mode))
         self.host.emit(out.ReferenceSettingsChanged(now, self.settings))
+        if self._earlier:
+            self._load_last(max(self._earlier))
         self._emit_count()
         folder = self.host.session.folder
         self.host.write_task(COUNT_TASK, lambda: count_on_disk(folder))
+
+    def _load_last(self, number: int) -> None:
+        """The start of a continued session, before the core thread runs. The app has the lock of
+        the session, and the writer has no change of a ``reference.json`` yet."""
+        entry, reference = self.host.labels.get(number), None
+        if entry is None:
+            return
+        try:
+            folder = names.record_path(self.host.session.folder, number, entry.kind)
+            reference = self._states[number] = ref.read_reference(folder).reference
+        except (OSError, FormatError) as exc:  # the count task gives the warning
+            log.warning("reference data of record %d not read: %s", number, exc)
+        self.host.emit(out.ReferenceLoaded(self.host.now_ns(), number, reference))
 
     # ------------------------------------------------------------------ commands
 
@@ -406,9 +427,12 @@ class ReferenceManager:
 
     def _known(self, number: int) -> Reference | None:
         """The state of the record as the core knows it, or None. A record of this run starts
-        without reference data."""
+        without reference data. A record of the earlier part of a continued session can have
+        reference data: the file tells it."""
         if number in self._states:
             return self._states[number]
+        if number in self._earlier:
+            return None
         return ref.EMPTY if self.host.labels.get(number) is not None else None
 
     def _change(self, change: _Change) -> None:

@@ -561,7 +561,8 @@ def test_the_count_also_after_the_app_opens_the_session_again(rig: Rig) -> None:
     assert (count.with_data, count.records) == (2, 3)
     assert any("record 2" in e.text for e in events if isinstance(e, out.Message))
     assert core.reference.settings.auto_open and core.reference.settings.ball == "rpt"
-    # The last record of the earlier run is not a record of this run (as the report keys).
+    # This core did not get the records of the earlier part (``Core(earlier=...)``, as the app
+    # gives them: test_core_continue_reference.py): it knows no last record.
     core.handle(cmd.EnterReference(None))
     assert events[-1].text == referencing.NO_RECORD_TEXT
 

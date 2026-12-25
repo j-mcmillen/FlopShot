@@ -124,7 +124,7 @@ If you move the folder of the repository, do `uv sync` and make the shortcut aga
 | Part | Contents |
 | --- | --- |
 | Status row | The controller (with the firmware version), camera A and camera B (with the mode), the arm state (with the time that remains), the time that remains for automatic extensions, the free disk space, and the link to OpenGolfSim (OGS, section "OpenGolfSim in the app"). Each "Connect" button connects the controller or a camera again. |
-| Session row | The session name, the mode ("Capture" or "OpenGolfSim"), in capture mode the records with reference data ("reference 12 of 41"), and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm, the reason. A new session starts with zero counts and an empty window. |
+| Session row | The session name, the mode ("Capture" or "OpenGolfSim"), in capture mode the records with reference data ("reference 12 of 41"), and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm, the reason. A new session starts with zero counts and an empty window. A continued session starts with its earlier counts and its last 10 records. |
 | Verdict bar | PASS (green), FAIL (red) or MISSED (orange), the record number, the trigger source, the time, the club, the ball type, the player and the reports, and if the shot went to OpenGolfSim. During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
 | Shot data | The shot data of the record that the window shows, from the live analysis: the ball speed (BALL), the vertical launch angle (VLA), the horizontal launch angle (HLA), the club speed (CLUB) and the spin rate (SPIN). Each number is large. A speed shows in mph, with the value in m/s next to it (the files keep m/s). `R` or `L` after the HLA is the side of the target line. Below each number: "measured" or "estimated", and "low confidence" when the confidence is below 0.8. An estimated number is orange and italic. A value with a low confidence has a broken orange border. A value that the analysis did not give shows "-". A record without any value shows no tiles: the reason uses the width of the row. At the left: "Shot data: ok", "Shot data: partial" (with "one camera (a)" for a result from one camera), "Shot data: failed" or "No shot data", and below it the record number with the calibration and the time of the calculation, or with the reason. "Shot data: analysis..." shows while the analysis of the record runs. A missed-shot record has no shot data. With `--no-live-analysis` the row shows "No shot data". In a narrow window the unit, the m/s text and the marks become shorter first ("..."). The tooltip of a value gives its full text and its method. |
 | Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record. The note field: type a note for the last record, then push Enter. |
@@ -251,6 +251,19 @@ The tab "Labels" is the labelling view (task V9-T2): mark the ball images and th
 ### Fault
 
 If the firmware reports a fault of the strobe, a red window opens over the main window. It shows the text of the firmware. If the text tells you to disconnect the power supply, the window shows this instruction first, and the title says that the emitters can still be on. Do it immediately. The app does not arm the strobe until you close the window. Esc, Space and Enter do not close this window: click its button. Do the steps of the fault text before you arm again. If the text tells you to restart the controller, restart it first.
+
+### Continue a session after a crash
+
+If the app stopped before the end of a session, the start-session window shows the session in "Sessions with no end". There is no such offer when the app runs with `--sim` or `--play`.
+
+1. Select the session. The text below the list tells if its last session calibration can be used.
+2. Push "Continue the session". The session continues in the same folder, with the next record number, and with the club, the ball type and the player of its last record.
+3. If the unit moved, or if the text tells it, do the session calibration again.
+4. Push R to arm the strobe.
+
+The session continues in its own mode and with its own settings of the reference data. The mode and the settings in the start-session window apply only to a new session. The option `--opengolfsim` does not change the mode. If the session is in capture mode, the OpenGolfSim output stays off. To use the output, select OpenGolfSim mode in the menu "Session", "Mode", then push Connect. The reference data that you saved before the crash stays. A typed text that you did not save is lost.
+
+"End the session" asks a question first, then writes the end of the session with the time of its last event or of its last record (the later one). The records stay. If you do nothing, the session stays in the list. When the offer is shown, the start-session window completes the records that only waited for their rename, and the shot browser shows them.
 
 ### End the session
 
@@ -629,7 +642,7 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 
 - Do not put the data root in a folder that OneDrive (or a different sync program) synchronises. For example, do not use `Documents` or `Desktop` if OneDrive backs them up. The sync program opens the new files, and Windows then refuses the rename of the record folders.
 - Use a data root path of 150 characters or less. The app shows a warning for a longer path, because Windows can refuse long file paths.
-- The app writes each new record into a folder with the extension `.partial`. When all the files are complete, the app renames the folder. Do not open or change the files in a `.partial` folder. If Windows refuses the rename, the app shows a warning with the record and the cause, continues with the next shots and tries the rename again, at least each second. The shot data of this shot comes after the rename. A message tells when the rename is done. When the app opens the session again, it completes the `.partial` folders that have a complete `shot.json` or `missed.json`.
+- The app writes each new record into a folder with the extension `.partial`. When all the files are complete, the app renames the folder. Do not open or change the files in a `.partial` folder. If Windows refuses the rename, the app shows a warning with the record and the cause, continues with the next shots and tries the rename again, at least each second. The shot data of this shot comes after the rename. A message tells when the rename is done. When the start-session window looks for the sessions with no end, and when the app opens the session again, the app completes the `.partial` folders that have a complete `shot.json` or `missed.json`.
 - An open session has a lock (`session.lock`). A second app cannot open the same session.
 - The app gives the record number when the record starts. It does not use a number again. Thus a gap in the numbers is possible.
 - Do not change the files of a record. Only the app changes `labels.json`.
@@ -1170,12 +1183,13 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--play-calibration N` | With `--play`: make N calibration frames for the test cameras (section "Play a synthetic session") |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--name NAME` | The session name (default `record`) |
+| `--continue FOLDER` | Continue the session in this folder that has no end (after a crash). A session that has an end gives an error and the return code 1, and no file changes. `--name` and `--data-root` are not used. Not with `--play`. |
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
 | `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger` needs the hardware trigger of the controller. |
 | `--seconds S` | End the session after S seconds |
-| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. With `--play` it sends the shots only with `--opengolfsim-send-played`. To send recorded shots, use `flopshot-opengolfsim-send`. |
+| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. With `--play` it sends the shots only with `--opengolfsim-send-played`. With `--continue` it sends the shots only if the session is in OpenGolfSim mode; for a session in capture mode a warning tells that the output stays off. To change the mode, continue the session with `flopshot`. To send recorded shots, use `flopshot-opengolfsim-send`. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port. Default: `127.0.0.1` and `3111`. A bad value gives an argument error. |
 | `--opengolfsim-send-played` | With `--play` and `--opengolfsim`: also send the shots of the played session. **OpenGolfSim then plays each synthetic shot as a real shot**: use the practice range. Without this option the tool gives a warning at the start and does not send the played shots. Without `--opengolfsim`, this option gives an argument error. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis") |

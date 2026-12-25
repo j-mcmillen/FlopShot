@@ -130,6 +130,21 @@ The real cameras (OpenCV camera layer, `flopshot/cameras/opencv_layer.py`; statu
 - At the start, the app records the UTC time and the `perf_counter_ns()` value together. It uses them to change each time to UTC for the files.
 - The link measures the relation between the controller clock and the app clock (controller link, section 7.2) each 10 s. The core uses the newest measurement.
 
+### 5.2 Sleep of the computer (issue #428)
+
+A player gives no keyboard input for a long time, so the computer can go to sleep during a session. The module `flopshot.core.power` has two parts for this:
+
+- **The request against the sleep** (`SleepBlock`). On Windows it calls `SetThreadExecutionState` with `ES_CONTINUOUS`, `ES_SYSTEM_REQUIRED` and `ES_DISPLAY_REQUIRED`. The app holds the request from the start of the session to its end and releases it on each exit path. The request is for one thread, so one own thread sets it, lives while it is held, and clears it. If the process ends with no release, Windows drops the request. The request is for the system and for the display (owner decision of 25 December 2026): a player looks at the picture of the simulator and gives no input for a long time, so the display stays on also. It does not prevent a sleep that the user starts (the lid, the power button, the menu). If the system refuses the request, the session continues and a warning tells the reason.
+- **The wake watch** (`WakeWatch`). A thread makes a step each 1 s and compares the time between two steps on the monotonic clock and on the wall clock. If one of them shows more than 10 s, the computer probably slept, and the app asks for a new measurement of the clock relation of the controller. With a closed port the request does nothing: the next connect measures the relation. A large forward correction of the system time looks the same. The result is only one more measurement. The app also shows a warning with the length of the stop. The warning is only in the window: no file of the session tells it.
+
+On Linux and macOS the app does not make a request. A message of the level "info" at each session start tells the user to switch the sleep off in the settings of the system (it is not a warning: it is not a fault of the session). The wake watch operates on each platform.
+
+The session wiring (`CaptureApp`, `core/app.py`) holds the request as the last step of the session start, when all the parts run. It releases the request as the last step of the session end, after the last writes of the session and after the stop of the link and of the cameras, also when a step of the end failed or was interrupted. A start that fails releases it also. The wake watch starts after the request and stops before the link. In the process of the tests, each `CaptureApp` gets a simulated system call (`tests/conftest.py`). The runner processes that `tests/test_runner.py` starts make the real call on Windows; the request ends at the latest with the process.
+
+After a sleep, the UTC anchor of section 5.1 does not change. On Windows `perf_counter_ns()` continues during the sleep, so the anchor stays correct, apart from the drift between the two clocks. On Linux it does not continue: after a sleep, the UTC times of the files are too early by the time of the sleep.
+
+Not verified on Windows: that the request prevents the sleep, that a real sleep gives a call of the wake watch, and that `perf_counter_ns()` continues during the sleep (the documents of Windows tell it). Also not verified: if OpenGolfSim prevents the sleep already. The tests that examine the request and the wake use a simulated system call and simulated clocks.
+
 ## 6. Threads
 
 | Thread | Work | Must not |
@@ -576,9 +591,9 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the reference data, the images, the checks and the radar data of the last session do not stay.
+The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the reference data, the images, the checks and the radar data of the last session do not stay. A session that the app continues starts with the counts and with the last 10 records (in the history) of its earlier part (section 10.2). The start-session window offers to continue a session only when the app runs with a controller (`--port` or `--tcp`). With `--sim` or `--play` there is no offer, and the app does not examine the data root: simulated shots must not go into a session of real shots, and a played session is always a new session.
 
-After the session name, the session row gives the mode of the session: "Capture" or "OpenGolfSim" (section 10.3). The tooltip gives the full name. In capture mode it also gives the count of the reference data, for example "reference 12 of 41": the records with reference data (values or "no reading") of all the complete records of the session. This count includes the records of an earlier run when the app opens a session again.
+After the session name, the session row gives the mode of the session: "Capture" or "OpenGolfSim" (section 10.3). The tooltip gives the full name. In capture mode it also gives the count of the reference data, for example "reference 12 of 41": the records with reference data (values or "no reading") of all the complete records of the session. For a session that the app continues (section 10.2), this count includes the records of its earlier part.
 
     +----------------------------------------------------------------------------+
     | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | 80 GB | NO BALL |ARMED|
@@ -663,7 +678,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Window | Contents |
 | --- | --- |
 | Connection | Only at the start of the app without `--sim`, `--port` and `--tcp` (section 5): the controller (simulated, serial port or TCP), camera A, camera B and the camera mode. The stored connection is selected. Refer to the list below. |
-| Start session | Name, players, current club, ball type, notes (location, light, setup). At the right: the mode of the session and the settings of the reference data (section 10.3). |
+| Start session | Name, players, current club, ball type, notes (location, light, setup). At the right: the mode of the session and the settings of the reference data (section 10.3). When the data root has sessions with no end: the offer to continue one of them (not with `--sim` or `--play`). Refer to "A session with no end" below. |
 | Reference data settings | The menu "Session", "Reference data settings...": the settings of the reference data of the running session, with the same fields as the start-session window. The window does not block the other windows. "Save" sends `SetReferenceSettings`. The settings apply to the next entries; the stored values do not change. A text that the user typed in the reference panel stays when its field stays. If the unit of a typed text changed, a message tells the user to check the typed values. If the field of a typed text goes, a message gives the text. |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
@@ -684,6 +699,37 @@ The connection page (issue #422, `ui/connection_page.py`):
 - Camera mode: Stream (no watch frames, thus no tee watcher and no session calibration) or Trigger (the controller triggers the cameras).
 - With "Simulator", the cameras and the camera mode are not enabled. The page keeps their selection.
 - Connect is the default button. It examines the selection: an error shows a text and the page stays open. The page opens no port, sends nothing to the controller and never arms.
+
+**A session with no end** (issue #428). After a crash, the app can continue the session ([shot record format](shot-record-format.md), section 6.1). The offer is a widget of its own (`ui/continue_offer.py`, `ContinueOffer`): the data root goes in, the folder of the selected session comes out. The start-session window shows it, but not when the app runs with the simulated controller (`--sim`) or with a played session (`--play`): section 10.1.
+
+- The widget examines the data root in a worker thread. It completes the `.partial` records of each session with no end, then shows these sessions, the newest first: the start time, the number of records and of records that are not complete, then the name. A long name is shortened, and the tooltip has the full name. It does not show a session that an app has open. A damaged session folder gives a line in the log and is not shown. Without such a session the widget is hidden.
+- "Continue the session" starts the session on the same path as a new session, with `SessionParams.continue_folder`. The values of the form are not used and not stored.
+- "End the session" asks a question first (it gives the session name; the default answer is "No"). Then it writes the end of the session: `end_utc` is the time of its last event or of its last record (the later one). The app does not end a session without this action.
+- For the selected session, the widget tells if the last session calibration can be used (`core/calibration.py`, `check_session_calibration`). The core gives the same text as a message after the start. It gives no such message when it can read no session calibration of the session. The text does not stop the continue.
+
+| The last session calibration | What the app tells |
+| --- | --- |
+| There is none | "This session has no session calibration." |
+| Its result file cannot be read | Do it again. An older one does not apply. |
+| It failed | Do it again. An older one does not apply ([vision design](vision-design.md), section 11.1). |
+| A movement of the unit after it is recorded (`movement.json` of a record) | Do it again. The state "moved" stays after the continue. |
+| Its camera calibration cannot be read, or another camera calibration is active now | Do it again |
+| All other cases | Its time, that no movement of the unit is recorded for it, and the limits below. There is no limit for the age. |
+
+The limits of this check: only a record gets a file with its movement check. A movement that the app found on the watch frames, between two shots, is only in memory, so after a crash the app does not know it. The app also cannot know if the unit moved while the app was off. After the continue, the app does the movement check on the watch frames again with the same reference images, but this check does not find each movement. If the unit moved, the user does the session calibration again. The text tells all this.
+
+What a continued session has again from its earlier part: the record numbers, the counts of the session row, the last 10 records in the history (their summaries, not their images), the labels of the last records (a report key changes the last record, also before the first new shot), the current club, ball type and player (those of the last record), the players, the arm time, the settings of the tee watcher, the session calibration with its reference images and its state, and the number of the controller start-up. The strobe is not armed: the user pushes Ready.
+
+The mode and the reference data of a continued session (issue #140):
+
+- The mode is the mode of its `session.json`, and the settings of the reference data are those of its `settings.reference`. The mode and the settings that the start-session window shows are for a new session only. The option `--opengolfsim` and the stored settings of the app do not change them either. Section 10.3 gives the effect on the OpenGolfSim output.
+- The records of the earlier part keep their `reference.json`, and the count of the session row includes them. Until the first new shot, the last record of the earlier part is also the last record for the reference panel: key D opens the panel with its stored values. For the other records of the earlier part, use the shot browser.
+- A text of the reference panel that was not saved before the crash is lost. The panel starts hidden and empty.
+
+The core tells the user about these differences, and does not change them:
+
+- The controller has other settings than in the earlier part (for example after a power failure). The app does not send the earlier settings.
+- Camera A or camera B is not the camera of the earlier part.
 
 The tabs of the settings window:
 
@@ -816,7 +862,7 @@ Rules:
 - When the mode becomes capture mode, the core turns the OpenGolfSim output off. While the mode is capture mode, the core refuses `SetOpenGolfSim` with the output on, and a message tells the reason. Thus a capture session does not send shots into a round of the simulator. The core also refuses "Send the last shot again" in capture mode. The tooltip of the OpenGolfSim badge and of this action tells the mode. [OpenGolfSim shot output](opengolfsim-output.md), section 9 ("Mode"), gives the effect of the mode on each part of the output.
 - A session that starts in capture mode, and a change to capture mode, clear the wish "output on" of the run (section 10.2). The app then sends no `SetOpenGolfSim` with the output on. A Connect of an earlier session does not apply after that. (With the option `--opengolfsim`, the next new session in OpenGolfSim mode turns the output on again: the rule above.)
 - When the mode of an open session becomes OpenGolfSim mode, the output does not start automatically. The user pushes Connect, also if the output was on before.
-- When the app opens a session again, it uses the mode in the file, also with the option `--opengolfsim`. A session without `settings.mode` is in capture mode: the output stays off. If the user asked for the output (the option, or Connect before in this run), a message tells the reason and where to change the mode (menu "Session", "Mode"). For a session with `"opengolfsim"` in the file, the rules of a new session in OpenGolfSim mode apply.
+- When the app continues a session with no end (section 10.2), it uses the mode in the file, also with the option `--opengolfsim`, and it does not write the mode. A session without `settings.mode` is in capture mode: the output stays off. If the user asked for the output (the option, or Connect before in this run), a message tells the reason and where to change the mode (menu "Session", "Mode"). For a session with `"opengolfsim"` in the file, the rules of a new session in OpenGolfSim mode apply.
 - The mode does not change the arm rules and the safety rules of section 9. No record is lost in one of the two modes.
 
 The settings of the reference data are also settings of the session (`settings.reference`): the device, its position, the ball type of the device, the units, the sequence of the fields, and the automatic open of the panel. Each change of the reference data goes through the queue of the storage writer (`StorageWriter.submit_reference_command`). The reference data has its own history and its own undo. "Undo the last label" of the main window does not change it. The analysis does not read it.
@@ -836,7 +882,7 @@ The entry in the reference panel:
 - **Esc** is Stop (section 11). It saves nothing. A typed text stays for the same record: push D to continue. After Stop there is no automatic open for a record that was there before the Stop, also not for the record of a shot that was in work at the Stop and that is complete later. Thus R operates. The next shot opens the panel again.
 - **The end of the session** does not save a typed text. The question at the end of the session (and at the close of the window) names the record and the text that is not saved. After the end, a message names them again. The same message comes when the mode changes to OpenGolfSim mode. Esc and the Stop button have no question.
 
-The commands of the core: `SetMode`, `SetReferenceSettings`, `EnterReference` (values or "no reading"), `UndoReference` and `EditRecordReference` (the shot browser). They never arm, never extend the arm and never send `stop`. The keys D, Ctrl+D, Enter (a save) and Ctrl+Z, the buttons of the panel and a click on a field send user activity first, as each key of the main window (sections 9.1 and 11): it can extend a normal arm that runs, and it never arms. A letter or a number in a field, Tab, an Enter with all the fields empty, the automatic open and Esc send no user activity. The events: `ModeChanged`, `ReferenceSettingsChanged`, `ReferenceChanged` and `ReferenceCount`.
+The commands of the core: `SetMode`, `SetReferenceSettings`, `EnterReference` (values or "no reading"), `UndoReference` and `EditRecordReference` (the shot browser). They never arm, never extend the arm and never send `stop`. The keys D, Ctrl+D, Enter (a save) and Ctrl+Z, the buttons of the panel and a click on a field send user activity first, as each key of the main window (sections 9.1 and 11): it can extend a normal arm that runs, and it never arms. A letter or a number in a field, Tab, an Enter with all the fields empty, the automatic open and Esc send no user activity. The events: `ModeChanged`, `ReferenceSettingsChanged`, `ReferenceChanged`, `ReferenceLoaded` (only at the start of a continued session: the reference data of its last record) and `ReferenceCount`.
 
 - The core keeps the newest state of each record that it changed. Thus two changes in a short time are both written, in sequence.
 - An entry for a record that waits for its frames (or for its dump) waits too. The core gives it to the storage writer directly after the record. If the record is not written, the app tells the user that the entry is lost.
@@ -954,6 +1000,7 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Camera exposure cannot be set or read for the flash sequence, or `exposure_unit` is unknown | Shows one warning until flash settings change or the camera connects again, without looping. Does not block the arm. |
 | User requests a camera exposure below the minimum for the flash sequence | Refuses the command, shows an error message with the minimum, and refreshes the camera controls in the window. |
+| Crash of the app or a power failure during a session | The next start-session window completes the `.partial` records and offers to continue the session (section 10.2). Not with `--sim` or `--play`: then there is no offer and no completion. |
 | Error in the app | Writes it to the app log (section 12.1) and to `events.jsonl`. Shows it. The capture continues if possible. |
 | Unexpected error (an exception that no code of the app catches) | Writes it to the app log with the traceback (section 12.1). An exception in a Qt slot or in a Qt event handler does not stop the app. |
 | Crash of the process (for example in a library) | The fault file of the run has the stack of each Python thread (section 12.1). |
