@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -218,8 +218,11 @@ class ConflictError(RuntimeError):
 
 
 def has_data(reference: Reference | None) -> bool:
-    """True if the record has values or the mark "no reading"."""
-    return reference is not None and reference.state.reading in (VALUES, NO_READING)
+    """True if the record has one value or more, or the mark "no reading"."""
+    if reference is None:
+        return False
+    state = reference.state
+    return state.reading == NO_READING or (state.reading == VALUES and bool(state.values))
 
 
 # ---------------------------------------------------------------- reading
@@ -237,13 +240,21 @@ def read_reference(record_dir: Path) -> ReadResult:
     """Read the file of a record. An absent file gives ``EMPTY`` and no problem.
 
     A file that is not JSON, of another format or of a later format version, with an unknown
-    ``reading``, or with a damaged ``values`` or ``history``, gives ``FormatError``: a write must
-    not replace such a file. Another bad field gives a problem: it is ignored and kept for the
-    next write.
+    ``reading``, with a damaged ``values`` or ``history``, or with too many levels, gives
+    ``FormatError``: a write must not replace such a file. Another bad field gives a problem: it
+    is ignored and kept for the next write. An unknown ``source`` (of the data or of a history
+    entry) and a bad time of a history entry give a problem and stay as they are.
     """
     path = Path(record_dir) / REFERENCE_FILE
     if not path.exists():
         return ReadResult(EMPTY, False, ())
+    try:
+        return _read_file(path)
+    except RecursionError as exc:
+        raise FormatError(f"{path.name}: the file has too many levels") from exc
+
+
+def _read_file(path: Path) -> ReadResult:
     data = read_format_json(
         path, FORMAT, FORMAT_VERSION, error=FormatError, texts=_TEXTS, where=path.name
     )
@@ -253,8 +264,10 @@ def read_reference(record_dir: Path) -> ReadResult:
     raw_history = data.get("history", [])
     if not isinstance(raw_history, list):
         raise FormatError(f"{path.name}: 'history' is not a list")
-    history = tuple(_parse_entry(raw, n, path.name) for n, raw in enumerate(raw_history, 1))
-    if history and _plain(history[-1].new) != state:
+    history = tuple(
+        _parse_entry(raw, n, path.name, problems) for n, raw in enumerate(raw_history, 1)
+    )
+    if history and not _same_data(history[-1].new, state):
         problems.append("the last history entry does not agree with the data; the data is used")
     elif not history and state != NO_DATA:
         problems.append("the data has no history entry")
@@ -262,8 +275,9 @@ def read_reference(record_dir: Path) -> ReadResult:
     return ReadResult(Reference(state, history, extra), True, tuple(problems))
 
 
-def _parse_entry(raw: Any, number: int, where: str) -> HistoryEntry:
-    where = f"{where}: history entry {number}"
+def _parse_entry(raw: Any, number: int, where: str, problems: list[str]) -> HistoryEntry:
+    name = f"history entry {number}"
+    where = f"{where}: {name}"
     if not isinstance(raw, Mapping):
         raise FormatError(f"{where} is damaged")
     utc, source, old, new = (raw.get(k) for k in ("utc", "source", "old", "new"))
@@ -274,6 +288,10 @@ def _parse_entry(raw: Any, number: int, where: str) -> HistoryEntry:
         or not (old is None or isinstance(old, Mapping))
     ):
         raise FormatError(f"{where} is damaged")
+    if not _is_time(utc):
+        problems.append(f"{name}: utc {utc!r} is not a time")
+    if source not in HISTORY_SOURCES:
+        problems.append(f"{name}: source {source!r} is not known")
 
     def state(data: Mapping[str, Any]) -> State:
         # The problems of an old state are not for the user.
@@ -304,9 +322,18 @@ def _parse_state(data: Mapping[str, Any], where: str, problems: list[str]) -> St
             bad(name, "not a text")
             value = None
         texts[name] = value
+    source, entry_utc = texts["source"], texts["entry_utc"]
+    if source is not None and source not in SOURCES:
+        # Not ignored: a later version can add a source (format section 10).
+        problems.append(f"source {source!r} is not known")
+    if entry_utc is not None and not _is_time(entry_utc):
+        bad("entry_utc", "not a time")
+        entry_utc = None
     match = data.get("match")
     if match is not None:
         text = _match_problem(match)
+        if text is None and source != "import":
+            text = "only for the source 'import'"
         if text:
             bad("match", text)
             match = None
@@ -330,10 +357,12 @@ def _parse_state(data: Mapping[str, Any], where: str, problems: list[str]) -> St
             values[key] = value
     if bad_values:
         ignored["values"] = bad_values
+    if reading == VALUES and not values:
+        problems.append("the reading is 'values', but there is no value")
     return State(
         reading,
-        texts["source"],
-        texts["entry_utc"],
+        source,
+        entry_utc,
         device,
         texts["ball"],
         match,
@@ -424,10 +453,11 @@ def set_values(
 
     ``values`` must have one or more fields (else use ``set_no_reading`` or ``clear``).
     ``history_source``: the source of the history entry (default: ``source``). ``match``: only
-    for the source ``"import"``. ``ValueError`` for a bad value. A value that is equal to the
-    value in ``reference`` is always accepted, thus a value with a unit that this app does not
-    know can stay. The unknown fields of the file are kept: a field key that this app does not
-    know, and the unknown JSON fields of a value that did not change.
+    for the source ``"import"``. ``ValueError`` for a bad value, also in the free fields of
+    ``match``, of a value and of the device (the file must give back the same content). A value
+    that is equal to the value in ``reference`` is always accepted, thus a value with a unit that
+    this app does not know can stay. The unknown fields of the file are kept: a field key that
+    this app does not know, and the unknown JSON fields of a value that did not change.
     """
     if not values:
         raise ValueError("no value: use set_no_reading or clear")
@@ -440,16 +470,19 @@ def set_values(
     old = reference.state.values
     new: dict[str, ReferenceValue] = {}
     for key, value in values.items():
+        if not isinstance(key, str):
+            raise ValueError(f"the field key {key!r} is not a text")
         before = old.get(key)
+        extra = _checked_extra(value.extra, _VALUE_KNOWN, key)
         if before is not None and dataclasses.replace(before, extra=value.extra) == value:
-            new[key] = value if value.extra else before
+            new[key] = dataclasses.replace(before, extra=extra) if extra else before
             continue
         _check_value(key, value)
-        new[key] = dataclasses.replace(value, extra=_json_copy(value.extra))
+        new[key] = dataclasses.replace(value, extra=extra)
     for key, value in old.items():
         if key not in FIELDS:
             new.setdefault(key, value)
-    state = State(VALUES, source, utc, device, ball, _json_copy(match), new)
+    state = State(VALUES, source, utc, device, ball, _checked_json(match, "match"), new)
     return _entry_command(reference, state, utc, history_source or source)
 
 
@@ -479,14 +512,14 @@ def undo(reference: Reference, *, utc: str, history_source: str) -> Command:
     if not reference.history:
         raise LookupError("there is no change of the reference data to undo")
     last = reference.history[-1]
-    if _plain(last.new) != reference.state:
+    if not _same_data(last.new, reference.state):
         raise ConflictError("undo: the last history entry does not agree with the data")
     return _command(reference, _plain(last.old or NO_DATA), utc, history_source)
 
 
 def can_undo(reference: Reference) -> bool:
     """True if ``undo`` gives a command."""
-    return bool(reference.history) and _plain(reference.history[-1].new) == reference.state
+    return bool(reference.history) and _same_data(reference.history[-1].new, reference.state)
 
 
 def _entry_command(reference: Reference, state: State, utc: str, history_source: str) -> Command:
@@ -496,10 +529,8 @@ def _entry_command(reference: Reference, state: State, utc: str, history_source:
     if state.ball is not None and not isinstance(state.ball, str):
         raise ValueError("ball must be text or None")
     _check_device(state.device)
-    state = dataclasses.replace(
-        state,
-        device=dataclasses.replace(state.device, extra=_json_copy(state.device.extra)),
-    )
+    extra = _checked_extra(state.device.extra, _DEVICE_FIELDS, "device")
+    state = dataclasses.replace(state, device=dataclasses.replace(state.device, extra=extra))
     if dataclasses.replace(state, entry_utc=reference.state.entry_utc) == reference.state:
         state = reference.state
     return _command(reference, state, utc, history_source)
@@ -528,6 +559,33 @@ def _check_value(key: str, value: ReferenceValue) -> None:
     spec = FIELDS.get(key)
     if spec is not None and value.unit not in _FACTORS[spec.group]:
         raise ValueError(f"{key}: the unit {value.unit!r} is not known")
+    if spec is not None and spec.group == "text" and not str(value.value).strip():
+        raise ValueError(f"{key}: the text is empty")
+
+
+def _checked_extra(extra: Mapping[str, Any], known: Collection[str], where: str) -> dict[str, Any]:
+    """A copy of the free fields of an object, for the file."""
+    for name in extra:
+        if name in known:
+            raise ValueError(f"{where}: {name!r} is not a free field")
+    return _checked_json(extra, where)
+
+
+def _checked_json(value: Any, where: str) -> Any:
+    """A copy with only the types of JSON. ``ValueError`` for a value that the file cannot give
+    back without a change: a number that is not finite, a key that is not text, another type."""
+    if isinstance(value, Mapping):
+        for key in value:
+            if not isinstance(key, str):
+                raise ValueError(f"{where}: the key {key!r} is not a text")
+        return {k: _checked_json(v, f"{where}.{k}") for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_checked_json(v, where) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{where}: {value} is not a finite number")
+    if value is not None and not isinstance(value, str | int | float):
+        raise ValueError(f"{where}: a {type(value).__name__} is not a JSON value")
+    return value
 
 
 # ---------------------------------------------------------------- applying and writing
@@ -724,6 +782,11 @@ class ReferenceSettings:
     offset of the device from the target line, positive right, seen from behind the ball.
     None: not known. ``extra`` keeps the unknown fields, also those of ``position`` and
     ``units`` (as objects with these names).
+
+    ``ignored``: the values of ``units`` and the list ``fields`` of the file that have a unit or
+    a field key that this version does not know. ``reference_settings_to_json`` writes them
+    again. A change of that unit or of ``fields`` removes them. Not for use. Make a changed copy
+    with ``dataclasses.replace``, which keeps ``extra`` and ``ignored``.
     """
 
     device: Device = field(default_factory=lambda: Device(model=DEFAULT_MODEL))
@@ -736,6 +799,23 @@ class ReferenceSettings:
     fields: tuple[str, ...] = FIELD_KEYS
     auto_open: bool = False
     extra: Mapping[str, Any] = field(default_factory=dict)
+    ignored: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # ``dataclasses.replace`` also comes here: a stored value stays only while the setting
+        # has the value that the reader gave for it.
+        kept: dict[str, Any] = {}
+        units = {
+            group: unit
+            for group, unit in self.ignored.get("units", {}).items()
+            if self.units.get(group) == UNITS[group][0]
+        }
+        if units:
+            kept["units"] = units
+        keys = self.ignored.get("fields", ())
+        if keys and tuple(self.fields) == (_known_keys(keys) or FIELD_KEYS):
+            kept["fields"] = tuple(keys)
+        object.__setattr__(self, "ignored", kept)
 
 
 _SETTINGS_KNOWN = frozenset(("device", "ball", "position", "units", "fields", "auto_open"))
@@ -744,7 +824,8 @@ _POSITION_FIELDS = ("behind_ball_m", "offset_right_m")
 
 def reference_settings_from_json(obj: Any) -> tuple[ReferenceSettings, list[str]]:
     """The settings and the problems in words. A field that is not there or not correct gets its
-    default value."""
+    default value. A unit and a field key that this version does not know stay in the file until
+    the user changes that setting (``ReferenceSettings.ignored``)."""
     default = ReferenceSettings()
     if obj is None:
         return default, []
@@ -793,18 +874,25 @@ def reference_settings_from_json(obj: Any) -> tuple[ReferenceSettings, list[str]
         numbers[name] = value
     raw_units = part("units", UNIT_SETTINGS)
     units = dict(default.units)
+    unknown_units: dict[str, str] = {}
     for group in UNIT_SETTINGS:
         value = raw_units.get(group)
         if value is None:
             continue
         if not isinstance(value, str) or value not in UNITS[group]:
             problem(f"units.{group}", f"is not one of {', '.join(UNITS[group])}")
+            if isinstance(value, str):
+                unknown_units[group] = value
             continue
         units[group] = value
-    fields = default.fields
+    stored_fields: tuple[str, ...] = ()
     raw_fields = obj.get("fields")
     if raw_fields is not None:
-        fields = _field_list(raw_fields, problems) or fields
+        stored_fields = _field_list(raw_fields, problems)
+    fields = _known_keys(stored_fields) or default.fields
+    ignored: dict[str, Any] = {"units": unknown_units}
+    if any(key not in FIELDS for key in stored_fields):
+        ignored["fields"] = stored_fields
     auto_open = obj.get("auto_open", default.auto_open)
     if not isinstance(auto_open, bool):
         problem("auto_open", "is not true or false")
@@ -818,12 +906,14 @@ def reference_settings_from_json(obj: Any) -> tuple[ReferenceSettings, list[str]
         fields,
         auto_open,
         extra,
+        ignored,
     )
     return settings, problems
 
 
 def _field_list(raw: Any, problems: list[str]) -> tuple[str, ...]:
-    """The known field keys, each one time. Empty: use the default."""
+    """The field keys, each one time, also the keys that this version does not know. No known
+    key: use the default."""
     where = f"{REFERENCE_SETTINGS_KEY}.fields"
     if not isinstance(raw, list | tuple):
         problems.append(f"{where} is not a list: the default is used")
@@ -832,11 +922,15 @@ def _field_list(raw: Any, problems: list[str]) -> tuple[str, ...]:
     for key in raw:
         if not isinstance(key, str) or key not in FIELDS or key in out:
             problems.append(f"{where}: {key!r} is not a field, or it is there two times; ignored")
-            continue
-        out.append(key)
-    if not out:
+        if isinstance(key, str) and key not in out:
+            out.append(key)
+    if not _known_keys(out):
         problems.append(f"{where} has no field: the default is used")
     return tuple(out)
+
+
+def _known_keys(keys: Iterable[str]) -> tuple[str, ...]:
+    return tuple(key for key in keys if key in FIELDS)
 
 
 def reference_settings_to_json(settings: ReferenceSettings) -> dict[str, Any]:
@@ -844,8 +938,8 @@ def reference_settings_to_json(settings: ReferenceSettings) -> dict[str, Any]:
         "device": _device_to_json(settings.device),
         "ball": settings.ball,
         "position": {name: getattr(settings, name) for name in _POSITION_FIELDS},
-        "units": dict(settings.units),
-        "fields": list(settings.fields),
+        "units": {**settings.units, **settings.ignored.get("units", {})},
+        "fields": list(settings.ignored.get("fields", settings.fields)),
         "auto_open": settings.auto_open,
     }
     for name in ("position", "units"):
@@ -873,15 +967,18 @@ def session_mode(settings_json: Mapping[str, Any] | None) -> tuple[str, str | No
 def read_reference_settings(info: SessionInfo) -> tuple[ReferenceSettings, list[str]]:
     """The settings of a session (``SessionInfo.extra``); the defaults if it has none."""
     settings = info.extra.get("settings")
-    if not isinstance(settings, Mapping):
+    if settings is None:
         return ReferenceSettings(), []
+    if not isinstance(settings, Mapping):
+        return ReferenceSettings(), ["settings is not an object: the default is used"]
     return reference_settings_from_json(settings.get(REFERENCE_SETTINGS_KEY))
 
 
 def with_reference_settings(
     extra: Mapping[str, Any], settings: ReferenceSettings
 ) -> dict[str, Any]:
-    """A copy of ``SessionInfo.extra`` with ``settings.reference``; the other settings stay.
+    """A copy of ``SessionInfo.extra`` with ``settings.reference``; the other settings stay. If
+    ``settings`` is not an object, the new object replaces it (also in ``with_session_mode``).
     Use: ``session.update(extra=with_reference_settings(session.info.extra, settings))``."""
     return _with_setting(extra, REFERENCE_SETTINGS_KEY, reference_settings_to_json(settings))
 
@@ -905,9 +1002,33 @@ def _with_setting(extra: Mapping[str, Any], key: str, value: Any) -> dict[str, A
 
 
 def _plain(state: State) -> State:
-    """A state of ``history`` without its unknown fields, to compare it with the data of the
-    file (the unknown fields at the top of the file are in ``Reference.extra``)."""
+    """A state of ``history`` without its unknown fields, to use it as the data of the file (the
+    unknown fields at the top of the file are in ``Reference.extra``)."""
     return dataclasses.replace(state, extra={}) if state.extra else state
+
+
+def _same_data(a: State, b: State) -> bool:
+    """Compare two states without the unknown fields of the states and of their objects (the
+    device and each value). A field key that this app does not know is data."""
+
+    def bare(state: State) -> State:
+        return dataclasses.replace(
+            state,
+            device=dataclasses.replace(state.device, extra={}),
+            values={k: dataclasses.replace(v, extra={}) for k, v in state.values.items()},
+            extra={},
+        )
+
+    return bare(a) == bare(b)
+
+
+def _is_time(text: str) -> bool:
+    """The form of the times of the format (section 4.2)."""
+    try:
+        parse_utc(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _with_extra(out: dict[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:
