@@ -818,13 +818,13 @@ The entry in the reference panel:
 - **Esc** is Stop (section 11). It saves nothing. A typed text stays for the same record: push D to continue. After Stop there is no automatic open for a record that was there before the Stop, also not for the record of a shot that was in work at the Stop and that is complete later. Thus R operates. The next shot opens the panel again.
 - **The end of the session** does not save a typed text. The question at the end of the session (and at the close of the window) names the record and the text that is not saved. After the end, a message names them again. The same message comes when the mode changes to OpenGolfSim mode. Esc and the Stop button have no question.
 
-The commands of the core: `SetMode`, `SetReferenceSettings`, `EnterReference` (values or "no reading"), `UndoReference` and `EditRecordReference` (the shot browser). They never arm, never extend the arm and never send `stop`. The events: `ModeChanged`, `ReferenceSettingsChanged`, `ReferenceChanged` and `ReferenceCount`.
+The commands of the core: `SetMode`, `SetReferenceSettings`, `EnterReference` (values or "no reading"), `UndoReference` and `EditRecordReference` (the shot browser). They never arm, never extend the arm and never send `stop`. The user activity before them, as before the command of each key (section 11), can extend a normal arm. The events: `ModeChanged`, `ReferenceSettingsChanged`, `ReferenceChanged` and `ReferenceCount`.
 
 - The core keeps the newest state of each record that it changed. Thus two changes in a short time are both written, in sequence.
 - An entry for a record that waits for its frames (or for its dump) waits too. The core gives it to the storage writer directly after the record. If the record is not written, the app tells the user that the entry is lost.
 - Each accepted change gives two `ReferenceChanged` events: `queued`, then the result of the write. If a write fails, the app tells the reason. The changes of the same record that were in the queue after it are not written either: one warning tells them all. The panel shows the texts that were not written again, for their record, also when it was at a newer record: push D and Enter to try again. If the panel has a typed text for the newer record, that text stays, and a message gives the record number and the values that were not written: enter them in the shot browser. The core reads the file before the next change.
 - The changes that are in the queue at the session end are written. A change that comes later is refused with a message.
-- The mode changes no arm rule. A change of the mode or of the reference data sends nothing to the controller.
+- The mode changes no arm rule. The commands of the mode and of the reference data send nothing to the controller.
 
 ## 11. Keyboard
 

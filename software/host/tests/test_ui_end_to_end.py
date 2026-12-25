@@ -452,7 +452,8 @@ def test_the_reference_data_goes_from_the_keys_to_the_record(e2e: EndToEnd) -> N
     assert data["values"]["ball_speed"] == {"value": 125.3, "unit": "mph", "kind": "measured"}
     settings = json.loads((e2e.folder / "session.json").read_text(encoding="utf-8"))["settings"]
     assert settings["mode"] == "capture" and settings["reference"]["auto_open"] is False
-    assert len(e2e.arm_lines()) == lines  # no key of the panel extends the arm
+    # Key D and Enter are user activity, as each key (issue #50): they only extend the arm.
+    assert set(e2e.arm_lines()[lines:]) <= {"ready extend 300"}
     e2e.key(K.Key_D)
     QTest.keyClicks(panel.fields.edits["club_speed"], "9")
     assert e2e.ctl.armed
