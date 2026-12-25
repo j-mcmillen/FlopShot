@@ -125,9 +125,9 @@ class Ready:
 class UserActivity:
     """The UI sends it BEFORE the command of each key or button of the main window (design 9).
 
-    Owner decision (milestone 4): no effect on the arm until firmware issue #50 (an
-    extend-only command). The core ignores it: no extension, no change of the arm time or of
-    the time of the last user extension. Only ``Ready`` extends a normal arm."""
+    It extends the normal arm that the app started, with the extend-only command of protocol
+    5. It never arms. With older firmware (protocol 4 or less) it has no effect: then only
+    ``Ready`` extends."""
 
 
 @dataclass(frozen=True, slots=True)
