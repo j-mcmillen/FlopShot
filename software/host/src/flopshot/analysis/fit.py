@@ -517,22 +517,26 @@ def _examine_spacings(
     speed: float,
     rest: tuple[np.ndarray, np.ndarray] | None,
     count_window: tuple[float | None, float | None],
+    rest_seen_from_us: float | None,
     mic_us: float | None,
     radar: RadarValues | None,
     scale: float | None,
     settings: AnalysisSettings,
 ) -> list[float]:
     """The ball speeds of the other pairs of flashes that ``FitChecks.spacing_alternatives``
-    counts (issue #415; its comment gives the rules 1 to 4), one value for each pair.
+    counts (issue #415; its comment gives the rules), one value for each pair.
 
     - ``data``: the two positions (position, covariance, weight), the earlier one first.
     - ``times``: the times of the flashes of the frame, in the sequence of the time.
     - ``speed``: the ball speed of the selected fit. A pair with a speed inside
       ``spacing_speed_tolerance`` does not count: thus also the selected pair does not.
     - ``rest``: the ball at rest, or ``None`` if the selected fit has no launch time (then the
-      rules 2 and 3 do not apply).
+      rules 2, 2b and 3 do not apply).
     - ``count_window``: the window of the launch time from an independent count
       (``_count_window``), or ``(None, None)``. The launch is never after the flash ``a``.
+    - ``rest_seen_from_us``: rule 2b, the first flash of the frame. The camera saw the ball at
+      rest in the light of a flash of the frame, thus the launch is not before this flash.
+      ``None``: not known, no such limit.
 
     The fit of a pair depends only on the time between its two flashes. Thus the function makes
     one fit for each different interval (with the time 0 at the flash ``a``), not one for each
@@ -571,8 +575,10 @@ def _examine_spacings(
             s_pair, lead, sigma = found
             if lead is not None and sigma is not None:
                 launch_us = t_a + lead
-                # Rule 2.
+                # Rules 2 and 2b.
                 lo, hi = _launch_window(count_window, t_a)
+                if rest_seen_from_us is not None:
+                    lo = rest_seen_from_us if lo is None else max(lo, rest_seen_from_us)
                 if _window_z(launch_us, sigma, lo, hi) > settings.launch_window_z_max:
                     continue
                 # Rule 3.
@@ -758,9 +764,19 @@ def fit(
         and used[keep[0]].frame == used[keep[1]].frame
         and len(frame_times) >= 2
     ):
-        # An independent count is evidence only if it limits the launch time.
+        # Rule 2b. The ball at rest is from the first frame that shows it: with flashes of an
+        # earlier frame, it is not known that a flash of this frame lit it.
+        rest_seen_from = None
+        if launch_us is not None and not any(f.frame < first.frame for f in flashes):
+            rest_seen_from = frame_times[0]
+        # An independent count is evidence only if it limits the launch time. A count of 0 (no
+        # flash before the launch) contradicts rule 2b: the count is then not used. The two
+        # together would exclude each pair, and an ambiguous spacing would look certain.
         count_known = (
-            rest_count_independent and launch_us is not None and count_window != _NO_WINDOW
+            rest_count_independent
+            and launch_us is not None
+            and count_window != _NO_WINDOW
+            and (rest_seen_from is None or count_window[1] != rest_seen_from)
         )
         evidence = {
             "rest_count": count_known,
@@ -774,6 +790,7 @@ def fit(
             speed=speed,
             rest=rest_ball if launch_us is not None else None,
             count_window=count_window if count_known else _NO_WINDOW,
+            rest_seen_from_us=rest_seen_from,
             mic_us=mic,
             radar=radar,
             scale=scale,
