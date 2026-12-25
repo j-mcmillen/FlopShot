@@ -487,6 +487,8 @@ To make a release: push the tag `firmware-v<version>` (for example `firmware-v0.
 
 Nobody has done a release yet: this path has no test.
 
+[CHANGELOG.md](CHANGELOG.md) gives the changes of each version.
+
 For a pull request, GitHub builds the merge of the branch into `main`. Then `git_commit` in `build-info.txt` is that merge commit, and `branch_commit` is the last commit of the branch.
 
 The application descriptor of the image (`esp_app_desc_t`) has the project name `flopshot` and the version `FW_VERSION` (section "Build"). The step "Descriptor version must be FW_VERSION" of the job "Build" reads the version from the built image and stops the job if it is not `FW_VERSION`. `build-info.txt` has it as `app_desc_version`. The capture app uses these two fields to recognise a FlopShot firmware file (section "Load the firmware from the capture app").

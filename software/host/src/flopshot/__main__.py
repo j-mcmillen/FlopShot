@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot import __version__, applog
+from flopshot.buildinfo import git_commit
 
 DEFAULT_EVERY_S = 15.0
 
@@ -20,6 +21,7 @@ def environment_report() -> str:
     return "\n".join(
         [
             f"FlopShot capture app {__version__}",
+            f"Commit {git_commit() or 'not known'}",
             f"Python {platform.python_version()} on {platform.platform()}",
             f"time.time(): {clock.implementation}, resolution {clock.resolution:.9f} s",
         ]
@@ -225,6 +227,9 @@ def main(argv: list[str] | None = None) -> int:
     environment_ok = prepare_environment()
     parser = build_parser()
     args = parser.parse_args(argv)
+    from flopshot.buildinfo import start_commit_search
+
+    start_commit_search()  # the commit of the start, not of the first session
     if args.env:
         print(environment_report())
         return 0
