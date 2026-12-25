@@ -50,6 +50,7 @@ from flopshot.calibration.store import (
     set_active_camera_calibration,
     update_session_calibration_info,
 )
+from flopshot.cameras.identity import CameraIdentity
 from flopshot.link.clock import format_utc_us
 from flopshot.storage.model import (
     AppInfo,
@@ -82,11 +83,12 @@ class FakeStore:
         return self.values.get(key, defaultValue)
 
 
-def _exact(created: str = "2026-12-20T10:00:00.000000Z", rotation=None):
+def _exact(created: str = "2026-12-20T10:00:00.000000Z", rotation=None, devices=None):
     return exact_result(
         synthetic_camera_calibration(stereo_rig(0.25), calibration_id="truth"),
         rotation=rotation,
         created_utc=created,
+        devices=devices,
     )
 
 
@@ -636,7 +638,8 @@ def test_the_core_links_the_calibration_when_the_rotation_agrees(
 ) -> None:
     import core_rig
 
-    res = _exact(rotation={"a": 180, "b": 180})
+    devices = {c: CameraIdentity("usb-path", c) for c in ("a", "b")}  # those of _connect
+    res = _exact(rotation={"a": 180, "b": 180}, devices=devices)
     save_camera_calibration(res, home_store)
     rig = core_rig.Rig(tmp_path / "rig")
     _connect(rig, "a", {**(rig.frames.settings("a") or {}), "rotation": 180})

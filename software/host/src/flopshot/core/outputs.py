@@ -429,6 +429,9 @@ class CalibrationStatusEvent:
     #: Why the active camera calibration is not used: it cannot be read, or it does not apply
     #: to the rotation of the cameras (review I1, I2). Empty: no problem.
     camera_problem: str = ""
+    #: The camera calibration is not used yet: only one camera connected, and it is on the USB
+    #: port that the other camera had at the calibration (issue #422).
+    camera_waiting: bool = False
     #: The aim and the level of the session calibration (review F12 of #202): the angle in
     #: degrees of the aim (column 1 of ``R_unit_fixture``) from the X axis of camera A, and of
     #: the level (column 3) from the up direction of camera A (-Y). None without a result.

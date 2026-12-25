@@ -25,11 +25,12 @@ from flopshot.ui.preferences import Preferences
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
-def test_main_needs_a_controller_option(capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_refuses_a_bad_controller_option(capsys: pytest.CaptureFixture[str]) -> None:
+    """Without a controller option the connection page asks (test_ui_connection.py)."""
     with pytest.raises(SystemExit) as exc:
-        main([])
+        main(["--port", " "])
     assert exc.value.code == 2
-    assert "--sim, --port PORT or --tcp HOST:PORT" in capsys.readouterr().err
+    assert "--port needs the name" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         main(["--tcp", "localhost"])
     with pytest.raises(SystemExit):
