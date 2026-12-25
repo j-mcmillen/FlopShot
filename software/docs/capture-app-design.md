@@ -90,6 +90,26 @@ flowchart LR
 
 The real cameras operate in stream mode by default. The option `--camera-mode trigger` of `flopshot` and `flopshot-record` opens them in trigger mode: then the controller triggers each frame. Use it only with cameras that have the hardware trigger (camera probe, issue #26). Only trigger mode gives the watch frames and the watch flashes of the tee watcher (section 7.3). Stream mode has no watch frames and no watch flashes. The simulator (`--sim`) always uses its test cameras in trigger mode.
 
+The start of `flopshot` (issue #422, `flopshot/ui/connection.py`, `flopshot/ui/connection_page.py`, `run_app` in `flopshot/ui/app.py`):
+
+- With `--sim`, `--port` or `--tcp`, the app uses that controller. It shows no connection page and does not change the stored connection.
+- Without these options, the app shows the connection page (section 10.2) with the stored connection selected. The app stores the selection of the user, then opens the main window. If the user closes the page, or pushes Ctrl+C in the console while the page is open, the app ends with exit status 0: no window opens and no session starts. If the stored connection is damaged, the app writes a warning in the log and shows the page without a stored connection.
+- `--camera-a`, `--camera-b`, `--camera-mode` and `--no-cameras` have priority over the selection of the page, for this run only. The page shows these options as fixed fields (section 10.2). The app stores the selection of the page, not these options. After it applied the options to the selection, the app examines the result again: camera A and camera B must not be the same device. If there is a fault, the app shows a text and ends with exit status 1: it stores nothing and no session starts.
+- The lists of the serial ports and of the cameras come from the system. To make them, the app opens no port and no camera. The page opens the cameras only while the user shows the live images (section 10.2), and it closes them before the main window opens.
+- The app does not arm at the start (section 9): the page sends nothing to the controller, and the start of a session sends no arm command.
+
+The stored connection is in the preference store (on Windows the file `%APPDATA%\FlopShot\capture.ini`):
+
+| Key | Value |
+| --- | --- |
+| `connection/controller` | `sim`, `serial` or `tcp`. No key: nothing is stored. |
+| `connection/port` | The name of the serial port, for example `COM5` |
+| `connection/port_usb_id` | The USB numbers of that port at the time of the save, for example `303A:1001`, or empty. If the port has other USB numbers later, the page can give a warning: possibly a different device has the name of the port. |
+| `connection/tcp` | `HOST:PORT` |
+| `connection/camera_a`, `connection/camera_b` | The serial number or the path of the camera (a valid text for `--camera-a`), or empty: the camera comes from the order of the list |
+| `connection/camera_a_kind`, `connection/camera_b_kind` | `usb-serial` or `usb-path`, or empty |
+| `connection/camera_mode` | `stream` or `trigger` |
+
 The real cameras (OpenCV camera layer, `flopshot/cameras/opencv_layer.py`; status 11 December 2026):
 
 - Camera models. The camera selects the stream mode or the trigger mode with the flag (Auto or Manual) of the UVC control "Focus". The meaning of the flag is a property of the camera model. One table (`flopshot/cameras/models.py`) gives it by the USB VID:PID: 32E4:9281 (U20CAM-9281M), stream mode = Focus Auto (datasheet); 0C45:636D (the cameras of the owner, name "USB Camera"), stream mode = Focus Manual (measured on 11 December 2026; that Focus Auto is the trigger mode is not proven with a trigger signal). Each part of the layer that sets or checks the mode uses this table: the mode change, the check of the trigger mode, the liveness check, the close and the restore at the end of the program (atexit). The layer refuses a camera of an unknown model: its message names the VID:PID. The option `--camera-stream-focus auto|manual` gives the meaning for such a camera only. For a camera of a known model the table applies: the same value as the table is accepted, another value is refused before the layer opens the camera (the message gives the model, the value of the table and the given value). The camera probe can measure the meaning (host README, "Camera models"). Without the device enumeration (DirectShow on Windows) the layer does not know the VID:PID: then each camera is of an unknown model and needs the option.
@@ -614,12 +634,27 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 
 | Window | Contents |
 | --- | --- |
+| Connection | Only at the start of the app without `--sim`, `--port` and `--tcp` (section 5): the controller (simulated, serial port or TCP), camera A, camera B and the camera mode. The stored connection is selected. Refer to the list below. |
 | Start session | Name, players, current club, ball type, notes (location, light, setup) |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
 | Calibration | The menu "Tools", "Calibration...". Two tabs: "Session calibration" and "Camera calibration" (code `ui/calibration_window.py`). [The camera calibration](calibration.md), section 10.1, gives the details. When the window closes (the Close button, the close button of the title bar, or Esc), the app releases it: the window stops getting the events of the core, its job runner stops, and the window is deleted. Esc also sends `Stop()` one time, through the main window. A window that is closed during its camera calculation stays until the calculation ends (the menu item shows it again); then the app releases it, if it is not shown again (issue #345). The window reads the picture folder (`capture.json`) when the user stops typing in the folder field (0.4 s) or leaves the field, not at each key. It reads the calibration store one time for each refresh of the list. |
+
+The connection page (issue #422, `ui/connection_page.py`):
+
+- Controller: "Serial port" with the list of the ports (name, description, USB numbers) and Refresh, "Simulator" (not the firmware, test cameras) or "TCP" with the field `HOST:PORT`. At the first start no port is selected: the user selects it. If the stored port has other USB numbers than at the last start, the page shows a warning.
+- Cameras: a list for camera A and a list for camera B, and Refresh. Each entry has the name and the serial number or the path of a camera. If two cameras have the same serial number, their entries have the path. A camera with no serial number and no path cannot be selected. The entry "automatic" uses the sequence of the devices; this sequence can change after a restart, and then A and B can change places. A thread makes the list, because it can take some seconds. The page shows "Searching for the cameras..." during that time. The status line then shows the number of the cameras and the errors of the list (the tooltip has all of a long text).
+- A stored port or camera that is not in the lists stays selected and has the text "not connected". The page does not replace it. If the system did not give the PnP data (the serial numbers and the USB location paths) or no list at all, the page cannot know if a camera is connected: the camera then has the text "not known if connected", and the status line tells that the identity of the cameras is not known at this time, or that there is no list.
+- The options of the command line. A field that `--camera-a`, `--camera-b` or `--camera-mode` fixes shows the value of the option and the text "from the option --camera-a" (`--camera-b`, `--camera-mode`). The user cannot change it. "Exchange A and B" is off while `--camera-a` or `--camera-b` is given, because the device of the option cannot go to the other camera. The live images use the cameras of the options and the value of `--camera-stream-focus`, as the session does. The stored value of a fixed field does not change. One exception: if the user selects the stored device of the fixed camera for the other camera, the stored value of the fixed camera becomes "automatic", because one device cannot be stored two times. Connect refuses the same device for camera A and camera B also when an option gives it. The page can find that two different texts (a serial number and a path) are of one device only when the list of the cameras has that device.
+- With `--no-cameras`, the lists of the cameras, Refresh, "Exchange A and B" and the live images are off, with the text "The cameras are off: from the option --no-cameras". The page does not make the list of the cameras and opens no camera. The stored cameras stay stored.
+- "Exchange A and B" gives camera A the device of camera B, and camera B the device of camera A. With "automatic", it selects the devices that the sequence gives at that time.
+- "Show the live images (opens the cameras)" is off at the start. While it is set, the page has the two cameras open in stream mode. It shows the frames without the stored rotation. It closes a camera before it opens the next one after a change of the selection, the exchange or Refresh. A camera that does not open shows the reason in its image area; Refresh tries again.
+- The page closes only after the cameras are closed (Connect, Close, Esc, the close button of the window and Ctrl+C in the console). Thus the session can open them. If a camera does not close in 10 s, the page tells the user to disconnect the USB cable of the cameras, and it continues to wait. If the user closes the window or pushes Ctrl+C during the wait of Connect, the app ends as with Close.
+- Camera mode: Stream (no watch frames, thus no tee watcher and no session calibration) or Trigger (the controller triggers the cameras).
+- With "Simulator", the cameras and the camera mode are not enabled. The page keeps their selection.
+- Connect is the default button. It examines the selection: an error shows a text and the page stays open. The page opens no port, sends nothing to the controller and never arms.
 
 The tabs of the settings window:
 
@@ -752,7 +787,9 @@ Rules for Esc (safety):
 | N | Type a note for the last record |
 | Ctrl+T | Manual trigger (`trig`) |
 
-Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
+Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes. While the connection page is open, Ctrl+C has the same effect as the button Close of the page: the cameras close and the app ends with exit status 0.
+
+The command `flopshot-app` (Windows: a program with no console, `flopshot.gui`) starts the same app with the same options as `flopshot`. It has no Ctrl+C. If the start fails (an argument error, an exception or an exit status that is not 0), a message window shows the reason, because no terminal shows it.
 
 ### 11.1 Keys of the labelling view
 
@@ -850,6 +887,7 @@ The check set has a version number. A change of a check increases it (shot recor
         uv.lock
         README.md
         src/flopshot/
+            gui.py         start with no terminal (flopshot-app)
             link/          serial port, record parser, requests, clock relation
             cameras/       camera interface, OpenCV camera layer, test camera layer, camera probe
             core/          assembler, checks, session, labels, arm manager, tee watcher flow,
@@ -870,7 +908,7 @@ The check set has a version number. A change of a check increases it (shot recor
             benchmark/     benchmark of the analysis (flopshot-benchmark)
         tests/
 
-- Only the package `ui` imports Qt. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
+- Only the package `ui` imports Qt. One exception: `gui.py` imports Qt in a function, only when it shows a message window. The parts in `link`, `core`, `storage` and `firmware` do not import Qt. The test `tests/test_no_qt.py` imports each module out of `flopshot.ui` in one new Python process and fails if a Qt module is loaded (issue #250).
 - The firmware update (issue #195): `flopshot.firmware` checks a merged firmware file (`inspect_image`) and loads it (`update_firmware`), with the command `flopshot-firmware-update`. It refuses the update while the strobe is armed or a session runs, and also without a `hello` record, except for a silent USB Serial/JTAG port of the ESP32-S3 (USB 303A:1001: the recovery case). It sends `stop` (only after a `hello` record), releases the port, runs esptool in a separate process, and compares the version of the new `hello` record with the version of the file. It sends only `info`, `clock`, `status`, `shot` and `stop`. The host README (section "Firmware update") has the details. The settings tab of the app uses the same module (issue #195, part 2).
 - The test camera layer gives frames from files. The tests and the simulated controller use it.
 - The session player (`sim/play.py`, task V2-T7, issue #131) plays the records of a synthetic session as live shots: `flopshot-record --sim --play <session folder>` and `flopshot --sim --play <session folder>`. It is a part of the simulated controller and of the test cameras. It is not available without `--sim`: the tools refuse `--play` with `--port` or `--tcp`. The rules of the arm and of the ball gate (sections 7.3 and 9) do not change: the simulated controller starts a played shot only while it is armed, in READY, and with the ball gate open when the gate applies.
