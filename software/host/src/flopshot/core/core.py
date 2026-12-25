@@ -933,7 +933,7 @@ class Core:
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
         asked, self._reconnect_asked = self._reconnect_asked, False
-        silent = getattr(item, "no_answer", False)  # JOIN: item.no_answer (contract for issue 426)
+        silent = item.no_answer
         self._jsonl("controller", "disconnect", max(self.boot, 1), None)
         if self.link_released:
             # The app closed the port itself for the firmware update: no reconnect text.
@@ -1878,7 +1878,7 @@ class Core:
                     self.warn("link", RECONNECT_ARMED_TEXT)
                     return
                 self._reconnect_asked = True
-                fn(force=True)  # JOIN: LinkClient.reconnect_now(force=...) (contract for issue 426)
+                fn(force=True)
                 self.info("link", RECONNECT_TEXT)
                 return
             self._reconnect_asked = True

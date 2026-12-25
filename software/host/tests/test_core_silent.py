@@ -5,7 +5,6 @@ fake link of the rig: the events are those of the link client."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +23,7 @@ from flopshot.core.core import (
     RELEASED_TEXT,
 )
 from flopshot.link.client import (
+    NO_ANSWER_REASON,
     LinkConnected,
     LinkDisconnected,
     LinkProblem,
@@ -37,16 +37,9 @@ NO_HELLO = "no hello record after 'info'"
 NO_CLOCK = "clock relation: no clock ack in 8 tries"
 
 
-@dataclass(frozen=True)
-class _NoAnswer(LinkDisconnected):  # JOIN: remove this class
-    no_answer: bool = True
-
-
 def no_answer_item(t_ns: int) -> LinkDisconnected:
-    """The event of the link client for a controller that does not answer.
-
-    JOIN: ``LinkDisconnected(t_ns, PORT, "...", no_answer=True)``."""
-    return _NoAnswer(t_ns, PORT, "the controller does not answer: test")
+    """The event of the link client for a controller that does not answer."""
+    return LinkDisconnected(t_ns, PORT, f"{NO_ANSWER_REASON}: test", no_answer=True)
 
 
 class PortLink(core_rig.FakeLink):
