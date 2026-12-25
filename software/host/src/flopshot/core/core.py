@@ -1016,14 +1016,16 @@ class Core:
                 answer(False, True, "The port is not released. Nothing changed.")
                 return
             self.link_released = False
-            if self._resume_link is not None:
-                self._resume_link()
             self.info("link", "The firmware update ended. The app takes the controller port back.")
             answer(False, True, TAKE_BACK_TEXT)
             # The status leaves RELEASED now, also if the controller does not come back.
             self.emit(out.LinkStatus(now, False, False, TAKE_BACK_TEXT, None, port))
             self.arm.publish()
-            self._reconnect("controller")  # the same path as the menu "Connect ... again"
+            # The same path as the menu "Connect ... again" (also after a refused version).
+            # Before resume_port(): the request must not close the connection that it opens.
+            self._reconnect("controller")
+            if self._resume_link is not None:
+                self._resume_link()
             return
         if self.link_released:
             answer(True, False, "The port is released already (a firmware update runs).")

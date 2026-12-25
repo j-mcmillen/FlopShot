@@ -185,3 +185,36 @@ def test_an_arm_command_directly_after_the_reconnect_does_not_arm(
             app.end()
     finally:
         s.close()
+
+
+def test_the_take_back_of_the_port_opens_it_one_time(tmp_path: Path, sim_setup: SimSetup) -> None:
+    """The review of issue #426, Link 4: the end of the firmware update must not close the
+    connection that ``resume_port()`` opens. The controller is silent here, thus the new
+    connection is open and not ready, and the test waits for it in ``resume_port()``."""
+    s = sim_setup
+    app, events = start(tmp_path, s)
+    try:
+        app.command(cmd.ReleaseController(True))
+        events.wait(out.ControllerReleased, pred=lambda e: e.released and e.ok)
+        resume = app.core._resume_link
+        assert resume is not None
+
+        def resume_and_wait() -> None:
+            resume()
+            deadline = time.monotonic() + 5
+            while not app.link.connected and time.monotonic() < deadline:
+                time.sleep(0.001)
+
+        app.core._resume_link = resume_and_wait
+        connections, before = s.server.connections, ready_count(events)
+        s.server.faults.silent = True
+        app.command(cmd.ReleaseController(False))
+        events.wait(out.ControllerReleased, 2)
+        time.sleep(0.3)  # three steps of the reader; the client itself closes after 1 s
+        assert s.server.connections == connections + 1
+        assert not events.of(out.LinkStatus, pred=lambda e: e.asked)
+        s.server.faults.silent = False
+        events.wait(out.LinkStatus, before + 1, pred=lambda e: e.ready)
+    finally:
+        s.server.faults.silent = False
+        app.end()

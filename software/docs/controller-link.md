@@ -27,13 +27,13 @@ Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the ch
 
 The computer sends commands as console text, for example `set flash_count 4` or `ready bench 60`. The firmware README gives the commands. The answers to the commands are console text, not records.
 
-A controller can stop its answers while the port stays open. The app finds this condition as follows (issue #426). The times are calculated from the time-outs of the app, not measured on hardware.
+A controller can stop its answers while the port stays open. The app finds this condition as follows (issue #426). The times were measured with the simulated controller, not with hardware.
 
 - The connection is complete when the app has the `hello` record (it sends `info`) and, from protocol version 2, the clock relation (section 7.2).
-- Complete connection: the app measures the clock relation each 10 s. One measurement is 8 `clock` requests. If 2 measurements, one after the other, get no `ack`, the controller does not answer. This takes approximately 9 s from the first request without an `ack`, and approximately 20 s at most from the last answer. A write to the port that times out is also a failed measurement. A refused request (`ok` false) is an answer. Protocol version 1 has no `clock` request, thus the app does not find the condition in a complete connection.
+- Complete connection: the app measures the clock relation each 10 s. One measurement is 8 `clock` requests. If 2 measurements, one after the other, get no `ack`, the controller does not answer. The port closes 19 s after the last good clock measurement (approximately 9 s after the first request without an `ack`). That is 10 s to 19 s after the controller stops its answers. The link is ready again approximately 2 s after the controller answers again. A write to the port that times out is also a failed measurement. A refused request (`ok` false) is an answer, and a `hello` record is an answer. All other records are not an answer: if a controller sends records but no `ack` of `clock` in the time-out, the app closes the port, and the records that come while the port is closed are lost. Protocol version 1 has no `clock` request, thus the app does not find the condition in a complete connection.
 - Connection that is not complete: the app tries again 2 s after a failed try (no `hello` record after 3 `info` commands, or no `ack` of `clock`). After 2 failed tries, the controller does not answer.
 - Then the app closes the port, waits 2 s, opens the port and starts a new connection. It continues until the controller answers. The requests that wait for an `ack` fail when the port closes. It is not known if the controller did those commands.
-- The user can ask for a new connection. The app then closes the port and opens it again without the wait of 2 s.
+- The user can ask for a new connection. The app then closes the port and opens it again without the wait of 2 s. From the request on, the app sends no line on the old connection.
 - The tool `flopshot-link-check` and the firmware update do not close the port for this condition.
 
 ## 3. Units and values

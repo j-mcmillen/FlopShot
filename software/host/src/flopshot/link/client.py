@@ -637,7 +637,9 @@ class LinkClient:
             samples: list[ClockSample] = []
             answered = False
             note = ""
+            done = 0
             for _ in range(tries):
+                done += 1
                 try:
                     reply = self.request("clock")
                 except RequestTimeout:
@@ -654,7 +656,8 @@ class LinkClient:
                 raise LinkError("the controller restarted during the clock measurement")
             if not samples:
                 error = LinkError if answered else NoClockAck  # a refusal is an answer
-                raise error(f"no clock ack in {tries} tries{note}")
+                count = "1 try" if done == 1 else f"{done} tries"
+                raise error(f"no clock ack in {count}{note}")
             relation = ClockRelation.from_samples(samples, tries, boot, generation)
             self._relation = relation
         self._emit(ClockMeasured(self.clock.now_ns(), relation))
@@ -812,6 +815,8 @@ class LinkClient:
     def _on_hello(self, hello: Hello, t_ns: int) -> None:
         self._hello = hello
         self._hello_conn_id = self._conn_id
+        with self._lock:
+            self._no_answer_count = 0  # a hello is an answer, also after a restart
         if hello.proto is None or hello.proto < self._min_proto:
             self._refuse(hello, t_ns)
         elif hello.boot is not None:

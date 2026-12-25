@@ -18,6 +18,7 @@ from helpers import drain, wait_item
 from flopshot.link import NO_ANSWER_REASON, SILENT_AFTER
 from flopshot.link.client import (
     ClockMeasured,
+    ControllerRestart,
     LinkClient,
     LinkConnected,
     LinkDisconnected,
@@ -25,6 +26,7 @@ from flopshot.link.client import (
     LinkProblem,
     LinkReady,
     LinkReleased,
+    NoClockAck,
     NotConnectedNotSent,
 )
 from flopshot.link.transport import SerialTransport, TcpTransport, TransportError, WriteTimeout
@@ -212,6 +214,10 @@ def test_writes_that_time_out_are_no_answer(sim: SimServer) -> None:
     try:
         assert client.wait_ready(5.0)
         transport.stalled = True
+        problem = wait_item(client.items, _is(LinkProblem))
+        # The measurement stops at the first write that times out, and the text gives the real
+        # number of tries (the measurement has 2).
+        assert problem.text == "clock relation: no clock ack in 1 try (Write timeout)"
         for text in ("no clock ack", "no hello"):
             lost = wait_item(client.items, _is(LinkDisconnected), 10.0)
             assert lost.no_answer and text in lost.reason and "Write timeout" in lost.reason
@@ -531,3 +537,44 @@ def test_a_request_at_the_end_of_the_handshake(sim: SimServer) -> None:
     ]
     assert events[:4] == [LinkConnected, LinkDisconnected, LinkConnected, LinkReady]
     assert events[4:] == [LinkDisconnected]  # the end of the test
+
+
+def test_a_measurement_stops_at_a_write_that_times_out(sim: SimServer) -> None:
+    """Each more try would wait for the time-out of the write."""
+    transport = _Stalled("127.0.0.1", sim.port)
+    client = LinkClient(transport, **{**FAST, "clock_tries": 8}, clock_interval_s=None)
+    client.start()
+    try:
+        assert client.wait_ready(5.0)
+        writes: list[bytes] = []
+        write = transport._write_bytes
+
+        def counted(data: bytes) -> None:
+            writes.append(data)
+            write(data)
+
+        transport._write_bytes = counted  # type: ignore[method-assign]
+        transport.stalled = True
+        with pytest.raises(NoClockAck, match="in 1 try "):
+            client.measure_clock()
+        assert len(writes) == 1
+    finally:
+        client.stop()
+
+
+def test_a_restart_of_the_controller_starts_the_count_again(
+    sim: SimServer, make_client: ClientFactory
+) -> None:
+    """The ``hello`` record of the restart is an answer. Only the acks are lost here."""
+    client = make_client(sim, **FAST, clock_interval_s=None)
+    drain(client.items)
+    sim.faults.drop_filter = lambda kind, line: kind == "ack"
+    _fail_measurements(client, 1)
+    sim.restart()
+    # The client measures after the restart: this is the first failure after the answer.
+    items = _until(client.items, LinkProblem)
+    assert _count(items, ControllerRestart) == 1 and _count(items, LinkDisconnected) == 0
+    time.sleep(0.3)  # three steps of the reader
+    assert client.connected and sim.connections == 1
+    _fail_measurements(client, 1)  # the second failure, one after the other
+    assert wait_item(client.items, _is(LinkDisconnected)).no_answer

@@ -33,6 +33,7 @@ class RawClient:
 
     def __init__(self, port: int) -> None:
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.received = 0  # bytes
         self._splitter = LineSplitter()
         self._lines: list[str] = []
 
@@ -52,6 +53,7 @@ class RawClient:
                     return got
             data = self.sock.recv(65536)
             assert data, "the simulator closed the connection"
+            self.received += len(data)
             self._lines += self._splitter.feed(data)
 
     def ack(self, req: int) -> tuple[dict[str, Any], list[str]]:
@@ -69,7 +71,12 @@ def raw(sim: SimServer) -> Iterator[RawClient]:
     client = RawClient(sim.port)
     client.write("@1 clock")
     assert client.ack(1)[0]["ok"]  # the link operates before the fault
-    _wait_until(sim.output.idle, "the queue is empty")
+    # The sender adds to ``bytes_sent`` after its write: the ack can be here before that.
+    # ``idle()`` looks only at the queues and does not tell it.
+    _wait_until(
+        lambda: sim.output.idle() and sim.output.bytes_sent >= client.received,
+        "the ack is counted",
+    )
     yield client
     client.sock.close()
 
@@ -181,6 +188,41 @@ def test_a_line_made_while_silent_is_lost_if_the_sender_is_late() -> None:
             data += ours.recv(100)
         _wait_until(lambda: output.lines_dropped == 2, "the old lines are lost")
         assert data == b"first\r\nnew\r\n"
+    finally:
+        go_on.set()
+        output.close()
+        ours.close()
+        theirs.close()
+
+
+def test_a_line_that_waits_when_the_fault_starts_is_lost() -> None:
+    """The line was made before the fault, and the sender takes it after the start."""
+    ours, theirs = socket.socketpair()
+    in_filter, go_on = threading.Event(), threading.Event()
+
+    def hold(kind: str, line: str) -> bool:
+        if line == "first":
+            in_filter.set()
+            go_on.wait(5)
+        return False
+
+    faults = SimFaults(drop_filter=hold)
+    output = SimOutput(faults)
+    try:
+        output.attach(theirs)
+        output.send("first", "text")
+        assert in_filter.wait(5)  # the sender is busy
+        output.send("waits", "text")
+        faults.silent = True
+        go_on.set()
+        _wait_until(lambda: output.lines_dropped == 1, "the line that waited is lost")
+        faults.silent = False
+        output.send("new", "text")
+        ours.settimeout(5)
+        data = b""
+        while b"new\r\n" not in data:
+            data += ours.recv(100)
+        assert b"waits" not in data
     finally:
         go_on.set()
         output.close()
