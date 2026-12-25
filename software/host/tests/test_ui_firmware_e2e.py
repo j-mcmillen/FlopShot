@@ -195,7 +195,7 @@ def test_an_update_from_the_tab_over_the_real_core(bench: Bench) -> None:
     assert tab.outcome.text() == "UPDATED" and tab.app_note.text() == fv.NEW_SESSION_TEXT
     assert bench.pump(lambda: bench.link_ready("0.7.0"))
     assert bench.pump(lambda: tab.state.text() == "CONNECTED")
-    assert tab.version.text() == "0.7.0 (protocol 4)"
+    assert tab.version.text() == "0.7.0 (protocol 5)"
     assert bench.guard.violations == [] and bench.arm_lines() == []
 
 
