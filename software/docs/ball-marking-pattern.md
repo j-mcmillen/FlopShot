@@ -503,7 +503,7 @@ The last row: each record has a microphone time, but the benchmark gives no soun
 | -1500 µs | -0.51 m | 46 | 44 / 164 | 40 | 61.55° / 61.00° | fails |
 | +1500 µs | +0.51 m | 26 | 20 / 188 | 2 | 107.20° / 106.70° | fails |
 
-At 0.7 m rule 4 passes in each row. The spin values do not change in any row. The readings:
+At 0.7 m rule 4 passes in each row. The spin errors are the same in each row for 206 of the 208 shots; for the other 2 (record 28 of each set at 0.5 m) they change by at most 0.31 % and 0.02 degrees. The readings:
 
 - An error of 300 µs or less is safe in these records. An error of 600 µs already shifts one shot, and with -600 µs almost each shot becomes `partial` (the reason `hint-conflict`). An error of 1000 µs or more is much worse than no delay. **The distance from the ball to the microphone must thus be known to approximately 0.1 m.** The limit is between 300 µs and 600 µs; it was not found more exactly.
 - A delay that is too short is the more dangerous one: the numbers are then one flash too late, and most of the shifted shots have the result `ok` with no reason. The warning `rival` is gone, and the numbers are wrong.
