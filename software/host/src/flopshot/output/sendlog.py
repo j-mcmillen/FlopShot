@@ -13,11 +13,18 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from flopshot.output.opengolfsim import SendKind
 from flopshot.output.sendstate import OUTCOME_SENT, SEND_EVENT_TYPE
 from flopshot.storage import names
 from flopshot.storage.reader import read_events
 
-__all__ = ["read_send_events", "send_events", "sent_records"]
+__all__ = [
+    "damaged_send_events",
+    "possibly_sent_records",
+    "read_send_events",
+    "send_events",
+    "sent_records",
+]
 
 
 def _usable(event: Mapping[str, Any]) -> bool:
@@ -51,6 +58,23 @@ def sent_records(events: Iterable[Mapping[str, Any]]) -> dict[int, dict[str, Any
         for e in send_events(events)
         if e["record"] is not None and e["outcome"] == OUTCOME_SENT
     }
+
+
+def possibly_sent_records(events: Iterable[Mapping[str, Any]]) -> dict[int, dict[str, Any]]:
+    """For each record number that is not in ``sent_records``, the last send event of the kind
+    ``"failed"``: a fault during or after the write, thus OpenGolfSim possibly has the shot."""
+    found = send_events(events)
+    sent = sent_records(found)
+    return {
+        e["record"]: e
+        for e in found
+        if e["record"] is not None and e["record"] not in sent and e["kind"] == SendKind.FAILED
+    }
+
+
+def damaged_send_events(events: Iterable[Mapping[str, Any]]) -> int:
+    """The number of ``opengolfsim_send`` events that ``send_events`` skips."""
+    return sum(1 for e in events if e.get("type") == SEND_EVENT_TYPE and not _usable(e))
 
 
 def read_send_events(folder: Path) -> list[dict[str, Any]]:

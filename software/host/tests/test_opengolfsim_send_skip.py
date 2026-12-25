@@ -51,10 +51,12 @@ def session(tmp_path: Path) -> Path:
     return folder
 
 
-def _log(folder: Path, record: int | None, outcome: str = "sent", kind: str = "sent") -> None:
+def _log(
+    folder: Path, record: int | None, outcome: str = "sent", kind: str = "sent", **fields: Any
+) -> None:
     """The app writes one send event."""
     with EventLog(folder / "events.jsonl", now=lambda: SENT_UTC) as log:
-        log.opengolfsim_send(SendEvent(record, outcome, kind).fields())
+        log.opengolfsim_send(SendEvent(record, outcome, kind, **fields).fields())
 
 
 def _send(folder: Path, **options: Any) -> tuple[session_send.SendSummary, FakeOutput]:
@@ -161,3 +163,55 @@ def test_the_help_tells_the_option_again_and_the_limit() -> None:
     text = " ".join(session_send.build_parser().format_help().split())
     assert "--again also send the shots that the app sent before" in text
     assert "keeps no record of its own sends" in text
+
+
+def test_the_skip_line_names_the_other_address(session: Path) -> None:
+    _log(session, 1, host="192.0.2.7", port=3999)
+    _log(session, 2, host="127.0.0.1", port=3999)
+    said: list[str] = []
+    _send(session, port=3999, progress=said.append)
+    assert (
+        "record 0001: skipped: sent to OpenGolfSim at 192.0.2.7:3999, not at 127.0.0.1:3999, on "
+        f"{SENT_UTC} (use --again to send it again)"
+    ) in said
+    assert f"record 0002: {SKIPPED}" in said
+
+
+def test_a_shot_that_is_possibly_there_gets_a_note(session: Path) -> None:
+    _log(session, 1, "not_sent", "failed")
+    _log(session, 2, "not_sent", "failed")
+    _log(session, 2)  # a later attempt went: the skip is sufficient
+    _log(session, 3, "not_sent", "not_sent")
+    summary, output = _send(session)
+    note = (
+        f"the app had a fault in the send of this shot on {SENT_UTC}: OpenGolfSim possibly has it"
+    )
+    assert [note in line.text for line in summary.lines] == [True, False, False, False]
+    assert len(output.shots) == 2
+
+
+@pytest.mark.parametrize("damage", ["a cut line", "a bad field"])
+def test_a_damaged_send_event_gives_one_warning(session: Path, damage: str) -> None:
+    _log(session, 1)
+    _log(session, 2)
+    said: list[str] = []
+    _send(session, progress=said.append, dry_run=True)
+    assert not [t for t in said if "WARNING" in t]
+    events = session / "events.jsonl"
+    text = events.read_text(encoding="utf-8")
+    old, new = (
+        ('"record": 1', '"record": "1"')
+        if '"record": 1' in text
+        else (
+            '"record":1',
+            '"record":"1"',
+        )
+    )
+    lines = text.splitlines()
+    index = next(i for i, line in enumerate(lines) if old in line)
+    lines[index] = lines[index][:40] if damage == "a cut line" else lines[index].replace(old, new)
+    events.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    said.clear()
+    summary, _ = _send(session, progress=said.append)
+    assert _outcomes(summary)[1] == session_send.SENT
+    assert [t for t in said if "WARNING" in t] == [session_send.DAMAGED_EVENTS_TEXT.format(n=1)]

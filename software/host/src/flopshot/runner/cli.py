@@ -242,14 +242,33 @@ def print_event(event: Any) -> None:
         print(f"{_clock_text()} {text}", flush=True)
 
 
-def print_queued(events: queue.SimpleQueue[Any]) -> None:
+class EventQueue(queue.SimpleQueue[Any]):
+    """The events of the core for ``print_queued``. ``ogs_text``: the last printed text of the
+    OpenGolfSim output."""
+
+    ogs_text: str | None = None
+
+    def is_repeated(self, event: Any) -> bool:
+        """A status of the OpenGolfSim output with the same text as the one before. Many changes
+        of the status do not change the text (for example the device status): the same line
+        again looks as if a shot went two times."""
+        from flopshot.core import outputs as out
+
+        if not isinstance(event, out.OpenGolfSimStatus):
+            return False
+        before, self.ogs_text = self.ogs_text, event.text
+        return event.text == before
+
+
+def print_queued(events: EventQueue) -> None:
     """Print the events that the core put in the queue (in the main thread)."""
     while True:
         try:
             event = events.get_nowait()
         except queue.Empty:
             return
-        print_event(event)
+        if not events.is_repeated(event):
+            print_event(event)
 
 
 def rotation_store() -> Any:
@@ -391,7 +410,7 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         player=args.player,
     )
     # The listener runs in the core thread: it only puts the event in the queue.
-    events: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    events = EventQueue()
     listeners: list[Any] = [events.put]
     completed: list[int] = []  # shot records that the core completed (play: the end)
     if player is not None and truth_writer is not None:

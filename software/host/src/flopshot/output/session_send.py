@@ -106,7 +106,11 @@ from flopshot.output.opengolfsim import (
     ShotRefused,
     validate_endpoint,
 )
-from flopshot.output.sendlog import sent_records
+from flopshot.output.sendlog import (
+    damaged_send_events,
+    possibly_sent_records,
+    sent_records,
+)
 from flopshot.output.shotvalues import (
     DEFAULT_SPIN_RPM,
     HLA_IF_NONE_REFUSE,
@@ -179,6 +183,11 @@ REASON_MANUAL = "manual trigger"
 #: controller record. ``is_eligible_record`` stops at the first reason, so the labels and the
 #: trigger after it are examined here again. Each other reason refuses the record.
 LIVE_ONLY_REASONS = (REASON_INCOMPLETE,)
+
+DAMAGED_EVENTS_TEXT = (
+    "WARNING {n} event(s) of events.jsonl cannot be read. The command cannot see each shot that "
+    "the app sent before: a shot can go a second time."
+)
 
 SHOT_TRIGGERS = ("radar", "mic")
 """The values of ``trigger`` that are a shot (shot record format, section 4: ``"radar"``,
@@ -444,17 +453,37 @@ def _error_text(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def _plan(ref: RecordRef, sent: Mapping[str, Any] | None) -> _Plan:
+def _address_of(event: Mapping[str, Any]) -> str | None:
+    """The address in a send event ("HOST:PORT"), or None (not there, or not usable)."""
+    host, port = event.get("host"), event.get("port")
+    if not isinstance(host, str) or not host or type(port) is not int:
+        return None
+    return f"{host}:{port}"
+
+
+def _plan(
+    ref: RecordRef,
+    sent: Mapping[str, Any] | None,
+    target: str,
+    possibly: Mapping[str, Any] | None = None,
+) -> _Plan:
     """The gate of the record and its current result. An error gives a "not sent" line.
-    ``sent``: the event of the send that makes the command skip the record, or None."""
+    ``sent``: the event of the send that makes the command skip the record, or None.
+    ``target``: the address of this run ("HOST:PORT"). ``possibly``: the event of a send that
+    had a fault during or after the write, or None (the line gets a note)."""
     try:
-        return _plan_unchecked(ref, sent)
+        return _plan_unchecked(ref, sent, target, possibly)
     except Exception as exc:  # one record must not stop the run
         text = f"not sent: an error in the handling of the record: {_error_text(exc)}"
         return _Plan(ref, RecordLine(ref.number, NOT_SENT, text))
 
 
-def _plan_unchecked(ref: RecordRef, sent: Mapping[str, Any] | None) -> _Plan:
+def _plan_unchecked(
+    ref: RecordRef,
+    sent: Mapping[str, Any] | None,
+    target: str,
+    possibly: Mapping[str, Any] | None,
+) -> _Plan:
     if ref.kind != names.SHOT:
         return _Plan(ref, RecordLine(ref.number, NEVER, "missed-shot record: never sent"))
     try:
@@ -465,8 +494,18 @@ def _plan_unchecked(ref: RecordRef, sent: Mapping[str, Any] | None) -> _Plan:
     if reason is not None:
         return _Plan(ref, RecordLine(ref.number, NEVER, f"{reason}: never sent"))
     if sent is not None:  # before the rule of the values: its options do not count here
-        text = f"skipped: sent to OpenGolfSim on {sent['utc']} (use --again to send it again)"
+        address = _address_of(sent)
+        where = "" if address in (None, target) else f" at {address}, not at {target},"
+        text = (
+            f"skipped: sent to OpenGolfSim{where} on {sent['utc']} (use --again to send it again)"
+        )
         return _Plan(ref, RecordLine(ref.number, SKIPPED, text))
+    if possibly is not None:
+        fault = (
+            f"the app had a fault in the send of this shot on {possibly['utc']}: OpenGolfSim "
+            "possibly has it"
+        )
+        note = "; ".join(n for n in (note, fault) if n)
     return _Plan(ref, None, record, note, current_result(ref.path))
 
 
@@ -541,17 +580,23 @@ def run_send(
     if not (folder / names.SESSION_JSON).is_file():
         raise SessionError(f"{folder}: not a session folder (no {names.SESSION_JSON})")
 
+    target = f"{host}:{port}"
+    #: The lines of events.jsonl that can be a send event and cannot be read.
+    damaged = [0]
+
     def read() -> tuple[list[_Plan], set[int]]:
         try:
             data = read_session(folder)
         except (OSError, FormatError, ValueError) as exc:
             raise SessionError(f"{folder}: cannot read the session: {exc}") from exc
         sent = {} if again else sent_records(data.events)
+        possibly = possibly_sent_records(data.events)
         chosen = [
-            _plan(r, sent.get(r.number))
+            _plan(r, sent.get(r.number), target, possibly.get(r.number))
             for r in data.records
             if records is None or r.number in records
         ]
+        damaged[0] = data.bad_event_lines + damaged_send_events(data.events)
         return chosen, {r.number for r in data.records}
 
     plans, present = read()
@@ -568,7 +613,8 @@ def run_send(
         from flopshot.analysis.cli import NOT_FOUND_NAMED
 
         summary.not_found, summary.not_found_count = records.missing(present, NOT_FOUND_NAMED)
-    target = f"{host}:{port}"
+    if damaged[0] and not again:
+        say(DAMAGED_EVENTS_TEXT.format(n=damaged[0]))
     say(
         f"Dry run: nothing goes to OpenGolfSim at {target}."
         if dry_run
