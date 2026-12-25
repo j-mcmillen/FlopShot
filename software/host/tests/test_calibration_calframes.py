@@ -20,6 +20,7 @@ from test_core_safety import is_arm_command
 from test_tee_core import DELAY_S, PERIOD_US, TeeRig
 
 from flopshot.calibration.store import save_camera_calibration
+from flopshot.cameras.interface import Frame
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.calibration import CAL_FRAMES, CalibrationManager
@@ -375,6 +376,114 @@ def test_no_end_record_uses_the_frames_at_the_time_limit(t: CalRig) -> None:
     t.wait(3.0)
     assert t.solves == [ALL]
     assert "time limit" in t.calibration_record()["error"]
+
+
+def test_the_times_of_the_images_must_agree(t: CalRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second protection: the limits of the tee watcher are wrong (as before the
+    correction: 0 ms for camera B), and the image of the last watch frame comes 1 ms after the
+    camera trigger of frame 0. It is taken as frame 0, but it does not go to the solver."""
+    tee = t.core.tee
+    t.run()
+    first = t.start()
+    assert tee._cal is not None
+    tee._cal.delay["b"], tee._cal.from_ns["b"] = 0.0, 0
+    t.push("b", first + 0.001, cal_image("b", 90))
+    t.frames(first)
+    t.end()
+    t.wait(1.0)
+    assert t.solves == [(1, list(range(1, 8)), list(range(1, 8)))]
+    rec = t.calibration_record()
+    assert rec["status"] == "partial" and "7 of 8" in rec["error"]
+    text = "Frame 0: the time of the image of camera B does not agree with its camera trigger."
+    assert text in rec["error"] and any(text in m for m in t.rig.messages("warning"))
+
+
+def test_an_image_before_its_camera_trigger_is_never_taken(t: CalRig) -> None:
+    """With each limit of the tee watcher wrong. The next image is the image of the frame."""
+    t.run()
+    first = t.start()
+    cal = t.core.tee._cal
+    assert cal is not None
+    for camera in "ab":
+        cal.delay[camera] = 0.0  # type: ignore[index]
+        cal.from_ns[camera] = 0  # type: ignore[index]
+        t.rig.frames.push(_frame(t, camera, first - 0.0035))
+    t.frames(first)
+    t.end()
+    t.wait(1.0)
+    assert t.solves == [ALL]
+
+
+def _frame(t: CalRig, camera: str, t_s: float) -> Any:
+    """A camera frame for the ring only (the core does not know it yet)."""
+    return Frame(camera, 10_000, round(t_s * S), cal_image(camera, 90), "png-gray8", 1280, 800)  # type: ignore[arg-type]
+
+
+def test_two_images_for_one_camera_trigger(t: CalRig) -> None:
+    """The last watch image comes so late that it is at the place of frame 0: the time does not
+    show it, but there is one image too many. The pair is not used."""
+    t.run()
+    first = t.start()
+    t.frame(0, first, cameras="a")
+    t.push("b", first + DELAY_S - 0.002, cal_image("b", 90))
+    t.push("b", first + DELAY_S, cal_image("b", 0))
+    for k in range(1, 8):
+        t.frame(k, first + k * CAL_PERIOD_S)
+    t.end()
+    assert t.solves == [(1, list(range(1, 8)), list(range(1, 8)))]
+    assert "Frame 0: two images of camera B came for one camera" in t.calibration_record()["error"]
+
+
+@pytest.mark.parametrize("late_s", [0.008, 0.02])
+def test_a_late_image(t: CalRig, late_s: float) -> None:
+    """An image can arrive some milliseconds late. Later than that, it is not used."""
+    t.run()
+    first = t.start()
+    for k in range(8):
+        t.frame(k, first + k * CAL_PERIOD_S, cameras="a" if k == 3 else "ab")
+        if k == 3:
+            t.push("b", first + k * CAL_PERIOD_S + DELAY_S + late_s, cal_image("b", 3))
+    t.end()
+    used = [k for k in range(8) if k != 3 or late_s < 0.009]
+    assert t.solves == [(1, used, used)]
+
+
+def test_images_that_never_agree_give_no_result(t: CalRig) -> None:
+    t.run()
+    first = t.start()
+    for k in range(8):
+        t.frame(k, first + k * CAL_PERIOD_S, cameras="a")
+        t.push("b", first + k * (CAL_PERIOD_S + 0.012) + DELAY_S, cal_image("b", k))
+    t.end()
+    t.failed("the time of the image of camera B does not agree with its camera trigger")
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_one_calibration_frame_needs_a_known_delay(t: CalRig, known: bool) -> None:
+    """The frames end after frame 0. Without a known camera delay, its image can be a watch
+    image: it is not used, no other part takes it, and the user gets the cause."""
+    if not known:
+        t.core.tee.runs.clear()
+        t.watch_start(t.now + 0.1)
+        t.frame_i = 1
+        for camera in "ab":
+            t.push(camera, t.last_watch_s() + DELAY_S, np.zeros((100, 160), dtype=np.uint8))
+    t.run()
+    first = t.start()
+    t.frame(0, first)
+    feeds = t.w.count("feed")
+    t.end(1, "A calibration frame was more than 62500 us late.")
+    t.state(gate="closed", watch=True)
+    t.watch_start(first + 0.02)
+    t.wait(1.1)
+    if known:
+        assert t.solves == [(1, [0], [0])]
+    else:
+        t.failed(
+            "The time from the camera trigger to the image of camera A is not known",
+            "0 of 8 calibration frames can be used",
+        )
+    assert t.w.count("feed") == feeds
 
 
 # ====================================================================== it does not start

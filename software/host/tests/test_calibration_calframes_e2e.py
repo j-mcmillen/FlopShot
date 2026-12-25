@@ -314,11 +314,7 @@ def test_the_result_comes_before_the_presence_check_ends_the_state(start: Start)
 
 def test_an_open_gate_closes_before_the_frames(start: Start) -> None:
     """The user did not lock the gate and the tee watcher opened it. The session calibration
-    closes it first; the frames then come, with the same arm.
-
-    The status can be "partial" here: see
-    ``test_a_watch_run_of_one_frame_before_the_calibration_frames`` (it depends on the time
-    between the images and the records)."""
+    closes it first; the frames then come, with the same arm."""
     rig = start()
     rig.arm()
     rig.events.wait(out.TeeEvent, pred=lambda e: e.gate == "open")
@@ -331,20 +327,10 @@ def test_an_open_gate_closes_before_the_frames(start: Start) -> None:
     assert rig.arm_lines() == ["ready 300", "ball present", CALFRAMES]
     sent = _sent(rig.app)
     assert sent.index("ball present") < sent.index("ball absent") < sent.index(CALFRAMES)
-    assert rig.record(1)["status"] in ("ok", "partial")
+    assert rig.record(1)["status"] == "ok"
 
 
-ONE_FRAME_FAULT = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="TeeManager.on_cal: when the camera delay is not known from a shot, it takes the delay "
-    "of the newest watch run only. calframes stopped that run after one frame, before the image "
-    "of camera B: 0 ms is used. The watch image is then taken as calibration frame 0, and "
-    "calibration frame 7 is not found.",
-)
-
-
-@pytest.mark.parametrize("known", [True, pytest.param(False, marks=ONE_FRAME_FAULT)])
+@pytest.mark.parametrize("known", [True, False])
 def test_a_watch_run_of_one_frame_before_the_calibration_frames(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool
 ) -> None:
@@ -527,7 +513,10 @@ def test_the_window_shows_the_text_for_the_controller(
     try:
         assert win.session_notice.text() == CALIBRATION_FRAMES_TEXT  # no controller yet
         assert proxy.start_session(SessionParams("window", tmp_path, players=["Jordan"]))
-        _wait(shows(lambda: bool(proxy.running and proxy.link_status.ready)), what="the link")
+        _wait(
+            shows(lambda: proxy.running and getattr(proxy.link_status, "ready", False)),
+            what="the link",
+        )
         want = CALIBRATION_FRAMES_TEXT if proto == 6 else WATCH_FRAMES_TEXT
         known = lambda: getattr(proxy.calibration_status, "calibration_frames", None)  # noqa: E731
         _wait(shows(lambda: known() is not None), what="the event of the controller")
@@ -535,10 +524,14 @@ def test_the_window_shows_the_text_for_the_controller(
         assert win.session_notice.text() == want
         win.run_session_calibration()  # the button, without an arm
         refusal = "The strobe is not armed" if proto == 6 else "no lit watch frames"
-        _wait(
-            shows(lambda: refusal.lower() in win.sess_reasons_label.text().lower()),
-            what="the refusal",
-        )
+
+        def refused() -> bool:
+            text = win.sess_reasons_label.text().lower()
+            if "a stop waits for" in text:  # the stop of the session start (a busy computer)
+                win.run_session_calibration()
+            return refusal.lower() in text
+
+        _wait(shows(refused), what="the refusal")
         assert win.session_notice.text() == want
     finally:
         proxy.end_session()
