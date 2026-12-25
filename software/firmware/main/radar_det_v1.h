@@ -10,18 +10,27 @@
  *  1. Remove DC: subtract the mean of the block from each channel. Multiply by a Hann window.
  *  2. A 256-point FFT (240 frames and 16 zeros). One bin is 187.5 Hz (approximately 1.2 m/s). P[k] is the power of
  *     bin k, with a scale that makes the sum of all P[k] the mean power of the block.
- *  3. Noise floor F[k] for each bin: a slow mean of P[k] (time constant 1 s; 10 s while the band is over the
- *     threshold, so that a swing does not raise the floor). The first V1_WARMUP blocks after reset() only make the
- *     floor (a mean of all blocks up to then).
+ *  3. Noise floor F[k] for each bin: a slow mean of P[k] (time constant 1 s). The time constant is 10 s for all
+ *     bins while the value (step 4) of one of the two sides, approaching or receding, is over the threshold, so
+ *     that a swing does not raise the floor. The first V1_WARMUP blocks after reset() only make the floor (a mean
+ *     of all blocks up to then).
  *  4. The band has the bins with a centre from min_hz to max_hz, on the approaching side. The same bins of the
  *     negative frequencies are the receding side.
  *     value = (sum of P in the band) / (sum of F in the band).
  *  5. A block is "over" if value > threshold and the band has more power than dir_ratio x the receding side.
- *     With the parameter direction = 0 the side with the larger value counts, and there is no comparison.
+ *     The parameter direction gives the approaching side: 0.5 or more: the positive frequencies; -0.5 or less:
+ *     the negative frequencies. With a value between them (0), the side with the larger value counts, and there is
+ *     no comparison.
  *  6. 'blocks' consecutive over-blocks give one detection. Then the count starts again.
  *  7. Track rule (off by default): if track_hz > 0, the peak frequency of an over-block must be track_hz or less
  *     from the peak of the over-block before it. If it is not, the count starts again with this block as number 1.
- *  8. A blanked block changes no floor and resets the count.
+ *  8. A blanked block changes no floor and resets the count. It is not one of the V1_WARMUP blocks.
+ *
+ * A property of step 3: the V1_WARMUP blocks go into the floor with no check of their power. A strong movement in
+ * the first 100 ms after a reset thus makes v1 insensitive for some seconds. The review of issue #413 measured it
+ * with a tone of 4000 Hz in the warm-up, then noise, then a tone of 5000 counts: after 20 000 counts in the warm-up
+ * the value was 0.07 at 0 s, 1.84 at 2 s and 11.7 at 4 s (the first detection at 4 s); after 50 000 counts the
+ * first detection was at 6 s; after 2000 counts at 1 s.
  */
 #pragma once
 #include "radar_detector.h"

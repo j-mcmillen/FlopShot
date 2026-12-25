@@ -23,6 +23,9 @@
  *  6. The parameters can change between two blocks. A detector does not keep a copy of them.
  *  7. step() of a block must take much less than 5 ms on the controller (ESP32-S3, single-precision FPU).
  *     Use float, not double.
+ *  8. The first blocks after reset() that are not blanked can make the noise floor. The descriptor tells their
+ *     number (warmup_blocks). The detector cannot give a detection in these blocks, and it does not count them as
+ *     over-blocks: the first possible detection after a reset is at block warmup_blocks + 'blocks', counted from 1.
  */
 #pragma once
 #include <stdbool.h>
@@ -78,6 +81,7 @@ typedef struct {
     const radar_det_extra_t *extra;   /* n_extra entries; NULL if n_extra is 0 */
     float threshold_def;              /* default of 'threshold' for this detector (a first value) */
     uint32_t blocks_def;              /* default of 'blocks' for this detector (a first value) */
+    uint32_t warmup_blocks;           /* blocks after reset() in which the detector cannot detect (rule 8) */
     void (*reset)(radar_det_state_t *s);
     void (*step)(radar_det_state_t *s, const int32_t *q, const int32_t *i, size_t n,
                  const radar_det_params_t *p, bool blanked, radar_det_result_t *out);

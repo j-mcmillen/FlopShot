@@ -17,7 +17,8 @@
  *           n_blocks x replay_block_t
  *
  * Each run starts with a reset detector. Block k has the frames phase + k x 240 to phase + k x 240 + 239. Frames
- * after the last complete block are not used. A block that has a part in a blank interval is a blanked block.
+ * after the last complete block are not used. A block that touches a blank interval is a blanked block: also when
+ * only its end is the start of the interval or its start is the end of the interval (the rule of main/blank.c).
  *
  * The program also checks two rules of the interface: the state has a pattern (not zeros) before reset(), so that a
  * detector whose reset() is not complete gives wrong results here, and a detector must not write after its state_size.
@@ -117,8 +118,10 @@ static void list_detectors(void)
         put_text(d->name);
         printf(", \"aux_name\": ");
         put_text(d->aux_name);
-        printf(", \"state_size\": %lu, \"threshold\": %.9g, \"blocks\": %lu, \"extra\": [",
-               (unsigned long)d->state_size, (double)d->threshold_def, (unsigned long)d->blocks_def);
+        printf(", \"state_size\": %lu, \"threshold\": %.9g, \"blocks\": %lu, \"warmup_blocks\": %lu, "
+               "\"extra\": [",
+               (unsigned long)d->state_size, (double)d->threshold_def, (unsigned long)d->blocks_def,
+               (unsigned long)d->warmup_blocks);
         for (size_t e = 0; e < d->n_extra; e++) {
             const radar_det_extra_t *x = &d->extra[e];
             printf("%s\n {\"name\": ", e > 0 ? "," : "");
@@ -135,10 +138,11 @@ static void list_detectors(void)
     printf("\n]}\n");
 }
 
+/* The rule of blank_overlaps() in main/blank.c, with t0 and t1 = the start and the end of the block. */
 static bool is_blanked(double t0, double t1, const double *blank, uint32_t n_blank)
 {
     for (uint32_t k = 0; k < n_blank; k++) {
-        if (t1 > blank[2 * k] && t0 < blank[2 * k + 1]) {
+        if (t1 >= blank[2 * k] && t0 <= blank[2 * k + 1]) {
             return true;
         }
     }

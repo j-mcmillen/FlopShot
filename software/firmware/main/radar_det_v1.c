@@ -156,7 +156,7 @@ static void v1_step(radar_det_state_t *s, const int32_t *q, const int32_t *i, si
     spectrum(s, q, i, n);
 
     bool over = false;         /* step 5 */
-    bool loud = false;         /* one side is over the threshold: the floor goes slowly */
+    bool loud = false;         /* one of the two sides is over the threshold: slow floor */
     size_t lo = 0, hi = 0;
     if (d->n_floor >= V1_WARMUP && !isnan(p->extra[V1_DIRECTION]) &&
         band(p->extra[V1_MIN_HZ], p->extra[V1_MAX_HZ], &lo, &hi)) {
@@ -210,7 +210,8 @@ static const radar_det_extra_t s_extra[] = {
     [V1_MAX_HZ] = { "max_hz", "Hz", "high limit of the band", 10000.0f, 1000.0f, 23800.0f },
     [V1_DIR_RATIO] = { "dir_ratio", "", "the approaching band must have more than this x the receding power",
                        2.0f, 0.0f, 100.0f },
-    [V1_DIRECTION] = { "direction", "", "sign of an approaching reflector: 1 positive, -1 negative, 0 both sides",
+    [V1_DIRECTION] = { "direction", "", "sign of an approaching reflector: 0.5 or more: positive; -0.5 or less: "
+                       "negative; between them: the two sides with no comparison",
                        1.0f, -1.0f, 1.0f },
     [V1_TRACK_HZ] = { "track_hz", "Hz", "largest step of the peak between two over-blocks; 0 = off",
                       0.0f, 0.0f, 10000.0f },
@@ -226,6 +227,7 @@ const radar_detector_t radar_detector_v1 = {
     .extra = s_extra,
     .threshold_def = 6.0f,
     .blocks_def = 3,
+    .warmup_blocks = V1_WARMUP,
     .reset = v1_reset,
     .step = v1_step,
 };
