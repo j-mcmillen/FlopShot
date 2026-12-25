@@ -1377,12 +1377,25 @@ def test_with_the_option_the_shots_go_to_the_given_port_only(run: Run, tmp_path:
     output = tmp_path / "out"
     args = ["--sessions", str(source.folder), "--every", "1", "--output", str(output)]
     args += ["--opengolfsim-send", f"127.0.0.1:{receiver.port}"]
+    from flopshot.core import app as core_app
+
+    configs: list[Any] = []
+
+    class SpyApp(core_app.CaptureApp):
+        def __init__(self, *a: Any, **kwargs: Any) -> None:
+            configs.append(kwargs["opengolfsim"])
+            super().__init__(*a, **kwargs)
+
     try:
         with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(core_app, "CaptureApp", SpyApp)
             connects = _record_connects(patch)
             assert lt.main(args) == 0
     finally:
         receiver.close()
+    (config,) = configs
+    assert config.enabled and config.port == receiver.port
+    assert config.send_played is True  # the option permits the played shots (issue #425)
     report, text = _read(output)
     assert report["opengolfsim_output"] is True
     assert "OpenGolfSim output of the app during the measure: ON (each shot was sent)." in text
