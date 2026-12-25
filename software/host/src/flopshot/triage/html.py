@@ -171,8 +171,9 @@ def _t(value: object) -> str:
     return html.escape(_BAD_CHARACTERS.sub("\ufffd", str(value)))
 
 
-def _count(n: int, word: str, plural: str = "") -> str:
-    return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
+def _count(n: int, word: str) -> str:
+    ending = "" if n == 1 else "es" if word.endswith("sh") else "s"
+    return f"{n} {word}{ending}"
 
 
 def _sentence(text: str) -> str:
@@ -451,7 +452,7 @@ def _camera_line(c: CameraFacts) -> str:
         f"{_count(c.frames_ok, 'frame')} ok (the expected number is not known)"
         if c.frames_expected is None
         else f"{c.frames_ok} of {c.frames_expected} frames ok",
-        _count(len(c.flash_us), "flash", "flashes"),
+        _count(len(c.flash_us), "strobe flash"),
     ]
     if c.ball_images is not None:
         parts.append(_count(c.ball_images, "ball image") + " in the analysis")
