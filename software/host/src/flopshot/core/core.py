@@ -79,6 +79,7 @@ from flopshot.core.controls import camera_controls as camera_controls  # the tes
 from flopshot.core.counts import SessionCounter
 from flopshot.core.dumping import DumpManager
 from flopshot.core.frames import FrameSource
+from flopshot.core.health import failed_text, reset_text
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
@@ -322,6 +323,8 @@ class Core:
         self.hello: Hello | None = None
         self.boot = 0  # start-up number in the session (0: no hello yet)
         self.boot_id: int | None = None
+        #: The start-ups (``boot`` of ``hello``) whose health the user knows (issue #429).
+        self._health_shown: set[int | None] = set()
         self.link_ready = False
         #: The last ``LinkStatus`` tells "no answer" (design 12, issue #426).
         self.link_silent = False
@@ -1003,6 +1006,20 @@ class Core:
         self.arm.on_link()
         self.tee.on_link()
         self.calibration.on_controller()
+        self._show_health(hello)
+
+    def _show_health(self, hello: Hello) -> None:
+        """Design section 12: a start failure or a bad reset reason of the controller (protocol
+        7), one time for each start-up. It does not change the arm rules."""
+        if hello.boot in self._health_shown:
+            return
+        self._health_shown.add(hello.boot)
+        failed = failed_text(hello.failed)
+        if failed is not None:
+            self.error("controller", failed)
+        reset = reset_text(hello.reset)
+        if reset is not None:
+            self.warn("controller", reset)
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
@@ -1154,6 +1171,18 @@ class Core:
         # 6. Tell the user.
         self.emit(out.ControllerRestarted(item.t_ns, self.boot, item.new_boot, RESTART_TEXT))
         self.warn("controller", RESTART_TEXT)
+        self._show_health(item.hello)
+        if self.link_ready:  # the status keeps the record of this start-up (the firmware tab)
+            self.emit(
+                out.LinkStatus(
+                    item.t_ns,
+                    True,
+                    True,
+                    f"Controller ready: firmware {item.hello.fw}.",
+                    dict(item.hello.raw),
+                    self.link_port,
+                )
+            )
 
     # ================================================================== jobs
 

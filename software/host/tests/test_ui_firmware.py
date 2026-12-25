@@ -184,6 +184,20 @@ def test_the_tab_shows_the_controller_from_the_hello_record_without_a_command(
     assert tab.state.text() == "NOT CONNECTED" and tab.port.text() == PORT
 
 
+def test_the_tab_shows_the_health_of_the_controller(rig: UiRig) -> None:
+    """Issue #429: the fields of protocol 7. An older controller shows no health."""
+    tab = open_tab(rig)
+    connect(rig, fw="0.8.0", proto=6)
+    assert tab.detail.text() == ""
+    hello = {"t": "hello", "fw": "0.9.0", "proto": 7, "boot": 7, "reset": "power_on", "failed": []}
+    rig.emit(LinkStatus(3, True, True, "ready", hello, PORT))
+    assert tab.detail.text() == "All parts started. Last reset: power on."
+    bad = hello | {"reset": "brownout", "failed": ["mic", "radar"]}
+    rig.emit(LinkStatus(4, True, True, "ready", bad, PORT))
+    assert tab.detail.text() == "START FAILURE: mic, radar. Last reset: brownout."
+    assert not tab.detail.isHidden()
+
+
 def _port_open(rig: UiRig, identity: PortIdentity | None) -> tuple[FirmwareTab, list[str]]:
     """The state PORT OPEN with a port of this USB identity. Returns the tab and the ports
     that the lookup got."""
