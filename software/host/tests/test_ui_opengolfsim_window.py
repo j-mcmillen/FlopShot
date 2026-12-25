@@ -71,6 +71,22 @@ def test_the_texts_of_the_badge_are_short() -> None:
     assert all(len(text) <= 7 for text, _ in OPENGOLFSIM_BADGES.values())
 
 
+def test_the_last_error_goes_when_the_connection_is_back(rig: UiRig) -> None:
+    """The badge and the OpenGolfSim tab show the same last error."""
+    rig.start()
+    badge = rig.window.status_row.opengolfsim_label
+    device = {"device_status": "ready", "device_reason": "armed"}
+    rig.emit(ogs(LinkState.DISCONNECTED, last_error="no answer", **device))
+    assert "Last error: no answer" in badge.toolTip()
+    assert "At the next connect: ready (armed)" in badge.toolTip()
+    rig.emit(ogs(last_error="no answer", **device))  # the output keeps its last error
+    assert badge.toolTip().splitlines()[2:] == ["OpenGolfSim shows: ready (armed)"]
+    assert rig.window.opengolfsim.last_error is None
+    rig.emit(ogs(last_error="refused"))
+    assert "Last error: refused" in badge.toolTip()
+    assert rig.window.opengolfsim.last_error == "refused"
+
+
 def test_the_tooltip_gives_the_device_status_the_error_and_the_played_session(rig: UiRig) -> None:
     rig.start()
     rig.emit(
@@ -83,7 +99,7 @@ def test_the_tooltip_gives_the_device_status_the_error_and_the_played_session(ri
         )
     )
     assert rig.window.status_row.opengolfsim_label.toolTip().splitlines()[2:] == [
-        "OpenGolfSim shows: busy (not armed)",
+        "At the next connect: busy (not armed)",
         "Last error: connection refused",
         "Played session: shots held back",
     ]
@@ -159,6 +175,12 @@ def shots(rig: UiRig, *numbers: int) -> None:
         (not_sent(1), f"not sent: {NO_SPIN}", style.WARNING, True),
         (sent(1, attempt=2), "sent (attempt 2)", style.OK, False),
         (not_sent(1, "no answer", attempt=3), "not sent: no answer (attempt 3)", "", True),
+        (
+            not_sent(1, "no answer", attempt=3, earlier="sent"),
+            "not sent: no answer (attempt 3); an earlier attempt was sent",
+            style.WARNING,
+            False,  # the shot is in OpenGolfSim
+        ),
     ],
 )
 def test_the_send_state_of_the_shown_record(
@@ -278,3 +300,24 @@ def test_a_long_reason_does_not_make_the_window_wider(rig: UiRig) -> None:
     assert label.isVisible() and label.is_elided()
     assert label.shown_text().startswith("OpenGolfSim")
     assert long in label.tooltip_text()
+
+
+@pytest.mark.parametrize("activity", ["", "Shot #0002: receiving the data"])
+def test_a_long_reason_does_not_hide_the_reports(rig: UiRig, activity: str) -> None:
+    """The labels and the reports get their width first (review of #461)."""
+    rig.start()
+    window = rig.window
+    window.resize(SCREEN_WIDTH, window.height())
+    shots(rig, 1)
+    bar = window.verdict_bar
+    rig.emit(ogs(LinkState.DISCONNECTED, sends=(not_sent(1, "a long reason of the output " * 10),)))
+    rig.emit(
+        out.LabelsChanged(3, 1, Labels(club="7i", ball="normal", false_trigger=True), False, "")
+    )
+    bar.set_activity(activity)
+    process_events()
+    assert "FALSE TRIGGER" in bar.labels_label.shown_text()
+    assert not bar.labels_label.is_elided()
+    assert bar.send_label.isVisible() and bar.send_label.is_elided()
+    assert bar.send_label.shown_text().startswith("OpenGolfSim")
+    assert "a long reason" in bar.send_label.tooltip_text()

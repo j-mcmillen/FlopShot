@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from flopshot.output.sendstate import RecordSendState
 from flopshot.ui import style
-from flopshot.ui.fit import ElidedLabel
+from flopshot.ui.fit import ElidedLabel, PriorityRow
 from flopshot.ui.history import RecordSummary, send_detail, send_text
 from flopshot.ui.images import ImageView
 
@@ -77,12 +77,16 @@ class VerdictBar(QFrame):
         middle.addWidget(self.info_label)
         # The activity is on the line of the labels, not on a third line: the bar is two
         # lines high (the main window fits a 1366 x 768 screen).
-        second = QHBoxLayout()
-        second.addWidget(self.labels_label, 1)
+        # The labels and the reports (FALSE TRIGGER, BALL STILL THERE) get their width first. A
+        # long reason of the send state is cut (its tooltip gives all of it).
+        second = PriorityRow()
+        second.setContentsMargins(0, 0, 0, 0)
+        second.setSpacing(6)
+        second.add(self.labels_label, priority=0, stretch=1)
         self.send_label = ElidedLabel(min_text="OpenGolfSim")
         style.set_font(self.send_label, 13, bold=True)
-        second.addWidget(self.send_label)
-        second.addWidget(self.activity_label)
+        second.add(self.send_label, priority=2)
+        second.add(self.activity_label, priority=1)
         middle.addLayout(second)
         layout.addLayout(middle, 1)
         right = QVBoxLayout()

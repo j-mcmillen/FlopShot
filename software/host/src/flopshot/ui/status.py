@@ -410,9 +410,14 @@ OPENGOLFSIM_OFF_TIP = (
 )
 
 
-def opengolfsim_text(link: LinkState, status: Any | None) -> tuple[str, str, str]:
+def opengolfsim_text(
+    link: LinkState, status: Any | None, last_error: str | None = None
+) -> tuple[str, str, str]:
     """``(text, colour, tooltip)`` of the OpenGolfSim badge for an ``OpenGolfSimStatus`` and
-    its ``link``. ``status`` None (no session, or no status yet): ``link`` is OFF."""
+    its ``link``. ``status`` None (no session, or no status yet): ``link`` is OFF.
+
+    ``last_error``: the error that the OpenGolfSim tab shows (``OpenGolfSimControl.last_error``):
+    it goes when the connection is back, but ``status.last_error`` stays."""
     text, colour = OPENGOLFSIM_BADGES[link]
     if status is None or link is LinkState.OFF:
         lines = [OPENGOLFSIM_OFF_TIP]
@@ -422,10 +427,12 @@ def opengolfsim_text(link: LinkState, status: Any | None) -> tuple[str, str, str
             lines.append(status.text)
         if status.device_status:
             reason = f" ({status.device_reason})" if status.device_reason else ""
-            lines.append(f"OpenGolfSim shows: {status.device_status}{reason}")
+            # Without a connection OpenGolfSim shows no status of the app.
+            shown = "OpenGolfSim shows" if link is LinkState.CONNECTED else "At the next connect"
+            lines.append(f"{shown}: {status.device_status}{reason}")
     if status is not None:
-        if status.last_error:
-            lines.append(f"Last error: {status.last_error}")
+        if last_error:
+            lines.append(f"Last error: {last_error}")
         if status.played_held:
             lines.append("Played session: shots held back")
     return text, colour, "\n".join(lines)
@@ -492,6 +499,7 @@ class StatusRow(QFrame):
         self.disk: Any | None = None
         self.cal_status: Any | None = None
         self.opengolfsim: Any | None = None
+        self.opengolfsim_error: str | None = None
         #: The core message of an arm request that did not arm, after the last ``ArmState``
         #: (review note N13), or "".
         self.arm_not_sent = ""
@@ -585,9 +593,11 @@ class StatusRow(QFrame):
         self.cal_status = event
         self._refresh_cal()
 
-    def set_opengolfsim(self, status: Any | None) -> None:
-        """The last ``OpenGolfSimStatus`` of the core (issue #425). None: OFF."""
+    def set_opengolfsim(self, status: Any | None, last_error: str | None = None) -> None:
+        """The last ``OpenGolfSimStatus`` of the core (issue #425), and the last error that the
+        OpenGolfSim tab shows. ``status`` None: OFF."""
         self.opengolfsim = status
+        self.opengolfsim_error = last_error
         self._refresh_opengolfsim()
 
     def clear(self, maybe_armed_until_s: float | None = None) -> None:
@@ -633,7 +643,7 @@ class StatusRow(QFrame):
         # The status row reads the field itself: the scan of tests/test_core_safety.py permits
         # ``.link`` only for the own objects of a widget.
         link = LinkState.OFF if self.opengolfsim is None else self.opengolfsim.link
-        text, colour, tip = opengolfsim_text(link, self.opengolfsim)
+        text, colour, tip = opengolfsim_text(link, self.opengolfsim, self.opengolfsim_error)
         self.opengolfsim_label.min_text = text  # the text is short: show all of it
         _set_badge(self.opengolfsim_label, text, colour, tip)
 

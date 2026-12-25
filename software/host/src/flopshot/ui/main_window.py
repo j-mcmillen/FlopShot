@@ -815,7 +815,8 @@ class MainWindow(QMainWindow):
     def on_opengolfsim_status(self, status: Any) -> None:
         """The state of the OpenGolfSim output (issue #425): the badge and the send state of
         each record. A send state can come after the next record."""
-        self.status_row.set_opengolfsim(status)
+        # The control got this status before the window: its last error is the one of the tab.
+        self.status_row.set_opengolfsim(status, self.opengolfsim.last_error)
         self.update_sends(status)
 
     def _show_ogs_again(self) -> None:

@@ -148,8 +148,9 @@ class RecordSummary:
 
     @property
     def not_sent(self) -> bool:
-        """The shot did not go to OpenGolfSim. (A missed-shot record is never sent: False.)"""
-        if self.send is None or self.kind == "missed":
+        """The shot did not go to OpenGolfSim in any attempt. (A missed-shot record is never
+        sent: False. An earlier attempt that went or possibly went: False.)"""
+        if self.send is None or self.kind == "missed" or self.send.earlier:
             return False
         return self.send.state is RecordSendState.NOT_SENT
 

@@ -57,8 +57,10 @@ NO_ACK = send(kind=SendKind.SENT)
 FAULT = send(kind=SendKind.FAILED, reason="OpenGolfSim returned invalid JSON")
 
 
-def status(*sends: RecordSend, enabled: bool = True) -> OpenGolfSimStatus:
-    return OpenGolfSimStatus(1, enabled, True, "127.0.0.1", 3999, "connected", "", sends=sends)
+def status(*sends: RecordSend, enabled: bool = True, **fields: Any) -> OpenGolfSimStatus:
+    return OpenGolfSimStatus(
+        1, enabled, True, "127.0.0.1", 3999, "connected", "", sends=sends, **fields
+    )
 
 
 # ---------------------------------------------------------------- the pure functions
@@ -77,6 +79,14 @@ def status(*sends: RecordSend, enabled: bool = True) -> OpenGolfSimStatus:
             True,
             "Record 3: not sent: bad capture.",
         ),
+        # The output was off at the last shot: never the older record of ``sends``.
+        (
+            status(SENT, last_record=4, last_record_refusal="false trigger"),
+            True,
+            "Record 4: no attempt to send yet.",
+        ),
+        (status(REFUSED, played_held=True), True, f"Record 3: not sent: {NO_SPIN}."),
+        (status(last_record=1, played_held=True), True, "Record 1: no attempt to send yet."),
     ],
 )
 def test_the_action_is_not_possible_and_the_tooltip_tells_why(
@@ -86,6 +96,25 @@ def test_the_action_is_not_possible_and_the_tooltip_tells_why(
     assert not state.enabled
     assert state.detail.startswith(detail.rstrip("."))
     assert state.tooltip.startswith(state.detail)
+
+
+def test_the_tooltip_tells_why_a_record_cannot_be_sent() -> None:
+    labelled = send(kind=SendKind.SENT, answer="shot echoed", again=SendAgain.NO)
+    event = status(labelled, last_record=3, last_record_refusal="false trigger")
+    assert again.again_state(event).tooltip == (
+        "Record 3: sent. This record cannot be sent: false trigger."
+    )
+    held = again.again_state(status(REFUSED, played_held=True))
+    assert held.tooltip == f"Record 3: not sent: {NO_SPIN}. {again.HELD_TEXT}"
+
+
+@pytest.mark.parametrize("sends", [(), (SENT,)])
+def test_the_last_shot_without_an_attempt_is_the_record_of_the_action(sends: Any) -> None:
+    state = again.again_state(status(*sends, last_record=4))
+    assert state.enabled and (state.record, state.send) == (4, None)
+    assert state.detail == "Record 4: no attempt to send yet."
+    assert "Send record 4 to OpenGolfSim." in state.tooltip
+    assert again.ASK_TEXT not in state.tooltip
 
 
 @pytest.mark.parametrize("last", [REFUSED, NO_CONNECTION, SENT, NO_ACK, FAULT])
@@ -223,6 +252,23 @@ def test_an_earlier_attempt_that_went_keeps_the_question(rig: UiRig) -> None:
     assert sent_again(rig) == []
 
 
+def test_a_shot_that_was_made_while_the_output_was_off_goes_without_a_question(
+    rig: UiRig,
+) -> None:
+    tab, asked = open_tab(rig)
+    rig.emit(status(SENT, last_record=4))
+    assert tab.again_text.text() == "Record 4: no attempt to send yet."
+    tab.again_button.click()
+    tab.again_button.click()  # a double click
+    assert sent_again(rig) == [cmd.SendOpenGolfSimAgain(4, confirmed=False)]
+    assert asked.texts == [] and not tab.again_button.isEnabled()
+    assert tab.notice.text() == "Record 4: the app sends it."
+    rig.emit(status(SENT, last_record=4))  # no change of record 4
+    assert not tab.again_button.isEnabled()
+    rig.emit(status(SENT, send(4, SendKind.SENT, answer="shot echoed"), last_record=4))
+    assert tab.again_button.isEnabled() and tab.notice.text() == ""
+
+
 @pytest.mark.parametrize("change", ["state", "new session"])
 def test_a_yes_for_an_old_state_sends_nothing(rig: UiRig, change: str) -> None:
     tab, _ = open_tab(rig)
@@ -244,19 +290,23 @@ def test_a_yes_for_an_old_state_sends_nothing(rig: UiRig, change: str) -> None:
     assert "its state changed" in tab.notice.text()
 
 
-def test_a_question_for_a_record_does_not_block_a_newer_record(rig: UiRig) -> None:
+@pytest.mark.parametrize(
+    "newer", [status(SENT, send(4, reason=NO_SPIN)), status(SENT, last_record=4)]
+)
+def test_a_yes_after_a_newer_record_sends_nothing(rig: UiRig, newer: OpenGolfSimStatus) -> None:
     tab, _ = open_tab(rig, answer=True)
 
     def ask(_parent: Any, _text: str) -> bool:
         assert tab.control.again.trigger() is False  # no second question over the first
-        rig.emit(status(SENT, send(4, reason=NO_SPIN)))
+        rig.emit(newer)
         return True
 
     rig.emit(status(SENT))
     tab.control.again.ask = ask
     tab.again_button.click()
-    # The user answered for record 3: record 3 goes, not the newer record.
-    assert sent_again(rig) == [cmd.SendOpenGolfSimAgain(3, confirmed=True)]
+    # The user answered for record 3, and record 3 is not the last shot now.
+    assert sent_again(rig) == []
+    assert tab.notice.text() == ("Record 3 not sent again: its state changed (the last shot is 4).")
     assert tab.again_button.isEnabled()  # for record 4
     assert tab.again_text.text().startswith("Record 4:")
 

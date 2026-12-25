@@ -1,8 +1,10 @@
 """The action "Send the last shot again" of the UI (issue #425, docs/opengolfsim-output.md,
 section 12.2).
 
-- ``again_state``, ``question_text``: pure functions from an ``OpenGolfSimStatus`` (its field
-  ``sends``) to the state of the action and to the text of the question. No widget.
+- ``again_state``, ``question_text``: pure functions from an ``OpenGolfSimStatus`` (its fields
+  ``sends`` and ``last_record``) to the state of the action and to the text of the question. No
+  widget. The record of the action is the last shot record of the session, also when it
+  has no send state (the output was off at the shot).
 - ``SendAgainAction``: the action itself, one object for the run of the app
   (``OpenGolfSimControl.again``). The button of the OpenGolfSim tab and an action of the main
   window use the same object: ``state()`` for the display, ``trigger(parent)`` for the click.
@@ -16,7 +18,7 @@ goes through the app proxy: the UI thread opens no socket and does not wait on t
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from PySide6.QtCore import QObject, QTimer
@@ -29,11 +31,17 @@ from flopshot.output.shotvalues import REASON_NO_SPIN_LIVE
 
 BUTTON_TEXT = "Send the last shot again"
 OFF_TEXT = "The OpenGolfSim output is off, or there is no session."
-NO_RECORD_TEXT = "The OpenGolfSim output has no shot record of this session yet."
+NO_RECORD_TEXT = "There is no shot record in this session yet."
+#: The state of a record without a send state (the output was off at the shot).
+NO_ATTEMPT_TEXT = "no attempt to send yet"
 SETTINGS_TEXT = "The rule of the values applies with the settings of now."
 CLUB_TEXT = (
     "A club that you select after the shot does not change this shot. To send it, change "
     "'When a shot has no spin' in the OpenGolfSim tab first."
+)
+HELD_TEXT = (
+    "The output holds the shots of this played session back. To send them, push Disconnect, then "
+    "Connect in the OpenGolfSim tab, and answer the question with Yes."
 )
 ASK_TEXT = "A question comes before the send."
 RECENT_SHOTS_TEXT = "Look at RECENT SHOTS in OpenGolfSim first."
@@ -52,27 +60,39 @@ AskFunction = Callable[[QWidget | None, str], bool]
 class AgainState:
     """What the button and the menu action show. ``detail``: the last shot record and its send
     state, or why there is none. ``tooltip``: ``detail`` and what a click does, or why a click
-    is not possible. ``send``: the record of the action (None: no record)."""
+    is not possible. ``record``: the record of the action (None: no record). ``send``: its send
+    state (None: it had no attempt)."""
 
     enabled: bool
     detail: str
     tooltip: str
+    record: int | None = None
     send: RecordSend | None = None
     text: str = BUTTON_TEXT
 
 
-def last_send(status: Any) -> RecordSend | None:
-    """The last shot record that the output knows."""
-    sends = getattr(status, "sends", ()) if status is not None else ()
-    return sends[-1] if sends else None
+#: A shot record and its send state (None: it had no attempt).
+Shot = tuple[int, RecordSend | None]
+
+
+def last_shot(status: Any) -> Shot | None:
+    """The last shot record of the session. A record that was made while the output was
+    off has no send state: only ``last_record`` tells it."""
+    if status is None:
+        return None
+    send = status.sends[-1] if status.sends else None
+    number = status.last_record
+    if number is not None and (send is None or number > send.record):
+        return number, None
+    return None if send is None else (send.record, send)
 
 
 def _sentence(text: str) -> str:
     return text.rstrip(".") + "."
 
 
-def _sent_notice(send: RecordSend) -> str:
-    return f"Record {send.record}: the app sends it again."
+def _sent_notice(shot: Shot) -> str:
+    return f"Record {shot[0]}: the app sends it{'' if shot[1] is None else ' again'}."
 
 
 def again_state(status: Any, *, on: bool = True, waiting: bool = False) -> AgainState:
@@ -81,22 +101,31 @@ def again_state(status: Any, *, on: bool = True, waiting: bool = False) -> Again
     send state."""
     if not on or (status is not None and not status.enabled):
         return AgainState(False, OFF_TEXT, OFF_TEXT)
-    send = last_send(status)
-    if send is None:
+    shot = last_shot(status)
+    if shot is None:
         return AgainState(False, NO_RECORD_TEXT, NO_RECORD_TEXT)
-    detail = _sentence(f"Record {send.record}: {send.text}")
+    number, send = shot
+    again = "" if send is None else " again"
+    detail = _sentence(f"Record {number}: {NO_ATTEMPT_TEXT if send is None else send.text}")
+
+    def off(why: str) -> AgainState:
+        return AgainState(False, detail, f"{detail} {why}", number, send)
+
     if waiting:
-        return AgainState(False, detail, f"{detail} The app sends it again now.", send)
-    if send.state is RecordSendState.PENDING:
-        return AgainState(False, detail, f"{detail} The shot has no outcome yet.", send)
-    if send.again is SendAgain.NO:
-        return AgainState(False, detail, f"{detail} This record cannot be sent.", send)
-    parts = [detail, f"Send record {send.record} to OpenGolfSim again.", SETTINGS_TEXT]
-    if REASON_NO_SPIN_LIVE in send.reason:
+        return off(f"The app sends it{again} now.")
+    if send is not None and send.state is RecordSendState.PENDING:
+        return off("The shot has no outcome yet.")
+    refusal = status.last_record_refusal if status.last_record == number else ""
+    if refusal or (send is not None and send.again is SendAgain.NO):
+        return off(f"This record cannot be sent{f': {refusal}' if refusal else ''}.")
+    if status.played_held:
+        return off(HELD_TEXT)
+    parts = [detail, f"Send record {number} to OpenGolfSim{again}.", SETTINGS_TEXT]
+    if send is not None and REASON_NO_SPIN_LIVE in send.reason:
         parts.append(CLUB_TEXT)
-    if send.again is SendAgain.CONFIRM:
+    if send is not None and send.again is SendAgain.CONFIRM:
         parts.append(ASK_TEXT)
-    return AgainState(True, detail, " ".join(parts), send)
+    return AgainState(True, detail, " ".join(parts), number, send)
 
 
 def question_text(send: RecordSend) -> str:
@@ -111,7 +140,8 @@ def question_text(send: RecordSend) -> str:
             fault = f": {send.reason.rstrip('.')}" if send.reason else ""
             why = f"The send of record {n} had a fault during or after the write{fault}."
         else:
-            why = f"The last send of record {n} did not go, but an earlier send possibly went."
+            went = "went" if send.earlier == "sent" else "possibly went"
+            why = f"The last send of record {n} did not go, but an earlier send {went}."
         text = (
             f"{why} The shot is possibly in OpenGolfSim. {RECENT_SHOTS_TEXT} If the shot is "
             "there, a second send gives it two times."
@@ -148,8 +178,8 @@ class SendAgainAction(QObject):
         #: Asks the user (Yes: True). A test replaces it: no dialog opens.
         self.ask: AskFunction = ask_user
         self._asking = False
-        #: The record state at the click, until a new state of the record comes.
-        self._waiting_for: RecordSend | None = None
+        #: The record and its send state at the click, until a new state of the record comes.
+        self._waiting_for: Shot | None = None
         #: The records of the session that went or possibly went in one of their attempts. A
         #: later attempt that did not go does not take the shot out of OpenGolfSim.
         self._possibly_there: set[int] = set()
@@ -159,26 +189,27 @@ class SendAgainAction(QObject):
         self._timer.timeout.connect(self._wait_over)
 
     def state(self) -> AgainState:
-        waiting, last = self._waiting_for, last_send(self.control.status)
+        waiting, last = self._waiting_for, last_shot(self.control.status)
         state = again_state(
             self.control.status,
             on=self.control.output_on,
             # A newer record does not wait for the click on the record before it.
-            waiting=waiting is not None and last is not None and last.record == waiting.record,
+            waiting=waiting is not None and last is not None and last[0] == waiting[0],
         )
         if state.enabled and self._needs_question(state.send) and ASK_TEXT not in state.tooltip:
-            return AgainState(True, state.detail, f"{state.tooltip} {ASK_TEXT}", state.send)
+            return replace(state, tooltip=f"{state.tooltip} {ASK_TEXT}")
         return state
 
     def trigger(self, parent: QWidget | None = None) -> bool:
         """The click of the user: ask if necessary, then send one command. Returns True if the
         command went to the core."""
         state = self.state()
-        send = state.send
-        if self._asking or not state.enabled or send is None:
+        number, send = state.record, state.send
+        if self._asking or not state.enabled or number is None:
             return False
+        shot = (number, send)
         confirmed = False
-        if self._needs_question(send):
+        if send is not None and self._needs_question(send):
             self._asking = True
             try:
                 confirmed = self.ask(parent, question_text(send))
@@ -187,18 +218,20 @@ class SendAgainAction(QObject):
             if not confirmed:
                 return False
             # The events of the core continue while the dialog is open: the answer is only
-            # for the state that the question told.
-            if not self.control.output_on or send not in getattr(self.control.status, "sends", ()):
-                self._notice(f"Record {send.record} not sent again: its state changed.")
+            # for the state that the question told, and only while the record is the last shot.
+            now = last_shot(self.control.status) if self.control.output_on else None
+            if now != shot:
+                newer = "" if now is None or now[0] == number else f" (the last shot is {now[0]})"
+                self._notice(f"Record {number} not sent again: its state changed{newer}.")
                 return False
         if not self.control.send_command(
-            cmd.SendOpenGolfSimAgain(record=send.record, confirmed=confirmed)
+            cmd.SendOpenGolfSimAgain(record=number, confirmed=confirmed)
         ):
             self.control.changed.emit()  # the control has the notice
             return False
-        self._waiting_for = send
+        self._waiting_for = shot
         self._timer.start()
-        self._notice(_sent_notice(send))
+        self._notice(_sent_notice(shot))
         return True
 
     def on_status(self, status: Any) -> None:
@@ -206,7 +239,9 @@ class SendAgainAction(QObject):
         sends = getattr(status, "sends", ())
         self._possibly_there.update(s.record for s in sends if s.again is SendAgain.CONFIRM)
         waiting = self._waiting_for
-        if waiting is not None and waiting not in sends:
+        if waiting is None:
+            return
+        if next((s for s in sends if s.record == waiting[0]), None) != waiting[1]:
             self._stop_waiting()
             if self.control.notice == _sent_notice(waiting):
                 self.control.notice = ""  # the send state of the record tells the rest
@@ -230,7 +265,7 @@ class SendAgainAction(QObject):
         if waiting is None:
             return
         self._stop_waiting()
-        self._notice(f"Record {waiting.record}: no new send state. Look at the messages.")
+        self._notice(f"Record {waiting[0]}: no new send state. Look at the messages.")
 
     def _notice(self, text: str) -> None:
         self.control.notice = text
