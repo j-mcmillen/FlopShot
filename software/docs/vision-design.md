@@ -694,6 +694,8 @@ The ball finder of the capture checks (`flopshot.core.ballfind`) uses the backgr
    - Records without a club: no frame of these sets has a long, thin, bright object, and step 13 ran in none of them; each field of each ball observation, each ball value and each status is the same (`tests/bench_detect_compare.py`, 1.9.0 and 1.10.0 in the same harness): 0 changes in 3428 records. These are the 3000 shots of the part `full` of Vision 4, the 208 shots of the part `full` of Vision 8, the 60 shots of the two parts `ci`, and the 160 records without the club head of the scenes above.
    - The time: see "The time of the detector by step" below.
 
+   The numbers of shots, statuses, club speeds and spins in this step 13 (above and below) are from the analysis before issue #415 (analysis version 0.11.0): a shot with a fit of 2 positions can now have other values. The numbers of ball images do not depend on it.
+
    **Independent shots** (the review of pull request #468: 208 shots with the club head of the sets `club-cover`, `spin-placed` and `two-images`, own seeds and flash windows, the profiles `study`, `study-7` and `measured`, 0.5 m, 0.6 m and 0.7 m, 416 frames; 1.9.0 → 1.10.0, one thread):
 
    | | 1.9.0 | 1.10.0 |
