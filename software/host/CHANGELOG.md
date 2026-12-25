@@ -18,6 +18,11 @@ Rules:
 - `flopshot --env` shows the git commit of the app (#430).
 - The app tells the user when a part of the controller did not start (for example the radar), or when the last restart of the controller had a bad cause (supply voltage too low, an error of the firmware). The tab "Firmware" shows the same values. This needs firmware 0.9.0 (#429).
 
+### Changed
+
+- The app refuses a controller with a later protocol version than it knows, and tells the user to update the app. Before, it connected with no message (#429).
+- The app waits longer for the answer to a command (1.7 s for most commands, before 0.5 s), because the firmware can answer late during a slow missed-shot dump. The time to find a controller that does not answer did not change (#429).
+
 ## [0.1.0] - not released yet
 
 The first version. Nobody has operated the app with the timing and strobe board or recorded a real shot with it. All numbers of the analysis come from synthetic images.

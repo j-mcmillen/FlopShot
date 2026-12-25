@@ -330,6 +330,8 @@ class Core:
         self.link_silent = False
         # The warnings shown since the controller stopped to answer, until the next LinkReady.
         self._silent_shown: set[str] = set()
+        # The message of a ``LinkRefused``, until its ``LinkDisconnected``.
+        self._refused_text = ""
         # ``Reconnect``: until the port opens or closes, or the link is ready or refused.
         self._reconnect_asked = False
         self.session_settings: dict[str, Any] | None = None
@@ -548,6 +550,7 @@ class Core:
                     out.LinkStatus(item.t_ns, False, False, item.message, None, self.link_port)
                 )
             self._end_silent()
+            self._refused_text = item.message
             self.error("link", item.message)
             self.arm.on_link()
         elif isinstance(item, LinkProblem):
@@ -1024,6 +1027,7 @@ class Core:
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
         asked, self._reconnect_asked = self._reconnect_asked, False
+        refused, self._refused_text = self._refused_text, ""
         silent = item.no_answer
         self._jsonl("controller", "disconnect", max(self.boot, 1), None)
         if self.link_released:
@@ -1033,6 +1037,10 @@ class Core:
                     item.t_ns, False, False, RELEASED_TEXT, None, self.link_port, released=True
                 )
             )
+        elif refused and not silent:
+            # The app does not try again by itself, thus not DISCONNECT_TEXT. The status keeps
+            # the reason (the firmware tab shows it); the error message is shown already.
+            self.emit(out.LinkStatus(item.t_ns, False, False, refused, None, self.link_port))
         elif silent or (self.link_silent and asked):
             # The controller does not answer: one status, not one for each new try. The close
             # that the user asked for does not change it.

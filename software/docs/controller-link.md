@@ -254,13 +254,32 @@ Record `ack`:
 
 Some commands add fields to the `ack` record (sections 7.2 and 7.3).
 
-Time to the `ack` record, from the end of the received line (first values):
+Usual time to the `ack` record, from the end of the received line, when the port is not busy (first values):
 
 | Commands | Time |
 | --- | --- |
 | `flash`, `flashtest`, `hold`, `selftest`, `radar restart` | 1 s or less |
 | `dump` | 100 ms or less. The `ack` comes before the dump records (section 7.6). |
 | All other commands | 100 ms or less |
+
+Longest time to the `ack` record, when a slow dump holds the port (issue #429). The values come from the firmware source, not from a measurement:
+
+- A record waits a maximum of 600 ms for the port (`LINK_LOCK_WAIT_MS`) and has a maximum of 200 ms to write its line (`LINK_WRITE_MS`): 800 ms together. After that time the firmware drops the record, and the `ack` does not come.
+- A command writes its console text before its `ack`. One dump line holds the console output for a maximum of 500 ms (`DUMP_STALL_MS`). `clock` and `get` write no console text when they have a request number.
+
+| Commands | Longest time | Time-out of the app (400 ms margin) |
+| --- | --- | --- |
+| `ready` (all forms): an extension sends its `state` record before the text and the `ack` | 800 + 500 + 800 = 2100 ms | 2.5 s |
+| `set` of a watch setting: it waits up to 2.5 s for IDLE (section 8.1) | 2500 + 500 + 800 = 3800 ms | 4.2 s |
+| `flash`, `flashtest`, `hold`, `selftest`, `radar restart` | 1000 + 500 + 800 = 2300 ms | 2.7 s |
+| All other commands, also `stop` and `dump` | 500 + 800 = 1300 ms | 1.7 s |
+| `ball present` (section 8.6) | 4.0 s (first value) | 4.4 s. The arm manager of the app uses 4.5 s. |
+| `clock` in the clock measurement of the app (section 7.2) | 800 ms | 0.5 s |
+
+- The time-out of `clock` in the clock measurement is shorter than its longest time on purpose. A late `ack` gives a bad measurement, and this time-out decides when the app finds a controller that does not answer (section 2). Thus a clock measurement during a very slow dump can fail.
+- These times are not in the table: the time of a command that the console does before this one, the wait for the end of a flash sequence (`stop`, `disarm`, `ready`, `status`: a maximum of 500 ms, approximately 13 ms with the default settings), and the wait of a second or later line of console text for one more dump line. They add to the longest time only if they occur in the same command as the longest wait for the port.
+- `ball present`: the firmware refuses after approximately 3 s without an answer of the sequencer. Its text and its `ack` can then need 1300 ms more. Thus on a very slow link the longest time is near the time-out of the app, or a little longer. The app then sends `ball absent` ([the capture app design](capture-app-design.md), section 12).
+- If the time-out ends, the app does not know if the controller did the command.
 
 Examples:
 
@@ -465,7 +484,9 @@ Sequence of one shot in version 2:
 Version 7 adds `reset` and `failed` (section 12).
 
 - The firmware sends `hello` at start-up and after the command `info`. Thus `hello` alone does not show a restart. A different `boot` value shows a restart.
-- The app refuses a controller with `proto` less than 2. It tells the user to load the firmware again.
+- The app refuses a controller with `proto` less than 2 or without `proto`. It tells the user to load the firmware again.
+- The app refuses a controller with `proto` later than the app knows (issue #429). It tells the user the two versions, and to update the app or to load a firmware that the app knows. Thus each new protocol version needs an app that knows it, also if the version only adds fields. [The compatibility table](compatibility.md) gives the versions.
+- After a refusal the app closes the port and does not open it again until the user tells it to connect again. The firmware update of the app still operates. The tool `flopshot-link-check` has no upper limit.
 
 `state` with `state` `"idle"` has one more field:
 
@@ -571,7 +592,7 @@ The capture app uses version 3 for the tee watcher: it finds the ball on the tee
 - These five settings change only in IDLE. Otherwise the firmware refuses the `set` with the text "Refused: change the watch settings while the strobe is disarmed."
 - If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` must be 101000 us or more (`period_us` = 1000000 / `watch_hz`, an integer). Thus the lit frames are more than 100 ms apart, and exactly 10 watch flashes per second is refused. The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. For example, from `watch_hz` 19 and `watch_flash_div` 0, the firmware refuses `set watch_flash_div 1` and accepts `set watch_flash_div 2` (105262 us, 9.5 watch flashes per second). It refuses `watch_hz` 20 with `watch_flash_div` 2 (100000 us).
 - The app uses `watch_hz` 19 and `watch_flash_div` 2.
-- After `stop`, the sequencer sends its last records before it is IDLE. A `set` of a watch setting in this time waits up to 2.5 s for IDLE, if the strobe is disarmed. Then the firmware does the `set`, or refuses it. **Thus the `ack` of a `set` of a watch setting can come up to 2.5 s after the command (plus the time of the link).** The app must wait at least this long for the `ack`. During this wait the console does not read commands. Nothing can arm in this time, because the strobe is disarmed and only the console arms.
+- After `stop`, the sequencer sends its last records before it is IDLE. A `set` of a watch setting in this time waits up to 2.5 s for IDLE, if the strobe is disarmed. Then the firmware does the `set`, or refuses it. **Thus the `ack` of a `set` of a watch setting can come up to 2.5 s after the command (plus the time of the link).** The app waits 4.2 s for the `ack` (section 7.1). During this wait the console does not read commands. Nothing can arm in this time, because the strobe is disarmed and only the console arms.
 - The defaults switch the functions off.
 
 ### 8.2 New strobe rules

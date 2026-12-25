@@ -37,7 +37,7 @@ The app examines the protocol version in the `hello` record of the controller. I
 | 0.7.0 | 5 | It accepts the controller. |
 | 0.8.0 | 6 | It accepts the controller. The app does not know the health of the controller: it needs protocol version 7. |
 | 0.9.0 | 7 | It accepts the controller. |
-| A later firmware | 7 or more | The capture app accepts the controller and gives no message (`LinkClient` examines only the lowest version). Issue #429 adds a check at the connection. The firmware update does not accept a protocol version that it does not know as a good result. |
+| A later firmware | 8 or more | The app refuses the connection (issue #429). It tells the user to update the app, or to load a firmware that the app knows. It closes the port and does not open it again until the user tells it to connect again. The firmware update still operates, but it does not accept a protocol version that it does not know as a good result. The tool `flopshot-link-check` also talks to this firmware. |
 
 [The controller link](controller-link.md) gives the records and the commands of each protocol version.
 

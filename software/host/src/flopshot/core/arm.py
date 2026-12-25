@@ -151,7 +151,7 @@ AUTO_LIMIT_DEFAULT_S = 3600
 #: first). If no ``state`` record tells it, the app shows "idle" this time after the end.
 ARM_END_GRACE_NS = 2_000_000_000
 
-#: An arm job waits at most this time for a ``stop`` on its way (its ack time-out is 0.5 s),
+#: An arm job waits at most this time for a ``stop`` on its way (its ack time-out is 1.7 s),
 #: so that the ``stop`` is first on the wire. Then the arm command does not go.
 STOP_WAIT_S = 2.0
 
