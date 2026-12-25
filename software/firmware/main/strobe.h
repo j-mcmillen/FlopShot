@@ -125,7 +125,8 @@ bool strobe_last_sequence(int64_t *start_us, int64_t *end_us);
  * state of the strobe. It does not touch a pin.
  *
  * strobe_extend(): extension of the arm time of a running normal arm. user = true: user extension
- * ('ready [seconds]'); user = false: automatic extension ('ready auto [seconds]'). The rules are in
+ * ('ready [seconds]'; 0.7.0: also 'ready extend [seconds]'); user = false: automatic extension
+ * ('ready auto [seconds]'). The rules are in
  * strobe_check_extend() (strobe_logic.h). If they permit the extension, the end of the arm time becomes
  * now + seconds (1 s to 600 s, R5), and a user extension also records the time as the last user extension.
  * The bank monitor and all other rules continue unchanged. It never arms: a disarmed strobe stays disarmed.
@@ -150,6 +151,24 @@ const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, ui
  * Returns NULL on success, otherwise the reason.
  */
 const char *strobe_watch_flash(uint32_t width_us, strobe_record_t *rec);
+
+/*
+ * Added in 0.8.0 (controller-link.md section 11.2, rule R14). The only new function of 0.8.0 that can flash.
+ *
+ * strobe_cal_flash(): the calibration flashes of one calibration frame: count flashes of width_us, start to start
+ * period_us, in one RMT transmission, as strobe_flash(). The decision is strobe_check_cal_flash() (strobe_logic.c),
+ * made under the mutex with the state of this module: armed, normal arm only (never bench arm), R2, R3 and R4 as
+ * each flash sequence, 250 ms or more after the start of the last calibration sequence, and at most 16 calibration
+ * sequences in each 60 s. The module enforces these rules itself; the settings, the command and the sequencer are
+ * not the protection. The start times stay through a disarm, 'stop', a fault, the end of the arm time and a new
+ * arm: only a restart of the controller clears them. The function never arms and never changes the arm time.
+ * Blocks until the sequence is sent. rec can be NULL. The caller blanks the triggers (blank.h).
+ * Returns NULL on success, otherwise the reason.
+ *
+ * strobe_cal_used(): the number of calibration sequences that started in the last 60 s. Read-only. Takes the mutex.
+ */
+const char *strobe_cal_flash(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_record_t *rec);
+uint32_t strobe_cal_used(void);
 
 /*
  * Added in 0.4.0, read-only.

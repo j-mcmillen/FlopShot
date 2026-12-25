@@ -3,7 +3,7 @@ is replaced by a fake runner that gives the output lines of esptool: no hardware
 
 from __future__ import annotations
 
-import importlib.util
+import importlib.metadata
 import signal
 import sys
 import tomllib
@@ -32,7 +32,7 @@ from flopshot.firmware.esptool_flasher import (
 from flopshot.firmware.flasher import FlashError, FlashFailure
 from flopshot.firmware.update import UpdateTiming
 from flopshot.link.transport import TcpTransport
-from flopshot.sim import SimServer
+from flopshot.sim import SimServer, controller
 
 HOST = Path(__file__).resolve().parents[1]
 FAST = UpdateTiming(
@@ -110,7 +110,7 @@ def test_the_user_sees_the_change_and_can_say_no(firmware: Path, server: SimServ
         transport_factory=lambda: TcpTransport("127.0.0.1", server.port), timing=FAST,
     )  # fmt: skip
     assert code == 6 and flasher.writes == []
-    assert "Change: firmware 0.6.1-sim to firmware 0.7.0." in lines
+    assert f"Change: firmware {controller.FW_VERSION} to firmware 0.7.0." in lines
     assert any("SIMULATED" in ln for ln in lines)
     assert questions and "0.7.0" in questions[0]
     assert "stop" not in " ".join(server.controller.lines_received)
@@ -213,7 +213,7 @@ def test_the_command_refuses_an_armed_controller(firmware: Path, server: SimServ
     [
         ({"fail": FlashError(FlashFailure.NO_CHIP_ANSWER, log=("a", "b"))}, 1),
         ({"reported_fw": "0.6.0"}, 4),
-        ({"reported_proto": 5}, 5),
+        ({"reported_proto": 99}, 5),  # a protocol that no firmware has
     ],
 )
 def test_each_outcome_has_its_exit_code(
@@ -382,17 +382,19 @@ WINDOWS_TEXTS = {
 }
 
 
-def _package_source(name: str) -> str:
-    spec = importlib.util.find_spec(name)
-    assert spec is not None and spec.origin is not None, f"{name} is not installed"
-    folder = Path(spec.origin).parent
+def _package_source(distribution: str, package: str) -> str:
+    """The source text of an installed package. The folder comes from the metadata of the
+    distribution, not from a search in ``sys.path``: the script ``pytest`` puts its own folder
+    first in ``sys.path``, and on Linux that folder has a script ``esptool.py`` (issue #396)."""
+    folder = Path(str(importlib.metadata.distribution(distribution).locate_file(package)))
+    assert (folder / "__init__.py").is_file(), f"{distribution} has no package {package}"
     return "\n".join(p.read_text("utf-8", errors="replace") for p in folder.rglob("*.py"))
 
 
 def test_each_output_text_is_in_the_source_of_esptool_or_pyserial() -> None:
     """The texts that the flasher looks for exist in esptool 5 and pyserial (no import of
     esptool: the files are read). A text that esptool no longer has is a dead text."""
-    source = _package_source("esptool") + _package_source("serial")
+    source = _package_source("esptool", "esptool") + _package_source("pyserial", "serial")
     texts = [t for _, needles in esptool_flasher._FAILURES for t in needles]
     texts += [*esptool_flasher._CONNECTED, *esptool_flasher._WRITE_STARTED]
     texts += [*esptool_flasher._VERIFIED, *esptool_flasher._RESET]

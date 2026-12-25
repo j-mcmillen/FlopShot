@@ -27,7 +27,7 @@ from ui_rig import process_events, qapp
 from flopshot.core.app import CaptureApp, SessionParams
 from flopshot.firmware import Outcome, UpdateTiming
 from flopshot.link.transport import TcpTransport
-from flopshot.sim import SimServer
+from flopshot.sim import SimServer, controller
 from flopshot.ui import firmware_panel, settings_window
 from flopshot.ui import firmware_view as fv
 from flopshot.ui.bridge import AppProxy
@@ -195,7 +195,7 @@ def test_an_update_from_the_tab_over_the_real_core(bench: Bench) -> None:
     assert tab.outcome.text() == "UPDATED" and tab.app_note.text() == fv.NEW_SESSION_TEXT
     assert bench.pump(lambda: bench.link_ready("0.7.0"))
     assert bench.pump(lambda: tab.state.text() == "CONNECTED")
-    assert tab.version.text() == "0.7.0 (protocol 4)"
+    assert tab.version.text() == f"0.7.0 (protocol {controller.PROTO})"
     assert bench.guard.violations == [] and bench.arm_lines() == []
 
 

@@ -83,10 +83,15 @@ SIGMAS_DEG = (SIGMA_COARSE_DEG, *SIGMA_LEVELS_DEG, SIGMA_FINE_DEG)
 #: The number of the grid orientations of ``search_global`` (``so3_grid``).
 GRID_SIZE = 8192
 #: The pixels of a level: the coarse level ``COARSE_PIXELS``, the middle levels
-#: ``LEVEL_PIXELS_DEG / sigma``, the fine level ``FINE_PIXELS`` (a regular step of the pixels).
+#: ``LEVEL_PIXELS_DEG / sigma``, the fine level ``FINE_PIXELS`` (a regular selection of the
+#: pixels of ``image_pixels``, ``_level_pixels``; an image with fewer pixels gives all).
 COARSE_PIXELS = 250.0
 LEVEL_PIXELS_DEG = 3000.0
 FINE_PIXELS = 2500.0
+#: A level uses at least one of this number of pixels (``_level_pixels``), also for a very small
+#: target: the time of ``_lattice`` increases with the third power of the number. The targets
+#: above need 12 or less (approximately 3000 pixels of ``image_pixels`` or fewer, target 250).
+EVERY_MAX = 32
 #: The second-best orientation of a global search is more than this from the best (degrees).
 SECOND_MIN_DEG = 20.0
 #: The light fit: the iterations, and the ratio to the fit below which a pixel is a mark.
@@ -265,13 +270,51 @@ class Level:
     field: MarkField
 
 
+@lru_cache(maxsize=64)
+def _lattice(every: int) -> int:
+    """The factor ``a`` of the regular selection "``(row + a * column) % every == 0``" of a
+    pixel grid: exactly one of ``every`` pixels, at equal steps. ``a`` gives the largest
+    distance between two selected pixels that are neighbours (the smallest ``a`` when more than
+    one gives it). It is thus the most even selection of this form only: for some values of
+    ``every`` a lattice of a different form has a larger distance (12: a squared distance of 13
+    in place of 10). The time increases with the third power of ``every`` (``EVERY_MAX``)."""
+    best, best_d2 = 0, 0
+    for a in range(every):
+        # The other selected pixels nearest to the pixel (0, 0) are in this box.
+        d2 = min(
+            i * i + j * j
+            for i in range(every + 1)
+            for j in range(-every, every + 1)
+            if (i, j) != (0, 0) and (i + a * j) % every == 0
+        )
+        if d2 > best_d2:
+            best, best_d2 = a, d2
+    return best
+
+
+def _level_pixels(px: Pixels, target: float) -> np.ndarray:
+    """The pixels of a level (a mask): one of ``every`` pixels, a regular selection
+    (``_lattice``) on the index of the grid of ``image_pixels`` (``Pixels.rows`` and
+    ``Pixels.cols`` are image pixels: multiples of ``Pixels.stride``). ``every`` is the whole
+    number that gives the count nearest to ``target`` (as a ratio), but ``EVERY_MAX`` at most:
+    a very small target (also 0 or less) gives one of ``EVERY_MAX`` pixels, thus more pixels
+    than the target."""
+    n = px.n_unit.shape[0]
+    ratio = n / max(target, 1.0)
+    every = max(1, int(ratio))
+    if ratio * ratio > every * (every + 1):  # the count / target of ``every + 1`` is nearer to 1
+        every += 1
+    every = min(every, EVERY_MAX)
+    if every == 1:
+        return np.ones(n, dtype=bool)
+    rows, cols = px.rows // px.stride, px.cols // px.stride
+    return (rows + _lattice(every) * cols) % every == 0
+
+
 def _level(px: Pixels, field: MarkField, target: float) -> Level:
-    """A level with approximately ``target`` pixels (a regular step of rows and columns). The
-    observed albedo is not blurred: only the prediction is blurred (on the sphere)."""
-    stride = max(1, int(math.sqrt(px.n_unit.shape[0] / max(target, 1.0))))
-    sel = (px.rows % stride == 0) & (px.cols % stride == 0)
-    if stride > 1 and int(np.sum(sel)) < 30:
-        sel = np.ones_like(sel)
+    """A level with approximately ``target`` pixels (``_level_pixels``). The observed albedo is
+    not blurred: only the prediction is blurred (on the sphere)."""
+    sel = _level_pixels(px, target)
     n = px.n_unit[sel]
     wt = px.weight[sel]
     a = px.albedo[sel]

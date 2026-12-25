@@ -2,6 +2,8 @@
  * FlopShot strobe: pure logic. No hardware access in this file.
  */
 #include "strobe_logic.h"
+#include <string.h>
+#include "settings.h"   /* settings_parse_u32() only: pure (settings_logic.c) */
 
 const char *strobe_check_sequence(uint32_t count, uint32_t width_us, uint32_t period_us)
 {
@@ -36,13 +38,51 @@ const char *strobe_check_arm_time(uint32_t seconds)
     return NULL;
 }
 
+/* A refusal text of strobe_ready_parse() names these limits as literal numbers. A change of a limit stops the build
+ * here: change the text with it. */
+_Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600, "strobe_ready_parse: the text names 1 to 600 s");
+
+const char *strobe_ready_parse(int argc, char **argv, strobe_ready_kind_t *kind, uint32_t *seconds)
+{
+    int next = 2;   /* the argument after the word of the form */
+    *seconds = STROBE_ARM_DEFAULT_S;
+    if (argc >= 2 && strcmp(argv[1], "bench") == 0) {
+        *kind = STROBE_READY_BENCH;
+    } else if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
+        *kind = STROBE_READY_AUTO;
+    } else if (argc >= 2 && strcmp(argv[1], "extend") == 0) {
+        *kind = STROBE_READY_EXTEND;   /* 0.7.0, issue #50: extends a normal arm, never arms (strobe_ready_decide) */
+    } else {
+        *kind = STROBE_READY_NORMAL;
+        next = 1;
+    }
+    if (argc > next + 1) {
+        return "Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto [seconds] "
+               "or ready extend [seconds].";
+    }
+    if (argc == next + 1 && !settings_parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, seconds)) {
+        return "The arm time must be a whole number of seconds from 1 to 600.";
+    }
+    return NULL;
+}
+
 strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_mode, strobe_ready_kind_t kind,
                                           const char **why)
 {
     *why = NULL;
+    /* 0.7.0: only the known forms go on. A form that this function does not know never arms and never extends. */
+    if (kind != STROBE_READY_NORMAL && kind != STROBE_READY_BENCH && kind != STROBE_READY_AUTO &&
+        kind != STROBE_READY_EXTEND) {
+        *why = "The form of the command 'ready' is not known.";
+        return STROBE_READY_DO_REFUSE;
+    }
     if (seq_idle) {
         if (kind == STROBE_READY_AUTO) {
             *why = "An automatic extension cannot start an arm. Use 'ready [seconds]'.";
+            return STROBE_READY_DO_REFUSE;
+        }
+        if (kind == STROBE_READY_EXTEND) {   /* 0.7.0, issue #50: also after a fault, 'stop' or the end of the arm */
+            *why = "An extend-only command cannot start an arm. Use 'ready [seconds]'.";
             return STROBE_READY_DO_REFUSE;
         }
         return STROBE_READY_DO_ARM;   /* normal arm or bench arm: a new arm session */
@@ -130,6 +170,54 @@ const char *strobe_check_watch_flash(bool armed, strobe_mode_t mode, bool seq_ru
     /* R11: 100 ms or more from the start of the last watch flash (a time that goes back is refused). */
     if (any_watch && (now_us < last_watch_us || now_us - last_watch_us < (int64_t)STROBE_WATCH_PERIOD_MIN_US)) {
         return "Less than 100 ms passed since the start of the last watch flash.";
+    }
+    return NULL;
+}
+
+uint32_t strobe_cal_in_window(const int64_t *cal_start_us, uint32_t cal_n, int64_t now_us)
+{
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < cal_n; k++) {
+        /* A start time after now (a time that goes back) also counts: never a new budget from a clock error. */
+        if (now_us - cal_start_us[k] < (int64_t)STROBE_CAL_WINDOW_US) {
+            n++;
+        }
+    }
+    return n;
+}
+
+const char *strobe_check_cal_flash(bool armed, strobe_mode_t mode, bool seq_running, uint32_t count,
+                                   uint32_t width_us, uint32_t period_us, int64_t now_us, bool any_pulse,
+                                   int64_t last_end_us, const int64_t *cal_start_us, uint32_t cal_n)
+{
+    /* R4, R14: only while armed. */
+    if (!armed) {
+        return "The strobe is not armed.";
+    }
+    /* R14: only in a normal arm, never in bench arm. */
+    if (mode != STROBE_MODE_NORMAL) {
+        return "A calibration frame is permitted only in a normal arm.";
+    }
+    if (seq_running) {
+        return "A flash sequence is in progress.";
+    }
+    /* R2, R3 in the sequence, R4: the limits of each flash sequence. */
+    const char *why = strobe_check_sequence(count, width_us, period_us);
+    if (why != NULL) {
+        return why;
+    }
+    /* R3: 400 us or more from the end of the last flash of any kind. */
+    if (any_pulse && (now_us < last_end_us || now_us - last_end_us < (int64_t)STROBE_GAP_MIN_US)) {
+        return "Less than 400 us passed since the end of the last flash.";
+    }
+    /* R14 (a): 250 ms or more from the start of the last calibration sequence (a time that goes back is refused). */
+    if (cal_n > 0 && (now_us < cal_start_us[cal_n - 1] ||
+                      now_us - cal_start_us[cal_n - 1] < (int64_t)STROBE_CAL_PERIOD_MIN_US)) {
+        return "Less than 250 ms passed since the start of the last calibration frame.";
+    }
+    /* R14 (b): at most 16 sequences in each 60 s. */
+    if (strobe_cal_in_window(cal_start_us, cal_n, now_us) >= STROBE_CAL_WINDOW_MAX) {
+        return "16 calibration frames were given in the last 60 s. Wait, then try again.";
     }
     return NULL;
 }

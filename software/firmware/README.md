@@ -7,9 +7,9 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 ## Status
 
-The firmware is version 0.6.1. Version 0.6.1 adds the setting `mic_blank` and changes three defaults ([controller link](../docs/controller-link.md), section 9.5); the other texts of this file about 0.6.0 apply to it. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 4 of [the controller link](../docs/controller-link.md) (section 9).
+The firmware is version 0.8.0. Version 0.8.0 adds the command `calframes`: calibration frames with calibration flashes for the session calibration (rule R14, [controller link](../docs/controller-link.md), section 11). Version 0.7.0 added the command `ready extend`: it extends a normal arm and never starts an arm ([controller link](../docs/controller-link.md), section 10). Version 0.6.1 added the setting `mic_blank` and changed three defaults (section 9.5 of the same document). The other texts of this file about 0.6.0, 0.6.1 and 0.7.0 apply to 0.8.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 6 of [the controller link](../docs/controller-link.md) (section 11).
 
-**Nobody has run version 0.6.1 on hardware. Version 0.6.0 ran on the controller board alone on 12 December 2026: the start, the console and the link (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar of version 0.6.0 or 0.6.1 on hardware.** CI builds version 0.6.1 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"). The builds of version 0.6.0 and 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions or the radar on a board.
+**Nobody has run version 0.8.0, 0.7.0 or 0.6.1 on hardware. Version 0.6.0 ran on the controller board alone on 12 December 2026: the start, the console and the link (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar of version 0.6.0, 0.6.1, 0.7.0 or 0.8.0 on hardware.** CI builds version 0.8.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"; commit 452dbde, 25 December 2026, `flopshot.bin` 0x5bd10 bytes). The builds of version 0.7.0, 0.6.1, 0.6.0 and 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions or the radar on a board.
 
 - It sets the flash command (GPIO8) and ARM (GPIO9) to low before all other work.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
@@ -22,10 +22,11 @@ The firmware is version 0.6.1. Version 0.6.1 adds the setting `mic_blank` and ch
 - It records the microphone events and the ignored triggers, also in IDLE.
 - It sends machine records to the computer on the console port. [The controller link document](../docs/controller-link.md) gives the records.
 - It accepts requests with a number from the capture app and answers each one with an `ack` record (version 2).
-- It extends the arm time on request (`ready` while armed, `ready auto`). The rules are in the firmware (rule R5).
+- It extends the arm time on request (`ready` while armed, `ready auto`, and `ready extend` from version 0.7.0). The rules are in the firmware (rule R5).
 - It sends the data of the last 1 s to 10 s on request (`dump`), while the capture continues.
 - It makes watch frames while it waits for a ball: it triggers the two cameras at a fixed rate and gives a short watch flash on some frames (0.5.0, section "The shot sequence").
 - It has a ball gate: in a normal arm with `ball_gate` 1, a trigger starts a shot only after the app sends `ball present` (0.5.0, rule R12).
+- It makes calibration frames on request (`calframes`): camera triggers with a sequence of calibration flashes each, for the session calibration (0.8.0, rule R14, section "The calibration frames").
 - It ignores the microphone only near each flash of a shot, and the shot record shows the first ignored edge (0.6.0, issue #162, section "The shot sequence"). 0.6.1: only with the setting `mic_blank` 1. The default is 0: the firmware does not ignore the microphone.
 - It does not start Wi-Fi or Bluetooth.
 
@@ -66,6 +67,7 @@ These values are from one run on one computer.
 | `ready [seconds]` | In IDLE: normal arm, then the sequencer waits for a trigger. The default time is 30 s. The maximum time is 600 s. In a normal arm session: user extension (section "Extension of the arm time"). |
 | `ready bench [seconds]` | Bench arm, then the sequencer waits for a trigger. The rules of `arm bench` are applicable. Only in IDLE. |
 | `ready auto [seconds]` | Automatic extension of a normal arm session (section "Extension of the arm time"). Not in IDLE. |
+| `ready extend [seconds]` | 0.7.0. User extension of a normal arm session (section "Extension of the arm time"). It never starts an arm: refused in IDLE. The default time and the maximum time are those of `ready [seconds]`. |
 | `stop` | Sets the flash command to low, then ARM to low. The sequencer goes to IDLE. This command always operates. |
 | `trig` | Manual trigger. Only in READY. 0.5.0: if the ball gate is closed, the trigger is gated (rule R12). |
 | `shot` | Shows the state of the sequencer and the last shot record |
@@ -78,6 +80,7 @@ These values are from one run on one computer.
 | `ball present` | 0.5.0. Only in a normal arm, in READY, with `ball_gate` 1. Stops the watch frames, waits for the end of the last watch frame, then opens the ball gate for `ball_hold_s`. If the gate is already open, nothing changes. Section "The ball gate". |
 | `ball absent` | 0.5.0. Closes the ball gate. The watch frames start again. This command always operates. |
 | `ball` | 0.5.0. Shows the ball gate, the watch frames and their counts |
+| `calframes [frames]` | 0.8.0. Makes 1 to 8 calibration frames (default 1), 255 ms or more apart, each with the calibration flashes of the settings `cal_flash_...`. Only in a normal arm, in READY, with `ball_gate` 1 and the ball gate closed, and only if the limit of rule R14 has room for all the frames. It never arms, never extends the arm time and never opens the gate. Section "The calibration frames". |
 | `help` | Shows the commands |
 
 If the firmware refuses a command, it shows the reason.
@@ -106,6 +109,8 @@ These rules are in the firmware ([controller link](../docs/controller-link.md), 
 | `ready [seconds]` | Normal arm (READY, a shot, or the lock-out) | User extension: a new arm time from now |
 | `ready auto [seconds]` | Normal arm (READY, a shot, or the lock-out) | Automatic extension: a new arm time from now, but not later than `auto_limit_s` after the last user extension (or the start of the session). Refused if less than 1 s remains to that time. |
 | `ready auto [seconds]` | IDLE | Refused |
+| `ready extend [seconds]` | Normal arm (READY, a shot, or the lock-out) | 0.7.0. User extension: a new arm time from now |
+| `ready extend [seconds]` | IDLE | 0.7.0. Refused. This form never starts an arm. |
 | `ready ...` (any) | Bench arm | Refused |
 | `ready bench ...` | Normal arm | Refused |
 
@@ -114,6 +119,7 @@ These rules are in the firmware ([controller link](../docs/controller-link.md), 
 - The extension changes only the end of the arm time. It does not set ARM to high. If the strobe is disarmed, the firmware refuses the extension.
 - After each extension the firmware sends a `state` record with the new `seconds`.
 - `auto_limit_s` 0 stops all automatic extensions.
+- 0.7.0: `ready extend` is the form for a key that must not arm. `ready [seconds]` arms if the arm ended before the command arrived. `ready extend` is refused in that condition (after a fault, after `stop` or `disarm`, and at the end of the arm time). In a normal arm the two forms do the same.
 - An automatic extension near the limit gives a shorter arm time: it ends `auto_limit_s` after the last user extension. The `state` record gives the arm time that the firmware applied, in whole seconds, rounded up. Thus the strobe never stays armed longer than the `seconds` value. The firmware refuses an automatic extension that would give less than 1 s. Thus the strobe stays armed for a maximum of `auto_limit_s` after the last user key when only automatic extensions follow.
 - The command `status` shows the time since the last user extension.
 
@@ -150,7 +156,7 @@ The file `main/strobe.c` enforces these rules. The specification is [the hardwar
 - R2. A flash is from 1 us to 40 us. Only the hold test is longer (1 ms).
 - R3. The time from the end of one flash to the start of the next flash is a minimum of 400 us.
 - R4. The firmware gives flashes only when the strobe is armed. One sequence has a maximum of 16 flashes and a maximum length of 500 ms.
-- R5. Each arm has a time limit (30 s default, 600 s maximum). Then the firmware disarms. The command `disarm` always operates. Version 0.4.0: in a normal arm session, an extension sets a new end time of 1 s to 600 s from the command (section "Extension of the arm time"). An automatic extension is refused when less than 1 s remains to `auto_limit_s` after the last user extension (or the start of the session). The end time of an automatic extension is never later than `auto_limit_s` after the last user extension. A bench arm has no extension. An extension never sets ARM to high.
+- R5. Each arm has a time limit (30 s default, 600 s maximum). Then the firmware disarms. The command `disarm` always operates. Version 0.4.0: in a normal arm session, an extension sets a new end time of 1 s to 600 s from the command (section "Extension of the arm time"). An automatic extension is refused when less than 1 s remains to `auto_limit_s` after the last user extension (or the start of the session). The end time of an automatic extension is never later than `auto_limit_s` after the last user extension. A bench arm has no extension. An extension never sets ARM to high. Version 0.7.0: `ready extend` is a user extension only. It never starts an arm: the firmware refuses it in IDLE, in a bench arm and while the strobe is not armed.
 - R6. Normal arm needs a bank voltage from 13.0 V to 15.8 V. Above 15.8 V, no arm is permitted.
 - R7. Bench arm is a different command. It permits a bank voltage up to 15.8 V. The firmware records the bank voltage at the start.
 - R8. While the strobe is armed, the firmware monitors the bank voltage. It disarms above 15.8 V. It disarms and gives a warning if the bank voltage stays low for more than 1 s.
@@ -159,12 +165,15 @@ The file `main/strobe.c` enforces these rules. The specification is [the hardwar
 - R11. Watch flash (0.5.0). One watch flash for one watch frame. The width is 1 us to 40 us. Only in a normal arm: never in bench arm, never in IDLE. The start of one watch flash to the start of the next is a minimum of 100 ms (10 watch flashes per second at most). R3 (400 us to any flash) also applies. The strobe module enforces R11 itself, with the function `strobe_watch_flash()`. The settings alone are not the protection.
 - R12. Ball gate (0.5.0). With `ball_gate` 1, in a normal arm, a radar trigger, a microphone trigger or `trig` starts a shot only while the gate is open. A trigger while the gate is closed does not start a shot. The firmware counts it as gated. The gate opens only with `ball present`. The gate closes at: the start of a shot, `ball absent`, the end of `ball_hold_s`, the end of the arm, `stop`, `disarm`, a fault, a restart. Bench arm has no gate (`ball_gate` does not apply).
 - R13. Watch frames (0.5.0). The watch frames run only while all of these conditions are true: normal arm, the sequencer is in READY (not a shot, not the lock-out), `ball_gate` 1, the gate is closed, `watch_hz` is more than 0. The watch frames stop before the gate opens.
+- R14. Calibration frames (0.8.0). A calibration frame is one camera trigger with one sequence of calibration flashes. Only in a normal arm: never in bench arm, never when the strobe is not armed. The sequence obeys R2, R3 and R4 (1 to 16 flashes, 1 us to 40 us, 400 us or more between two flashes, 500 ms or less), and R3 to the last flash of any kind before it. (a) The start of one calibration sequence to the start of the next is a minimum of 250 ms. (b) A maximum of 16 calibration sequences start in each 60 s. The strobe module keeps the start times of the last 16 sequences. Only a restart of the controller clears them: `stop`, `disarm`, a fault, the end of the arm time and a new arm do not give a new limit. A calibration sequence never arms, never extends an arm and never changes the arm time. The strobe module enforces R14 itself, with the function `strobe_cal_flash()`. The settings, the command and the sequencer are not the protection.
 
 Version 0.3.0 adds two functions to the strobe module: `strobe_is_armed()` and `strobe_last_sequence()`. They only read the state. They take the mutex. The monitor also sends each fault to the computer as a `fault` record. No other file writes or configures GPIO8 or GPIO9.
 
 Version 0.4.0 adds one function that changes the state: `strobe_extend()`. It sets a new end of the arm time under the rules of section 7.4 of the controller link (the decision is `strobe_check_extend()` in `main/strobe_logic.c`). It does not touch a pin. It also adds read-only functions: `strobe_fault_count()`, `strobe_fault_text()`, and the field `since_user_s` of `strobe_get_status()`. The sequencer arms, extends and flashes only through the strobe module.
 
 Version 0.5.0 adds one function that can flash: `strobe_watch_flash()` (rule R11). It gives one pulse under the mutex, from the RMT, as every other flash. The decision is `strobe_check_watch_flash()` in `main/strobe_logic.c`, a pure function with host tests: armed, normal arm only, no sequence running, width 1 us to 40 us, 400 us after the end of the last flash, 100 ms after the start of the last watch flash. Rules R1 to R10 do not change. No other file writes or configures GPIO8 or GPIO9.
+
+Version 0.8.0 adds one function that can flash: `strobe_cal_flash()` (rule R14). It takes and gives the mutex as `strobe_flash()` and sends the sequence with the same builder and the same transmit function. The decision is `strobe_check_cal_flash()` in `main/strobe_logic.c`, a pure function with host tests. The function `strobe_cal_used()` only reads the number of calibration sequences of the last 60 s. Rules R1 to R13 do not change, and no other function of the strobe module changes. No other file writes or configures GPIO8 or GPIO9.
 
 If the firmware finds a low bank voltage for more than 1 s, a failure possibly keeps the emitters on. Disconnect the power supply immediately. Keep away from the emitters. Restart the controller before you arm again.
 
@@ -204,6 +213,11 @@ Values with "first value" are estimates. Measure them on the first board, then c
 | `ball_hold_s` | 120 | 10 to 600 | s | 0.5.0. The ball gate closes after this time if no shot starts |
 | `mic_blank_after_us` | 0 (0.6.0: 1500) | 0 to 20000 | us | 0.6.0. After each flash, the firmware ignores the microphone for this time. It has an effect only with `mic_blank` 1. It does not change the radar. It changes at any time. |
 | `mic_blank` | 0 | 0 or 1 | - | 0.6.1. 1: the firmware ignores the microphone near each flash. 0: the firmware does not ignore the microphone (owner decision of 12 December 2026: measure on the first board if a flash disturbs the microphone). It does not change the radar. It changes at any time. |
+| `cal_flash_count` | 8 | 1 to 16 | - | 0.8.0. Calibration flashes in one calibration frame |
+| `cal_flash_width_us` | 40 | 1 to 40 | us | 0.8.0. Time of one calibration flash |
+| `cal_flash_period_us` | 1500 | 401 to 100000 | us | 0.8.0. Start of one calibration flash to the start of the next. The rules of `flash_period_us` apply to the three values. |
+
+The three settings `cal_flash_...` (0.8.0) change at any time. They apply from the next command `calframes`: all the frames of one command use the values of the time of the command.
 
 The five settings of 0.5.0 change only while the sequencer is IDLE and the strobe is disarmed. They apply from the next arm. If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` (`period_us` = 1000000 / `watch_hz`) must be 101000 us or more. Thus the lit frames are more than 100 ms apart. Exactly 10 watch flashes per second (for example `watch_hz` 20 and `watch_flash_div` 2) is refused. The app uses `watch_hz` 19 and `watch_flash_div` 2 (9.5 watch flashes per second). The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. After `stop`, a `set` of a watch setting waits up to 2.5 s until the sequencer is IDLE (the sequencer sends its last records first). Thus the `ack` of such a `set` can come up to 2.5 s after the command. The console does not read commands during this wait. Nothing can arm in this time. The default values switch the functions off. Firmware 0.5.0 with the default values operates as firmware 0.4.0.
 
@@ -258,6 +272,25 @@ The capture app uses these functions to find the ball on the tee ([controller li
 - `ball present` waits a maximum of `trigger_high_us` + `shutter_timeout_us` + the time to the flash (`flash_delay_us` or `camera_delay_us`) + `watch_flash_width_us` + 50 ms. With the default settings this is 72 ms. If the last frame does not end in this time, the firmware refuses the command and the gate stays closed.
 - Bench arm has no gate and no watch frames.
 
+### The calibration frames (0.8.0)
+
+The session calibration of the app needs pictures of a fixture on the mat. One longer flash is not possible: the board stops each flash after 40 us to 52 us. Thus a calibration frame has more than one flash in one exposure ([controller link](../docs/controller-link.md), section 11).
+
+1. The app sends `ready` with `ball_gate` 1. The strobe arms and the ball gate is closed.
+2. The app sends `calframes 8`. The console checks the command and answers at once. It does not wait for the frames.
+3. The sequencer stops the watch frames (`watch` stop record with `"why":"calibration"`) and sends the `cal` start record.
+4. The planned time of frame k is `start_us` + k x 255000 us. The camera trigger comes at this time, or 255000 us after the real camera trigger of the frame before it, the later one (`cal_frame_due_us()`). `start_us` is the latest of three times (`cal_start_us()`): 5 ms after the start record is made, 255 ms after the camera trigger of the last calibration frame of an earlier command, and one watch period after the camera trigger of the last watch frame. The camera trigger and the time of the flashes are those of a shot: `flash_delay_us` after the two shutters are open (`camera_sync strobe`), or `camera_delay_us` after the camera trigger (`camera_sync delay`). The flashes go through `strobe_cal_flash()` (rule R14).
+5. After each frame, the sequencer sends a `calframe` record. After the last frame, it sends the `cal` end record. Then the watch frames start again: the first one comes one watch period or more after the camera trigger of the last calibration frame (`cal_watch_start_us()`).
+
+- The triggers are 255 ms or more apart, not 250 ms, because the flashes follow the shutter signals and the strobe module knows the start of a sequence only as an estimate that is never early. The 5 ms are the margin to rule R14 (a) (first value).
+- `stop`, `disarm`, a fault and the end of the arm time end the frames: the sequencer examines them in each wait, at least each 50 ms, and `stop` and `disarm` also in the busy wait immediately before a camera trigger. No camera trigger comes after that. The sequencer examines them one more time after the last frame: the `cal` end record then has `complete` `false`, also if each frame got its flashes. A flash sequence that runs is not cut: it ends as the sequence of a shot (10.5 ms with the default settings, 500 ms maximum).
+- The ball gate stays closed. A trigger during the frames does not start a shot: it is gated and counted. `ball present` is refused: "Calibration frames are in progress."
+- `ready`, `ready auto` and `ready extend` change the end of the arm time, as in READY. `calframes` never changes it.
+- A late frame moves the frames after it by the same time. If a frame after frame 0 would be triggered more than 62.5 ms after its due time (first value), the frames end. Frame 0 is never too late: a slow link at the `cal` start record only moves the frames. A delay can occur if the link is slow (a dump) or if the sequence is long.
+- If the flashes of a frame would start less than 251 ms after the start of the last sequence (for example, the shutters of the frame before opened late), the sequencer waits until that time, 5 ms at most (`cal_flash_plan()`, first value). `stop` and `disarm` end this wait at once. If 5 ms are not sufficient, the frame gets no flash (`flash_error`: "The calibration flashes would start less than 250 ms after the last calibration frame.") and the next frames come. This is not the protection: the strobe module decides each sequence with rule R14.
+- A flash sequence of more than approximately 300 ms makes the next frame too late. Then one command gives one frame only.
+- The exposure of the cameras must be longer than `flash_delay_us` + (`cal_flash_count` - 1) x `cal_flash_period_us` + `cal_flash_width_us`: 10 740 us with the default values, plus a margin of 100 us. The flag `flashes_in_exposure` of the `calframe` record gives the result.
+
 ### Timing
 
 These parts have hardware timing. They have no jitter from the software:
@@ -308,7 +341,7 @@ The file `main/dump.c` has the command `dump [seconds]` ([controller link](../do
 - The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
 - The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the link lock. This is longer than one line of the dump can hold the lock (500 ms). Thus a slow line of the dump does not cause the firmware to drop them. A static assert in `main/dump.c` keeps the two values in this order. A line of the dump that stalls does not cause the next record to drop.
 - The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3979 characters (host test; 3846 in 0.4.0: the settings of 0.5.0 make it longer).
-- 0.6.0: `mic_us` and `mic_blank_us` together have a maximum of 64 entries (one ring). `ignored` has a maximum of 31 entries, because the new setting makes the line longer. The worst line is 3987 characters (host test). 0.6.1: `ignored` has a maximum of 30 entries, because of the setting `mic_blank`. The worst line is 3968 characters (host test).
+- 0.6.0: `mic_us` and `mic_blank_us` together have a maximum of 64 entries (one ring). `ignored` has a maximum of 31 entries, because the new setting makes the line longer. The worst line is 3987 characters (host test). 0.6.1: `ignored` has a maximum of 30 entries, because of the setting `mic_blank`. The worst line is 3968 characters (host test). 0.8.0: `ignored` has a maximum of 28 entries, because of the three settings `cal_flash_...`. The worst line is 3978 characters (host test).
 - A window that starts before the start-up of the controller starts at the first sample.
 
 PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses approximately 3.9 kB more internal RAM (static data: the ring of the gated triggers, the gated triggers of the dump, the receive buffers of the console).
@@ -326,7 +359,7 @@ Do this test only on a controller board without the timing and strobe board. Do 
 5. Type `@5 dump 10`, and immediately after it `@6 dump 1`. Result: the second dump is refused (`"ok":false`). `dump_end` of the first dump has `radar_chunks` 1067 if the radar runs. Record `send_ms`: it gives the speed of the link.
 6. During a third `dump 10`, type `stop`. Result: the console shows "Disarmed" immediately. The dump continues.
 7. Type `ready bench 60`. Then type `@7 ready 60`. Result: `"ok":false`. A bench arm cannot be extended. Type `stop`. Result: a `state` record with `"fault":false`.
-8. Type `info`. Result: a `hello` record with `"proto":4` (firmware 0.6.0 and 0.6.1; firmware 0.5.0 gave 3, firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
+8. Type `info`. Result: a `hello` record with `"proto":6` (firmware 0.8.0; firmware 0.7.0 gave 5, firmware 0.6.0 and 0.6.1 gave 4, firmware 0.5.0 gave 3, firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
 9. Optional, for the extension rules: replace the jumper on GPIO10 with a voltage divider from 3V3 (10 kOhm from 3V3 to GPIO10, 12 kOhm from GPIO10 to GND). The firmware then reads a bank voltage of approximately 13.8 V. Type `@8 ready 30`, then `@9 ready auto 60`, then `@10 ready 20`. Each extension gives a `state` record with the new `seconds`. Type `@11 set auto_limit_s 5`, wait 6 s, type `@12 ready auto 30`. Result: `"ok":false`. Type `stop`.
 10. Dump during a shot with the largest radar window. Type `set radar_pre_ms 500` and `set radar_post_ms 1000`. Type `ready bench 60`. Type `@13 dump 10`, and immediately after it `trig`. Result: the lines of the shot (`shot`, 160 `radar` records and 2 `shot_det` records if the radar runs, and `shot_end`) and the lines of the dump come in mixed order. No line of the shot is missing: `shot_end` gives the numbers of records. The dump ends with `"complete":true`. If the link is slow, the shot can hold the link for more than 2 s. Then the dump ends with `"complete":false` and the reason "The link was busy for more than 2 s.". This result is permitted. Record `send_ms` and the reason. Type `stop`. Type `set radar_pre_ms 50` and `set radar_post_ms 100` (the default values).
 
@@ -342,7 +375,7 @@ Do this test only on a controller board without the timing and strobe board. The
 6. Type `@7 ball present`. Result: `"ok":false`, "Refused: The sequencer is IDLE. The ball gate is only in a normal arm.".
 7. Type `@8 ball absent`. Result: `"ok":true`, "The ball gate was not open.".
 8. Type `@9 ball`. Result: `"ok":true`. The text shows "Ball gate none", "Watch frames not running (settings: watch_hz 19, watch_flash_div 2, ball_gate 1)" and the counts.
-9. Type `info`. Result: a `hello` record with `"fw":"0.6.1"` and `"proto":4` (firmware 0.5.0 gave `"fw":"0.5.0"` and `"proto":3`).
+9. Type `info`. Result: a `hello` record with `"fw":"0.8.0"` and `"proto":6` (firmware 0.5.0 gave `"fw":"0.5.0"` and `"proto":3`).
 10. Type `@10 set watch_hz 0`, `@11 set watch_flash_div 0` and `@12 set ball_gate 0`. Result: `"ok":true` for each. The settings are the default values again.
 
 Optional, for the watch frames. Do these steps only on a controller board without the timing and strobe board. Install the voltage divider of step 9 of the test of protocol version 2 (approximately 13.8 V). Do the steps 1 to 5 of the bench procedure with nothing attached. Connect a logic analyser to GPIO8, GPIO17 and GPIO11.
@@ -361,7 +394,7 @@ Optional, for the watch frames. Do these steps only on a controller board withou
 
 Do this test only on a controller board without the timing and strobe board. Do the steps 1 to 5 of the bench procedure with nothing attached first. This test does not examine the blank intervals: they need flashes and the microphone of the timing and strobe board.
 
-1. Type `@1 get`. Result: an `ack` record. `settings` ends with `"mic_blank_after_us":0,"mic_blank":0` (0.6.0: `"mic_blank_after_us":1500`). `ranges` ends with `"mic_blank_after_us":[0,20000],"mic_blank":[0,1]`.
+1. Type `@1 get`. Result: an `ack` record. `settings` has `"mic_blank_after_us":0,"mic_blank":0` (0.8.0: the settings `cal_flash_...` follow; 0.6.0: `"mic_blank_after_us":1500`). `ranges` has `"mic_blank_after_us":[0,20000],"mic_blank":[0,1]`.
 2. Type `@2 set mic_blank_after_us 20001`. Result: `"ok":false`. Type `@3 set mic_blank_after_us 300`. Result: `"ok":true`.
 3. Type `radar`. Result: the line "Microphone blank" shows 0 marks and 0 sequences with a late start.
 4. Type `ready bench 60`, then `trig`. Result: a `shot` record that ends with `"mic_blank_us":null,"mic_blanked":0`. Type `stop`.
@@ -371,9 +404,63 @@ Do this test only on a controller board without the timing and strobe board. Do 
 
 On the first board with the timing and strobe board, set the exposure of the cameras to 12 462 us or more (plus a margin of 100 us) for the default pattern of 0.6.1: `flash_delay_us` 200 us + 7 x 1750 us + `flash_width_us` 12 us ([the controller link](../docs/controller-link.md), section 9.5). Each `shot` record must have `flashes_in_exposure` `true`. Measure the false edges that a flash causes on GPIO18. If a flash causes false edges, set `mic_blank` to 1 and set `mic_blank_after_us` ([the hardware interface document](../docs/hardware-interface.md), section 7). After many shots, type `radar`. The number of sequences with a late start must be 0. If it is not 0, increase the margin of 200 us in `main/blank_logic.h`.
 
+### Bench test of protocol version 5 (0.7.0)
+
+Do this test only on a controller board without the timing and strobe board. Do the steps 1 to 5 of the bench procedure with nothing attached first. The steps 1 to 6 do not make a normal arm.
+
+1. Type `@1 ready extend 60`. Result: an `ack` record with `"cmd":"ready"` and `"ok":false`, "Refused: An extend-only command cannot start an arm. Use 'ready [seconds]'.". Type `status`: the strobe is not armed. GPIO9 stays low.
+2. Type `@2 ready extend`. Result: the same refusal.
+3. Type `@3 ready extend 0`, then `@4 ready extend 601`. Result: `"ok":false` for each, "Refused: The arm time must be a whole number of seconds from 1 to 600.".
+4. Type `@5 ready extend 60 60`. Result: `"ok":false`, "Refused: Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto [seconds] or ready extend [seconds].".
+5. Type `ready bench 60`, then `@6 ready extend 60`. Result: `"ok":false`, "Refused: A bench arm cannot be extended.".
+6. Type `stop`, then immediately `@7 ready extend 60`. Result: `"ok":false`. GPIO9 stays low.
+
+Optional, for a normal arm. Install the voltage divider of step 9 of the test of protocol version 2 (approximately 13.8 V).
+
+7. Type `ready 30`, then `@8 ready extend 60`. Result: a `state` record with `"seconds":60`, then the `ack` with `"ok":true` and "User extension: the strobe stays armed for 60 s from now.".
+8. Type `stop`, then immediately `@9 ready extend 60`. Result: `"ok":false`. The text is "Refused: The strobe is not armed." or the text of step 1. No `state` record with `"state":"ready"` comes. GPIO9 stays low.
+9. Type `ready 5`. Wait until the arm time ends, then type `@10 ready extend 60`. Result: `"ok":false`, the text of step 1.
+10. Type `ready 60`. Remove the voltage divider from GPIO10 (put the jumper to GND back) and wait for the `fault` record. Then type `@11 ready extend 60`. Result: `"ok":false`. GPIO9 stays low.
+
+The steps 11 to 16 also need a normal arm. Keep the voltage divider of step 7 (install it again after step 10; if `status` shows a latched fault, restart the controller). Connect a logic analyser to GPIO8 and GPIO9. For the steps 12 to 15, send the commands with a program: a person is too slow.
+
+11. Type `ready 30`, then `@12 ready extend 60`. Measure GPIO9. Result: GPIO9 goes low 60 s after the extension, not 30 s after the arm.
+12. Type `ready 60`. Send `@13 ready extend 60` and immediately after it `@14 stop`. Measure the time from the `stop` line to the low level of GPIO9. Do it again while `dump 10` runs, and again with a program that does not read the port. Result: GPIO9 goes low each time. Write down the times: nobody measured them. The limit from the source code is 1.6 s (controller link, section 10.4).
+13. Type `set camera_sync delay`, then `ready 60`. Send `trig` and immediately after it `@15 ready extend 60`. Do it again with the command in the lock-out (500 ms after the shot). Compare GPIO8 with a shot without the command. Result: the same 8 pulses of 12 us, 1750 us apart, and no other pulse. Then type `stop` and `set camera_sync strobe`.
+14. Type `ready 60`, then `@16 ready extend 60`. Result: `"ok":true`. Then remove the voltage divider from GPIO10 (put the jumper to GND back). Result: a `fault` record comes and GPIO9 goes low, as without the extension. Install the voltage divider again.
+15. Send `ready 5`, and `@17 ready extend 5` in the last 50 ms of the arm time. Do this many times with small changes of the time. Result, each time: an extension with `"ok":true` and GPIO9 stays high, or `"ok":false` and GPIO9 goes low. GPIO9 never goes from low to high after the command.
+16. Type `set auto_limit_s 5`, `ready 30` and `@18 ready extend 30`. Wait 6 s, then type `@19 ready auto 30`. Result: `"ok":false`, "Refused: The last user extension is more than auto_limit_s ago. Push a key, or type 'ready [seconds]'.". Type `stop`, then `set auto_limit_s 3600`.
+
+### Bench test of protocol version 6 (0.8.0)
+
+Do this test only on a controller board without the timing and strobe board. Do the steps 1 to 5 of the bench procedure with nothing attached first. The steps 1 to 6 do not make a normal arm.
+
+1. Type `@1 get`. Result: `settings` ends with `"cal_flash_count":8,"cal_flash_width_us":40,"cal_flash_period_us":1500`. `ranges` ends with `"cal_flash_count":[1,16],"cal_flash_width_us":[1,40],"cal_flash_period_us":[401,100000]`.
+2. Type `@2 set cal_flash_width_us 41`, then `@3 set cal_flash_period_us 439`. Result: `"ok":false` for each.
+3. Type `@4 calframes`. Result: `"ok":false`, "Refused: The sequencer is IDLE. A calibration frame is only in a normal arm.".
+4. Type `@5 calframes 9`. Result: `"ok":false`, "Refused: The number of calibration frames must be a whole number from 1 to 8.".
+5. Type `ready bench 60`, then `@6 calframes`. Result: `"ok":false`, "Refused: A bench arm has no calibration frames.". GPIO8 stays low.
+6. Type `stop`.
+
+Optional, for the frames. Install the voltage divider of step 9 of the test of protocol version 2 (approximately 13.8 V). Connect a logic analyser to GPIO8, GPIO9, GPIO17 and GPIO11. Set `camera_sync` to `delay`.
+
+7. Type `set ball_gate 1`, then `ready 60`, then `@7 calframes 8`. Result: the `ack` with "Calibration frames: 8, 8 flashes of 40 us, 1500 us apart.", a `cal` start record, 8 `calframe` records and a `cal` end record with `"frames":8,"flashes":64,"complete":true,"reason":null`. GPIO17 and GPIO11: 8 pulses, 255 ms apart (some microseconds more; a late frame moves the frames after it). GPIO8: 8 sequences of 8 pulses. Measure the longest pulse (40 us or less) and the shortest time between the starts of two sequences (250 ms or more). ARM (GPIO9) does not change.
+8. Immediately after it, type `@8 calframes 8`, then `@9 calframes`. Result: the `ack` of `@8` with `"ok":true`. `@9` is refused: "Refused: Calibration frames are in progress.". When the frames of `@8` ended, type `@10 calframes`. Result: "Refused: No more calibration frames are permitted in this 60 s (16 in each 60 s).".
+9. Type `stop`, then `ready 60`, then `@11 calframes`. Result: the same refusal as `@10`: a new arm does not give a new limit.
+10. Wait 60 s after the last sequence of step 8. Type `ready 60`, then `@12 calframes 8`, and `stop` during the frames. Result: no new sequence starts on GPIO8 and no new camera trigger comes on GPIO17 and GPIO11 after `stop`. A sequence that runs goes to its end (10.5 ms with the default pattern, 500 ms at most with the longest permitted sequence), as the sequence of a shot (issue #192). GPIO17 and GPIO11 are low and stay low, also if `stop` came during a frame. A `cal` end record has `"complete":false` and "The command 'stop' was given.". Then a `state` record has `"state":"idle"`.
+11. Wait 60 s. Type `ready 10`. Prepare the line `@13 calframes 8`, and send it approximately 9 s after `ready` (the 8 frames take 1.8 s). Result: the frames end at the end of the arm time, thus fewer than 8 `calframe` records come. The `cal` end record has `"complete":false` and "The strobe is disarmed (the arm time ended, or a disarm occurred).". Then a `state` record has `"state":"idle"`. ARM (GPIO9) goes low 10 s after `ready`, or at the end of the sequence that runs at that time. No pulse comes on GPIO8 after ARM is low. If the answer is "Refused: The sequencer is IDLE. A calibration frame is only in a normal arm.", the line came too late: do the step again.
+12. The densest pattern. Wait 60 s. Type `set cal_flash_count 16`, `set cal_flash_period_us 440`, `ready 60` and `@14 calframes 8`. Result on GPIO8: 8 sequences of 16 pulses; each pulse 40 us or less; 400 us or more from the end of one pulse to the start of the next; 250 ms or more from the start of one sequence to the start of the next.
+13. The end of the arm during a sequence. Wait 60 s. Type `set cal_flash_period_us 33000` (one sequence takes 495 ms) and `ready 60`. Send `@15 calframes`, and `stop` approximately 0.2 s after it. Result: the sequence that runs goes to its end, then ARM (GPIO9) goes low. Measure the time from `stop` to the last pulse and to ARM low: 500 ms or less. No pulse comes after ARM is low. Do it again with `disarm` (type `ready 60` first). Then do it with the end of the arm time: type `ready 5`, and send `@16 calframes` approximately 4.8 s after it. Then type `set cal_flash_period_us 1500` and `set cal_flash_count 8`, and do the step with this pattern: a sequence takes 10.5 ms, thus use `calframes 8` and repeat until a `stop` comes during a sequence (rule R14 permits two such commands in each 60 s).
+14. The gate. Wait 60 s. Connect the microphone and the radar, type `set mic_enable 1`, `ready 60` and `@17 calframes 8`. During the frames, type `trig`, make a noise near the microphone and move a hand in the radar beam. Result: no `shot` record. The answer to `trig` is "Refused: The ball gate is closed. The trigger is gated and counted.". Immediately after the `cal` end record, type `ball present`. Result: no shot starts from the old triggers. Type `stop`.
+15. The camera triggers around a command. Wait 60 s. Type `set watch_flash_div 2`, `set watch_hz 19`, `ready 60` and `@18 calframes 8`. Measure the times between the camera triggers on GPIO17 and GPIO11 before and after the command. Result: 52.6 ms or more from the last watch trigger to the first calibration trigger, and from the last calibration trigger to the first watch trigger. With the cameras connected, they must give a frame for each trigger. Type `stop`, then `set watch_hz 0`.
+16. A latched fault. Type `ready 60`, then remove the voltage divider from GPIO10 (put the jumper to GND back) and wait 2 s. Result: a `fault` record and GPIO9 low. Type `ready 60`, then `@19 calframes`. Result: each is refused, and no pulse comes on GPIO8. Restart the controller.
+
+On the first board with the timing and strobe board: measure the time from the shutter signal to the first calibration flash, the time between the sequences, and the bank voltage after 8 frames. Do it with the default pattern and with 16 flashes, 440 us apart. With 16 flashes, also examine the flash limiter (each light pulse 52 us or less), and make sure that no low-voltage fault occurs. Nobody measured the radiation of the calibration flashes: section 2.5 of the safety document is a calculation. Read [the safety document](../../docs/safety.md), section 2.5, first.
+
 ## Known limits
 
-- Nobody has run version 0.6.1 on hardware. Only the start, the console and the link of version 0.6.0 ran on hardware (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar on hardware.
+- 0.8.0: nobody ran the calibration frames on a board. The light that the fixture needs is not known. The 5 ms to the first frame, the 255 ms between the frames, the limit of 62.5 ms for a late frame and the wait of 5 ms at most before a sequence are first values.
+- Nobody has run version 0.8.0, 0.7.0 or 0.6.1 on hardware. Only the start, the console and the link of version 0.6.0 ran on hardware (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar on hardware.
 - 0.5.0: the watch frames, the watch flashes and the ball gate were not run on a board. The jitter of the frame times and the time from `ball present` to the `ack` are not measured.
 - 0.5.0: a watch frame that is late by a quarter period or less comes late. The firmware skips a frame that is late by more. Frames are late only if the work of a frame takes longer than one period, for example `shutter_timeout_us` near `period_us`, or a slow link when the sequencer sends a `state` or `watch` record.
 - 0.5.0: the sequencer finds the end of the arm time within 50 ms. A trigger in this time with the gate open starts a shot that has no flash (as 0.4.0).
@@ -381,7 +468,7 @@ On the first board with the timing and strobe board, set the exposure of the cam
 - 0.5.0: while `ball present` waits, the console reads the received lines (512 bytes at most). It finds `stop` and `disarm` only if the line has no other errors. It uses the rules of the line reader: Ctrl-C clears the line, and a line of more than 127 characters is refused. The console runs these lines again after `ball present`, with their `ack` records.
 - The speed of the link for long transfers is not known. 10 s of radar data is approximately 4.0 MB of text. The ring buffer keeps 16 s, so the dump must send it in less than approximately 16 s (250 kB/s). Measure it with `dump 10`: `send_ms` in `dump_end`.
 - The time of `stop` and `disarm` during a dump is not measured. A request (`@N stop`, `@N disarm`) disarms before the firmware writes to the port, so the disarm does not wait for the link. A person who types `stop` or `disarm` can wait for the console output, because the firmware echoes each character. If the computer stops to read the port, this wait is approximately 1 s (one stalled dump line and the `dump_end` line). The firmware runs a typed command before it writes the line end.
-- A command that arrives while the console task sends an `ack` record waits for that record: a maximum of 600 ms for the link and 200 ms to write.
+- A command that arrives while the console task sends an `ack` record waits for that record: a maximum of 600 ms for the link and 200 ms to write. A command that arrives during an extension of the arm time waits for the `state` record and the `ack` of the extension: a maximum of 1.6 s together. This includes `stop` and `disarm` (controller link, section 10.4).
 - An extension waits for a running flash sequence (500 ms maximum). Then its `ack` record can come later than 100 ms.
 - The 20 ms hold-off of the microphone is a first value. An impact sound less than 20 ms after another microphone event does not give an event and does not start a shot.
 - The microphone records no events in the first 5 s after start-up.
@@ -413,7 +500,7 @@ On the first board with the timing and strobe board, set the exposure of the cam
 2. Go to this folder.
 3. Do the command `idf.py set-target esp32s3`.
 4. Do the command `idf.py build`.
-5. Do the command `idf.py merge-bin -o flopshot-firmware-0.6.1-esp32s3.bin`. This makes one file in the folder `build/`.
+5. Do the command `idf.py merge-bin -o flopshot-firmware-0.8.0-esp32s3.bin`. This makes one file in the folder `build/`.
 
 The version of the firmware is in one place: the line `#define FW_VERSION "x.y.z"` in `main/main.c`. The `hello` record sends it. `CMakeLists.txt` reads the same line and sets `PROJECT_VER`, so the application description of the image (`esp_app_desc_t`) has the same version. Without this, ESP-IDF takes the version from `git describe` (a commit hash). The capture app compares the two versions after an update. Keep the line in this form: `CMakeLists.txt` and the CI build read it. When `main/main.c` changes, the build configures the project again.
 
@@ -442,7 +529,7 @@ The job "Build" keeps one artifact for 30 days. Its name is `flopshot-firmware-<
 To get the files: open the run on the page Actions of the repository, then download the artifact at the bottom of the page (you must be signed in to GitHub). The artifact is a zip file. Before you load the merged file, compare its SHA-256 with the `.sha256` file. In PowerShell, in the folder of the files, this command shows `True` if the checksum agrees and `False` if it does not:
 
 ```powershell
-(Get-FileHash .\flopshot-firmware-0.6.1-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.6.1-esp32s3.bin.sha256).Split(' ')[0]
+(Get-FileHash .\flopshot-firmware-0.8.0-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.8.0-esp32s3.bin.sha256).Split(' ')[0]
 ```
 
 Do not load the file if the result is `False`.
@@ -456,6 +543,8 @@ To make a release: push the tag `firmware-v<version>` (for example `firmware-v0.
 
 Nobody has done a release yet: this path has no test.
 
+[CHANGELOG.md](CHANGELOG.md) gives the changes of each version.
+
 For a pull request, GitHub builds the merge of the branch into `main`. Then `git_commit` in `build-info.txt` is that merge commit, and `branch_commit` is the last commit of the branch.
 
 The application descriptor of the image (`esp_app_desc_t`) has the project name `flopshot` and the version `FW_VERSION` (section "Build"). The step "Descriptor version must be FW_VERSION" of the job "Build" reads the version from the built image and stops the job if it is not `FW_VERSION`. `build-info.txt` has it as `app_desc_version`. The capture app uses these two fields to recognise a FlopShot firmware file (section "Load the firmware from the capture app").
@@ -466,11 +555,17 @@ The first CI build of 0.6.1 (ESP-IDF 5.5.6, 12 December 2026): the application i
 
 ## Tests on a computer
 
-The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records. 0.6.0 adds: the per-flash blank of the microphone (single flash, 7 and 8 flashes, the boundaries, the gaps, overlapped intervals, a late start, a refused sequence, large timer values, and a comparison with a simple reference), the split of the event ring, the new setting and the new fields. 0.6.1 adds: the setting `mic_blank` (default, range, position in the JSON) and the new defaults. Issue #371 adds: the number parser of the settings and of the console arguments, the ranges of `radar_pre_ms` and `radar_post_ms`, each rule of the line reader of the console (CR LF, backspace, Ctrl-C, the escape sequences and their state across lines, the printable limits 0x20 and 0x7E, the echo of a request, the limit of 127 characters), the scan for `stop` and `disarm` during a wait (also at exactly 127 and 128 characters), and the current behaviour of the lines of issue #340 (backspace and Ctrl-C can change a line into another command).
+The pure functions have unit tests that do not need ESP-IDF: the arguments of `ready` (0.7.0), the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records. 0.6.0 adds: the per-flash blank of the microphone (single flash, 7 and 8 flashes, the boundaries, the gaps, overlapped intervals, a late start, a refused sequence, large timer values, and a comparison with a simple reference), the split of the event ring, the new setting and the new fields. 0.6.1 adds: the setting `mic_blank` (default, range, position in the JSON) and the new defaults. Issue #371 adds: the number parser of the settings and of the console arguments, the ranges of `radar_pre_ms` and `radar_post_ms`, each rule of the line reader of the console (CR LF, backspace, Ctrl-C, the escape sequences and their state across lines, the printable limits 0x20 and 0x7E, the echo of a request, the limit of 127 characters), the scan for `stop` and `disarm` during a wait (also at exactly 127 and 128 characters), and the current behaviour of the lines of issue #340 (backspace and Ctrl-C can change a line into another command).
 
 The run of 21 December 2026 (CI, issue #371, after the corrections of the review): 1300 checks pass.
 
-The limit texts of the console name the limits as numbers. In `main.c`, `shot.c`, `strobe.c`, `strobe_logic.c` and `cmdline.c`, and in the help texts of the settings table in `settings_logic.c`, each such number that has a constant is made from the constant, or a `_Static_assert` stops the build if the constant changes and the text does not. The asserts are next to the texts, except for `strobe_logic.c` (the asserts are in `strobe.c`, because `strobe_logic.c` is safety logic and does not change for this check) and for the texts of `hold`, `flashtest` and `selftest` in `main.c` that name values of `strobe.c` (1 ms, 5 ms, +/- 1 us: the asserts are in `strobe.c`, where the constants are), and for the default 30 s in the help of `ready` in `shot.c` (the assert of `STROBE_ARM_DEFAULT_S` is in `main.c`). The exceptions that stay:
+The run for version 0.7.0 on a computer (24 December 2026, issue #50): 1410 checks pass. The new 110 checks are for `ready extend`: it never arms, in each combination of the sequencer state and the arm mode; the exact refusal texts; the results of the three old forms do not change; a form that is not known is refused.
+
+The run after the review of version 0.7.0 (25 December 2026, issue #50): 1695 checks pass. The new 285 checks are for `strobe_ready_parse()`, which reads the arguments of `ready`: the form, the arm time and the refusal text for each kind of line, and the chain from the text to the decision (a line that starts with `ready extend` never arms).
+
+The run for version 0.8.0 on a computer (25 December 2026, issue #132, after the corrections of the review): 1839 checks pass (1695 of version 0.7.0 after its review, and 144 new). The new 144 checks are for the calibration frames: each refusal of rule R14 and of the command `calframes`, all combinations of the conditions, the limit of 250 ms and of 16 sequences in 60 s, a model that asks for a sequence each 1 ms for 10 minutes, a model of the schedule with frames that are 0 to 60 ms late and shutter times that vary (no refusal; with a fixed schedule or with 250 ms: refusals), the wait before a sequence, frame 0 that is never too late, the distance of the camera triggers around a command to the watch frames, the three settings, and the new records.
+
+The limit texts of the console name the limits as numbers. In `main.c`, `shot.c`, `strobe.c`, `strobe_logic.c` and `cmdline.c`, and in the help texts of the settings table in `settings_logic.c`, each such number that has a constant is made from the constant, or a `_Static_assert` stops the build if the constant changes and the text does not. The asserts are next to the texts, except for `strobe_logic.c` (the asserts are in `strobe.c`, because `strobe_logic.c` is safety logic and does not change for this check; 0.7.0: the assert for the arm time text of `strobe_ready_parse()` is next to that text) and for the texts of `hold`, `flashtest` and `selftest` in `main.c` that name values of `strobe.c` (1 ms, 5 ms, +/- 1 us: the asserts are in `strobe.c`, where the constants are), and for the default 30 s in the help of `ready` in `shot.c` (the assert of `STROBE_ARM_DEFAULT_S` is in `main.c`). The exceptions that stay:
 
 - the lower limit 1 of the flash count ("from 1 to 16" in `strobe_logic.c`) has no constant: the code uses the literal 1;
 - the defaults of `flash` and `selftest` in `main.c` ("defaults 1, 12, 1000") are literals in the code, with no constant;
@@ -525,7 +620,7 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | --- | --- |
 | `main/board.h`, `main/board.c` | Pins of the timing and strobe board, safe condition of the pins, bank voltage measurement |
 | `main/strobe.h`, `main/strobe.c` | Strobe control: arm, flashes, monitor, hold test, flash test, self test |
-| `main/strobe_logic.h`, `main/strobe_logic.c` | Parameter checks, arm decision, extension decision (0.4.0), watch flash decision (R11, 0.5.0) and pulse sequence. These functions do not use the hardware. |
+| `main/strobe_logic.h`, `main/strobe_logic.c` | Parameter checks, the arguments of `ready` (0.7.0), arm decision, extension decision (0.4.0), watch flash decision (R11, 0.5.0), calibration flash decision (R14, 0.8.0) and pulse sequence. These functions do not use the hardware. |
 | `main/watch_logic.h`, `main/watch_logic.c` | 0.5.0. The ball gate (R12), the watch frames (R13): the gate decision, the schedule, `ball present`, the rate rule. These functions do not use the hardware. |
 | `main/blank.h`, `main/blank.c` | The time window around each flash in which the triggers are ignored |
 | `main/blank_logic.h`, `main/blank_logic.c` | 0.6.0. The per-flash blank of the microphone: the intervals and the decision for one edge. These functions do not use the hardware. |
@@ -537,7 +632,8 @@ The settings are not kept after a restart (section "Settings"): an update loses 
 | `main/mic.h`, `main/mic.c` | Microphone trigger (GPIO18), microphone events and the hold-off |
 | `main/evring.h`, `main/evring.c` | Ring of time-stamped events (microphone events, ignored triggers, shot starts). These functions do not use the hardware. |
 | `main/camera.h`, `main/camera.c` | Camera triggers (GPIO17, GPIO11) and shutter signals (GPIO15, GPIO16) |
-| `main/shot.h`, `main/shot.c` | Shot sequencer, watch frames and ball gate (0.5.0), commands `ready`, `stop`, `trig`, `shot`, `radar`, `ball` |
+| `main/cal_logic.h`, `main/cal_logic.c` | 0.8.0. The calibration frames: the decision of the command `calframes` and the schedule. These functions do not use the hardware. |
+| `main/shot.h`, `main/shot.c` | Shot sequencer, watch frames and ball gate (0.5.0), calibration frames (0.8.0), commands `ready`, `stop`, `trig`, `shot`, `radar`, `ball`, `calframes` |
 | `main/shot_logic.h`, `main/shot_logic.c` | Check of the flashes against the exposures. These functions do not use the hardware. |
 | `main/shot_record.h` | The record of one shot |
 | `main/link.h`, `main/link.c` | Records to the computer ([controller link](../docs/controller-link.md)): the lock and the writes to the USB port |

@@ -20,6 +20,10 @@
  *   task sends the 'watch' tick records, so that a slow link never delays a watch frame. s_wrec_mx keeps the
  *   order start, tick, stop. The task sends a record only while the gate is closed, so a slow link can delay
  *   the watch frames but never a shot: at 'ball present' the records go first, then the gate opens.
+ *
+ * 0.8.0 (controller-link.md section 11): the calibration frames (command 'calframes'). This task makes them in READY
+ * with the gate closed, in place of the watch frames. The flashes go only through strobe_cal_flash() (R14). The
+ * frames never arm, never extend the arm time and never open the gate. The gate stays closed, so a trigger is gated.
  */
 #include "shot.h"
 #include <stdio.h>
@@ -42,6 +46,7 @@
 #include "evring.h"
 #include "cmdline.h"
 #include "watch_logic.h"
+#include "cal_logic.h"
 
 #define BIT_RADAR    (1u << 0)
 #define BIT_MIC      (1u << 1)
@@ -53,6 +58,7 @@
 #define BIT_BALL     (1u << 7)   /* 0.5.0: 'ball present' (s_breq) */
 #define BIT_GATE     (1u << 8)   /* 0.5.0: the console closed the gate ('ball absent') */
 #define BIT_DISARM   (1u << 9)   /* 0.5.0: the command 'disarm' */
+#define BIT_CAL      (1u << 10)  /* 0.8.0: 'calframes' (s_creq) */
 #define BITS_TRIG    (BIT_RADAR | BIT_MIC | BIT_MANUAL)
 #define BITS_SHUT    (BIT_SHUT_A | BIT_SHUT_B)
 
@@ -127,6 +133,19 @@ static StaticSemaphore_t s_ball_done_buf;
 static const char *s_ball_why;              /* written by the task before s_ball_done */
 static watch_ball_t s_ball_act;
 
+/* 0.8.0: 'calframes'. The console writes s_cal_req, then sets PENDING. The task sets RUNNING, then NONE. The console
+ * writes s_cal_req only while the state is NONE. */
+enum { CREQ_NONE = 0, CREQ_PENDING, CREQ_RUNNING };
+static atomic_int s_creq;
+typedef struct {
+    uint32_t cal;          /* number of the command, from 1 */
+    uint32_t frames;
+    uint32_t count;        /* the three calibration settings, read one time at the command */
+    uint32_t width_us;
+    uint32_t period_us;
+} cal_req_t;
+static cal_req_t s_cal_req;
+
 /* 0.5.0: the gate and watch values of the last 'state' ready record (s_rec_mx). */
 static link_gate_t s_sent_gate;
 static bool s_sent_watch;
@@ -170,6 +189,18 @@ static uint32_t s_w_period_us;
 static int64_t s_w_last_idx;
 static bool s_w_have_flash;
 static int64_t s_w_last_flash_us;
+/* 0.8.0: the camera trigger of the last watch frame, for cal_start_us(). It stays through a stop of the watch frames
+ * and a new arm, as s_w_period_us (the period of those frames). */
+static bool s_w_have_cam;
+static int64_t s_w_last_cam_us;
+/* 0.8.0: the calibration frames (task-owned). The times of the last camera trigger and of the last sequence start stay
+ * through 'stop', a fault and a new arm (as the times of R14 in the strobe module): the next frame, also of the next
+ * command, keeps its distance to them. */
+static bool s_c_have_cam;
+static int64_t s_c_last_cam_us;
+static bool s_c_have_flash;
+static int64_t s_c_last_flash_us;       /* the start estimate of the strobe module: never early */
+static shot_record_t s_cal_rec;         /* one calibration frame, for linkf_calframe() */
 static int64_t s_radar_rearm_us;        /* X1: 0, or the time to arm the radar detector again after a gated trigger */
 
 /*
@@ -273,6 +304,8 @@ static void drop_triggers(uint32_t bits)
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* 0.5.0: ball gate and watch frames                                                                          */
+
+static const char *disarm_reason(void);   /* defined with go_idle() */
 
 static void gate_copy(watch_gate_state_t *g, bool *watch_on)
 {
@@ -397,7 +430,9 @@ static void send_state_if_changed(link_gate_t gate, bool watch)
 static void watch_start(void)
 {
     s_w_period_us = watch_period_us(s_sess.watch_hz);
-    s_w_start_us = esp_timer_get_time() + WATCH_LEAD_US;
+    /* 0.8.0: one watch period or more after the last calibration camera trigger. No change in any other case. */
+    s_w_start_us = cal_watch_start_us(esp_timer_get_time() + WATCH_LEAD_US, s_c_have_cam, s_c_last_cam_us,
+                                      s_w_period_us);
     s_w_last_idx = -1;
     s_w_on = true;
     portENTER_CRITICAL(&s_gate_mux);
@@ -413,7 +448,7 @@ static void watch_start(void)
     xSemaphoreGive(s_wrec_mx);
 }
 
-/* why: "ball present", "disarm", "stop" or "fault" (section 8.5). */
+/* why: "ball present", "disarm", "stop", "fault" (section 8.5) or "calibration" (0.8.0, section 11.4). */
 static void watch_stop(const char *why)
 {
     if (!s_w_on) {
@@ -590,6 +625,8 @@ static void watch_frame(int64_t idx, int64_t due_us)
     s_pend &= ~BITS_SHUT;
     camera_window_open(s.shutter_open_level);
     int64_t t_cam = camera_trigger(s.trigger_high_us);
+    s_w_have_cam = true;
+    s_w_last_cam_us = t_cam;
     s_w_last_idx = idx;
     portENTER_CRITICAL(&s_wc_mux);
     s_wc.frames++;
@@ -662,6 +699,242 @@ static void watch_frame(int64_t idx, int64_t due_us)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* 0.8.0: calibration frames (controller-link.md section 11, rule R14)                                        */
+
+/* Ends the command that waits, if there is one: nothing was triggered. The 'cal' end record gives the reason. */
+static void cal_refuse_pending(const char *why)
+{
+    s_pend &= ~BIT_CAL;
+    int expected = CREQ_PENDING;
+    if (atomic_compare_exchange_strong(&s_creq, &expected, CREQ_RUNNING)) {
+        uint32_t cal = s_cal_req.cal;
+        atomic_store(&s_creq, CREQ_NONE);
+        link_cal_end(cal, 0, 0, false, why);
+    }
+}
+
+/*
+ * Why the calibration frames must end now, or NULL: a fault, 'stop', 'disarm', or the end of the arm time. The text
+ * of a fault comes first, as in go_idle(). Takes the mutex of the strobe module for a short time.
+ */
+static const char *cal_abort_why(void)
+{
+    static char text[360];
+    bool armed = strobe_is_armed();   /* before the fault count: the monitor changes both under one lock */
+    if (strobe_fault_count() != s_ready_faults) {
+        strobe_fault_text(text, sizeof(text));
+        return text;
+    }
+    if (!armed) {
+        strobe_status_t st;
+        strobe_get_status(&st);
+        if (st.fault_latched) {   /* a fault that the monitor did not report, for example the pulse generator */
+            snprintf(text, sizeof(text), "The strobe module has a fault: %s Type 'status'.", st.last_fault);
+            return text;
+        }
+    }
+    int halt = atomic_load(&s_halt);
+    if (halt == HALT_STOP || (s_pend & BIT_STOP)) {
+        return "The command 'stop' was given.";
+    }
+    if (halt == HALT_DISARM || (s_pend & BIT_DISARM) || !armed) {
+        return disarm_reason();
+    }
+    return NULL;
+}
+
+/*
+ * Waits until target_us (a camera trigger). Examines cal_abort_why() at least every READY_POLL_MS, and 'stop',
+ * 'disarm' and s_halt also in the busy wait at the end (watch_wait_until()). Returns NULL at target_us, or the reason.
+ */
+static const char *cal_wait_until(int64_t target_us)
+{
+    for (;;) {
+        absorb(0);
+        const char *why = cal_abort_why();
+        if (why != NULL) return why;
+        int64_t early = target_us - FRAME_SPIN_US - 1000;
+        if (esp_timer_get_time() >= early) break;
+        absorb(ticks_until(early, READY_POLL_MS));
+    }
+    if (!watch_wait_until(target_us)) {
+        const char *why = cal_abort_why();
+        return why != NULL ? why : disarm_reason();
+    }
+    return NULL;
+}
+
+/*
+ * One calibration frame: frame k with the due time due_us (cal_frame_due_us()). The camera trigger and the time of the
+ * flashes are those of a shot; the end of the frame is that of a watch frame. *frames and *flashes count what the
+ * firmware gave. Returns NULL if the next frame can come, or the reason why the frames end. A frame that was
+ * triggered always gives its 'calframe' record. *lit: false if the frame got no flashes.
+ */
+static const char *cal_frame(const cal_req_t *q, uint32_t k, int64_t due_us, uint32_t *frames, uint32_t *flashes,
+                             bool *lit)
+{
+    shot_record_t *r = &s_cal_rec;
+    const char *why = cal_wait_until(due_us);
+    if (why != NULL) {
+        return why;
+    }
+    if (cal_frame_too_late(k, due_us, esp_timer_get_time())) {
+        return CAL_TEXT_LATE;
+    }
+    memset(r, 0, sizeof(*r));
+    settings_get(&r->set);   /* the camera timing: the values now. The flashes: the values of the command. */
+    r->set.flash_count = q->count;
+    r->set.flash_width_us = q->width_us;
+    r->set.flash_period_us = q->period_us;
+    const settings_t *s = &r->set;
+
+    s_pend &= ~BITS_SHUT;
+    camera_window_open(s->shutter_open_level);
+    r->t_camera_us = camera_trigger(s->trigger_high_us);
+    s_c_have_cam = true;
+    s_c_last_cam_us = r->t_camera_us;
+    (*frames)++;
+    portENTER_CRITICAL(&s_bank_mux);
+    r->bank_mv = s_bank_mv;
+    r->bank_t_us = s_bank_t_us;
+    portEXIT_CRITICAL(&s_bank_mux);
+
+    /* The time of the first flash: the rules of a shot (run_shot()). */
+    int64_t flash_at = INT64_MIN;
+    if (s->camera_sync == CAMERA_SYNC_STROBE) {
+        if (watch_wait_shutters(r->t_camera_us + s->shutter_timeout_us)) {
+            camera_window_read(&r->shutter[0], &r->shutter[1]);
+            int64_t both = shot_both_open_us(r);
+            flash_at = (both != INT64_MIN ? both : esp_timer_get_time()) + s->flash_delay_us;
+        } else if (!(s_pend & (BIT_STOP | BIT_DISARM)) && !atomic_load(&s_halt)) {
+            r->shutter_timeout = true;
+            r->flash_error = "The two shutters were not open within shutter_timeout_us. No flash was given.";
+        }
+    } else {
+        flash_at = r->t_camera_us + s->camera_delay_us;
+    }
+    /* A start too near the last sequence moves by 5 ms or less, or the frame gets no flash and the next frames come. */
+    if (flash_at != INT64_MIN && !cal_flash_plan(flash_at, s_c_have_flash, s_c_last_flash_us, &flash_at)) {
+        r->flash_error = CAL_TEXT_TOO_NEAR;
+        flash_at = INT64_MIN;
+    }
+    /* False at once on 'stop' or 'disarm'. After a fault or the end of the arm time the strobe module refuses. */
+    if (flash_at != INT64_MIN && watch_wait_until(flash_at)) {
+        strobe_record_t sr;
+        /* The microphone and the radar ignore the flashes, as those of a shot (blank.h, the per-flash form). */
+        blank_begin(s->mic_blank != 0, s->mic_blank_after_us, true);
+        const char *refused_why = strobe_cal_flash(q->count, q->width_us, q->period_us, &sr);   /* R14: H1 */
+        blank_end_after_strobe();
+        if (refused_why != NULL) {
+            r->flash_error = refused_why;
+            why = CAL_TEXT_REFUSED;
+        } else {
+            s_c_have_flash = true;
+            s_c_last_flash_us = sr.first_start_us;
+            r->n_flash = sr.count;
+            for (uint32_t i = 0; i < sr.count && i < STROBE_COUNT_MAX; i++) {
+                r->flash_us[i] = sr.first_start_us + sr.start_offset_us[i];
+            }
+            *flashes += sr.count;
+        }
+    }
+
+    /* The end of the frame, as a watch frame: the trigger low, and both shutters closed or shutter_timeout_us. A
+     * sequence that ends later than that gets CLOSE_EXTRA_US for the close edges, as a shot. */
+    int64_t end_min = r->t_camera_us + s->trigger_high_us;
+    int64_t end_max = r->t_camera_us + s->shutter_timeout_us;
+    if (r->n_flash > 0) {
+        int64_t last_end = r->flash_us[r->n_flash - 1] + s->flash_width_us + CLOSE_EXTRA_US;
+        if (end_max < last_end) end_max = last_end;
+    }
+    if (end_max < end_min) end_max = end_min;
+    for (;;) {
+        if ((s_pend & (BIT_STOP | BIT_DISARM)) || atomic_load(&s_halt)) break;
+        int64_t now = esp_timer_get_time();
+        if (now >= end_max) break;
+        if (now >= end_min) {
+            camera_window_read(&r->shutter[0], &r->shutter[1]);
+            if (r->shutter[0].close_us != INT64_MIN && r->shutter[1].close_us != INT64_MIN) break;
+        }
+        absorb(pdMS_TO_TICKS(1));
+    }
+    camera_window_close(&r->shutter[0], &r->shutter[1]);
+    absorb(0);                 /* F1: the shutter bits of this frame do not go into a later frame or shot */
+    s_pend &= ~BITS_SHUT;
+    r->flashes_in_exposure = shot_flashes_in_exposure(r);
+    if (r->n_flash == 0) {
+        /* No flash: 'stop', 'disarm', a fault or the end of the arm time gives the reason of the end, if one of them
+         * occurred. A frame without its shutters, or with a sequence too near the last one, does not end the frames. */
+        *lit = false;
+        const char *halt_why = cal_abort_why();
+        if (halt_why != NULL) {
+            why = halt_why;
+        }
+        if (r->flash_error == NULL) {
+            r->flash_error = why != NULL ? why : disarm_reason();
+        }
+    }
+    link_calframe(q->cal, k, q->frames, r);
+    return why;
+}
+
+/*
+ * Section 11.3, 'calframes', in the task, in READY: stop the watch frames, make the calibration frames, then the
+ * watch frames again. If the state changed since the console accepted the command, only the 'cal' end record goes out.
+ * It never arms, never changes the arm time and never opens the gate. After 'stop', 'disarm', a fault or the end of
+ * the arm time, the READY loop goes to IDLE as usual.
+ */
+static void cal_frames_task(void)
+{
+    watch_gate_state_t g;
+    gate_copy(&g, NULL);
+    const char *why = cal_abort_why();
+    if (why == NULL && (s_sess_mode != STROBE_MODE_NORMAL || s_sess.ball_gate != 1 || g.gate != WATCH_GATE_CLOSED)) {
+        why = CAL_TEXT_NOT_READY;
+    }
+    if (why != NULL) {
+        cal_refuse_pending(why);
+        return;
+    }
+    s_pend &= ~BIT_CAL;
+    int expected = CREQ_PENDING;
+    if (!atomic_compare_exchange_strong(&s_creq, &expected, CREQ_RUNNING)) {
+        return;
+    }
+    const cal_req_t q = s_cal_req;   /* the console does not write it while the state is RUNNING */
+
+    if (s_w_on) {
+        watch_stop("calibration");   /* the last watch frame has ended: this task made it */
+    }
+    /* Also without watch frames: after a 'ball absent' that this task did not serve yet, the last record has the open
+     * gate. No record if the pair is the same. */
+    send_state_if_changed(LINK_GATE_CLOSED, false);
+    uint32_t used = strobe_cal_used();
+    int64_t start_us = cal_start_us(esp_timer_get_time() + WATCH_LEAD_US, s_c_have_cam, s_c_last_cam_us,
+                                    s_w_have_cam, s_w_last_cam_us, s_w_period_us);
+    link_cal_start(q.cal, q.frames, start_us, q.count, q.width_us, q.period_us, used);
+
+    uint32_t frames = 0, flashes = 0;
+    bool lit = true;
+    for (uint32_t k = 0; k < q.frames && why == NULL; k++) {
+        /* A late frame moves the frames after it: never less than CAL_FRAME_PERIOD_US from the last real trigger. */
+        int64_t due_us = cal_frame_due_us(start_us, k, s_c_have_cam, s_c_last_cam_us);
+        why = cal_frame(&q, k, due_us, &frames, &flashes, &lit);
+    }
+    /* A 'stop', a disarm, a fault or the end of the arm time in the last frame after its flashes: cal_frame() gives no
+     * reason, but the frame can be cut and the session ends. The end record tells it. */
+    if (why == NULL) {
+        why = cal_abort_why();
+    }
+    /* NONE before the record: when the computer reads the record, the console accepts the next command. */
+    atomic_store(&s_creq, CREQ_NONE);
+    link_cal_end(q.cal, frames, flashes, why == NULL && lit, why);
+    if (cal_abort_why() == NULL) {
+        watch_update("stop");   /* the gate is closed: the 'state' record and the watch frames again, new counts */
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* Detectors                                                                                                  */
 
 static void detectors_arm(const settings_t *s)
@@ -711,7 +984,7 @@ static void go_idle(const char *reason, const char *watch_why)
     camera_idle();
     shot_shutter_t a, b;
     camera_window_close(&a, &b);
-    s_pend &= ~(BITS_TRIG | BITS_SHUT | BIT_STOP | BIT_GATE | BIT_DISARM);
+    s_pend &= ~(BITS_TRIG | BITS_SHUT | BIT_STOP | BIT_GATE | BIT_DISARM | BIT_CAL);
     s_active = false;
     s_bank_on = false;
     /* 0.5.0, R12: the end of the arm closes the gate; a 'ball present' that waits is refused. */
@@ -738,6 +1011,7 @@ static void go_idle(const char *reason, const char *watch_why)
             fault = true;
         }
     }
+    cal_refuse_pending(reason);   /* 0.8.0: a 'calframes' that waits gets its 'cal' end record */
     watch_stop(fault ? "fault" : watch_why);   /* 0.5.0: the 'watch' stop record comes before 'state' idle */
     xSemaphoreTake(s_rec_mx, portMAX_DELAY);
     set_state(SQ_IDLE);
@@ -1027,6 +1301,9 @@ static void task(void *arg)
             if (s_pend & BIT_BALL) {
                 ball_refuse_pending("The sequencer is IDLE.");
             }
+            /* 0.8.0: a 'calframes' that waits here came before this IDLE: it never runs in a new arm session. The
+             * state s_creq decides, not the bit: the bit can come later. */
+            cal_refuse_pending(CAL_TEXT_NOT_READY);
             /* A 'stop' before the 'ready' is old; a 'stop' after it has disarmed the strobe (checked in READY). */
             s_pend &= ~(BIT_STOP | BITS_SHUT | BIT_READY | BIT_GATE | BIT_DISARM);
             drop_triggers(BITS_TRIG);
@@ -1090,6 +1367,11 @@ static void task(void *arg)
             ball_present_task();
             continue;
         }
+        if (atomic_load(&s_creq) == CREQ_PENDING) {   /* 0.8.0: 'calframes' */
+            cal_frames_task();
+            continue;
+        }
+        s_pend &= ~BIT_CAL;   /* a bit without a request (the task took it before the bit came) */
         bool gate_open = false;
         uint32_t src = ready_triggers(&gate_open);
         if (src == 0) {
@@ -1124,6 +1406,8 @@ static void task(void *arg)
             go_idle(disarm_reason(), "disarm");
             continue;
         }
+
+        cal_refuse_pending(CAL_TEXT_NOT_READY);   /* 0.8.0: a shot started before the task took the command */
 
         /* LOCKOUT: the detectors listen, every trigger is ignored and counted. */
         set_state(SQ_LOCKOUT);
@@ -1223,6 +1507,7 @@ esp_err_t shot_init(void)
     atomic_store(&s_ignored, 0);
     atomic_store(&s_halt, HALT_NONE);
     atomic_store(&s_breq, BREQ_NONE);
+    atomic_store(&s_creq, CREQ_NONE);
     s_task = xTaskCreateStaticPinnedToCore(task, "shot", TASK_STACK, NULL, TASK_PRIO, s_stack, &s_tcb, 1);
     if (s_task == NULL) {
         return ESP_FAIL;
@@ -1254,7 +1539,7 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
 {
     settings_t s;
     settings_get(&s);
-    bool user = (kind != STROBE_READY_AUTO);
+    bool user = (kind != STROBE_READY_AUTO);   /* 'ready' and 'ready extend' (0.7.0) are user extensions */
     xSemaphoreTake(s_rec_mx, portMAX_DELAY);
     uint32_t granted = 0;
     const char *why = strobe_extend(seconds, user, s.auto_limit_s, &granted);
@@ -1286,33 +1571,20 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
 }
 
 /* The texts of cmd_ready() name these limits as literal numbers. A change of a limit stops the build here: change
- * the text with it. */
-_Static_assert(STROBE_ARM_MIN_S == 1 && STROBE_ARM_MAX_S == 600, "cmd_ready: the text names 1 to 600 s");
+ * the text with it. The texts of strobe_ready_parse() have their assert in strobe_logic.c. */
 _Static_assert(STROBE_BANK_NORMAL_MIN_MV == 13000 && STROBE_BANK_MAX_MV == 15800,
                "cmd_ready: the text names 13.0 V and 15.8 V");
 
 static int cmd_ready(int argc, char **argv)
 {
+    /* The form and the arm time: a pure function with host tests. Do not read argv here. */
     strobe_ready_kind_t kind = STROBE_READY_NORMAL;
-    int next = 1;
-    if (argc >= 2 && strcmp(argv[1], "bench") == 0) {
-        kind = STROBE_READY_BENCH;
-        next = 2;
-    } else if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
-        kind = STROBE_READY_AUTO;
-        next = 2;
-    }
-    if (argc > next + 1) {
-        return refused("Too many arguments. Use: ready [seconds], ready bench [seconds] or ready auto [seconds].");
-    }
     uint32_t seconds = STROBE_ARM_DEFAULT_S;
-    if (argc == next + 1 && !settings_parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, &seconds)) {
-        return refused("The arm time must be a whole number of seconds from 1 to 600.");
-    }
+    const char *why = strobe_ready_parse(argc, argv, &kind, &seconds);
+    if (why != NULL) return refused(why);
     if (s_task == NULL) return refused("The sequencer did not start.");
     strobe_mode_t mode = (kind == STROBE_READY_BENCH) ? STROBE_MODE_BENCH : STROBE_MODE_NORMAL;
     strobe_arm_info_t info;
-    const char *why = NULL;
     xSemaphoreTake(s_mx, portMAX_DELAY);
     strobe_ready_action_t act = strobe_ready_decide(s_state == SQ_IDLE, s_ready_mode, kind, &why);
     if (act == STROBE_READY_DO_ARM) {
@@ -1527,6 +1799,7 @@ static int ball_present(void)
         cmd_printf("The ball gate is already open.\n");
         return 0;
     }
+    if (atomic_load(&s_creq) != CREQ_NONE) return refused(CAL_TEXT_RUNNING);   /* 0.8.0, section 11.3 */
     (void)xSemaphoreTake(s_ball_done, 0);   /* an old answer */
     atomic_store(&s_breq, BREQ_PENDING);    /* the task stores DONE, never NONE: this request stays (recheck R4) */
     xTaskNotify(s_task, BIT_BALL, eSetBits);
@@ -1588,6 +1861,45 @@ static int cmd_ball(int argc, char **argv)
     return refused("Use: ball, ball present or ball absent.");
 }
 
+/*
+ * 0.8.0, section 11.3: 'calframes [frames]'. The console checks the command and gives it to the sequencer. It answers
+ * at once and does not wait for the frames. The decision is cal_check_request() (cal_logic.c). The strobe module
+ * decides each sequence again (R14).
+ */
+static int cmd_calframes(int argc, char **argv)
+{
+    static uint32_t s_cal_n;   /* console task only: the number of the last command */
+    if (argc > 2) return refused("Too many arguments. Use: calframes [frames].");
+    uint32_t frames = 1;
+    if (argc == 2 && !settings_parse_u32(argv[1], 1, CAL_FRAMES_MAX, &frames)) {
+        frames = 0;   /* not a number, or outside 1 to 8: cal_check_request() gives the reason */
+    }
+    if (s_task == NULL) return refused("The sequencer did not start.");
+    settings_t s;
+    settings_get(&s);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    sq_t st = s_state;
+    strobe_mode_t mode = s_ready_mode;
+    xSemaphoreGive(s_mx);
+    watch_gate_state_t g;
+    gate_copy(&g, NULL);
+    const char *why = cal_check_request(st == SQ_IDLE, st == SQ_READY, mode, s.ball_gate, g.gate,
+                                        atomic_load(&s_creq) != CREQ_NONE, frames, strobe_cal_used());
+    if (why != NULL) return refused(why);
+    why = strobe_check_sequence(s.cal_flash_count, s.cal_flash_width_us, s.cal_flash_period_us);
+    if (why != NULL) {
+        cmd_printf("Refused: The calibration flash settings are not correct: %s\n", why);
+        return 1;
+    }
+    s_cal_req = (cal_req_t){ .cal = ++s_cal_n, .frames = frames, .count = s.cal_flash_count,
+                             .width_us = s.cal_flash_width_us, .period_us = s.cal_flash_period_us };
+    atomic_store(&s_creq, CREQ_PENDING);   /* after s_cal_req: the task reads it after it sees PENDING */
+    xTaskNotify(s_task, BIT_CAL, eSetBits);
+    cmd_printf("Calibration frames: %u, %u flashes of %u us, %u us apart.\n", (unsigned)frames,
+               (unsigned)s.cal_flash_count, (unsigned)s.cal_flash_width_us, (unsigned)s.cal_flash_period_us);
+    return 0;
+}
+
 static int cmd_radar(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "restart") == 0) {
@@ -1624,12 +1936,15 @@ void shot_register_commands(void)
 {
     const esp_console_cmd_t commands[] = {
         { .command = "ready", .help = "ready [seconds] | ready bench [seconds]: arm and wait for shots (default 30 s, "
-                                      "maximum 600 s); while armed: ready [seconds] | ready auto [seconds] gives a "
-                                      "new arm time from now", .func = &cmd_ready },
+                                      "maximum 600 s); while armed: ready [seconds] | ready auto [seconds] | "
+                                      "ready extend [seconds] gives a new arm time from now (auto and extend never "
+                                      "arm)", .func = &cmd_ready },
         { .command = "stop", .help = "Disarm and stop the sequencer (always operates)", .func = &cmd_stop },
         { .command = "trig", .help = "Manual trigger (only in READY)", .func = &cmd_trig },
         { .command = "ball", .help = "ball | ball present | ball absent: the ball gate and the watch frames (0.5.0)",
           .func = &cmd_ball },
+        { .command = "calframes", .help = "calframes [frames]: 1 to 8 calibration frames with calibration flashes, in a "
+                                          "normal arm with the ball gate closed (0.8.0)", .func = &cmd_calframes },
         { .command = "shot", .help = "Show the sequencer state and the last shot record", .func = &cmd_shot },
         { .command = "radar", .help = "radar | radar restart: radar statistics, or start the radar clocks again",
           .func = &cmd_radar },

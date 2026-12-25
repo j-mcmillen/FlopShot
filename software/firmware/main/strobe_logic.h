@@ -49,6 +49,12 @@
 /* R11 (0.5.0): the start of one watch flash to the start of the next is 100 ms or more (10 per second at most). */
 #define STROBE_WATCH_PERIOD_MIN_US   100000u
 
+/* R14 (0.8.0, issue #132): calibration sequences. (a) The start of one calibration sequence to the start of the next
+ * is 250 ms or more. (b) At most 16 calibration sequences start in each 60 s. */
+#define STROBE_CAL_PERIOD_MIN_US     250000u
+#define STROBE_CAL_WINDOW_US         60000000
+#define STROBE_CAL_WINDOW_MAX        16u
+
 /*
  * Most RMT symbols of an accepted sequence. Each flash except the last has one pulse symbol, which holds one low
  * half, then (h - 1) / 2 low-only symbols, where h is an odd number of halves, h <= gap / 32767 + 2. So one
@@ -68,11 +74,12 @@ typedef enum {
     STROBE_MODE_BENCH,
 } strobe_mode_t;
 
-/* The three forms of the command 'ready' (controller-link.md section 7.4). */
+/* The four forms of the command 'ready' (controller-link.md section 7.4; 0.7.0: section 10). */
 typedef enum {
     STROBE_READY_NORMAL = 0,   /* ready [seconds] */
     STROBE_READY_BENCH,        /* ready bench [seconds] */
     STROBE_READY_AUTO,         /* ready auto [seconds] */
+    STROBE_READY_EXTEND,       /* ready extend [seconds] */
 } strobe_ready_kind_t;
 
 /* What the command 'ready' does. */
@@ -98,9 +105,22 @@ const char *strobe_check_sequence(uint32_t count, uint32_t width_us, uint32_t pe
 const char *strobe_check_arm_time(uint32_t seconds);
 
 /*
+ * The arguments of the command 'ready' (controller-link.md sections 7.4 and 10.1). It reads the arguments and does
+ * nothing: strobe_ready_decide() gives the decision.
+ * argv[0] is the command word. argv[1] can be the word of the form ('bench', 'auto' or 'extend', in exactly this
+ * spelling). Any other argv[1] is the arm time of the normal form.
+ * *kind and *seconds are always written. *seconds is from 1 to 600; with no arm time it is STROBE_ARM_DEFAULT_S.
+ * Returns NULL if the arguments are correct, otherwise the reason. After a reason, do not use *kind and *seconds.
+ * Preconditions: argv has argc texts; kind and seconds are not NULL.
+ */
+const char *strobe_ready_parse(int argc, char **argv, strobe_ready_kind_t *kind, uint32_t *seconds);
+
+/*
  * R5, controller-link.md section 7.4, the table: the decision for the command 'ready'.
  * seq_idle: the sequencer is IDLE. session_mode: the mode of the running arm session (NORMAL or BENCH); it is not
  * used when seq_idle is true. kind: the form of the command.
+ * 0.7.0 (issue #50): STROBE_READY_EXTEND is a user extension only. Its result is never STROBE_READY_DO_ARM. A kind
+ * that is not a value of strobe_ready_kind_t is refused in every state.
  * Returns the action. For STROBE_READY_DO_REFUSE, *why is the reason; otherwise *why is NULL.
  * Preconditions: why is not NULL.
  */
@@ -110,9 +130,9 @@ strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_m
 /*
  * R5, controller-link.md section 7.4: the check of one extension of the arm time.
  * armed: the strobe is armed and its arm time has not ended. mode: the arm mode. user: true for a user extension
- * ('ready [seconds]'), false for an automatic extension ('ready auto [seconds]'). seconds: the new arm time from
- * now. now_us: the time now. last_user_us: the time of the last user extension, or of the start of the arm
- * session. auto_limit_s: the setting auto_limit_s (0 disables the automatic extension).
+ * ('ready [seconds]' or 'ready extend [seconds]'), false for an automatic extension ('ready auto [seconds]').
+ * seconds: the new arm time from now. now_us: the time now. last_user_us: the time of the last user extension, or
+ * of the start of the arm session. auto_limit_s: the setting auto_limit_s (0 disables the automatic extension).
  * Returns NULL if the extension is permitted, otherwise the reason. The caller then sets the end of the arm time
  * to now_us + seconds (never more than 600 s from now), and for a user extension last_user_us = now_us.
  * An automatic extension is refused if less than 1 s remains to last_user_us + auto_limit_s (review F6).
@@ -151,6 +171,30 @@ int64_t strobe_extend_deadline_us(bool user, uint32_t seconds, int64_t now_us, i
 const char *strobe_check_watch_flash(bool armed, strobe_mode_t mode, bool seq_running, uint32_t width_us,
                                      int64_t now_us, bool any_pulse, int64_t last_end_us, bool any_watch,
                                      int64_t last_watch_us);
+
+/*
+ * R14 (b) (0.8.0, controller-link.md section 11.2): the number of calibration sequences that started less than 60 s
+ * before now_us. A start time after now_us (a time that goes back) counts.
+ * Preconditions: cal_start_us has cal_n values (it is not used if cal_n is 0).
+ */
+uint32_t strobe_cal_in_window(const int64_t *cal_start_us, uint32_t cal_n, int64_t now_us);
+
+/*
+ * R14 (0.8.0, controller-link.md section 11.2): the decision for one calibration sequence (the flashes of one
+ * calibration frame). Pure: strobe_cal_flash() (strobe.c) calls it under the mutex with the state of the module.
+ * armed: the strobe is armed and its arm time has not ended. mode: the arm mode (only NORMAL is permitted).
+ * seq_running: a transmission of the RMT is in progress (it must be false).
+ * count, width_us, period_us: as strobe_check_sequence() (R2, R3, R4).
+ * now_us: the time now; the first flash starts at this time or later.
+ * any_pulse, last_end_us: the end of the last pulse of any kind (R3: 400 us or more to the first flash).
+ * cal_start_us: the start times of the last cal_n calibration sequences, the newest LAST. cal_n: 0 to
+ * STROBE_CAL_WINDOW_MAX. Keep the newest STROBE_CAL_WINDOW_MAX times: older times cannot change the decision.
+ * Returns NULL if the sequence is permitted, otherwise the reason. The function never arms and never extends an arm.
+ * Preconditions: cal_start_us has cal_n values (it is not used if cal_n is 0).
+ */
+const char *strobe_check_cal_flash(bool armed, strobe_mode_t mode, bool seq_running, uint32_t count,
+                                   uint32_t width_us, uint32_t period_us, int64_t now_us, bool any_pulse,
+                                   int64_t last_end_us, const int64_t *cal_start_us, uint32_t cal_n);
 
 /*
  * The arm decision from a measured bank voltage (R6, R7).

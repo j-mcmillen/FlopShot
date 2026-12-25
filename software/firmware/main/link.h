@@ -29,9 +29,14 @@
  * record, sent before the detectors listen), the sequencer after its disarm (state idle) and the strobe monitor
  * after its disarm (fault). 0.5.0: the sequencer also sends the 'watch' start and stop records and the 'state'
  * records of the ball gate, only while the gate is closed (no shot can start then); the bank task sends the
- * 'watch' tick records. No caller waits on it between a trigger and its flashes, and 'stop' and 'disarm'
+ * 'watch' tick records. 0.8.0: the sequencer sends the 'cal' and 'calframe' records, also only while the gate is
+ * closed. No caller waits on it between a trigger and its flashes, and 'stop' and 'disarm'
  * disarm before they write any output. (A command that arrives while the console task sends an ack waits for that
- * ack: at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS.)
+ * ack: at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS. A command that arrives while the console task does an extension of
+ * the arm time ('ready', 'ready auto' or 'ready extend' in a normal arm) waits for the 'state' record and then for
+ * the ack of the extension, each at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS: 1.6 s together with the values below.
+ * This includes a 'stop' or 'disarm' line: only cmd_wait() ('ball present') looks for an urgent 'stop'. The strobe
+ * stays armed during this wait.)
  */
 #pragma once
 #include <stdint.h>
@@ -64,6 +69,12 @@ void link_fault(const char *text);
 void link_watch_start(int64_t start_us, uint32_t period_us, uint32_t flash_div, uint32_t width_us);
 void link_watch_tick(const link_watch_counts_t *c);
 void link_watch_stop(const link_watch_counts_t *c, const char *why);
+
+/* 0.8.0: the 'cal' and 'calframe' records (section 11.4, link_fmt.h). */
+void link_cal_start(uint32_t cal, uint32_t frames, int64_t start_us, uint32_t count, uint32_t width_us,
+                    uint32_t period_us, uint32_t used);
+void link_cal_end(uint32_t cal, uint32_t frames, uint32_t flashes, bool complete, const char *reason);
+void link_calframe(uint32_t cal, uint32_t frame, uint32_t of, const shot_record_t *r);
 
 /* Extra fields of an ack record (sections 7.2 and 7.3). Called while the line is made. */
 typedef void (*link_ack_fields_fn)(jsonw_t *w);

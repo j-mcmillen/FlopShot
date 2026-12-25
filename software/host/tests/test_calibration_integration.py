@@ -402,6 +402,7 @@ def test_a_refused_session_calibration_leaves_the_gate_as_it_was(tmp_path: Path)
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is False
     assert any("no lit watch frames" in m for m in rig.messages("warning"))
+    assert any("must be in the trigger mode" in m for m in rig.messages("warning"))
     small = np.zeros((100, 160), dtype=np.uint8)
     rig.core.handle(
         cmd.RunSessionCalibration(level_reference="mat", frames_a=(small,), frames_b=(small,))
@@ -610,8 +611,7 @@ def test_the_leave_button_asks_for_a_confirmation(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
-    """Review F6 of #202: the session tab tells what ends the state and how to leave it, and
-    that the session calibration uses the watch frames and sends no command."""
+    """Review F6 of #202: the session tab tells what ends the state and how to leave it."""
     from ui_rig import UiRig
 
     from flopshot.core.outputs import CalibrationStatusEvent
@@ -632,9 +632,136 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
     assert "10 lit watch frames" in text and "2 s" in text
     assert "tee watch" in text and "armed" in text and "unknown" in text
     assert "Leave calibration state" in text
-    assert "no command to the controller" in win.session_notice.text()
     win.close()
     rig.close()
+
+
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+def test_the_window_shows_the_instructions_for_the_controller(tmp_path: Path) -> None:
+    """Issue #79: the calibration frames and their safety text (docs/safety.md section 2.5), or
+    the lit watch frames for a controller without the command."""
+    from types import SimpleNamespace
+
+    from ui_rig import UiRig
+
+    from flopshot.core.outputs import CalibrationStatusEvent
+    from flopshot.ui.calibration_window import (
+        CALIBRATION_FRAMES_TEXT,
+        WATCH_FRAMES_TEXT,
+        CalibrationWindow,
+    )
+
+    def event(**fields: object) -> SimpleNamespace:
+        base = CalibrationStatusEvent(
+            t_ns=1,
+            camera_calibration_id=None,
+            session_cal_active=False,
+            session_calibration_id=None,
+            status=None,
+        )
+        names = [f.name for f in dataclasses.fields(base) if f.name != "calibration_frames"]
+        return SimpleNamespace(**{n: getattr(base, n) for n in names}, **fields)
+
+    rig = UiRig(tmp_path / "ui")
+    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
+    notice = win.session_notice
+    assert notice.wordWrap()
+    # Before the window knows the controller, and an event without the field.
+    win.on_calibration_status(None)
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    # The text follows each event.
+    win.on_calibration_status(event(calibration_frames=False))
+    assert notice.text() == WATCH_FRAMES_TEXT
+    win.on_calibration_status(event(calibration_frames=True))
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    win.on_calibration_status(event(calibration_frames=False))
+    win.on_calibration_status(event())
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    # None: the core has no hello yet (the controller is not known).
+    win.on_calibration_status(event(calibration_frames=False))
+    win.on_calibration_status(event(calibration_frames=None))
+    assert notice.text() == CALIBRATION_FRAMES_TEXT
+    win.close()
+    rig.close()
+
+    for part in (
+        "Switch the tee watch on and arm the strobe there (Ready key in the main window).",
+        "Push 'Run session calibration'. The controller gives ",
+        "8 calibration frames with calibration flashes (approximately 2 s)",
+        # The sentences of docs/safety.md section 2.5.
+        "The calibration flashes do not change the distances: 100 mm or more between the "
+        "emitters and the eyes of persons and animals, and 77 mm for the failure condition "
+        "(section 2.1). ",
+        "Point the fixture before you arm the strobe. Then go to the computer. Do not put your "
+        "head between the unit and the fixture. ",
+        "Move, point or remove the fixture only when the strobe is not armed.",
+    ):
+        assert part in CALIBRATION_FRAMES_TEXT
+    assert "lit watch frames" in WATCH_FRAMES_TEXT and "older than 0.8.0" in WATCH_FRAMES_TEXT
+    assert "no command to the controller" in WATCH_FRAMES_TEXT
+    # Issue #422: the frames of the session calibration need the trigger mode; the default
+    # mode gives none.
+    assert "needs the lit watch frames of the trigger mode" in WATCH_FRAMES_TEXT
+    assert "stream mode (the default) gives no lit watch frames" in WATCH_FRAMES_TEXT
+    assert "needs the calibration frames of the trigger mode" in CALIBRATION_FRAMES_TEXT
+    assert "stream mode (the default) gives no calibration frames" in CALIBRATION_FRAMES_TEXT
+    for text in (CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT):
+        assert "only when the strobe is not armed" in text and "#" not in text
+
+
+#: The sentences of the window that are in docs/safety.md, section 2.5, word for word (finding
+#: S1 of pull request #471). The first one is in the CAUTION, which has capital letters. This
+#: list is a copy: the test does not read the document, because a file out of software/host
+#: that a test reads needs an entry in tests/tiers.py and in the workflow. If section 2.5 of
+#: the document changes, change the window text and this list also.
+CAUTION_SENTENCE = "Keep children and animals away from the unit during the session calibration."
+SAFETY_SENTENCES = (
+    "The calibration flashes do not change the distances: 100 mm or more between the emitters "
+    "and the eyes of persons and animals, and 77 mm for the failure condition (section 2.1).",
+    "Point the fixture before you arm the strobe.",
+    "Then go to the computer.",
+    "Do not put your head between the unit and the fixture.",
+    "During the calibration frames, the lamp IR ON (D8) blinks approximately 4 times per second.",
+    "A continuous light still shows a fault (section 2.1).",
+    "Disconnect the USB-C power supply immediately.",
+)
+#: The safety sentence of the app (it is not in docs/safety.md).
+APP_SENTENCE = "Keep hands and eyes clear of the strobe emitters."
+
+
+def test_the_window_has_each_safety_sentence_of_the_safety_document() -> None:
+    """Finding S1 of #471: the safety step has the sentence about children and animals, the
+    sentences of docs/safety.md section 2.5 (the copy above), and no other sentence."""
+    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT
+
+    step = next(ln for ln in CALIBRATION_FRAMES_TEXT.splitlines() if ln.startswith("5. "))
+    want = " ".join((CAUTION_SENTENCE, APP_SENTENCE, *SAFETY_SENTENCES))
+    assert step == f"5. Safety (docs/safety.md, section 2.5): {want}"
+    step = next(ln for ln in WATCH_FRAMES_TEXT.splitlines() if ln.startswith("5. "))
+    assert step == f"5. Safety (docs/safety.md): {CAUTION_SENTENCE} {APP_SENTENCE}"
+
+
+def test_the_instructions_have_the_safe_sequence() -> None:
+    """Finding S3 of #471: the strobe is not armed while a person is at the fixture. The
+    fixture, the camera mode, the arm at the computer, the button, the safety, Stop."""
+    from flopshot.ui.calibration_window import CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT
+
+    for text in (CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT):
+        first, *steps = text.splitlines()
+        assert first == "Read all the steps before you start."
+        assert [ln[:3] for ln in steps] == [f"{n}. " for n in range(1, 7)]
+        assert steps[0].startswith(
+            "1. The strobe must not be armed while you put, point or move the fixture. If the "
+            "strobe is armed, push Stop (Esc) first. Put the 4-ball calibration fixture"
+        )
+        assert "--camera-mode trigger" in steps[1]
+        assert steps[2].startswith("3. Go to the computer. Switch the tee watch on and arm")
+        assert steps[3].startswith("4. Push 'Run session calibration'.")
+        assert steps[4].startswith("5. Safety (docs/safety.md")
+        assert steps[5] == (
+            "6. Push Stop (Esc) before you go to the fixture. Move, point or remove the fixture "
+            "only when the strobe is not armed."
+        )
 
 
 @pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
