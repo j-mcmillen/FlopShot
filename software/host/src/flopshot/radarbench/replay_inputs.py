@@ -66,8 +66,8 @@ def load(path: Path, message: Callable[[str], None]) -> Iterator[ReplayInput]:
             raise InputError(f"{path.name} is not a .npy file")
         try:
             samples = read_samples(path)
-        except (BenchSetError, OSError, ValueError, EOFError) as exc:
-            raise InputError(f"{path.name} cannot be read: {exc}") from exc
+        except BenchSetError as exc:
+            raise InputError(str(exc)) from exc
         yield ReplayInput(path.stem, samples)
         return
     if not path.is_dir():

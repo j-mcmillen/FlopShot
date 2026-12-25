@@ -1,7 +1,9 @@
 """Detector v1 of the radar bench: the C code against an independent calculation (issue #413).
 
 The calculation uses the method text of ``radar_det_v1.h`` and the FFT of numpy. The unit tests of
-the C code are in ``software/firmware/test/test_host.c``. With no C compiler the tests are skipped.
+the C code are in ``software/firmware/test/test_host.c``. The tests compile
+``software/firmware/test/radar_replay.c`` with the detectors of ``software/firmware/main``. With no
+C compiler they are skipped.
 The data is a model. It is not a measurement of a real swing.
 """
 

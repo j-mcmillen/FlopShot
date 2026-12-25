@@ -16,7 +16,9 @@ The truth of a set is for the bench only. Analysis code does not read it.
 from __future__ import annotations
 
 import json
+import math
 import re
+import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +39,9 @@ S24_MAX = 2**23 - 1
 SWING_KINDS = ("swing", "practice_swing", "address_then_swing")
 OTHER_KINDS = ("noise", "waggle", "walk", "ball_place", "other")
 KINDS = SWING_KINDS + OTHER_KINDS
+
+#: The errors of ``np.load`` for a file that is not a correct array file.
+_BAD_FILE = (OSError, ValueError, EOFError, OverflowError, MemoryError, zipfile.BadZipFile)
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9_.-]*\Z")
 
@@ -104,7 +109,13 @@ def check_samples(samples: np.ndarray) -> np.ndarray:
 
 
 def read_samples(path: Path, n: int | None = None) -> np.ndarray:
-    a = check_samples(np.load(path, allow_pickle=False))
+    """The samples of a file. ``BenchSetError``: the file cannot be read (it does not exist, it is
+    empty, cut or damaged), or its data is not correct."""
+    try:
+        a = check_samples(np.load(path, allow_pickle=False))
+    except _BAD_FILE as exc:
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+        raise BenchSetError(f"{path.name} cannot be read: {reason}") from exc
     if n is not None and a.shape[0] != n:
         raise BenchSetError(f"{path.name} has {a.shape[0]} rows, the set tells {n}")
     return a
@@ -117,6 +128,10 @@ def _check_case(case: BenchCase) -> None:
         )
     if case.kind not in KINDS:
         raise BenchSetError(f"case {case.name}: the kind {case.kind!r} is not known")
+    times = (case.first_us, case.impact_us, case.motion_from_us, case.swing_from_us)
+    for value in (*times, *(v for interval in case.blank_us for v in interval)):
+        if value is not None and not math.isfinite(value):
+            raise BenchSetError(f"case {case.name}: a time is not a finite number ({value})")
     if case.swing != (case.impact_us is not None):
         raise BenchSetError(f"case {case.name}: only a swing has impact_us, and each swing has it")
     if not case.swing and case.swing_from_us is not None:
@@ -159,7 +174,7 @@ def case_from_json(obj: Mapping[str, Any]) -> BenchCase:
             blank_us=tuple((float(lo), float(hi)) for lo, hi in obj.get("blank_us", [])),
             params=dict(obj.get("params", {})),
         )
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise BenchSetError(f"a case of the set cannot be read: {exc!r}") from exc
     _check_case(case)
     if obj.get("file") != case.file or obj.get("swing") != case.swing:
@@ -167,6 +182,29 @@ def case_from_json(obj: Mapping[str, Any]) -> BenchCase:
             f"case {case.name}: 'file' or 'swing' does not agree with the name and kind"
         )
     return case
+
+
+def _set_text(generator: Mapping[str, Any], cases: Sequence[BenchCase]) -> str:
+    """The text of ``set.json``. JSON has no value that is not finite."""
+    data = {
+        "format": FORMAT_NAME,
+        "version": FORMAT_VERSION,
+        "fs": FS_HZ,
+        "generator": dict(generator),
+        "cases": [case_to_json(case) for case in cases],
+    }
+    try:
+        return json.dumps(data, indent=1, allow_nan=False)
+    except ValueError as exc:
+        raise BenchSetError(f"{SET_FILE} cannot have a value that is not finite: {exc}") from exc
+
+
+def _finite(text: str) -> float:
+    """A number of ``set.json``. NaN, Infinity and a number that is too large are errors."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"the value {text} is not finite")
+    return value
 
 
 def write_set(
@@ -181,26 +219,17 @@ def write_set(
     names = [case.name for case, _ in cases]
     if len(set(names)) != len(names):
         raise BenchSetError("two cases have the same name")
+    for case, _ in cases:
+        _check_case(case)
+    text = _set_text(generator, [case for case, _ in cases])
     (folder / CASES_FOLDER).mkdir(parents=True, exist_ok=True)
     for case, samples in cases:
-        _check_case(case)
         a = check_samples(samples)
         if a.shape[0] != case.n:
             raise BenchSetError(
                 f"case {case.name}: n is {case.n}, the samples have {a.shape[0]} rows"
             )
         np.save(folder / case.file, a, allow_pickle=False)
-    text = json.dumps(
-        {
-            "format": FORMAT_NAME,
-            "version": FORMAT_VERSION,
-            "fs": FS_HZ,
-            "generator": dict(generator),
-            "cases": [case_to_json(case) for case, _ in cases],
-        },
-        indent=1,
-        allow_nan=False,
-    )
     tmp = folder / (SET_FILE + ".tmp")
     tmp.write_text(text + "\n", encoding="utf-8")
     tmp.replace(folder / SET_FILE)
@@ -211,14 +240,20 @@ def read_set(folder: Path) -> BenchSet:
     """Reads ``set.json`` of a set folder. The sample files are read by ``BenchSet.samples``."""
     folder = Path(folder)
     try:
-        obj = json.loads((folder / SET_FILE).read_text(encoding="utf-8"))
+        text = (folder / SET_FILE).read_text(encoding="utf-8")
+        obj = json.loads(text, parse_constant=_finite, parse_float=_finite)
     except (OSError, ValueError) as exc:
         raise BenchSetError(f"{SET_FILE} of {folder.name} cannot be read: {exc}") from exc
     if not isinstance(obj, dict) or obj.get("format") != FORMAT_NAME:
         raise BenchSetError(f"{folder.name} is not a radar bench set")
     if obj.get("version") != FORMAT_VERSION or obj.get("fs") != FS_HZ:
         raise BenchSetError(f"{folder.name}: the version or the sample rate is not known")
-    cases = tuple(case_from_json(c) for c in obj.get("cases", []))
+    generator, listed = obj.get("generator", {}), obj.get("cases", [])
+    if not isinstance(generator, dict):
+        raise BenchSetError(f"{folder.name}: 'generator' of {SET_FILE} is not an object")
+    if not isinstance(listed, list):
+        raise BenchSetError(f"{folder.name}: 'cases' of {SET_FILE} is not a list")
+    cases = tuple(case_from_json(c) for c in listed)
     if len({c.name for c in cases}) != len(cases):
         raise BenchSetError(f"{folder.name}: two cases have the same name")
-    return BenchSet(folder, dict(obj.get("generator", {})), cases)
+    return BenchSet(folder, generator, cases)

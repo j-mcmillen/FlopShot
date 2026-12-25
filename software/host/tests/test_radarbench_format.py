@@ -63,6 +63,12 @@ def test_a_set_is_read_as_it_was_written(tmp_path: Path) -> None:
         BenchCase(name="a", kind="walk", n=4, impact_us=1.0),
         BenchCase(name="a", kind="walk", n=4, swing_from_us=1.0),
         BenchCase(name="a", kind="walk", n=4, blank_us=((2.0, 1.0),)),
+        BenchCase(name="a", kind="swing", n=4, impact_us=float("nan")),
+        BenchCase(name="a", kind="walk", n=4, first_us=float("inf")),
+        BenchCase(name="a", kind="walk", n=4, motion_from_us=float("nan")),
+        BenchCase(name="a", kind="swing", n=4, impact_us=1.0, swing_from_us=float("nan")),
+        BenchCase(name="a", kind="walk", n=4, blank_us=((1.0, float("inf")),)),
+        BenchCase(name="a", kind="walk", n=4, params={"speed": float("nan")}),
         BenchCase(name="a", kind="walk", n=5),  # n does not agree with the samples
     ],
 )
@@ -96,3 +102,24 @@ def test_a_folder_that_is_not_a_set_is_refused(tmp_path: Path) -> None:
     np.save(tmp_path / "set" / "cases" / "walk_001.npy", _samples(100))
     with pytest.raises(BenchSetError):
         read_set(tmp_path / "set").samples(read_set(tmp_path / "set").cases[1])
+
+
+def _damage(folder: Path, old: str, new: str) -> None:
+    path = folder / "set.json"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e999", '"nan"'])
+def test_a_time_of_set_json_that_is_not_finite_is_refused(tmp_path: Path, value: str) -> None:
+    write_set(tmp_path / "set", {}, _cases())
+    _damage(tmp_path / "set", '"impact_us": 9000.0', f'"impact_us": {value}')
+    with pytest.raises(BenchSetError, match="finite"):
+        read_set(tmp_path / "set")
+
+
+def test_a_generator_value_that_is_not_finite_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(BenchSetError, match="finite"):
+        write_set(tmp_path / "set", {"x": float("nan")}, _cases())
+    assert not (tmp_path / "set").exists()  # nothing is written

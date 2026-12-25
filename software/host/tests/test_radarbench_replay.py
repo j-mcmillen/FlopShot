@@ -142,7 +142,7 @@ def test_v0_agrees_with_an_independent_calculation(
         starts = np.arange(len(samples) // BLOCK) * 5000.0
         blanked = np.zeros(len(starts), bool)
         for lo, hi in blank:
-            blanked |= (starts + 5000.0 > lo) & (starts < hi)
+            blanked |= (starts + 5000.0 >= lo) & (starts <= hi)
         values, found = independent_v0(samples, threshold, blocks, blanked)
         assert r.n_blocks == len(starts)
         assert np.array_equal(r.blanked, blanked)
@@ -180,11 +180,33 @@ def test_a_block_phase_is_the_data_from_a_later_frame(replayer: Replayer) -> Non
 
 def test_a_blank_interval_starts_the_count_again(replayer: Replayer) -> None:
     samples = tone(FS // 2, 6000.0, 60_000.0, start=50 * BLOCK)
-    # A part of block 51 only: its last 100 us.
-    (r,) = run_v0(replayer, samples, blank_us=[(259_900.0, 260_000.0)], per_block=True)
+    # A part of block 51 only, near its end.
+    (r,) = run_v0(replayer, samples, blank_us=[(259_800.0, 259_900.0)], per_block=True)
     assert list(np.flatnonzero(r.blanked)) == [51]
     assert r.value[51] == 0
     assert r.detection_blocks[0] == 54
+
+
+@pytest.mark.parametrize(
+    ("interval", "blocks"),
+    [
+        ((260_000.0, 261_000.0), [51, 52]),  # the end of block 51 is the start of the interval
+        ((261_000.0, 265_000.0), [52, 53]),  # the start of block 53 is the end of the interval
+        ((260_001.0, 264_999.0), [52]),
+        ((260_000.0, 265_000.0), [51, 52, 53]),
+    ],
+)
+def test_a_block_that_touches_a_blank_interval_is_blanked(
+    replayer: Replayer, interval: tuple[float, float], blocks: list[int]
+) -> None:
+    """The edge rule of ``blank_overlaps()`` in ``main/blank.c``: t1 >= from and t0 <= end."""
+    samples = tone(FS // 2, 6000.0, 0.0)
+    (r,) = run_v0(replayer, samples, blank_us=[interval], per_block=True)
+    assert list(np.flatnonzero(r.blanked)) == blocks
+
+
+def test_the_warm_up_of_each_detector(replayer: Replayer) -> None:
+    assert {d.name: d.warmup_blocks for d in replayer.detectors} == {"v0": 1, "v1": 20}
 
 
 def test_an_input_that_is_shorter_than_a_block(replayer: Replayer) -> None:
@@ -264,7 +286,8 @@ static void step(radar_det_state_t *s, const int32_t *q, const int32_t *i, size_
 }
 const radar_detector_t radar_detector_fake = {
     .name = "fake", .aux_name = "calls", .state_size = sizeof(fake_t), .n_extra = 2,
-    .extra = EXTRA, .threshold_def = 2.5f, .blocks_def = 4, .reset = reset, .step = step,
+    .extra = EXTRA, .threshold_def = 2.5f, .blocks_def = 4, .warmup_blocks = 0,
+    .reset = reset, .step = step,
 };
 """
 
@@ -366,6 +389,9 @@ def test_no_compiler_is_a_clear_error(tmp_path: Path, monkeypatch) -> None:
         replay.build(cache=tmp_path)
     monkeypatch.setenv("CC", "no-such-compiler")
     with pytest.raises(NoCompilerError, match="CC was not found: no-such-compiler"):
+        replay.build(cache=tmp_path)
+    monkeypatch.setenv("CC", "'gcc")
+    with pytest.raises(NoCompilerError, match="CC cannot be read: 'gcc"):
         replay.build(cache=tmp_path)
 
 

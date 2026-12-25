@@ -14,6 +14,7 @@ error of the C code.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from typing import Any
 import numpy as np
 
 from flopshot.radarbench import generate, replay_grid, report
-from flopshot.radarbench.format import BenchSetError, read_set
+from flopshot.radarbench.format import FS_HZ, BenchSetError, read_set
 from flopshot.radarbench.replay import (
     ParameterError,
     Replayer,
@@ -106,6 +107,7 @@ def _detectors(args: argparse.Namespace) -> int:
     del args
     for d in Replayer().detectors:
         print(f"{d.name}: threshold {d.threshold:g}, blocks {d.blocks}, state {d.state_size} bytes")
+        print(f"  warm-up: {d.warmup_blocks} blocks after a reset with no detection")
         if d.aux_name:
             print(f"  aux: {d.aux_name}")
         for x in d.extra:
@@ -139,6 +141,35 @@ def _before(item: ReplayInput, time_us: float) -> float | None:
     if item.reference_us is None:
         return None
     return round((item.reference_us - time_us) / 1000.0, 4)
+
+
+def _too_short(item: ReplayInput, runs: Sequence[Run], block_frames: int) -> list[str]:
+    """A message for each detector that cannot detect before the reference time, because the data
+    starts too late: the warm-up of the detector and ``blocks`` blocks do not fit before it."""
+    if item.reference_us is None:
+        return []
+    have_ms = (item.reference_us - item.first_us) / 1000.0
+    need: dict[tuple[str, int], list[tuple[float, Run]]] = {}
+    for r in runs:
+        count = r.detector.warmup_blocks + r.params.blocks
+        ms = (r.phase + count * block_frames) * 1000.0 / FS_HZ
+        need.setdefault((r.detector.name, r.params.blocks), []).append((ms, r))
+    out = []
+    for (name, blocks), pairs in need.items():
+        phases = sorted({r.phase for ms, r in pairs if have_ms < ms})
+        if not phases:
+            continue
+        ms, first = min(((ms, r) for ms, r in pairs if have_ms < ms), key=lambda p: p[0])
+        where = ""
+        if len(phases) < len({r.phase for _, r in pairs}):
+            where = f" at the block phases {', '.join(map(str, phases))}"
+        out.append(
+            f"{item.name}: {name} cannot detect before the reference time ({item.reference}) in "
+            f"this data{where}: it needs {ms:.1f} ms of data before that time (a warm-up of "
+            f"{first.detector.warmup_blocks} blocks, then {blocks} blocks, at block phase "
+            f"{first.phase}), and the data has {have_ms:.1f} ms"
+        )
+    return out
 
 
 def _line(item: ReplayInput, r: RunResult) -> str:
@@ -211,6 +242,8 @@ def _replay(args: argparse.Namespace) -> int:
             blank_us=item.blank_us,
             per_block=args.out is not None,
         )
+        for text in _too_short(item, runs, replayer.block_frames):
+            message(text)
         for r in results:
             print(_line(item, r))
         inputs.append(
@@ -271,9 +304,12 @@ def _replay(args: argparse.Namespace) -> int:
 
 def _numbers(text: str) -> tuple[float, ...]:
     try:
-        return tuple(float(v) for v in text.split(","))
+        values = tuple(float(v) for v in text.split(","))
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a list of numbers") from None
+        values = (math.nan,)
+    if not all(map(math.isfinite, values)):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of numbers")
+    return values
 
 
 def _report_arguments(parser: argparse.ArgumentParser) -> None:

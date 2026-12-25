@@ -69,7 +69,10 @@ def find_compiler() -> list[str]:
     text = os.environ.get("CC", "").strip()
     if text:
         # A Windows path has backslashes and can have spaces: first try the text as one program.
-        command = [text] if shutil.which(text) else shlex.split(text, posix=os.name != "nt")
+        try:
+            command = [text] if shutil.which(text) else shlex.split(text, posix=os.name != "nt")
+        except ValueError as exc:  # a quote that does not close
+            raise NoCompilerError(f"the variable CC cannot be read: {text} ({exc})") from exc
         program = shutil.which(command[0])
         if program is None:
             raise NoCompilerError(f"the C compiler of the variable CC was not found: {text}")
@@ -186,7 +189,8 @@ class ExtraParameter:
 
 @dataclass(frozen=True, slots=True)
 class Detector:
-    """One detector of the list in C."""
+    """One detector of the list in C. ``warmup_blocks``: the blocks after a reset in which it cannot
+    detect. The first possible detection is at the end of block ``warmup_blocks + blocks``."""
 
     index: int
     name: str
@@ -194,6 +198,7 @@ class Detector:
     state_size: int
     threshold: float
     blocks: int
+    warmup_blocks: int
     extra: tuple[ExtraParameter, ...]
 
     def params(
@@ -308,6 +313,7 @@ class Replayer:
                 state_size=d["state_size"],
                 threshold=d["threshold"],
                 blocks=d["blocks"],
+                warmup_blocks=d["warmup_blocks"],
                 extra=tuple(ExtraParameter(**x) for x in d["extra"]),
             )
             for k, d in enumerate(data["detectors"])

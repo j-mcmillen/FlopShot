@@ -336,5 +336,8 @@ def test_the_command_writes_a_set_and_refuses_a_used_folder(tmp_path: Path, caps
     assert [c.name for c in read_set(tmp_path / "s").cases] == ["walk_000", "walk_001"]
     assert run(args) == 2
     assert "not empty" in capsys.readouterr().err
+    assert run(_args(str(tmp_path / "t"), "--only")) == 2
+    assert "--only needs --count" in capsys.readouterr().err
+    assert not (tmp_path / "t").exists()
     with pytest.raises(SystemExit):
         _args(str(tmp_path), "--count", "jump=2")

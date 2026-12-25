@@ -738,6 +738,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def run(args: argparse.Namespace) -> int:
     """0: the set is written. 2: it is not (the reason is on stderr)."""
     counts = dict(args.count)
+    if args.only and not counts:
+        print("The set is not written: --only needs --count KIND=NUMBER", file=sys.stderr)
+        return 2
     if args.only:
         counts = {kind: counts.get(kind, 0) for kind in KINDS}
     try:
