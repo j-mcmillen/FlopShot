@@ -2006,7 +2006,10 @@ class TeeManager:
     def _gate_decision(self) -> None:
         arm = self.core.arm
         now = self.core.now_ns()
-        if self.gate == "closed" and not arm.gate_open_out and not self.may_open():
+        # The rule of the core, not only ``may_open``: while the state "session calibration" holds
+        # the gate, a request would be refused at its send, and in the queue it would refuse the
+        # command for the calibration frames.
+        if self.gate == "closed" and not arm.gate_open_out and not self.core.tee_may_open():
             refused = self._present_refused_ns
             retry_ok = refused is None or now - refused >= round(PRESENT_RETRY_S * S_NS)
             if retry_ok and arm.ball_present():
