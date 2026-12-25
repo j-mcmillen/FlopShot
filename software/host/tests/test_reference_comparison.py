@@ -487,6 +487,7 @@ def test_a_group_with_more_than_one_session_tells_it_at_the_angles(tmp_path: Pat
         for number in (1, 2):
             record = shot(folder, number, REF_MPS, more={"hla_deg": value_object(1 + offset)})
             add_reference(record, launch_direction=1.0, ball_speed=100)
+    add_reference(shot(a, 3, REF_MPS, club="DR"), ball_speed=100)  # one session only: no note
     out = run(tmp_path / "out", a, b)
     limit = (
         "A group with more than one session also contains the differences between the angles of "
@@ -500,13 +501,13 @@ def test_a_group_with_more_than_one_session_tells_it_at_the_angles(tmp_path: Pat
         found = {t: raw.split(f"<h3>{t}</h3>")[1] for t in report._GROUP_TITLES.values()}
         return {t: text.split("</table>")[0] for t, text in found.items()}
 
-    # The three angles, for the one club and for the group of all records.
+    # The three angles, for the club 7i of the two sessions and for the group of all records.
     count = {title: text.count(note) for title, text in tables(out).items()}
     assert count == {
         "By session": 0, "By club": 3, "By session and club": 0, "All sessions and clubs": 3,
     }  # fmt: skip
     for row in re.findall(r"<tr>(.*?)</tr>", tables(out)["By club"])[1:]:
-        assert (note in row) == ("(deg)" in row)
+        assert (note in row) == ("(deg)" in row and "<td>7i</td>" in row)
     assert not any(note in text for text in tables(run(tmp_path / "one", a)).values())
 
 

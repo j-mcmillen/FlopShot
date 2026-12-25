@@ -118,6 +118,24 @@ def test_a_new_analysis_result_shows_in_the_comparison(case: BrowserCase, sessio
     assert compare(case)[0][3:] == ["117.0 mph", "+2.0 mph"]
 
 
+def test_a_refresh_of_the_index_reads_the_shot_data_of_the_report(
+    case: BrowserCase, session: Path
+) -> None:
+    """After a new analysis result of the running session, the window reads only the index."""
+    case.select(3)
+    record = session / "records" / "0003_shot"
+    add_reference(record, ball_speed=115)
+    case.panel.read_again()
+    case.wait()
+    case.type_text("ball_speed", "99")
+    add_analysis(record)
+    case.window.load_sessions([session])
+    case.window.load_records()
+    case.wait()
+    assert compare(case)[0][3:] == ["117.0 mph", "+2.0 mph"]
+    assert case.panel.fields.edits["ball_speed"].text() == "99"  # the typed text stays
+
+
 def test_a_result_that_the_report_refuses_does_not_count(case: BrowserCase, session: Path) -> None:
     """The check of the index is lighter than the check of the report: the record tab shows the
     shot data, but the comparison gives the answer of the report."""

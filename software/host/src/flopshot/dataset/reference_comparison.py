@@ -39,7 +39,7 @@ import argparse
 import math
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import astuple, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -671,8 +671,8 @@ _SESSIONS_NOTE = (
 )
 
 
-def _summary_table(group: str, rows: Sequence[SummaryRow], *, many: bool) -> str:
-    """``many``: the report has more than one session with reference values of this part."""
+def _summary_table(group: str, rows: Sequence[SummaryRow], joined: Collection[str]) -> str:
+    """``joined``: the clubs (and ``ALL``) with shots of more than one session."""
     own = {
         "session": ("Session",),
         "club": ("Club",),
@@ -700,8 +700,8 @@ def _summary_table(group: str, rows: Sequence[SummaryRow], *, many: bool) -> str
     body = []
     for s in rows:
         cells = [_e(s.session if name == "Session" else s.club) for name in own]
-        joined = many and group in ("club", "all") and s.quantity in LEVEL_KEYS
-        cells.append(_e(key_title(s.quantity)) + (_SESSIONS_NOTE if joined else ""))
+        angles = group in ("club", "all") and s.club in joined and s.quantity in LEVEL_KEYS
+        cells.append(_e(key_title(s.quantity)) + (_SESSIONS_NOTE if angles else ""))
         cells += [
             str(v)
             for v in (
@@ -737,9 +737,10 @@ def _part(
     head = f'<h2>{_e(title)}</h2><p class="meta">{_e(note)}</p>'
     if not shots:
         return head + '<p class="empty">No shot record has reference values.</p>'
-    many = sum(1 for s in sessions if s.with_values) > 1
+    found = {(club, r.session) for r in shots for club in (r.club_name, ALL)}
+    joined = {club for club, n in Counter(club for club, _ in found).items() if n > 1}
     tables = "".join(
-        _summary_table(g, [r for r in summary if r.group == g], many=many) for g in _TABLES
+        _summary_table(g, [r for r in summary if r.group == g], joined) for g in _TABLES
     )
     charts = "".join(
         f'<div class="charts">{value_chart(shots, k)}{club_chart(shots, k)}</div>'
