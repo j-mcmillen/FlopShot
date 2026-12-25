@@ -3,7 +3,7 @@ OpenGolfSim (shot record format, sections 12.2 and 12.9; docs/opengolfsim-output
 "Send a recorded session").
 
     flopshot-opengolfsim-send <session folder> [--records 3-10] [--host H] [--port P]
-                              [--timeout S] [--gap S] [--analyse] [--dry-run]
+                              [--timeout S] [--gap S] [--analyse] [--dry-run] [--again]
                               [--allow-estimated] [--missing-hla-as-zero] [--spin-if-none RPM]
 
 This command is an explicit action of the user. It is not the live output. The live output of
@@ -12,8 +12,12 @@ the app (``OpenGolfSimBridge``) sends only ``analysis.json`` with ``origin`` ``"
 the replay tool (``flopshot-analyse``, origin ``"replay"``) and of the other known origins only
 when the user starts it.
 
-The command keeps no record of what it sent. Each run sends each selected shot again: two runs
-on the same records give each shot two times in OpenGolfSim.
+The app writes the event ``opengolfsim_send`` into ``events.jsonl`` for each send (shot record
+format, section 6.2). The command skips a record that has such an event with the outcome
+``"sent"`` (``flopshot.output.sendlog``): OpenGolfSim has the shot. ``--again`` sends it again.
+The limit: only the app writes these events. This command writes no event for its own sends,
+because the app can have the session open. Thus two runs on records that the app did not send give
+each shot two times in OpenGolfSim.
 
 For each shot record of the session (or of ``--records``):
 
@@ -78,7 +82,7 @@ arrived but the answer of OpenGolfSim was not understood, or when a selected rec
 not in the session, 2 for a bad argument, 3 when the session cannot be used (not a session
 folder, cannot be read, or in use for ``--analyse`` when a record needs the analysis). The
 records that are never sent (missed shot, false trigger, bad capture, a trigger that is not a
-shot trigger) do not change the exit status.
+shot trigger) and the skipped records (sent before) do not change the exit status.
 """
 
 from __future__ import annotations
@@ -102,6 +106,7 @@ from flopshot.output.opengolfsim import (
     ShotRefused,
     validate_endpoint,
 )
+from flopshot.output.sendlog import sent_records
 from flopshot.output.shotvalues import (
     DEFAULT_SPIN_RPM,
     HLA_IF_NONE_REFUSE,
@@ -157,6 +162,9 @@ OpenGolfSim. It gives the exit status 1."""
 NEVER = "never sent"
 """A record that is never sent: a missed shot, a false trigger, a bad capture, a trigger that
 is not a shot trigger. It does not change the exit status."""
+SKIPPED = "skipped"
+"""A shot record that the app sent before (the event ``opengolfsim_send`` with the outcome
+"sent"), without ``--again``. It does not change the exit status."""
 
 #: The reasons of ``is_eligible_record`` (flopshot.output.integration, PR #171) that this
 #: command depends on. ``test_opengolfsim_replay`` pins each text: a change of a text in the
@@ -230,6 +238,11 @@ class SendSummary:
             f"sent, {self.count(NEVER)} never sent (missed shot, false trigger, bad capture, or "
             "a trigger that is not a shot trigger)."
         )
+        skipped = self.count(SKIPPED)
+        if skipped:
+            text += (
+                f" {skipped} skipped: sent to OpenGolfSim before (use --again to send them again)."
+            )
         unclear = self.count(DELIVERED_UNCLEAR)
         if unclear:
             text += (
@@ -431,16 +444,17 @@ def _error_text(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def _plan(ref: RecordRef) -> _Plan:
-    """The gate of the record and its current result. An error gives a "not sent" line."""
+def _plan(ref: RecordRef, sent: Mapping[str, Any] | None) -> _Plan:
+    """The gate of the record and its current result. An error gives a "not sent" line.
+    ``sent``: the event of the send that makes the command skip the record, or None."""
     try:
-        return _plan_unchecked(ref)
+        return _plan_unchecked(ref, sent)
     except Exception as exc:  # one record must not stop the run
         text = f"not sent: an error in the handling of the record: {_error_text(exc)}"
         return _Plan(ref, RecordLine(ref.number, NOT_SENT, text))
 
 
-def _plan_unchecked(ref: RecordRef) -> _Plan:
+def _plan_unchecked(ref: RecordRef, sent: Mapping[str, Any] | None) -> _Plan:
     if ref.kind != names.SHOT:
         return _Plan(ref, RecordLine(ref.number, NEVER, "missed-shot record: never sent"))
     try:
@@ -450,6 +464,9 @@ def _plan_unchecked(ref: RecordRef) -> _Plan:
     reason, note = _record_gate(record)
     if reason is not None:
         return _Plan(ref, RecordLine(ref.number, NEVER, f"{reason}: never sent"))
+    if sent is not None:  # before the rule of the values: its options do not count here
+        text = f"skipped: sent to OpenGolfSim on {sent['utc']} (use --again to send it again)"
+        return _Plan(ref, RecordLine(ref.number, SKIPPED, text))
     return _Plan(ref, None, record, note, current_result(ref.path))
 
 
@@ -496,12 +513,14 @@ def run_send(
     rules: SendRules | None = None,
     analyse: bool = False,
     dry_run: bool = False,
+    again: bool = False,
     progress: Progress | None = None,
     output_factory: Callable[..., OpenGolfSimOutput] = OpenGolfSimOutput,
     sleep: Callable[[float], None] = time.sleep,
 ) -> SendSummary:
     """Send the current results of the shot records of the session ``folder`` (see the module
     text). ``gap_s``: the wait between two sends (none after the last send, none in a dry run).
+    ``again``: also send the records that the app sent before (default: they are skipped).
     ``SessionError`` if the session cannot be used; ``ValueError`` for a bad host, port or
     gap."""
     say = progress or (lambda _text: None)
@@ -527,7 +546,12 @@ def run_send(
             data = read_session(folder)
         except (OSError, FormatError, ValueError) as exc:
             raise SessionError(f"{folder}: cannot read the session: {exc}") from exc
-        chosen = [_plan(r) for r in data.records if records is None or r.number in records]
+        sent = {} if again else sent_records(data.events)
+        chosen = [
+            _plan(r, sent.get(r.number))
+            for r in data.records
+            if records is None or r.number in records
+        ]
         return chosen, {r.number for r in data.records}
 
     plans, present = read()
@@ -549,7 +573,8 @@ def run_send(
         f"Dry run: nothing goes to OpenGolfSim at {target}."
         if dry_run
         else f"Send to OpenGolfSim at {target} (an explicit send of recorded results, not the "
-        f"live output; {gap_s:g} s between two shots). Each run sends each shot again."
+        f"live output; {gap_s:g} s between two shots). This command keeps no record of its own "
+        "sends."
     )
 
     output: OpenGolfSimOutput | None = None
@@ -704,9 +729,10 @@ def build_parser() -> argparse.ArgumentParser:
         "session to OpenGolfSim. This is an explicit action of the user, not the live "
         "output: the live output of the app sends only analysis.json with the origin live. "
         "By default a record goes only if its ball speed, VLA and HLA are measured and it has "
-        "a spin rate. The command keeps no record of what it sent: each run sends each "
-        "selected shot again, and OpenGolfSim then has it two times. A send only reads the "
-        "session (--analyse can write result files).",
+        "a spin rate. A shot that the app sent before is skipped. With --again, "
+        "each run sends each selected shot again, and OpenGolfSim then has it two times. The "
+        "command keeps no record of its own sends: two runs also send a shot two times when the "
+        "app did not send it. A send only reads the session (--analyse can write result files).",
     )
     p.add_argument("session", type=Path, help="the session folder")
     p.add_argument(
@@ -739,6 +765,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="show what would be sent; open no connection and send nothing",
+    )
+    p.add_argument(
+        "--again",
+        action="store_true",
+        help="also send the shots that the app sent before (default: they are skipped)",
     )
     p.add_argument(
         "--allow-estimated",
@@ -780,6 +811,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             rules=rules,
             analyse=args.analyse,
             dry_run=args.dry_run,
+            again=args.again,
             progress=lambda line: print(line, flush=True),
         )
     except SessionError as exc:
