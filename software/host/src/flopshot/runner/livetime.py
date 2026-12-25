@@ -56,7 +56,8 @@ frame 30 ms and 34 ms after the camera trigger; task V12-T6 measures the full ti
 board), and the time from the event to the screen (see stage 7). Stage 1 is the simulated
 controller: the real firmware sends the records later (``REAL_CAPTURE_S``), and the report
 tells how much longer the total is probably with the board. The tool also has no user
-interface, no tee watcher and no real calibration (the report names them).
+interface, no tee watcher, no stored calibration and no movement check of the unit (the
+report names them).
 
 **The group "slow wedge shots".** A shot is in this group if the club of the source record
 is a wedge (``WEDGE_CLUBS``) and the ball speed is below ``SLOW_MARGIN`` (1.05) times the
@@ -1489,10 +1490,12 @@ def markdown(report: Mapping[str, Any]) -> str:
         f"not in the time. The user interface reads its events each {report['ui_drain_ms']} ms, "
         "then it draws: not in the time. The real app also has these parts, and this tool does "
         "not: the user interface in the same process as the analysis thread (it draws the "
-        "images of each record); the tee watcher (the played records have no watch frames); and "
+        "images of each record); the tee watcher (the played records have no watch frames); "
         "the calibration of a real session (a played synthetic session uses the synthetic "
-        "calibration with two cameras; a real session uses the nominal calibration at this "
-        "time, thus the calculation of a real shot can take a different time).",
+        "calibration with two cameras; a real session uses the stored camera calibration and "
+        "the session calibration, thus the calculation of a real shot can take a different "
+        "time); and the wait for the movement check of each shot (only in a session with a "
+        "session calibration, and the played sessions have none).",
         "",
         f'Rule of the group "{SLOW_GROUP}": {report["slow_group"]["rule"]}. The speed is that '
         'of the analysis result, else that of the truth (column "from").',
