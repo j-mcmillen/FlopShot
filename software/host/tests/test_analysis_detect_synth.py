@@ -940,12 +940,14 @@ def test_the_ball_images_of_a_frame_with_glare_are_found(name: str) -> None:
     assert _rms(err[:, :2]) <= MOVING_LIMIT_PX
 
 
-@pytest.mark.parametrize(("name", "found"), [("club-d05-7i", 3), ("club-d07-dr", 6)])
-def test_the_ball_images_away_from_a_club_head_are_found(name: str, found: int) -> None:
-    # Scenes of the core set of frames with a club head (study profile). The first moving
-    # ball images are at the club head: the detector does not give them as separate balls
-    # (the club step uses that region). The later images are found at the truth. The numbers
-    # are the result of detector 1.5.0 for the two cameras together.
+@pytest.mark.parametrize(("name", "found"), [("club-d05-7i", 8), ("club-d07-dr", 6)])
+def test_the_ball_images_of_a_frame_with_a_club_head_are_found(name: str, found: int) -> None:
+    # Scenes of the core set of frames with a club head (study profile). The first moving ball
+    # images are at the club head. The numbers are the images that detector 1.10.0 gives within
+    # 1 px (radius 0.5 px) for the two cameras together. Detector 1.5.0 to 1.9.0 gave 3 and 6: step
+    # 13 (the light of the club head, issue #327) finds the images at the 7-iron (8 of the 8 that
+    # are separate and wholly inside the frame, the largest error 0.11 px). At the driver it adds
+    # one more image that is 1.49 px wrong (uncertainty 0.46 px), thus not counted here.
     good = 0
     for frame in core_frames([name]):
         out = _detect(frame)
@@ -959,4 +961,16 @@ def test_the_ball_images_away_from_a_club_head_are_found(name: str, found: int) 
             ]
             good += len(near)
             assert len(near) <= 1
+        # Each observation is at a true ball image, and each true ball image has one at the most.
+        true = [*frame.moving, frame.at_rest]
+        hits = [
+            [
+                k
+                for k, p in enumerate(true)
+                if math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px) <= 0.25 * p.outline_r_px
+            ]
+            for b in out.balls
+        ]
+        assert all(len(h) == 1 for h in hits)
+        assert len({h[0] for h in hits}) == len(hits)
     assert good == found
