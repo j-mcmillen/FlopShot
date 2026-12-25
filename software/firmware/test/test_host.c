@@ -1276,11 +1276,11 @@ static void test_cal_request(void)
     CHECK(accepted == 12);   /* 1 frame: 6 values of 'used' (0 to 15); 3 frames: 4 (0 to 13); 8 frames: 2 (0 and 8) */
 
     /* The start of a command: now + 5 ms, or 255 ms after the camera trigger of the last calibration frame. */
-    CHECK(cal_start_us(5000, false, 0) == 5000);
-    CHECK(cal_start_us(5000, false, 1000000) == 5000);                /* no earlier frame: the time is not used */
-    CHECK(cal_start_us(1005000, true, 1000000) == 1255000);           /* directly after the last frame */
-    CHECK(cal_start_us(1254999, true, 1000000) == 1255000 && cal_start_us(1255000, true, 1000000) == 1255000);
-    CHECK(cal_start_us(1255001, true, 1000000) == 1255001 && cal_start_us(9000000, true, 1000000) == 9000000);
+    CHECK(cal_start_us(5000, false, 0, false, 0, 0) == 5000);
+    CHECK(cal_start_us(5000, false, 1000000, false, 0, 0) == 5000);                /* no earlier frame: the time is not used */
+    CHECK(cal_start_us(1005000, true, 1000000, false, 0, 0) == 1255000);           /* directly after the last frame */
+    CHECK(cal_start_us(1254999, true, 1000000, false, 0, 0) == 1255000 && cal_start_us(1255000, true, 1000000, false, 0, 0) == 1255000);
+    CHECK(cal_start_us(1255001, true, 1000000, false, 0, 0) == 1255001 && cal_start_us(9000000, true, 1000000, false, 0, 0) == 9000000);
     /* The due time on time: the schedule. The last trigger is exactly one period before, or there is none. */
     CHECK(cal_frame_due_us(7000000, 0, false, 0) == 7000000);
     CHECK(cal_frame_due_us(7000000, 7, false, INT64_MAX) == 7000000 + 7 * 255000);
@@ -1290,12 +1290,48 @@ static void test_cal_request(void)
     CHECK(cal_frame_due_us(7000000, 2, true, 7255001) == 7510001 && cal_frame_due_us(7000000, 2, true, 7254999) == 7510000);
     CHECK(cal_frame_due_us(7000000, 2, true, 7000000) == 7510000);
     /* Frame 0 of a second command after a late last frame of the first: also a full period. */
-    CHECK(cal_frame_due_us(cal_start_us(9010000, true, 9000000), 0, true, 9000000) == 9255000);
+    CHECK(cal_frame_due_us(cal_start_us(9010000, true, 9000000, false, 0, 0), 0, true, 9000000) == 9255000);
     /* The limit of a late frame is measured from the due time, not from the schedule. */
-    CHECK(!cal_frame_too_late(7000000, 7062500) && cal_frame_too_late(7000000, 7062501));
-    CHECK(!cal_frame_too_late(7000000, 6999000));
+    CHECK(!cal_frame_too_late(1, 7000000, 7062500) && cal_frame_too_late(1, 7000000, 7062501));
+    CHECK(!cal_frame_too_late(7, 7000000, 6999000) && cal_frame_too_late(7, 7000000, 7062501));
     int64_t due = cal_frame_due_us(7000000, 2, true, 7255000 + 60000);
-    CHECK(!cal_frame_too_late(due, 7510000 + 60000 + 62500) && cal_frame_too_late(due, 7510000 + 60000 + 62501));
+    CHECK(!cal_frame_too_late(2, due, 7510000 + 60000 + 62500) && cal_frame_too_late(2, due, 7510000 + 60000 + 62501));
+    /* Frame 0 is never too late: a slow link at the start record (up to 800 ms) does not end the command. */
+    CHECK(!cal_frame_too_late(0, 7000000, 7062501) && !cal_frame_too_late(0, 7000000, 7800000));
+    CHECK(!cal_frame_too_late(0, 7000000, 6999000));
+    /* The frame after a frame 0 that is 800 ms late: on time, 255 ms after it. */
+    CHECK(cal_frame_due_us(7000000, 1, true, 7800000) == 8055000 && !cal_frame_too_late(1, 8055000, 8055000));
+}
+
+/*
+ * The camera triggers around a command are one watch period apart or more: from the last watch frame to frame 0, and
+ * from the last calibration frame to the first watch frame.
+ */
+static void test_cal_near_watch(void)
+{
+    const uint32_t P = 52631;   /* watch_hz 19 */
+    const int64_t S = 1000000;
+    /* Frame 0: the last watch trigger at 1 s. */
+    CHECK(cal_start_us(S + 20000, false, 0, true, S, P) == S + P);
+    CHECK(cal_start_us(S + P - 1, false, 0, true, S, P) == S + P && cal_start_us(S + P, false, 0, true, S, P) == S + P);
+    CHECK(cal_start_us(S + P + 1, false, 0, true, S, P) == S + P + 1);
+    CHECK(cal_start_us(S + 20000, false, 0, false, S, P) == S + 20000);   /* no watch frame: the time is not used */
+    CHECK(cal_start_us(S + 20000, false, 0, true, S, 0) == S + 20000);
+    /* The latest of the three times: watch_hz 1 is later than the 255 ms, watch_hz 19 is not. */
+    CHECK(cal_start_us(S + 20000, true, S - 60000, true, S, P) == S - 60000 + 255000);
+    CHECK(cal_start_us(S + 20000, true, S - 60000, true, S, 1000000) == 2 * S);
+    CHECK(cal_start_us(9 * S, true, S - 60000, true, S, 1000000) == 9 * S);
+    /* The first watch frame: the last calibration trigger at 1 s. */
+    CHECK(cal_watch_start_us(S + 20000, true, S, P) == S + P && cal_watch_start_us(S + P - 1, true, S, P) == S + P);
+    CHECK(cal_watch_start_us(S + P, true, S, P) == S + P && cal_watch_start_us(S + P + 1, true, S, P) == S + P + 1);
+    /* No change of the watch frames if no calibration frame came, or a period or more before. */
+    int wrong = 0, near = 0;
+    for (int64_t t = 0; t < 3 * S; t += 997) {
+        if (cal_watch_start_us(t, false, S, P) != t || cal_watch_start_us(t + S + P, true, S, P) != t + S + P) wrong++;
+        if (cal_watch_start_us(t, true, S, P) < S + (int64_t)P || cal_watch_start_us(t, true, S, P) < t) near++;
+        if (cal_start_us(t, false, 0, true, S, P) < S + (int64_t)P || cal_start_us(t, false, 0, true, S, P) < t) near++;
+    }
+    CHECK(wrong == 0 && near == 0);
 }
 
 /* The start of a sequence: 251 ms or more after the start of the last one, with a wait of 5 ms or less. */
@@ -1356,14 +1392,14 @@ static cal_m_out_t cal_schedule_model(cal_m_t m, int commands, uint32_t late, ui
     bool have = false, have_flash = false;
     for (int c = 0; c < commands; c++) {
         while (strobe_cal_in_window(est, n, now) + CAL_FRAMES_MAX > STROBE_CAL_WINDOW_MAX) now += 1000;
-        int64_t start = cal_start_us(now + 5000, have, last_cam);
+        int64_t start = cal_start_us(now + 5000, have, last_cam, false, 0, 0);
         for (uint32_t k = 0; k < CAL_FRAMES_MAX; k++) {
             int64_t planned = start + (int64_t)k * (m == CAL_M_AT_LIMIT ? STROBE_CAL_PERIOD_MIN_US : CAL_FRAME_PERIOD_US);
             int64_t due = m == CAL_M_NEW ? cal_frame_due_us(start, k, have, last_cam) : planned;
             int64_t cam = due + CAL_RND(late);
             if (cam < planned) o.early++;
-            if (cal_frame_too_late(planned, cam)) o.off_plan++;
-            if (cal_frame_too_late(due, cam)) o.ended++;
+            if (cal_frame_too_late(k, planned, cam)) o.off_plan++;
+            if (cal_frame_too_late(k, due, cam)) o.ended++;
             if (have && cam - last_cam < (int64_t)CAL_FRAME_PERIOD_US) o.cam_near++;
             have = true;
             last_cam = cam;
@@ -2457,6 +2493,7 @@ int main(int argc, char **argv)
     test_cal_model();
     test_cal_request();
     test_cal_flash_plan();
+    test_cal_near_watch();
     test_cal_schedule();
     test_cal_settings();
     test_gate();
