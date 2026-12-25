@@ -6,6 +6,8 @@ vision-design.md section 12.5.2).
                               [--distance 0.5,0.7] [--count N] [--jobs N] [--check]
     flopshot-benchmark-v4 report --data <folder> --doc <file>
     flopshot-benchmark-v4 check --data <folder> --part ci|full
+    flopshot-benchmark-v4 compare --baseline <folder> --data <folder> [--doc <file>]
+                                  [--json <file>] [--complete]
 
 ``run`` makes the sessions of the sets of the part (``flopshot.synth.sets``, full size) in the
 work folder, runs the benchmark on each session (``flopshot.benchmark.runner``, the analysis
@@ -19,7 +21,8 @@ with the same size, count and spec hash is not made again. Each session has its 
 ``<work>/<size>-<count>-<spec hash>/``: a session of another count or spec is not deleted. Only
 the main process reads and writes the index. ``report`` makes ``cells.csv`` and the Markdown
 report again from ``shots.csv`` and ``run.json``. ``check`` is the check of the targets
-(``vision4.check``).
+(``vision4.check``). ``compare`` compares the data tables of a run with those of a baseline and
+finds a regression (``flopshot.benchmark.vision4_compare``; issue #416).
 
 An error or Ctrl+C stops ``run`` at once: no other session starts, and the sessions that finished
 are in the index and in the tables. The same command continues the run
@@ -44,7 +47,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from flopshot.benchmark import vision4
+from flopshot.benchmark import vision4, vision4_compare
 from flopshot.benchmark.interface import resolve_analysis
 from flopshot.benchmark.runner import run_benchmark
 from flopshot.benchmark.sessionrun import run_sessions, write_text_atomic
@@ -117,6 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check", help="the check of the targets on the data tables")
     c.add_argument("--data", type=Path, required=True)
     c.add_argument("--part", choices=list(vision4.PARTS), default=None, help="(of run.json)")
+    vision4_compare.add_parser(sub)
     return p
 
 
@@ -495,6 +499,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "run":
         return do_run(args)
+    if args.command == "compare":
+        return vision4_compare.run(args)
     try:
         shots, meta = _read(args.data)
     except (OSError, ValueError, KeyError) as exc:
