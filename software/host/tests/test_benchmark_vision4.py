@@ -41,7 +41,6 @@ from flopshot.benchmark.vision4 import (
     ALL_FULL,
     KEYS,
     MILESTONE_SETS,
-    SCENE_SETS,
     Shot,
     Value,
     cause_names,
@@ -193,11 +192,23 @@ def test_the_causes_are_only_the_causes_of_the_three_ball_values() -> None:
 # ---------------------------------------------------------------- the check
 
 
+@pytest.fixture
+def two_scene_sets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A plan with the scene sets ``club-cover`` and ``two-images`` only, each at ``PROFILES``:
+    the numbers of a test do not change when the plan gets one more scene set."""
+    scene = ("club-cover", "two-images")
+    monkeypatch.setattr(vision4, "SCENE_SETS", scene)
+    monkeypatch.setattr(vision4, "SET_PROFILES", {})
+    others = {"ci": MILESTONE_SETS, "full": MILESTONE_SETS + vision4.DIFFICULT_SETS}
+    parts = {n: replace(p, sets=others[n] + scene) for n, p in vision4.PARTS.items()}
+    monkeypatch.setattr(vision4, "PARTS", parts)
+
+
 def _scene_shots(part: str = "ci", **kw) -> list[Shot]:
     """The shots of the scene sets of a part, at the profiles of each set."""
     return [
         _shot(profile=profile, d=d, set_name=name, record=i + 1, **kw)
-        for name in SCENE_SETS
+        for name in vision4.SCENE_SETS
         for profile in profiles_of(name)
         for d in (0.5, 0.7)
         for i in range(part_counts(part)[name])
@@ -275,7 +286,7 @@ def test_only_rule_0_counts_the_scene_sets() -> None:
     # Issue #416: bad numbers of the scene sets are a result of the report, not a fault of the
     # other rules. Measured values outside the limits, and no result at all:
     for part, shots in (("ci", _ci_shots()), ("full", _full_shots())):
-        good = [s for s in shots if s.set_name not in SCENE_SETS]
+        good = [s for s in shots if s.set_name not in vision4.SCENE_SETS]
         for bad in (
             _scene_shots(part, errors=(9.0, 3.0, 3.0)),
             _scene_shots(part, two=False, cameras="", status="none"),
@@ -293,6 +304,7 @@ def test_only_rule_0_counts_the_scene_sets() -> None:
         assert "study 0.50 m club-cover: 0 of" in lines[0].text
 
 
+@pytest.mark.usefixtures("two_scene_sets")
 def test_a_set_has_its_own_profiles_in_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     # Issue #416: a scene set can use other profiles than ``PROFILES``.
     monkeypatch.setattr(vision4, "SET_PROFILES", {"club-cover": ("measured",)})
@@ -805,9 +817,12 @@ def _sections(text: str) -> dict[str, str]:
     return {"0": head, **{part.split(".", 1)[0]: part for part in rest}}
 
 
+@pytest.mark.usefixtures("two_scene_sets")
 def test_the_report_gives_the_scene_sets_in_their_own_section() -> None:
     # Issue #416: bad numbers of the scene sets are named and do not change the other sections.
-    good = [replace(s, analysis_ms=1000) for s in _ci_shots() if s.set_name not in SCENE_SETS]
+    good = [
+        replace(s, analysis_ms=1000) for s in _ci_shots() if s.set_name not in vision4.SCENE_SETS
+    ]
     bad = _scene_shots(errors=(2.5, 0.1, -0.75), ms=2600, flags="club_overlap")
     bad[0] = _shot(set_name="club-cover", two=False, cameras="", ms=2000)
     bad[1] = _shot(set_name="club-cover", record=2, status="estimated", causes="one", ms=None)
@@ -881,9 +896,10 @@ def test_the_median_and_the_percentile_of_the_times() -> None:
     assert r.p95_ms == pytest.approx(2000.0) and r.max_ms == 2100.0
 
 
+@pytest.mark.usefixtures("two_scene_sets")
 def test_the_report_of_a_table_of_before_the_scene_sets_and_the_times() -> None:
     # Issue #416: a file of before has no scene sets, no time, no computer.
-    shots = [s for s in _full_shots() if s.set_name not in SCENE_SETS]
+    shots = [s for s in _full_shots() if s.set_name not in vision4.SCENE_SETS]
     back = read_shots_csv(shots_csv(shots))
     sets = {s.set_name: {"seed": 1, "session_seeds": [1]} for s in shots}
     text = markdown(back, {"part": "full", "sets": sets}, data_folder="data")
@@ -1099,6 +1115,7 @@ def _small_run(tmp_path: Path, *, sets: str, count: int, jobs: int) -> list[str]
     ]
 
 
+@pytest.mark.usefixtures("two_scene_sets")
 def test_the_command_runs_each_set_at_its_profiles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
