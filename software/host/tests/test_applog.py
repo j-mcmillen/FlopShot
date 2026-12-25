@@ -493,6 +493,102 @@ def test_after_an_error_the_next_try_comes_later(
     assert len(tries) == 1
 
 
+def bad_disk(monkeypatch: pytest.MonkeyPatch) -> applog._RunFileHandler:
+    """The disk of the log is full from now on. ``setattr(handler, "_builtin_open", open)`` makes
+    it good again."""
+    handler = file_handler()
+    monkeypatch.setattr(handler, "_builtin_open", lambda *_a, **_k: BadStream())
+    handler._drop_stream()
+    return handler
+
+
+def test_after_the_line_of_the_missing_lines_the_log_is_normal(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = setup()
+    handler = bad_disk(monkeypatch)
+    write_lines(0, 5)
+    monkeypatch.setattr(handler, "_builtin_open", open)
+    handler.try_now()
+    write_lines(5, 10)
+    assert lines_on_disk(log) == list(range(5, 10))
+    assert re.findall(r"(\d+) lines before this line are missing", text_of(log)) == ["5"]
+
+
+def test_an_unexpected_error_does_not_wait_for_the_end_of_the_pause(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "excepthook", lambda *_args: None)
+    log = setup()
+    handler = bad_disk(monkeypatch)
+    write_lines(0, 3)
+    logging.getLogger("x").critical("the disk is still full")
+    monkeypatch.setattr(handler, "_builtin_open", open)
+    write_lines(3, 6)  # the pause of 30 s
+    assert lines_on_disk(log) == []
+    sys.excepthook(ValueError, ValueError("THE CRASH"), None)
+    write_lines(6, 8)
+    assert lines_on_disk(log) == [6, 7]
+    lines = text_of(log).splitlines()
+    [at] = [i for i, line in enumerate(lines) if "CRITICAL" in line]
+    assert "7 lines before this line are missing" in lines[at - 1]
+    assert "ValueError: THE CRASH" in text_of(log) and text_of(log).count("missing") == 1
+    assert capsys.readouterr().err.count("WARNING The log file") == 1
+
+
+class CutStream:
+    """A file on a disk that becomes full in a write: only the first bytes go in the file."""
+
+    def __init__(self, path: str, eol: str, end: int | None) -> None:
+        self.file = Path(path).open("ab")  # noqa: SIM115 (the handler closes it)
+        self.eol, self.end = eol, end
+
+    def tell(self) -> int:
+        return self.file.tell()
+
+    def write(self, text: str) -> None:
+        self.file.write(text.replace("\n", self.eol).encode()[: self.end])
+        self.file.flush()
+        raise OSError(28, "No space left on device")
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.file.close()
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("end", [0, 10, -10, -2, -1, None])
+def test_a_line_after_a_failed_write_starts_on_a_new_line(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, end: int | None, eol: str
+) -> None:
+    """The start of the lost line stays in the file (``end``: the part of it)."""
+    log = setup()
+    handler = file_handler()
+
+    def open_good(*args: Any, **kwargs: Any) -> Any:
+        return open(*args, **kwargs, newline=eol)
+
+    monkeypatch.setattr(handler, "_builtin_open", open_good)
+    handler._drop_stream()
+    log.path.write_bytes(b"")
+    write_lines(0, 2)
+    handler._drop_stream()
+    monkeypatch.setattr(handler, "_builtin_open", lambda path, *_a, **_k: CutStream(path, eol, end))
+    write_lines(2, 3)
+    monkeypatch.setattr(handler, "_builtin_open", open_good)
+    handler.try_now()
+    write_lines(3, 5)
+    lines = log.path.read_bytes().decode().split(eol)
+    assert lines.pop() == ""
+    at = next(i for i, line in enumerate(lines) if "1 lines before this line are missing" in line)
+    good = [*lines[:2], *lines[at:]]
+    assert all(LINE.fullmatch(line) for line in good) and len(good) == 5
+    # Between them: only the part of the lost line, and no empty line.
+    assert at == (2 if end == 0 else 3)
+
+
 @pytest.fixture
 def fault_files(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """The open fault files. ``applog`` opens only this file with ``open``: the log file is open
@@ -585,16 +681,42 @@ def test_windows_does_not_delete_the_log_folder_of_a_run(setup: Setup) -> None:
     assert log.files() == [log.path, log.fault_path]
 
 
+class BadText:
+    """An argument of a log call that cannot make its text."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def __str__(self) -> str:
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [TypeError("no text"), OSError(2, "the device is gone")])
+@pytest.mark.parametrize("paused", [False, True])
 def test_a_bad_log_call_still_gives_its_traceback(
-    setup: Setup, capsys: pytest.CaptureFixture[str]
+    setup: Setup,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    paused: bool,
 ) -> None:
+    """It is not an error of the disk, also when it is an ``OSError``: no pause, no lost line."""
     log = setup()
+    if paused:
+        handler = bad_disk(monkeypatch)
+        write_lines(0, 1)
+        monkeypatch.setattr(handler, "_builtin_open", open)
+        assert "WARNING" in capsys.readouterr().err
     # Not through the logger: the handler of pytest raises this error.
-    bad = logging.LogRecord("x", logging.INFO, "f", 1, "%d", ("not a number",), None)
+    bad = logging.LogRecord("x", logging.INFO, "f", 1, "%s", (BadText(error),), None)
     file_handler().handle(bad)
-    assert "TypeError" in capsys.readouterr().err
-    logging.getLogger("flopshot.x").info("next")
-    assert "next" in text_of(log) and "missing" not in text_of(log)
+    err = capsys.readouterr().err
+    assert "Traceback" in err and str(error) in err and "WARNING" not in err
+    if paused:
+        file_handler().try_now()
+    write_lines(1, 5)
+    assert lines_on_disk(log) == [1, 2, 3, 4]
+    assert re.findall(r"(\d+) lines before", text_of(log)) == (["1"] if paused else [])
 
 
 def test_a_relative_log_folder_becomes_absolute(

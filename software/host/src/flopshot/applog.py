@@ -302,14 +302,16 @@ class _RunFileHandler(RotatingFileHandler):
         self._rotate_at = 0  # after a refused rotation: the size for the next try
         self._pause_until = 0.0  # after an error of a write: the time of the next try
         self._lost = 0  # lines that are not in the file because of these errors
+        self._cut = False  # the last write failed: the file possibly ends in a part of a line
         self._warned = False
         super().__init__(*args, **kwargs)
 
     # ------------------------------------------------------------------ rotation
 
-    def shouldRollover(self, record: logging.LogRecord) -> bool:  # noqa: N802
-        wanted = bool(super().shouldRollover(record))
-        return wanted and (not self._rotate_at or self.stream.tell() >= self._rotate_at)
+    def _is_full(self, text: str) -> bool:
+        """The text does not go in this part. A part always gets one line or more."""
+        size = self.stream.tell()
+        return size > 0 and size + len(text) >= self.maxBytes and size >= self._rotate_at
 
     def doRollover(self) -> None:  # noqa: N802
         """On Windows, a file that another program has open possibly cannot get a new name. Then
@@ -362,29 +364,61 @@ class _RunFileHandler(RotatingFileHandler):
             return super()._open()
 
     def emit(self, record: logging.LogRecord) -> None:
-        if self._lost and time.monotonic() < self._pause_until:
+        """Only an error of the file starts the pause. An error of the text of the record (also
+        an ``OSError`` of an argument) is a fault in the log call: ``handleError`` shows its
+        traceback on the console, and the next lines are written."""
+        try:
+            text = self.format(record)
+        except RecursionError:  # as in the handlers of Python
+            raise
+        except Exception:
+            self.handleError(record)
+            return
+        # An unexpected error does not wait: the app possibly ends now.
+        paused = time.monotonic() < self._pause_until and record.levelno < logging.CRITICAL
+        if self._lost and paused:
             self._lost += 1
             return
-        if self._lost:
-            lost = self._lost
-            text = f"The log file could not be written: {lost} lines before this line are missing."
-            super().emit(_line(logging.WARNING, text))
-            if self._lost > lost:  # the error is still there
-                return
-            self._lost = 0
-        super().emit(record)
+        try:
+            if self._lost:
+                lost = f"{self._lost} lines before this line are missing."
+                warning = f"The log file could not be written: {lost}"
+                self._write(self.format(_line(logging.WARNING, warning)))
+                self._lost = 0
+            self._write(text)
+        except OSError as exc:
+            self._write_failed(exc)
+        except Exception:
+            self.handleError(record)
+
+    def _write(self, text: str) -> None:
+        """One line in the file. ``OSError``: it is not in the file, or only a part of it."""
+        if self.stream is None:
+            self.stream = self._open()
+        text += self.terminator
+        if self._is_full(text):
+            self.doRollover()
+        if self._cut and self._ends_in_a_line():
+            text = self.terminator + text
+        self._cut = True
+        self.stream.write(text)
+        self.flush()
+        self._cut = False
+
+    def _ends_in_a_line(self) -> bool:
+        """The file does not end with a line end."""
+        with Path(self.baseFilename).open("rb") as file:
+            size = file.seek(0, os.SEEK_END)
+            file.seek(max(0, size - 1))
+            return file.read(1) not in (b"", b"\n")
 
     def try_now(self) -> None:
         """No pause for the next line."""
         self._pause_until = 0.0
 
-    def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
+    def _write_failed(self, exc: OSError) -> None:
         """An error of the disk: one warning on the console for the run, not a traceback for each
         line. The file is opened again for a line after ``RETRY_S``."""
-        exc = sys.exc_info()[1]
-        if not isinstance(exc, OSError):
-            super().handleError(record)  # a fault in the code that writes the line
-            return
         self._lost += 1
         self._pause_until = time.monotonic() + RETRY_S
         self._drop_stream()

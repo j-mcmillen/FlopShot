@@ -166,7 +166,7 @@ The app writes its log lines in the console window (the terminal) where you star
 
 - The first lines have the version of the app, Python, the operating system, the options and the settings. An error that the app did not expect is in the file with its traceback (the level CRITICAL).
 - At 5 MB the file gets the suffix `.1` and a new file starts (at most 3 old parts). If another program has the file open, the file can become larger. The app keeps the files of the newest 20 runs.
-- If the app cannot write the file (for example the disk is full), the console window gets one warning. The app continues, and it tries again after 30 s.
+- If the app cannot write the file (for example the disk is full), the console window gets one warning. The app continues, and it tries again after 30 s (for an unexpected error at once).
 - If the process crashed, the stack is in the file with the end `.fault.log`.
 - The file can have the paths of your user folder, the names of the players and the place of the session. Look at it before you give it to another person. It has no API keys from the settings.
 
