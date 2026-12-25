@@ -3,7 +3,8 @@ section 11): the limits, the refusals and the ``calframe`` record.
 
 Pure functions: they send nothing and keep no state (``controller.py`` keeps the state). NOT
 THE FIRMWARE: the names and the texts are those of ``strobe_check_cal_flash`` and
-``strobe_cal_in_window`` (strobe_logic.c) and of ``cal_check_request`` (cal_logic.c).
+``strobe_cal_in_window`` (strobe_logic.c) and of ``cal_check_request``, ``cal_frame_due_us`` and
+``cal_flash_plan`` (cal_logic.c).
 """
 
 from __future__ import annotations
@@ -33,12 +34,16 @@ CAL_FRAMES_MAX = 8  # CAL_FRAMES_MAX (cal_logic.h): the most frames of one comma
 #: Frame 0 is triggered 5 ms after the ``cal`` start record, and not before
 #: ``CAL_FRAME_PERIOD_US`` after the last calibration frame of an earlier command.
 CAL_START_DELAY_US = 5000
-#: The camera triggers of one command are 255 ms apart (cal_logic.h): 5 ms more than the limit
-#: of rule R14. The flash follows the shutters, so a flash that is a little earlier than in the
-#: frame before it must not be nearer than 250 ms.
+#: Two calibration camera triggers are 255 ms apart or more (cal_logic.h): 5 ms more than the
+#: limit of rule R14. The flash follows the shutters, so a flash that is a little earlier than in
+#: the frame before it must not be nearer than 250 ms.
 CAL_FRAME_PERIOD_US = 255_000  # CAL_FRAME_PERIOD_US
-#: A frame that is late by more than this is not triggered: the frames end.
+#: A frame that is later than its due time by more than this is not triggered: the frames end.
 CAL_FRAME_LATE_MAX_US = 62_500  # CAL_FRAME_LATE_MAX_US
+#: A calibration sequence starts ``CAL_PERIOD_MIN_US`` plus this margin after the start of the
+#: last one, or later. The sequencer moves the start by ``CAL_FLASH_WAIT_MAX_US`` or less for this.
+CAL_FLASH_MARGIN_US = 1000  # CAL_FLASH_MARGIN_US
+CAL_FLASH_WAIT_MAX_US = 5000  # CAL_FLASH_WAIT_MAX_US
 
 #: The refusals of a calibration sequence (``strobe_check_cal_flash``), in their sequence. The
 #: text of ``cfg.check_flash_pattern`` comes after ``FLASH_BUSY``.
@@ -72,11 +77,31 @@ ANSWER = "Calibration frames: %u, %u flashes of %u us, %u us apart."
 END_LATE = "A calibration frame was more than 62500 us late."
 END_REFUSED = "The strobe module refused the calibration flashes."
 END_NOT_READY = "The sequencer was not in READY with the closed ball gate."
+#: The ``flash_error`` of a frame whose sequence ``flash_plan`` does not permit.
+FLASH_NEAR = (
+    "The calibration flashes would start less than 250 ms after the last calibration frame."
+)
 
 
 def used_in_window(starts: Sequence[int], now_us: int) -> int:
     """The calibration sequences that started in the last 60 s (``strobe_cal_in_window``)."""
     return sum(1 for t in starts if now_us - t < CAL_WINDOW_US)
+
+
+def frame_due_us(start_us: int, k: int, last_camera_us: int | None) -> int:
+    """The due time of the camera trigger of frame ``k`` (``cal_frame_due_us``): its planned
+    time, or a full period after the last real camera trigger of any command, the later one."""
+    due = start_us + k * CAL_FRAME_PERIOD_US
+    return due if last_camera_us is None else max(due, last_camera_us + CAL_FRAME_PERIOD_US)
+
+
+def flash_plan(nominal_us: int, last_start_us: int | None) -> int | None:
+    """The start of a calibration sequence (``cal_flash_plan``): ``nominal_us``, or later by
+    ``CAL_FLASH_WAIT_MAX_US`` or less. None: too near the last sequence, no flash."""
+    if last_start_us is None:
+        return nominal_us
+    at = max(nominal_us, last_start_us + CAL_PERIOD_MIN_US + CAL_FLASH_MARGIN_US)
+    return None if at - nominal_us > CAL_FLASH_WAIT_MAX_US else at
 
 
 def flash_refusal(
@@ -160,7 +185,8 @@ class CalFrame:
     #: the frame.
     flash_at_us: int | None
     end_us: int
-    #: The strobe module decided on the sequence (``fired``, or ``error``).
+    near: bool = False  # ``flash_plan`` gives no flash; ``flash_at_us`` is the nominal time
+    #: The decision on the sequence is made (``fired``, or ``error``).
     decided: bool = False
     fired: bool = False
     error: str | None = None
@@ -208,9 +234,11 @@ def begin_frame(
     *,
     cameras: bool,
     proto: int,
+    last_start_us: int | None,
 ) -> CalFrame:
     """The next frame of ``run`` with its camera trigger at ``camera_us``. The shutters and the
-    flash times are those of the shot model (``records.plan_flashes``)."""
+    flash times are those of the shot model (``records.plan_flashes``), with the start of
+    ``flash_plan``. ``last_start_us``: the start of the last calibration sequence."""
     s = dict(settings)
     s |= {"flash_count": run.count, "flash_width_us": run.width_us}
     s["flash_period_us"] = run.period_us
@@ -218,14 +246,20 @@ def begin_frame(
     shot = ShotRun(0, "manual", t, None, None, t, s, bank_mv, proto=proto)
     head = shot_head(shot, cameras=cameras)
     planned = head["flash_us"]
+    near = False
+    if planned:
+        at = flash_plan(planned[0], last_start_us)
+        near = at is None
+        if at is not None:
+            planned = head["flash_us"] = [t_us + at - planned[0] for t_us in planned]
     # The end of the frame, as a watch frame: the trigger low, and the shutters closed or
     # shutter_timeout_us. Not before the end of the flash sequence.
     closes = [head[n]["close_us"] for n in ("shutter_a", "shutter_b")]
     shut = camera_us + int(s["shutter_timeout_us"]) if None in closes else max(closes)
     end = max(shut, camera_us + int(s["trigger_high_us"]))
-    if planned:
+    if planned and not near:
         end = max(end, planned[-1] + run.width_us + TAIL_US)
-    return CalFrame(run.triggered, head, planned[0] if planned else None, end)
+    return CalFrame(run.triggered, head, planned[0] if planned else None, end, near)
 
 
 def frame_record(run: CalRun, frame: CalFrame) -> dict[str, Any]:
