@@ -88,7 +88,7 @@ The software must include this delay when it calculates the time of the impact.
 | --- | --- | --- |
 | Controller pins and signal rules | Board and controller firmware | [software/docs/hardware-interface.md](../software/docs/hardware-interface.md) |
 | USB link | Controller firmware and computer software | [software/docs/controller-link.md](../software/docs/controller-link.md) |
-| Camera images through USB | Cameras and computer software | Not defined at this time |
+| Camera images through USB | Cameras and computer software | [software/docs/capture-app-design.md](../software/docs/capture-app-design.md), section 5: the camera layer (package `flopshot.cameras`), the camera models and the modes. [software/docs/shot-record-format.md](../software/docs/shot-record-format.md#54-images), section 5.4: the images that the software stores |
 | Shot data in the computer software | Analysis and outputs | The analysis result (`analysis.json`): [software/docs/shot-record-format.md](../software/docs/shot-record-format.md#12-analysis-result-analysisjson), section 12 |
 | Shot data to the simulator software | OpenGolfSim output and OpenGolfSim | The Developer API of OpenGolfSim: TCP port 3111, one JSON object on each line. [The vision plan](../software/docs/vision-plan.md), section 4.7, gives the data. The output sends the shot data of the analysis result. |
 
