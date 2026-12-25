@@ -15,12 +15,14 @@ import core_set
 import numpy as np
 import pytest
 from core_rig import BOOT, Rig, S, make_hello, relation, reply
+from live_calibration_rig import changed_camera_result
 from test_calibration_integration import _write_test_fixture
 from test_core_safety import is_arm_command
 from test_tee_core import DELAY_S, PERIOD_US, TeeRig
 
 from flopshot.calibration.store import save_camera_calibration
 from flopshot.cameras.interface import Frame
+from flopshot.cameras.service import CameraEvent
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.calibration import CAL_FRAMES, CalibrationManager
@@ -81,8 +83,8 @@ class CalRig(TeeRig):
             self.now = self.rig.clock.now_ns() / S
             assert self.sent()[-1] == "ready 300"
 
-    def _solve(self, command: Any, number: int, *args: Any) -> None:
-        a, b = args[-2:]
+    def _solve(self, given: Any, cam_cal: Any, number: int, created: Any) -> None:
+        a, b = given.frames["a"], given.frames["b"]
         assert all(im[0, 1] == ord("a") for im in a) and all(im[0, 1] == ord("b") for im in b)
         marks = [[int(im[0, 0]) - 100 for im in images] for images in (a, b)]
         self.solves.append((number, marks[0], marks[1]))
@@ -620,6 +622,12 @@ def _lost(t: CalRig) -> None:
     t.core.handle(LinkDisconnected(t.rig.clock.now_ns(), "sim", "unplugged"))
 
 
+def _no_answer(t: CalRig) -> None:
+    """The link client closes the port itself (issue #426)."""
+    now = t.rig.clock.now_ns()
+    t.core.handle(LinkDisconnected(now, "sim", "the controller does not answer", no_answer=True))
+
+
 def _lost_and_back(t: CalRig) -> None:
     _lost(t)
     now = t.rig.clock.now_ns()
@@ -642,6 +650,7 @@ ENDS = {
     "stop": (_stop, "Stop"),
     "fault": (_fault, "a fault occurred"),
     "lost link": (_lost, "the link to the controller was lost"),
+    "no answer": (_no_answer, "the link to the controller was lost"),
     "lost link, back": (_lost_and_back, "the link to the controller was lost"),
     "restart": (_restart, "the controller restarted"),
     "arm end": (_arm_end, "the strobe is"),
@@ -722,6 +731,116 @@ def test_an_error_in_the_flow_ends_it(t: CalRig, monkeypatch: pytest.MonkeyPatch
     assert any("ZeroDivisionError" in m for m in t.rig.messages("error"))
 
 
+# ============================================ the live analysis and the cameras (#411, #422)
+
+
+class LiveRig(CalRig):
+    """The real solver with the images of a fixture, and two connected cameras (path "usb-a",
+    "usb-b"). ``changed``: the calls of ``Core.live_calibration_changed``."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        super().__init__(tmp_path)
+        images = core_set.scene("fixture-room").images
+        self.image = lambda camera, k: images[camera]
+        self.changed: list[bool] = []
+        monkeypatch.setattr(
+            self.core,
+            "live_calibration_changed",
+            lambda: self.changed.append(self.cal.live_camera_state().solving),
+        )
+        for c in ("a", "b"):
+            settings = {**(self.rig.frames.settings(c) or {}), "rotation": 0}
+            detail = {"device": {"name": c, "path": f"usb-{c}"}, "settings": settings}
+            self.core.handle(CameraEvent(c, "connected", 5, f"Camera {c}.", detail))
+        assert self.cal.camera_result is not None
+        self.first = self.cal.camera_result
+        self.second = changed_camera_result(self.first)
+
+    def calibrated(self) -> str:
+        self.run()
+        self.frames(self.start())
+        self.end()
+        scal = self.cal.session_calibration
+        assert scal is not None and scal.calibration_id == self.first.calibration_id
+        self.changed.clear()
+        return str(scal.session_calibration_id)
+
+    def select(self, result: Any) -> None:
+        save_camera_calibration(result, self.cal.calibration_root, active=True)
+        self.core.handle(cmd.ReloadCameraCalibration())
+
+    def result(self) -> dict[str, Any]:
+        """The result file of the session calibration that applies."""
+        scal = self.cal.session_calibration
+        assert scal is not None and scal.status != "fail"
+        folder = self.rig.session.folder / "calibrations"
+        return json.loads((folder / f"{scal.session_calibration_id}.json").read_text("utf-8"))
+
+
+@pytest.fixture
+def lt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LiveRig:
+    return LiveRig(tmp_path, monkeypatch)
+
+
+def test_the_record_has_the_device_of_the_last_connect(lt: LiveRig) -> None:
+    settings = {**(lt.rig.frames.settings("b") or {}), "rotation": 0}
+    detail = {"device": {"name": "b", "path": "usb-c"}, "settings": settings}
+    lt.core.handle(CameraEvent("b", "connected", 6, "Camera b.", detail))
+    lt.calibrated()
+    cameras = lt.calibration_record()["cameras"]
+    assert [cameras[c]["device"]["path"] for c in ("a", "b")] == ["usb-a", "usb-c"]
+    assert lt.cal.live_camera_state().sizes == {"a": (1280, 800), "b": (1280, 800)}
+
+
+def test_the_calibration_frames_are_solved_again_with_a_new_camera_calibration(
+    lt: LiveRig,
+) -> None:
+    old = lt.calibrated()
+    lt.select(lt.second)
+    lt.rig.run_jobs()
+    again = lt.result()
+    assert again["calibration_id"] == lt.second.calibration_id
+    assert again["solved_again"]["session_calibration_id"] == old
+    assert again["solved_again"]["frames_calibration_number"] == 1
+    assert lt.number() == 1  # no second command
+
+
+def test_a_new_camera_calibration_during_the_frames(lt: LiveRig) -> None:
+    """The frames use it. No repeated solve of the earlier session calibration runs beside it."""
+    lt.calibrated()
+    lt.run()
+    lt.select(lt.second)
+    assert lt.cal.live_camera_state().solving and not lt.cal._solve_inputs
+    assert any("is in work" in m for m in lt.rig.messages("info"))
+    first = lt.now + 0.3
+    lt.record("cal", ev="start", cal=2, frames=8, start_us=round(first * 1e6), period_us=255_000)
+    for k in range(8):
+        lt.frame(k, first + k * CAL_PERIOD_S, cal=2)
+    lt.end(cal=2)
+    result = lt.result()
+    assert result["calibration_id"] == lt.second.calibration_id
+    assert result["calibration_number"] == 2 and "solved_again" not in result
+    assert lt.changed[-1] is False and not lt.cal.live_camera_state().solving
+
+
+def test_a_new_camera_calibration_and_frames_that_end_with_stop(lt: LiveRig) -> None:
+    """The command selects the camera calibration and starts the frames; ``stop`` ends them. As
+    after a refusal, the earlier session calibration is solved again; the new frames are not."""
+    old = lt.calibrated()
+    save_camera_calibration(lt.second, lt.cal.calibration_root)
+    lt.core.handle(cmd.RunSessionCalibration(camera_calibration_id=lt.second.calibration_id))
+    lt.rig.run_jobs()
+    assert lt.number() == 2 and lt.changed == [True] and not lt.cal._solve_inputs
+    _stop(lt)
+    lt.wait(0.05)
+    assert lt.cal._run is None and "not done" in " ".join(lt.rig.messages("warning"))
+    result = lt.result()
+    assert result["calibration_id"] == lt.second.calibration_id
+    assert result["solved_again"]["session_calibration_id"] == old
+    assert result["solved_again"]["frames_calibration_number"] == 1
+    assert lt.changed[-1] is False
+
+
 # ====================================================================== older firmware, the event
 
 
@@ -734,7 +853,9 @@ def test_protocol_5_uses_the_lit_watch_frames_and_sends_nothing(
     assert lit["a"] and lit["b"]
     monkeypatch.setattr(t.cal, "checked_camera_calibration", lambda sizes: None)
     given: list[Any] = []
-    monkeypatch.setattr(t.cal, "_submit_solve", lambda *a: given.append(a[-2:]))
+    monkeypatch.setattr(
+        t.cal, "_submit_solve", lambda g, *a: given.append(tuple(g.frames.values()))
+    )
     t.run()
     assert t.sent() == before and t.cal._run is None and t.cal.session_cal_active
     ((a, b),) = given

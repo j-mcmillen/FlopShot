@@ -402,6 +402,7 @@ def test_a_refused_session_calibration_leaves_the_gate_as_it_was(tmp_path: Path)
     rig.run_jobs()
     assert rig.core.calibration.session_cal_active is False
     assert any("no lit watch frames" in m for m in rig.messages("warning"))
+    assert any("must be in the trigger mode" in m for m in rig.messages("warning"))
     small = np.zeros((100, 160), dtype=np.uint8)
     rig.core.handle(
         cmd.RunSessionCalibration(level_reference="mat", frames_a=(small,), frames_b=(small,))
@@ -696,6 +697,12 @@ def test_the_window_shows_the_instructions_for_the_controller(tmp_path: Path) ->
         assert part in CALIBRATION_FRAMES_TEXT
     assert "lit watch frames" in WATCH_FRAMES_TEXT and "older than 0.8.0" in WATCH_FRAMES_TEXT
     assert "no command to the controller" in WATCH_FRAMES_TEXT
+    # Issue #422: the frames of the session calibration need the trigger mode; the default
+    # mode gives none.
+    assert "needs the lit watch frames of the trigger mode" in WATCH_FRAMES_TEXT
+    assert "stream mode (the default) gives no lit watch frames" in WATCH_FRAMES_TEXT
+    assert "needs the calibration frames of the trigger mode" in CALIBRATION_FRAMES_TEXT
+    assert "stream mode (the default) gives no calibration frames" in CALIBRATION_FRAMES_TEXT
     for text in (CALIBRATION_FRAMES_TEXT, WATCH_FRAMES_TEXT):
         assert "only when the strobe is not armed" in text and "#" not in text
 

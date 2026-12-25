@@ -72,8 +72,8 @@ def _armed(
     stays closed). The list gets the frames (camera A, camera B) of each solve job."""
     solves: list[list[list[int]]] = []
 
-    def solve(self: Any, command: Any, number: int, *args: Any) -> None:
-        solves.append([[int(im[0, 0]) - 100 for im in images] for images in args[-2:]])
+    def solve(self: Any, given: Any, *args: Any) -> None:
+        solves.append([[int(im[0, 0]) - 100 for im in given.frames[c]] for c in ("a", "b")])
 
     monkeypatch.setattr(CalibrationManager, "_submit_solve", solve)
     store = tmp_path / "calibrations"

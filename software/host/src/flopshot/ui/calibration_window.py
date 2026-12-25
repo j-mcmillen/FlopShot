@@ -87,14 +87,17 @@ _FIXTURE_STEPS = (
     "2. Check if you made the mat level with the fixture spirit level.\n"
 )
 #: The instructions of the session tab for a controller with the command for calibration
-#: frames (firmware 0.8.0 or later, protocol 6; issue #79). Step 4: the first four sentences
+#: frames (firmware 0.8.0 or later, protocol 6; issue #79). Step 5: the first four sentences
 #: are the sentences of docs/safety.md, section 2.5 (do not change them only here).
 CALIBRATION_FRAMES_TEXT = (
     _FIXTURE_STEPS
-    + "3. Switch the tee watch on and arm the strobe (Ready key). Then push 'Run session "
+    + "3. The cameras must be in the trigger mode (start option --camera-mode trigger). "
+    "The session calibration needs the calibration frames of the trigger mode. The stream "
+    "mode (the default) gives no calibration frames.\n"
+    "4. Switch the tee watch on and arm the strobe (Ready key). Then push 'Run session "
     "calibration'. The controller gives 8 calibration frames with calibration flashes "
     "(approximately 2 s).\n"
-    "4. Safety (docs/safety.md, section 2.5): The calibration flashes do not change the "
+    "5. Safety (docs/safety.md, section 2.5): The calibration flashes do not change the "
     "distances: 100 mm or more between the emitters and the eyes of persons and animals, and "
     "77 mm for the failure condition. Point the fixture before you arm the strobe. Then go to "
     "the computer. Do not put your head between the unit and the fixture. Move, point or "
@@ -103,11 +106,14 @@ CALIBRATION_FRAMES_TEXT = (
 #: The instructions for a controller without the command (protocol 5 or less).
 WATCH_FRAMES_TEXT = (
     _FIXTURE_STEPS
-    + "3. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
+    + "3. The cameras must be in the trigger mode (start option --camera-mode trigger). "
+    "The session calibration needs the lit watch frames of the trigger mode. The stream "
+    "mode (the default) gives no lit watch frames.\n"
+    "4. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
     "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
     "command to the controller for it: the firmware of the controller is older than 0.8.0 "
     "and has no calibration flashes.\n"
-    "4. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
+    "5. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
     "is not armed. Keep hands and eyes clear of the strobe emitters."
 )
 
@@ -205,7 +211,7 @@ def solve_picture_folder(
     calibration. Raises ValueError for a folder that is not valid.
     """
     from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec, read_board
-    from flopshot.calibration.capture import read_capture_info, read_folder
+    from flopshot.calibration.capture import capture_devices, read_capture_info, read_folder
     from flopshot.calibration.result import Optics, write_calibration
     from flopshot.calibration.solve import calibrate_images
     from flopshot.cameras.rotation import check_rotation
@@ -250,6 +256,7 @@ def solve_picture_folder(
         rotation=rotations,
         optics=optics if optics is not None else Optics(),
         capture=capture,
+        devices=capture_devices(info),
         jackknife=jackknife,
     )
     result = result.with_identifier()

@@ -49,6 +49,8 @@ from flopshot.core import outputs as out
 from flopshot.core.analysis import (
     LIVE_QUEUE_LIMIT,
     LiveAnalysis,
+    LiveCalibration,
+    LiveCalibrationState,
     LiveFailed,
     LiveMessage,
     LiveWrite,
@@ -64,7 +66,12 @@ from flopshot.core.arm import (
 )
 from flopshot.core.arm import TAGS as ARM_TAGS
 from flopshot.core.assembly import ShotAssembly
-from flopshot.core.calibration import CAL_TAGS, CalibrationManager
+from flopshot.core.calibration import (
+    CAL_TAGS,
+    TAG_CAL_SHOT_MOVE,
+    CalibrationManager,
+    movement_task_number,
+)
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
 from flopshot.core.controls import CameraControls
@@ -141,6 +148,17 @@ OGS_PENDING_LIMIT = LIVE_QUEUE_LIMIT + 16
 #: The longest wait at the session end for the OpenGolfSim shots of the last live results.
 OGS_END_FLUSH_S = 1.0
 
+#: The longest time that a written shot record waits for its movement check and for its
+#: ``movement.json`` before the live analysis gets it (issue #411). First value: one check of
+#: two images 1280 x 800 took 0.25 s to 0.55 s, the write of the file less than 2 ms (a cloud
+#: computer with 4 processors), and one check of the watch frames can be before it in the same
+#: job runner. A fixture solve before it can take longer: then the record does not wait for it.
+LIVE_MOVEMENT_WAIT_S = 2.0
+
+#: The name of the empty writer task before a check of the live calibration (issue #411): the
+#: analysis thread reads session.json, thus the check starts after the writes before it.
+LIVE_CHECK_TASK = "live calibration check"
+
 Record = ShotRecord | MissedRecord
 RecordConsumer = Callable[[Record], None]
 Listener = Callable[[out.CoreEvent], None]
@@ -157,6 +175,22 @@ PREVIEW_MODE_WAIT_NS = 2_000_000_000
 DISCONNECT_TEXT = (
     "The controller is disconnected. The app tries to connect again each 2 s. If the strobe "
     "was armed, it stays armed until the end of its arm time."
+)
+#: The port is open, but the controller gives no answer (design 12, issue #426).
+NO_ANSWER_TEXT = (
+    "The controller does not answer. The app closes the port and opens it again after 2 s, "
+    "until the controller answers (one try takes approximately 10 s). If the strobe was "
+    "armed, it stays armed until the end of its arm time."
+)
+#: ``Reconnect("controller")`` with a ready link (design 12, issue #426).
+RECONNECT_TEXT = "The app closes the controller port and opens it again now."
+RECONNECT_ARMED_TEXT = (
+    "The app does not connect to the controller again: the strobe is armed, or its arm state "
+    "is not known. Push Stop, wait until the strobe is not armed, then connect again."
+)
+RECONNECT_RECORD_TEXT = (
+    "The app does not connect to the controller again: a shot record or a missed-shot dump is "
+    "open. Wait for its end, then connect again."
 )
 #: ``ReleaseController`` (design 10.2, issue #195): the texts of the released port.
 RELEASED_TEXT = (
@@ -248,7 +282,7 @@ class Core:
         self._ending = False
         self._link = SafeLink(link) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
-        self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
+        self._reconnect_link: Callable[..., None] | None = getattr(link, "reconnect_now", None)
         # The firmware update (design 10.2, ReleaseController): only these two methods.
         self._release_link: Callable[[], None] | None = getattr(link, "release_port", None)
         self._resume_link: Callable[[], None] | None = getattr(link, "resume_port", None)
@@ -287,6 +321,12 @@ class Core:
         self.boot = 0  # start-up number in the session (0: no hello yet)
         self.boot_id: int | None = None
         self.link_ready = False
+        #: The last ``LinkStatus`` tells "no answer" (design 12, issue #426).
+        self.link_silent = False
+        # The warnings shown since the controller stopped to answer, until the next LinkReady.
+        self._silent_shown: set[str] = set()
+        # ``Reconnect``: until the port opens or closes, or the link is ready or refused.
+        self._reconnect_asked = False
         self.session_settings: dict[str, Any] | None = None
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
@@ -338,18 +378,29 @@ class Core:
         if isinstance(live_analysis, LiveAnalysis):
             self.analysis = live_analysis
         elif live_analysis:
+            # The live analysis reads the store of the calibration manager (issue #411).
             self.analysis = LiveAnalysis(
                 session.folder,
                 app=self.app,
                 session_id=session.session_id,
                 submit_write=writer.submit_task,
                 put=self.put,
+                calibration_root=self.calibration.calibration_root,
             )
         else:
             self.analysis = None
         # The shot records that went to the writer and have no live result yet (the warning of
         # the session end names them).
         self._live_open: set[int] = set()
+        # The written shot records that wait for their movement check (issue #411), in the
+        # sequence of their writes: record number -> folder and time limit (app clock, ns).
+        self._live_held: dict[int, _HeldRecord] = {}
+        # The last LiveCalibrationStatus (issue #411): an equal one is not given again.
+        self._live_calibration: out.LiveCalibrationStatus | None = None
+        # The number of the calibration checks until now, and its value when the analysis got
+        # each record: a result with a smaller value is older than the last check.
+        self._live_checks = 0
+        self._live_checks_at: dict[int, int] = {}
         self.opengolfsim: OpenGolfSimBridge | None = (
             opengolfsim_bridge
             if opengolfsim_bridge is not None
@@ -383,6 +434,8 @@ class Core:
         if self.analysis is not None:
             # A marked ball: the warm-up of the spin step before the first shot (issue #306).
             self.analysis.ball_type(self.current.ball)
+            self._emit_live_calibration(LiveCalibration("unknown"), None)
+            self._check_live_calibration()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
 
@@ -402,6 +455,10 @@ class Core:
     def record_in_progress(self) -> bool:
         """A shot record is open (its lines arrive, or it waits for its frames)."""
         return bool(self.assembly.shots)
+
+    def _record_or_dump_open(self) -> bool:
+        """A close of the port now loses records: a shot record or a missed-shot dump is open."""
+        return self.record_in_progress() or self.dumps.active
 
     def join(self, timeout: float | None = None) -> bool:
         if self._thread is not None:
@@ -467,21 +524,32 @@ class Core:
             self._on_restart(item)
         elif isinstance(item, LinkConnected):
             self.link_port = item.port
-            self.emit(
-                out.LinkStatus(
-                    item.t_ns, True, False, f"Port {item.port} is open.", None, item.port
+            self._reconnect_asked = False
+            if not self.link_silent:  # else "no answer" stays until the controller answers
+                self.emit(
+                    out.LinkStatus(
+                        item.t_ns, True, False, f"Port {item.port} is open.", None, item.port
+                    )
                 )
-            )
         elif isinstance(item, LinkDisconnected):
             self._on_disconnect(item)
         elif isinstance(item, LinkReleased):
             self._on_released(item)
         elif isinstance(item, LinkRefused):
             self.link_ready = False
+            self._reconnect_asked = False  # the client closes the port for the refusal
+            if self.link_silent:  # the controller answered: "no answer" is not correct now
+                self.emit(
+                    out.LinkStatus(item.t_ns, False, False, item.message, None, self.link_port)
+                )
+            self._end_silent()
             self.error("link", item.message)
             self.arm.on_link()
         elif isinstance(item, LinkProblem):
-            self.warn("link", item.text)
+            if self._silent_shown:
+                self._warn_silent(item.text)
+            else:
+                self.warn("link", item.text)
         elif isinstance(item, cmd.EndSession):
             self.end_session()
         elif isinstance(item, cmd.Command):
@@ -494,6 +562,8 @@ class Core:
             self._on_live_message(item)
         elif isinstance(item, LiveFailed):
             self._on_live_failed(item)
+        elif isinstance(item, LiveCalibrationState):
+            self._on_live_calibration_state(item)
         else:
             log.warning("core: unknown input %r", type(item).__name__)
 
@@ -512,6 +582,7 @@ class Core:
             self._preview_mode_after_record()
             self.controls.on_tick()
             self._check_stale(now)
+            self._release_held()
         except Exception as exc:
             log.exception("core: error in the timer tick")
             self.error("core", f"error in the timer tick: {type(exc).__name__}: {exc}")
@@ -566,17 +637,20 @@ class Core:
             )
         )
 
-    def write_task(self, name: str, fn: Callable[[], object]) -> None:
-        """A file write in the storage writer thread, in order with the records."""
-        self._write_task(name, fn)
+    def write_task(self, name: str, fn: Callable[[], object]) -> bool:
+        """A file write in the storage writer thread, in order with the records. False if the
+        writer refused it (closed): then no ``WriteResult`` comes."""
+        return self._write_task(name, fn)
 
-    def _write_task(self, name: str, fn: Callable[[], object]) -> None:
+    def _write_task(self, name: str, fn: Callable[[], object]) -> bool:
         """A file write in the storage writer thread, in order with the records."""
         try:
             self._writer.submit_task(fn, name=name)
+            return True
         except Exception as exc:  # the writer is closed: only a message
             log.error("core: %s not written: %s", name, exc)
             self.emit(out.Message(self.clock.now_ns(), "error", "storage", f"{name}: {exc}"))
+            return False
 
     def _jsonl(self, method: str, *args: Any) -> None:
         """An events.jsonl line with the time of now, written by the storage writer."""
@@ -902,6 +976,9 @@ class Core:
             self.boot = 1
         self.boot_id = hello.boot
         self.link_ready = True
+        # A request that came when the handshake was complete: the client did not close the port.
+        self._reconnect_asked = False
+        self._end_silent()
         self._set_relation(item.relation)
         self._jsonl("controller", "connect", self.boot, dict(hello.raw))
         self.emit(
@@ -927,6 +1004,8 @@ class Core:
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
+        asked, self._reconnect_asked = self._reconnect_asked, False
+        silent = item.no_answer
         self._jsonl("controller", "disconnect", max(self.boot, 1), None)
         if self.link_released:
             # The app closed the port itself for the firmware update: no reconnect text.
@@ -935,7 +1014,27 @@ class Core:
                     item.t_ns, False, False, RELEASED_TEXT, None, self.link_port, released=True
                 )
             )
+        elif silent or (self.link_silent and asked):
+            # The controller does not answer: one status, not one for each new try. The close
+            # that the user asked for does not change it.
+            if not self.link_silent:
+                self.link_silent = True
+                text = f"{NO_ANSWER_TEXT} ({item.reason})"
+                self.emit(
+                    out.LinkStatus(
+                        item.t_ns, False, False, text, None, self.link_port, no_answer=True
+                    )
+                )
+            self._warn_silent(NO_ANSWER_TEXT)
+        elif asked:
+            # The user asked for the close: no warning. The next LinkConnected follows at once.
+            self.emit(
+                out.LinkStatus(
+                    item.t_ns, False, False, RECONNECT_TEXT, None, self.link_port, asked=True
+                )
+            )
         else:
+            self.link_silent = False  # the port itself is gone
             text = f"{DISCONNECT_TEXT} ({item.reason})"
             self.emit(out.LinkStatus(item.t_ns, False, False, text, None, self.link_port))
             self.warn("link", DISCONNECT_TEXT)
@@ -943,6 +1042,19 @@ class Core:
         self.arm.on_link()
         self.tee.on_link()
         self.calibration.on_controller()
+
+    def _warn_silent(self, text: str) -> None:
+        """A warning of the time without an answer: each text one time until ``LinkReady``."""
+        if text in self._silent_shown:
+            log.info("link: again: %s", text)
+            return
+        self._silent_shown.add(text)
+        self.warn("link", text)
+
+    def _end_silent(self) -> None:
+        """The controller answered, or the port is released: the next silence warns again."""
+        self.link_silent = False
+        self._silent_shown.clear()
 
     # ================================================================== firmware update
 
@@ -960,14 +1072,16 @@ class Core:
                 answer(False, True, "The port is not released. Nothing changed.")
                 return
             self.link_released = False
-            if self._resume_link is not None:
-                self._resume_link()
             self.info("link", "The firmware update ended. The app takes the controller port back.")
             answer(False, True, TAKE_BACK_TEXT)
             # The status leaves RELEASED now, also if the controller does not come back.
             self.emit(out.LinkStatus(now, False, False, TAKE_BACK_TEXT, None, port))
             self.arm.publish()
-            self._reconnect("controller")  # the same path as the menu "Connect ... again"
+            # The same path as the menu "Connect ... again" (also after a refused version).
+            # Before resume_port(): the request must not close the connection that it opens.
+            self._reconnect("controller")
+            if self._resume_link is not None:
+                self._resume_link()
             return
         if self.link_released:
             answer(True, False, "The port is released already (a firmware update runs).")
@@ -979,13 +1093,14 @@ class Core:
             reason = "The session ends."
         elif self.arm.armed or self.arm.arm_jobs_out:
             reason = RELEASE_ARMED_TEXT
-        elif self.record_in_progress() or self.dumps.active:
+        elif self._record_or_dump_open():
             reason = RELEASE_RECORD_TEXT
         if reason:
             self.warn("link", f"Port not released: {reason}")
             answer(False, False, reason)
             return
         self.link_released = True
+        self._end_silent()
         self._release_link()  # type: ignore[misc]  # checked above
         self.info("link", RELEASED_TEXT)
         self.arm.publish()
@@ -1188,15 +1303,20 @@ class Core:
             self.error(f"camera_{camera}", ev.text)
 
     def _camera_known(self, camera: CameraId, detail: dict[str, Any]) -> None:
-        """session.json ``cameras``: the identity and the settings at the first connect."""
-        if camera in self._camera_devices:
-            return
-        device = detail.get("device")
-        self._camera_devices[camera] = (
-            CameraDevice(device.get("name"), device.get("path"), device.get("serial"))
-            if isinstance(device, dict)
+        """session.json ``cameras``: the identity and the settings at the first connect. The
+        check of the camera calibration uses the device of each connect (issue #422)."""
+        raw = detail.get("device")
+        device = (
+            CameraDevice(raw.get("name"), raw.get("path"), raw.get("serial"))
+            if isinstance(raw, dict)
             else None
         )
+        changed = self.calibration.keep_device(camera, device)
+        if camera in self._camera_devices:
+            if changed:  # another device than at the connect before
+                self.calibration.on_camera_settings()
+            return
+        self._camera_devices[camera] = device
         self.controls.first_settings(camera, detail.get("settings"))
         self._write_session_cameras()
         self._check_rotations()
@@ -1244,6 +1364,10 @@ class Core:
                 self.message("error", "storage", f"not written: {result.error}")
                 if result.number is not None:  # labels.json of a record
                     self._labels_not_written(result.number, result.error or "")
+            if (moved := movement_task_number(result.name)) is not None:
+                self.calibration.on_movement_written(moved)
+            elif result.name == LIVE_CHECK_TASK:
+                self._check_live_calibration()
             return
         if result.kind == "orphan":
             return  # the writer wrote the orphan_frame or error event
@@ -1285,9 +1409,9 @@ class Core:
             and result.kind == names.SHOT
             and result.number is not None
             and result.path is not None
-            and self._live_analysis_started(result.number, result.path)
         ):
             # The outputs get the record when its analysis.json is on the disk.
+            self._live_record_written(result.number, result.path)
             self.check_disk()
             return
         if result.kind == names.SHOT and result.number is not None:
@@ -1296,22 +1420,61 @@ class Core:
 
     # ------------------------------------------------------------------ live analysis
 
-    def _live_analysis_started(self, number: int, record_dir: Path) -> bool:
-        """Give a finished shot record to the live analysis (issue #90). False if the analysis
-        refused it: then the outputs get the record now (they tell that it has no result)."""
+    def _live_record_written(self, number: int, record_dir: Path) -> None:
+        """A shot record is finished on the disk (issue #90). It goes to the live analysis now,
+        or it waits until its movement check is settled (issue #411, owner decision): the
+        analysis reads ``movement.json`` from the record folder. A record also waits when an
+        earlier record waits: the analysis gets the records in their sequence. A record without
+        a movement check (no session calibration) does not wait."""
+        if self._live_held or self.calibration.movement_pending(number):
+            limit_ns = self.clock.now_ns() + round(LIVE_MOVEMENT_WAIT_S * 1e9)
+            self._live_held[number] = _HeldRecord(record_dir, limit_ns)
+            return
+        self._live_submit(number, record_dir)
+
+    def movement_settled(self, number: int) -> None:
+        """For the calibration manager (core thread): ``movement.json`` of record ``number`` is
+        on the disk, or no file comes."""
+        if number in self._live_held:
+            self._release_held()
+
+    def _release_held(self) -> None:
+        """Give the records that wait to the live analysis, in their sequence, up to the first
+        one that must still wait for its movement check. The timer calls it for the limit."""
+        while self._live_held:
+            number, held = next(iter(self._live_held.items()))
+            pending = self.calibration.movement_pending(number)
+            if pending and self.clock.now_ns() < held.limit_ns:
+                return
+            del self._live_held[number]
+            if pending:
+                self.warn(
+                    "analysis",
+                    f"record {number}: the movement check of the unit did not end in "
+                    f"{LIVE_MOVEMENT_WAIT_S:g} s. The live analysis of this shot does not know "
+                    "if the unit moved.",
+                )
+            self._live_submit(number, held.record_dir)
+
+    def _live_submit(self, number: int, record_dir: Path) -> None:
+        """Give a finished shot record to the live analysis. If the analysis refuses it, the
+        outputs get the record now (they tell that it has no result)."""
         assert self.analysis is not None
+        self._give_camera_state()
         accepted, text = self.analysis.submit(number, record_dir)
         if text is not None:
             self.warn("analysis", text)
-        if not accepted:
-            self._live_open.discard(number)
-            # The user interface must know that no result comes for this record (issue #91).
-            self.emit(
-                out.AnalysisWritten(
-                    self.clock.now_ns(), number, False, None, None, {}, None, None, text or ""
-                )
+        if accepted:
+            self._live_checks_at[number] = self._live_checks
+            return
+        self._live_open.discard(number)
+        # The user interface must know that no result comes for this record (issue #91).
+        self.emit(
+            out.AnalysisWritten(
+                self.clock.now_ns(), number, False, None, None, {}, None, None, text or ""
             )
-        return accepted
+        )
+        self._to_output(number, record_dir)
 
     def _on_analysis_written(self, result: WriteResult) -> None:
         """The writer task of a live result is done: the user interface, then the outputs."""
@@ -1319,7 +1482,14 @@ class Core:
         assert number is not None
         value = result.value
         now = self.clock.now_ns()
+        checks = self._live_checks_at.pop(number, self._live_checks)
         if result.ok and isinstance(value, LiveWrite):
+            if value.calibration is not None:  # before AnalysisWritten: the state of its data
+                self._emit_live_calibration(value.calibration, number)
+                if checks < self._live_checks:
+                    # The calibration changed after the analysis got this record: its state is
+                    # possibly not the state of the next shot. Ask again.
+                    self._check_live_calibration()
             summary = value.summary
             text = f"record {number} analysis ({value.path.name}): {summary.text()}"
             self.emit(
@@ -1344,6 +1514,59 @@ class Core:
                 number, f"the live analysis result was not written: {result.error}"
             )
 
+    def live_calibration_changed(self) -> None:
+        """For the calibration manager (core thread): the camera calibration or the session
+        calibration changed (issue #411). The live analysis tells the calibration of the next
+        shot. It reads session.json: the check starts when the storage writer did the writes
+        that are in its queue now."""
+        if self.analysis is None:
+            return
+        self._give_camera_state()
+        try:
+            self._writer.submit_task(lambda: None, name=LIVE_CHECK_TASK)
+        except Exception as exc:  # the writer is closed: the session ended
+            log.info("core: no check of the live calibration: %s", exc)
+
+    def _check_live_calibration(self) -> None:
+        """Ask the analysis thread for the calibration of the next shot record. The answer is a
+        ``LiveCalibrationState``."""
+        # Some tests give an object without the method in the place of the live analysis.
+        check = getattr(self.analysis, "check_calibration", None)
+        if check is not None:
+            self._live_checks += 1
+            self._give_camera_state()
+            check()
+
+    def _give_camera_state(self) -> None:
+        """Give the live analysis what the core knows about the cameras and the active camera
+        calibration, and what the files do not tell."""
+        give = getattr(self.analysis, "camera_state", None)
+        if give is not None:  # as ``_check_live_calibration``
+            give(self.calibration.live_camera_state())
+
+    def _on_live_calibration_state(self, item: LiveCalibrationState) -> None:
+        self._emit_live_calibration(item.calibration, None)
+
+    def _emit_live_calibration(self, cal: LiveCalibration, number: int | None) -> None:
+        """The event ``LiveCalibrationStatus``, when a field other than the time and the record
+        number differs from the last one: 50 equal shots give one event."""
+        event = out.LiveCalibrationStatus(
+            self.clock.now_ns(),
+            cal.mode,
+            cal.reason_code,
+            cal.text,
+            number,
+            cal.calibration_id,
+            cal.session_calibration_id,
+        )
+        last = self._live_calibration
+        if last is not None and event == dataclasses.replace(
+            last, t_ns=event.t_ns, number=event.number
+        ):
+            return
+        self._live_calibration = event
+        self.emit(event)
+
     def _on_live_message(self, item: LiveMessage) -> None:
         self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
 
@@ -1361,6 +1584,7 @@ class Core:
         )
         self.warn("analysis", text)
         self._live_open.discard(number)
+        self._live_checks_at.pop(number, None)
         self._to_output(number, names.record_path(self.session.folder, number, names.SHOT))
 
     def _to_output(self, number: int, record_dir: Path | None) -> None:
@@ -1812,6 +2036,20 @@ class Core:
             )
         )
 
+    def _surely_not_armed(self) -> bool:
+        """The app does not show an arm or a doubt, and no arm command and no ``stop`` is in the
+        queue or on its way. Usually the controller confirmed that the strobe is not armed.
+        After an arm without a ``state`` record of its end, the end of the arm time plus 2 s is
+        sufficient (firmware rule R5; ``ArmManager.on_tick``)."""
+        arm = self.arm
+        return not (
+            arm.armed
+            or arm.unconfirmed
+            or arm.stop_pending
+            or arm.arm_jobs_out
+            or arm._stops_out > 0  # also a stop whose result a state record gave already
+        )
+
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""
         if target == "controller":
@@ -1827,8 +2065,21 @@ class Core:
                 )
                 return
             if self.link_ready:
-                self.info("link", "The controller is connected. The app does not connect again.")
+                if not self._surely_not_armed():
+                    self.warn("link", RECONNECT_ARMED_TEXT)
+                    return
+                if self._record_or_dump_open():
+                    self.warn("link", RECONNECT_RECORD_TEXT)
+                    return
+                self._reconnect_asked = True
+                # Not ready from now until the next LinkReady: no arm command goes out while
+                # the port closes. The link client also refuses each line from this call on.
+                self.link_ready = False
+                fn(force=True)
+                self.arm.publish()
+                self.info("link", RECONNECT_TEXT)
                 return
+            self._reconnect_asked = True
             fn()
             self.info("link", "The app tries to connect to the controller now.")
         elif target in ("a", "b"):
@@ -1989,6 +2240,12 @@ class Core:
             return
         rule.handle(self, item)
 
+    def _on_end_job(self, done: JobDone) -> None:
+        """The session end: a shot record can still wait for its movement check (issue #411).
+        The results of the other jobs are dropped."""
+        if done.tag == TAG_CAL_SHOT_MOVE:
+            self.calibration.on_job(done)
+
     def _finish_live_analysis(self, limit_s: float) -> None:
         """The session end with the live analysis on (review R1 and R2 of pull request #203).
 
@@ -1996,18 +2253,22 @@ class Core:
         the writer (the last records, also those of ``close_all``) and of the analysis tasks,
         until the writer is idle, no job waits and the inbox is empty, or until ``limit_s``.
         The storage writer gives each result before it decreases ``pending``: thus "idle" with
-        an empty inbox means that no result can come. The shot records without a result are
-        named in one warning.
+        an empty inbox means that no result can come. A shot record that waits for its movement
+        check (issue #411) goes to the analysis here too, when the check is settled or at its
+        time limit. The shot records without a result are named in one warning.
         """
         assert self.analysis is not None
         deadline = time.monotonic() + max(0.0, limit_s)
         has_pending = hasattr(self._writer, "pending")
         while True:
+            self._release_held()  # the time limit: the timer does not run now
             try:
                 item = self.inbox.get(timeout=0.02)
             except queue.Empty:
-                idle = self.analysis.waiting == 0 and (
-                    not has_pending or self._writer.pending == 0  # type: ignore[attr-defined]
+                idle = (
+                    not self._live_held
+                    and self.analysis.waiting == 0
+                    and (not has_pending or self._writer.pending == 0)  # type: ignore[attr-defined]
                 )
                 if idle and self.inbox.empty():
                     break
@@ -2018,6 +2279,7 @@ class Core:
             if time.monotonic() >= deadline:
                 break
         self.analysis.close(0.0)
+        self._live_held.clear()  # the warning names them: they are in _live_open
         if self._live_open:
             numbers = sorted(self._live_open)
             shown = ", ".join(str(n) for n in numbers[:10]) + (", ..." if len(numbers) > 10 else "")
@@ -2249,6 +2511,14 @@ class _OgsMessage:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class _HeldRecord:
+    """A written shot record that waits for its movement check (issue #411)."""
+
+    record_dir: Path
+    limit_ns: int  # app clock: the live analysis gets the record then without the check
+
+
 def _same_folder(a: Path, b: Path) -> bool:
     """True for two paths of the same folder (Windows: no case)."""
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
@@ -2284,6 +2554,11 @@ _END_INPUTS: dict[type, _EndInput] = {
     WriteResult: _EndInput(Core._on_written, _EndStep.CAPTURE, live_only=True),
     LiveMessage: _EndInput(Core._on_live_message, _EndStep.CAPTURE, live_only=True),
     LiveFailed: _EndInput(Core._on_live_failed, _EndStep.CAPTURE, live_only=True),
+    LiveCalibrationState: _EndInput(
+        Core._on_live_calibration_state, _EndStep.CAPTURE, live_only=True
+    ),
+    # Only the movement check of a shot record (issue #411).
+    JobDone: _EndInput(Core._on_end_job, _EndStep.CAPTURE, live_only=True),
 }
 
 
