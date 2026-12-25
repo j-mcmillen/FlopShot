@@ -7,10 +7,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 import test_calibration_calframes as calframes_rig
 import test_tee_core as tee_rig
+from core_rig import S
 from test_calibration_calframes import CAL_PERIOD_S, CalRig
+
+from flopshot.core.calibration import END_LATE
 
 
 def set_delay(monkeypatch: pytest.MonkeyPatch, delay_s: float) -> None:
@@ -57,3 +61,150 @@ def test_a_camera_delay_that_changes(
         assert all(d == pytest.approx(after_ms, abs=0.01) for d in delays)
     frames = list(range(8))
     assert t.solves == [(n, frames, frames) for n in (1, 2, 3, 4)]
+
+
+def one_frame(t: CalRig, cal: int) -> float:
+    """A command that ends after frame 0: one image does not show the delay."""
+    t.run()
+    first = t.start(cal)
+    t.frame(0, first, cal=cal)
+    t.end(1, END_LATE, cal=cal)
+    t.wait(1.1)
+    return first
+
+
+def known(t: CalRig, camera: str = "a") -> float | None:
+    """The camera delay (ms) that the next command starts with."""
+    delay = t.core.tee._cal_known_delay(camera)  # type: ignore[arg-type]
+    return None if delay is None else round(delay / 1e6, 2)
+
+
+def test_an_old_delay_and_one_image_give_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The images came: the message tells the times. The old value is deleted."""
+    set_delay(monkeypatch, 0.070)
+    t = CalRig(tmp_path, monkeypatch)
+    calibrate(t, 1)
+    t.solves.clear()
+    set_delay(monkeypatch, 0.060)
+    next_run(t, 0.1)  # two images: too few to see that the value is old
+    assert known(t) == 70.0
+    feeds = t.w.count("feed")
+    one_frame(t, 2)
+    assert t.w.count("feed") == feeds  # the old value does not give the image to the tee watcher
+    text = "camera A came, but not at the expected time: 60.0 ms after the camera trigger, not 70.0"
+    t.failed(text)
+    assert "no frame of camera" not in t.text()
+    rec = t.calibration_record(2)
+    assert text in rec["cameras"]["a"]["frames"][0]["error"]
+    assert known(t) is None and known(t, "b") is None
+    next_run(t)
+    one_frame(t, 3)
+    t.failed("an image of camera A came, but the camera delay is not known")
+    next_run(t)
+    calibrate(t, 4)
+    assert t.calibration_record(4)["status"] == "ok" and known(t) == 60.0
+
+
+def test_a_delay_that_does_not_agree_with_the_watch_frames_is_old(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored delay is 60 ms, the camera needs 70 ms, and frame 0 is the only frame. The
+    image of the last watch frame comes 61 ms after the trigger of frame 0: with the old value it
+    is at the place of frame 0. It does not go to the solver."""
+    set_delay(monkeypatch, 0.060)
+    t = CalRig(tmp_path, monkeypatch)
+    calibrate(t, 1)
+    t.solves.clear()
+    set_delay(monkeypatch, 0.070)
+    next_run(t)
+    assert known(t) is None
+    t.run()
+    t.frame_i += 1
+    first = t.start(2)
+    for camera in "ab":
+        t.push(camera, t.last_watch_s() + 0.070, np.zeros((100, 160), dtype=np.uint8))
+    t.frame(0, first, cal=2)
+    t.end(1, END_LATE, cal=2)
+    t.wait(1.1)
+    t.failed("the camera delay is not known")
+
+
+def test_a_stored_delay_and_one_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stored value agrees with the watch frames: the one frame can be used."""
+    set_delay(monkeypatch, 0.070)
+    t = CalRig(tmp_path, monkeypatch)
+    calibrate(t, 1)
+    next_run(t)
+    assert known(t) == 70.0
+    one_frame(t, 2)
+    assert t.solves[1:] == [(2, [0], [0])]
+
+
+def test_a_changed_control_deletes_the_delay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only of the camera whose settings changed; also a watch run from before does not count.
+    The next command measures it."""
+    set_delay(monkeypatch, 0.070)
+    t = CalRig(tmp_path, monkeypatch)
+    settings = t.core.controls.settings
+    settings["a"], settings["b"] = {"exposure": -7}, {"exposure": -7}
+    t.core.write_camera_settings()
+    calibrate(t, 1)
+    t.core.write_camera_settings()  # no change
+    assert known(t) == known(t, "b") == 70.0
+    settings["a"] = {"exposure": -8}
+    t.core.write_camera_settings()
+    assert known(t) is None and known(t, "b") == 70.0
+    set_delay(monkeypatch, 0.030)
+    next_run(t)
+    assert known(t) == 30.0
+    settings["a"] = {"exposure": -9}
+    t.core.write_camera_settings()
+    assert known(t) is None
+    calibrate(t, 2)
+    assert t.calibration_record(2)["status"] == "ok"
+    assert known(t) == known(t, "b") == 30.0
+
+
+def test_the_newer_of_the_stored_delays_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delay of the calibration frames, and the delay of the shot records."""
+    set_delay(monkeypatch, 0.070)
+    t = CalRig(tmp_path, monkeypatch)
+    calibrate(t, 1)
+    t.core.tee.runs.clear()
+    now = t.core.now_ns()
+    t.core.tee._delays["a"].append(65 * S // 1000)
+    t.core.tee._shot_delay_ns["a"] = now - 10 * S
+    assert known(t) == 70.0
+    t.core.tee._shot_delay_ns["a"] = now + 1
+    assert known(t) == 65.0
+
+
+def test_the_images_correct_a_wrong_delay_of_the_watch_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delay counts from the start of the frames, but it is 40 ms and the images come after
+    30 ms: no image is in the first window. The image of frame 1 is lost, so the correct value
+    comes with frame 2, when the time limit of frame 0 ended: its image is still in the ring."""
+    t = CalRig(tmp_path, monkeypatch)
+    t.run()
+    first = t.start()
+    cal = t.core.tee._cal
+    assert cal is not None
+    for camera in t.core.tee._delays:
+        cal.delay[camera] = 40e6
+    t.frame(0, first)
+    t.wait(0.3)
+    run = t.cal._run
+    assert run is not None and run.slots[0].closed == {"a", "b"}
+    for k in range(1, 8):
+        t.frame(k, first + k * CAL_PERIOD_S, cameras="" if k == 1 else "ab")
+    t.end()
+    t.wait(1.1)
+    came = [0, *range(2, 8)]
+    assert t.solves == [(1, came, came)]

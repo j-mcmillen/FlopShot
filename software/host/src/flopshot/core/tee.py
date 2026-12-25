@@ -58,7 +58,9 @@ The parts:
   (``on_cal``). It gives the limit for each camera: the camera trigger of frame 0 minus
   ``CAL_MARGIN_NS``, plus the camera delay (as the split before a shot). The next run starts
   after the last calibration frame in the same way. The tee watcher never takes a calibration
-  frame.
+  frame. The images of each command show the camera delay again (``_find_cal_delays``): a value
+  of an earlier command or of the shot records can be old, so it counts only if the images of
+  the command cannot show it (one image).
 - **Each arm** starts with a cleared status and a reset detector (the still time too).
 
 The detector runs in its own job thread (``tee_jobs``): the core thread does no image work.
@@ -75,6 +77,7 @@ import logging
 import math
 import statistics
 import threading
+from bisect import insort
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -200,6 +203,8 @@ CAL_MAX_DELAY_NS = 235_000_000
 #: A watch run gives the camera delay for the calibration frames from this many images on (one
 #: image can arrive late).
 CAL_MIN_IMAGES = 4
+#: The limits of the calibration frames change when the measured camera delay changes by this.
+CAL_DELAY_STEP_NS = 500_000
 #: ``radar_post_ms`` and ``lockout_ms`` if the settings do not give them (firmware defaults).
 DEFAULT_RADAR_POST_MS = 100
 DEFAULT_LOCKOUT_MS = 500
@@ -326,6 +331,7 @@ class CalCommand:
     """The calibration frames of one ``calframes`` command (``TeeManager.on_cal``)."""
 
     boot_id: int | None
+    number: int | None  # the field ``cal``
     start_us: int  # the planned camera trigger of frame 0
     before: WatchRun | None  # the watch run before the frames
     after: WatchRun | None = None  # the first watch run after them
@@ -334,6 +340,20 @@ class CalCommand:
     #: The camera delay (ns) of each camera. No entry: not known yet; then nobody takes a
     #: frame that can be a watch frame or a calibration frame.
     delay: dict[CameraId, float] = field(default_factory=dict)
+    #: A camera delay that can be old (an earlier command, the shot records): only for a command
+    #: whose images do not show the delay.
+    stored: dict[CameraId, float] = field(default_factory=dict)
+    #: The cameras with the stored delay in ``delay``: the watch runs keep the limits of a delay
+    #: that is not known, so that an old value never gives a calibration frame to them.
+    not_sure: set[CameraId] = field(default_factory=set)
+    ended: bool = False  # the ``cal`` end record came
+    #: The times of the images that can show the camera delay, also of those that a part took;
+    #: of these, the images that the tee watcher took; the search in the ring continues here.
+    images: dict[CameraId, list[int]] = field(default_factory=dict)
+    watch: dict[CameraId, set[int]] = field(default_factory=dict)
+    search_ns: dict[CameraId, int] = field(default_factory=dict)
+    #: The numbers of triggers and images of the last ``common_delay``.
+    tried: dict[CameraId, tuple[int, int]] = field(default_factory=dict)
     #: ``split_ns`` of the run before, from an earlier shot or command.
     split_ns: dict[CameraId, int] = field(default_factory=dict)
     #: The first frame time of the calibration frames, and of the watch frames after them.
@@ -435,11 +455,16 @@ class TeeManager:
         self._next_run_id = 0
         self._last_shot: Shot | None = None
 
-        # The calibration frames (``on_cal``): the last command, the camera delay that the
-        # frames of a command showed, and the time when each camera connected.
+        # The calibration frames (``on_cal``): the last command; the camera delay that the
+        # frames of a command showed, and when; the time of the last shot record with a delay,
+        # and the number of samples in ``_delays`` that count (no entry: each one). A watch run
+        # counts only if it started after the camera connected and after the last change of its
+        # controls (``_delay_from_ns``).
         self._cal: CalCommand | None = None
-        self._cal_measured: dict[CameraId, float] = {}
-        self._connected_ns: dict[CameraId, int] = {}
+        self._cal_measured: dict[CameraId, tuple[float, int]] = {}
+        self._shot_delay_ns: dict[CameraId, int] = {}
+        self._shot_delays: dict[CameraId, int] = {}
+        self._delay_from_ns: dict[CameraId, int] = {}
 
         # The detector results.
         self.status: TeeStatus | None = None
@@ -969,13 +994,13 @@ class TeeManager:
     def on_cal(self, t_ns: int, rec: Cal | CalFrame) -> None:
         """The calibration frames (protocol 6): the limits between them and the watch frames.
 
-        A limit needs the camera delay. If ``_cal_known_delay`` does not know it, the tee
+        A limit needs the camera delay. If no watch run gives it (``_cal_run_delay``), the tee
         watcher takes only the frames before the camera trigger of frame 0, and the frames
         after it wait in the ring until two calibration frames show the delay
         (``_find_cal_delays``)."""
         cal = self._cal
         if isinstance(rec, CalFrame):
-            if cal is not None and rec.camera_us is not None:
+            if cal is not None and rec.cal == cal.number and rec.camera_us is not None:
                 cal.triggers_us.append(rec.camera_us)
             self.collect()
             return
@@ -983,49 +1008,103 @@ class TeeManager:
         if rec.ev == "start" and rec.start_us is not None:
             self._close_runs(t_ns, hold=True)  # no watch frame comes during the frames
             self.watch = False
-            self._cal = cal = CalCommand(self.core.boot_id, rec.start_us, run)
+            self._cal = cal = CalCommand(self.core.boot_id, rec.cal, rec.start_us, run)
             if run is not None:
                 cal.split_ns = dict(run.split_ns)
             for camera in CAMERA_IDS:
-                delay = self._cal_known_delay(camera)
+                delay = self._cal_run_delay(camera)
+                stored = self._cal_stored_delay(camera)
                 if delay is not None:
                     cal.delay[camera] = delay
+                elif stored is not None:
+                    cal.stored[camera] = stored
                 self._cal_limit(cal, camera)
+        elif rec.ev == "end" and cal is not None and rec.cal == cal.number:
+            cal.ended = True
         if run is not None and run.hold:
             run.resolved = True  # also an end without a start: the frames are watch frames
         self.collect()
 
     def _cal_known_delay(self, camera: CameraId) -> float | None:
-        """The complete camera delay if this session measured it without a doubt, else None:
-        the newest watch run with images of the camera, else the last calibration frames, else
-        the shot records. A run counts only if its first image came less than one period after
-        its frame 0: else the image of frame 0 can be lost, or the delay is longer than a
-        period, and the whole periods are not known. The value of session.json and of the index
-        test do not count: they can be wrong by whole periods."""
-        since = self._connected_ns.get(camera, 0)
+        """The complete camera delay if this session measured it, else None: the newest watch
+        run with images of the camera, else the last calibration frames or the shot records.
+        The value of session.json and of the index test do not count: they can be wrong by
+        whole periods."""
+        delay = self._cal_run_delay(camera)
+        return self._cal_stored_delay(camera) if delay is None else delay
+
+    def _cal_newest_run(self, camera: CameraId) -> WatchRun | None:
+        """The newest watch run with images of the camera, since it connected and since the last
+        change of its controls."""
+        since = self._delay_from_ns.get(camera, 0)
         for run in reversed(self.runs):
-            start, first = self._run_start(run), run.first_ns.get(camera)
-            if first is None or start is None or first < since:
-                continue
-            if len(run.times[camera]) >= CAL_MIN_IMAGES and 0 <= first - start < run.period_ns:
-                return max(0.0, camera_delay(run.delay[camera], first - start, run.period_ns))
-            break
+            first = run.first_ns.get(camera)
+            if first is not None and first >= since and self._run_start(run) is not None:
+                return run
+        return None
+
+    def _cal_run_delay(self, camera: CameraId) -> float | None:
+        """The complete camera delay of the newest watch run. A run counts only if its first
+        image came less than one period after its frame 0: else the image of frame 0 can be
+        lost, or the delay is longer than a period, and the whole periods are not known. A run
+        before the calibration frames that showed the delay does not count: they are newer."""
+        run = self._cal_newest_run(camera)
+        start = None if run is None else self._run_start(run)
+        if run is None or start is None:
+            return None
+        if camera in self._cal_measured and run.last_ns[camera] < self._cal_measured[camera][1]:
+            return None
+        first = run.first_ns[camera]
+        if len(run.times[camera]) >= CAL_MIN_IMAGES and 0 <= first - start < run.period_ns:
+            return max(0.0, camera_delay(run.delay[camera], first - start, run.period_ns))
+        return None
+
+    def _cal_stored_delay(self, camera: CameraId) -> float | None:
+        """The camera delay of the last calibration frames or of the shot records, the newer
+        one. It can be old. The newest watch run gives the delay less an unknown number of whole
+        periods: a value that does not agree with it is old, and does not count."""
+        values: list[tuple[int, float]] = []
         if camera in self._cal_measured:
-            return self._cal_measured[camera]
-        samples = self._delays[camera]
-        return float(statistics.median(samples)) if samples else None
+            delay, t_ns = self._cal_measured[camera]
+            values.append((t_ns, delay))
+        samples = list(self._delays[camera])
+        samples = samples[max(0, len(samples) - self._shot_delays.get(camera, len(samples))) :]
+        if samples:
+            t_ns = self._shot_delay_ns.get(camera, 0)
+            values.append((t_ns, float(statistics.median(samples))))
+        run = self._cal_newest_run(camera)
+        for t_ns, delay in sorted(values, reverse=True):
+            if run is None or len(run.times[camera]) < CAL_MIN_IMAGES or run.last_ns[camera] < t_ns:
+                return delay
+            p = run.period_ns
+            if abs((delay - run.delay[camera] + p / 2) % p - p / 2) <= CAL_MARGIN_NS:
+                return delay
+        return None
+
+    def forget_cal_delay(self, camera: CameraId) -> None:
+        """The delay of the calibration frames and of the shot records up to now can be old."""
+        self._cal_measured.pop(camera, None)
+        self._shot_delays[camera] = 0
+
+    def on_camera_controls(self, camera: CameraId) -> None:
+        """The settings of a camera changed (for example the exposure): its delay can be another
+        one now. The watch runs that started before do not give it for calibration frames."""
+        self.forget_cal_delay(camera)
+        self._delay_from_ns[camera] = self.core.now_ns()
 
     def _cal_limit(self, cal: CalCommand, camera: CameraId) -> None:
         """The limits of the calibration frames of a camera for the watch runs around them."""
         relation = self.core.relation(cal.boot_id)
         if relation is None:
             return
-        delay = cal.delay.get(camera)
-        limit = relation.to_app_ns(cal.start_us) - CAL_MARGIN_NS + round(delay or 0.0)
+        delay, sure = cal.delay.get(camera), camera not in cal.not_sure
+        start = relation.to_app_ns(cal.start_us) - CAL_MARGIN_NS
+        limit = start + round(delay or 0.0)
         run = cal.before
         if run is not None:
-            run.split_ns[camera] = min(limit, cal.split_ns.get(camera, limit))
-            if delay is not None:
+            split = limit if sure else start
+            run.split_ns[camera] = min(split, cal.split_ns.get(camera, split))
+            if delay is not None and sure:
                 run.delay.setdefault(camera, delay)
         if delay is not None:
             cal.from_ns[camera] = limit
@@ -1038,31 +1117,74 @@ class TeeManager:
             return
         # The middle between the last calibration frame and frame 0 of the run.
         middle = relation.to_app_ns((last + run.start_us) // 2) + round(delay)
-        run.from_ns[camera] = cal.until_ns[camera] = middle
+        cal.until_ns[camera] = middle
+        latest = relation.to_app_ns(last) + CAL_MAX_DELAY_NS
+        run.from_ns[camera] = middle if sure else latest
         run.cursor.pop(camera, None)  # the limit can be earlier than before
 
     def _find_cal_delays(self) -> None:
-        """The camera delays that were not known: from the calibration frames themselves
-        (``common_delay``). The frames stay in the ring."""
+        """The camera delays from the calibration frames themselves (``common_delay``), for each
+        command, also if a delay is known: it can be old. The frames stay in the ring. A stored
+        delay counts only when the images did not show the delay up to the end."""
         cal = self._cal
-        if cal is None or len(cal.triggers_us) < 2 or len(cal.delay) == len(CAMERA_IDS):
+        if cal is None or not cal.triggers_us:
             return
         relation = self.core.relation(cal.boot_id)
         if relation is None:
             return
+        now = self.core.now_ns()
         triggers = [relation.to_app_ns(us) for us in cal.triggers_us]
+        end = triggers[-1] + CAL_MAX_DELAY_NS
         for camera in CAMERA_IDS:
-            if camera in cal.delay:
-                continue
-            images: list[int] = []
-            t, end = triggers[0], triggers[-1] + CAL_MAX_DELAY_NS
+            t = cal.search_ns.get(camera, triggers[0])
             while (frame := self.core.frames.first_between(camera, t, end)) is not None:
-                images.append(frame.t_ns)
+                self._cal_saw(cal, camera, frame.t_ns)
                 t = frame.t_ns + 1
-            delay = common_delay(triggers, images)
-            if delay is not None:
-                cal.delay[camera] = self._cal_measured[camera] = delay
-                self._cal_limit(cal, camera)
+            cal.search_ns[camera] = t
+            images = cal.images.get(camera, [])
+            size = len(triggers), len(images)
+            if cal.tried.get(camera) != size:
+                cal.tried[camera] = size
+                delay = common_delay(triggers, images)
+                if delay is not None:
+                    self._cal_measured[camera] = delay, now
+                    if camera in cal.not_sure:
+                        cal.not_sure.discard(camera)
+                        del cal.delay[camera]  # the limits of the watch runs change too
+                    self._set_cal_delay(cal, camera, delay)
+            if camera in cal.delay or camera not in cal.stored:
+                continue
+            # One image cannot show the delay. With more frames, the last image can still come.
+            wait = end + round(self.core.config.frame_delivery_margin_s * S_NS)
+            if (cal.ended or cal.after is not None) and (len(triggers) < 2 or now >= wait):
+                cal.not_sure.add(camera)
+                self._set_cal_delay(cal, camera, cal.stored[camera])
+
+    def _set_cal_delay(self, cal: CalCommand, camera: CameraId, delay: float) -> None:
+        old = cal.delay.get(camera)
+        if old is None or abs(delay - old) >= CAL_DELAY_STEP_NS:
+            cal.delay[camera] = delay
+            self._cal_limit(cal, camera)
+
+    @staticmethod
+    def _cal_saw(cal: CalCommand, camera: CameraId, t_ns: int) -> None:
+        images = cal.images.setdefault(camera, [])
+        if t_ns not in images:
+            insort(images, t_ns)
+
+    def cal_images(self, camera: CameraId) -> list[int]:
+        """The times of the images of a camera after the camera trigger of the first calibration
+        frame of the last command, without the watch frames that the tee watcher took."""
+        cal = self._cal
+        if cal is None:
+            return []
+        watch = cal.watch.get(camera, set())
+        return [t for t in cal.images.get(camera, []) if t not in watch]
+
+    def on_cal_image(self, camera: CameraId, t_ns: int) -> None:
+        """The session calibration took this image from the ring: it still shows the delay."""
+        if self._cal is not None:
+            self._cal_saw(self._cal, camera, t_ns)
 
     def _after_cal(self, run: WatchRun) -> None:
         """The first watch run after calibration frames: where its frames start."""
@@ -1218,6 +1340,9 @@ class TeeManager:
                 delay = fr.frame_delay_ms
                 if fr.status == "ok" and isinstance(delay, int | float) and 0 <= delay < 1000:
                     self._delays[camera].append(round(delay * 1e6))
+                    self._shot_delay_ns[camera] = self.core.now_ns()
+                    if camera in self._shot_delays:
+                        self._shot_delays[camera] += 1
         self._write_delays()
 
     def _write_delays(self) -> None:
@@ -1322,8 +1447,7 @@ class TeeManager:
         saved delay counts only at the first connect, and only for the same camera."""
         self._delays[camera].clear()
         self._learned.pop(camera, None)
-        self._cal_measured.pop(camera, None)
-        self._connected_ns[camera] = self.core.now_ns()
+        self.on_camera_controls(camera)
         if camera in self._connected_once:
             self._saved.pop(camera, None)  # review N7: a reconnect forgets the saved delay
         self._connected_once.add(camera)
@@ -1495,6 +1619,8 @@ class TeeManager:
                     lo = frame.t_ns + 1
                     if taken is None:
                         continue
+                    if self._cal is not None and taken.t_ns in self._cal.images.get(camera, ()):
+                        self._cal.watch.setdefault(camera, set()).add(taken.t_ns)
                     run.last_ns[camera] = taken.t_ns
                     run.first_ns.setdefault(camera, taken.t_ns)
                     run.times.setdefault(camera, deque(maxlen=PHASE_FRAMES)).append(taken.t_ns)

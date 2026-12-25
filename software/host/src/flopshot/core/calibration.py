@@ -64,7 +64,7 @@ from flopshot.core.arm import NOT_SENT_ERRORS
 from flopshot.core.clock import delay_ms
 from flopshot.core.jobs import JobDone
 from flopshot.core.shots import link_lines
-from flopshot.core.tee import CAL_MARGIN_NS, common_delay
+from flopshot.core.tee import CAL_MARGIN_NS, CAL_MAX_DELAY_NS, common_delay
 from flopshot.link.client import Reply
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Cal, CalFrame, Watch
@@ -177,14 +177,17 @@ class _FrameSlot:
     closed: set[CameraId] = field(default_factory=set)  # no frame came in the time limit
     #: The cameras whose image is possibly not of this camera trigger, and why.
     wrong: dict[CameraId, str] = field(default_factory=dict)
+    #: The cameras whose image came, but at a time where it cannot be used.
+    absent: dict[CameraId, str] = field(default_factory=dict)
 
     def problem(self) -> str:
         """Why the pair cannot be used (empty: it can)."""
         if self.rec.flash_error or not self.rec.flash_us:
             return f"Frame {self.rec.frame}: {self.rec.flash_error or 'no calibration flash.'}"
-        missing = [c.upper() for c in CAMERA_IDS if c not in self.frames]
+        missing = [c for c in CAMERA_IDS if c not in self.frames]
         if missing:
-            return f"Frame {self.rec.frame}: no frame of camera {missing[0]}."
+            text = f"no frame of camera {missing[0].upper()}."
+            return f"Frame {self.rec.frame}: {self.absent.get(missing[0], text)}"
         return next((f"Frame {self.rec.frame}: {text}" for text in self.wrong.values()), "")
 
 
@@ -213,6 +216,8 @@ class _FrameRun:
     end: Cal | None = None
     settle_ns: int = 0
     exposure_warned: bool = False
+    #: The camera delay (ns) that the windows of the frames used.
+    delay: dict[CameraId, float] = field(default_factory=dict)
 
     @property
     def collected(self) -> bool:
@@ -299,6 +304,9 @@ class CalibrationManager:
         #: The device of the last connect of each camera (issue #422). Another device can
         #: connect during a session; ``session.json`` keeps the device of the first connect.
         self._devices: dict[str, CameraDevice | None] = {}
+        # The settings of each camera at the last ``on_camera_settings``: a change (for example of
+        # the exposure) can change the camera delay.
+        self._controls: dict[str, dict[str, Any] | None] = {}
         #: The calibration is not used yet: the first camera is on the USB port of the other
         #: camera, and the check waits for the second camera (``_link_if_checked``).
         self.camera_waiting = False
@@ -672,6 +680,10 @@ class CalibrationManager:
         check of the rotation and of the cameras again. A new problem gives a warning; the
         session is linked to the calibration when the check passes."""
         before, waited = self.camera_problem, self.camera_waiting
+        for camera, settings in self.core._camera_settings.items():
+            if camera in self._controls and self._controls[camera] != settings:
+                self.core.tee.on_camera_controls(camera)
+            self._controls[camera] = None if settings is None else dict(settings)
         self.check_cameras()
         if self.camera_problem and self.camera_problem != before:
             self.core.warn("calibration", self._problem_warning())
@@ -1321,6 +1333,14 @@ class CalibrationManager:
         if relation is None:
             return
         margin = round(self.core.config.frame_delivery_margin_s * 1e9)
+        for camera in CAMERA_IDS:
+            known = self.core.tee.cal_delay(camera)
+            if known is not None and run.delay.get(camera) != known:
+                # The images of the command showed another delay: the windows move, and an image
+                # that did not come in the old window is possibly in the new one.
+                run.delay[camera] = known
+                for slot in run.slots.values():
+                    slot.closed.discard(camera)
         for index in sorted(run.slots):
             slot = run.slots[index]
             if slot.rec.camera_us is None:
@@ -1339,6 +1359,7 @@ class CalibrationManager:
                     frame = self.core.frames.take_first_between(camera, start, end - 1)
                 if frame is not None:
                     slot.frames[camera] = frame
+                    self.core.tee.on_cal_image(camera, frame.t_ns)
                     self._frame_sizes[camera] = (frame.width, frame.height)
                 elif now >= end + margin:
                     slot.closed.add(camera)
@@ -1361,6 +1382,7 @@ class CalibrationManager:
         for camera in CAMERA_IDS if relation is not None and run.slots else ():
             assert relation is not None
             name = f"camera {camera.upper()}"
+            self._images_not_used(run, camera, relation)
             if self.core.tee.cal_delay(camera) is None:
                 problems.append(
                     f"The time from the camera trigger to the image of {name} is not known, so "
@@ -1389,6 +1411,29 @@ class CalibrationManager:
                         run.slots[index].wrong[camera] = text
         return problems
 
+    def _images_not_used(self, run: _FrameRun, camera: CameraId, relation: ClockRelation) -> None:
+        """The frames without an image of a camera, although an image came after their camera
+        trigger: the message tells the time, not "no frame"."""
+        used = {s.frames[camera].t_ns for s in run.slots.values() if camera in s.frames}
+        images = [t for t in self.core.tee.cal_images(camera) if t not in used]
+        delay = self.core.tee.cal_delay(camera)
+        for slot in run.slots.values():
+            if camera in slot.frames or slot.rec.camera_us is None:
+                continue
+            trigger = relation.to_app_ns(slot.rec.camera_us)
+            came = [t for t in images if trigger <= t < trigger + CAL_MAX_DELAY_NS]
+            if not came:
+                continue
+            text = f"an image of camera {camera.upper()} came"
+            if delay is None:
+                slot.absent[camera] = f"{text}, but the camera delay is not known."
+            else:
+                near = min(came, key=lambda t: abs(t - trigger - delay)) - trigger
+                slot.absent[camera] = (
+                    f"{text}, but not at the expected time: {near / 1e6:.1f} ms after the camera "
+                    f"trigger, not {delay / 1e6:.1f} ms."
+                )
+
     def _end_frame_run(self, run: _FrameRun, reason: str, *, solve: bool) -> None:
         """The end in each case: the calibration record, and the solve job if ``solve`` and one
         pair or more can be used. ``reason``: why it ended early (empty: it did not)."""
@@ -1397,6 +1442,10 @@ class CalibrationManager:
         problems = [reason] if reason else []
         if solve:
             problems += self._check_times(run)
+            for camera in CAMERA_IDS:
+                if run.slots and not any(camera in s.frames for s in run.slots.values()):
+                    # No image with it: it can be old. The next command measures it again.
+                    self.core.tee.forget_cal_delay(camera)
         used = [s for _, s in sorted(run.slots.items()) if not s.problem()]
         if solve and len(used) < CAL_FRAMES:
             problems.append(f"{len(used)} of {CAL_FRAMES} calibration frames can be used.")
@@ -1476,7 +1525,9 @@ class CalibrationManager:
                 trigger_us=us,
                 trigger_utc=None if trigger_ns is None else self.core.utc_text(trigger_ns),
                 flash_us=list(slot.rec.flash_us),
-                error="no frame in the time limit" if frame is None else None,
+                error=None
+                if frame is not None
+                else slot.absent.get(camera, "no frame in the time limit").rstrip("."),
             )
             if frame is not None:
                 record.encoding, record.image = frame.encoding, frame.payload
