@@ -323,6 +323,7 @@ _TOP_SHOWN = {
     "pictures",
     "settings",
     "capture",
+    "devices",
 }
 _LENS_SHOWN = {
     "fx_px",
@@ -394,6 +395,8 @@ def _extra_lines(prefix: str, doc: Mapping[str, Any], shown: set[str]) -> list[s
 def report_text(result: Any) -> str:
     """The result in plain text for the console. Each reason with its code; each quality
     number of the result file, also the numbers that this module does not know by name."""
+    from flopshot.calibration.devices import device_text
+
     doc = result.json()
     lines = [f"calibration {doc['calibration_id']}: {result.status.upper()}"]
     lines.append(
@@ -405,6 +408,8 @@ def report_text(result: Any) -> str:
     lines.append(
         "rotation " + ", ".join(f"{c.upper()} {v}" for c, v in sorted(result.rotation.items()))
     )
+    devices = result.devices or {}
+    lines += [f"camera {c.upper()}: {device_text(devices.get(c))}" for c in CAMS]
     for cam, lens in sorted(result.cameras.items()):
         s = lens.sigma
         lines.append(
@@ -527,6 +532,7 @@ def _solve_and_write(
     args: argparse.Namespace,
     out: Path,
     capture: Mapping[str, Any],
+    devices: Mapping[str, Any],
 ) -> int:
     from flopshot.calibration.result import write_calibration
     from flopshot.calibration.solve import calibrate_images
@@ -551,6 +557,7 @@ def _solve_and_write(
         settings=settings_from_args(args),
         exclude=args.exclude,
         capture=capture,
+        devices=devices,
         jackknife=not args.no_uncertainty,
     )
     path = write_calibration(result, out, name_by_identifier=True)
@@ -584,7 +591,7 @@ def _read_pictures(folder: Path) -> list[Any]:
 
 def cmd_solve(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     from flopshot.calibration.board import BoardSpec
-    from flopshot.calibration.capture import read_capture_info
+    from flopshot.calibration.capture import capture_devices, read_capture_info
 
     folder: Path = args.folder
     if not folder.is_dir():
@@ -615,6 +622,7 @@ def cmd_solve(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         args=args,
         out=args.out or folder,
         capture=capture,
+        devices=capture_devices(info),
     )
 
 
@@ -657,10 +665,12 @@ def cmd_capture(
     from flopshot.calibration.capture import (
         CaptureSession,
         PictureFolder,
+        capture_devices,
         capture_info,
         read_capture_info,
         run_capture,
     )
+    from flopshot.cameras.identity import camera_identity
     from flopshot.cameras.service import CameraService, ServiceConfig
 
     folder: Path = args.folder
@@ -712,7 +722,7 @@ def cmd_capture(
                 last["line"] = line
                 print(line, flush=True)
 
-        # The folder needs the camera settings: open it after the first frames.
+        # The folder needs the camera settings and the identities: open it after the first frames.
         folder_holder: dict[str, PictureFolder] = {}
 
         def latest_of(c: str) -> Any:
@@ -730,6 +740,7 @@ def cmd_capture(
                             rotations,
                             optics,
                             {k: s.settings() for k, s in services.items()},
+                            devices={k: camera_identity(s.identity()) for k, s in services.items()},
                         ),
                     )
                     session.folder = folder_holder["f"]
@@ -778,6 +789,7 @@ def cmd_capture(
         args=args,
         out=args.out or folder,
         capture=capture,
+        devices=capture_devices(info),
     )
 
 

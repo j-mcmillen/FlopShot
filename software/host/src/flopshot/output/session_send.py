@@ -98,6 +98,7 @@ from flopshot.output.opengolfsim import (
     DEFAULT_PORT,
     OpenGolfSimOutput,
     OpenGolfSimShot,
+    ShotRefused,
     validate_endpoint,
 )
 from flopshot.output.shotvalues import (
@@ -613,30 +614,6 @@ def _send_line(plan: _Plan, rules: SendRules) -> RecordLine:
     )
 
 
-#: The subclasses of ``ConnectionError`` that the socket gives: a connection that failed.
-_SOCKET_CONNECTION_ERRORS = (
-    ConnectionRefusedError,
-    ConnectionResetError,
-    ConnectionAbortedError,
-    BrokenPipeError,
-)
-
-
-def is_refusal(exc: BaseException) -> bool:
-    """True if ``exc`` from ``OpenGolfSimOutput.send_now`` is an answer of OpenGolfSim that
-    refuses the shot (``Code`` or ``status`` 400 or more), not a connection that failed.
-
-    The OpenGolfSim output gives a ``ConnectionError`` with a text and no ``errno`` for the
-    refusal. The socket gives a subclass of ``ConnectionError`` with an ``errno`` (refused,
-    reset, aborted, broken pipe). A subclass of ``ConnectionError`` without ``errno`` that is
-    not one of the socket classes counts as a refusal too."""
-    return (
-        isinstance(exc, ConnectionError)
-        and not isinstance(exc, _SOCKET_CONNECTION_ERRORS)
-        and exc.errno is None
-    )
-
-
 def _send(output: OpenGolfSimOutput, line: RecordLine) -> bool:
     """Send the shot of ``line`` and put the outcome into it. False if the connection failed
     (not: an answer of OpenGolfSim that refuses the shot, or an answer that is not
@@ -654,11 +631,12 @@ def _send(output: OpenGolfSimOutput, line: RecordLine) -> bool:
             f"first; {line.text}"
         )
         return True
+    except ShotRefused as exc:
+        line.outcome = NOT_SENT
+        line.text = f"OpenGolfSim refused the shot: {exc}; {line.text}"
+        return True
     except Exception as exc:  # one record must not stop the run
         line.outcome = NOT_SENT
-        if is_refusal(exc):
-            line.text = f"OpenGolfSim refused the shot: {exc}; {line.text}"
-            return True
         line.text = f"send failed: {exc}; {line.text}"
         return False
     if response is None:

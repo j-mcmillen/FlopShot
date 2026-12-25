@@ -46,6 +46,10 @@ class SimFaults:
     rate_bytes_per_s: float = 0.0
     #: Extra time before the ack of a command (first word), e.g. ``{"get": 0.3}``.
     ack_delay_s: dict[str, float] = field(default_factory=dict)
+    #: The controller does not answer: no line goes to the client, and the socket stays open.
+    #: The lines are lost, not kept. The controller still executes the commands that it
+    #: receives: only the answers are lost. A restart of the controller does not change it.
+    silent: bool = False
     seed: int = 1
 
 
@@ -56,8 +60,9 @@ class SimOutput:
         self.faults = faults
         self._rng = random.Random(faults.seed)
         self._cond = threading.Condition()
-        self._main: deque[tuple[str, str]] = deque()
-        self._dump: deque[tuple[str, str]] = deque()
+        # Line, kind, and True if the line is lost because it was made while silent.
+        self._main: deque[tuple[str, str, bool]] = deque()
+        self._dump: deque[tuple[str, str, bool]] = deque()
         self._sock: socket.socket | None = None
         self._counts: dict[str, int] = {}
         self._stop = False
@@ -88,7 +93,7 @@ class SimOutput:
     def send(self, line: str, kind: str) -> None:
         """Queue a line. ``kind`` is the record type or ``"text"``."""
         with self._cond:
-            self._main.append((line, kind))
+            self._main.append((line, kind, self.faults.silent))
             self._cond.notify_all()
 
     def send_dump(self, line: str, kind: str, cancel: Callable[[], bool]) -> bool:
@@ -100,7 +105,7 @@ class SimOutput:
                 self._cond.wait(0.05)
             if cancel():
                 return False
-            self._dump.append((line, kind))
+            self._dump.append((line, kind, self.faults.silent))
             self._cond.notify_all()
             return True
 
@@ -130,16 +135,18 @@ class SimOutput:
                     self._cond.wait()
                 if self._stop:
                     return
-                line, kind = self._main.popleft() if self._main else self._dump.popleft()
+                line, kind, lost = self._main.popleft() if self._main else self._dump.popleft()
                 self._cond.notify_all()
                 sock = self._sock
-            self._send_one(sock, line, kind)
+            self._send_one(sock, line, kind, lost)
 
-    def _send_one(self, sock: socket.socket | None, line: str, kind: str) -> None:
+    def _send_one(self, sock: socket.socket | None, line: str, kind: str, lost: bool) -> None:
         f = self.faults
         n = self._counts[kind] = self._counts.get(kind, 0) + 1
         if (
-            n in f.drop_nth.get(kind, ())
+            lost  # made while silent: it does not go out, also if silent is False now
+            or f.silent
+            or n in f.drop_nth.get(kind, ())
             or (f.drop_probability > 0 and self._rng.random() < f.drop_probability)
             or (f.drop_filter is not None and f.drop_filter(kind, line))
         ):
