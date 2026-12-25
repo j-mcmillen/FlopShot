@@ -11,7 +11,7 @@
 The other windows (settings, setup preview) get the ``AppProxy`` ("app_proxy"): they use
 ``command``, ``latest_frame``, ``camera_settings``, ``camera_status``, ``now_ns``, the
 read-only ``params``, ``session``, ``arm_state``, ``link_status``, ``tee_event`` and
-``tee_watch``, the
+``tee_watch``, ``mode``, ``reference_settings``, the
 ``remembered_tee_watch`` and the signals of ``events``. Keep these names stable. The proxy
 gives no access to the ``CaptureApp`` object itself: the UI reaches the core only through
 ``command`` and the read-only accessors (safety scan in test_core_safety.py).
@@ -137,6 +137,11 @@ class UiEvents(QObject):
     # (issue #91: the shot data row of the main window; issue #92: the shot browser).
     analysis_written = Signal(object)
     calibration_status = Signal(object)
+    # Capture mode, OpenGolfSim mode and the reference data (issue #140).
+    mode_changed = Signal(object)
+    reference_settings_changed = Signal(object)
+    reference_changed = Signal(object)
+    reference_count = Signal(object)
 
 
 #: The class name of each item and its signal. The names of the contract (core/outputs.py);
@@ -168,6 +173,10 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "ControllerReleased": "controller_released",
     "AnalysisWritten": "analysis_written",
     "CalibrationStatusEvent": "calibration_status",
+    "ModeChanged": "mode_changed",
+    "ReferenceSettingsChanged": "reference_settings_changed",
+    "ReferenceChanged": "reference_changed",
+    "ReferenceCount": "reference_count",
 }
 
 
@@ -198,6 +207,8 @@ class AppProxy(QObject):
         self._tee_event: Any = None
         self._tee_watch: Any = None
         self._calibration_status: Any = None
+        self._mode: str | None = None
+        self._reference_settings: Any = None
         #: The last ``SetTeeWatch`` that this proxy sent and the app clock time until which a
         #: ``TeeEvent`` with other settings is taken as older than it.
         self._tee_watch_sent: tuple[Any, int] | None = None
@@ -264,6 +275,21 @@ class AppProxy(QObject):
         return self._calibration_status
 
     @property
+    def mode(self) -> str | None:
+        """The mode of the session, ``"capture"`` or ``"opengolfsim"`` (design 10.3). None
+        without a session."""
+        if self._app is None:
+            return None
+        return self._mode or getattr(self.params, "mode", None) or "capture"
+
+    @property
+    def reference_settings(self) -> Any:
+        """The ``ReferenceSettings`` of the session, or None without a session."""
+        if self._app is None:
+            return None
+        return self._reference_settings or getattr(self.params, "reference", None)
+
+    @property
     def tee_watch(self) -> Any:
         """The tee watcher settings of this session, or None (the core default: the tee
         watcher is off): the last ``SetTeeWatch`` that the proxy sent to the core, or the
@@ -309,6 +335,8 @@ class AppProxy(QObject):
         self._tee_watch = None
         self._tee_watch_sent = None
         self._calibration_status = None
+        self._mode = None
+        self._reference_settings = None
         self._state = "starting"
         try:
             app = self._factory(params, [self.queue.put])
@@ -447,6 +475,10 @@ class AppProxy(QObject):
             self._take_tee_watch(item)
         elif type(item).__name__ == "CalibrationStatusEvent":
             self._calibration_status = item
+        elif type(item).__name__ == "ModeChanged":
+            self._mode = getattr(item, "mode", None)
+        elif type(item).__name__ == "ReferenceSettingsChanged":
+            self._reference_settings = getattr(item, "settings", None)
         elif type(item).__name__ == "CameraStatus":
             camera = getattr(item, "camera", None)
             if isinstance(camera, str):
@@ -483,6 +515,8 @@ class AppProxy(QObject):
         self._tee_watch = None
         self._tee_watch_sent = None
         self._calibration_status = None
+        self._mode = None
+        self._reference_settings = None
 
     def dispatch(self, item: object) -> None:
         name = SIGNAL_FOR_TYPE.get(type(item).__name__)

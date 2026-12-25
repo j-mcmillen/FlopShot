@@ -1,0 +1,753 @@
+"""The reference panel of the main window, and the mode of the session in the windows (issue
+#140; design sections 10.1, 10.3 and 11). Qt runs offscreen. The values are made for the tests.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from test_ui_main_window import assert_fits_the_screen, fill_with_long_texts
+from ui_rig import UiRig, process_events
+
+from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
+from flopshot.core.referencing import CAPTURE_ONLY_TEXT, NO_RECORD_TEXT, OUTPUT_OFF_TEXT
+from flopshot.storage import reference as ref
+from flopshot.storage.reference import (
+    MEASURED,
+    NO_READING,
+    VALUES,
+    Reference,
+    ReferenceSettings,
+    ReferenceValue,
+    State,
+)
+from flopshot.ui import fake, settings_window
+from flopshot.ui.app import AppOptions, start_opengolfsim
+from flopshot.ui.keys import Action
+from flopshot.ui.main_window import ENDING_TEXT, NO_SESSION_TEXT
+from flopshot.ui.preferences import Preferences
+from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferenceField, ReferencePanel
+from flopshot.ui.reference_settings import ReferenceSettingsDialog, parse_fields
+from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.stop_path import NO_SESSION_STOP_TEXT
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+
+FIELDS = ("ball_speed", "launch_direction", "spin_rate")
+SETTINGS = ReferenceSettings(ball="rpt", fields=FIELDS)
+KEY = Qt.Key
+CTRL = Qt.KeyboardModifier.ControlModifier
+NO_MODIFIER = Qt.KeyboardModifier.NoModifier
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Iterator[UiRig]:
+    with UiRig(tmp_path) as r:
+        r.start(reference=SETTINGS)
+        r.clear_sent()
+        yield r
+
+
+def panel_of(rig: UiRig) -> ReferencePanel:
+    return rig.window.reference_panel
+
+
+def field(rig: UiRig, key: str = "ball_speed") -> ReferenceField:
+    return panel_of(rig).fields.edits[key]
+
+
+def shot(rig: UiRig, number: int) -> None:
+    rig.emit(out.ShotStarted(1, number, number))
+    rig.emit(fake.completed(fake.make_shot_record(number, with_images=False)))
+
+
+def press(rig: UiRig, key: Qt.Key, modifiers: Any = NO_MODIFIER) -> None:
+    """A key at the widget that has the focus, as the user does it."""
+    widget = rig.window.focusWidget()
+    assert widget is not None
+    QTest.keyClick(widget, key, modifiers)
+    process_events()
+
+
+def type_text(rig: UiRig, text: str) -> None:
+    QTest.keyClicks(rig.window.focusWidget(), text)
+    process_events()
+
+
+def key_events(rig: UiRig, key: Qt.Key, modifiers: Any = NO_MODIFIER, text: str = "") -> None:
+    """A held key: one press and its repeats, each one at the widget that has the focus."""
+    app = QApplication.instance()
+    assert app is not None
+    for repeat in (False, True, True, True):
+        event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers, text, repeat)
+        app.sendEvent(rig.window.focusWidget(), event)
+        process_events()
+
+
+def opened(rig: UiRig, number: int = 1) -> ReferencePanel:
+    """A record, then key D."""
+    shot(rig, number)
+    press(rig, KEY.Key_D)
+    panel = panel_of(rig)
+    assert panel.isVisible() and panel.active and panel.number == number
+    rig.clear_sent()
+    return panel
+
+
+def values_state(**values: float) -> Reference:
+    units = {"ball_speed": "mph", "launch_direction": "deg", "spin_rate": "rpm", "carry": "yd"}
+    return Reference(
+        State(
+            VALUES,
+            "manual",
+            values={k: ReferenceValue(v, units[k], MEASURED) for k, v in values.items()},
+        )
+    )
+
+
+def answer(
+    rig: UiRig, command: Any, reference: Reference, number: int = 1, error: str = ""
+) -> None:
+    """The two events of the core for one accepted change."""
+    data, request = ref.has_data(reference), command.request
+    rig.emit(out.ReferenceChanged(1, number, "shot", reference, data, request, True, "", True))
+    if error:
+        rig.emit(out.ReferenceChanged(1, number, "shot", None, False, request, False, error))
+    else:
+        rig.emit(out.ReferenceChanged(1, number, "shot", reference, data, request, True, "x"))
+
+
+def end(rig: UiRig) -> None:
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+
+
+# ---------------------------------------------------------------- Esc is Stop (safety)
+
+
+@pytest.mark.parametrize("key", FIELDS)
+@pytest.mark.parametrize(
+    "modifiers",
+    [
+        NO_MODIFIER,
+        Qt.KeyboardModifier.ShiftModifier,
+        CTRL,
+        Qt.KeyboardModifier.AltModifier,
+        Qt.KeyboardModifier.MetaModifier,
+    ],
+)
+@pytest.mark.parametrize("text", ["", "125.3", "not a number"])
+def test_esc_in_a_field_of_the_reference_panel_sends_only_stop(
+    rig: UiRig, key: str, modifiers: Any, text: str
+) -> None:
+    """The owner asked for this test: exactly one ``Stop()``, no ``UserActivity()`` before it,
+    and the typed text is not saved."""
+    panel = opened(rig)
+    field(rig, key).setFocus()
+    type_text(rig, text)
+    press(rig, KEY.Key_Escape, modifiers)
+    assert rig.fake_app.commands == [cmd.Stop()]
+    assert not panel.active  # the letter keys of the main window operate again
+    assert rig.window.focusWidget() is rig.window.centralWidget()
+    press(rig, KEY.Key_R)
+    assert rig.sent() == ["Stop", "UserActivity", "Ready"]
+
+
+def test_a_held_esc_sends_only_stop(rig: UiRig) -> None:
+    opened(rig)
+    type_text(rig, "125")
+    key_events(rig, KEY.Key_Escape)
+    assert set(rig.sent()) == {"Stop"}
+
+
+def test_esc_in_the_panel_while_the_session_ends(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125.3")
+    rig.proxy._state = "ending"  # as end_session() sets it, without the end thread
+    press(rig, KEY.Key_Return)  # not sent: the typed text and the focus stay
+    assert rig.fake_app.commands == [] and field(rig).text() == "125.3"
+    assert ENDING_TEXT in panel.status_label.text() and panel.active
+    press(rig, KEY.Key_Escape)
+    assert rig.fake_app.commands == [cmd.Stop()]
+    rig.proxy._state = "running"
+
+
+def test_esc_in_a_field_without_a_session_tells_that_stop_was_not_sent(rig: UiRig) -> None:
+    opened(rig)
+    # The session goes while the field has the focus (the event of its end did not come yet).
+    rig.proxy._state = "none"
+    press(rig, KEY.Key_Escape)
+    assert rig.fake_app.commands == []
+    assert rig.window.messages.line.text() == NO_SESSION_STOP_TEXT
+    rig.proxy._state = "running"
+
+
+def test_the_stop_button_operates_while_a_field_has_the_focus(rig: UiRig) -> None:
+    opened(rig)
+    type_text(rig, "125")
+    QTest.mouseClick(rig.window.buttons[Action.STOP], Qt.MouseButton.LeftButton)
+    assert rig.fake_app.commands == [cmd.Stop()]
+
+
+def test_esc_in_the_reference_settings_window_sends_one_stop(rig: UiRig) -> None:
+    rig.window.open_reference_settings()
+    process_events()
+    dialog = rig.window.findChild(ReferenceSettingsDialog)
+    assert dialog is not None and not dialog.isModal()  # the Stop button stays usable
+    QTest.keyClick(dialog.form.serial_edit, KEY.Key_Escape)
+    process_events()
+    assert rig.fake_app.commands == [cmd.Stop()]
+
+
+# ---------------------------------------------------------------- the keys
+
+
+def test_key_d_enter_and_the_focus(rig: UiRig) -> None:
+    shot(rig, 1)
+    press(rig, KEY.Key_D)
+    panel = panel_of(rig)
+    assert rig.sent() == ["UserActivity"]
+    assert rig.window.focusWidget() is field(rig)  # the first field of the settings
+    assert list(panel.fields.edits) == list(FIELDS)
+    assert panel.title_label.text() == "Reference entry for #0001: Enter saves"
+    focused = panel.styleSheet()
+    rig.clear_sent()
+    type_text(rig, "125,3")
+    press(rig, KEY.Key_Tab)
+    type_text(rig, "3.2l")
+    press(rig, KEY.Key_Tab)
+    type_text(rig, "7100")
+    press(rig, KEY.Key_Return)
+    assert rig.sent() == ["UserActivity", "EnterReference"]
+    command = rig.fake_app.commands[-1]
+    assert command.number == 1 and command.request > 0
+    assert command.values == {
+        "ball_speed": ReferenceValue(125.3, "mph", MEASURED),
+        "launch_direction": ReferenceValue(3.2, "deg", MEASURED, "L"),
+        "spin_rate": ReferenceValue(7100.0, "rpm", MEASURED),
+    }
+    assert not panel.active and panel.title_label.text() == "Reference #0001: D opens"
+    assert panel.styleSheet() != focused  # the frame shows where the keys go
+    answer(rig, command, Reference(State(VALUES, values=command.values)))
+    saved = "#0001 saved: ball speed 125.3 mph, launch direction 3.2° L, spin rate 7100 rpm"
+    assert panel.status_label.text() == saved
+    assert rig.window.messages.line.text() == f"reference: {saved}"
+    press(rig, KEY.Key_R)
+    assert rig.sent()[-1] == "Ready"
+    # Key D again shows the stored values.
+    press(rig, KEY.Key_D)
+    texts = {"ball_speed": "125.3", "launch_direction": "3.2 L", "spin_rate": "7100"}
+    assert panel.fields.texts() == texts and not panel.fields.changed
+
+
+def test_the_letter_keys_go_to_the_field(rig: UiRig) -> None:
+    opened(rig)
+    type_text(rig, "rmfbd1c")
+    assert rig.fake_app.commands == [] and field(rig).text() == "rmfbd1c"
+
+
+def test_enter_with_all_the_fields_empty_leaves_the_panel(rig: UiRig) -> None:
+    panel = opened(rig)
+    press(rig, KEY.Key_Enter)
+    assert rig.fake_app.commands == [] and not panel.active
+    assert panel.status_label.text() == NOTHING_TYPED_TEXT
+
+
+def test_enter_with_a_bad_text_does_not_save(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Tab)
+    type_text(rig, "-3 L")
+    press(rig, KEY.Key_Return)
+    assert rig.fake_app.commands == []
+    assert rig.window.focusWidget() is field(rig, "launch_direction")
+    assert panel.fields.marks["launch_direction"] == "error"
+    assert "a sign or a side letter" in panel.status_label.text()
+    assert field(rig).text() == "125"  # nothing is lost
+
+
+def test_tab_stays_in_the_panel(rig: UiRig) -> None:
+    opened(rig)
+    for key in (*FIELDS[1:], FIELDS[0]):
+        press(rig, KEY.Key_Tab)
+        assert rig.window.focusWidget() is field(rig, key)
+    for key in reversed(FIELDS):
+        press(rig, KEY.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+        assert rig.window.focusWidget() is field(rig, key)
+
+
+def test_ctrl_d_in_a_field_and_in_the_main_window(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "12")
+    press(rig, KEY.Key_D, CTRL)
+    assert rig.sent() == ["UserActivity", "EnterReference"]
+    command = rig.fake_app.commands[-1]
+    assert command.values is None and command.number == 1
+    assert not panel.active and field(rig).text() == ""  # the typed text is not for the record
+    answer(rig, command, Reference(State(NO_READING)))
+    assert panel.status_label.text() == "#0001 saved: no reading"
+    rig.clear_sent()
+    shot(rig, 2)
+    press(rig, KEY.Key_D, CTRL)  # no text field is active
+    assert rig.sent() == ["UserActivity", "EnterReference"]
+    assert rig.fake_app.commands[-1].number == 2 and rig.fake_app.commands[-1].values is None
+    # A text field of the main window keeps the key.
+    rig.clear_sent()
+    rig.window.labels_bar.note_edit.setFocus()
+    press(rig, KEY.Key_D, CTRL)
+    assert rig.fake_app.commands == []
+
+
+def test_ctrl_z_in_a_field_is_the_undo_of_the_reference_data(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Return)
+    answer(rig, rig.fake_app.commands[-1], values_state(ball_speed=125.0))
+    press(rig, KEY.Key_D)
+    rig.clear_sent()
+    press(rig, KEY.Key_Z, CTRL)
+    assert rig.sent() == ["UserActivity", "UndoReference"]
+    answer(rig, rig.fake_app.commands[-1], Reference())
+    assert panel.active and field(rig).text() == ""  # the focus stays for the next value
+    assert panel.status_label.text() == "#0001 undone, now: no reference data"
+    # Without a text field: the undo of the labels, as before.
+    press(rig, KEY.Key_Return)
+    rig.clear_sent()
+    press(rig, KEY.Key_Z, CTRL)
+    assert rig.sent() == ["UserActivity", "UndoLabel"]
+
+
+@pytest.mark.parametrize(
+    ("key", "modifiers", "name"),
+    [
+        (KEY.Key_Return, NO_MODIFIER, "EnterReference"),
+        (KEY.Key_D, CTRL, "EnterReference"),
+        (KEY.Key_Z, CTRL, "UndoReference"),
+    ],
+)
+def test_a_held_key_sends_its_command_one_time(
+    rig: UiRig, key: Qt.Key, modifiers: Any, name: str
+) -> None:
+    opened(rig)
+    type_text(rig, "125")
+    key_events(rig, key, modifiers)
+    assert rig.sent() == ["UserActivity", name]
+
+
+def test_a_held_d_does_not_write_into_the_field(rig: UiRig) -> None:
+    shot(rig, 1)
+    key_events(rig, KEY.Key_D, text="d")
+    assert field(rig).text() == "" and rig.sent() == ["UserActivity"]
+    type_text(rig, "1")
+    assert field(rig).text() == "1"
+
+
+def test_the_buttons_take_no_focus(rig: UiRig) -> None:
+    panel = opened(rig)
+    for button in panel.findChildren(QPushButton):
+        assert button.focusPolicy() is Qt.FocusPolicy.NoFocus
+    QTest.mouseClick(panel.undo_button, Qt.MouseButton.LeftButton)
+    assert rig.sent() == ["UserActivity", "UndoReference"]
+    assert rig.window.focusWidget() is rig.window.centralWidget()  # as the other buttons
+    QTest.mouseClick(panel.no_reading_button, Qt.MouseButton.LeftButton)
+    assert rig.sent()[2:] == ["UserActivity", "EnterReference"]
+
+
+def test_key_d_without_a_record_or_a_session(rig: UiRig) -> None:
+    press(rig, KEY.Key_D)
+    assert not panel_of(rig).isVisible()
+    assert rig.window.messages.line.text() == f"reference: {NO_RECORD_TEXT}"
+    end(rig)
+    press(rig, KEY.Key_D)
+    assert rig.window.messages.line.text() == NO_SESSION_TEXT
+
+
+# ---------------------------------------------------------------- the record of the title
+
+
+def test_a_new_shot_while_the_user_types_does_not_take_the_values(rig: UiRig) -> None:
+    """The panel never saves to a record that its title did not show."""
+    panel = opened(rig)
+    type_text(rig, "125")
+    shot(rig, 2)
+    assert panel.number == 1 and field(rig).text() == "125" and panel.active
+    assert panel.title_label.text() == "Reference entry for #0001: Enter saves"
+    assert panel.status_label.text() == "New record #0002. Enter saves #0001."
+    press(rig, KEY.Key_Return)
+    assert rig.fake_app.commands[-1].number == 1
+    press(rig, KEY.Key_D)
+    assert panel.number == 2 and field(rig).text() == ""
+
+
+def test_a_new_shot_takes_a_panel_without_typed_text(rig: UiRig) -> None:
+    panel = opened(rig)
+    rig.emit(out.ShotStarted(1, 2, 2))
+    assert panel.number == 2 and panel.active
+    assert panel.title_label.text() == "Reference entry for #0002: Enter saves"
+    type_text(rig, "99")
+    press(rig, KEY.Key_Return)
+    assert rig.fake_app.commands[-1].number == 2
+    # Also without the focus: the button "No reading" applies to the record of the title.
+    shot(rig, 3)
+    assert panel.number == 3 and not panel.active
+    QTest.mouseClick(panel.no_reading_button, Qt.MouseButton.LeftButton)
+    assert rig.fake_app.commands[-1].number == 3
+
+
+def test_a_missed_shot_record_is_the_last_record_too(rig: UiRig) -> None:
+    rig.emit(out.DumpProgress(1, 7, 0, None, 0, None, "receiving data"))
+    press(rig, KEY.Key_D)
+    assert panel_of(rig).number == 7
+
+
+def test_a_text_that_was_not_saved_stays_for_the_same_record(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Escape)
+    press(rig, KEY.Key_D)
+    assert field(rig).text() == "125" and panel.number == 1
+    press(rig, KEY.Key_Escape)
+    shot(rig, 2)
+    press(rig, KEY.Key_D)
+    assert field(rig).text() == "" and panel.number == 2
+
+
+def test_a_click_on_a_field_opens_the_panel_for_the_last_record(rig: UiRig) -> None:
+    panel = opened(rig)
+    press(rig, KEY.Key_Return)
+    assert not panel.active
+    QTest.mouseClick(field(rig, "spin_rate"), Qt.MouseButton.LeftButton)
+    process_events()
+    assert panel.active and rig.window.focusWidget() is field(rig, "spin_rate")
+    assert rig.sent() == ["UserActivity"]
+
+
+def test_a_failed_write_keeps_the_texts_for_a_new_try(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "125")
+    press(rig, KEY.Key_Return)
+    reference = values_state(ball_speed=125.0)
+    answer(rig, rig.fake_app.commands[-1], reference, error="not written: full.")
+    assert panel.status_label.text() == "not written: full."
+    press(rig, KEY.Key_D)
+    assert field(rig).text() == "125"
+    press(rig, KEY.Key_Return)
+    values = rig.fake_app.commands[-1].values
+    assert values["ball_speed"].value == 125.0
+
+
+def test_the_stored_values_that_the_panel_does_not_show_stay(rig: UiRig) -> None:
+    shot(rig, 1)
+    stored = values_state(ball_speed=100.0, carry=150.0)
+    rig.emit(out.ReferenceChanged(1, 1, "shot", stored, True, 0, True, "browser"))
+    press(rig, KEY.Key_D)
+    assert field(rig).text() == "100"
+    type_text(rig, "101")  # the text of the field is selected: the new text replaces it
+    # The shot browser changes the record while the user types: the typed text stays, and the
+    # other values are those of the browser.
+    changed = values_state(ball_speed=90.0, carry=155.0, spin_rate=5000.0)
+    rig.emit(out.ReferenceChanged(1, 1, "shot", changed, True, 0, True, "browser"))
+    assert field(rig).text() == "101" and field(rig, "spin_rate").text() == "5000"
+    press(rig, KEY.Key_Return)
+    values = rig.fake_app.commands[-1].values
+    assert {k: v.value for k, v in values.items()} == {
+        "ball_speed": 101.0,
+        "carry": 155.0,
+        "spin_rate": 5000.0,
+    }
+
+
+# ---------------------------------------------------------------- range warnings
+
+
+def test_a_value_out_of_the_range_gives_an_orange_mark_and_is_saved(rig: UiRig) -> None:
+    panel = opened(rig)
+    type_text(rig, "1253")
+    press(rig, KEY.Key_Tab)
+    assert panel.fields.marks["ball_speed"] == "warning"
+    assert "not usual" in panel.status_label.text()
+    press(rig, KEY.Key_Return)
+    command = rig.fake_app.commands[-1]
+    assert command.values["ball_speed"].value == 1253.0
+    answer(rig, command, Reference(State(VALUES, values=command.values)))
+    assert panel.fields.marks["ball_speed"] == "warning"  # the mark stays for the user
+    assert panel.status_label.text().startswith("#0001 saved: ball speed 1253 mph. Ball speed:")
+
+
+# ---------------------------------------------------------------- auto_open
+
+
+@pytest.fixture
+def auto(tmp_path: Path) -> Iterator[UiRig]:
+    with UiRig(tmp_path) as r:
+        r.start(reference=ReferenceSettings(fields=FIELDS, auto_open=True))
+        r.clear_sent()
+        yield r
+
+
+def test_auto_open_after_each_record(auto: UiRig) -> None:
+    panel = panel_of(auto)
+    auto.emit(out.ShotStarted(1, 1, 1))
+    assert not panel.isVisible()  # only when the record is complete
+    shot(auto, 1)
+    assert panel.active and panel.number == 1 and auto.fake_app.commands == []
+    type_text(auto, "120")
+    shot(auto, 2)  # the user types: the panel stays, and opens for record 2 after Enter
+    assert panel.number == 1 and field(auto).text() == "120"
+    press(auto, KEY.Key_Return)
+    save = auto.fake_app.commands[-1]
+    assert save.number == 1
+    assert panel.active and panel.number == 2 and field(auto).text() == ""
+    # The answer for record 1 does not change the entry of record 2.
+    type_text(auto, "9")
+    answer(auto, save, values_state(ball_speed=120.0))
+    assert panel.number == 2 and field(auto).text() == "9"
+
+
+def test_auto_open_does_not_take_the_focus_from_the_note_field(auto: UiRig) -> None:
+    shot(auto, 1)
+    press(auto, KEY.Key_Return)
+    press(auto, KEY.Key_N)
+    type_text(auto, "wind")
+    shot(auto, 2)
+    assert auto.window.focusWidget() is auto.window.labels_bar.note_edit
+    press(auto, KEY.Key_Return)
+    assert panel_of(auto).active and panel_of(auto).number == 2
+
+
+def test_after_stop_no_automatic_open_for_the_record_that_waited(auto: UiRig) -> None:
+    shot(auto, 1)
+    type_text(auto, "120")
+    shot(auto, 2)
+    press(auto, KEY.Key_Escape)
+    assert not panel_of(auto).active
+    press(auto, KEY.Key_R)
+    assert auto.sent()[-1] == "Ready" and not panel_of(auto).active
+
+
+# ---------------------------------------------------------------- the mode in the windows
+
+
+def test_opengolfsim_mode_has_no_panel(tmp_path: Path) -> None:
+    with UiRig(tmp_path) as rig:
+        rig.start(mode="opengolfsim", reference=ReferenceSettings(auto_open=True))
+        assert rig.window.session_row.mode_label.text() == "OpenGolfSim"
+        assert rig.window.session_row.reference_label.isHidden()
+        rig.clear_sent()
+        shot(rig, 1)
+        for modifiers in (NO_MODIFIER, CTRL):
+            press(rig, KEY.Key_D, modifiers)
+            assert rig.sent() == ["UserActivity"] and not panel_of(rig).isVisible()
+            assert rig.window.messages.line.text() == f"reference: {CAPTURE_ONLY_TEXT}"
+            rig.clear_sent()
+
+
+def test_the_session_row_and_the_menu_show_the_mode(rig: UiRig) -> None:
+    row = rig.window.session_row
+    assert row.mode_label.text() == "Capture"
+    rig.emit(out.ReferenceCount(1, 12, 41))
+    assert row.reference_label.text() == "reference 12 of 41"
+    actions = rig.window.mode_actions
+    assert actions["capture"].isChecked() and not actions["opengolfsim"].isChecked()
+    panel = opened(rig)
+    actions["opengolfsim"].trigger()
+    assert rig.fake_app.commands == [cmd.UserActivity(), cmd.SetMode("opengolfsim")]
+    assert actions["capture"].isChecked()  # until the core answers
+    rig.emit(out.ModeChanged(1, "opengolfsim"))
+    assert actions["opengolfsim"].isChecked() and row.mode_label.text() == "OpenGolfSim"
+    assert not panel.isVisible() and row.reference_label.isHidden()
+    assert rig.window.focusWidget() is rig.window.centralWidget()
+    end(rig)
+    assert row.mode_label.isHidden() and not rig.window.mode_menu.isEnabled()
+
+
+def test_the_settings_window_of_the_reference_data(rig: UiRig) -> None:
+    opened(rig)
+    rig.window.reference_settings_action.trigger()
+    dialog = rig.window.findChild(ReferenceSettingsDialog)
+    assert dialog is not None
+    form = dialog.form
+    assert form.ball_combo.currentData() == "rpt"
+    form.fields_edit.setText("ball_speed, balls")
+    dialog._on_save()
+    assert "'balls' is not a field" in dialog.error_label.text() and rig.fake_app.commands == []
+    form.fields_edit.setText("carry, ball_speed")
+    form.behind_edit.setText("2,3")
+    form.offset_edit.setText("-0.1")
+    form.unit_combos["distance"].setCurrentText("m")
+    form.auto_open_box.setChecked(True)
+    dialog._on_save()
+    assert rig.sent() == ["UserActivity", "SetReferenceSettings"]
+    settings = rig.fake_app.commands[-1].settings
+    assert settings.fields == ("carry", "ball_speed") and settings.auto_open
+    assert (settings.behind_ball_m, settings.offset_right_m) == (2.3, -0.1)
+    assert settings.units == {"speed": "mph", "distance": "m", "apex": "yd"}
+    rig.emit(out.ReferenceSettingsChanged(1, settings))
+    assert list(panel_of(rig).fields.edits) == ["carry", "ball_speed"]
+    assert panel_of(rig).fields.titles["carry"].text() == "Carry m"
+    assert Preferences.load(rig.store).reference == settings  # also for the next session
+
+
+def test_the_settings_keep_the_content_that_the_form_does_not_know() -> None:
+    from flopshot.ui.reference_settings import ReferenceSettingsForm
+
+    base = ref.reference_settings_from_json(
+        {"device": {"model": "X", "colour": "red"}, "ball": "soft", "later": [1]}
+    )[0]
+    settings = ReferenceSettingsForm(base).settings()
+    assert settings == base and settings.extra == {"later": [1]}
+    assert settings.device.extra == {"colour": "red"} and settings.ball == "soft"
+
+
+def test_a_new_session_starts_without_the_panel(rig: UiRig) -> None:
+    opened(rig)
+    type_text(rig, "12")
+    end(rig)
+    assert not panel_of(rig).isVisible()
+    rig.start("second", reference=SETTINGS)
+    press(rig, KEY.Key_D)
+    assert not panel_of(rig).isVisible() and rig.window.last_number is None
+
+
+# ---------------------------------------------------------------- the start-session window
+
+
+def test_the_start_session_window_has_the_mode_and_the_reference_device(tmp_path: Path) -> None:
+    dialog = SessionDialog(Preferences(), tmp_path)
+    params = dialog.session_params()
+    assert params.mode == "capture" and params.reference == ReferenceSettings()
+    dialog.mode_combo.setCurrentText("OpenGolfSim mode")
+    form = dialog.reference_form
+    form.ball_combo.setCurrentText("RPT ball")
+    form.serial_edit.setText(" SN1 ")
+    form.app_edit.setText("5.0")
+    form.firmware_edit.setText("1.2")
+    form.unit_combos["speed"].setCurrentText("km/h")
+    params = dialog.session_params()
+    assert params.mode == "opengolfsim" and params.reference is not None
+    device = params.reference.device
+    assert (device.model, device.serial, device.app_version, device.firmware_version) == (
+        ref.DEFAULT_MODEL,
+        "SN1",
+        "5.0",
+        "1.2",
+    )
+    assert params.reference.ball == "rpt" and params.reference.units["speed"] == "km/h"
+    for edit, text, part in (
+        (form.behind_edit, "-1", "cannot be less than 0"),
+        (form.behind_edit, "two", "a number of metres"),
+        (form.offset_edit, "nan", "a number of metres"),
+        (form.fields_edit, "carry, carry", "two times"),
+    ):
+        edit.setText(text)
+        dialog._on_ok()
+        assert part in dialog.error_label.text()
+        edit.setText("")
+    assert dialog.validate() is None
+    # The device and the units stay for the next start. The mode does not.
+    store = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
+    dialog.preferences().save(store)
+    again = SessionDialog(Preferences.load(store), tmp_path)
+    assert again.session_params().reference == params.reference
+    assert again.session_params().mode == "capture"
+    assert dialog.sizeHint().height() <= 698 and dialog.sizeHint().width() <= 1366
+
+
+def test_the_field_list() -> None:
+    assert parse_fields(" ") == ref.FIELD_KEYS
+    assert parse_fields("Carry,\napex,") == ("carry", "apex")
+    with pytest.raises(ValueError, match="not a field"):
+        parse_fields("carry; apex")
+
+
+def test_preferences_with_a_damaged_text(tmp_path: Path) -> None:
+    store = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
+    for text in ("{", "[1]", '{"fields": 3}'):
+        store.setValue("reference", text)
+        assert Preferences.load(store).reference.fields == ref.FIELD_KEYS
+
+
+# ---------------------------------------------------------------- the OpenGolfSim output
+
+
+def ogs_sent(rig: UiRig) -> list[bool]:
+    return [c.config.enabled for c in rig.fake_app.commands if isinstance(c, cmd.SetOpenGolfSim)]
+
+
+def test_the_option_opengolfsim_and_the_modes_of_the_sessions(tmp_path: Path) -> None:
+    with UiRig(tmp_path) as rig:
+        assert rig.window.new_session_mode == "capture"
+        start_opengolfsim(rig.window, AppOptions(sim=True, opengolfsim=True))
+        dialog = SessionDialog(Preferences(), None, mode=rig.window.new_session_mode)
+        assert dialog.session_params().mode == "opengolfsim"
+        rig.start("one", mode="opengolfsim")
+        assert ogs_sent(rig) == [True]
+        end(rig)
+        # The user selects capture mode: the output stays off, and a message tells why.
+        rig.start("two", mode="capture")
+        assert ogs_sent(rig) == [] and not rig.window.opengolfsim.wanted
+        assert any(OUTPUT_OFF_TEXT in t for t in rig.window.messages.entries())
+        rig.emit(out.ModeChanged(1, "opengolfsim"))
+        assert ogs_sent(rig) == []  # a change of the mode does not start the output
+        end(rig)
+        # The next new session in OpenGolfSim mode has the output on again.
+        rig.start("three", mode="opengolfsim")
+        assert ogs_sent(rig) == [True]
+        rig.window.opengolfsim.turn_off()  # Disconnect ends the effect of the option
+        end(rig)
+        rig.start("four", mode="opengolfsim")
+        assert ogs_sent(rig) == []
+
+
+def test_capture_mode_clears_connect_and_the_tab_tells_it(rig: UiRig) -> None:
+    rig.window.open_opengolfsim()
+    window = settings_window.find_settings(rig.window)
+    assert window is not None and window.opengolfsim_tab is not None
+    tab = window.opengolfsim_tab
+    assert tab.mode_note.isVisibleTo(tab)
+    tab.connect_button.click()
+    assert ogs_sent(rig) == [] and not tab.connect_button.isChecked()
+    assert tab.notice.text() == OUTPUT_OFF_TEXT
+    rig.emit(out.ModeChanged(1, "opengolfsim"))
+    assert not tab.mode_note.isVisibleTo(tab) and ogs_sent(rig) == []  # no automatic start
+    tab.connect_button.click()
+    assert ogs_sent(rig) == [True] and tab.connect_button.isChecked()
+    rig.emit(out.ModeChanged(2, "capture"))
+    assert not rig.window.opengolfsim.wanted and not tab.connect_button.isChecked()
+    rig.emit(out.ModeChanged(3, "opengolfsim"))
+    assert ogs_sent(rig) == [True]  # the user pushes Connect again
+    window.close()
+
+
+# ---------------------------------------------------------------- the size of the window
+
+
+def test_the_window_fits_a_1366_x_768_screen_with_the_panel(tmp_path: Path) -> None:
+    with UiRig(tmp_path) as rig:
+        fill_with_long_texts(rig)
+        rig.emit(out.ReferenceCount(1, 1000, 1000))
+        panel = panel_of(rig)
+        rig.window.open_reference_panel()
+        panel.set_status("a long text of the panel " * 10, "warning")
+        process_events()
+        assert panel.active and len(panel.fields.edits) == len(ref.FIELD_KEYS)
+        assert_fits_the_screen(rig.window)
+        for widget in (panel, *panel.fields.edits.values(), panel.no_reading_button):
+            assert_inside(rig.window, widget)
+        rig.window.hide_reference_panel()
+        assert rig.window.radar_plot.minimumHeight() == 92
+
+
+def assert_inside(window: QWidget, widget: QWidget) -> None:
+    corner = widget.mapTo(window, QPoint(widget.width() - 1, widget.height() - 1))
+    assert widget.isVisible() and window.rect().contains(corner)
+    assert widget.height() >= widget.minimumSizeHint().height()

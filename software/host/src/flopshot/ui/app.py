@@ -11,7 +11,8 @@
   opens them in trigger mode (the cameras need the hardware trigger, camera probe #26): only
   trigger mode gives the watch frames and the watch flashes of the tee watcher.
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
-  (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
+  (``--opengolfsim-host``, ``--opengolfsim-port``), and the start-session window shows
+  OpenGolfSim mode (issue #140). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
 
 The entry point (``flopshot/__main__.py``) calls ``flopshot.cameras.prepare_environment()``
@@ -261,6 +262,7 @@ def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
     Connect in the OpenGolfSim tab."""
     if not options.opengolfsim:
         return
+    window.new_session_mode = "opengolfsim"  # the output needs this mode (design 10.3)
     control = window.opengolfsim
     control.start_from_option(options.opengolfsim_host, options.opengolfsim_port)
     where = f"{control.settings.host}:{control.settings.port}"

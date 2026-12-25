@@ -9,7 +9,8 @@
   shot (``last_sent_shot``). The only file work of the UI thread is the small preference store.
 - The output belongs to a session (the core of a session holds it). The wish stays from one
   session to the next session in the same run of the app: when a session starts and the user
-  turned the output on, the control sends ``SetOpenGolfSim`` again. At each start of the app
+  turned the output on, the control sends ``SetOpenGolfSim`` again. Capture mode clears the
+  wish (design 10.3): the control never turns the output on in that mode. At each start of the app
   the output is off, except with the option ``--opengolfsim`` of ``flopshot``
   (``start_from_option``).
 - ``OpenGolfSimTab`` is the tab "OpenGolfSim" of the settings window (design 10.2). Host and
@@ -43,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
+from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.integration import OpenGolfSimShotOutcome
 from flopshot.output.shotvalues import MAX_SPIN_RPM, SPIN_IF_NONE_DEFAULT
 from flopshot.ui import opengolfsim_settings as ogs
@@ -60,6 +62,8 @@ class OpenGolfSimControl(QObject):
 
     #: Emitted after each change of the state that the tab shows.
     changed = Signal()
+    #: Capture mode turned the output off (design 10.3): the text for the main window.
+    turned_off = Signal(str)
 
     def __init__(self, proxy: Any, store: Any = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -73,6 +77,9 @@ class OpenGolfSimControl(QObject):
         self.settings = self.stored
         #: The user (or ``--opengolfsim``) turned the output on in this run of the app.
         self.wanted = False
+        #: ``--opengolfsim``: the output goes on at the start of each new session in OpenGolfSim
+        #: mode, until the user pushes Disconnect.
+        self._each_session = False
         #: The last ``OpenGolfSimStatus`` of the session, or None.
         self.status: Any = None
         self._conn = ogs.OFF
@@ -90,12 +97,18 @@ class OpenGolfSimControl(QObject):
         events.opengolfsim_status.connect(self.on_status)
         events.app_started.connect(self.on_app_started)
         events.app_ended.connect(self.on_app_ended)
+        events.mode_changed.connect(self.on_mode_changed)
 
     # ------------------------------------------------------------------ state
 
     @property
     def running(self) -> bool:
         return getattr(self.proxy, "state", "none") == "running"
+
+    @property
+    def capture_mode(self) -> bool:
+        """The session runs in capture mode: the output stays off (the core refuses it)."""
+        return self.running and getattr(self.proxy, "mode", None) == "capture"
 
     def connection(self) -> str:
         """The connection state of the status area (ui/opengolfsim_settings.py)."""
@@ -127,6 +140,10 @@ class OpenGolfSimControl(QObject):
             return False
         self.settings = self.stored = settings
         self._save()
+        if self.capture_mode:
+            self.notice = OUTPUT_OFF_TEXT
+            self.changed.emit()
+            return False
         self.wanted = True
         self.notice = ""
         self._send_config()
@@ -135,7 +152,7 @@ class OpenGolfSimControl(QObject):
 
     def turn_off(self) -> None:
         """Disconnect: send ``SetOpenGolfSim`` (not enabled)."""
-        self.wanted = False
+        self.wanted = self._each_session = False
         self.notice = ""
         self._send_config()
         self.changed.emit()
@@ -163,7 +180,7 @@ class OpenGolfSimControl(QObject):
         )
         ogs.make_config(settings, True)  # the entry point checked the values
         self.settings = settings
-        self.wanted = True
+        self.wanted = self._each_session = True
         self._send_config()
         self.changed.emit()
 
@@ -247,9 +264,32 @@ class OpenGolfSimControl(QObject):
 
     def on_app_started(self, event: Any) -> None:
         self._new_session()
-        if getattr(event, "ok", False) and self.wanted:
-            self._send_config()
+        if getattr(event, "ok", False):
+            if self.capture_mode:
+                self._off_in_capture_mode()
+            else:
+                self.wanted = self.wanted or self._each_session
+                if self.wanted:
+                    self._send_config()
         self.changed.emit()
+
+    def on_mode_changed(self, _event: Any) -> None:
+        """The user changed the mode of the session. The core turned the output off for capture
+        mode. In OpenGolfSim mode the user pushes Connect."""
+        if not self.running:
+            return  # the start of the session: ``on_app_started`` follows
+        if self.capture_mode:
+            self._off_in_capture_mode()
+        else:
+            self.notice = ""
+        self.changed.emit()
+
+    def _off_in_capture_mode(self) -> None:
+        """Capture mode clears the wish of the user (design 10.3)."""
+        if self.wanted:
+            self.wanted = False
+            self.notice = OUTPUT_OFF_TEXT
+            self.turned_off.emit(OUTPUT_OFF_TEXT)
 
     def on_app_ended(self, _event: Any) -> None:
         self.status = None
@@ -287,6 +327,11 @@ class OpenGolfSimTab(QWidget):
         self.badge = QLabel("", self)
         self.badge.setObjectName("ogs_state")
         style.set_font(self.badge, 12, bold=True)
+        #: The session is in capture mode: Connect does nothing (issue #140).
+        self.mode_note = QLabel(OUTPUT_OFF_TEXT, self)
+        self.mode_note.setObjectName("ogs_mode_note")
+        self.mode_note.setWordWrap(True)
+        self.mode_note.setStyleSheet(f"color: {style.WARNING};")
         self.detail = QLabel("", self)
         self.detail.setObjectName("ogs_detail")
         self.detail.setWordWrap(True)
@@ -304,6 +349,7 @@ class OpenGolfSimTab(QWidget):
         c.addLayout(endpoint)
         c.addWidget(self.field_error)
         c.addWidget(self.remote)
+        c.addWidget(self.mode_note)
         c.addLayout(state_row)
 
         # ----- the rule of the values
@@ -454,6 +500,7 @@ class OpenGolfSimTab(QWidget):
             "Stop the OpenGolfSim output." if on else "Start the OpenGolfSim output."
         )
         self._show_remote()
+        self.mode_note.setVisible(control.capture_mode)
         state = control.connection()
         text, colour, detail = ogs.connection_view(
             state, control.settings.host, control.settings.port, control.reason

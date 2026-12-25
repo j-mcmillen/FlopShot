@@ -37,6 +37,10 @@ def main(folder: Path) -> int:
         # The widest numbers of the disk badge (review F3: 12000 GB gave five digits): the
         # window fits, and the badge never shows a part of its number.
         filled = filled.expandedTo(assert_disk_badge_shows_whole_numbers(rig))
+        # The reference panel with all its fields (issue #140).
+        rig.window.open_reference_panel()
+        assert rig.window.reference_panel.active
+        filled = filled.expandedTo(assert_fits_the_screen(rig.window))
     print(
         f"FITS: empty {empty.width()} x {empty.height()}, long texts {filled.width()} x "
         f"{filled.height()}"
