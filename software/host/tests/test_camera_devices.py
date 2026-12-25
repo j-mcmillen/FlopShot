@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -132,6 +133,21 @@ def test_pnp_parse_output_shapes() -> None:
     # PowerShell can write a UTF-8 byte order mark first.
     assert pnp.parse_output("\ufeff" + many) == rows
     assert pnp.parse_output("\ufeff\r\n") == []
+
+
+def test_pnp_starts_powershell_without_a_console_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[dict] = []
+
+    def run(command: list[str], **options: object) -> SimpleNamespace:
+        started.append({"program": command[0], **options})
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(pnp, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(pnp.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(pnp.subprocess, "run", run)
+    assert pnp.list_cameras() == []
+    assert started[0]["program"] == "powershell.exe"
+    assert started[0]["creationflags"] == 0x08000000
 
 
 def test_pnp_script_is_encoded_utf16() -> None:
