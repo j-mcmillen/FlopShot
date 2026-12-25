@@ -80,6 +80,16 @@ def test_handshake_hello_and_clock_relation(sim: SimServer, make_client: ClientF
 BLOCK_S = 30.0
 
 
+def _join_all(threads: list[threading.Thread], errors: list[str]) -> None:
+    """Wait for all the threads, with one common limit. It is a little longer than the time-out
+    of the requests (``BLOCK_S``): a request that gets no ack then gives its own error."""
+    deadline = time.monotonic() + BLOCK_S + 5.0
+    for t in threads:
+        t.join(max(0.0, deadline - time.monotonic()))
+    alive = [t.name for t in threads if t.is_alive()]
+    assert alive == [], f"these requests did not end: {alive}; errors: {errors}"
+
+
 def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: ClientFactory) -> None:
     """12 threads wait for their acks at the same time. Each one gets the ack of its own request,
     also when the acks come late and in the opposite sequence.
@@ -117,7 +127,10 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
             errors.append(f"get {name}: {type(exc).__name__}: {exc}")
 
     sim.faults.drop_filter = hold
-    threads = [threading.Thread(target=worker, args=(name,), daemon=True) for name in names]
+    threads = [
+        threading.Thread(target=worker, args=(name,), name=f"get {name}", daemon=True)
+        for name in names
+    ]
     for t in threads:
         t.start()
     assert all_held.wait(BLOCK_S), f"{len(held)} of 12 requests arrived; errors: {errors}"
@@ -125,8 +138,7 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
     sim.faults.drop_filter = None
     for line in reversed(held):
         sim.output.send(line, "ack")
-    for t in threads:
-        t.join(BLOCK_S)
+    _join_all(threads, errors)
     assert errors == []
     assert sorted(results) == sorted(names)
     # The number of each request, from the line that the controller received: "@<n> get <name>".
@@ -136,6 +148,53 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
     for name, (text, req) in results.items():
         assert text.startswith(f"{name} = {values[name]} (")
         assert req == numbers[name]
+
+
+def test_request_numbers_differ_while_acks_come_at_once(
+    sim: SimServer, make_client: ClientFactory
+) -> None:
+    """12 threads send 5 requests each and the simulated controller answers at once: all 60
+    request numbers differ, and each reply is the reply to its own request.
+
+    In the test above, all requests wait at the same time, and the client never gives the number
+    of a waiting request to a new one. Here the acks come while other threads take their numbers.
+    Thus a number that is used again after its ack is found also."""
+    client = make_client(sim)
+    names = list(sim.controller.settings)[:12]
+    values = {name: sim.controller.settings[name] for name in names}
+    count = 5
+    first_line = len(sim.controller.lines_received)
+    start = threading.Barrier(len(names))
+    replies: list[tuple[int, str, str]] = []  # request number, setting, text of the reply
+    errors: list[str] = []
+
+    def worker(first: int) -> None:
+        name = ""
+        try:
+            start.wait(BLOCK_S)
+            for i in range(count):
+                name = names[(first + i) % len(names)]
+                threading.current_thread().name = f"get {name} (thread {first}, request {i})"
+                reply = client.request(f"get {name}", timeout=BLOCK_S)
+                replies.append((reply.ack.req, name, reply.text))
+        except Exception as exc:
+            errors.append(f"thread {first}, get {name}: {type(exc).__name__}: {exc}")
+
+    threads = [threading.Thread(target=worker, args=(n,), daemon=True) for n in range(len(names))]
+    for t in threads:
+        t.start()
+    _join_all(threads, errors)
+    assert errors == []
+    # The requests, from the lines that the controller received: "@<n> get <name>".
+    lines = [line.split() for line in sim.controller.lines_received[first_line:]]
+    sent = [(int(w[0].removeprefix("@")), w[2]) for w in lines if w[1:2] == ["get"]]
+    assert len(sent) == len(names) * count
+    numbers = [number for number, _ in sent]
+    again = sorted({n for n in numbers if numbers.count(n) > 1})
+    assert again == [], f"these request numbers were used more than one time: {again}"
+    assert sorted((req, name) for req, name, _ in replies) == sorted(sent)
+    for _, name, text in replies:
+        assert text.startswith(f"{name} = {values[name]} (")
 
 
 def test_refused_command_returns_ok_false(sim: SimServer, make_client: ClientFactory) -> None:
