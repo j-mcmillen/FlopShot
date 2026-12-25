@@ -800,6 +800,49 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | User requests a camera exposure below the minimum for the flash sequence | Refuses the command, shows an error message with the minimum, and refreshes the camera controls in the window. |
 | Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
 
+### 12.2 Problem report (issue #423)
+
+The menu "Help" has two items. "Open the log folder" opens the folder of the app log. "Save a problem report..." opens a window that writes one zip file with the data that a person needs to examine a fault (code `flopshot/problemreport.py` without Qt, window `ui/problem_report.py`). The app never uploads the report: the module opens no network connection. The user selects the place of the file and decides who gets it.
+
+The window shows the list of the files with their sizes, and the text of the selected file as the zip gets it, before the save. The user selects the session (default: the session that runs, else the newest session of the data root) and the records. The window is not modal, and the file work runs in worker threads. Thus the report can be made while a session records.
+
+| Entry in the zip | Content | Default |
+| --- | --- | --- |
+| `report.json` | The format (`flopshot-problem-report`, version 1), the time (UTC), the version and the commit of the app, the list of the entries, the entries that are not in the report with the reason, and what was replaced | always |
+| `versions.txt` | The versions of the app, Python, the operating system and the packages, and the clock resolution | always |
+| `cameras.json` | The cameras of the session that runs (identification, model from the table of the camera models, connection, mode, settings), else the cameras of the `session.json` of the selected session | always |
+| `settings.json` | The settings of the app | always |
+| `logs/` | The log files and the fault files of this run and of the 2 runs before it, with all their parts | on |
+| `session/session.json`, `session/events.jsonl` | The selected session | on |
+| `session/records/<record>/` | The JSON files of the format and `link.txt` of the last 5 records | on |
+| The images, `radar.npy` and `detector.npy` of these records | Copied without a change | on (one check box) |
+| `problems.txt` | The files that the app could not read during the save | only then |
+
+The size in the list is the size of the file on the disk, before the removal of personal data and before the compression. The `link.log` of the session, the orphan frames and the calibration records are not in the report. A record can be a `.partial` folder.
+
+The report changes nothing in the session and takes no session lock. A file that is missing or that the app cannot read gives a line with the reason; the report continues. The zip gets a temporary name in the target folder first, then the app renames it. The app refuses a place in a session folder.
+
+**Removal of personal data.** It applies to each entry that is a text, thus not to the images and the `.npy` files. The images can show persons: the window tells this.
+
+| Data | Replaced by |
+| --- | --- |
+| The path of a user folder (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`), with `\`, `/` or `\\`, in capital or small letters, also of another user or another computer | `<home>` |
+| The user name of the account and the name of the user folder | `<user>` |
+| The player names of the session, of the selected records and of the settings; also a first name or a family name alone with its capital letter, and the form of the name in the session folder | `player 1`, `player 2`, ... (the same number in all the files of one report) |
+| The computer name (of `session.json` and of this computer) | `computer` |
+| The serial number of a camera | `camera a`, `camera b` |
+| The value of a setting whose name tells that it is a secret (key, password, token), and the login in a URL | `<set>` |
+
+In a JSON file, only the texts in the strings change. Thus the file stays valid JSON, and the numbers and the field names stay as they are. A damaged JSON file loses the names too.
+
+Limits of the removal:
+
+- The app replaces a name only as a whole word: `alex` in `alexander` or in `alex2` stays. A name of two letters (for example `al`) changes only with the same capital letters, or as a folder of a path. A name of one letter or of digits only changes only in the player fields and in the path of the user folder.
+- An account name that is also a usual word (for example `admin`, `root`, `user`, `owner`) changes only in the path of the user folder.
+- A name that is also a usual word changes that word in the logs and in the notes. The code fields of the formats (for example `verdict` and `status`) do not change.
+- The app does not know other names: a person in a note, a nickname, the name of a player of a record that is not selected and not in `session.json`, or the user name of another computer outside the path of its user folder. The notes, the location and the session name stay, without the names that the app knows. The user looks at the text in the window before the save.
+- The app replaces a camera serial number of less than 6 characters only in the fields that have it. The USB path of the camera stays.
+
 ## 13. Checks (first set)
 
 | Check | Required for "pass" | Pass when |

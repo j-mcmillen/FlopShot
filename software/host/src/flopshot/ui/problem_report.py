@@ -1,4 +1,4 @@
-"""The window "Save a problem report" (menu Help; issue #423; capture app design, section 12).
+"""The window "Save a problem report" (menu Help; issue #423; capture app design, section 12.2).
 
 The window shows the content of the report before the save: the session, the records, each file
 of the zip with its size, and the text of a file as the zip gets it (without the personal data).

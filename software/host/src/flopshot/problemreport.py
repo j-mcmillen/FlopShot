@@ -1,6 +1,6 @@
 """The problem report: a zip with the data that a person needs to examine a fault (issue #423).
 
-The capture app design (section "Problem report") gives the entries and the removal of personal
+The capture app design (section 12.2) gives the entries and the removal of personal
 data. This module has no Qt, opens no network connection and does not read the settings store
 or the folder of the app log itself: the caller gives the log files, the settings and the
 cameras.
