@@ -320,9 +320,7 @@ def test_the_manifest_has_the_sessions_of_the_measured_profiles() -> None:
                 assert entry["spec"] == spec_digest(job) == base["sessions"][job.key]["spec"]
                 linux = "linux-x86_64"
                 assert (linux in (entry.get("pixels") or {})) == (size == "ci"), job.key
-                # ``NO_FILES_HASH`` of test_synth_sets.py gives the reason.
-                if job.set_name != "difficult-player":
-                    assert (linux in (entry.get("files") or {})) == (size == "ci"), job.key
+                assert (linux in (entry.get("files") or {})) == (size == "ci"), job.key
 
 
 # ---------------------------------------------------------------- sessions from the command

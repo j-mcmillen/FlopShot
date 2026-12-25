@@ -69,11 +69,6 @@ ISSUE_SETS = {
 }
 #: All the sets: the sets of the issue, then the sets that came later.
 ALL_SETS = ISSUE_SETS | {"difficult-player"}
-#: The sets without ``files`` hashes in the manifest. The bytes of ``truth.json`` depend on the
-#: processor (the last digits of a matrix product), and the computer that made ``difficult-player``
-#: does not give the ``files`` hashes of the other sets. Its ``pixels`` hashes agree with them.
-#: ``--write-manifest`` on a computer where ``--verify`` passes for the other sets adds them.
-NO_FILES_HASH = {"difficult-player"}
 
 
 @pytest.fixture(scope="module")
@@ -274,9 +269,7 @@ def _hashes_agree_with_the_manifest(out: Path) -> int:
             found += 1
             assert e["pixels"] == m["pixels"][key], k
             env = manifest["platforms"][key]
-            if key not in (m.get("files") or {}):
-                assert e["set"] in NO_FILES_HASH, k
-            elif env["generator_version"] == environment()["generator_version"]:
+            if env["generator_version"] == environment()["generator_version"]:
                 assert e["files"] == m["files"][key], k
     return found
 
