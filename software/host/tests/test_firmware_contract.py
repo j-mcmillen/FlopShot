@@ -131,6 +131,8 @@ VALUES: list[tuple[Json, Json]] = [
                                     "v": [0.0, 0.5, 1234.56]}),
     ({"t": "state", "state": "ready", "mode": "normal", "seconds": 300},
      {"gate": "closed", "watch": True, "has_gate": True}),
+    ({"t": "state", "state": "ready", "mode": "normal", "seconds": 120},
+     {"gate": "open", "watch": False, "has_gate": True}),
     ({"t": "state", "state": "ready", "mode": "bench"},
      {"seconds": 60, "gate": None, "watch": False, "has_gate": True}),
     ({"t": "state", "state": "idle", "reason": "The command 'stop' was given."}, {"fault": False}),
@@ -182,6 +184,87 @@ def test_the_values_that_the_c_code_got_arrive_in_the_app(
 ) -> None:
     record = _one(lines, start)
     assert {name: getattr(record, name) for name in expected} == expected
+
+
+def _shutter(
+    open_us: int | None, close_us: int | None, edges: int, us: list[int], level: list[int]
+) -> Json:
+    keys = ("open_us", "close_us", "edges", "edge_us", "edge_level")
+    return dict(zip(keys, (open_us, close_us, edges, us, level), strict=True))
+
+
+#: The complete ``shot`` records of ``test_contract_lines``. Shot 8 has almost no values. Shot 9
+#: has a different value in each field, so that a field with the value of another field is found
+#: (the flags have two values only).
+SHOTS: dict[int, Json] = {
+    8: {
+        "t": "shot", "id": 8, "trigger": "manual", "trigger_us": 123456700, "radar_us": None,
+        "mic_us": None, "camera_us": 123456790, "shutter_a": _shutter(None, None, 0, [], []),
+        "shutter_b": _shutter(None, None, 0, [], []), "flash_us": [],
+        "flash_error": "The strobe is not armed.",
+        "flash": {"count": 8, "width_us": 12, "period_us": 1750, "delay_us": 200},
+        "camera_sync": "strobe", "camera_delay_us": 2000, "trigger_high_us": 1000,
+        "shutter_open_level": 0, "bank_mv": None, "bank_t_us": None,
+        "flags": {"flashes_in_exposure": False, "shutter_timeout": False, "shutter_a_seen": False,
+                  "shutter_b_seen": False, "mic_seen": False, "aborted": False, "radar_ok": False},
+        "ignored_triggers": 0,
+        "radar": {"fs": 48000, "first_us": None, "n": 0, "missing": 0, "chunks": 0,
+                  "det_chunks": 0},
+        "settings": cfg.default_settings(),
+        "camera_trigger_us": [123456790], "frame_flash_us": [[]], "gate": None,
+        "mic_blank_us": None, "mic_blanked": 0,
+    },
+    9: {
+        "t": "shot", "id": 9, "trigger": "mic", "trigger_us": 50000100, "radar_us": 50000200,
+        "mic_us": 50000300, "camera_us": 50000400,
+        "shutter_a": _shutter(50002001, 50009001, 5, [50002001, 50009001], [0, 1]),
+        "shutter_b": _shutter(50002002, 50009002, 7, [50002002], [1]),
+        "flash_us": [50003000, 50004234], "flash_error": "The strobe monitor found a fault.",
+        "flash": {"count": 3, "width_us": 11, "period_us": 1234, "delay_us": 210},
+        "camera_sync": "delay", "camera_delay_us": 345, "trigger_high_us": 678,
+        "shutter_open_level": 1, "bank_mv": 14480, "bank_t_us": 49999000,
+        "flags": {"flashes_in_exposure": True, "shutter_timeout": False, "shutter_a_seen": True,
+                  "shutter_b_seen": True, "mic_seen": True, "aborted": False, "radar_ok": True},
+        "ignored_triggers": 12,
+        "radar": {"fs": 48000, "first_us": 49950000, "n": 7200, "missing": 48, "chunks": 16,
+                  "det_chunks": 1},
+        "settings": cfg.default_settings() | {
+            "flash_count": 3, "flash_width_us": 11, "flash_period_us": 1234,
+            "flash_delay_us": 210, "camera_sync": "delay", "camera_delay_us": 345,
+            "trigger_high_us": 678, "shutter_open_level": 1,
+        },
+        "camera_trigger_us": [50000400], "frame_flash_us": [[50003000, 50004234]],
+        "gate": "open", "mic_blank_us": 50000250, "mic_blanked": 13,
+    },
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("number", SHOTS)
+def test_each_field_of_a_shot_has_its_own_value(lines: list[str], number: int) -> None:
+    raw = _one(lines, {"t": "shot", "id": number}).raw
+    # The text of the JSON object: also the sequence and the types.
+    assert json.dumps(raw, indent=1) == json.dumps(SHOTS[number], indent=1)
+
+
+@pytest.mark.parametrize(
+    ("req", "file", "function", "calls"),
+    [
+        (17, "main.c", "static void clock_fields(", {"now_us": "jsonw_i64"}),
+        (18, "settings.c", "static void get_ack_fields(",
+         {"settings": "settings_json", "ranges": "settings_ranges_json"}),
+    ],
+    ids=["clock", "get"],
+)  # fmt: skip
+def test_the_extra_fields_of_an_ack_are_those_of_the_firmware_source(
+    lines: list[str], req: int, file: str, function: str, calls: dict[str, str]
+) -> None:
+    """test_host.c cannot call these two functions (their files need ESP-IDF), so it writes the
+    fields again. Here the lines and the source must have the same names and the same calls."""
+    body = FirmwareSource(TEXTS).body(file, function)
+    found = re.findall(r'jsonw_key\(w, "(\w+)"\);\s*(\w+)\(w\b', body)
+    assert found == list(calls.items()) and body.count("jsonw_key(") == len(found)
+    raw = _one(lines, {"t": "ack", "req": req}).raw
+    assert list(raw) == ["t", "req", "cmd", "ok", "text", *calls]
 
 
 def test_the_radar_samples_and_the_texts_with_special_characters_arrive(lines: list[str]) -> None:

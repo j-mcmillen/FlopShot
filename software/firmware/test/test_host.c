@@ -3077,6 +3077,7 @@ static void test_contract_lines(void)
     PUT_LINE(linkf_det(&w, "dump_det", "dump", 2, 9, 11, 31005000, v, 3));
     PUT_LINE(linkf_shot_end(&w, 7, 16, 1));
     PUT_LINE(linkf_state_ready(&w, "normal", 300, LINK_GATE_CLOSED, true));
+    PUT_LINE(linkf_state_ready(&w, "normal", 120, LINK_GATE_OPEN, false));
     PUT_LINE(linkf_state_ready(&w, "bench", 60, LINK_GATE_NULL, false));
     PUT_LINE(linkf_state_idle(&w, "The command 'stop' was given.", false));
     PUT_LINE(linkf_fault(&w, "FAULT: \"a\\b\"\nThe second line."));
@@ -3102,6 +3103,52 @@ static void test_contract_lines(void)
     r.t_trigger_us = 123456700;
     r.t_radar_us = r.t_mic_us = r.t_mic_blank_us = r.radar_first_us = INT64_MIN;
     PUT_LINE(linkf_shot(&w, &r, 0, 0));
+
+    /* A shot with a different value in each field: a field that gets the value of another field is found. */
+    memset(&r, 0, sizeof(r));
+    settings_defaults(&r.set);
+    r.set.flash_count = 3;
+    r.set.flash_width_us = 11;
+    r.set.flash_period_us = 1234;
+    r.set.flash_delay_us = 210;
+    r.set.camera_sync = CAMERA_SYNC_DELAY;
+    r.set.camera_delay_us = 345;
+    r.set.trigger_high_us = 678;
+    r.set.shutter_open_level = 1 - r.set.shutter_open_level;
+    r.id = 9;
+    r.trigger = TRIG_MIC;
+    r.t_trigger_us = 50000100;
+    r.t_radar_us = 50000200;
+    r.t_mic_us = 50000300;
+    r.t_camera_us = 50000400;
+    r.shutter[0].open_us = 50002001;
+    r.shutter[0].close_us = 50009001;
+    r.shutter[0].n_total = 5;
+    r.shutter[0].n_kept = 2;
+    r.shutter[0].edge[0] = (shot_edge_t){ .t_us = 50002001, .level = 0 };
+    r.shutter[0].edge[1] = (shot_edge_t){ .t_us = 50009001, .level = 1 };
+    r.shutter[1].open_us = 50002002;
+    r.shutter[1].close_us = 50009002;
+    r.shutter[1].n_total = 7;
+    r.shutter[1].n_kept = 1;
+    r.shutter[1].edge[0] = (shot_edge_t){ .t_us = 50002002, .level = 1 };
+    r.n_flash = 2;
+    r.flash_us[0] = 50003000;
+    r.flash_us[1] = 50004234;
+    r.flash_error = "The strobe monitor found a fault.";
+    r.bank_mv = 14480;
+    r.bank_t_us = 49999000;
+    r.flashes_in_exposure = true;      /* the flags have two values only: shutter_timeout and aborted stay false */
+    r.mic_seen = true;
+    r.ignored_triggers = 12;
+    r.gate_open = true;
+    r.t_mic_blank_us = 50000250;
+    r.mic_blanked = 13;
+    r.radar_ok = true;
+    r.radar_first_us = 49950000;
+    r.radar_n = 7200;
+    r.radar_missing = 48;
+    PUT_LINE(linkf_shot(&w, &r, 16, 1));
 
     static link_dump_info_t d;
     memset(&d, 0, sizeof(d));
@@ -3131,7 +3178,8 @@ static void test_contract_lines(void)
     PUT_LINE(linkf_dump_end(&w, 2, true, NULL, 1067, 10, 12034));
     PUT_LINE(linkf_dump_end(&w, 3, false, "The strobe monitor found a fault.", 12, 0, 140));
 
-    /* The acks. main.c and settings.c add the fields of 'clock' and 'get' in the same way. */
+    /* The acks. main.c and settings.c add the fields of 'clock' and 'get' in the same way: the pytest file compares
+     * the names of the fields with clock_fields() and get_ack_fields(). */
     PUT_LINE(linkf_ack(&w, 17, "clock", true, ""); jsonw_key(&w, "now_us"); jsonw_i64(&w, 41203311));
     settings_t s;
     settings_defaults(&s);
