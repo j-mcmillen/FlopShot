@@ -24,6 +24,7 @@ The app writes the calibration records of section 6.5 and the session calibratio
   - The app writes the main JSON file (`shot.json` or `missed.json`) last, after all the other files are on the disk. Thus a `.partial` folder with a valid main JSON file is complete.
   - Windows can refuse the rename for a short time, for example while an antivirus program examines a new file. The app tries the rename again for approximately 20 s. If the rename is still refused, the app keeps the record in a list and tries again before each new record, and at the end of the session.
   - When the app opens a session again, or at the end of a session, it renames each `.partial` folder that has a valid main JSON file. The `record` event of this rename has the field `"recovered": true` (section 6.2). The app does not change other `.partial` folders.
+  - At its start, the app also does this for each session that has no end and that no app has open (section 6.1), also if the user does not continue that session.
 - **Keep the recorded data.** The app does not discard a shot because of a problem in its data. If an image size, the number of radar rows or the number of detector values is not the value that the app expected, the app writes the data as it is. The JSON fields (`width`, `height`, `n`) then give the size of the data in the file. If the app cannot write an image in the format of section 5.4, it does not write that file. The frame then has `status` `"error"`, `file` `null` and the reason in `error`. The app writes the other files of the record. Each such problem gives an `error` event with the source `"storage"` (section 6.2).
 - **Safe change of a file.** To change `labels.json`, `annotations.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. To add a file to a complete record, a program writes it with a temporary name in the same folder, then renames it. The rename does not replace a file. Thus a stop or a power failure does not leave a damaged file. When the app opens a session again, it removes the temporary files that a stop left.
 - **Keep the controller data as received.** Each record contains the controller lines (`link.txt`). The app keeps the text of each line without change. It removes only the line end (CR LF) and the empty lines that the firmware sends between the records. The storage writer of the app removes them when it writes `link.txt`. If a line contains a line end, the storage writer writes the parts as separate lines. If a reader has an error, a new reader can read the lines again.
@@ -91,7 +92,7 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | `session_id` | text | The `session_id` of the session (section 6) |
 | `created_utc` | time | When the app completed the record |
 | `app` | object | `version` (text), `commit` (text, the git commit, or `null`) |
-| `controller` | object | `fw` (firmware version), `proto` (protocol version), `boot` (the number of the controller start-up in this session, from 1; it increases at each restart that the app finds), `boot_id` (the `boot` value of the `hello` record), `shot_id` (the shot number of the firmware; it starts at 1 after each start-up, thus `boot` and `shot_id` together identify the shot) |
+| `controller` | object | `fw` (firmware version), `proto` (protocol version), `boot` (the number of the controller start-up in this session, from 1; it increases at each restart that the app finds, also a restart before the app continued the session), `boot_id` (the `boot` value of the `hello` record), `shot_id` (the shot number of the firmware; it starts at 1 after each start-up, thus `boot` and `shot_id` together identify the shot) |
 | `trigger` | text | `"radar"`, `"mic"` or `"manual"`, from the controller record |
 | `clock` | object | The relation of the clocks (section 5.3) |
 | `pc_times` | object | `record_received_utc`: when the app received the `shot_end` record. `camera_trigger_utc`: the first camera trigger of the shot, changed to computer time. |
@@ -617,6 +618,12 @@ While a session is open, the app keeps a lock on the file `session.lock` in the 
 
 The app can open a session again, for example after a restart of the app. It then sets `end_utc` to `null` and adds a `session_start` event with `"resume": true`. The next record number follows the highest number in `records`, `.partial` folders included. At the end, the app writes `end_utc` and `counts` again.
 
+**A session with no end** (issue #428). After a crash of the app or a power failure, `end_utc` is `null` and no app has the lock. At its start, the app finds these sessions in the data root ([capture app design](capture-app-design.md), section 10.2). It completes their `.partial` records (section 3), and then the user can:
+
+- **Continue the session.** The app opens it again, as above. `session_id`, `name`, `start_utc`, `computer`, `app` and `controller` stay those of the first start. `app` in each new record is the version of the app that wrote the record. `cameras` keeps the data of a camera that does not connect again. `counts` at the end has all the records of the session. The app does not continue a synthetic session.
+- **End the session.** `end_utc` is the time of the last event of the session, not the present time. The events with `"recovered": true` do not count, because a later start of the app wrote them; the record that such an event names counts with its `created_utc`. The `session_end` event has the same time and the field `"recovered": true`.
+- **Do nothing.** `end_utc` stays `null`. The app does not end a session without an action of the user.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | text | `"flopshot-session"` |
@@ -705,11 +712,11 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 
 | `type` | When |
 | --- | --- |
-| `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). |
+| `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). The field `recovered` (`true`) of `session_end` tells that the user ended the session after a crash (section 6.1). Its `utc` can then be earlier than that of the events before it. |
 | `settings` | The user changed a controller setting or a camera setting, or the core adjusted a camera exposure for the flash sequence. Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`), `name`, `old`, `new` (when switching auto exposure off, `name` can also be `"exposure_auto"`). |
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
-| `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session (section 3). |
+| `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it started, or when it opened or ended the session (section 3). If the app stopped between the rename of the record folder and this event, the event is not there: the record folder is the correct data. |
 | `report` | The user pushed a report key. Fields: `record`, `report`. The field `source` (`"auto"`) tells that the app made the report (the tee watcher, section 5.8). |
 | `orphan_frame` | A camera frame with no shot. Fields: `camera`, `file`. |
 | `controller` | The link connected, disconnected, or found a restart. Fields: `event` (`"connect"`, `"disconnect"`, `"restart"`), `boot` (the restart count), `hello` (the `hello` record, or `null`). |
@@ -960,6 +967,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Join step of pull request #202. New optional field `reference_geometry` of the session calibration result; new optional fields `reasons` and `region_by_cam` of `movement.json` (section 6.5). Without a fixture definition the app writes a calibration record and a failed result (`no_fixture_definition`, section 6.5). A value of `session_calibration_state` that is not valid starts the state (section 6.1). A movement check of an earlier reference writes no `movement.json` (section 6.5). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarification, no change of the data (issue #252): the check of the fields refuses a `"measured"` ball speed, VLA or HLA of a result from one camera for `analysis_version` 0.4.0 or later; for an older version it refuses only the HLA, as before (section 12.8). No change of `format_version` (section 10) or of the `format_version` of the analysis result. |
 | 1 | 2026-12 | Marked balls (issue #135). New values `"marked"` and `"radar-marked"` of `ball` in `labels.json` (section 5.2) and of the optional `notes.ball` in `session.json` (section 6.1). The rule for a new value of a field with a list of values (section 10). No change of `format_version` (section 10): an app before this change reads the new values as text and keeps them on the disk, but its shot browser shows a wrong ball type for such a record: the value of the record that it showed before (or `-`). |
+| 1 | 2026-12 | Sessions with no end (issue #428). New optional field `recovered` of the event `session_end` (section 6.2). The app completes the `.partial` records of such a session at its start; the user continues or ends the session (section 6.1). No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 

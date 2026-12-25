@@ -536,7 +536,7 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the images, the checks and the radar data of the last session do not stay.
+The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the shot data, the images, the checks and the radar data of the last session do not stay. A session that the app continues starts with the counts and with the last 10 records (in the history) of its earlier part (section 10.2).
 
     +----------------------------------------------------------------------------+
     | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | 80 GB | NO BALL |ARMED|
@@ -597,12 +597,34 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 
 | Window | Contents |
 | --- | --- |
-| Start session | Name, players, current club, ball type, notes (location, light, setup) |
+| Start session | Name, players, current club, ball type, notes (location, light, setup). When the data root has sessions with no end: the offer to continue one of them. Refer to "A session with no end" below. |
 | Settings | Six tabs: Controller, Cameras, Session, Strobe, OpenGolfSim and Firmware. Refer to the list below. |
 | Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
 | Calibration | The menu "Tools", "Calibration...". Two tabs: "Session calibration" and "Camera calibration" (code `ui/calibration_window.py`). [The camera calibration](calibration.md), section 10.1, gives the details. When the window closes (the Close button, the close button of the title bar, or Esc), the app releases it: the window stops getting the events of the core, its job runner stops, and the window is deleted. Esc also sends `Stop()` one time, through the main window. A window that is closed during its camera calculation stays until the calculation ends (the menu item shows it again); then the app releases it, if it is not shown again (issue #345). The window reads the picture folder (`capture.json`) when the user stops typing in the folder field (0.4 s) or leaves the field, not at each key. It reads the calibration store one time for each refresh of the list. |
+
+**A session with no end** (issue #428). After a crash, the app can continue the session ([shot record format](shot-record-format.md), section 6.1). The offer is a widget of its own (`ui/continue_offer.py`, `ContinueOffer`): the data root goes in, the folder of the selected session comes out. The start-session window shows it.
+
+- The widget examines the data root in a worker thread. It completes the `.partial` records of each session with no end, then shows these sessions, the newest first: the name, the start time, the number of records and of records that are not complete. It does not show a session that an app has open. A damaged session folder gives a line in the log and is not shown. Without such a session the widget is hidden.
+- "Continue the session" starts the session on the same path as a new session, with `SessionParams.continue_folder`. The values of the form are not used and not stored.
+- "End the session" writes the end of the session: `end_utc` is the time of its last event. The app does not end a session without this action.
+- For the selected session, the widget tells if the last session calibration can be used (`core/calibration.py`, `check_session_calibration`). The core gives the same text as a message after the start. The text does not stop the continue.
+
+| The last session calibration | What the app tells |
+| --- | --- |
+| There is none | "This session has no session calibration." |
+| It failed | Do it again. An older one does not apply ([vision design](vision-design.md), section 11.1). |
+| The app found a movement of the unit after it (`movement.json`) | Do it again. The state "moved" stays after the continue. |
+| Its camera calibration cannot be read, or another camera calibration is active now | Do it again |
+| All other cases | It is kept. The text gives its time. The app cannot know if the unit moved while the app was off: the text tells this, and that the movement check does not find each movement. There is no limit for the age. |
+
+What a continued session has again from its earlier part: the record numbers, the counts of the session row, the last 10 records in the history (their summaries, not their images), the labels of the last records (a report key changes the last record, also before the first new shot), the current club, ball type and player (those of the last record), the players, the arm time, the settings of the tee watcher, the session calibration with its reference images and its state, and the number of the controller start-up. The strobe is not armed: the user pushes Ready.
+
+The core tells the user about these differences, and does not change them:
+
+- The controller has other settings than in the earlier part (for example after a power failure). The app does not send the earlier settings.
+- Camera A or camera B is not the camera of the earlier part.
 
 The tabs of the settings window:
 
@@ -798,6 +820,7 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Camera exposure cannot be set or read for the flash sequence, or `exposure_unit` is unknown | Shows one warning until flash settings change or the camera connects again, without looping. Does not block the arm. |
 | User requests a camera exposure below the minimum for the flash sequence | Refuses the command, shows an error message with the minimum, and refreshes the camera controls in the window. |
+| Crash of the app or a power failure during a session | At its next start, the app completes the `.partial` records and offers to continue the session (section 10.2). |
 | Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
 
 ## 13. Checks (first set)
