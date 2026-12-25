@@ -1,13 +1,13 @@
 {
  "command": "flopshot-benchmark-v4 run --part full --distance 0.5,0.7 --jobs 4",
- "commit": "2aabc874ad9257c0beed367dc3790e405d86ae0e",
+ "commit": "a601a0518062baad9b826784cf494d6a8f6d709e",
  "complete": true,
  "computer": {
   "cpu_count": 4,
   "processor": "Intel(R) Xeon(R) Processor @ 2.30GHz"
  },
  "count": null,
- "created_utc": "2026-12-25T10:13:02Z",
+ "created_utc": "2026-12-25T14:14:54Z",
  "distances_m": [
   0.5,
   0.7
@@ -120,10 +120,10 @@
    "profiles": [
     "measured"
    ],
-   "seed": 72112,
+   "seed": 72113,
    "session_seeds": [
-    721123000,
-    721123200
+    721133000,
+    721133200
    ]
   },
   "full-wedges": {
@@ -180,17 +180,17 @@
   }
  },
  "time_s": {
-  "analysis": 4282.6,
-  "render": 20869.3,
+  "analysis": 3964.9,
+  "render": 21222.4,
   "render_in_run": 0.0,
-  "wall": 1150.7
+  "wall": 1054.7
  },
  "versions": [
   {
-   "analysis_version": "0.10.2",
+   "analysis_version": "0.11.0",
    "detector": "classic",
    "detector_version": "1.9.0",
-   "settings_version": "0.9.0",
+   "settings_version": "0.10.0",
    "shots": 4000
   }
  ]
