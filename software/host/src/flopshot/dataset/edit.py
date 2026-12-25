@@ -37,6 +37,8 @@ from flopshot.storage.reader import FormatError, read_labels
 
 if TYPE_CHECKING:
     from flopshot.storage.annotations import Annotations, Command
+    from flopshot.storage.reference import Command as ReferenceCommand
+    from flopshot.storage.reference import Reference
 
 LabelField = Literal[
     "club", "ball", "player", "note", "reports.false_trigger", "reports.bad_capture"
@@ -73,6 +75,14 @@ class RunningSession(Protocol):
         """Send one command of the image label store (annotations.json, format section 5.9.9)
         to the storage writer of the session. The future gets the new content or the
         exception of the write (``AnnotationEditor`` waits for it)."""
+        ...
+
+    def submit_reference_command(
+        self, number: int, kind: str, command: ReferenceCommand
+    ) -> Future[Reference]:
+        """Send one command for reference.json (format section 5.10.5) to the core
+        (``EditRecordReference``). The future gets the new content or the exception of the write
+        (``ReferenceEditor`` of ``reference_edit.py`` waits for it)."""
         ...
 
 

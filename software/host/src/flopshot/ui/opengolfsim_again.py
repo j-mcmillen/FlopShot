@@ -25,6 +25,7 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from flopshot.core import commands as cmd
+from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.opengolfsim import SendKind
 from flopshot.output.sendstate import RecordSend, RecordSendState, SendAgain
 from flopshot.output.shotvalues import REASON_NO_SPIN_LIVE
@@ -196,6 +197,8 @@ class SendAgainAction(QObject):
             # A newer record does not wait for the click on the record before it.
             waiting=waiting is not None and last is not None and last[0] == waiting[0],
         )
+        if not state.enabled and getattr(self.control, "capture_mode", False):
+            return replace(state, tooltip=OUTPUT_OFF_TEXT)  # the mode is the reason (#140)
         if state.enabled and self._needs_question(state.send) and ASK_TEXT not in state.tooltip:
             return replace(state, tooltip=f"{state.tooltip} {ASK_TEXT}")
         return state

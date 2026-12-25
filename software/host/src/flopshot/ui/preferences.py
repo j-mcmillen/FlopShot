@@ -12,7 +12,9 @@ from typing import Any
 
 from PySide6.QtCore import QSettings
 
+from flopshot.storage.reference import ReferenceSettings
 from flopshot.ui.keys import BALL_TYPES, DEFAULT_CLUBS
+from flopshot.ui.reference_settings import settings_from_text, settings_to_text
 
 
 def settings_store() -> QSettings:
@@ -50,6 +52,9 @@ class Preferences:
     location: str = ""
     light: str = ""
     setup: str = ""
+    #: The settings of the reference data (issue #140). The mode is not kept: each start of the
+    #: start-session window has capture mode (or OpenGolfSim mode with ``--opengolfsim``).
+    reference: ReferenceSettings = field(default_factory=ReferenceSettings)
 
     @classmethod
     def load(cls, store: QSettings | None) -> Preferences:
@@ -67,6 +72,9 @@ class Preferences:
         prefs.player = str(store.value("player")) if store.value("player") else None
         for key in ("location", "light", "setup"):
             setattr(prefs, key, str(store.value(key) or ""))
+        reference = store.value("reference")
+        if reference:
+            prefs.reference = settings_from_text(str(reference))
         return prefs
 
     def save(self, store: QSettings | None) -> None:
@@ -80,4 +88,5 @@ class Preferences:
         store.setValue("player", self.player or "")
         for key in ("location", "light", "setup"):
             store.setValue(key, getattr(self, key))
+        store.setValue("reference", settings_to_text(self.reference))
         store.sync()

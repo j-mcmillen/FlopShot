@@ -204,7 +204,7 @@ def test_session_row_counts(rig: UiRig) -> None:
     assert texts == [
         "Session: driver-tests",
         "ball images in a row 37 / 100",
-        "first-trigger complete sets 38 of 40 (target 95 of 100)",
+        "first-trigger complete 38 of 40",
         "false triggers 2",
         "attempts 41  missed 1",
     ]

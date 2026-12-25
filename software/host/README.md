@@ -91,7 +91,7 @@ To find which camera is A and which is B, set "Show the live images" on the page
 
 If you give `--camera-a`, `--camera-b` or `--camera-mode`, the page shows the value of the option with the text "from the option ...", and you cannot change that field. "Exchange A and B" is then off if a camera is given. With `--no-cameras`, the cameras part of the page is off.
 
-1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
+1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list. At the right: the mode of the session and the settings of the reference data (section "Capture mode and the reference data").
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
 3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. While the strobe is armed, each other key and button of the main window, but not Stop, also starts the arm time again (firmware 0.7.0 or later). With older firmware, only R and the Ready button do this. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last key or button that started the arm time again (controller setting, default 3600 s).
 4. To disarm the strobe, push Esc (or the button "Esc  Stop").
@@ -124,10 +124,11 @@ If you move the folder of the repository, do `uv sync` and make the shortcut aga
 | Part | Contents |
 | --- | --- |
 | Status row | The controller (with the firmware version), camera A and camera B (with the mode), the arm state (with the time that remains), the time that remains for automatic extensions, the free disk space, and the link to OpenGolfSim (OGS, section "OpenGolfSim in the app"). Each "Connect" button connects the controller or a camera again. |
-| Session row | The session name and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm, the reason. A new session starts with zero counts and an empty window. A continued session starts with its earlier counts and its last 10 records. |
+| Session row | The session name, the mode ("Capture" or "OpenGolfSim"), in capture mode the records with reference data ("reference 12 of 41"), and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm, the reason. A new session starts with zero counts and an empty window. A continued session starts with its earlier counts and its last 10 records. |
 | Verdict bar | PASS (green), FAIL (red) or MISSED (orange), the record number, the trigger source, the time, the club, the ball type, the player and the reports, and if the shot went to OpenGolfSim. During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
 | Shot data | The shot data of the record that the window shows, from the live analysis: the ball speed (BALL), the vertical launch angle (VLA), the horizontal launch angle (HLA), the club speed (CLUB) and the spin rate (SPIN). Each number is large. A speed shows in mph, with the value in m/s next to it (the files keep m/s). `R` or `L` after the HLA is the side of the target line. Below each number: "measured" or "estimated", and "low confidence" when the confidence is below 0.8. An estimated number is orange and italic. A value with a low confidence has a broken orange border. A value that the analysis did not give shows "-". A record without any value shows no tiles: the reason uses the width of the row. At the left: "Shot data: ok", "Shot data: partial" (with "one camera (a)" for a result from one camera), "Shot data: failed" or "No shot data", and below it the record number with the calibration and the time of the calculation, or with the reason. "Shot data: analysis..." shows while the analysis of the record runs. A missed-shot record has no shot data. With `--no-live-analysis` the row shows "No shot data". In a narrow window the unit, the m/s text and the marks become shorter first ("..."). The tooltip of a value gives its full text and its method. |
 | Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record. The note field: type a note for the last record, then push Enter. |
+| Reference panel | Only in capture mode, after key D: the values of the second launch monitor for the last record. |
 | Images | The image of camera A and camera B. Turn the mouse wheel to zoom. Drag to move the image. Push "Fit images" to see all of each image. |
 | Checks | The result of each check. The checks that the verdict needs are in bold. |
 | Radar | Channel Q and channel I, and the detector value. The lines show the trigger, the radar detection, the impact (microphone), the camera trigger and the flashes. |
@@ -169,7 +170,7 @@ The Stop button always operates.
 | M | Missed shot |
 | F | False trigger (toggle) on the last record |
 | B | Bad capture (toggle) on the last record |
-| Ctrl+Z | Undo the last label change |
+| Ctrl+Z | Undo the last label change (in the reference panel: the last change of the reference data) |
 | 1 to 9, 0 | Select a club from the first 10 clubs of the club list |
 | C, Shift+C | Next club, previous club |
 | T | Ball type: the next value of the list normal, radar, marked, radar-marked (after the last, the first) |
@@ -177,6 +178,8 @@ The Stop button always operates.
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record (the note field) |
 | Ctrl+T | Manual trigger (`trig`) |
+| D | Open the reference panel for the last record, or for the record of a typed text that is not saved (capture mode) |
+| Ctrl+D | "No reading" of the second launch monitor for the last record, or for the record in the title of the reference panel (capture mode) |
 
 With firmware 0.7.0 or later (protocol version 5), each key and each button of the main window extends the arm time while the app's normal arm runs. With older firmware, only R and the Ready button extend it. Only R and the Ready button arm the strobe. Esc and the Stop button never extend the arm time.
 
@@ -190,6 +193,27 @@ The menu "Tools" opens these windows.
 - Settings, tab "Cameras", "Rotation": 0 or 180 degrees for each camera. Use 180 degrees for a camera that is mounted upside down (the 0C45:636D cameras of the owner: set 180 degrees for camera A and camera B one time). The app stores the value at once for this computer (in `capture.ini`, key `cameras/a/rotation` and `cameras/b/rotation`). It applies when the cameras open at the start of the next session. The camera layer turns each frame, thus the preview, the records and the tee watcher get the turned frames. After a change of the rotation, set the tee zones again: a zone that was set on frames with the other rotation is at the wrong position. The default is 0 degrees; the app does not set 180 degrees by the camera model, because the mounting is a property of the enclosure, not of the camera.
 - Setup preview: the live image of each camera, with a centre cross and a focus value. It opens only while a session runs. The app disarms the strobe when the preview opens, and it does not arm while the preview is open. Close the preview before you push R. Turn the lens until the focus value is at its maximum. The "best" value is the best median of 5 frames.
 
+### Capture mode and the reference data
+
+A session has one of two modes. Select it in the start-session window, or in the menu "Session", "Mode":
+
+- **Capture mode** (first selected): you can type the shot data of a second launch monitor (Rapsodo MLM2PRO) after each shot. This is the reference data (`reference.json` in the record folder). The OpenGolfSim output is off.
+- **OpenGolfSim mode**: the OpenGolfSim output can send the shots. There is no reference panel.
+
+To type the reference data in capture mode:
+
+1. After a shot, push D. The reference panel opens for the last record, and its first field has the focus. The title gives the record number.
+2. Type each value as the screen of the device shows it: "125.3", "-3.2" or "3.2 L". Tab goes to the next field. Leave a field empty if the device gives no value.
+3. Push Enter. The app saves the values, and the keys of the main window operate again. An orange border tells that a value is not usual for a golf shot: the value is saved, examine it.
+4. If the device did not read the shot, push Ctrl+D.
+5. To undo the last change, push Ctrl+Z in a field of the panel, or push "Undo reference". Again: redo. This operates only while the title shows the record of the last change. For an older record, use the shot browser.
+
+Esc always stops the strobe, also in a field of the panel. It saves nothing.
+
+The settings are in the start-session window and in the menu "Session", "Reference data settings...": the ball type for the device, the serial number and the versions of the device, its position, the units that you type, the sequence of the fields (the field keys, separated by commas; empty: all the fields), and "Open the panel automatically" (after each record). Set the sequence of the fields to the sequence of the screen of your device. Take away the fields that you do not type.
+
+To change the reference data later, select the record in the shot browser and open the side tab "Reference".
+
 ### Shot browser
 
 The shot browser shows the recorded sessions and records. Use it to examine the records, to change the labels, to see the statistics and to export a data set. Select "Shot browser" in the menu "Tools". The browser opens also without a session and while a session records.
@@ -200,6 +224,7 @@ The shot browser shows the recorded sessions and records. Use it to examine the 
 4. To change the labels of one record, select the record. Select a club, a ball type or a player in the list, or type a value and push Enter. Type the note and push Enter (or "Save note"). Click "False trigger" or "Bad capture". Each change goes into the history of `labels.json`. "Undo" sets the last change back.
 5. To change more than one record, select the records (Ctrl+click or Shift+click). Select the club, the ball type or the player: the browser asks, then changes all the selected records. "Mark bad" and "Mark good" set or clear the bad-capture report of the selected records. The browser does not delete a record.
 6. To find the records without a club, a ball type or a player, select "(none)" in that filter.
+7. To change the reference data of one record, open the side tab "Reference" of the tab "Record". "Save" writes all the values. "No reading", "Clear" and "Undo" change the record too.
 
 The shot data of the tab "Record" is the best analysis result of the record:
 
@@ -217,7 +242,7 @@ The tab "Labels" is the labelling view (task V9-T2): mark the ball images and th
 
 - A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window. If the core refuses the change (for example, the labels changed at the same time), the message line of the browser shows it in red. Do the change again.
 - If the session ended before the browser sent a change, the browser shows "The session ended. Do the change again.".
-- The browser does not close while an export runs or while a label change is not complete. Wait, then close it again. The app does not close then either.
+- The browser does not close while an export runs or while a change of the labels or of the reference data is not complete. Wait, then close it again. The app does not close then either.
 - The questions and the file windows of the browser do not block the Stop button of the main window.
 - A session that a different FlopShot app has open is locked. The browser shows an error and does not change its records. Close the other app, then try again.
 - The browser does its file work in its own threads. Thus the capture does not wait for the browser. It reads the session that the app records again after each record.
@@ -235,6 +260,8 @@ If the app stopped before the end of a session, the start-session window shows t
 2. Push "Continue the session". The session continues in the same folder, with the next record number, and with the club, the ball type and the player of its last record.
 3. If the unit moved, or if the text tells it, do the session calibration again.
 4. Push R to arm the strobe.
+
+The session continues in its own mode and with its own settings of the reference data. The mode and the settings in the start-session window apply only to a new session. The option `--opengolfsim` does not change the mode. If the session is in capture mode, the OpenGolfSim output stays off. To use the output, select OpenGolfSim mode in the menu "Session", "Mode", then push Connect. The reference data that you saved before the crash stays. A typed text that you did not save is lost.
 
 "End the session" asks a question first, then writes the end of the session with the time of its last event or of its last record (the later one). The records stay. If you do nothing, the session stays in the list. When the offer is shown, the start-session window completes the records that only waited for their rename, and the shot browser shows them.
 
@@ -295,7 +322,7 @@ With `--sim`, `--port` or `--tcp`, the app does not show the connection page and
 | `--no-cameras` | Do not open the cameras |
 | `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger`: the controller triggers the cameras (the watch frames and the watch flashes of the tee watcher; the stream mode has none). |
 | `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, only for a camera of a model that the app does not know (section "Camera models"). For a camera of a known model (32E4:9281, 0C45:636D) the table applies: the same value is accepted, another value is refused and the camera does not open. |
-| `--opengolfsim` | The OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
+| `--opengolfsim` | Each new session starts in OpenGolfSim mode (you can change it in the start-session window), and the OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis"). Without this option each shot record gets its `analysis.json`. |
 | `--log-level info` | The level of the log file and of the console lines: `debug`, `info` (default), `warning` or `error` |
@@ -305,14 +332,15 @@ With `--sim`, `--port` or `--tcp`, the app does not show the connection page and
 
 The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. Without a controller option, the warning tells which options the app uses only with the simulated controller, or only without it. The app refuses `--play` without `--sim`.
 
-The app keeps the connection (the controller, the cameras and the camera mode of the connection page), the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
+The app keeps the connection (the controller, the cameras and the camera mode of the connection page), the club list, the players, the last values of the start-session window (also the settings of the reference data, but not the mode) and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
 ### OpenGolfSim in the app
 
 Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings window) connects the app to OpenGolfSim (issue #61):
 
 - Type the host and the port (default `127.0.0.1` and `3111`), then push Connect. A bad value shows an error and sends nothing. A host that is not this computer gives a warning: the shot data goes to another computer. While the output is on, the host and the port are locked. Push Disconnect to stop the output.
-- The output starts off at each start of the app (except with `--opengolfsim`). It belongs to the session: without a session the tab says that the app connects when a session starts. It stays on for the next session of the same run.
+- The output starts off at each start of the app (except with `--opengolfsim`). It belongs to the session: without a session the tab says that the app connects when a session starts. It stays on for the next session of the same run, if that session is in OpenGolfSim mode.
+- The output operates only in OpenGolfSim mode (section "Capture mode and the reference data"). In capture mode Connect does nothing, and the tab tells why. A session in capture mode, or a change to capture mode, turns the output off: push Connect again after a change to OpenGolfSim mode. "Send the last shot again" is also not possible in capture mode. The tooltip of the badge tells the mode. With `--opengolfsim`, the output is on again for the next new session in OpenGolfSim mode, until you push Disconnect.
 - "Send estimated values" (on by default: most shots are estimated today) and "When a shot has no spin" ("Do not send", "Send a default spin" with its rpm, "Send 0 rpm") apply at once, also while connected. Select a club in the main window: the club gives the spin of a shot. A shot without a measured direction goes with HLA 0 and the note "direction not measured: sent as 0".
 - The status area shows the connection (OFF, CONNECTING, CONNECTED, DISCONNECTED with the reason; the app tries again), the last sent shot with the values and notes that went (`last_sent_shot` of the status; a later change of a switch does not change them), the result of OpenGolfSim, the last shot that was not sent with its reason, and the last error (it goes when the connection is back). A new session clears it. The window opens no socket and reads no record file.
 - **The badge** in the status row shows the link: `OGS OFF` (grey: the output is off), `OGS ...` (grey: it connects), `OGS OK` (green: connected), `OGS ERR` (orange: no connection; the app tries again). The tooltip gives the address, the status that OpenGolfSim shows ("ready" or "busy", with the reason) and the last error.
@@ -1146,7 +1174,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--no-cameras` | Do not open the cameras |
 | `--camera-mode stream` or `trigger` | The mode of the real cameras. Default: `stream`. `trigger` needs the hardware trigger of the controller. |
 | `--seconds S` | End the session after S seconds |
-| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. With `--play` it sends the shots only with `--opengolfsim-send-played`. To send recorded shots, use `flopshot-opengolfsim-send`. |
+| `--opengolfsim` | Switch on the live OpenGolfSim output: it sends the live analysis result of each shot, after its `analysis.json` is on the disk. With `--no-live-analysis` it sends nothing. With `--play` it sends the shots only with `--opengolfsim-send-played`. With `--continue` it sends the shots only if the session is in OpenGolfSim mode; for a session in capture mode a warning tells that the output stays off. To change the mode, continue the session with `flopshot`. To send recorded shots, use `flopshot-opengolfsim-send`. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port. Default: `127.0.0.1` and `3111`. A bad value gives an argument error. |
 | `--opengolfsim-send-played` | With `--play` and `--opengolfsim`: also send the shots of the played session. **OpenGolfSim then plays each synthetic shot as a real shot**: use the practice range. Without this option the tool gives a warning at the start and does not send the played shots. Without `--opengolfsim`, this option gives an argument error. |
 | `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis") |
