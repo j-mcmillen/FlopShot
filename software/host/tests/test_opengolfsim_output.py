@@ -77,7 +77,11 @@ def _server(*handlers: Callable[[socket.socket], None]) -> Iterator[int]:
     - The socket listens before the client can connect: no connect is refused.
     - The thread cannot wait for ever and cannot keep the process alive: it is a daemon thread,
       each wait has the limit ``BLOCK_S``, and it stops when the body of the test fails.
-    - At the end, the test fails if a handler did not run to its end."""
+    - At the end, the test fails if a handler did not run to its end. If the body of the test
+      also fails, the errors of the server are a note on that failure.
+
+    The limits are for the server thread only: a call of the product in the main thread that
+    blocks for ever still blocks the test."""
     sock = socket.create_server(("127.0.0.1", 0))
     sock.settimeout(0.05)
     port = int(sock.getsockname()[1])
@@ -110,14 +114,17 @@ def _server(*handlers: Callable[[socket.socket], None]) -> Iterator[int]:
 
     thread = threading.Thread(target=serve, name="test-ogs-server", daemon=True)
     thread.start()
-    passed = False
     try:
         yield port
-        passed = True
+    except BaseException as exc:
+        stop.set()  # the failure of the body is the result of the test: do not wait
+        thread.join(1.0)
+        if errors:
+            exc.add_note(f"the server of the test also failed: {errors}")
+        raise
+    else:
+        thread.join(BLOCK_S + 1.0)
     finally:
-        if not passed:
-            stop.set()  # the failure of the body is the result of the test: do not wait
-        thread.join(BLOCK_S + 1.0 if passed else 1.0)
         sock.close()
     assert not thread.is_alive(), "the server thread of the test did not end"
     assert errors == [], f"the server of the test failed: {errors}"
