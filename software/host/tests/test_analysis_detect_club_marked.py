@@ -29,7 +29,7 @@ import pytest
 
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis.detect import ClassicDetector, DetectContext, classic, clublight
-from flopshot.analysis.detect.club import long_shaft
+from flopshot.analysis.detect.club import find_clubs, long_shaft
 from flopshot.analysis.detect.regions import find_regions
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
@@ -154,6 +154,105 @@ def _tee() -> np.ndarray:
     out = np.zeros((H, W))
     out[270:300, 324:336] = 200.0
     return out
+
+
+# ---------------------------------------------------------------- the gates, each one alone
+
+
+def _balls(img: np.ndarray) -> tuple[Any, ...]:
+    return ClassicDetector().detect(img, CONTEXT).balls
+
+
+def test_the_two_runs_must_agree(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``CLUB_LIGHT_AGREE_PX``: here the second run goes away from the first one, to a circle 4 px
+    from the truth. Without the gate it is an observation."""
+    img = _frame(_ball_light(*BALL), _head(190, 360, 195, 335, 70.0))
+    assert _balls(img) == ()
+    monkeypatch.setattr(classic, "CLUB_LIGHT_AGREE_PX", 99.0)
+    (ball,) = _balls(img)
+    assert _error(ball) > 3.0
+
+
+def test_the_uncertainty_of_the_fit_must_be_small(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``CLUB_LIGHT_FIT_SIGMA_MAX``: a circle 2 px wrong has a large uncertainty of the fit. The
+    gate refuses it, and a better circle of the same ball image is found."""
+    img = _frame(_ball_light(*BALL), _head(215, 380, 185, 265, 40.0))
+    (ball,) = _balls(img)
+    assert _error(ball) < 0.5
+    monkeypatch.setattr(classic, "CLUB_LIGHT_FIT_SIGMA_MAX", 9.0)
+    (ball,) = _balls(img)
+    assert _error(ball) > 1.5
+
+
+def _refined(img: np.ndarray, labels: np.ndarray) -> clublight.ClubLightBall | None:
+    start = clublight.Candidate(*BALL, 1.0)
+    return clublight.refine(img, labels, start, BACKGROUND, None)
+
+
+def test_a_ball_image_needs_a_part_of_the_sectors() -> None:
+    """``SECTORS_MIN``: the outline is free only in a small sector (the other pixels outside the
+    ball are of a bright region)."""
+    img = _frame(_ball_light(*BALL))
+    yy, xx = np.mgrid[0:H, 0:W]
+    turn = np.degrees(np.arctan2(yy - BALL[1], xx - BALL[0]))
+
+    def labels(free_deg: float) -> np.ndarray:
+        return (np.abs(turn) > 0.5 * free_deg).astype(np.int32)
+
+    got = _refined(img, labels(80.0))
+    assert got is not None and clublight.SECTORS_MIN <= got.sectors < 0.3
+    assert _refined(img, labels(30.0)) is None  # 30 degrees: 0.08 of the sectors
+
+
+def test_a_ball_image_needs_a_part_of_the_pixels_of_the_disc() -> None:
+    """``SHARE_MIN``: a club head on two thirds of the disc, and one on the lower quarter."""
+    ball = _ball_light(*BALL)
+    for y0, found in ((220, False), (245, True)):
+        img = _frame(ball, _head(205, 365, y0, 355, 110.0))
+        sphere = clublight.sphere_pixels(img, *BALL, BACKGROUND)
+        assert sphere is not None and (sphere.share >= 0.35) == found
+        assert (_refined(img, find_regions(img, CONTEXT).labels) is not None) == found
+
+
+def test_the_uncertainty_has_a_part_for_the_sectors_that_are_not_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found: list[clublight.ClubLightBall] = []
+    search = clublight.balls_in_club_light
+
+    def keep(*args: Any) -> list[clublight.ClubLightBall]:
+        found.extend(search(*args))
+        return found
+
+    monkeypatch.setattr(clublight, "balls_in_club_light", keep)
+    (ball,) = _balls(_frame(_ball_light(*BALL), _head(250, 420, 240, 330, 60.0)))
+    (got,) = found
+    assert got.sectors < 0.8
+    part = 0.008 * (1.0 - got.sectors) * ball.r
+    assert ball.centre_sigma_px >= part and ball.r_sigma_px >= part
+
+
+def test_a_short_thin_object_is_not_a_club_shaft() -> None:
+    """``CLUB_LONG_SHAFT_RADII``: thin enough (an elongation above 8), but only 3 r high."""
+
+    def stick(rows: int) -> np.ndarray:
+        out = np.zeros((H, W))
+        cv2.line(out, (150, 40), (150, 40 + rows), 90.0, 8)
+        return _frame(out)
+
+    for rows, long in ((120, False), (190, True)):
+        img = stick(rows)
+        assert long_shaft(img, find_regions(img, CONTEXT), CONTEXT, ()) == long
+
+
+def test_the_club_heads_do_not_contain_a_ball_image_of_step_13() -> None:
+    """With a new ball, step 9 runs again: its pixels are not pixels of the club head."""
+    img = _frame(_ball_light(*BALL), _head(250, 420, 240, 330, 60.0))
+    res = ClassicDetector().detect(img, CONTEXT)
+    search = find_regions(img, CONTEXT)
+    assert res.balls and res.clubs
+    assert res.clubs == find_clubs(img, search, CONTEXT, res.balls, ())
+    assert res.clubs != find_clubs(img, search, CONTEXT, (), ())
 
 
 # ---------------------------------------------------------------- rendered records
