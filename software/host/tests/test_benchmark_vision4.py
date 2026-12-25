@@ -189,6 +189,55 @@ def test_the_causes_are_only_the_causes_of_the_three_ball_values() -> None:
     assert cause_names(result) == "few_ball_images radar_disagrees"
 
 
+def _no_speed(**kw) -> Shot:
+    """A shot of the two cameras whose flash spacing is ambiguous (issue #415): no ball speed,
+    correct ``measured`` angles."""
+    s = _shot(**({"causes": "spacing_ambiguous", "reasons": "spacing"} | kw))
+    truth = s.value("ball_speed_mps").truth
+    return replace(s, values={**s.values, "ball_speed_mps": Value(truth=truth)})
+
+
+def test_a_shot_of_the_two_cameras_without_a_ball_speed_names_the_value_and_the_causes() -> None:
+    s = _no_speed()
+    assert s.source == "two cameras" and s.inside_b("vla_deg") and s.inside_b("hla_deg")
+    assert not s.all_a and not s.all_b
+    assert s.cause() == "no ball speed: spacing_ambiguous"
+    two = _no_speed(causes="spacing_ambiguous few_ball_images few_club_images")
+    assert two.cause() == "no ball speed: spacing_ambiguous few_ball_images"
+    assert _no_speed(causes="", reasons="").cause() == "no ball speed"
+    # Each value that is not there has its name; without the three values: "no value".
+    angles = replace(s, values={"ball_speed_mps": s.value("ball_speed_mps")})
+    assert replace(angles, causes="").cause() == "no value"
+    assert angles.cause() == "no value: spacing_ambiguous"
+    vla = replace(s, values={**s.values, "vla_deg": Value()}, causes="one")
+    assert vla.cause() == "no ball speed, VLA: one"
+
+
+def test_the_report_shows_the_shots_without_a_ball_speed() -> None:
+    shots = [
+        _shot(set_name="full-irons"),
+        _no_speed(set_name="full-irons", record=2),
+        _no_speed(set_name="two-images"),
+        _no_speed(set_name="two-images", record=2),
+    ]
+    assert vision4.cause_rows(shots) == [("study", 0.5, "no ball speed: spacing_ambiguous", 1)]
+    assert vision4.scene_cause_rows(shots) == [
+        ("study", 0.5, "two-images", "no ball speed: spacing_ambiguous", 2)
+    ]
+    rows = {r.group: r for r in cell_rows(shots)}
+    irons, two = rows["full-irons"], rows["two-images"]
+    assert (irons.two_cameras, irons.inside_a, irons.inside_b) == (2, 1, 1)
+    assert (two.two_cameras, two.no_result, two.inside_a, two.inside_b) == (2, 0, 0, 0)
+    assert two.inside_b_key == {"ball_speed_mps": 0, "vla_deg": 2, "hla_deg": 2}
+    parts = _sections(markdown(shots, {"part": "ci"}, data_folder="data"))
+    assert "| `study` | 0.5 m | no ball speed: spacing_ambiguous | 1 |" in parts["6"]
+    assert "| `study` | 0.5 m | `two-images` | no ball speed: spacing_ambiguous | 2 |" in parts["7"]
+    # The legend: the text, the cause with its reason, and the reason ``spacing``.
+    assert '"no ball speed: <names>" (also "no VLA", "no HLA"): a result from the two' in parts["6"]
+    assert "whose flash spacing is ambiguous gives no ball speed" in parts["6"]
+    assert "the reason `spacing` of the fit" in parts["6"]
+
+
 # ---------------------------------------------------------------- the check
 
 
@@ -422,6 +471,11 @@ def test_the_class_of_the_reasons_of_a_failed_shot() -> None:
     ):
         s = _failed(reasons)
         assert s.reason_class() == name and not s.count_cause, reasons
+    # Issue #415: ``spacing`` of the fit is not removed, thus only ``rival`` alone is counted.
+    for reasons, name in (("rival", "rival"), ("rival spacing", "other"), ("spacing", "other")):
+        s = _no_speed(causes="spacing_ambiguous few_ball_images", reasons=reasons)
+        assert s.reason_class() == name and s.count_cause == (name == "rival"), reasons
+    assert _no_speed().reason_class() == ""
     # A shot that is inside by reading (b), a shot of one camera, and a failed shot with
     # another cause only (the rival assignments agree: ``few_ball_images`` is not a cause of
     # the three values) are not in the count.

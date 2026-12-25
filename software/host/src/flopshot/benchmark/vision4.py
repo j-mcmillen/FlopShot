@@ -47,6 +47,8 @@ from flopshot.benchmark.targets import TARGETS, Target
 #: The three values of Vision 4.
 KEYS: tuple[str, ...] = ("ball_speed_mps", "vla_deg", "hla_deg")
 KEY_NAMES: dict[str, str] = {"ball_speed_mps": "speed", "vla_deg": "VLA", "hla_deg": "HLA"}
+#: The names of the values in the text of a shot without one of them (``Shot.cause``).
+ABSENT_NAMES: dict[str, str] = KEY_NAMES | {"ball_speed_mps": "ball speed"}
 #: The profiles of the run: the decided camera arrangement with the two flash patterns that stay
 #: open (owner decision of 12 December 2026, issue #190).
 PROFILES: tuple[str, ...] = ("study", "study-7")
@@ -139,7 +141,8 @@ FEW_BALL_IMAGES = "few_ball_images"
 RIVAL = "rival"
 UNUSED_ON_PATH = "unused-on-path"
 LAUNCH_AT_FLASH = "launch-at-flash"
-#: The column of ``shots.csv`` with the reasons of the associate step (added for issue #231).
+#: The column of ``shots.csv`` with the reasons of the associate step (added for issue #231) and,
+#: since analysis 0.11.0, the reason ``spacing`` of the fit (issue #415).
 REASONS_COLUMN = "ambiguous_reasons"
 #: The column of ``shots.csv`` with the time of the analysis of the shot (added for issue #416).
 TIME_COLUMN = "analysis_ms"
@@ -203,8 +206,9 @@ class Shot:
     causes: str
     analysis_error: str
     values: Mapping[str, Value] = field(default_factory=dict)
-    #: The reasons of the associate step why the flash numbers can be wrong
-    #: (``AnalysisResult.ambiguous_reasons``, vision-design.md section 8.2 step 5), with a
+    #: The reasons why the flash numbers or the flash spacing can be wrong
+    #: (``AnalysisResult.ambiguous_reasons``): the reasons of the associate step (vision-design.md
+    #: section 8.2 step 5), then ``spacing`` of the fit (section 8.8, issue #415), with a
     #: space between them; "" if there is none. ``None``: not known (a file ``shots.csv`` of
     #: before issue #231 has no column ``ambiguous_reasons``).
     reasons: str | None = None
@@ -290,22 +294,26 @@ class Shot:
         return "one camera"
 
     def cause(self) -> str:
-        """Why the shot is not inside by reading (b) ("" if it is)."""
+        """Why the shot is not inside by reading (b) ("" if it is). For a shot of the two
+        cameras with a value that is not there, the text names each such value and gives the
+        causes of the result, for example ``no ball speed: spacing_ambiguous`` (issue #415)."""
         if self.all_b:
             return ""
         if self.analysis_error:
             return "analysis error"
         if not self.two_cameras:
             return self.source
+        ball = " ".join(n for n in self.causes.split() if not club_cause(n))
         if self.all_a:
             # The causes limit the status; a flag can only lower the confidence (for example
             # movement_not_known). The flags only when the result gives no causes.
-            ball = " ".join(n for n in self.causes.split() if not club_cause(n))
             names = " ".join(dict.fromkeys((ball + " " + self.sigma_names()).split()))
             names = names or " ".join(dict.fromkeys(self.flags.split()))
             return f"estimated: {names}" if names else "estimated, no cause given"
-        if any(self.value(k).value is None for k in KEYS):
-            return "no value"
+        absent = [ABSENT_NAMES[k] for k in KEYS if self.value(k).value is None]
+        if absent:
+            text = "no value" if len(absent) == len(KEYS) else f"no {', '.join(absent)}"
+            return f"{text}: {ball}" if ball else text
         return "outside the limit"
 
     def reason_class(self) -> str:
@@ -324,7 +332,12 @@ class Shot:
         - ``"rival"``: ``rival`` is the only reason. Only this class is "the flash count is
           a cause" (``count_cause``).
         - ``"other"``: each other set of reasons (for example ``no-line``, ``search-limit``,
-          or no reason)."""
+          or no reason).
+
+        The reason ``spacing`` (issue #415, analysis 0.11.0) is not from the associate step: the
+        fit gives it. It is not removed here. Thus ``rival spacing`` is in the class "other",
+        not in ``rival``, and rule 3 of the check does not count such a shot. If it must count
+        is a decision of the owner."""
         if self.all_b or not self.two_cameras or FEW_BALL_IMAGES not in self.causes.split():
             return ""
         if self.reasons is None:
@@ -1902,7 +1915,13 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         '"measured" limit of vision-design.md section 10.2); the flags only if there is no '
         "cause of these two kinds. "
         '"estimated, no cause given": the result gives no cause. "one camera": a result from '
-        'one camera with values. "no result": no result, a result `failed` or no value.',
+        'one camera with values. "no result": no result, a result `failed` or no value. '
+        '"no ball speed: <names>" (also "no VLA", "no HLA"): a result from the two cameras '
+        "without this value; the names are the causes of the result (`quality.causes`). Since "
+        "analysis 0.11.0 (issue #415, pull request #454) a fit of 2 ball positions whose flash "
+        "spacing is ambiguous gives no ball speed, because the speed can be wrong by a whole "
+        "factor; it keeps the VLA and the HLA, and its cause is `spacing_ambiguous`. "
+        '"no value": a result from the two cameras without the three values.',
         "",
         _md_table(
             ("Profile", "D", "Cause", "Shots"),
@@ -1920,14 +1939,16 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         ),
         "",
         "The flash count as a cause (issue #231). The shots of the two cameras that are not "
-        "inside by reading (b) and have the cause `few_ball_images`, by the reasons of the "
-        f"associate step (the column `{REASONS_COLUMN}` of `shots.csv`; vision-design.md "
-        "section 8.2 step 5). Each shot is in one column, the first that applies: "
+        "inside by reading (b) and have the cause `few_ball_images`, by their reasons "
+        f"(the column `{REASONS_COLUMN}` of `shots.csv`: the reasons of the associate step, "
+        "vision-design.md section 8.2 step 5, and the reason `spacing` of the fit, section 8.8, "
+        "issue #415). Each shot is in one column, the first that applies: "
         "`unused-on-path` (a detection on the path that no flash explains: a cause of the "
         "detector, issue #100; also together with other reasons); `launch-at-flash` (also "
         "together with `rival`; the rule of the rival assignments does not apply, the shot "
         'stays `estimated`); "`rival` only" (the flash count is a cause: rival flash '
-        'numberings are the only reason); "other". The rule of issue #231 (rule 3 of the '
+        'numberings are the only reason); "other" (also `rival` together with `spacing`). '
+        "The rule of issue #231 (rule 3 of the "
         f'check): the column "`rival` only" is {COUNT_CAUSE_MAX_PER_100} of 100 shots or '
         "fewer in each row at "
         + " and ".join(_d(d) for d in COUNT_CAUSE_DISTANCES_M)
