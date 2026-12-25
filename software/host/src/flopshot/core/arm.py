@@ -4,10 +4,11 @@ SAFETY: the strobe gives infrared radiation that nobody can see, and the product
 homes with children and pets. The firmware enforces the strobe rules (firmware README, R1 to
 R10). This module does not replace them, and it must not make them weaker.
 
-This is the only module that makes the text of ``ready``, ``ready auto`` and ``ready bench``.
-It sends them only through its own ``ArmLink`` (safety.py), in its own job runner. ``stop``
-goes through a ``SafeLink`` in a runner of its own (``stop_jobs``): it never waits behind an
-arm command, the settings before an arm, or a ``ball present`` that waits for its ack.
+This is the only module that makes the text of ``ready``, ``ready extend``, ``ready auto`` and
+``ready bench``. It sends them only through its own ``ArmLink`` (safety.py), in its own job
+runner. ``stop`` goes through a ``SafeLink`` in a runner of its own (``stop_jobs``): it never
+waits behind an arm command, the settings before an arm, or a ``ball present`` that waits for
+its ack.
 
 The principle: check the rules at the send, not only at the queue; an arm command without an
 answer counts as done; a stop intention stays until the controller confirms the disarm.
@@ -22,9 +23,14 @@ The rules (design 9 and 9.1):
   ``armed`` is False. After 600 s (firmware rule R5: the longest arm time) an arm from
   before the session start has ended.
 - While the strobe is armed, ``Ready`` gives a user extension (``ready <arm_time_s>``). A user
-  extension that waits in the queue absorbs the next one. Until firmware issue #50 (an
-  extend-only command) only ``Ready`` (key R, the Ready button) extends: ``UserActivity``
-  has no effect on the arm (owner decision 1; the core ignores it).
+  extension that waits in the queue absorbs the next one.
+- ``UserActivity`` (each key and each button of the main window but Stop) sends
+  ``ready extend <arm_time_s>`` (protocol 5): the firmware extends a normal arm that runs and
+  refuses the command in each other state, thus it never arms. Only for the app's arm, only
+  while it is armed, only in the same arm session, with no stop intention, one at a time. A
+  plain ``ready`` never goes in its place, also not after a refusal or a time-out. If an ack
+  or a ``state`` record shows a new arm all the same, the app sends ``stop``. With protocol 4
+  or less the text never goes: ``UserActivity`` has no effect on the arm.
 - After a shot record that ``checks.is_real_shot`` judges real, ``ready auto <arm_time_s>``,
   only while the app's normal arm is on. Never from a timer.
 - "The app's arm" (``owned``): an arm session that the app started (or extended with
@@ -143,6 +149,7 @@ STOP_WAIT_S = 2.0
 #: The job tags of the arm runner (the core gives their results to ``on_job``).
 TAG_ARM = "arm_ready"
 TAG_USER = "arm_user"
+TAG_EXTEND = "arm_extend"  # user activity: the extend-only command (protocol 5)
 TAG_AUTO = "arm_auto"
 TAG_BENCH = "arm_bench"
 TAG_STOP = "arm_stop"
@@ -154,11 +161,15 @@ GATE_OPEN_TIMEOUT_S = 4.5
 TAG_GATE_OPEN = "gate_open"
 TAG_GATE_CLOSE = "gate_close"
 GATE_TAGS = frozenset({TAG_GATE_OPEN, TAG_GATE_CLOSE})
-TAGS = frozenset({TAG_ARM, TAG_USER, TAG_AUTO, TAG_BENCH, TAG_STOP}) | GATE_TAGS
 #: The jobs that send an arm command (all but ``stop``).
-ARM_COMMAND_TAGS = frozenset({TAG_ARM, TAG_USER, TAG_AUTO, TAG_BENCH})
+ARM_COMMAND_TAGS = frozenset({TAG_ARM, TAG_USER, TAG_EXTEND, TAG_AUTO, TAG_BENCH})
+TAGS = ARM_COMMAND_TAGS | {TAG_STOP} | GATE_TAGS
 #: The jobs of the Ready key: an arm in IDLE, a user extension while armed.
 READY_TAGS = frozenset({TAG_ARM, TAG_USER})
+#: The jobs that must not arm: they only extend the arm session that runs.
+ONLY_EXTEND_TAGS = frozenset({TAG_EXTEND, TAG_AUTO})
+#: The first protocol version with the extend-only command (controller link section 10).
+EXTEND_ONLY_PROTO = 5
 
 ControllerArm = Literal["idle", "armed", "bench"]
 
@@ -239,6 +250,7 @@ def granted_seconds(text: str) -> int | None:
 class _ArmJob:
     """One arm command job of the arm runner (core thread only)."""
 
+    tag: str
     #: ``stop`` came while the job was on its way: its command can follow the stop.
     crossed: bool = False
 
@@ -371,6 +383,11 @@ class ArmManager:
         self._fault_disarm_seen = False  # the controller reported the disarm of that fault
         self._fault_texts: set[str] = set()
         self._user_pending = False  # a user extension waits in the queue or is on its way
+        self._extend_pending = False  # an extend-only job waits in the queue or is on its way
+        # An extend-only command without an answer yet (also after its time-out), and no
+        # Ready, bench arm, restart or lost link after it: a new arm in a state record is
+        # not expected.
+        self._extend_unanswered = False
         self._gate_open_out = 0  # ball present jobs in the queue or on their way
         self._gate_close_out = 0
         self._idle_reported = False  # a state record with "idle" since the last arm
@@ -520,6 +537,8 @@ class ArmManager:
         # settings), not an extension of the session that the stop ends.
         after_stop = self.stop_pending
         self._end_stop_intention()
+        # The Ready command does the same and more than an extend-only command that waits.
+        self._drop_queued(frozenset({TAG_EXTEND}), "Ready")
         if self.controller == "armed" and not after_stop:
             if not self._user_pending:  # the extension in the queue starts its time when sent
                 self._user_pending = True
@@ -528,6 +547,22 @@ class ArmManager:
             return
         self._submit(TAG_ARM, self.arm_time_s, f"ready {self.arm_time_s}")
         self.publish("Arm requested.")
+
+    def user_activity(self) -> None:
+        """A key or a button of the main window: the extend-only command (protocol 5). It
+        never arms. When the rules do not permit it, nothing goes and nobody is told: the
+        user did not ask for an arm."""
+        if not self._has_extend_only() or not self._may_extend() or self.stop_after_record:
+            return
+        if self._user_pending or self._extend_pending:
+            return  # the extension in the queue starts its time when sent
+        self._extend_pending = True
+        self._submit(TAG_EXTEND, self.arm_time_s, f"ready extend {self.arm_time_s}")
+
+    def _has_extend_only(self) -> bool:
+        """The firmware has the extend-only command (else its text must not go)."""
+        hello = self._host.hello
+        return hello is not None and (hello.proto or 0) >= EXTEND_ONLY_PROTO
 
     def bench(self, seconds: int, confirmed: bool) -> None:
         """Bench arm from the settings window, after the warning (design 9). Never a key."""
@@ -628,6 +663,12 @@ class ArmManager:
     ) -> None:
         """A ``state`` record (controller link 4.2, 7.4, 7.8)."""
         if state == "ready":
+            # The records come in order: an extension of a running arm never follows an idle.
+            # While a Ready job is out, an arm is what the user asked for, not an arm by an
+            # extension that is also in the queue.
+            new_arm = (
+                self.controller == "idle" and self._extend_unanswered and not self._ready_jobs_out
+            )
             self._idle_reported = False
             self.controller = "bench" if mode == "bench" else "armed"
             self._assumed = False
@@ -642,6 +683,9 @@ class ArmManager:
                     self.last_user_ns = t_ns
             if self.fault_active and self._fault_disarm_seen:
                 self._fault_episode_open = False  # a new arm: a new fault is a new fault
+            if new_arm:
+                self._stop_unexpected_arm("extension by a key")
+                return
             self.publish("")
             self._enforce()
         elif state == "idle":
@@ -773,6 +817,7 @@ class ArmManager:
         self._drop_queued(ARM_COMMAND_TAGS, "controller restart")
         self._drop_gate_open("controller restart")
         self._set_idle()
+        self._extend_unanswered = False  # a command from before the restart arms nothing
         self._fault_episode_open = False  # a new fault after the restart is a new fault
         self.publish("The controller restarted. Push R again.")
 
@@ -785,6 +830,7 @@ class ArmManager:
         """
         if not self._host.link_ready:
             self.owned = False
+            self._extend_unanswered = False  # an arm after this is not by that extension
         else:
             if self.stop_pending and self._stops_out == 0 and not self.ended:
                 self._stop_failures = 0
@@ -893,13 +939,17 @@ class ArmManager:
         link = self._arm_link
         if link is None or self.ended:
             return
+        if tag == TAG_EXTEND:
+            self._extend_unanswered = True
+        elif tag != TAG_AUTO:
+            self._extend_unanswered = False  # the user wants an arm now
         arm_no = self._arm_no
         now_ns = self._host.now_ns
         stop_link = self._stop_link
         stops = self._stops
         # An arm from IDLE: the tee watcher settings go first (firmware: only in IDLE).
         prep_fn = self._host.tee_arm_prep() if tag == TAG_ARM else None
-        token = _ArmJob()
+        token = _ArmJob(tag)
 
         def refuse(reason: str, prep: object = None) -> ArmNotSent:
             if tag == TAG_USER and arm_no != self._arm_no:
@@ -962,7 +1012,11 @@ class ArmManager:
             return reason
         if self.stop_pending:
             return "A stop waits for the confirmation of the controller."
-        if tag == TAG_AUTO and (
+        if tag == TAG_EXTEND and not self._has_extend_only():
+            return "The firmware does not have the extend-only command."
+        if tag == TAG_EXTEND and self.stop_after_record:
+            return "The app stops the strobe after the current record."
+        if tag in ONLY_EXTEND_TAGS and (
             arm_no != self._arm_no or self.controller != "armed" or not self.owned
         ):
             return "The arm session of this extension ended."
@@ -990,11 +1044,12 @@ class ArmManager:
             for _ in stops:
                 self._stops.done()
             dropped += stops
-        n_arm = sum(1 for tag in dropped if tag in ARM_COMMAND_TAGS)
-        if n_arm:
-            # The runner runs its jobs in order: the dropped ones are the last ones.
-            del self._arm_running[max(0, len(self._arm_running) - n_arm) :]
         for tag in dropped:
+            # The runner runs its jobs in order: a dropped one is the last one with its tag.
+            for i in range(len(self._arm_running) - 1, -1, -1):
+                if self._arm_running[i].tag == tag:
+                    del self._arm_running[i]
+                    break
             if tag == TAG_STOP:
                 self._stops_out = max(0, self._stops_out - 1)
             elif tag in READY_TAGS:
@@ -1003,6 +1058,8 @@ class ArmManager:
                 self._arm_jobs_out = max(0, self._arm_jobs_out - 1)
             if tag == TAG_USER:
                 self._user_pending = False
+            elif tag == TAG_EXTEND:
+                self._extend_pending = self._extend_unanswered = False
         if dropped:
             log.info("%s: arm runner jobs not sent: %s", why, ", ".join(dropped))
 
@@ -1021,6 +1078,10 @@ class ArmManager:
             self._arm_running = [j for j in self._arm_running if j is not token]
         if done.tag == TAG_USER:
             self._user_pending = False
+        elif done.tag == TAG_EXTEND:
+            self._extend_pending = False
+            if done.error is None or isinstance(done.error, NOT_SENT_ERRORS):
+                self._extend_unanswered = False
         if done.tag == TAG_STOP:
             self._stops_out = max(0, self._stops_out - 1)
         if done.tag == TAG_ARM and not self.ended:
@@ -1042,6 +1103,7 @@ class ArmManager:
         what = {
             TAG_ARM: "Ready",
             TAG_USER: "User extension",
+            TAG_EXTEND: "Extension by a key",
             TAG_AUTO: "Automatic extension",
             TAG_BENCH: "Bench arm",
         }.get(done.tag, done.tag)
@@ -1056,7 +1118,7 @@ class ArmManager:
         if done.error is not None:
             self._possibly_done(done, what)
             if crossed:
-                self._crossed_stop(what)
+                self._crossed_stop(what, cannot_arm=done.tag == TAG_EXTEND)
             self._enforce()
             return
         sent = done.result
@@ -1067,26 +1129,27 @@ class ArmManager:
             # The command was on its way when stop came: it possibly armed after the stop.
             self.controller = "bench" if done.tag == TAG_BENCH else "armed"
             self._extend_end(self._host.now_ns() + int(done.data.get("seconds", 0)) * S_NS)
-            self._crossed_stop(what)
+            extended = done.tag == TAG_EXTEND and _EXTENSION.search(reply.text) is not None
+            self._crossed_stop(what, cannot_arm=extended)
             return
         if not reply.ok:
             self._crossing_ended()
-            if done.tag == TAG_AUTO:
+            if done.tag in ONLY_EXTEND_TAGS:
                 self._host.info("arm", f"{what} refused by the controller: {reply.text}")
             else:
                 self._host.warn("arm", f"{what} refused by the controller: {reply.text}")
             self.publish()
             return
-        if done.tag == TAG_AUTO and not _EXTENSION.search(reply.text):
-            # The firmware refuses "ready auto" in IDLE. An ack that shows a new arm is not
+        if done.tag in ONLY_EXTEND_TAGS and not _EXTENSION.search(reply.text):
+            # The firmware refuses these commands in IDLE. An ack that shows a new arm is not
             # expected: only Ready arms, so stop.
             self.controller = "armed"
-            self._host.warn(
-                "arm",
-                "The controller armed for an automatic extension. The app stops it. Push "
-                "Ready to arm.",
-            )
-            self.stop("automatic extension armed the controller")
+            self._stop_unexpected_arm(what[0].lower() + what[1:])
+            return
+        if done.tag == TAG_EXTEND and done.data.get("arm_no") != self._arm_no:
+            # The controller extended, then the arm session ended (its disarm came before the
+            # ack in the core queue): the ack tells nothing about the state now.
+            self.publish()
             return
         self.controller = "bench" if done.tag == TAG_BENCH else "armed"
         self._assumed = False
@@ -1095,6 +1158,8 @@ class ArmManager:
             if not self.stop_pending:  # as on_state: an arm during a stop is not the app's arm
                 self.owned = True
             self.last_user_ns = sent.sent_ns
+        elif done.tag == TAG_EXTEND:
+            self.last_user_ns = sent.sent_ns  # "owned" does not change: it extends only
         seconds = granted_seconds(reply.text)
         if seconds is not None:
             # The state record of an extension comes before its ack and set the end already.
@@ -1103,6 +1168,15 @@ class ArmManager:
             self._extend_end(self._host.now_ns() + seconds * S_NS)
         self.publish("")
         self._enforce()
+
+    def _stop_unexpected_arm(self, what: str) -> None:
+        """The controller armed for a command that only extends: only ``Ready`` arms."""
+        self._extend_unanswered = False
+        self._host.warn(
+            "arm",
+            f"The controller armed for an {what}. The app stops it. Push Ready to arm.",
+        )
+        self.stop(f"{what} armed the controller")
 
     def _rearm(self, done: JobDone) -> bool:
         """A user extension whose arm session ended (``SessionEnded``): R means arm, thus an
@@ -1122,13 +1196,22 @@ class ArmManager:
         self.publish("Arm requested.")
         return True
 
-    def _crossed_stop(self, what: str) -> None:
-        """An arm command that crossed a ``stop`` was possibly done after it: stop again."""
-        self._host.warn(
-            "arm",
-            f"{what} was on its way when 'stop' came: the controller possibly armed after the "
-            "stop. The app sends 'stop' again.",
-        )
+    def _crossed_stop(self, what: str, cannot_arm: bool) -> None:
+        """An arm command that crossed a ``stop`` was possibly done after it: stop again.
+
+        ``cannot_arm``: the extend-only command. The stop is the same, only the text is
+        different: after the ``stop`` the controller refuses this command."""
+        if cannot_arm:
+            text = (
+                "An extension of the arm time was on its way when 'stop' came. This command "
+                "cannot arm the strobe. The app sends 'stop' again."
+            )
+        else:
+            text = (
+                f"{what} was on its way when 'stop' came: the controller possibly armed after "
+                "the stop. The app sends 'stop' again."
+            )
+        self._host.warn("arm", text)
         out_before = self._stops_out
         self.stop("an arm command crossed the stop")
         if out_before and self._stop_link is not None and not self.ended:
@@ -1147,6 +1230,11 @@ class ArmManager:
 
     def _possibly_done(self, done: JobDone, what: str) -> None:
         """An arm command without an answer: the controller possibly did it (rule 3)."""
+        if done.tag == TAG_EXTEND and (not self.armed or done.data.get("arm_no") != self._arm_no):
+            # The extend-only command cannot arm: a disarm that the app knows stays a disarm.
+            self._host.info("arm", f"{what}: no answer from the controller ({done.error}).")
+            self.publish()
+            return
         seconds = done.data.get("seconds")
         if isinstance(seconds, int):
             self._extend_end(self._host.now_ns() + seconds * S_NS)
@@ -1161,6 +1249,8 @@ class ArmManager:
             self._assumed = True
         if done.tag == TAG_AUTO:
             note = "The automatic extension is possibly done."
+        elif done.tag == TAG_EXTEND:
+            note = "The extension of the arm time is possibly done."
         else:
             note = "The controller did not confirm. Push R again."
         self._host.warn(

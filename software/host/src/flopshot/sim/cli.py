@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from flopshot.sim.controller import PROTO, PROTOS
 from flopshot.sim.output import SimFaults
 from flopshot.sim.server import DEFAULT_PORT, ReplayServer, SimServer
 
@@ -42,8 +43,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flopshot-sim",
         description="Simulated FlopShot controller on a TCP port. "
-        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 4, firmware "
-        "0.6.1; --proto 3 for firmware 0.5.0, --proto 2 for firmware 0.4.0).",
+        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 5, firmware "
+        "0.7.0; --proto 4 for firmware 0.6.1, --proto 3 for firmware 0.5.0, --proto 2 for "
+        "firmware 0.4.0).",
     )
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
     p.add_argument(
@@ -60,10 +62,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--proto",
         type=int,
-        choices=(2, 3, 4),
-        default=4,
-        help="protocol version: 4 (firmware 0.6.1, default), 3 (firmware 0.5.0) or 2 (old "
-        "firmware 0.4.0)",
+        choices=PROTOS,
+        default=PROTO,
+        help="protocol version: 5 (firmware 0.7.0, default), 4 (firmware 0.6.1), 3 (firmware "
+        "0.5.0) or 2 (firmware 0.4.0)",
     )
     p.add_argument(
         "--reset-on-connect",
