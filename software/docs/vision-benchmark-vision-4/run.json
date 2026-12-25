@@ -1,20 +1,20 @@
 {
  "command": "flopshot-benchmark-v4 run --part full --distance 0.5,0.7 --jobs 4",
- "commit": "a601a0518062baad9b826784cf494d6a8f6d709e",
+ "commit": "ba3458c8bd1afae8a02a14cddf5cf362257adb9d",
  "complete": true,
  "computer": {
   "cpu_count": 4,
-  "processor": "Intel(R) Xeon(R) Processor @ 2.30GHz"
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz"
  },
  "count": null,
- "created_utc": "2026-12-25T14:14:54Z",
+ "created_utc": "2026-12-25T19:52:19Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "image_size": "1280 x 800",
  "jobs": 4,
- "note": "The baseline of issue #416. The sessions were rendered before this run on the same computer (a cloud computer, Linux) from the seeds of the benchmark; this run made only the analysis, with 4 processes and no other work on the computer, thus the times of the analysis have no render at the same time.",
+ "note": "Detector 1.10.0 (issue #327). The sessions were rendered before this run on the same computer (a cloud computer, Linux) from the seeds of the benchmark; this run made only the analysis, with 4 processes and no other work on the computer, thus the times of the analysis have no render at the same time.",
  "part": "full",
  "platform": "Linux x86_64, Python 3.13.18",
  "profiles": [
@@ -180,16 +180,16 @@
   }
  },
  "time_s": {
-  "analysis": 3964.9,
-  "render": 21222.4,
+  "analysis": 6355.3,
+  "render": 25243.7,
   "render_in_run": 0.0,
-  "wall": 1054.7
+  "wall": 1716.4
  },
  "versions": [
   {
-   "analysis_version": "0.11.0",
+   "analysis_version": "0.12.0",
    "detector": "classic",
-   "detector_version": "1.9.0",
+   "detector_version": "1.10.0",
    "settings_version": "0.10.0",
    "shots": 4000
   }
