@@ -185,6 +185,7 @@ ALL_PREFIXES = (
 #: files. A path that ends with ``/`` is a folder with all its files. The path filter of the
 #: workflow host.yml has the same paths (a folder with ``**`` at the end).
 READ_BY_TESTS = {
+    "docs/critical-path.md": ("test_triage_conditions.py",),
     "hardware/ball-marking-jig/dot-pattern-a1.json": (
         "test_analysis_spin.py",
         "test_synth_marked_dotset.py",
