@@ -16,6 +16,7 @@ compatibility table. Standard library only. The script changes nothing on GitHub
 from __future__ import annotations
 
 import argparse
+import datetime
 import os
 import posixpath
 import re
@@ -124,9 +125,14 @@ def changes(version: str, changelog: Path, required: bool) -> str:
         return ""
     text = changelog.read_text(encoding="utf-8")
     if RELEASE.fullmatch(version):
-        heading = rf"^## \[{re.escape(version)}\] - [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}\s*$"
-        if not re.search(heading, text, re.MULTILINE):
+        heading = rf"^## \[{re.escape(version)}\] - ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})\s*$"
+        found = re.search(heading, text, re.MULTILINE)
+        if not found:
             raise ReleaseError(f"{changelog.name} has no heading ## [{version}] - YYYY-MM-DD")
+        try:
+            datetime.date.fromisoformat(found[1])
+        except ValueError as exc:
+            raise ReleaseError(f"{changelog.name}: the date {found[1]} does not exist") from exc
         part = changelog_part(text, version)
         if not part:
             raise ReleaseError(f"{changelog.name} has no text below the heading ## [{version}]")

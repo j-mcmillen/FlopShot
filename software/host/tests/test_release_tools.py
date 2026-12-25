@@ -101,6 +101,22 @@ def test_the_part_of_the_changelog(tmp_path: Path) -> None:
             release.changes(version, path, False)
 
 
+@pytest.mark.parametrize(
+    ("date", "good"),
+    [("2028-02-29", True), ("2027-02-29", False), ("2027-13-45", False), ("2027-1-5", False)],
+)
+def test_the_date_of_a_release_is_a_date_of_the_calendar(
+    tmp_path: Path, date: str, good: bool
+) -> None:
+    path = tmp_path / "CHANGELOG.md"
+    path.write_text(CHANGELOG.replace("2026-12-31", date), encoding="utf-8")
+    if good:
+        assert release.changes("0.1.0", path, True).startswith("### Added")
+    else:
+        with pytest.raises(release.ReleaseError):
+            release.changes("0.1.0", path, True)
+
+
 def test_no_changelog_is_an_error_only_if_it_is_required(tmp_path: Path) -> None:
     assert release.changes("0.1.0", tmp_path / "no.md", False) == ""
     with pytest.raises(release.ReleaseError):

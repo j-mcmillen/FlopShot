@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import datetime
 import importlib.metadata
+import inspect
 import re
 import tomllib
 from pathlib import Path
@@ -12,7 +14,8 @@ from firmware_source import FIRMWARE_MAIN, FirmwareSource
 
 from flopshot import __version__
 from flopshot.dataset.export import EXPORT_FORMAT_VERSION
-from flopshot.firmware.update import SUPPORTED_PROTOCOLS
+from flopshot.firmware.update import APP_MIN_PROTO, SUPPORTED_PROTOCOLS
+from flopshot.link.client import LinkClient
 from flopshot.sim.controller import PROTO as SIM_PROTO
 from flopshot.storage import annotations, model
 from flopshot.storage.results import ANALYSIS_FORMAT_VERSION
@@ -51,15 +54,27 @@ def test_the_installed_version_is_the_version_of_the_code() -> None:
     assert project["dynamic"] == ["version"]
 
 
+def _heading(line: str) -> tuple[str, str]:
+    """The version and the date (or ``NOT_RELEASED``) of a heading of the changelog."""
+    m = HEADING.fullmatch(line)
+    assert m is not None, line
+    if m.group(2) != NOT_RELEASED:
+        datetime.date.fromisoformat(m.group(2))  # an error for a date that does not exist
+    return m.group(1), m.group(2)
+
+
+def test_a_date_that_does_not_exist_is_refused() -> None:
+    assert _heading("## [0.1.0] - 2028-02-29") == ("0.1.0", "2028-02-29")
+    for date in ("2027-13-45", "2027-02-29"):
+        with pytest.raises(ValueError):
+            _heading(f"## [0.1.0] - {date}")
+
+
 def test_the_changelog_has_the_version() -> None:
     lines = (HOST / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
     headings = [line for line in lines if line.startswith("## ")]
     assert headings[0] == "## [Unreleased]"
-    versions = []
-    for line in headings[1:]:
-        m = HEADING.fullmatch(line)
-        assert m is not None, line
-        versions.append((m.group(1), m.group(2)))
+    versions = [_heading(line) for line in headings[1:]]
     numbers = [tuple(map(int, version.split("."))) for version, _ in versions]
     assert numbers == sorted(set(numbers), reverse=True)
     version, development = _version()
@@ -80,6 +95,9 @@ def test_the_first_row_of_the_compatibility_table_is_the_code(firmware: Firmware
     version, development = _version()
     protocol = int(firmware.define("LINK_PROTO"))
     assert protocol == SIM_PROTO
+    # The app makes its link client with the default value.
+    lowest = inspect.signature(LinkClient).parameters["min_proto"].default
+    assert lowest == APP_MIN_PROTO == min(SUPPORTED_PROTOCOLS)
     assert _rows()[0] == {
         "App": f"{version} ({NOT_RELEASED})" if development else version,
         "Firmware": firmware.string_define("FW_VERSION"),
