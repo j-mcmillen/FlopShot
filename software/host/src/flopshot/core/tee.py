@@ -1076,6 +1076,7 @@ class TeeManager:
     def cal_delay(self, camera: CameraId) -> float | None:
         """The camera delay (ns) for the calibration frames of the last command (None: not
         known, or not known yet)."""
+        self._find_cal_delays()  # also without a watch run (no ``collect``)
         return None if self._cal is None else self._cal.delay.get(camera)
 
     def cal_limits(self, camera: CameraId) -> tuple[int | None, int | None]:
