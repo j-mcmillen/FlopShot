@@ -139,7 +139,10 @@ def test_exchanged_cameras_are_a_mismatch_that_names_the_cause(devices) -> None:
     res = exact(devices)
     with pytest.raises(CalibrationMismatch, match="camera A and camera B are exchanged") as exc:
         res.camera_calibration({"a": 0, "b": 0}, devices=exchanged(devices))
-    assert "--camera-a" in str(exc.value) and "calibration again" in str(exc.value)
+    text = str(exc.value)
+    # What to do (the connection page is the usual place, and only the start shows it).
+    assert "lose the app, start it again" in text and "connection page" in text
+    assert "--camera-a" in text and "calibration again" in text
 
 
 def test_another_serial_number_is_a_mismatch() -> None:
@@ -163,6 +166,86 @@ def test_another_usb_path_is_a_warning_with_the_two_possibilities() -> None:
     check = compare_devices(PORTS, {"a": PORTS["b"], "b": port("USB(3)")})
     assert check.problem is None
     assert codes(check) == [("usb_port_of_other_camera", "a"), ("other_usb_port", "b")]
+
+
+def test_the_text_for_usb_ports_tells_only_the_ports_and_the_two_remedies() -> None:
+    """A USB path is the port, not the camera: the text does not name a device."""
+    text = compare_devices(PORTS, exchanged(PORTS)).problem
+    assert text is not None
+    assert "camera A is on the USB port that camera B had" in text
+    assert "camera B is on the USB port that camera A had" in text
+    assert "is the device that was" not in text
+    assert "Put the USB cables back" in text and "connection page" in text
+    # A serial number is the camera: the text names the device, and no cable.
+    text = compare_devices(SERIALS, exchanged(SERIALS)).problem
+    assert text is not None
+    assert "camera A is the device that was camera B" in text
+    assert "USB port" not in text and "cables" not in text
+    # One camera of each kind: each camera with its own words.
+    mixed = {"a": SERIALS["a"], "b": PORTS["b"]}
+    text = compare_devices(mixed, exchanged(mixed)).problem
+    assert text is not None
+    assert "camera A is on the USB port that camera B had" in text
+    assert "camera B is the device that was camera A" in text
+    # The warning for one camera on the port of the other camera.
+    (warning,) = compare_devices(PORTS, {"a": PORTS["b"]}).warnings
+    assert "put the USB cables back" in warning.text and "connection page" in warning.text
+
+
+P1, P2, P3, P9 = (port(f"USB({n})") for n in (1, 2, 3, 9))
+SA, SB = SERIALS["a"], SERIALS["b"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "present", "problem"),
+    [
+        # The three cases of the review of #448.
+        ((P1, SB), {"a": SB, "b": P9}, "camera A is the device that was camera B"),
+        ((P1, SB), {"a": SB}, "camera A is the device that was camera B"),
+        ((SA, None), {"a": P3, "b": SA}, "camera B is the device that was camera A"),
+        # Camera B first, and the two cameras exchanged.
+        ((SA, P2), {"b": SA}, "camera B is the device that was camera A"),
+        ((SA, P2), {"a": P2, "b": SA}, "are exchanged"),
+        ((None, SB), {"a": SB, "b": None}, "camera A is the device that was camera B"),
+    ],
+)
+def test_a_serial_number_of_the_other_camera_is_always_a_mismatch(stored, present, problem) -> None:
+    """A serial number stays with its camera, also when this camera had a USB path or no
+    identity at the calibration."""
+    check = compare_devices(dict(zip("ab", stored, strict=True)), present)
+    assert check.problem is not None and problem in check.problem
+    assert "--camera-a" in check.problem
+
+
+@pytest.mark.parametrize(
+    ("stored", "present", "expected"),
+    [
+        # A path of the other camera: the port of the other camera, for each kind of identity.
+        ((SA, P2), {"a": P2}, [("usb_port_of_other_camera", "a")]),
+        (
+            (SA, P2),
+            {"a": P2, "b": P9},
+            [("usb_port_of_other_camera", "a"), ("other_usb_port", "b")],
+        ),
+        (
+            (None, P2),
+            {"a": P2},
+            [("no_identity_in_calibration", "a"), ("usb_port_of_other_camera", "a")],
+        ),
+        # Control cases: nothing tells that the cameras changed places.
+        ((P1, SB), {"a": P1, "b": SB}, []),
+        ((SA, P2), {"a": P9, "b": P2}, [("identity_not_comparable", "a")]),
+        ((P1, SB), {"a": serial("SN-C"), "b": SB}, [("identity_not_comparable", "a")]),
+        ((SA, None), {"a": SA, "b": SB}, [("no_identity_in_calibration", "b")]),
+        ((None, None), {"a": SB, "b": SA}, [("no_identity_in_calibration", None)]),
+        # Equal identities of the two cameras (the test cameras).
+        ((P1, P1), {"a": P1, "b": P1}, []),
+        ((SA, SA), {"a": SA}, [("same_serial", None)]),
+    ],
+)
+def test_a_usb_port_of_the_other_camera_and_the_control_cases(stored, present, expected) -> None:
+    check = compare_devices(dict(zip("ab", stored, strict=True)), present)
+    assert check.problem is None and codes(check) == expected
 
 
 def test_an_identity_that_cannot_be_checked_is_a_warning() -> None:
