@@ -111,7 +111,7 @@ More rules:
 - **A recorded shot**: an attempt with a shot record and without a bad-capture report.
 - **"N of 100"**: any 100 consecutive shots of the session can satisfy the line. With fewer than 100, the state is "fail" only if there are already more bad shots than the line permits.
 - **"Each"**: one bad record is a fail. A pass needs all the records to be good, and it can come from a few records: the text then tells that the target is 100 shots.
-- **A set of sessions**: if it has a real session, the synthetic sessions do not count. The lines 3.1, 3.2, 3.7, 5.1 and 5.2 use the best session: a session with a pass, else a session that is not known, else a session with a fail, and of these the largest count. Thus these lines fail only if they fail in each session. The other lines use the records of all the sessions.
+- **A set of sessions**: if it has a real session, the synthetic sessions do not count. The lines 3.1, 3.2, 3.7, 5.1 and 5.2 use the best session: a session with a pass, else a session that is not known, else a session with a fail, and of these the largest count. Thus these lines fail only if they fail in each session. The other lines use the records of all the sessions; one bad record of one session is then a fail of an "each" line. The line 4.1 is not known, not a fail, if one session alone can still satisfy it.
 
 ### 6.2 The lines
 

@@ -37,7 +37,8 @@ General rules
   use the best session: a ``PASS``, else a ``NOT_KNOWN`` (that session can still satisfy the
   line), else a ``FAIL``, and of these the largest count. Thus the set is a ``FAIL`` only if each
   session is a ``FAIL``. The other lines use the records of all the sessions, in the sequence of
-  the start times.
+  the start times. 4.1 is also a row of 100: if all the records together are a ``FAIL``, but a
+  session alone is not, the state is ``NOT_KNOWN``.
 
 The lines
 ---------
@@ -107,7 +108,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from flopshot.core.config import FRAME_WAIT_S, SHOT_END_TIMEOUT_S
 from flopshot.core.counts import ATTEMPT_TRIGGERS, WINDOW
@@ -245,6 +246,11 @@ def evaluate_set(sessions: Sequence[SessionTriage]) -> tuple[Condition, ...]:
                 extra.append(f"This is the best session of {len(used)}: {_name(best)}.")
         else:
             o = _outcome(cid, used)
+            if cid == "4.1" and o.state == FAIL:
+                open_ = [s for s in used if _outcome(cid, (s,)).state != FAIL]
+                if open_:
+                    o = replace(o, state=NOT_KNOWN)
+                    extra.append(f"A session alone can still satisfy the line: {_name(open_[0])}.")
         if o.state == FAIL and o.bad:
             extra.append(f"Records: {_by_session(o.bad[:RECORDS_LIMIT])}.")
             extra.append(_more(len(o.bad)))

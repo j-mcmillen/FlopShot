@@ -865,6 +865,13 @@ def test_set_is_a_fail_only_if_no_session_can_satisfy_the_line() -> None:
         assert (c.state, c.value) == (NOT_KNOWN, "60 of 100")
         assert "best session of 2: b" in c.text
     assert one_set("3.1", a, a).state == FAIL
+    # 4.1 uses the records of all the sessions, but it is a row of 100 too.
+    a, b = session(shots(20, without_data(6)), name="a"), session(shots(20), name="b")
+    assert (one("4.1", a).state, one("4.1", b).state) == (FAIL, NOT_KNOWN)
+    c = one_set("4.1", a, b)
+    assert (c.state, c.value) == (NOT_KNOWN, "34 of 40")
+    assert "A session alone can still satisfy the line: b." in c.text
+    assert one_set("4.1", a, a).state == FAIL
     quiet = session(events=armed(20), name="d")
     bad = session([false_trigger(1, 25 * 60)], armed(50), name="c")
     assert one_set("3.7", bad, quiet).state == NOT_KNOWN
