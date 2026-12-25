@@ -228,7 +228,7 @@ Step 9 of the procedure needs the radio of the controller. The firmware does not
 
 ### 6.6 Give the first flashes
 
-Do this step only if step 6.5 was correct. Do [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes) with the cover on the emitters: first with the laboratory power supply, then with the USB-C power supply. The command `flashtest` gives one flash and measures the bank voltage before and after it. Use `arm bench` first when the bank voltage is less than 13.0 V.
+Do this step only if step 6.5 was correct. Do [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes) with the cover on the emitters: first with the laboratory power supply, then with the USB-C power supply. The command `flashtest` gives one flash and measures the bank voltage before and after it. Arm the strobe before each `flashtest`: without an arm, the firmware refuses the command. Use `arm bench` when the bank voltage is less than 13.0 V. Use `arm` when it is from 13.0 V to 15.8 V. The arm ends after 30 s if you give no time.
 
 **Result:** at 15 V the bank voltage decreases by 0.2 V to 0.55 V. The lamp IR ON stays dark between the flashes. At the end the shunt is on J10 pins 1-2 (SAFE) again.\
 **Status:** **not measured**.
@@ -370,7 +370,7 @@ Keep "Send estimated values" on. Without it, OpenGolfSim gets no live shot at th
 
 ## 10. First shot
 
-**WARNING: IN THIS SECTION THE EMITTERS FLASH WITHOUT A COVER. KEEP THE EYES OF PERSONS AND ANIMALS 100 MM OR MORE FROM THE EMITTERS. PUSH ESC TO DISARM THE STROBE BEFORE YOU WORK NEAR THE UNIT.**
+**WARNING: IN THIS SECTION THE EMITTERS FLASH WITHOUT A COVER. KEEP THE EYES OF PERSONS AND ANIMALS 100 MM OR MORE FROM THE EMITTERS. PUSH ESC TO DISARM THE STROBE BEFORE YOU WORK NEAR THE UNIT. ALSO DISCONNECT THE USB-C POWER SUPPLY BEFORE YOUR HANDS COME NEAR THE BOARD.**
 
 Start this section only if the checks of steps 6.5 and 6.6 were correct.
 

@@ -4,9 +4,10 @@
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| The red lamp "IR ON" on the board is on continuously | A failure possibly keeps the emitters on. You cannot see this radiation. | Disconnect the USB-C power supply immediately. Keep your eyes away from the emitters. Then read [the safety document, section 2.1](safety.md#21-failure-condition-the-emitters-stay-on). |
+| The red lamp "IR ON" on the board is on continuously | A failure possibly keeps the emitters on. You cannot see this radiation. | Disconnect the power supply of the board (USB-C or laboratory) immediately. Keep your eyes away from the emitters. Then read [the safety document, section 2.1](safety.md#21-failure-condition-the-emitters-stay-on). |
 
 A dark lamp is not proof that the emitters are off. One short light for each flash is normal. A lamp that blinks while the app waits for a ball is normal ([safety, section 2.3](safety.md#23-watch-flashes)).
+During the polarity check of the emitters, a continuous light of this lamp is normal ([hardware design, section 9.2](../hardware/docs/hardware-design.md#92-polarity-check-of-the-emitters)).
 Keep a distance of 100 mm or more between the emitters and the eyes of persons and animals ([safety, section 2](safety.md#2-infrared-radiation)).
 
 ## About this document
@@ -70,8 +71,8 @@ No person saw a row of this section on a real board. All the rows are **not meas
 | USB-C power supply: TP1 (bank voltage) shows approximately 6 V | The emitters are on | Disconnect the power supply immediately: [hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply). |
 | TP18 (radar supply) is not between 4.8 V and 5.2 V | The repository does not give the cause | Do not install the side radar: [hardware design, section 10.1](../hardware/docs/hardware-design.md#101-first-power-from-a-laboratory-power-supply). The repository does not give an action to correct it. |
 | The 5V pin of the controller board has less than 4.5 V | Some controller boards need a solder link | Read [hardware design, section 10.3](../hardware/docs/hardware-design.md#103-controller-board-and-flash-limiter). |
-| TP11 (ARM) stays at 0 V, but TP27 shows ARM | The SAFE shunt is on J10 pins 1-2 | This is correct. For normal operation, put the shunt on pins 2-3: [hardware design, section 5](../hardware/docs/hardware-design.md#5-headers-and-links). |
-| First flashes: the bank voltage does not change after a flash | There was no flash | Read [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes). Make sure that the shunt is on J10 pins 2-3. |
+| TP11 (ARM) stays at 0 V, but TP27 shows ARM | The SAFE shunt is on J10 pins 1-2 | This is correct. For normal operation, disconnect the power supply first. Then put the shunt on pins 2-3: [hardware design, section 5](../hardware/docs/hardware-design.md#5-headers-and-links). |
+| First flashes: the bank voltage does not change after a flash | There was no flash | Read [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes). Disconnect the power supply before you touch J10. Then make sure that the shunt is on J10 pins 2-3. |
 | First flashes: the bank voltage changes by more than 0.55 V at 15 V | Too much current, or a flash that is too long | Stop and find the cause: [hardware design, section 10.4](../hardware/docs/hardware-design.md#104-first-flashes). |
 
 ## Write the firmware
@@ -183,20 +184,25 @@ A person saw these rows with the real OpenGolfSim on 9 December 2026: the card w
 
 No person made a shot with the board. All the rows are **not measured**.
 
+**WARNING: BEFORE YOU TOUCH J9, J10 OR RV1, OR WORK NEAR THE EMITTERS: PUSH ESC AND DISCONNECT THE USB-C POWER SUPPLY. THEN WAIT 30 SECONDS AND MEASURE THE VOLTAGE AT TP1 ([SAFETY, SECTION 3](safety.md#3-electrical-energy)).**
+
+The repository gives no procedure for the adjustment of RV1. It does not tell if the adjustment needs power. Turn RV1 only when the USB-C power supply is disconnected. Then connect it and test again.
+
 ### Arm and faults
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
 | `DISCONNECT THE USB-C POWER SUPPLY (OR THE BENCH SUPPLY) NOW. KEEP AWAY FROM THE EMITTERS.` | The bank voltage stayed low for more than 1 s. A failure possibly keeps the emitters on. | Disconnect the USB-C power supply immediately. Restart the controller before you arm again: [firmware README, "Strobe rules in the firmware"](../software/firmware/README.md#strobe-rules-in-the-firmware). |
 | `FAULT: The bank voltage is <n> V, above 15.8 V. The strobe is disarmed.` | The voltage of the power supply is too high, for example with an incorrect R7 | Disconnect the power supply and examine it: [safety, section 3](safety.md#3-electrical-energy). |
-| `The bank voltage is below 13.0 V, so normal arm is not permitted.` | The bank does not have its voltage, for example when the USB-C power supply is not connected | Measure the voltage at TP1: [hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply). |
+| `The bank voltage is below 13.0 V, so normal arm is not permitted.` | The emitters are possibly on: this decreases the bank voltage to approximately 6 V ([hardware interface, section 4.1](../software/docs/hardware-interface.md#41-bench-arm)). Other causes: the USB-C power supply is not connected, or it has no 15 V output. The causes come from the design: **not measured**. | First look at the lamp IR ON, not at the emitters. If it is on continuously, disconnect the USB-C power supply immediately. Do the same if TP1 shows approximately 6 V: [hardware design, section 10.2](../hardware/docs/hardware-design.md#102-first-connection-of-the-usb-c-power-supply). Then examine the power supply. The lamp D3 (15V OK) stays off if there is no 15 V: [specifications, section 3.2](../hardware/docs/specifications.md#32-power). |
 | `A fault is latched, so restart the controller before you arm again.` | The firmware found a fault before | Find the cause of the fault first. Then restart the controller: [capture app README, "Fault"](../software/host/README.md#fault). |
 | `Cannot arm: A fault occurred. Close the fault window first.` | The fault window is open | Do the steps of the fault text. Then close the window: [capture app README, "Fault"](../software/host/README.md#fault). |
 | `Cannot arm: The setup preview is open.` | The app does not arm while the preview is open | Close the preview: [capture app README, "Settings and setup preview"](../software/host/README.md#settings-and-setup-preview). |
 | `Cannot arm: The free disk space is less than 2 GB.` | The disk is almost full | Make free space: [capture app README, "Data folder"](../software/host/README.md#data-folder). |
-| `MAYBE ARMED ...`, `STOP SENT - STILL ARMED ...` or `FAULT - STOP NOT CONFIRMED` | The controller did not confirm the stop | Keep away from the emitters. Push Esc again: [capture app README, "Main window"](../software/host/README.md#main-window). |
+| `FAULT - STOP NOT CONFIRMED` | A fault. The controller did not confirm the disarm. The emitters can be on. | Disconnect the USB-C power supply immediately. Then read the fault window: [capture app README, "Fault"](../software/host/README.md#fault). |
+| `MAYBE ARMED ...` or `STOP SENT - STILL ARMED ...` | The controller did not confirm the arm state or the stop | Keep away from the emitters until the time that the text shows. If the text shows no time, disconnect the USB-C power supply: [capture app README, "Main window"](../software/host/README.md#main-window). |
 | The strobe is disarmed after some minutes | The arm time ended | Push R again: [capture app README, "Run the app"](../software/host/README.md#run-the-app). |
-| The app shows ARMED, but there is no flash | The SAFE shunt is possibly on J10 pins 1-2. The firmware cannot see it. | Put the shunt on pins 2-3 only when you make flashes: [hardware design, section 5](../hardware/docs/hardware-design.md#5-headers-and-links). |
+| The app shows ARMED, but there is no flash | The SAFE shunt is possibly on J10 pins 1-2. The firmware cannot see it. Or the app was started without `--camera-mode trigger`: the stream mode has no watch flashes. The causes come from the design: **not measured**. | Push Esc. Disconnect the USB-C power supply. Put the shunt on pins 2-3 only when you make flashes: [hardware design, section 5](../hardware/docs/hardware-design.md#5-headers-and-links). Start the app with `--camera-mode trigger`: [capture app README, "Options"](../software/host/README.md#options). |
 
 ### Tee watcher
 
@@ -217,8 +223,8 @@ No person made a shot with the board. All the rows are **not measured**.
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| The controller does not see a shot | The trigger did not operate, or the ball gate was closed. The radar detection is a placeholder: it does not find a club. | Push M: the app keeps the last 10 s of data ([capture app design, section 8.1](../software/docs/capture-app-design.md#81-missed-shot)). Adjust the gain (J9) and the threshold (RV1) of the microphone: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
-| A shot record without a shot | A sound or a radar signal started the shot | Push F: [capture app README, "Keys"](../software/host/README.md#keys). Adjust J9 and RV1: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
+| The controller does not see a shot | The trigger did not operate, or the ball gate was closed. The radar detection is a placeholder: it does not find a club. | Push M: the app keeps the last 10 s of data ([capture app design, section 8.1](../software/docs/capture-app-design.md#81-missed-shot)). Push Esc and disconnect the USB-C power supply. Then adjust the gain (J9) and the threshold (RV1) of the microphone: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
+| A shot record without a shot | A sound or a radar signal started the shot | Push F: [capture app README, "Keys"](../software/host/README.md#keys). Push Esc and disconnect the USB-C power supply. Then adjust J9 and RV1: [critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club). |
 | `Record <n>: the ball is still on the tee. The app marked it as a false trigger (Ctrl+Z removes the mark).` | A trigger occurred without a shot | If the record is a shot, push Ctrl+Z: [capture app design, section 7.3](../software/docs/capture-app-design.md#73-tee-watcher-watch-frames-and-the-ball-gate). |
 | `The two shutters were not open within shutter_timeout_us. No flash was given.` | The firmware did not get the shutter signals. A camera is not connected to J4 or J5, it is not in the trigger mode, or the level of the signal is different. | Read [hardware interface, section 5.2](../software/docs/hardware-interface.md#52-cameras-gpio17-gpio11-gpio15-gpio16). No person measured the level of the signal. |
 | `Not all flashes were in the exposure of the two cameras.` | The exposure is too short for the flash pattern | Set an exposure of 12 462 us or more for the default pattern: [capture app README, "Settings and setup preview"](../software/host/README.md#settings-and-setup-preview). |
