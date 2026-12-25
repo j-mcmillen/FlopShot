@@ -1034,7 +1034,7 @@ class TeeManager:
                 if delay is not None:
                     cal.delay[camera] = delay
                 elif stored is not None:
-                    cal.stored[camera] = stored
+                    cal.delay[camera] = stored
                 self._cal_limit(cal, camera)
         elif rec.ev == "end" and cal is not None and rec.cal == cal.number:
             cal.ended = True
@@ -1093,7 +1093,7 @@ class TeeManager:
             values.append((t_ns, float(statistics.median(samples))))
         run = self._cal_newest_run(camera)
         for t_ns, delay in sorted(values, reverse=True):
-            if run is None or len(run.times[camera]) < CAL_MIN_IMAGES or run.last_ns[camera] < t_ns:
+            if run is None or run.last_ns[camera] < t_ns:
                 return delay
             p = run.period_ns
             if abs((delay - run.delay[camera] + p / 2) % p - p / 2) <= CAL_MARGIN_NS:

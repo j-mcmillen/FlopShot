@@ -13,8 +13,11 @@ import test_calibration_calframes as calframes_rig
 import test_tee_core as tee_rig
 from core_rig import S
 from test_calibration_calframes import CAL_PERIOD_S, CalRig
+from test_tee_core import PERIOD_US
 
 from flopshot.core.calibration import END_LATE
+
+PERIOD_S = PERIOD_US / 1e6
 
 
 def set_delay(monkeypatch: pytest.MonkeyPatch, delay_s: float) -> None:
@@ -82,18 +85,19 @@ def known(t: CalRig, camera: str = "a") -> float | None:
 def test_an_old_delay_and_one_image_give_the_cause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The images came: the message tells the times. The old value is deleted."""
-    set_delay(monkeypatch, 0.070)
+    """The delay becomes one watch period shorter: the watch frames cannot show that. The images
+    came: the message tells the times. The old value is deleted."""
+    set_delay(monkeypatch, 0.070 + PERIOD_S)
     t = CalRig(tmp_path, monkeypatch)
     calibrate(t, 1)
     t.solves.clear()
-    set_delay(monkeypatch, 0.060)
-    next_run(t, 0.1)  # two images: too few to see that the value is old
-    assert known(t) == 70.0
+    set_delay(monkeypatch, 0.070)
+    next_run(t)
+    assert known(t) == 122.63
     feeds = t.w.count("feed")
     one_frame(t, 2)
     assert t.w.count("feed") == feeds  # the old value does not give the image to the tee watcher
-    text = "camera A came, but not at the expected time: 60.0 ms after the camera trigger, not 70.0"
+    text = "camera A came, but not at the expected time: 70.0 ms after the camera trigger, not 122"
     t.failed(text)
     assert "no frame of camera" not in t.text()
     rec = t.calibration_record(2)
@@ -104,21 +108,22 @@ def test_an_old_delay_and_one_image_give_the_cause(
     t.failed("an image of camera A came, but the camera delay is not known")
     next_run(t)
     calibrate(t, 4)
-    assert t.calibration_record(4)["status"] == "ok" and known(t) == 60.0
+    assert t.calibration_record(4)["status"] == "ok" and known(t) == 70.0
 
 
+@pytest.mark.parametrize("watch_s", [0.06, 0.6])
 def test_a_delay_that_does_not_agree_with_the_watch_frames_is_old(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch_s: float
 ) -> None:
     """The stored delay is 60 ms, the camera needs 70 ms, and frame 0 is the only frame. The
     image of the last watch frame comes 61 ms after the trigger of frame 0: with the old value it
-    is at the place of frame 0. It does not go to the solver."""
+    is at the place of frame 0. It does not go to the solver. One watch image is sufficient."""
     set_delay(monkeypatch, 0.060)
     t = CalRig(tmp_path, monkeypatch)
     calibrate(t, 1)
     t.solves.clear()
     set_delay(monkeypatch, 0.070)
-    next_run(t)
+    next_run(t, watch_s)
     assert known(t) is None
     t.run()
     t.frame_i += 1
