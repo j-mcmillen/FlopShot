@@ -4,6 +4,8 @@ Specification: software/docs/controller-link.md. This package must not import Qt
 """
 
 from flopshot.link.client import (
+    NO_ANSWER_REASON,
+    SILENT_AFTER,
     ClockMeasured,
     ControllerRestart,
     LineReceived,
@@ -27,6 +29,8 @@ from flopshot.link.protocol import parse_line
 from flopshot.link.transport import SerialTransport, TcpTransport, Transport, TransportError
 
 __all__ = [
+    "NO_ANSWER_REASON",
+    "SILENT_AFTER",
     "AppClock",
     "ClockMeasured",
     "ClockRelation",
