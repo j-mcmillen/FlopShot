@@ -10,6 +10,13 @@ Two sources give the side of the firmware:
   ``cmdline.c``, ``main.c``, ``settings.c``, ``shot.c`` and ``dump.c`` (they need ESP-IDF), so the
   texts of the acks come from the source as text. These tests need no compiler.
 
+**The limit of the tests of the acks.** They compare the texts of the simulated controller with the
+texts of the firmware source. No test runs the C code of a command. The table ``CASES`` was made by
+hand from the source: it tells which text belongs to a command in a state, and the value of ``ok``.
+Thus a changed text of the firmware is found, but these changes of the firmware are not found: a
+different ``ok`` (the return value of a command), a different condition for a text, and one more
+line in an answer. After such a change, change ``CASES`` by hand.
+
 The firmware is the truth. If a test here fails after a change of the firmware, change the parser
 or the simulator (and controller-link.md), not the test. The versions and the fields of the
 ``hello`` record are not in this file: they come from the two sides.
@@ -20,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, fields
@@ -29,6 +37,7 @@ from typing import Any
 import pytest
 from firmware_source import FirmwareSource, read_texts
 from test_sim_calframes import Rig
+from test_sim_stop import Lines
 
 from flopshot.core import arm
 from flopshot.link import protocol
@@ -49,6 +58,25 @@ Json = dict[str, Any]
 # --- The lines of the firmware ----------------------------------------------------------------
 
 
+#: The time limits (s) of the C compiler and of the C test. The two need some seconds.
+COMPILE_S, RUN_S = 300.0, 120.0
+
+
+def _run(command: list[str], what: str, limit_s: float) -> subprocess.CompletedProcess[str]:
+    """Run a program with a time limit. A program that does not end in time fails the test."""
+    try:
+        return subprocess.run(
+            command, capture_output=True, text=True, errors="replace", timeout=limit_s
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"{what} did not end in {limit_s:g} s, so the test stopped it")
+
+
+def test_a_program_that_does_not_end_fails_the_test() -> None:
+    with pytest.raises(pytest.fail.Exception, match=r"the C test did not end in 0\.5 s"):
+        _run([sys.executable, "-c", "import time; time.sleep(60)"], "the C test", 0.5)
+
+
 @pytest.fixture(scope="module")
 def lines(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
     """The record lines that the C code of the firmware makes."""
@@ -62,13 +90,9 @@ def lines(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
     assert "link_fmt.c" in names
     command = [*compiler, "-std=gnu17", "-O1", f"-I{STUBS}", f"-I{FIRMWARE / 'main'}"]
     command += [str(TEST_HOST), *(str(FIRMWARE / "main" / name) for name in names)]
-    done = subprocess.run(
-        [*command, "-lm", "-o", str(program)], capture_output=True, text=True, errors="replace"
-    )
+    done = _run([*command, "-lm", "-o", str(program)], "the C compiler", COMPILE_S)
     assert done.returncode == 0, f"the C compiler gave an error:\n{done.stderr}"
-    done = subprocess.run(
-        [str(program), str(output), "lines"], capture_output=True, text=True, errors="replace"
-    )
+    done = _run([str(program), str(output), "lines"], "the C test", RUN_S)
     assert done.returncode == 0, f"a check of the C test failed:\n{done.stdout}"
     return output.read_text(encoding="ascii").splitlines()
 
@@ -751,6 +775,136 @@ def test_a_request_line_that_is_not_correct() -> None:
     rig = Rig(gate=False, arm=None)
     rig.ctl.handle_line("@12 " + "x" * 123)  # 127 characters
     assert rig.out.records()[0]["cmd"] == "x" * 32
+
+
+def test_the_simulator_ignores_the_control_characters_that_the_firmware_ignores() -> None:
+    """cmdreq.c ``edit``: a tab is not a space. Backspace, Ctrl-C and the escape sequences are the
+    line editor of the firmware, which the simulator does not have."""
+    ignored = [chr(c) for c in range(0x20) if chr(c) not in "\x03\x08\n\r\x1b"]
+    rig = Rig(gate=False, arm=None)
+    unknown = FirmwareSource(TEXTS).literal("cmdline.c", RUN, "Refused: The command '%s'")
+    before = dict(rig.ctl.settings)
+    for c in ignored:
+        ack = rig.ask(f"set{c}flash_count{c}4")
+        assert (ack["cmd"], ack["ok"]) == ("setflash_count4", False), repr(c)
+        assert ack["text"] == unknown % "setflash_count4"
+        assert rig.ctl.settings == before
+        assert rig.ask(f"{c}set flash_{c}count 4{c}")["ok"], repr(c)
+        assert rig.ctl.settings["flash_count"] == 4
+        rig.ctl.settings["flash_count"] = before["flash_count"]
+    # They are not in the length of the line, and a line of only these characters is empty.
+    assert rig.ask("clock" + "\t" * 200)["ok"]
+    rig.out.lines.clear()
+    rig.ctl.handle_line("\t\t")
+    assert rig.out.lines == []
+
+
+def test_help_with_a_wrong_argument_is_refused() -> None:
+    """The command ``help`` of ESP-IDF 5.5 (components/console/commands.c ``help_command``): it
+    returns 1 for a name that is not a command and for a second name. Its texts are only on the
+    console."""
+    fw = FirmwareSource(TEXTS)
+    names = {
+        name for text in fw.texts.values() for name in re.findall(r'\.command = "(\w+)"', text)
+    }
+    good = ["help", "help help", *(f"help {name}" for name in sorted(names))]
+    good += ["help -v 0", "help -v1", "help --verbose 1", "help --verbose=0 set"]
+    bad = ["help nonsense", "help set get", "help SET", "help -v 2", "help -v", "help -x"]
+    for command in (*good, *bad):
+        ack = simulator_ack((), command)
+        assert (ack["cmd"], ack["ok"], ack["text"]) == ("help", command in good, ""), command
+    # A command that the firmware of an older protocol does not have.
+    for proto, known in ((5, False), (6, True)):
+        assert Rig(gate=False, arm=None, proto=proto).ask("help calframes")["ok"] is known
+
+
+# --- Behaviour of the simulator that no text of an ack shows ----------------------------------
+
+
+def _ignored_triggers(rig: Rig) -> int:
+    """The line of the command ``shot``."""
+    found = re.search(r"^Ignored triggers +(\d+)$", rig.ask("shot")["text"], re.M)
+    assert found is not None
+    return int(found.group(1))
+
+
+def test_a_trig_in_a_shot_or_the_lockout_is_counted() -> None:
+    """shot.c ``cmd_trig``: it adds 1 to ``s_ignored`` when the state is not IDLE and not READY.
+    The trigger is not in the list ``ignored`` of a dump."""
+    body = FirmwareSource(TEXTS).body("shot.c", TRIG)
+    assert re.search(
+        r"if \(st != SQ_READY\) \{\s*atomic_fetch_add\(&s_ignored, 1\);\s*return", body
+    )
+    rig = Rig(gate=False, arm=None)
+    assert not rig.ask("trig")["ok"] and _ignored_triggers(rig) == 0  # IDLE: refused, no count
+    assert rig.ask("ready 60")["ok"] and rig.ask("trig")["ok"]
+    assert (rig.ctl.seq, _ignored_triggers(rig)) == ("shot", 0)
+    assert not rig.ask("trig")["ok"] and _ignored_triggers(rig) == 1
+    while rig.ctl.seq == "shot":
+        rig.run(1000)
+    (shot,) = [r for r in rig.out.records() if r["t"] == "shot"]
+    assert (rig.ctl.seq, shot["ignored_triggers"]) == ("lockout", 1)
+    assert not rig.ask("trig")["ok"] and _ignored_triggers(rig) == 2
+    assert not rig.ctl._ignored
+    while rig.ctl.seq == "lockout":
+        rig.run(1000)
+    assert rig.ask("trig")["ok"] and _ignored_triggers(rig) == 2
+
+
+class _FaultAfter(Lines):
+    """An output that gives a fault of the strobe monitor directly after a line of a dump."""
+
+    def __init__(self, last: str) -> None:
+        super().__init__()
+        self.last, self.fault = last, lambda: None
+
+    def send_dump(self, line: str, kind: str, cancel: Callable[[], bool]) -> bool:
+        super().send_dump(line, kind, cancel)
+        raw = json.loads(line[1:])
+        if kind == self.last and raw.get("seq", 0) + 1 == raw.get("of", 1):
+            self.fault()
+        return True
+
+
+@pytest.mark.parametrize("last", ["dump_radar", "dump_det", "dump_gated"])
+def test_a_fault_after_the_last_line_of_a_dump_stops_it(last: str) -> None:
+    """dump.c ``run_dump``: ``check_continue`` comes one more time after the last detector line,
+    before the ``dump_gated`` record. A fault after that record does not stop the dump."""
+    body = FirmwareSource(TEXTS).body("dump.c", "static void run_dump(")
+    end = body[body.index("det_sent++") : body.index("linkf_dump_gated(")]
+    assert "reason = check_continue(rq);" in end
+    rig = Rig(gate=False, arm=None)
+    rig.out = rig.ctl.output = _FaultAfter(last)  # type: ignore[assignment]
+    rig.out.fault = rig.ctl.inject_fault  # type: ignore[attr-defined]
+    assert rig.ask("ready 60")["ok"] and rig.ask("dump 1")["ok"]
+    limit = time.monotonic() + 30
+    while rig.ctl.dump_active:
+        assert time.monotonic() < limit, "the dump did not end"
+        time.sleep(0.005)
+    records = rig.out.records()
+    head, done = (next(r for r in records if r["t"] == t) for t in ("dump", "dump_end"))
+    assert done["radar_chunks"] == head["radar"]["chunks"] > 0
+    assert done["det_chunks"] == (0 if last == "dump_radar" else head["det"]["chunks"])
+    complete = last == "dump_gated"
+    assert [r["t"] for r in records].count("dump_gated") == complete
+    reason = None if complete else controller.DUMP_FAULT
+    assert (done["complete"], done["reason"]) == (complete, reason)
+
+
+def test_the_limits_of_the_bank_voltage_are_permitted() -> None:
+    """strobe_logic.c ``strobe_check_arm``: refused above the maximum and, for a normal arm,
+    below the minimum. The two limits themselves are permitted."""
+    fw = FirmwareSource(TEXTS)
+    body = fw.body("strobe_logic.c", CHECK_ARM)
+    assert re.findall(r"bank_mv\s*([<>]=?)\s*(\w+)", body) == [
+        (">", "STROBE_BANK_MAX_MV"), ("<", "STROBE_BANK_NORMAL_MIN_MV"),
+    ]  # fmt: skip
+    high, low = int(fw.define("STROBE_BANK_MAX_MV")), int(fw.define("STROBE_BANK_NORMAL_MIN_MV"))
+    for mv, normal, bench in (
+        (low - 1, False, True), (low, True, True), (high, True, True), (high + 1, False, False),
+    ):  # fmt: skip
+        for command, ok in (("ready 60", normal), ("ready bench 60", bench)):
+            assert simulator_ack((f"bank {mv}",), command)["ok"] is ok, (mv, command)
 
 
 def test_the_answers_to_a_person_have_the_values() -> None:
