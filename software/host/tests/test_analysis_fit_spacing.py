@@ -108,9 +108,10 @@ def test_the_reproduction_is_ambiguous_and_the_range_holds_the_true_speed():
     assert f.ok and f.ball_speed_mps == pytest.approx(SPEED_MPS * 5 / 2)
     assert f.checks.launch_outside_window is False
     n, low, high, evidence, ambiguous = _spacing(f)
-    # The spacings of 3 to 7 periods: 5 + 4 + 3 + 2 + 1 pairs. One period gives 172 m/s.
-    assert n == 15 and ambiguous is True and evidence == ()
-    assert low == pytest.approx(SPEED_MPS * 5 / 7)
+    # The spacings of 3 to 6 periods from the flash 1 or later: 4 + 3 + 2 + 1 pairs. One period
+    # gives 172 m/s. A pair from the flash 0 has its launch before the first flash (rule 2b).
+    assert n == 10 and ambiguous is True and evidence == ()
+    assert low == pytest.approx(SPEED_MPS * 5 / 6)
     assert high == pytest.approx(SPEED_MPS * 5 / 2)
     assert low < SPEED_MPS < high
 
@@ -131,7 +132,7 @@ def test_a_radar_speed_near_the_truth_keeps_the_true_spacing_only():
     f = fit(pos, flashes=_flashes(), radar=radar, **REPRODUCTION)
     assert f.ok and f.checks.radar_contradiction is True
     n, low, high, evidence, ambiguous = _spacing(f)
-    assert n == 3 and ambiguous is True and evidence == ("radar",)  # (0, 5), (1, 6), (2, 7)
+    assert n == 2 and ambiguous is True and evidence == ("radar",)  # (1, 6), (2, 7)
     assert low == pytest.approx(SPEED_MPS) and high == f.ball_speed_mps
     # With the correct flash numbers the radar excludes each other interval.
     good, _ = _shot((2, 7), (2, 7))
@@ -143,7 +144,7 @@ def test_a_radar_speed_near_the_truth_keeps_the_true_spacing_only():
     # Without its uncertainty the radar speed is not evidence (the rule of the fit).
     f = fit(pos, flashes=_flashes(), radar=RadarValues(ball_speed_mps=33.0), **REPRODUCTION)
     assert f.checks.radar_contradiction is None
-    assert _spacing(f)[0] == 15 and _spacing(f)[3] == ()
+    assert _spacing(f)[0] == 10 and _spacing(f)[3] == ()
 
 
 def test_an_impact_time_keeps_the_pairs_from_the_true_first_flash():
@@ -208,7 +209,7 @@ def test_a_count_that_gives_no_limit_is_not_evidence():
     pos, _ = _shot((2, 7), (5, 7))
     for kw in ({}, {"rest_count_range": (0, 8)}):  # no count; a range of all counts
         f = fit(pos, flashes=_flashes(), **kw)
-        assert _spacing(f)[0] == 15 and _spacing(f)[3] == ()
+        assert _spacing(f)[0] == 10 and _spacing(f)[3] == ()
 
 
 def test_without_a_ball_at_rest_only_the_speed_and_the_radar_apply():
@@ -233,21 +234,21 @@ def test_the_launch_is_not_after_the_first_flash_of_the_pair():
 
 
 def test_intervals_that_are_not_equal_use_the_real_times():
-    """The intervals 1000, 2000, 1500 and 2500 us: the pairs have different speeds, and two
-    pairs with intervals inside the tolerance of 5 % do not count."""
+    """The intervals 1000, 2000, 1500 and 2500 us: the pairs have different speeds, and a
+    pair with an interval inside the tolerance of 5 % does not count."""
     times = [START_US + t for t in (0.0, 1000.0, 3000.0, 4500.0, 7000.0)]
     flashes = _flashes(times=times)
     pos, _ = _shot((2, 3), (2, 3), flashes=flashes)
     f = fit(pos, flashes=flashes, rest_count_independent=False)
     path = SPEED_MPS * 1500.0
-    # The intervals of the other pairs; 1000 us gives 51.6 m/s (possible).
-    dts = [1000, 3000, 4500, 7000, 2000, 3500, 6000, 4000, 2500]
+    # The intervals of the other pairs from the flash 1 or later (rule 2b).
+    dts = [2000, 3500, 6000, 4000, 2500]
     n, low, high, _, _ = _spacing(f)
     assert n == len(dts)
-    assert low == pytest.approx(path / 7000) and high == pytest.approx(path / 1000)
+    assert low == pytest.approx(path / 6000) and high == f.ball_speed_mps
     # An interval 4 % longer gives a speed inside the tolerance: it does not count.
     near = _flashes(times=[START_US, START_US + 1000.0, START_US + 2040.0])
-    pos, _ = _shot((0, 1), (0, 1), flashes=near)
+    pos, _ = _shot((0, 1), (0, 1), flashes=near, rest=False)
     f = fit(pos, flashes=near)
     assert _spacing(f)[0] == 1  # (0, 2) only
     f = fit(pos, flashes=near, settings=AnalysisSettings(spacing_speed_tolerance=0.01))
@@ -256,13 +257,14 @@ def test_intervals_that_are_not_equal_use_the_real_times():
 
 def test_the_speed_limits_exclude_a_pair():
     pos, _ = _shot((5, 7), (5, 7))
-    # One period gives 68.8 m/s: 6 pairs of it, and all the longer intervals.
+    # From the flash 1 or later there are 21 pairs, 5 of them with the interval of the fit (2
+    # periods). One period gives 68.8 m/s.
     f = fit(pos, flashes=_flashes(), rest_count_independent=False)
-    assert _spacing(f)[0] == 28 - 6 and _spacing(f)[2] == pytest.approx(2 * SPEED_MPS)
+    assert _spacing(f)[0] == 21 - 5 and _spacing(f)[2] == pytest.approx(2 * SPEED_MPS)
     limits = AnalysisSettings(fit_speed_max_mps=60.0, fit_speed_min_mps=15.0)
     f = fit(pos, flashes=_flashes(), rest_count_independent=False, settings=limits)
-    # Now without one period (7 pairs) and without 5 to 7 periods (3 + 2 + 1 pairs).
-    assert _spacing(f)[0] == 28 - 6 - 7 - 6
+    # Now without one period (6 pairs) and without 5 and 6 periods (2 + 1 pairs).
+    assert _spacing(f)[0] == 21 - 5 - 6 - 3
     assert _spacing(f)[1] == pytest.approx(SPEED_MPS / 2) and _spacing(f)[2] == f.ball_speed_mps
 
 
@@ -395,3 +397,84 @@ def test_the_numbers_of_the_selected_fit_do_not_change(true):
     else:
         # The radar and the microphone leave only the true interval and the true first flash.
         assert _spacing(f)[0] == 0 and _spacing(f)[3] == ("rest_count", "microphone", "radar")
+
+
+# ---------------------------------------------------------------- rule 2b: the first flash
+
+#: The default pattern of the firmware: 3 flashes, 1 at rest and 2 of the moving ball.
+DEFAULT_TIMES = [START_US, START_US + 1500.0, START_US + 3000.0]
+
+
+@pytest.mark.parametrize("speed", [20.0, 34.4, 60.0])
+@pytest.mark.parametrize("sigma_m", [1e-4, 1e-3])
+def test_the_default_pattern_with_a_merged_ball_at_rest(speed, sigma_m):
+    """The correct flashes 1 and 2, and a count that is not independent. The pair (0, 2) has
+    twice the interval, thus twice the lead: its launch is always before the flash 0. The
+    tolerance of 3 sigma keeps the pair only for a launch just before the flash 1. The lead and
+    its sigma have the same scale: the limit is ``launch_lead_z`` 3 of the selected fit."""
+    flashes = _flashes(times=DEFAULT_TIMES)
+    kept = []
+    phases = range(5, 1500, 5)  # the time from the launch to the flash 1 (us)
+    for phase in phases:
+        pos, _ = _shot((1, 2), (1, 2), speed=speed, lead_m=speed * phase * 1e-6, flashes=flashes)
+        cov = np.eye(3) * sigma_m**2
+        pos = replace(
+            pos,
+            moving=tuple(replace(p, p_unit_cov=cov) for p in pos.moving),
+            at_rest=replace(pos.at_rest, p_unit_cov=cov),
+        )
+        f = fit(pos, flashes=flashes, rest_count_range=(1, 1), rest_count_independent=False)
+        assert f.ok and f.ball_speed_mps == pytest.approx(speed)
+        assert _spacing(f)[0] == (1 if f.checks.launch_lead_z <= 3.0 else 0), phase
+        assert _spacing(f)[3] == ()
+        if f.checks.spacing_ambiguous:
+            kept.append(phase)
+    # The phases that stay ambiguous are those just before the flash 1, and no others.
+    assert kept == list(phases)[: len(kept)]
+    limit = max(kept, default=0)
+    print(f"\n{speed} m/s, {sigma_m * 1e3:g} mm: ambiguous up to {limit} us of 1500 us")
+    # The limit from the error model: the launch time comes from the ball at rest and from the
+    # line through the two positions, extended back by the part ``x`` of the interval.
+    x = np.array(phases) / 1500.0
+    sigma_us = sigma_m / speed * 1e6 * np.sqrt(1.0 + (1.0 + x) ** 2 + x**2)
+    predicted = np.array(phases)[np.array(phases) <= 3.0 * sigma_us]
+    assert limit == pytest.approx(predicted.max(initial=0), abs=5.0)
+
+
+@pytest.mark.parametrize("independent", [True, False])
+def test_the_launch_of_a_pair_is_not_before_the_first_flash(independent):
+    """The true flashes 1 and 2 of 5; the pair (1, k) has the lead (k - 1) x the lead of the
+    fit. With a lead of 0.45 periods the pair (1, 3) launches just after the flash 0 (0.9
+    periods) and the pair (1, 4) before it (1.35 periods)."""
+    flashes = _flashes(5)
+    lead_us = 0.45 * PERIOD_US
+    pos, _ = _shot((1, 2), (1, 2), lead_m=SPEED_MPS * lead_us * 1e-6, flashes=flashes)
+    count = {"rest_count_range": (1, 1)} if independent else {}
+    f = fit(pos, flashes=flashes, rest_count_independent=independent, **count)
+    n, low, _, evidence, _ = _spacing(f)
+    assert evidence == (("rest_count",) if independent else ())
+    assert low == pytest.approx(SPEED_MPS / 2)  # (1, 3); (1, 4) would give a third
+    # With the count 1 only (1, 3); without it also (2, 4). (0, k) is before the first flash.
+    assert n == (1 if independent else 2)
+
+
+def test_the_first_flash_does_not_apply_without_a_ball_at_rest_in_the_frame():
+    flashes = _flashes(times=DEFAULT_TIMES)
+    pos, _ = _shot((1, 2), (1, 2), flashes=flashes)
+    assert _spacing(fit(pos, flashes=flashes, rest_count_independent=False))[0] == 0
+    # No ball at rest: the pair (0, 2) is possible.
+    none, _ = _shot((1, 2), (1, 2), flashes=flashes, rest=False)
+    assert _spacing(fit(none, flashes=flashes, rest_count_independent=False))[0] == 1
+    # Flashes of an earlier frame: the ball at rest is possibly from that frame.
+    earlier = _flashes(times=[START_US - 40_000.0], frame=-1)
+    f = fit(pos, flashes=(*earlier, *flashes), rest_count_independent=False)
+    assert _spacing(f)[0] == 1
+
+
+def test_a_count_of_0_contradicts_the_ball_at_rest_and_is_not_used():
+    """The count 0 tells a launch before the first flash, rule 2b a launch after it. Together
+    they would exclude each pair, and the spacing would look certain."""
+    pos, _ = _shot((2, 7), (5, 7))
+    f = fit(pos, flashes=_flashes(), rest_count_range=(0, 0))
+    assert f.checks.launch_outside_window is True
+    assert _spacing(f)[0] == 10 and _spacing(f)[3] == ()
