@@ -249,6 +249,37 @@ class AnalysisWritten:
 
 
 @dataclass(frozen=True, slots=True)
+class LiveCalibrationStatus:
+    """The calibration of the live analysis (issue #411; ``flopshot.core.analysis``).
+
+    The core gives it at the start of a session with a live analysis, after each change of
+    the calibration state of the session (a camera calibration, a session calibration), and
+    after the live result of each shot record, when a field differs from the last event.
+
+    ``mode``: ``"synthetic"``, ``"full"`` (a camera calibration and a session calibration
+    apply), ``"no_session"`` (a camera calibration, but no session calibration: no horizontal
+    launch angle), ``"nominal"`` (no camera calibration: the default lens and one camera, the
+    shot data is estimated) or ``"unknown"`` (the analysis thread did not answer yet).
+    ``reason_code``, ``text``: as ``LiveCalibration``. With ``"full"`` they are empty, or
+    ``"session_calibration_old_camera"``: the session calibration was made with another camera
+    calibration than the active one, and the user must do it again. ``number``: the shot record
+    that the state comes from; None: the state that the next shot record gets.
+
+    The user interface shows a warning that stays while ``mode`` is ``"nominal"`` or
+    ``"no_session"``, or ``"full"`` with a ``reason_code``, and the OpenGolfSim output is on
+    (``OpenGolfSimStatus.enabled``).
+    """
+
+    t_ns: int
+    mode: str
+    reason_code: str = ""
+    text: str = ""
+    number: int | None = None
+    calibration_id: str | None = None
+    session_calibration_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class DumpProgress:
     """Missed shot: "receiving data" (design 8.1, step 2)."""
 
@@ -427,7 +458,8 @@ class CalibrationStatusEvent:
 
 
 CoreEvent = (
-    LinkStatus
+    LiveCalibrationStatus
+    | LinkStatus
     | ControllerRestarted
     | ControllerReleased
     | ArmState

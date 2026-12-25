@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -43,6 +44,7 @@ from flopshot.calibration.store import (
     load_session_calibration_payload,
     load_session_calibrations,
     read_session_calibration_id,
+    record_frames,
     reference_geometry_from_json,
     save_record_movement,
     save_session_calibration,
@@ -56,6 +58,11 @@ from flopshot.cameras.identity import CameraIdentity
 from flopshot.cameras.interface import CameraId
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.analysis import (
+    REASON_CAMERA_CALIBRATION_FILE,
+    REASON_CAMERA_CALIBRATION_MISMATCH,
+    CameraState,
+)
 from flopshot.core.jobs import JobDone
 from flopshot.core.shots import link_lines
 from flopshot.link.protocol import Watch
@@ -76,10 +83,15 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: ``solved_again.reason`` of a session calibration result: the camera calibration changed.
+SOLVED_AGAIN_CAMERA = "camera_calibration_changed"
+
 TAG_CAL_SOLVE = "cal_solve"
 TAG_CAL_PRESENCE = "cal_presence"
 TAG_CAL_MOVE = "cal_move"
 TAG_CAL_SHOT_MOVE = "cal_shot_move"
+#: The start of the name of the writer task that writes ``movement.json`` of a record.
+MOVEMENT_TASK_PREFIX = "movement.json of record "
 CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHOT_MOVE})
 
 #: The presence check of spec section 14.6: 10 frames with strobe light of each camera in the
@@ -92,6 +104,14 @@ WATCH_FRESH_NS = 3_000_000_000
 LINK_LINES_BEFORE_NS = 1_000_000_000
 LINK_LINES_KEEP = 256
 WATCH_MOVE_INTERVAL_NS = 1_000_000_000
+
+
+def movement_task_number(name: str | None) -> int | None:
+    """The record number of a ``movement.json`` writer task name, else None."""
+    if not name or not name.startswith(MOVEMENT_TASK_PREFIX):
+        return None
+    text = name[len(MOVEMENT_TASK_PREFIX) :]
+    return int(text) if text.isdigit() else None
 
 
 def _decode_payload_u8(payload: Any) -> np.ndarray | None:
@@ -256,6 +276,30 @@ def check_session_calibration(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _SolveInput:
+    """What a fixture solve needs, but the camera calibration (issue #411). The manager keeps the
+    input of the session calibration that applies, to solve it again with a new camera
+    calibration."""
+
+    frames: dict[str, list[np.ndarray]]
+    fixture: FixtureDefinition | None
+    level_reference: str | None
+    #: The rotation of each camera at the frames.
+    rotations: dict[str, int]
+    #: The number of the calibration record that has the frames.
+    record_number: int
+    #: The epoch of the state "session calibration" of the frames (review R1-N1).
+    epoch: int
+    #: Only for a repeated solve: the field ``solved_again`` of the result.
+    solved_again: dict[str, Any] | None = None
+
+    @property
+    def extra(self) -> dict[str, Any]:
+        """The additional fields of the result file."""
+        return {} if self.solved_again is None else {"solved_again": self.solved_again}
+
+
 class CalibrationManager:
     """Tracks calibration state and runs background fixture / movement checks for Core."""
 
@@ -281,6 +325,11 @@ class CalibrationManager:
         #: The text when the active camera calibration does not apply to the rotation of the
         #: cameras (review I1, I8 of #201) or to the cameras (issue #422), else None.
         self.camera_problem: str | None = None
+        # The reason alone of ``camera_error`` or ``camera_problem``, for the live analysis.
+        self._camera_reason = ""
+        # The image size (width, height) of the last frame of each camera that the core saw (a
+        # record or a lit watch frame), for the live analysis (issue #411).
+        self._frame_sizes: dict[str, tuple[int, int]] = {}
         #: The warnings about the identity of the cameras (issue #422): the calibration is used.
         self.device_warnings: tuple[DeviceWarning, ...] = ()
         #: The device of the last connect of each camera (issue #422). Another device can
@@ -325,6 +374,16 @@ class CalibrationManager:
         # The calibration numbers of the solve jobs of this epoch that did not end. While
         # one is in flight, no presence job starts and no presence result is used.
         self._pending_solves: set[int] = set()
+        # The solve jobs that did not end (each epoch): calibration number -> input.
+        self._solve_inputs: dict[int, _SolveInput] = {}
+        # The input of the session calibration that applies, for a repeated solve with a new
+        # camera calibration (owner decision of 25 December 2026). In the memory only: the lit
+        # watch frames of the calibration, at most 16 images of each camera. The next session
+        # calibration replaces it. None: none, a failed one, or one that was read from the disk.
+        self._solved_input: _SolveInput | None = None
+        # The earlier session calibrations with the same reference images as the present one (a
+        # repeated solve uses the same frames): their movement checks stay valid.
+        self._same_reference: frozenset[str] = frozenset()
         self.solve_result: FixtureSolveResult | None = None
         #: The fixture definition of the newest session calibration (for the presence check).
         self.fixture_definition: FixtureDefinition | None = None
@@ -353,6 +412,10 @@ class CalibrationManager:
         self._last_move_check_ns = 0
         #: The check of the session calibration of a session that the app opened again.
         self.restored_check: SessionCalibrationCheck | None = None
+        # The records whose movement check is not settled (issue #411): record number -> the
+        # session calibration of the check that waits or runs, or None when the check is done
+        # and ``movement.json`` is in the queue of the storage writer.
+        self._movement_open: dict[int, str | None] = {}
         self._load_initial_camera_calibration()
         self._restore_session_calibration()
 
@@ -379,6 +442,9 @@ class CalibrationManager:
             log.debug("calibration: reference images not read", exc_info=True)
             self.reference_images = {}
         number = payload.get("calibration_number")
+        again = payload.get("solved_again")
+        if isinstance(again, Mapping):  # a repeated solve: the record of the first one
+            number = again.get("frames_calibration_number")
         if isinstance(number, int) and number > 0:
             fix = names.calibration_path(folder, number) / names.FIXTURE_JSON
             try:
@@ -427,6 +493,7 @@ class CalibrationManager:
                 "calibration: failed to load initial active camera calibration", exc_info=True
             )
             self.camera_error = f"The active camera calibration cannot be read: {exc}"
+            self._camera_reason = str(exc)
         self.skipped_files = skipped
         self._set_camera_result(result)
         self._link_if_checked()
@@ -545,6 +612,7 @@ class CalibrationManager:
         result = self.camera_result
         if result is None:
             return
+        self._camera_reason = ""
         try:
             devices = self.frame_devices()
             self.camera_calibration = result.camera_calibration(
@@ -562,17 +630,46 @@ class CalibrationManager:
                 f"The camera calibration {result.calibration_id} does not apply to the "
                 f"cameras: {exc}"
             )
+            self._camera_reason = str(exc)
+
+    def live_camera_state(self) -> CameraState:
+        """What the core knows about the cameras and the active camera calibration, and what the
+        live analysis cannot read from the files (issue #411)."""
+        code = ""
+        if self.camera_error:
+            code = REASON_CAMERA_CALIBRATION_FILE
+        elif self.camera_problem:
+            code = REASON_CAMERA_CALIBRATION_MISMATCH
+        result = self.camera_result
+        store = f"{self.calibration_root}{os.sep}"
+        return CameraState(
+            rotations=self.frame_rotations(),
+            sizes=dict(self._frame_sizes),
+            problem_code=code,
+            # The user sees the name of the file, not the path of the store.
+            problem=self._camera_reason.replace(store, "") if code else "",
+            problem_id=result.calibration_id if code and result is not None else None,
+            solving=bool(self._solve_inputs),
+        )
 
     def _problem_warning(self) -> str:
         """The warning of ``camera_problem``, with what the app does."""
         result = self.camera_result
         if result is not None and self._linked_id == result.calibration_id:
             what = (
-                "The session was linked to this calibration before: the link stays, and the "
-                "analysis refuses each record of another rotation or of other cameras."
+                "The session was linked to this calibration before: the link stays. For each "
+                "record of another rotation or of other cameras the live analysis uses the "
+                "nominal calibration (with a warning), and flopshot-analyse gives a failed "
+                "result."
             )
         else:
             what = "The app does not use it, and the session is not linked to it."
+            scal = self.session_calibration
+            if scal is not None and scal.status != "fail":
+                what += (
+                    f" The shots use the camera calibration {scal.calibration_id} of the session "
+                    "calibration."
+                )
         return f"{self.camera_problem} {what}"
 
     def _warn_devices(self) -> None:
@@ -619,18 +716,23 @@ class CalibrationManager:
         elif waited != self.camera_waiting:
             self.publish()
         self._warn_devices()
-        self._link_if_checked()
+        linked = self._link_if_checked()
+        if linked:
+            self._follow_camera_calibration()
+        if linked or self.camera_problem != before:
+            self.core.live_calibration_changed()
 
-    def _link_if_checked(self) -> None:
+    def _link_if_checked(self) -> bool:
         """Write the calibration into session.json (``calibration_id``) when at least one
         camera reported its rotation and the calibration applies (review I1 of #201). When the
         first camera is on the USB port of the other camera, it waits for the second camera:
-        then the check knows if the two cameras are exchanged (issue #422)."""
+        then the check knows if the two cameras are exchanged (issue #422). True if it gave
+        the write to the storage writer."""
         cal = self.camera_calibration
         if cal is None or not self.frame_rotations() or self._linked_id == cal.calibration_id:
-            return
+            return False
         if self.camera_waiting:
-            return
+            return False
         cid = cal.calibration_id
         self._linked_id = cid
         session = self.core.session
@@ -638,6 +740,7 @@ class CalibrationManager:
             "session.json calibration_id",
             lambda: update_session_calibration_info(session, cid),
         )
+        return True
 
     def frame_rotations(self) -> dict[str, int]:
         """The rotation of each camera that the camera layer reported (shot-record-format.md
@@ -689,7 +792,14 @@ class CalibrationManager:
     def reload_camera_calibration(self, calibration_id: str | None = None) -> None:
         """Read the camera calibration again (``calibration_id``, else the active one), for
         example after the calibration window made one active. The rotation check runs; the
-        session is linked to the calibration only if it applies (review I1 of #201)."""
+        session is linked to the calibration only if it applies (review I1 of #201). Then the
+        live analysis tells the calibration of the next shot again (issue #411). A session
+        calibration that applies is solved again with the new camera calibration."""
+        self._reload_camera_calibration(calibration_id)
+        self._follow_camera_calibration()
+        self.core.live_calibration_changed()
+
+    def _reload_camera_calibration(self, calibration_id: str | None) -> None:
         skipped: list[str] = []
         try:
             if calibration_id:
@@ -703,6 +813,7 @@ class CalibrationManager:
             else:
                 text = f"The active camera calibration cannot be read: {exc}"
                 self.camera_error = text
+                self._camera_reason = str(exc)
                 self._set_camera_result(None)
             self.core.warn("calibration", text)
             self.publish(text)
@@ -765,7 +876,15 @@ class CalibrationManager:
 
     def run_session_calibration(self, command: cmd.RunSessionCalibration) -> None:
         if command.camera_calibration_id:
-            self.reload_camera_calibration(command.camera_calibration_id)
+            self._reload_camera_calibration(command.camera_calibration_id)
+        started = self._run_session_calibration(command)
+        if command.camera_calibration_id:
+            if not started:  # a new camera calibration, but no new session calibration
+                self._follow_camera_calibration()
+            self.core.live_calibration_changed()
+
+    def _run_session_calibration(self, command: cmd.RunSessionCalibration) -> bool:
+        """True if the solve job started; False after a refusal."""
         # Review I3 of #201: the rotation check before the ball gate is locked, so that a
         # rotation mismatch does not lock the gate. The image size is checked below, with the
         # frames.
@@ -774,7 +893,7 @@ class CalibrationManager:
             text = f"Session calibration not started. {self._problem_warning()}"
             self.core.warn("calibration", text)
             self.publish(text)
-            return
+            return False
         cam_cal = self.camera_calibration
         if cam_cal is None:
             self.core.warn(
@@ -782,10 +901,10 @@ class CalibrationManager:
                 self.camera_error or "No camera calibration exists. Do camera calibration first.",
             )
             self.publish(self.camera_error or "No camera calibration exists.")
-            return
+            return False
         fdef, fixture_ok = self._fixture_definition(command)
         if not fixture_ok:
-            return
+            return False
 
         # Review F6 of #202: each check that can refuse runs before the ball gate is locked.
         # A refusal leaves the state of the gate as it was.
@@ -816,7 +935,7 @@ class CalibrationManager:
             )
             self.core.warn("calibration", text)
             self.publish(text)
-            return
+            return False
 
         try:
             sizes = {"a": fa[0].shape[1::-1], "b": fb[0].shape[1::-1]}
@@ -828,7 +947,7 @@ class CalibrationManager:
             )
             self.core.warn("calibration", text)
             self.publish(text)
-            return
+            return False
 
         # All checks passed: the fixture is on the mat. The ball gate stays closed until the
         # presence check gives "absent" (spec section 14.6). Without a fixture definition the
@@ -851,7 +970,7 @@ class CalibrationManager:
             )
             self.core.error("calibration", text)
             self.publish(text)
-            return
+            return False
         # Review R1-N1: a new epoch for this session calibration (also when the state was
         # active already). No presence result is used until the solve job of this epoch ends.
         self.set_state(True)
@@ -924,29 +1043,52 @@ class CalibrationManager:
         except Exception as exc:
             self.core.error("storage", f"calibration {cal_num} not given to the writer: {exc}")
 
+        self._submit_solve(
+            _SolveInput(
+                frames={"a": fa, "b": fb},
+                fixture=fdef,
+                level_reference=command.level_reference,
+                rotations=rotations,
+                record_number=cal_num,
+                epoch=epoch,
+            ),
+            cam_cal,
+            cal_num,
+            created_dt,
+        )
+        return True
+
+    def _submit_solve(
+        self, given: _SolveInput, cam_cal: CameraCalibration, cal_num: int, created: datetime
+    ) -> None:
+        """Start the solve job of the session calibration ``cal_num``: it solves the fixture
+        and writes the result file and the reference images. ``on_job`` gets the result."""
+        self._solve_inputs[cal_num] = given
         session_folder = self.core.session.folder
+        sc_id = session_calibration_id_for(cal_num, created)
+        fdef = given.fixture
 
         def job() -> tuple[
             FixtureSolveResult, int, FixtureDefinition | None, dict[str, Any], CameraCalibration
         ]:
             res = solve_fixture(
-                fa,
-                fb,
+                given.frames["a"],
+                given.frames["b"],
                 cam_cal,
                 fdef,
                 session_calibration_id=sc_id,
-                created_utc=created_dt,
-                level_reference=command.level_reference,
+                created_utc=created,
+                level_reference=given.level_reference,
             )
             # The rotation and the size of each reference image, with the reference
             # (vision-design.md section 6.8): the movement check compares them.
-            geom = reference_geometry(res.reference_images, rotations)
+            geom = reference_geometry(res.reference_images, given.rotations)
             save_session_calibration(
                 session_folder,
                 res.calibration,
                 reference_images=res.reference_images,
                 calibration_number=cal_num,
-                extra={**res.result_fields(fdef), "reference_geometry": geom},
+                extra={**res.result_fields(fdef), "reference_geometry": geom, **given.extra},
                 update_session_json=False,
             )
             return res, cal_num, fdef, geom, cam_cal
@@ -955,12 +1097,94 @@ class CalibrationManager:
             """The epoch and the number go back to the core also when the solve fails, so
             that the core knows that the solve job of the epoch ended (review R1-N1)."""
             try:
-                return epoch, cal_num, job()
+                return given.epoch, cal_num, job()
             except Exception as exc:  # the core gives the error
                 log.exception("calibration: the solve job of calibration %s failed", cal_num)
-                return epoch, cal_num, exc
+                return given.epoch, cal_num, exc
 
         self.core._calibration_jobs.submit(TAG_CAL_SOLVE, job_of_epoch)
+
+    # ------------------------------------------ a new camera calibration (issue #411)
+
+    def _follow_camera_calibration(self) -> None:
+        """The session is linked to a camera calibration that is not that of the session
+        calibration that applies: solve the session calibration again from its frames, with the
+        new camera calibration (owner decision of 25 December 2026). The result is a new session
+        calibration, which applies to the next shots by the usual rule (vision-design.md section
+        11.1). Until then the shots use the earlier pair.
+
+        No solve, but a warning, when the frames cannot be used. The live analysis then shows it
+        too (``REASON_SESSION_CALIBRATION_OLD_CAMERA``), from the files. The state "session
+        calibration" and the ball gate do not change here."""
+        camera, scal = self.camera_calibration, self.session_calibration
+        if (
+            camera is None  # no calibration, or it has a problem (its warning tells it)
+            or self._linked_id != camera.calibration_id  # no camera is connected yet
+            or scal is None
+            or scal.status == "fail"
+            or scal.calibration_id == camera.calibration_id
+        ):
+            return
+        if self._solve_inputs:
+            # Two solves never run for this. ``on_job`` calls again when the solve ended.
+            self.core.info(
+                "calibration",
+                "A session calibration is in work. The app uses the camera calibration "
+                f"{camera.calibration_id} for it after that.",
+            )
+            return
+        given = self._solved_input
+        if self.movement_status.movement == "moved":
+            self._not_solved_again("the unit moved after the session calibration")
+            return
+        if given is None:
+            self._not_solved_again("the app does not have the frames of it in the memory")
+            return
+        assert self.camera_result is not None
+        sizes = {c: im[0].shape[1::-1] for c, im in given.frames.items()}
+        try:
+            camera = self.camera_result.camera_calibration(given.rotations, sizes)
+        except CalibrationMismatch as exc:
+            self._not_solved_again(f"the new one does not apply to its frames: {exc}")
+            return
+        try:
+            cal_num = self.core.session.allocate_calibration()
+        except Exception as exc:
+            self._not_solved_again(
+                f"no new number in the session folder ({type(exc).__name__}: {exc})"
+            )
+            return
+        if given.epoch == self._state_epoch:
+            # The fixture is possibly still on the mat: no presence result until the end.
+            self._pending_solves.add(cal_num)
+        # No second calibration record: the result names the record that has the frames.
+        note = {
+            "reason": SOLVED_AGAIN_CAMERA,
+            "session_calibration_id": scal.session_calibration_id,
+            "calibration_id": scal.calibration_id,
+            "new_calibration_id": camera.calibration_id,
+            "frames_calibration_number": given.record_number,
+        }
+        self._submit_solve(replace(given, solved_again=note), camera, cal_num, datetime.now(UTC))
+        text = (
+            f"The camera calibration changed to {camera.calibration_id}: the app solves the "
+            f"session calibration {scal.session_calibration_id} again with it."
+        )
+        self.core.info("calibration", text)
+        self.publish(text)
+
+    def _not_solved_again(self, reason: str) -> None:
+        """The warning: the session calibration keeps its earlier camera calibration."""
+        scal = self.session_calibration
+        assert scal is not None
+        text = (
+            "The session calibration was made with another camera calibration "
+            f"({scal.calibration_id}), and the app cannot solve it again: "
+            f"{reason.rstrip('.')}. The shots still use that camera calibration. Do the session "
+            "calibration again."
+        )
+        self.core.warn("calibration", text)
+        self.publish(text)
 
     def mark_record(self, record: Any) -> None:
         """Issue #76 (review F12 of #202): a shot or missed-shot record gets the field
@@ -994,6 +1218,7 @@ class CalibrationManager:
         latest_ns: int | None = None
         for cam, t_ns, img in lit_images:
             if cam in ("a", "b") and isinstance(img, np.ndarray) and img.ndim == 2:
+                self._frame_sizes[cam] = (img.shape[1], img.shape[0])
                 self._lit_watch[cam].append((t_ns, img))
                 if self.session_cal_active and t_ns >= self._state_entered_ns:
                     self._presence_watch[cam].append((t_ns, img))
@@ -1067,6 +1292,7 @@ class CalibrationManager:
                 )
 
     def on_shot_record(self, record: ShotRecord) -> None:
+        self._frame_sizes.update(record_frames(record)[1])
         scal = self.session_calibration
         if scal is None or scal.status == "fail" or not self.reference_images:
             return
@@ -1103,7 +1329,37 @@ class CalibrationManager:
             res = check_movement(refs, cur, session_calibration_id=sc_id, **kwargs)
             return record.number, record.kind, res
 
-        self.core._calibration_jobs.submit(TAG_CAL_SHOT_MOVE, job)
+        self.core._calibration_jobs.submit(TAG_CAL_SHOT_MOVE, job, number=record.number)
+        self._movement_open[record.number] = sc_id
+
+    # ---------------------------------------------------- the movement check is settled (#411)
+
+    def movement_pending(self, number: int) -> bool:
+        """True while record ``number`` can still get its ``movement.json``: from
+        ``on_shot_record`` to the end of the writer task. False also for a record without a
+        movement check. The core gives the record to the live analysis after this."""
+        return number in self._movement_open
+
+    def on_movement_written(self, number: int) -> None:
+        """The writer task of ``movement.json`` of record ``number`` ended (also with an error:
+        then the record has no file)."""
+        self._settle_movement(number)
+
+    def _settle_movement(self, number: int) -> None:
+        """No more change of ``movement.json`` of record ``number`` comes: tell the core."""
+        if number in self._movement_open:
+            del self._movement_open[number]
+            self.core.movement_settled(number)
+
+    def _settle_old_movement_checks(self) -> None:
+        """After a new session calibration: the results of the checks against an earlier
+        reference are dropped (``on_job``), thus their records do not wait for them."""
+        scal = self.session_calibration
+        current = None if scal is None or scal.status == "fail" else scal.session_calibration_id
+        keep = {None, current} | self._same_reference
+        old = [n for n, sc in self._movement_open.items() if sc not in keep]
+        for number in old:
+            self._settle_movement(number)
 
     def _queue_write_movement(
         self,
@@ -1124,25 +1380,37 @@ class CalibrationManager:
             if target.is_dir():
                 save_record_movement(target, status, detail)
 
-        self.core.write_task(f"movement.json of record {number}", write)
+        self._movement_open[number] = None
+        if not self.core.write_task(f"{MOVEMENT_TASK_PREFIX}{number}", write):
+            self._settle_movement(number)  # the writer is closed: no file comes
 
     def _current_movement_result(self, res: MovementCheckResult) -> bool:
         """True if a movement check was made against the reference of the present session
-        calibration (review R2-N7 of #202). A result of an earlier reference is dropped."""
+        calibration (review R2-N7 of #202). A result of an earlier reference is dropped. A
+        repeated solve has the reference images of the solve before it: that result is valid."""
         scal = self.session_calibration
         return (
             scal is not None
             and scal.status != "fail"
-            and res.status.session_calibration_id == scal.session_calibration_id
+            and res.status.session_calibration_id
+            in {scal.session_calibration_id, *self._same_reference}
         )
+
+    def _of_present(self, status: MovementStatus) -> MovementStatus:
+        """``status`` with the identifier of the present session calibration."""
+        scal = self.session_calibration
+        assert scal is not None
+        return replace(status, session_calibration_id=scal.session_calibration_id)
 
     def on_job(self, done: JobDone) -> None:
         if done.tag == TAG_CAL_SOLVE:
             error: Any = done.error
             job_epoch: int | None = None
             outcome: Any = None
+            given: _SolveInput | None = None
             if error is None:
                 job_epoch, job_num, outcome = done.result
+                given = self._solve_inputs.pop(job_num, None)
                 # The solve job of this epoch ended (also with an error): review R1-N1.
                 if job_epoch == self._state_epoch:
                     self._pending_solves.discard(job_num)
@@ -1152,10 +1420,19 @@ class CalibrationManager:
                 # The wrapper does not raise; an error here is of the job lane. The solve
                 # jobs of this epoch stay pending: the state does not end by the presence
                 # check (the user can leave it with the button).
-                pass
+                self._solve_inputs.clear()
+            again = None if given is None else given.solved_again
             if error is not None:
-                self.core.error("calibration", f"Session calibration failed: {error}")
-                self.publish(f"Session calibration error: {error}")
+                if again is not None:  # no second try
+                    self._not_solved_again(f"the solve stopped with an error ({error})")
+                    camera = self.camera_calibration
+                    if camera is not None and camera.calibration_id != again["new_calibration_id"]:
+                        self._follow_camera_calibration()  # another one was selected since
+                else:
+                    self.core.error("calibration", f"Session calibration failed: {error}")
+                    self.publish(f"Session calibration error: {error}")
+                    self._follow_camera_calibration()
+                self.core.live_calibration_changed()
                 return
             res, cal_num, fdef_used, geom, cam_cal_used = outcome
             if job_epoch == self._state_epoch and res.calibration.status != "fail":
@@ -1163,6 +1440,12 @@ class CalibrationManager:
                 self._state_scal = res.calibration
                 self._state_cam_cal = cam_cal_used
                 self._state_fdef = fdef_used
+            failed = res.calibration.status == "fail"
+            self._solved_input = None if failed else given
+            if again is None or failed:
+                self._same_reference = frozenset()
+            else:
+                self._same_reference |= {again["session_calibration_id"]}
             self.solve_result = res
             self.fixture_definition = fdef_used
             self.session_calibration = res.calibration
@@ -1176,28 +1459,45 @@ class CalibrationManager:
                     "calibration_number": cal_num,
                     **res.result_fields(fdef_used),
                     "reference_geometry": geom,
+                    **({} if given is None else given.extra),
                 },
             )
-            self.core.write_task(
-                "session.json session_calibration",
-                lambda: update_session_calibration_info(
+            linked = self._linked_id
+
+            def write_session() -> None:
+                update_session_calibration_info(
                     session,
                     sc.calibration_id,
                     sc.session_calibration_id,
                     session_calibration_entry=entry,
-                ),
-            )
+                )
+                if linked is not None and linked != sc.calibration_id:
+                    # The user selected another camera calibration during the solve: the session
+                    # stays linked to it.
+                    update_session_calibration_info(session, linked)
+
+            self.core.write_task("session.json session_calibration", write_session)
             if sc.status == "fail":
                 self.core.warn(
                     "calibration",
-                    f"Session calibration #{cal_num} failed ({', '.join(sc.reasons)}).",
+                    f"Session calibration #{cal_num} failed ({', '.join(sc.reasons)})."
+                    + (
+                        ""
+                        if again is None
+                        else " It was solved again with the camera calibration "
+                        f"{sc.calibration_id}. Do the session calibration again."
+                    ),
                 )
             else:
+                # A repeated solve has the frames of the solve before it: a movement that was
+                # found stays found.
                 self.movement_status = MovementStatus(
-                    "not_moved", session_calibration_id=sc.session_calibration_id
+                    "not_moved" if again is None else self.movement_status.movement,
+                    session_calibration_id=sc.session_calibration_id,
                 )
                 msg = (
-                    f"Session calibration #{cal_num} {sc.status}: "
+                    f"Session calibration #{cal_num} "
+                    f"{'' if again is None else 'solved again '}{sc.status}: "
                     f"distance {sc.distance_m:.3f} m, aim sigma {sc.aim_sigma_deg:.3f} deg, "
                     f"level sigma {sc.level_sigma_deg:.3f} deg."
                 )
@@ -1206,6 +1506,10 @@ class CalibrationManager:
                 else:
                     self.core.info("calibration", msg)
             self.publish(f"Session calibration {sc.status} ({sc.distance_m:.3f} m)")
+            self._settle_old_movement_checks()
+            self._follow_camera_calibration()  # another one was selected during the solve
+            # Also a failed session calibration: then none applies (vision-design.md 11.1).
+            self.core.live_calibration_changed()
         elif done.tag == TAG_CAL_PRESENCE:
             self._presence_in_flight = False
             if done.error is not None:
@@ -1229,7 +1533,7 @@ class CalibrationManager:
             if not self._current_movement_result(done.result):
                 return
             if done.result.status.movement == "moved" and self.movement_status.movement != "moved":
-                self.movement_status = done.result.status
+                self.movement_status = self._of_present(done.result.status)
                 self.core.warn(
                     "calibration",
                     "Unit movement detected after session calibration. "
@@ -1238,6 +1542,12 @@ class CalibrationManager:
                 self.publish("Unit moved: run session calibration again.")
         elif done.tag == TAG_CAL_SHOT_MOVE:
             if done.error is not None or done.result is None:
+                failed = done.data.get("number")
+                log.warning(
+                    "calibration: movement check of record %s failed: %s", failed, done.error
+                )
+                if isinstance(failed, int):
+                    self._settle_movement(failed)
                 return
             number, kind, res = done.result
             if not self._current_movement_result(res):
@@ -1246,8 +1556,9 @@ class CalibrationManager:
                 # record gets no movement.json (the analysis then has "not_run" for the
                 # session calibration that applies).
                 log.info("calibration: movement check of record %s dropped (old reference)", number)
+                self._settle_movement(number)
                 return
-            mv = res.status
+            mv = self._of_present(res.status)
             if self.movement_status.movement == "moved":
                 mv = MovementStatus("moved", session_calibration_id=mv.session_calibration_id)
             elif mv.movement == "moved":
