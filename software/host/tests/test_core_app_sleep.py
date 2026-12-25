@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import SimulatedSleepSystem
 from integration_rig import SimSetup, crash, start_app
+from sleep_fake import SimulatedSleepSystem
 
 from flopshot.core import outputs as out
 from flopshot.core import power

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gc
 import os
-import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -13,6 +12,7 @@ import tiers
 
 # Hooks of pytest: the setup time of the shared fixtures, for the light list (tests/tiers.py).
 from shared_setup import pytest_fixture_setup, pytest_runtest_setup  # noqa: F401
+from sleep_fake import SimulatedSleepSystem
 
 from flopshot.link.client import LinkClient
 from flopshot.link.transport import TcpTransport
@@ -24,22 +24,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # process (no worker processes for each small session), if it does not give
 # the option.
 os.environ["FLOPSHOT_SYNTH_WORKERS"] = "1"
-
-
-class SimulatedSleepSystem:
-    """The simulated system call of the request against the sleep of the computer (issue #428).
-    ``calls`` has the name and the thread of each call."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, int]] = []
-
-    def set_request(self) -> int:
-        self.calls.append(("set", threading.get_ident()))
-        return 1
-
-    def clear_request(self) -> int:
-        self.calls.append(("clear", threading.get_ident()))
-        return 1
 
 
 def _simulate_sleep(patch: pytest.MonkeyPatch, systems: list[SimulatedSleepSystem]) -> None:
