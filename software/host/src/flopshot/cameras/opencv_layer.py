@@ -73,6 +73,7 @@ the probable cause (the USB bandwidth) and what to do (`USB_BANDWIDTH_TEXT`).
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 import time
 import weakref
@@ -119,6 +120,8 @@ from flopshot.cameras.probe.trigger import enter_trigger_opencv, restore_stream
 from flopshot.cameras.rotation import check_rotation, rotate_converted
 from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL, ControlState
 
+log = logging.getLogger(__name__)
+
 EMPTY_FRAME_TEXT = (
     "an empty frame (all pixels 0 after a read of 0.8 s or more): the read time limit of DirectShow"
 )
@@ -158,6 +161,8 @@ SETTABLE_CONTROLS: dict[str, str] = {
     "roll": "roll",
     "iris": "iris",
 }
+# The same map in the other direction: DirectShow control name -> OpenCV name.
+CONTROL_OF_DEVICE = {device: name for name, device in SETTABLE_CONTROLS.items()}
 
 EXPOSURE_UNIT = "log2 s: the value v is 2^v s (DirectShow, Media Foundation)"
 NATIVE_FORMATS = ("MJPG", "YUY2", "NV12", "GREY", "Y800")
@@ -272,6 +277,21 @@ def restore_open_layers() -> int:
 atexit.register(restore_open_layers)
 
 
+def _usable_range(state: ControlState) -> tuple[int, int] | None:
+    """The range of a device control for the settings window, or None.
+
+    A range that does not contain the value of the control is not used: the window would show
+    a wrong value and block an edit. If the value is not known, the range stays.
+    """
+    lo, hi, value = state.minimum, state.maximum, state.value
+    if lo is None or hi is None:
+        return None
+    if lo > hi or (value is not None and not lo <= value <= hi):
+        log.debug("%s: the range %s to %s is not used, the value is %s", state.name, lo, hi, value)
+        return None
+    return lo, hi
+
+
 class OpenCvCameraLayer:
     """A CameraLayer for one UVC camera. `locate` finds its device at each open().
 
@@ -310,7 +330,7 @@ class OpenCvCameraLayer:
         self._device_source: str | None = None
         self._values: dict[str, Any] = {}
         self._values_source: str | None = None
-        self._ranges: dict[str, tuple[int, int]] = {}  # the device controls with a known range
+        self._ranges: dict[str, tuple[int, int]] = {}  # by OpenCV name
         self._last: Converted | None = None
         self._issued_ns = 0
         self._failures = 0
@@ -841,8 +861,9 @@ class OpenCvCameraLayer:
                 source = "device"
                 for name, state in states.items():
                     values[name] = state.value
-                    if state.minimum is not None and state.maximum is not None:
-                        ranges[name] = (state.minimum, state.maximum)
+                    limits = _usable_range(state)
+                    if limits is not None:
+                        ranges[CONTROL_OF_DEVICE.get(name, name)] = limits
                     if name == "exposure":
                         values["exposure_auto"] = state.auto
                     elif name == "focus":

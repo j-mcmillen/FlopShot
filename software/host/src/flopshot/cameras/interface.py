@@ -158,7 +158,8 @@ class CameraLayer(Protocol):
         "unchanged" when the frames are the data as the camera sent it.
 
         Optional: `ranges`, `[minimum, maximum]` of each control with a known range, for the
-        settings window. The camera service removes it before the records.
+        settings window. The key is the name that `set_controls` accepts. The camera service
+        removes it before the records.
         """
         ...
 
