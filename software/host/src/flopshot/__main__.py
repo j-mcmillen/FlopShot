@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from flopshot import __version__
+from flopshot.buildinfo import git_commit
 
 DEFAULT_EVERY_S = 15.0
 
@@ -19,6 +20,7 @@ def environment_report() -> str:
     return "\n".join(
         [
             f"FlopShot capture app {__version__}",
+            f"Commit {git_commit() or 'not known'}",
             f"Python {platform.python_version()} on {platform.platform()}",
             f"time.time(): {clock.implementation}, resolution {clock.resolution:.9f} s",
         ]

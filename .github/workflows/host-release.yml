@@ -95,7 +95,8 @@ jobs:
           COMMIT: ${{ steps.commit.outputs.commit }}
         run: |
           uv run --no-project --python 3.13 python tools/release.py notes --version "$VERSION" \
-            --commit "$COMMIT" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --output release-notes.md
+            --commit "$COMMIT" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --require-changelog --output release-notes.md
           cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -151,6 +152,7 @@ jobs:
           --requirements "dist/flopshot-$VERSION-requirements.txt"
           --work "$RUNNER_TEMP/wheel-smoke"
           --expect-commit "$COMMIT"
+          --require-commit
 
   release:
     name: Release (tag app-v* only)

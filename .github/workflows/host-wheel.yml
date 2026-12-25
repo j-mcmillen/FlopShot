@@ -75,3 +75,4 @@ jobs:
           --requirements dist/requirements.txt
           --work "$RUNNER_TEMP/wheel-smoke"
           --expect-commit "$COMMIT"
+          --require-commit

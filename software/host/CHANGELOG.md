@@ -13,7 +13,9 @@ Rules:
 
 ### Added
 
+- Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
+- `flopshot --env` shows the git commit of the app (#430).
 
 ## [0.1.0] - not released yet
 

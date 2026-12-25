@@ -1317,14 +1317,14 @@ The owner makes a release. The example is version 0.1.0.
 2. In [CHANGELOG.md](CHANGELOG.md), move the lines of "Unreleased" into the part of the version. Keep the heading "Unreleased". Give the version its date: `## [0.1.0] - 2027-01-15`.
 3. In [the compatibility table](../docs/compatibility.md), remove the text `(not released yet)` from the first row.
 4. Run `uv run pytest tests/test_release.py`. It compares the version, the changelog and the table. Then open the pull request.
-5. After the merge, start the workflow "Capture app full tests" by hand on `main` and wait for a good result.
+5. After the merge, start the workflow "Capture app full tests" by hand on `main` and wait for a good result. Then make a dry run of the release: on GitHub, select Actions, "Capture app release", "Run workflow", branch `main`, and give the tag `app-v0.1.0`. The dry run does all the checks and builds, and it makes no release. Its files are the artifacts `capture-app-files` and `capture-app-release-notes`: examine them.
 6. Put the tag on the merge commit on `main`, and push only this tag:
 
        git fetch origin
        git tag app-v0.1.0 <merge commit>
        git push origin app-v0.1.0
 
-7. The release workflow starts with the tag. <!-- A5 --> It refuses a tag that differs from `__version__`, a development version, and a commit that is not on `main`. <!-- A5 --> It builds the package and makes the GitHub release with the wheel, the locked dependencies and the part of the version in `CHANGELOG.md`. <!-- A5 --> Examine the release on GitHub.
+7. The release workflow "Capture app release" starts with the tag. It refuses a tag that differs from `__version__`, a development version, a version whose heading in `CHANGELOG.md` has no date, and a commit that is not on `main`. It builds the wheel and the source package, writes the file of the locked dependencies and the SHA-256 sums, and installs and tests the wheel on Windows and on Linux. Then it makes the GitHub release with these 4 files and with the part of the version in `CHANGELOG.md` as the text. The release is public at once: it is not a draft. The workflow does not run the test suite. Examine the release on GitHub. If the job "Release" fails after it made a release, delete that release on GitHub, keep the tag, and run the failed job again.
 8. Make a second pull request: set `__version__` to the next development version (for example `0.2.0.dev0`), add the heading `## [0.2.0] - not released yet` below "Unreleased", and add a new first row `0.2.0 (not released yet)` to the compatibility table.
 
 A built package contains the git commit of the build (`flopshot/_build_commit.txt`, written by `hatch_build.py`). The environment variable `FLOPSHOT_BUILD_COMMIT` gives the commit for a build without git. A commit that ends with `-dirty` tells that tracked files had changes: do not publish such a package. `uv build` makes the package in the folder `dist`.

@@ -32,7 +32,7 @@ body:
     id: app
     attributes:
       label: App version and commit
-      description: The command "flopshot --version" gives the version. In a clone, "git rev-parse HEAD" gives the commit.
+      description: The command "flopshot --env" gives the version and the commit.
       placeholder: 0.1.0, commit ...
     validations:
       required: true
