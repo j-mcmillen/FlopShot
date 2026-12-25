@@ -282,8 +282,8 @@ class ProfileControl(QObject):
         groups = {pr.CAMERA_GROUPS[c] for c in now if c in pr.CAMERA_GROUPS}
         if "controller" in now:
             groups |= {pr.STROBE_GROUP, pr.CONTROLLER_GROUP}
-        found = [d for d in self.differences() if d.group in groups]
-        if found:
+        found = self.differences()
+        if any(d.group in groups for d in found):
             self.report.emit(
                 "warning",
                 f"{_count(len(found))} between the unit profile '{profile.name}' and the present "
