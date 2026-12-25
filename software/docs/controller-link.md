@@ -204,7 +204,7 @@ No person measured these values on a board.
 
 ## 7. Protocol version 2
 
-**Status: implemented in firmware 0.4.0, not run on hardware.** Issue #27 added the functions to the firmware. Issue #22 is the record of this specification. The text stays in this section, because other documents refer to the sections 7.1 to 7.8. Section 7.10 gives the details of firmware 0.4.0.
+**Status: implemented in firmware 0.4.0.** Firmware 0.4.0 did not run on hardware. With firmware 0.6.0, the link check of 12 December 2026 ran the `hello` record, the `clock` and `get` requests, the dump of 10 s and a `stop` during the dump on the controller board alone (section 1). The other functions of this section did not run on hardware. Issue #27 added the functions to the firmware. Issue #22 is the record of this specification. The text stays in this section, because other documents refer to the sections 7.1 to 7.8. Section 7.10 gives the details of firmware 0.4.0.
 
 The capture app needs these functions. Version 2 keeps all records of version 1. It adds commands, records and fields.
 
@@ -349,7 +349,7 @@ Other rules:
 - If the new data overwrites data that the firmware did not send, the firmware stops the dump. It sends `dump_end` with `complete` `false`.
 - The firmware does one dump at a time. It refuses a second `dump` command until the first dump is complete.
 
-The amount of data: 10 s of radar data is 480 000 samples for each channel, 1067 `dump_radar` records, approximately 4.0 MB of text (approximately 396 kB for each second of data). The time of the transfer is not known. An estimate for full-speed USB is 4 s to 12 s.
+The amount of data: 10 s of radar data is 480 000 samples for each channel, 1067 `dump_radar` records, approximately 4.0 MB of text (approximately 396 kB for each second of data). The link check of 12 December 2026 measured the transfer with the controller board alone (firmware 0.6.0): 10 s of radar data in 12.0 s (291 kB/s). This is one run on one computer.
 
 Record `dump`:
 
@@ -464,8 +464,8 @@ The `fault` record can be lost if the computer does not read the port (section 2
 
 ### 7.9 Items that are open
 
-- The speed of the link for long transfers. Measure it with `dump 10` on the owner's computer (`send_ms` in `dump_end`). If the link cannot send 10 s of radar data in 16 s, the dump becomes shorter. The capture does not stop during a dump.
-- The time of `stop` and `disarm` during a dump. Measure it on the board.
+- The speed of the link for long transfers. Measured on 12 December 2026 with the controller board alone (firmware 0.6.0): 10 s of radar data in 12.0 s (291 kB/s). This is one run on one computer. On a different computer, measure it with `dump 10` (`send_ms` in `dump_end`). If the link cannot send 10 s of radar data in 16 s, the dump becomes shorter. The capture does not stop during a dump.
+- The time of `disarm` during a dump is not measured. Measure it on the board. The time of `stop` during a dump is measured (12 December 2026, firmware 0.6.0, the controller board alone, one run on one computer): the `ack` came in 42 ms.
 - The time that the firmware ignores GPIO18 after a microphone event. The value 20 ms is a first value.
 - The time limit of one line of a dump (500 ms) is a first value. The wait of the other records for the port (600 ms) must stay longer than this limit. If you change one value, change the other value.
 - The settings for more than one frame (section 7.7) are issue #42.
