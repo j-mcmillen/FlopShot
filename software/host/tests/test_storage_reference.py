@@ -416,8 +416,10 @@ def test_a_nan_in_an_unknown_field_does_not_block_a_change(record: Path) -> None
     data["values"]["ball_speed"]["quality"] = math.nan
     put(record, data)  # the JSON module writes NaN
     ref = rf.read_reference(record).reference
-    assert rf.read_reference(record).reference == ref
-    assert rf.write_command(record, no_reading(ref)).state.reading == "no_reading"
+    assert ref.state.values["ball_speed"].extra == {"quality": None}
+    new = rf.write_command(record, no_reading(ref))
+    assert rf.read_reference(record).reference == new  # the file has null
+    rf.write_command(record, rf.undo(new, utc=T3, history_source="manual"))
 
 
 @pytest.mark.parametrize("place", ["value", "device", "state"])
