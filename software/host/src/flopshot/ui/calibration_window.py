@@ -81,40 +81,58 @@ RESULT_FILE = "camera_calibration_{calibration_id}.json"
 FOLDER_CHECK_DELAY_MS = 400
 
 
-_FIXTURE_STEPS = (
-    "1. Put the 4-ball calibration fixture on the mat within 0.50 m to 0.70 m, "
-    "pointed along the target line.\n"
-    "2. Check if you made the mat level with the fixture spirit level.\n"
+#: The first step of the two instructions. It starts with the condition of the strobe (finding
+#: S3 of pull request #471): a person is at the fixture in this step.
+_FIXTURE_STEP = (
+    "Read all the steps before you start.\n"
+    "1. The strobe must not be armed while you put, point or move the fixture. If the strobe "
+    "is armed, push Stop (Esc) first. Put the 4-ball calibration fixture on the mat, 0.50 m to "
+    "0.70 m from the unit. Point the fixture along the target line. Look at the spirit level "
+    "of the fixture. If you made the mat level with it, select this in 'Level reference'.\n"
+)
+_ARM_STEP = (
+    "3. Go to the computer. Switch the tee watch on and arm the strobe there (Ready key in the "
+    "main window).\n"
+)
+_AFTER_STEP = (
+    "6. Push Stop (Esc) before you go to the fixture. Move, point or remove the fixture only "
+    "when the strobe is not armed."
 )
 #: The instructions of the session tab for a controller with the command for calibration
-#: frames (firmware 0.8.0 or later, protocol 6; issue #79). Step 5: the first four sentences
-#: are the sentences of docs/safety.md, section 2.5 (do not change them only here).
+#: frames (firmware 0.8.0 or later, protocol 6; issue #79). Step 5: each sentence is a sentence
+#: of docs/safety.md, section 2.5, word for word (do not change them only here), except the
+#: sentence "Keep hands and eyes clear of the strobe emitters.", which is a text of the app.
+#: The sentence about children and animals is a sentence of the CAUTION of that section, which
+#: has capital letters.
 CALIBRATION_FRAMES_TEXT = (
-    _FIXTURE_STEPS
-    + "3. The cameras must be in the trigger mode (start option --camera-mode trigger). "
+    _FIXTURE_STEP
+    + "2. The cameras must be in the trigger mode (start option --camera-mode trigger). "
     "The session calibration needs the calibration frames of the trigger mode. The stream "
     "mode (the default) gives no calibration frames.\n"
-    "4. Switch the tee watch on and arm the strobe (Ready key). Then push 'Run session "
-    "calibration'. The controller gives 8 calibration frames with calibration flashes "
-    "(approximately 2 s).\n"
-    "5. Safety (docs/safety.md, section 2.5): The calibration flashes do not change the "
-    "distances: 100 mm or more between the emitters and the eyes of persons and animals, and "
-    "77 mm for the failure condition. Point the fixture before you arm the strobe. Then go to "
-    "the computer. Do not put your head between the unit and the fixture. Move, point or "
-    "remove the fixture only when the strobe is not armed."
+    + _ARM_STEP
+    + "4. Push 'Run session calibration'. The controller gives 8 calibration frames with "
+    "calibration flashes (approximately 2 s).\n"
+    "5. Safety (docs/safety.md, section 2.5): Keep children and animals away from the unit "
+    "during the session calibration. Keep hands and eyes clear of the strobe emitters. The "
+    "calibration flashes do not change the distances: 100 mm or more between the emitters and "
+    "the eyes of persons and animals, and 77 mm for the failure condition (section 2.1). Point "
+    "the fixture before you arm the strobe. Then go to the computer. Do not put your head "
+    "between the unit and the fixture. During the calibration frames, the lamp IR ON (D8) "
+    "blinks approximately 4 times per second. A continuous light still shows a fault (section "
+    "2.1). Disconnect the USB-C power supply immediately.\n" + _AFTER_STEP
 )
 #: The instructions for a controller without the command (protocol 5 or less).
 WATCH_FRAMES_TEXT = (
-    _FIXTURE_STEPS
-    + "3. The cameras must be in the trigger mode (start option --camera-mode trigger). "
+    _FIXTURE_STEP
+    + "2. The cameras must be in the trigger mode (start option --camera-mode trigger). "
     "The session calibration needs the lit watch frames of the trigger mode. The stream "
     "mode (the default) gives no lit watch frames.\n"
-    "4. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
-    "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
-    "command to the controller for it: the firmware of the controller is older than 0.8.0 "
-    "and has no calibration flashes.\n"
-    "5. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
-    "is not armed. Keep hands and eyes clear of the strobe emitters."
+    + _ARM_STEP
+    + "4. Push 'Run session calibration'. The session calibration uses the lit watch frames "
+    "(watch flashes) of the last 3 s. The app sends no command to the controller for it: the "
+    "firmware of the controller is older than 0.8.0 and has no calibration flashes.\n"
+    "5. Safety (docs/safety.md): Keep children and animals away from the unit during the "
+    "session calibration. Keep hands and eyes clear of the strobe emitters.\n" + _AFTER_STEP
 )
 
 
