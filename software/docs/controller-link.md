@@ -461,7 +461,9 @@ Sequence of one shot in version 2:
 | `ring_s` | s | The length of the radar ring buffer: 16 |
 
 - The firmware sends `hello` at start-up and after the command `info`. Thus `hello` alone does not show a restart. A different `boot` value shows a restart.
-- The app refuses a controller with `proto` less than 2. It tells the user to load the firmware again.
+- The app refuses a controller with `proto` less than 2 or without `proto`. It tells the user to load the firmware again.
+- The app refuses a controller with `proto` later than the app knows (issue #429). It tells the user the two versions, and to update the app or to load a firmware that the app knows. Thus each new protocol version needs an app that knows it, also if the version only adds fields. [The compatibility table](compatibility.md) gives the versions.
+- After a refusal the app closes the port and does not open it again until the user tells it to connect again. The firmware update of the app still operates. The tool `flopshot-link-check` has no upper limit.
 
 `state` with `state` `"idle"` has one more field:
 

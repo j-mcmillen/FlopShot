@@ -401,6 +401,7 @@ def _open_client(
     client = LinkClient(
         UpdateTransport(factory()),
         min_proto=1,
+        max_proto=None,  # the update can replace a firmware that the app refuses as too new
         clock_interval_s=None,
         reconnect_s=timing.reopen_s,
         hello_timeout_s=hello_try_s or timing.hello_try_s,

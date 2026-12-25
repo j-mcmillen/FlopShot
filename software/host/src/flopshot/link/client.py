@@ -29,6 +29,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import Literal
 
 from flopshot.link.clock import AppClock, ClockRelation, ClockSample
 from flopshot.link.guard import GUARD_CHARS as GUARD_CHARS
@@ -36,6 +37,7 @@ from flopshot.link.guard import UnsafeCommand, guard_words
 from flopshot.link.guard import unsafe_chars as unsafe_chars
 from flopshot.link.linklog import RECEIVED, SENT, LinkLog
 from flopshot.link.protocol import (
+    KNOWN_PROTOCOLS,
     REQUEST_MAX,
     Ack,
     Hello,
@@ -188,6 +190,9 @@ def key_may_send(command: str) -> bool:
 
 # --- Items on the output queue -------------------------------------------------------------
 
+#: Why the client refused the protocol version (``LinkRefused.reason``).
+RefusedReason = Literal["too_old", "too_new"]
+
 
 @dataclass(frozen=True, slots=True)
 class LineReceived:
@@ -247,12 +252,17 @@ class ClockMeasured:
 
 @dataclass(frozen=True, slots=True)
 class LinkRefused:
-    """The protocol version is too old. The client closed the port and does not open it
-    again until ``retry()``, so the user can load the firmware with the port free."""
+    """The app does not accept the protocol version. The client closed the port and does not
+    open it again until ``retry()`` or ``reconnect_now()``, so the user can load a firmware
+    with the port free.
+
+    ``reason``: ``"too_old"`` (also a ``hello`` without a version) or ``"too_new"`` (later than
+    the app knows)."""
 
     t_ns: int
     hello: Hello
     message: str
+    reason: RefusedReason = "too_old"
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +342,7 @@ class LinkClient:
         clock: AppClock | None = None,
         link_log: LinkLog | None = None,
         min_proto: int = 2,
+        max_proto: int | None = max(KNOWN_PROTOCOLS),
         reconnect_s: float = RECONNECT_S,
         clock_tries: int = CLOCK_TRIES,
         clock_interval_s: float | None = CLOCK_INTERVAL_S,
@@ -343,6 +354,10 @@ class LinkClient:
         """
         ``min_proto``: the client refuses a controller with a lower protocol version.
         The app uses 2. The link check tool uses 1 so that it can report an old firmware.
+
+        ``max_proto``: the client refuses a controller with a later protocol version (issue
+        #429). The default is the latest version that the app knows. None: no upper limit (the
+        link check tool and the firmware update, which read each firmware).
 
         ``clock_interval_s``: the worker measures the clock relation again at this interval
         (default 10 s, section 7.2 step 5). If None, there is no periodic measurement; the
@@ -369,6 +384,7 @@ class LinkClient:
         self.link_log = link_log
         self.items: queue.Queue[LinkItem] = queue.Queue()
         self._min_proto = min_proto
+        self._max_proto = max_proto
         self._reconnect_s = reconnect_s
         self._clock_tries = clock_tries
         self._clock_interval_s = clock_interval_s
@@ -821,7 +837,9 @@ class LinkClient:
         with self._lock:
             self._no_answer_count = 0  # a hello is an answer, also after a restart
         if hello.proto is None or hello.proto < self._min_proto:
-            self._refuse(hello, t_ns)
+            self._refuse(hello, t_ns, "too_old")
+        elif self._max_proto is not None and hello.proto > self._max_proto:
+            self._refuse(hello, t_ns, "too_new")
         elif hello.boot is not None:
             if self._boot is None:
                 self._boot = hello.boot
@@ -836,15 +854,23 @@ class LinkClient:
                 self._tasks.put(("measure", self._conn_id))
         self._hello_event.set()
 
-    def _refuse(self, hello: Hello, t_ns: int) -> None:
+    def _refuse(self, hello: Hello, t_ns: int, reason: RefusedReason) -> None:
+        if reason == "too_new":
+            rule = (
+                f"The latest protocol version that this app knows is {self._max_proto}. "
+                "Update the capture app, or load a firmware that this app knows. "
+            )
+        else:
+            rule = (
+                f"This app needs protocol version {self._min_proto} or later. "
+                "Load the firmware again (firmware 0.4.0 or later). "
+            )
         message = (
-            f"The controller has protocol version {hello.proto} (firmware {hello.fw}). "
-            f"This app needs protocol version {self._min_proto} or later. "
-            "Load the firmware again (firmware 0.4.0 or later). "
+            f"The controller has protocol version {hello.proto} (firmware {hello.fw}). {rule}"
             "The app does not use the port until you tell it to try again."
         )
         self._refused = True
-        self._emit(LinkRefused(t_ns, hello, message))
+        self._emit(LinkRefused(t_ns, hello, message, reason))
         self._on_lost("protocol version refused")
 
     # --- worker thread --------------------------------------------------------------------
