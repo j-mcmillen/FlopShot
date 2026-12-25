@@ -154,6 +154,22 @@ Steps (all thresholds are first values):
    (too narrow for a ball image, or discs with a very large radius and no start before them that
    passes the gates: ``overlap._outline_start``).
 
+13. The ball images in the light of the club head (version 1.10.0, issue #327; ``clublight.py``).
+   The club head of one flash and the ball image of another flash give one bright region: too
+   large for steps 4 to 12, or the light of the club makes the refinement of step 6a fail. Only in
+   a frame with a club (``_club_in_frame``: a club observation with a shaft and the image of a long
+   shaft), after step 9 and before step 11, for the regions that the balls do not explain
+   (``lost_area``). The circles come from the votes of the edge pixels along their gradient; the
+   refinement of step 6a then uses only the pixels that are the light of one sphere, and only the
+   sectors of the outline without the light of the club, in two runs. An observation is used if the
+   two runs agree (``CLUB_LIGHT_AGREE_PX``), the uncertainty of the fit is small
+   (``CLUB_LIGHT_FIT_SIGMA_MAX``) and the gates of step 6a pass. ``brightness`` is the light of the
+   ball image without the club. Its uncertainty has a part for the sectors that are not used
+   (``CLUB_LIGHT_SIGMA_FRACTION``) and the move between the two runs. It replaces an observation of
+   steps 4 to 12 of the same ball image that is ``merged`` or not refined and has a larger
+   uncertainty. With a new ball, step 9 runs again. In a frame without a club the observations are
+   those of 1.9.0.
+
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
 associate step uses these boxes, not the club observations, as the explanation of a missing
@@ -211,7 +227,9 @@ DETECTOR_NAME = "classic"
 #: bias ``EDGE_BIAS_FRACTION_SATURATED`` in its uncertainty; in step 10 the refined circle of
 #: steps 4 to 8 replaces a circle of the search if a refinement from that circle does not stay
 #: there (the same ball image, ``_replace_same_image``). 1.9.0 (issue #370): less time in step 12:
-#: the start stops early for an area that is not a chain (``overlap._outline_start``).
+#: the start stops early for an area that is not a chain (``overlap._outline_start``). 1.10.0
+#: (issue #327): step 13, the ball images in the light of the club head (``clublight.py``), only in
+#: a frame with a club; the observations of a frame without a club do not change.
 DETECTOR_VERSION = "1.10.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -2251,7 +2269,7 @@ class ClassicDetector:
         candidates = [r for r in search.regions if not r.piece]
         clubs = find_clubs(image, search, context, balls, candidates)
         # Step 13 (version 1.10.0): the ball images in the light of the club head, only in a frame
-        # with a club head on its shaft. Before step 11: its circles are refined.
+        # with a club. Before step 11: the circles of step 13 are refined.
         if _club_in_frame(image, context, search, balls, clubs):
             lit = balls_in_club_light(image, context, search, balls)
             if lit != balls:
