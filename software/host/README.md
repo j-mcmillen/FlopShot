@@ -519,9 +519,13 @@ The file `<output>/sets.json` (the index) lists each session that the command wr
 
 - `spec`: the specification of the session (the set, the profile, the distance, the scale, the seed and all the shot data). It is the same on each computer.
 - `pixels`: the pixels of the images (not the PNG bytes).
-- `files`: the bytes of all the files of the session (without the session lock). These bytes include the version of the program.
+- `files`: all the files of the session (without the session lock). For each file it uses the exact bytes, but for `truth.json` it uses the JSON data with each floating-point number rounded to 6 decimals (and -0 as 0). The files include the version of the program.
 
-NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. The manifest has `pixels` and `files` for the `ci` size only. For the `full` size it has only `spec`. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
+`truth.json` is rounded because NumPy calculates matrix products with OpenBLAS, and OpenBLAS uses different machine code for each type of processor. The last digits of the numbers in `truth.json` are thus different on two Linux computers with different processors, although the images are the same (issue #396). A difference that is smaller than the sixth decimal is not a difference of the set.
+
+The index also has `bytes`: the exact bytes of all the files, `truth.json` included. `--verify` uses it to find each change of a file after the run. It is not in the manifest. An index of a program before issue #396 has no `bytes`, and its `files` has the exact bytes: `--verify` can check such a folder, but `--write-manifest` refuses its hashes (make the sessions again). The manifest has the format version 2 since this change; the program refuses a manifest of version 1.
+
+NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. If a `truth.json` is not valid JSON, the session fails and the line tells the path of the file. The manifest has `pixels` and `files` for the `ci` size only. For the `full` size it has only `spec`. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
 
 Time to make the sets (one process on the build computer of issue #166, 2 cores):
 
@@ -578,12 +582,11 @@ The manifest has the `pixels` and `files` hashes of the `ci` size on Linux only.
 
 The manifest then has the platform `win32-amd64` with the versions of the program, NumPy and OpenCV. The `ci` hashes of Linux do not change. The `ci` hashes of the manifest were made on Linux with `--size ci` and `--write-manifest` (approximately 2 to 4 minutes for the profiles `default`, `study` and `study-7`).
 
-**The `ci` hashes of one profile on Linux.** On Linux, make the hashes of a profile with the name of that profile, not with `--profile all`:
+**The `ci` hashes on Linux.** After a change of the generator, make the hashes of the profiles that changed. All the `ci` hashes of the manifest come from this command:
 
-    uv run flopshot-synth sets <output folder> --size ci --profile measured --write-manifest
-    uv run flopshot-synth sets <output folder> --size ci --profile measured-7 --write-manifest
+    uv run flopshot-synth sets <output folder> --size ci --profile all --write-manifest
 
-Do not use `--profile all --write-manifest` on Linux. `--write-manifest` replaces the `pixels` and `files` hashes of the platform (`linux-x86_64`) for each session of the run. The `files` hash has the bytes of the PNG files, and these bytes are not the same on each Linux computer (the pixels are the same). Thus, on a computer that is not the computer of the old hashes, `--profile all --write-manifest` replaces the `files` hashes of the 126 `ci` sessions of `default`, `study` and `study-7` with other values, although their images did not change. The `ci` hashes of `measured` and `measured-7` were made in this way on 13 December 2026 (`--profile measured`, then `--profile measured-7`): the hashes of the other profiles in the manifest stayed as they were.
+For one profile, use its name (for example `--profile measured`). `--write-manifest` replaces the `pixels` and `files` hashes of the platform (`linux-x86_64`) for each session of the run. If the generator did not change, a run on another Linux computer gives the same hashes: on 24 December 2026 (issue #396) the 210 `ci` sessions agreed with the manifest with the OpenBLAS code of three processor types (SkylakeX, Haswell and Sandybridge).
 
 ### Benchmark (flopshot-benchmark)
 

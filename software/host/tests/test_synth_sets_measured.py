@@ -385,12 +385,9 @@ def test_the_command_writes_the_sessions_of_the_measured_profiles(measured_out: 
 def test_the_hashes_of_the_measured_sessions_agree_with_the_manifest(
     measured_out: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The spec hash on each platform; the pixel hash on a platform of the manifest (Linux).
-    The file hash is not a condition of this test: it has the bytes of the PNG files, and
-    these bytes were not the same on each Linux computer (13 December 2026: the file hashes
-    of the profiles before these, made on another Linux computer, differ from a new run with
-    the same code, the same NumPy and the same OpenCV, and the pixel hashes agree).
-    ``--verify`` shows the file hashes."""
+    """The spec hash on each platform; the pixel and file hashes on a platform of the manifest
+    (Linux). The file hash uses the rounded floats of ``truth.json``: it does not depend on the
+    type of the processor (issue #396)."""
     manifest = load_manifest()
     key = platform_key()
     found = 0
@@ -407,7 +404,7 @@ def test_the_hashes_of_the_measured_sessions_agree_with_the_manifest(
     assert "spec: differs" not in text and "pixels: differ" not in text
     if not found:
         pytest.skip(f"the manifest has no pixel hashes for {key}")
-    assert code == 0 or "files: differ from the manifest" in text
+    assert code == 0 and "files: differ" not in text
 
 
 def test_the_analysis_of_the_measured_sessions_gives_the_truth(measured_out: Path) -> None:
