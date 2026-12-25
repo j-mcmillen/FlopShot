@@ -125,7 +125,8 @@ bool strobe_last_sequence(int64_t *start_us, int64_t *end_us);
  * state of the strobe. It does not touch a pin.
  *
  * strobe_extend(): extension of the arm time of a running normal arm. user = true: user extension
- * ('ready [seconds]'); user = false: automatic extension ('ready auto [seconds]'). The rules are in
+ * ('ready [seconds]'; 0.7.0: also 'ready extend [seconds]'); user = false: automatic extension
+ * ('ready auto [seconds]'). The rules are in
  * strobe_check_extend() (strobe_logic.h). If they permit the extension, the end of the arm time becomes
  * now + seconds (1 s to 600 s, R5), and a user extension also records the time as the last user extension.
  * The bank monitor and all other rules continue unchanged. It never arms: a disarmed strobe stays disarmed.
