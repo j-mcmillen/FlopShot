@@ -40,6 +40,7 @@ flopshot-benchmark-v4 = "flopshot.benchmark.vision4_cli:main"
 flopshot-benchmark-v8 = "flopshot.benchmark.vision8_cli:main"
 flopshot-analyse = "flopshot.analysis.cli:main"
 flopshot-calibrate = "flopshot.calibration.cli:main"
+flopshot-compare-reference = "flopshot.dataset.reference_comparison:main"
 flopshot-firmware-update = "flopshot.firmware.cli:main"
 
 [dependency-groups]

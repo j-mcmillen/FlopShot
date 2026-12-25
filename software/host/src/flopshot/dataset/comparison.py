@@ -610,6 +610,60 @@ def _ticks(lo: float, hi: float, count: int = 5) -> list[float]:
     return [lo + (hi - lo) * k / (count - 1) for k in range(count)]
 
 
+def equal_values_svg(
+    title: str,
+    points: Sequence[tuple[str, float, float, str]],
+    x_label: str,
+    y_label: str,
+    digits: int = 1,
+) -> str:
+    """A chart with the same axis for x and y and the line of equal values. ``points``: (CSS
+    class, x, y, tooltip), one or more. The report of the reference data uses it too."""
+    left, right, top_pad, bottom = 56, 16, 12, 44
+    plot = 300
+    width, height = left + plot + right, top_pad + plot + bottom
+    vals = [p[1] for p in points] + [p[2] for p in points]
+    lo, hi = min(vals), max(vals)
+    pad = max(0.05 * (hi - lo), 1.0)
+    lo, hi = lo - pad, hi + pad
+
+    def xp(v: float) -> float:
+        return left + plot * (v - lo) / (hi - lo)
+
+    def yp(v: float) -> float:
+        return top_pad + plot - plot * (v - lo) / (hi - lo)
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" role="img" aria-label="{_e(title)}">'
+    ]
+    for t in _ticks(lo, hi):
+        parts.append(
+            f'<line class="axis" x1="{left}" y1="{yp(t):.1f}" x2="{left + plot}" '
+            f'y2="{yp(t):.1f}"/><text class="muted" x="{left - 6}" y="{yp(t) + 4:.1f}" '
+            f'text-anchor="end">{t:.{digits}f}</text>'
+            f'<text class="muted" x="{xp(t):.1f}" y="{top_pad + plot + 16}" '
+            f'text-anchor="middle">{t:.{digits}f}</text>'
+        )
+    parts.append(
+        f'<line class="equal" x1="{xp(lo):.1f}" y1="{yp(lo):.1f}" x2="{xp(hi):.1f}" '
+        f'y2="{yp(hi):.1f}"><title>equal values</title></line>'
+    )
+    for css, x, y, tip in points:
+        parts.append(
+            f'<circle class="{css}" cx="{xp(x):.1f}" cy="{yp(y):.1f}" r="4">'
+            f"<title>{_e(tip)}</title></circle>"
+        )
+    parts.append(
+        f'<text class="muted" x="{left + plot / 2:.1f}" y="{height - 6}" text-anchor="middle">'
+        f"{_e(x_label)}</text>"
+        f'<text class="muted" x="12" y="{top_pad + plot / 2:.1f}" text-anchor="middle" '
+        f'transform="rotate(-90 12 {top_pad + plot / 2:.1f})">{_e(y_label)}</text>'
+    )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 def scatter_chart(rows: Sequence[ShotRow]) -> str:
     """Image speed (vertical) against radar speed (horizontal), the club and the ball, with
     the line of equal values. A hollow mark: the image value is not "measured"."""
@@ -631,59 +685,27 @@ def scatter_chart(rows: Sequence[ShotRow]) -> str:
             "a speed from the radar for the same quantity (club or ball). The radar values of "
             "the shot records have the status none.</p>",
         )
-    left, right, top_pad, bottom = 56, 16, 12, 44
-    plot = 300
-    width, height = left + plot + right, top_pad + plot + bottom
-    vals = [p[2] for p in points] + [p[3] for p in points]
-    lo, hi = min(vals), max(vals)
-    pad = max(0.05 * (hi - lo), 1.0)
-    lo, hi = lo - pad, hi + pad
-
-    def xp(v: float) -> float:
-        return left + plot * (v - lo) / (hi - lo)
-
-    def yp(v: float) -> float:
-        return top_pad + plot - plot * (v - lo) / (hi - lo)
-
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="img" aria-label="{_e(title)}">'
-    ]
-    for t in _ticks(lo, hi):
-        parts.append(
-            f'<line class="axis" x1="{left}" y1="{yp(t):.1f}" x2="{left + plot}" '
-            f'y2="{yp(t):.1f}"/><text class="muted" x="{left - 6}" y="{yp(t) + 4:.1f}" '
-            f'text-anchor="end">{t:.1f}</text>'
-            f'<text class="muted" x="{xp(t):.1f}" y="{top_pad + plot + 16}" '
-            f'text-anchor="middle">{t:.1f}</text>'
-        )
-    parts.append(
-        f'<line class="equal" x1="{xp(lo):.1f}" y1="{yp(lo):.1f}" x2="{xp(hi):.1f}" '
-        f'y2="{yp(hi):.1f}"><title>equal values</title></line>'
+    svg = equal_values_svg(
+        title,
+        [
+            (
+                f"{kind}{'' if status == 'measured' else ' hollow'}",
+                radar,
+                image,
+                f"{r.session} record {r.record}, {kind}: images {image:.2f} m/s ({status}), "
+                f"radar {radar:.2f} m/s",
+            )
+            for kind, r, radar, image, status in points
+        ],
+        "radar (m/s)",
+        "images (m/s)",
     )
-    for kind, r, radar, image, status in points:
-        hollow = " hollow" if status != "measured" else ""
-        tip = (
-            f"{r.session} record {r.record}, {kind}: images {image:.2f} m/s ({status}), "
-            f"radar {radar:.2f} m/s"
-        )
-        parts.append(
-            f'<circle class="{kind}{hollow}" cx="{xp(radar):.1f}" cy="{yp(image):.1f}" r="4">'
-            f"<title>{_e(tip)}</title></circle>"
-        )
-    parts.append(
-        f'<text class="muted" x="{left + plot / 2:.1f}" y="{height - 6}" text-anchor="middle">'
-        "radar (m/s)</text>"
-        f'<text class="muted" x="12" y="{top_pad + plot / 2:.1f}" text-anchor="middle" '
-        f'transform="rotate(-90 12 {top_pad + plot / 2:.1f})">images (m/s)</text>'
-    )
-    parts.append("</svg>")
     legend = (
         '<p class="meta"><span style="color: var(--series-1)">&#9679;</span> club &nbsp; '
         '<span style="color: var(--series-2)">&#9679;</span> ball &nbsp; a hollow mark: the '
         "value from the images is not measured &nbsp; dashed line: equal values</p>"
     )
-    return _figure(title, "".join(parts) + legend)
+    return _figure(title, svg + legend)
 
 
 def strip_chart(rows: Sequence[ShotRow]) -> str:
@@ -961,6 +983,31 @@ def session_folder_of(path: Path) -> Path | None:
 # ---------------------------------------------------------------- the command
 
 
+class BadArgumentError(ValueError):
+    """The report folder or the session folders cannot be used (the reason is in the text)."""
+
+
+def checked_folders(sessions: Iterable[Path], out: Path) -> list[Path]:
+    """The session folders, each one time. ``BadArgumentError`` if ``out`` is in a session folder,
+    or if two different folders have the same name."""
+    inside = session_folder_of(out)
+    if inside is not None:
+        raise BadArgumentError(
+            f"--out {out} is in the session folder {inside.name}: give a report "
+            "folder outside the sessions (the files of a session do not change)"
+        )
+    folders: list[Path] = []
+    for folder in sessions:
+        if any(folder.resolve() == f.resolve() for f in folders):
+            continue
+        if any(folder.name == f.name for f in folders):
+            raise BadArgumentError(
+                f"two session folders have the name {folder.name}: the rows cannot be told apart"
+            )
+        folders.append(folder)
+    return folders
+
+
 def _utc(text: str) -> str:
     try:
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -1029,26 +1076,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:  # argparse: a bad argument (2) or --help (0)
         return exc.code if isinstance(exc.code, int) else EXIT_BAD_ARGUMENT
-    inside = session_folder_of(args.out)
-    if inside is not None:
-        print(
-            f"{PROG}: --out {args.out} is in the session folder {inside.name}: give a report "
-            "folder outside the sessions (the files of a session do not change)",
-            file=sys.stderr,
-        )
+    try:
+        folders = checked_folders(args.sessions, args.out)
+    except BadArgumentError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
         return EXIT_BAD_ARGUMENT
-    folders: list[Path] = []
-    for folder in args.sessions:
-        if any(folder.resolve() == f.resolve() for f in folders):
-            continue
-        if any(folder.name == f.name for f in folders):
-            print(
-                f"{PROG}: two session folders have the name {folder.name}: the rows cannot be "
-                "told apart",
-                file=sys.stderr,
-            )
-            return EXIT_BAD_ARGUMENT
-        folders.append(folder)
     try:
         sessions = read_sessions(folders)
     except CompareError as exc:
