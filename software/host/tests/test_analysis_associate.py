@@ -28,6 +28,7 @@ from flopshot.analysis.types import (
     GRAVITY_MPS2,
     AnalysisInput,
     BallObservation,
+    Circle,
     ClubObservation,
     Flash,
     FrameDetections,
@@ -441,6 +442,96 @@ def test_a_count_of_flashes_at_rest_that_is_not_exact_is_a_range():
             assert hi == len(sc.flashes) - n_moving
         else:
             assert (lo, hi) == want
+
+
+def test_a_count_from_the_brightness_is_independent_of_the_flash_numbers():
+    # Issue #415: ``flashes_at_rest_independent``. A ball at rest that is not merged gives the
+    # count from its brightness: exact, between two integers, or a lower limit (saturated).
+    cal = calibration(8.0)
+    sc = scene(6, 2000, 1, 30.0, rest=(-0.07, 0.05, 0.6))
+    obs = {c: observe(cal, sc, c) for c in ("a", "b")}
+    for ratio, kw in ((2.0, {}), (2.5, {}), (2.1, {"saturated_fraction": 0.4})):
+        dets = [
+            detections(c, _relit(obs[c], ratio * MOVING_BRIGHTNESS, 0.0, **kw)) for c in ("a", "b")
+        ]
+        result = associate(dets, sc.flashes, cal)
+        assert result.at_rest["a"] is not None and not result.at_rest["a"].obs.merged
+        assert result.flashes_at_rest is not None
+        assert result.flashes_at_rest_independent is True
+    # One camera gave a count: only this camera decides.
+    alone = associate([detections("b", obs["b"])], sc.flashes, cal)
+    assert alone.at_rest["a"] is None and alone.at_rest["b"] is not None
+    assert alone.flashes_at_rest_independent is True
+
+
+def test_a_brightness_that_is_not_usable_is_not_evidence_of_the_count():
+    # Issue #415: moving images with a brightness that is not a number give no ratio: the range
+    # is then all the possible counts, and the count is not evidence. The tee zone selects the
+    # ball at rest.
+    cal = calibration(8.0)
+    sc = scene(6, 2000, 1, 30.0, rest=(-0.07, 0.05, 0.6))
+    dets, zones = [], {}
+    for c in ("a", "b"):
+        rest, *moving = observe(cal, sc, c)
+        dets.append(detections(c, [rest, *(replace(o, brightness=math.nan) for o in moving)]))
+        zones[c] = Circle(rest.x, rest.y, 1.5 * rest.r)
+    result = associate(dets, sc.flashes, cal, tee_zones=zones)
+    assert result.at_rest["a"] is not None and not result.at_rest["a"].obs.merged
+    assert result.flashes_at_rest_range[0] == 0
+    assert result.flashes_at_rest_independent is False
+
+
+def _merged_rest(obs: list[BallObservation], n_moving: int) -> list[BallObservation]:
+    """The ball at rest as a merged region, and the last ``n_moving`` moving images."""
+    rest, *moving = obs
+    moving = sorted(moving, key=lambda o: o.x)
+    return [replace(rest, merged=True), *moving[len(moving) - n_moving :]]
+
+
+def test_a_count_from_the_flash_numbers_is_not_independent():
+    # Issue #415: a merged ball at rest. Two or more moving images: the count comes from the
+    # launch time of the line. One moving image: from its flash number. The two use the flash
+    # numbers of the moving images.
+    cal = calibration(8.0)
+    sc = scene(6, 2000, 1, 30.0, rest=(-0.07, 0.05, 0.6))
+    for n_moving in (3, 2, 1):
+        dets = [detections("a", _merged_rest(observe(cal, sc, "a"), n_moving))]
+        result = associate(dets, sc.flashes, cal)
+        assert result.at_rest["a"] is not None and result.at_rest["a"].obs.merged
+        assert len(result.moving["a"]) == n_moving
+        assert result.flashes_at_rest is not None
+        assert result.flashes_at_rest_independent is False, n_moving
+
+
+def test_the_count_is_independent_only_if_each_camera_with_a_count_is():
+    # Issue #415: the range covers the two cameras, thus one camera with a merged ball at rest
+    # is sufficient for False, also if camera A gives the count from the brightness.
+    cal = calibration(8.0)
+    sc = scene(6, 2000, 1, 30.0, rest=(-0.07, 0.05, 0.6))
+    for merged in ("a", "b"):
+        dets = []
+        for c in ("a", "b"):
+            obs = observe(cal, sc, c)
+            dets.append(detections(c, _merged_rest(obs, len(obs) - 1) if c == merged else obs))
+        result = associate(dets, sc.flashes, cal)
+        assert all(result.at_rest[c] is not None for c in ("a", "b"))
+        assert result.flashes_at_rest_independent is False, merged
+
+
+def test_without_a_ball_at_rest_the_count_is_not_independent():
+    # Issue #415: the count of the hint window (the microphone, the session calibration) and a
+    # result without a count.
+    shot = rig.Shot("study", 0.6, 40.0, 15.0, 2.0, 900.0, 2)
+    t, flashes, cal, session = rig.truth(shot)
+    dets, _ = rig.perfect(t, cal, rest=False)
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    counts = []
+    for kw in ({"impact_us": rig.LAUNCH_US - 225.0}, {"session_calibration": session}, {}):
+        result = associate(dets, flashes, cal, image_sizes=sizes, **kw)
+        assert result.flashes_at_rest_independent is False, kw
+        counts.append(result.flashes_at_rest)
+    assert counts[0] is not None and counts[-1] is None
+    assert associate([], flashes, cal).flashes_at_rest_independent is False
 
 
 def test_a_ball_that_moves_steeply_down_is_not_a_line():
@@ -924,7 +1015,7 @@ def test_the_analysis_input_has_the_defaults_of_section_6_4():
 
 def test_the_settings_have_the_benchmark_fields():
     s = AnalysisSettings()
-    assert SETTINGS_VERSION == "0.9.0"
+    assert SETTINGS_VERSION == "0.10.0"
     assert s.centre_sigma_floor_px > 0.0
     assert s.ambiguity_score > s.first_missing_penalty
     # A missed image and one more flash at rest are equally probable: equal penalties, thus

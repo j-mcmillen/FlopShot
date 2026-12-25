@@ -1812,6 +1812,9 @@ def associate(
     used: set[int] = set()
     rest_counts: dict[Camera, int] = {}
     rest_ranges: dict[Camera, tuple[int, int]] = {}
+    # Issue #415: for each camera that gave a count, True if the count does not use the flash
+    # numbers of the moving images (``Association.flashes_at_rest_independent``).
+    rest_independent: dict[Camera, bool] = {}
     ambiguous = False
     reasons: list[str] = []
     # The images of each frame for the rival associations (issue #231).
@@ -1940,12 +1943,15 @@ def associate(
                 n_moving = len(h.assignment)
                 k_max = len(frame_flashes) - n_moving
                 k_lo = k_hi = None
+                rest_independent[cam] = False
                 if obs.merged and h.launch_s is not None:
-                    # The region has a moving image too: the count from the launch time.
+                    # The region has a moving image too: the count from the launch time. The
+                    # launch time comes from the line, thus from the flash numbers.
                     k_rest = int(np.sum(times_s < h.launch_s))
                 elif obs.merged:
                     # One moving image: the first image after the impact is in the region of
-                    # the ball at rest, or it is this image if the two touch.
+                    # the ball at rest, or it is this image if the two touch. The count comes
+                    # from the flash numbers.
                     k_rest = min(h.assignment.values(), default=1) - 1
                     if any(_touches(obs, fr.imgs[k].obs) for k in h.assignment):
                         k_rest += 1
@@ -1954,6 +1960,9 @@ def associate(
                     k_rest, k_lo, k_hi = _flashes_at_rest(
                         obs, [fr.imgs[k].obs for k in seq], settings
                     )
+                    # The brightness does not use the flash numbers (only the sequence of the
+                    # images). ``(0, -1)``: no usable brightness ratio, thus no evidence.
+                    rest_independent[cam] = (k_lo, k_hi) != (0, -1)
                     if k_hi < 0:
                         k_hi = k_max
                 rest_counts[cam] = int(min(max(k_rest, 0), k_max))
@@ -1970,6 +1979,10 @@ def associate(
                 k = int(np.sum(times_s < lo))
                 n_max = len(frame_flashes) - max(len(h.assignment) for h in chosen.values())
                 rest_counts["a"] = k
+                # The window of the hints comes from the line and thus from the flash numbers
+                # (the tee zone, the session calibration), or from the microphone, which the
+                # fit examines as its own evidence.
+                rest_independent["a"] = False
                 rest_ranges["a"] = (max(k - 1, 0), max(min(k + 1, n_max), k)) if why else (k, k)
         for j, ka, kb, e in best.pairs:
             f = frame_flashes[j]
@@ -2004,6 +2017,7 @@ def associate(
                     rejected=(),
                     ambiguous=True,
                     reasons=("rival",),
+                    flashes_at_rest_independent=False,
                 )
             )
     return Association(
@@ -2011,6 +2025,7 @@ def associate(
         at_rest=at_rest,
         flashes_at_rest=count,
         flashes_at_rest_range=count_range,
+        flashes_at_rest_independent=bool(rest_independent) and all(rest_independent.values()),
         moving={c: tuple(sorted(moving[c], key=lambda i: i.t_us or 0.0)) for c in CAMERAS},
         pairs=tuple(pairs),
         club={c: tuple(club[c]) for c in CAMERAS},
