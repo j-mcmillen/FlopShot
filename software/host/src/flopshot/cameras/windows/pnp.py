@@ -83,6 +83,8 @@ def list_cameras(timeout_s: float = 60.0) -> list[dict[str, Any]]:
         encoding="utf-8",
         errors="replace",
         check=False,
+        # The app with no terminal (flopshot-app) must not show a console window (issue #422).
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )
     if completed.returncode != 0:
         raise RuntimeError(

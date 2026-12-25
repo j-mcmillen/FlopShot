@@ -10,6 +10,10 @@
   (as ``flopshot-record``), or no cameras with ``--no-cameras``. ``--camera-mode trigger``
   opens them in trigger mode (the cameras need the hardware trigger, camera probe #26): only
   trigger mode gives the watch frames and the watch flashes of the tee watcher.
+- Without ``--sim``, ``--port`` and ``--tcp`` (issue #422): the connection page asks for the
+  controller and the cameras, with the stored connection selected (ui/connection.py). The
+  result is stored. A camera option of the command line fixes its field of the page. The start
+  never arms the strobe.
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
   (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
@@ -37,6 +41,15 @@ from PySide6.QtWidgets import QApplication
 from flopshot.core import commands as cmd
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
+from flopshot.ui.connection import (
+    CAMERA_MODES,
+    SAME_CAMERA_TEXT,
+    Connection,
+    apply_connection,
+    load_connection,
+    same_camera,
+    save_connection,
+)
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.opengolfsim_played import PlayedQuestion
 from flopshot.ui.preferences import Preferences, settings_store
@@ -62,6 +75,8 @@ class AppOptions:
     start_dialog: bool = True
     #: The mode of the real cameras: "stream" (default) or "trigger" (watch frames).
     camera_mode: str = "stream"
+    #: ``--camera-mode`` is on the command line: it has priority over the stored connection.
+    camera_mode_given: bool = False
     #: ``--camera-stream-focus``: "auto" or "manual" for a camera of an unknown model only (the
     #: flag of the UVC control Focus that gives the stream mode), else None. A camera of a known
     #: model uses the table; another value is refused (cameras/models.py).
@@ -80,10 +95,6 @@ class AppOptions:
     #: ``--no-live-analysis`` gives False: no analysis of the shots during the session. Default:
     #: each shot record that is written gets its ``analysis.json`` (issue #90).
     live_analysis: bool = True
-
-
-#: The modes of the real cameras (``--camera-mode``).
-CAMERA_MODES = ("stream", "trigger")
 
 
 def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
@@ -211,8 +222,75 @@ def watch_play_end(factory: Any, window: MainWindow, interval_ms: int = 500) -> 
     return timer
 
 
-def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
-    """Start the window and the Qt event loop. Returns the exit code."""
+def tcp_error(text: str) -> str | None:
+    """The text for the user if ``text`` is not a good ``HOST:PORT``, else None. The connection
+    page uses it before it gives a TCP connection."""
+    from flopshot.link.transport import parse_host_port
+
+    try:
+        parse_host_port(text)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def stored_connection(store: Any) -> Connection | None:
+    """The stored connection, or None if there is none or if it is damaged (a warning goes to
+    the log)."""
+    stored = load_connection(store)
+    if stored is not None and stored.controller == "tcp":
+        error = tcp_error(stored.tcp or "")
+        if error is not None:
+            log.warning("the stored connection is damaged and is not used: %s", error)
+            return None
+    return stored
+
+
+def connection_fault(options: AppOptions) -> str | None:
+    """The text for the user if the options with the connection in them are not valid, else
+    None. ``Connection`` examines only the selection of the page, but a camera option of the
+    command line replaces a part of it. The simulator uses no camera option."""
+    if options.sim:
+        return None
+    if options.tcp is not None:
+        error = tcp_error(options.tcp)
+        if error is not None:
+            return error
+    elif not options.port:
+        return "there is no controller"
+    if options.no_cameras:
+        return None
+    if options.camera_mode not in CAMERA_MODES:
+        return f"camera mode must be stream or trigger, not {options.camera_mode!r}"
+    if same_camera(options.camera_a, options.camera_b):
+        return SAME_CAMERA_TEXT
+    return None
+
+
+#: Shows the connection page with the stored connection selected and with the fields that the
+#: options of the command line fix. Returns the connection that the user selected, or None: the
+#: user closed the page.
+AskConnection = Callable[[Connection | None, AppOptions], Connection | None]
+
+
+def ask_on_page(stored: Connection | None, options: AppOptions) -> Connection | None:
+    """The default ``ask`` of ``run_app``: the connection page (``ui/connection_page.py``)."""
+    # Imported here: a start with a controller option does not need the page.
+    from flopshot.ui.connection_page import ask_connection
+
+    return ask_connection(stored, options)
+
+
+def run_app(
+    options: AppOptions,
+    qt_args: Sequence[str] | None = None,
+    ask: AskConnection = ask_on_page,
+) -> int:
+    """Start the window and the Qt event loop. Returns the exit code.
+
+    ``ask`` is called only if the options give no controller. If it gives None, the app ends
+    with 0 and nothing starts. If the connection with the camera options in it has a fault, the
+    app shows the text and ends with 1: nothing starts and nothing is stored."""
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
@@ -221,6 +299,16 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
     app.setApplicationName("FlopShot capture")
     apply_dark_style(app)
     store = settings_store()
+    if not options.sim and options.port is None and options.tcp is None:
+        connection = ask(stored_connection(store), options)
+        if connection is None:
+            return 0
+        options = apply_connection(options, connection)
+        fault = connection_fault(options)
+        if fault is not None:  # flopshot-app shows this text in a message window
+            print(f"ERROR   The connection cannot be used: {fault}", flush=True)
+            return 1
+        save_connection(store, connection)
     factory, cleanup = make_factory(options, store)
     proxy = AppProxy(factory)
     window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
@@ -298,11 +386,16 @@ def install_console_interrupt(window: MainWindow) -> Any:
     work in a normal slot. Returns the old handler (``restore_console_interrupt``).
     """
 
-    def handler(_signum: int, _frame: object) -> None:
-        QTimer.singleShot(0, lambda: window.end_and_close("Ctrl+C in the console"))
+    return set_console_interrupt(
+        lambda: QTimer.singleShot(0, lambda: window.end_and_close("Ctrl+C in the console"))
+    )
 
+
+def set_console_interrupt(handler: Callable[[], None]) -> Any:
+    """Ctrl+C in the console calls ``handler`` (in the main thread, between two Python steps).
+    Returns the old handler (``restore_console_interrupt``)."""
     try:
-        return signal.signal(signal.SIGINT, handler)
+        return signal.signal(signal.SIGINT, lambda _signum, _frame: handler())
     except ValueError:  # not the main thread (tests)
         return None
 
