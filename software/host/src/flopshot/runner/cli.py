@@ -268,6 +268,9 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
     environment_ok = prepare_environment()
     parser = build_parser()
     args = parser.parse_args(argv)
+    from flopshot.buildinfo import start_commit_search
+
+    start_commit_search()  # the commit of the start, not of the first session
     if args.play is not None and not args.sim:
         parser.error(PLAY_SIM_ONLY)  # never a played session to a real controller
     if args.every is not None and args.every <= 0:
