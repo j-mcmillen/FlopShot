@@ -16,6 +16,8 @@ Rules:
 - Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
 - `flopshot --env` shows the git commit of the app (#430).
+- `flopshot` writes a log file for each run in the folder `FlopShot/logs` of the user, with the options `--log-level` and `--log-dir`. An unexpected error of the main thread, of another thread or of Qt is in the file, and a crash of the process is in a second file (#423).
+- New menu "Help": "Open the log folder" and "Save a problem report...". The problem report is a zip file with the logs, the versions, the settings and the selected records of one session. The app shows its content before the save, removes the user name, the user folder, the computer name and the player names, and never uploads it (#423).
 
 ## [0.1.0] - not released yet
 

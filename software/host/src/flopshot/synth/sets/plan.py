@@ -41,6 +41,11 @@ use it):
     The legs and the shoes of the player and a background, no club head (issue #415). The flight
     of the ball is in front of the legs in camera A: the detector can lose the ball images there
     (issue #414), and then only two moving images stay.
+``full-scene``
+    The scene of a real full swing (issue #416): the club head with the shaft, the legs and the
+    shoes of the player behind the flight of the ball, and the background, in each shot record.
+    The unit is at the usual position of the profile, and the flashes are those of a full swing.
+    The benchmark of Vision 4 uses it with the profile ``measured``.
 
 The spin sets of Vision 8 (``SPIN_SETS``, task V8-T4, issue #105) are not in ``SETS``: the
 benchmark of Vision 8 (``flopshot.benchmark.vision8``) makes them, and the manifest of the
@@ -71,7 +76,8 @@ from flopshot.synth.sets.clubs import CHIP_CLUBS, CLUB_DATA, CLUB_GROUPS, MIXED_
 #: 0.6 m in the middle).
 DISTANCES_M: tuple[float, ...] = (0.5, 0.6, 0.7)
 #: Objects of the scene of a set (``build.scene_options``).
-OBJECTS = ("none", "club", "background", "glare", "round", "player")
+#: ``scene``: the club, the player and the background together.
+OBJECTS = ("none", "club", "background", "glare", "round", "player", "scene")
 #: The time from the impact to the image time of the first flash after the impact, as a window
 #: (us). The impact is ``launch_us`` for a shot without the club head, and the start of the
 #: contact phase with it (``ShotSpec.impact_us``). The upper limit None is the flash period
@@ -467,6 +473,19 @@ def _defs() -> list[SetDef]:
             "player",
             _counts(50, 1),
             _with(_swings(MIXED_CLUBS), objects="player"),
+        ),
+        # 72_112 was the first seed of this set; the set ``difficult-player`` (issue #415) came
+        # to the main branch with that seed before this set.
+        SetDef(
+            "full-scene",
+            72_113,
+            "The scene of a real full swing: the club head with the shaft, the legs and the "
+            "shoes of the player behind the flight of the ball, and the background; the usual "
+            "position of the unit and all the flashes of the profile.",
+            "V4-T7 (reported); issues #414, #415 and #418",
+            "scene",
+            _counts(100, 2),
+            _with(_swings(MIXED_CLUBS), objects="scene"),
         ),
     ]
     return out
