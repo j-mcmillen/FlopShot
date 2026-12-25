@@ -52,8 +52,8 @@ The parts:
   watch frame of the schedule, stay in the rings until the ``shot`` record (the frames near
   a camera trigger of the shot stay for the shot) or until ``radar_post_ms`` +
   ``lockout_ms`` + 0.5 s (then they are watch frames).
-- **The calibration frames** (protocol 6, issue #132). Frame 0 comes approximately 9 ms after
-  the last watch frame, and the next watch run starts a short time after the last one. The
+- **The calibration frames** (protocol 6, issue #132). Frame 0 can come 9 ms after the last
+  watch trigger, and the next watch run can start a short time after the last frame. The
   frames at the end of the run that they stopped wait for the ``cal`` start record
   (``on_cal``). It gives the limit for each camera: the camera trigger of frame 0 minus
   ``CAL_MARGIN_NS``, plus the camera delay (as the split before a shot). The next run starts
@@ -190,8 +190,9 @@ MAX_FEEDS_OUT = 8
 #: ``radar_post_ms`` + ``lockout_ms`` (then they are watch frames; review N15).
 HOLD_AFTER_POST_S = 0.5
 #: A frame belongs to the watch run before calibration frames if its camera trigger is this
-#: time or more before frame 0. The last watch trigger is 9 ms or more before it (the end of
-#: the watch frame, then 5 ms, controller link 11.3): the limit is in the middle.
+#: time or more before frame 0. The last watch trigger is 9 ms or more before frame 0 (the end
+#: of the watch frame, then 5 ms, controller link 11.3): the middle of the shortest time. A
+#: longer time before frame 0 does not change it.
 CAL_MARGIN_NS = 4_500_000
 #: ``radar_post_ms`` and ``lockout_ms`` if the settings do not give them (firmware defaults).
 DEFAULT_RADAR_POST_MS = 100
