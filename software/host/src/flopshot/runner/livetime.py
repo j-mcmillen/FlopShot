@@ -2019,7 +2019,10 @@ def _offline_records(folder: Path, every_s: float | None) -> list[dict[str, Any]
                     time.sleep(max(0.0, start + k * every_s - time.perf_counter()))
                 session = analysis._session()
                 record = read_shot(ref.path)
-                build = analysis._analysis(session, ref.path, record, analysis._versions)
+                # ``_analysis`` gives the builder of the result and the calibration (issue #411).
+                build, _calibration = analysis._analysis(
+                    session, ref.path, record, analysis._versions
+                )
                 obj = build(1)
                 rows.append(
                     {
