@@ -73,8 +73,8 @@ An STE checker tool did not examine them.
 
 **WARNING: KEEP A DISTANCE OF 100 MM OR MORE BETWEEN THE EMITTERS AND THE EYES OF PERSONS AND ANIMALS.**
 
-- The rule is 100 mm or more ([safety document, section 2](docs/safety.md#2-infrared-radiation)). The distance of 77 mm is the limit in the failure condition. It is not the distance to use.
 - This failure is not probable. But you must include it when you select the position of the system.
+- The rule is 100 mm or more ([safety document, section 2](docs/safety.md#2-infrared-radiation)). The distance of 77 mm is the limit in the failure condition. It is not the distance to use.
 - Put the system where the eyes of persons and animals cannot come nearer than 100 mm to the emitters. Think of children and pets.
 - You cannot see the radiation. A red lamp on the board ("IR ON") gives a continuous light in this condition. Disconnect the USB-C power supply if you see it.
 - [The safety document](docs/safety.md) gives the causes of this failure and the exposure values.

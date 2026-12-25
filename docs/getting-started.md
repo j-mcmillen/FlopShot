@@ -54,7 +54,7 @@ Order the board with the surface-mount parts installed. Use the files of `hardwa
 - Examine the placement preview ([section 8.3](../hardware/docs/hardware-design.md#83-placement-preview)).
 
 **Result:** the assembler accepts the order with all 169 parts, and each part of the table in section 8.3 is correct in the preview.\
-**Status:** the owner ordered revision N on 6 December 2026 with the Economic service, and all the parts in the preview were correct ([hardware design, section 11](../hardware/docs/hardware-design.md#11-items-that-are-open)). An assembled board: **not measured**.
+**Status:** the owner ordered revision N on 6 December 2026 with the Economic service. All the parts of the table in section 8.3 were correct in the preview ([hardware design, section 11](../hardware/docs/hardware-design.md#11-items-that-are-open)). An assembled board: **not measured**.
 
 ### 3.3 Order the parts that you install on the board
 
@@ -107,7 +107,7 @@ Print the calibration fixture ([calibration fixture, print](../hardware/calibrat
 You need the ball marking jig only for the measured spin. Without it, the analysis estimates the spin from a model. Print the two halves and two clips of revision 2 ([ball marking jig, print](../hardware/ball-marking-jig/README.md#print)).
 
 **Result:** the checks of [the first print](../hardware/ball-marking-jig/README.md#checks-on-the-first-print) are satisfactory.\
-**Status:** the owner printed the two halves of revision 1, which are the present files, and a first clip of revision 2 on 23 December 2026 ([ball marking jig, status](../hardware/ball-marking-jig/README.md#status)). The clip in the folder has a change after that print: **not measured**.
+**Status:** the owner printed the two halves of revision 1. They are the present files. The owner printed a first clip of revision 2 on 23 December 2026 ([ball marking jig, status](../hardware/ball-marking-jig/README.md#status)). The clip in the folder has a change after that print: **not measured**.
 
 ## 5. Solder and assemble
 
@@ -145,7 +145,7 @@ Each cable has four wires, from J4 (camera A) or J5 (camera B) to the two header
 | 3 | Strobe signal from the camera | Positive pin of the strobe header |
 | 4 | Ground | Negative pin of the strobe header |
 
-A cable of 300 mm fits the enclosure ([enclosure, connections](../hardware/enclosure/README.md#connections)). The repository gives no procedure to make the cable, and it does not give the type of the connector on the camera.
+A cable of 300 mm fits the enclosure ([enclosure, connections](../hardware/enclosure/README.md#connections)). The repository gives no procedure to make the cable, and it does not give the type of the connector on the camera. [The system bill of materials, section 4](system-bom.md#4-cables-and-power) gives the plug for the board.
 
 **Result:** a multimeter shows a connection from each pin to its correct pin, and no connection between two pins.\
 **Status:** **not measured**.
@@ -239,12 +239,12 @@ If a check of step 6.5 or 6.6 is not correct, stop. Do not continue to section 7
 
 Disconnect all power. Install the lenses in the cameras. Put a filter in each filter cap, and put the cap on the lens ([filter cap, assemble](../hardware/filter-cap/README.md#assemble), steps 1 to 6). Do not use cyanoacrylate adhesive near the glass. You adjust the focus in step 8.2.
 
-**Result:** the caps do not move when you touch them lightly, and the corners of the image are not darker with the cap ([checks](../hardware/filter-cap/README.md#checks); do this check after step 7.4).\
+**Result:** the caps do not move when you touch them lightly. Step 7.5 shows if a cap makes the corners of the image darker.\
 **Status:** the owner used the two cameras with 850 nm filters on 12 December 2026 ([enclosure, measured arrangement](../hardware/enclosure/README.md#measured-arrangement)). The printed filter cap: **not measured**.
 
 ### 6.8 Assemble the enclosure
 
-Make sure that the bank voltage is less than 1 V. Do [enclosure, assemble](../hardware/enclosure/README.md#assemble), steps 1 to 5. Remember:
+Make sure that the bank voltage is less than 1 V. Remove the wire that you soldered to R2 for the laboratory power supply. The hardware design does not tell when to remove this wire. Do [enclosure, assemble](../hardware/enclosure/README.md#assemble), steps 1 to 5. Remember:
 
 - The board is upside down on the camera bar. The SAFE position of J10 is the two pins nearer the centre of the board.
 - Camera A is on the right, seen from the front. Connect camera A to J4 and camera B to J5.
@@ -271,8 +271,8 @@ Get a copy of this repository on the computer. The repository gives no procedure
 
 Do the command `uv run flopshot --sim` and start a session ([run the app](../software/host/README.md#run-the-app)). Push R to arm the simulated controller. Push Esc to stop it. This step uses no hardware.
 
-**Result:** a shot shows each 15 s with a verdict, the images and the shot data.\
-**Status:** the tests of the app use the simulated controller and the test cameras ([capture app design, section 2](../software/docs/capture-app-design.md#2-status)). This is not a test of the hardware.
+**Result:** a shot shows each 15 s with a verdict and the images. The shot data row shows "Shot data: failed". This is correct here: the images of the test cameras do not show a ball that the analysis can find.\
+**Status:** the tests of the app use the simulated controller and the test cameras ([capture app design, section 2](../software/docs/capture-app-design.md#2-status)). This is not a test of the hardware. The failed shot data was seen with `flopshot-record --sim`, not in the window of the app.
 
 ### 7.3 Examine the link to the controller
 
@@ -297,16 +297,17 @@ A camera without a serial number has the identity of its USB port. Do not move i
 
 1. Do the command `uv run flopshot --port COM5 --camera-a <text> --camera-b <text>` with your port and the identifications of step 7.4 ([options](../software/host/README.md#options)). Start a session.
 2. Open the setup preview in the menu "Tools". The images must be upright. If they are not, set "Rotation" to 180 degrees in the tab "Cameras" of the settings window. The value applies from the next session ([settings and setup preview](../software/host/README.md#settings-and-setup-preview)).
-3. End the session. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
+3. Do the check "Shade from the cap" for each filter cap ([filter cap, checks](../hardware/filter-cap/README.md#checks)). Remove the filter disc and the ring for this check. Install them again after it.
+4. End the session. Set the rotation before you calibrate: a calibration is valid only for the rotation of its pictures.
 
 With the 850 nm filters, the image is dark in room light. Use the infrared lamp of step 8.1 to see an image.
 
-**Result:** the status row shows the controller with its firmware version and the two cameras. The two images are upright. The arm state is "NOT ARMED".\
+**Result:** the status row shows the controller with its firmware version and the two cameras. The two images are upright. The corners of the images are not darker with the cap. The arm state is "NOT ARMED".\
 **Status:** **not measured** ([capture app, status](../software/host/README.md#flopshot-capture-app)).
 
 ## 8. Calibrate the cameras
 
-Do the camera calibration one time. Do it again after you loosen a camera, change the focus or remove the camera bar from the tower ([enclosure, use](../hardware/enclosure/README.md#use)). The session calibration is a different procedure. You do it at the start of each session (step 10.5).
+Do the camera calibration one time. Do it again after you loosen a camera, change the focus or remove the camera bar from the tower ([enclosure, use](../hardware/enclosure/README.md#use)). The session calibration is a different procedure. You do it at the start of each session (step 10.6).
 
 ### 8.1 Prepare the light
 
@@ -315,22 +316,22 @@ Disconnect the USB-C power supply of the board. The cameras get their power from
 Look at the calibration target through one camera ([calibration target, checks](../hardware/calibration-target/README.md#checks-after-the-print), "Infrared contrast").
 
 **Result:** the white squares are bright and the black squares are dark.\
-**Status:** the cameras found the target of the owner with the filters and an infrared lamp on 12 December 2026 ([calibration target, status](../hardware/calibration-target/README.md#status)). Your filament and your lamp: **not measured**.
+**Status:** the cameras found the calibration target of the owner with the filters and an infrared lamp on 12 December 2026 ([calibration target, status](../hardware/calibration-target/README.md#status)). Your filament and your lamp: **not measured**.
 
 ### 8.2 Set the focus and lock it
 
-Close the capture app. Use the bench tool `focus_gui.py` with the calibration target ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)). It is a rough tool: it opens camera index 0 and 1 and turns each image 180 degrees. You can also use the focus value of the setup preview. Put the target at approximately 0.58 m: this one focus is sharp from 0.5 m to 0.7 m by calculation ([camera geometry study, section 11](../software/docs/camera-geometry-study.md#11-focus)). Lock each lens. The filter cap README tells you to use the light of the strobe, but the setup preview does not arm the strobe. Use the lamp.
+Close the capture app. Use the bench tool `focus_gui.py` with the calibration target ([bench tool](../software/tools/bench/README.md#focus_guipy-set-the-focus)). It is a rough tool: it opens camera index 0 and 1 and turns each image 180 degrees. You can also use the focus value of the setup preview. Put the calibration target at approximately 0.58 m: this one focus is sharp from 0.5 m to 0.7 m by calculation ([camera geometry study, section 11](../software/docs/camera-geometry-study.md#11-focus)). Lock each lens. The filter cap README tells you to use the light of the strobe, but the setup preview does not arm the strobe. Use the lamp.
 
 **Result:** the focus score stays at its best value after you lock the lens.\
 **Status:** the owner set the focus of the two lenses with this tool, the filters and an infrared lamp on 12 December 2026 ([bench tool](../software/tools/bench/README.md#bench-tool-for-the-cameras)). The focus with the printed filter cap: **not measured**.
 
 ### 8.3 Do the camera calibration
 
-Hold the target at its edges, 0.3 m or more from the unit. In the folder `software\host`, do this command with a new folder, your two cameras and your measured square size:
+Hold the calibration target at its edges, 0.3 m or more from the unit. In the folder `software\host`, do this command with a new folder, your two cameras and your measured square size:
 
     uv run flopshot-calibrate capture <new folder> --board ..\..\hardware\calibration-target\board.json --square-mm <measured size> --camera-a <text> --camera-b <text> --optics final --filters-installed --focus-locked --store
 
-[Calibration, section 4](../software/docs/calibration.md#4-the-pictures) tells how to hold the target, and [section 10](../software/docs/calibration.md#10-the-command) gives the options. The option `--board` is necessary: the default board of the tool is a different one. Measure some markers too, and give their size with `--marker-mm`.
+[Calibration, section 4](../software/docs/calibration.md#4-the-pictures) tells how to hold the calibration target, and [section 10](../software/docs/calibration.md#10-the-command) gives the options. The option `--board` is necessary: the default board of the tool is a different one. Measure some markers too, and give their size with `--marker-mm`.
 
 The tool compares the distance between the cameras with 250 mm. It gives a warning above 1 % and refuses above 2 % ([section 6.1](../software/docs/calibration.md#61-limits)). The unit of the owner had 245.4 mm, which is 1.8 % less. Thus a warning is possible with a correct unit. First examine the measured square size if you get this result.
 
@@ -363,7 +364,7 @@ A test shot is a real shot for OpenGolfSim: use the practice range, not a round 
 
 Start the app and a session. Select "OpenGolfSim..." in the menu "Connection", push Connect, then push "Send test shot" ([OpenGolfSim in the app](../software/host/README.md#opengolfsim-in-the-app)). The output is off at each start of the app: push Connect each time.
 
-Keep "Send estimated values" on. Without it, OpenGolfSim gets no live shot at this time, because the live values are estimated (step 10.8).
+Keep "Send estimated values" on. Without it, OpenGolfSim gets no live shot at this time, because the live values are estimated (step 10.9).
 
 **Result:** the tab shows CONNECTED, then "Test shot sent".\
 **Status:** the tab with OpenGolfSim Desktop: **not measured**.
@@ -385,7 +386,7 @@ Do this only if you want the measured spin. Put the 24 dots on a ball ([ball mar
 
 Put the unit on the ground, 0.5 m to 0.7 m from the ball, with its front to the ball ([enclosure, use](../hardware/enclosure/README.md#use)). Camera B must be on the side of the target. Thus the unit is for a right-handed player only. The position along the target line has a limit: see [fixture specification, section 6.1](../software/docs/calibration-fixture-spec.md#61-assumptions-for-the-cameras). The ball and the club must not hit the unit. Use a net or a screen that can stop the ball ([safety, section 6](safety.md#6-golf)).
 
-**Result:** the unit does not move when you touch it, and the distance is in the range. Step 10.4 shows if the tee is in the two images.\
+**Result:** the unit does not move when you touch it, and the distance is in the range. Step 10.5 shows if the tee is in the two images.\
 **Status:** **not measured**.
 
 ### 10.3 Start the session with the strobe
@@ -394,18 +395,32 @@ Put the unit on the ground, 0.5 m to 0.7 m from the ball, with its front to the 
 2. Connect the USB-C power supply. Look at the lamp IR ON, not at the emitters.
 3. Start the app with the command of step 7.5 and the option `--camera-mode trigger`. Without this option the controller gives no watch flashes ([options](../software/host/README.md#options)). The tee watcher and the session calibration need them.
 4. Select the club and the ball type. Without a club, a shot has no spin, and the app does not send it.
+5. Open the practice range of OpenGolfSim. Push Connect as in step 9.2: the output is off at each start of the app.
 
-**Result:** the lamp IR ON is dark, D3 is on, and the arm state is "NOT ARMED".\
+**Result:** the lamp IR ON is dark, D3 is on, and the arm state is "NOT ARMED". The tab "OpenGolfSim" shows CONNECTED.\
 **Status:** **not measured**. No test proved the trigger mode of the cameras.
 
-### 10.4 Set the tee zones
+### 10.4 Examine the camera trigger and the shutter signal
 
-Put a ball on the tee and open the setup preview. Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use the lamp of step 8.1. The repository gives no procedure for the light in this step. Close the preview.
+The firmware gives the flashes of a shot only when the signals of the two cameras show an open shutter. No person measured the level of this signal. If the setting `shutter_open_level` does not agree with the cameras, there is no flash. The sources are [hardware design, section 11](../hardware/docs/hardware-design.md#11-items-that-are-open) ("Find which level of the camera strobe signal shows an open shutter") and the last paragraph of [bench test of protocol version 4](../software/firmware/README.md#bench-test-of-protocol-version-4-060-and-061). They do not give each action. The use of the manual trigger is a selection of this page.
+
+1. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1 ([safety, section 3](safety.md#3-electrical-energy)). Put the cover on the emitters.
+2. Connect the logic analyser to the trigger (TP12) and the strobe signal (TP13) of camera A. For camera B, use TP22 and TP14. Read the CAUTION of [instruments](../hardware/docs/hardware-design.md#61-instruments) first.
+3. Connect the USB-C power supply and go away from the unit. Push R, then push Ctrl+T (manual trigger, [keys](../software/host/README.md#keys)). The tee watcher is off in a new session, thus no ball is necessary.
+4. Find the level of the strobe signal while the shutter is open. The default of `shutter_open_level` is 0 (low). If the level is high, set it to 1 in the tab "Controller" of the settings window ([settings](../software/firmware/README.md#settings)). Then do item 3 again.
+5. Push Esc and disconnect the USB-C power supply. Wait 30 seconds and measure TP1. Remove the logic analyser and the cover. Connect the USB-C power supply again.
+
+**Result:** the strobe signal changes after the trigger. The check `flashes_in_exposure` of the record is satisfactory ([checks](../software/docs/capture-app-design.md#13-checks-first-set)).\
+**Status:** **not measured**.
+
+### 10.5 Set the tee zones
+
+A new session starts with the tee watcher off. Thus do this step in each session, also when the app shows the zones of an earlier session. Put a ball on the tee and open the setup preview. Set a tee zone on the image of each camera and push "Save tee zones" ([capture app design, section 10.2](../software/docs/capture-app-design.md#102-other-windows)). The strobe is not armed in the preview, thus use the lamp of step 8.1. The repository gives no procedure for the light in this step. Close the preview.
 
 **Result:** each image shows a solid circle and the ball that the detector found. The tee watcher is on.\
 **Status:** **not measured**.
 
-### 10.5 Do the session calibration
+### 10.6 Do the session calibration
 
 Do the [sequence for the user](../software/docs/calibration-fixture-spec.md#17-sequence-for-the-user) with the calibration fixture in the position of the tee. Select "Calibration..." in the menu "Tools" and use the tab "Session calibration". Before you put the fixture on the mat, push "Lock ball gate (fixture on mat)" ([section 14.6](../software/docs/calibration-fixture-spec.md#146-is-a-fixture-in-the-image)). Move, point or remove the fixture only when the strobe is not armed.
 
@@ -414,31 +429,43 @@ Arm the strobe with R first, then push "Run session calibration". Step 4 of the 
 **Result:** the status is `ok` or `warning`, and the distance is between 0.5 m and 0.7 m. After you remove the fixture and arm again, the calibration state ends.\
 **Status:** **not measured**.
 
-### 10.6 Adjust the trigger
-
-The radar detection of firmware 0.6.1 is a placeholder and does not find a club. Thus the microphone must start the shot, and the images show the ball only. Adjust the gain (J9) and the threshold (RV1) until each impact gives one trigger ([critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club), step 2). [Specifications, section 3.5](../hardware/docs/specifications.md#35-impact-trigger) gives the range of each gain. The repository gives no procedure and no start position of RV1. Disconnect the USB-C power supply before you move the shunt of J9.
-
-**Result:** each impact gives one shot, and the usual sounds of the room give none.\
-**Status:** **not measured**.
-
 ### 10.7 Hit the ball
 
-1. For the first shot, put the ball on the tee before you arm. Then your hands and your head are not near the emitters during the watch flashes ([safety, section 2.3](safety.md#23-watch-flashes)).
-2. Go away from the unit and push R. The lamp IR ON blinks: this is normal. A continuous light is a fault.
-3. Wait until the app shows "TEE READY" ([capture app design, section 18.2](../software/docs/capture-app-design.md#182-all-cameras-together)). Before this, the firmware ignores the impact.
-4. Hit the ball.
+The radar detection of firmware 0.6.1 is a placeholder and does not find a club. Thus the microphone must start the shot, and the images show the ball only.
+
+1. Set `radar_enable` to 0 in the tab "Controller" of the settings window. With the default value 1, a radar signal can also start a shot. The firmware does not keep its settings after a restart ([settings](../software/firmware/README.md#settings)). Examine the value again after each restart of the controller.
+2. For the first shot, put the ball on the tee before you arm. Then your hands and your head are not near the emitters during the watch flashes ([safety, section 2.3](safety.md#23-watch-flashes)).
+3. Go away from the unit and push R. The lamp IR ON blinks: this is normal. A continuous light is a fault.
+4. Wait until the app shows "TEE READY" ([capture app design, section 18.2](../software/docs/capture-app-design.md#182-all-cameras-together)). Before this, the firmware ignores the impact.
+5. Hit the ball. If the impact gives no shot, do step 10.8.
 
 **Result:** the verdict bar shows PASS, each camera shows an image of the ball after the impact, and the shot data row shows values. OpenGolfSim plays the shot.\
 **Status:** **not measured**. The analysis was not examined on a real shot ([README, status](../README.md#status)).
 
-### 10.8 Read the result with care
+### 10.8 Adjust the trigger
+
+**WARNING: J9 AND RV1 ARE ON THE FRONT OF THE BOARD, NEAR THE EMITTERS. DO NOT TOUCH THEM WHILE THE USB-C POWER SUPPLY IS CONNECTED.**
+
+Do this step if an impact gives no shot, or if a different sound starts a shot. Keep `radar_enable` at 0.
+
+1. Push Esc. Disconnect the USB-C power supply. Wait 30 seconds and measure TP1 ([safety, section 3](safety.md#3-electrical-energy)).
+2. Change the gain (J9) or the threshold (RV1). [Specifications, section 3.5](../hardware/docs/specifications.md#35-impact-trigger) gives the range of each gain. Start with no shunt on J9 ([README of revision N, "Onboard microphone"](../hardware/timing-strobe-board/archive/rev-N/README-rev-N.md#onboard-microphone)).
+3. Connect the USB-C power supply. Hit a ball as in step 10.7.
+4. Do items 1 to 3 again until each impact gives one trigger ([critical path, section 7](critical-path.md#7-stage-3-reliable-images-of-the-ball-and-the-club), step 2).
+
+The repository gives no procedure and no start position for RV1. It does not tell if the adjustment needs power.
+
+**Result:** each impact gives one shot, and the usual sounds of the room give none.\
+**Status:** **not measured**.
+
+### 10.9 Read the result with care
 
 The live analysis does not use your camera calibration or your session calibration at this time. It uses the lens of the unit of the owner and one camera. Thus the values are "estimated", and the horizontal launch angle goes to OpenGolfSim as 0 ([live analysis](../software/host/README.md#live-analysis-issue-90)). To use your calibrations, end the session and do the command `uv run flopshot-analyse <session folder>` ([analysis of a recorded session](../software/host/README.md#analysis-of-a-recorded-session-flopshot-analyse)).
 
 **Result:** the shot browser shows the new result of each record.\
 **Status:** examined only on synthetic images. With real shots: **not measured**.
 
-### 10.9 Stop
+### 10.10 Stop
 
 Push Esc. End the session and wait until the window closes. Disconnect the USB-C power supply. Install the shunt on J10 pins 1-2 (SAFE) before you work on the unit.
 
