@@ -37,7 +37,7 @@ from flopshot.output import (
     shotvalues,
 )
 from flopshot.output.integration import live_reason
-from flopshot.output.opengolfsim import MIN_MESSAGE_GAP_S
+from flopshot.output.opengolfsim import MIN_MESSAGE_GAP_S, SendKind, SendResult
 from flopshot.output.shotvalues import ValueRules, decide_shot
 from flopshot.runner import cli as runner_cli
 from flopshot.sim import settings as sim_settings
@@ -585,6 +585,88 @@ def test_a_test_shot_that_is_not_sent_gives_its_reason_and_no_last_sent_shot() -
         bridge.close()
 
 
+@pytest.mark.parametrize(
+    ("result", "level", "message", "state", "connected"),
+    [
+        (
+            SendResult(SendKind.SENT, "sent: shot echoed", "shot echoed"),
+            "info",
+            "OpenGolfSim: sent: shot echoed.",
+            "sent",
+            True,
+        ),
+        # A refusal: the connection stays, whatever the text of OpenGolfSim says.
+        (
+            SendResult(SendKind.REFUSED, "send failed: Bad shot (not sent), output closed"),
+            "warning",
+            "OpenGolfSim: send failed: Bad shot (not sent), output closed.",
+            "error",
+            True,
+        ),
+        # A refusal is not a sent shot, also when its text starts with "sent".
+        (
+            SendResult(SendKind.REFUSED, "sent shot refused"),
+            "warning",
+            "OpenGolfSim: sent shot refused.",
+            "error",
+            True,
+        ),
+        (
+            SendResult(SendKind.FAILED, "send failed: OpenGolfSim returned invalid JSON"),
+            "warning",
+            "OpenGolfSim: send failed: OpenGolfSim returned invalid JSON.",
+            "error",
+            True,
+        ),
+        (
+            SendResult(SendKind.NOT_SENT, "send failed (not sent): timed out"),
+            "warning",
+            "OpenGolfSim: send failed (not sent): timed out.",
+            "error",
+            False,
+        ),
+        (
+            SendResult(SendKind.CLOSED, "send failed (not sent): output closed"),
+            "info",
+            "OpenGolfSim: send failed (not sent): output closed.",
+            "error",
+            False,
+        ),
+        (
+            SendResult(SendKind.DROPPED, "send warning: queue full, dropped oldest queued shot"),
+            "warning",
+            "OpenGolfSim: send warning: queue full, dropped oldest queued shot (not sent).",
+            "connected",
+            True,
+        ),
+    ],
+    ids=lambda value: value.kind.value if isinstance(value, SendResult) else None,
+)
+def test_the_bridge_reads_the_kind_of_the_result(
+    result: SendResult, level: str, message: str, state: str, connected: bool
+) -> None:
+    msgs: list[tuple[str, str]] = []
+    outputs = _FakeOutputs()
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, port=free_port()),
+        on_message=lambda lvl, text: msgs.append((lvl, text)),
+        output_factory=outputs,
+    )
+    try:
+        outputs.fake.report("connected")
+        assert bridge.send_test_shot(OpenGolfSimShot(150.0, 12.5)) is True
+        outputs.fake.deliver(result)
+        snap = bridge.snapshot()
+        assert msgs[-1] == (level, message)
+        assert (snap.state, snap.connected) == (state, connected)
+        assert snap.text == message
+        assert snap.last_error == (message if state == "error" else None)
+        assert snap.last_test_shot is not None and snap.last_test_shot.result == result
+        assert snap.last_sent_shot == (snap.last_test_shot if result.sent else None)
+    finally:
+        bridge.close()
+
+
 def test_a_record_without_analysis_and_a_failed_check_are_told_but_a_label_is_quiet(
     tmp_path: Path,
 ) -> None:
@@ -1085,6 +1167,11 @@ class _FakeOutput(OpenGolfSimOutput):
         self._report = kwargs["on_status"]
         self.tokens: list[object] = []
 
+    def deliver(self, result: SendResult) -> None:
+        """The result of the oldest submitted shot, as the worker gives it."""
+        assert self.on_shot_status is not None
+        self.on_shot_status(self.tokens.pop(0), result)
+
     def report(self, text: str) -> None:
         """A connection status of the output, as its worker gives it."""
         self._report(text)
@@ -1251,6 +1338,20 @@ def test_the_last_status_has_the_no_outcome_line_as_its_last_error() -> None:
     assert msgs == [("warning", _no_outcome_line(7))]
     assert snaps[-1].state == "closed"
     assert snaps[-1].last_error == _no_outcome_line(7)
+
+
+def test_a_test_shot_without_an_outcome_at_the_close_has_the_kind_failed() -> None:
+    """The shot is possibly in OpenGolfSim: the kind is not ``NOT_SENT``."""
+    outputs = _FakeOutputs(close_result=False)  # the worker did not end in time
+    bridge, snaps, _msgs = _fake_bridge(outputs)
+    assert bridge.send_test_shot(OpenGolfSimShot(150.0, 12.5)) is True
+    assert bridge.close() is False
+    last = snaps[-1].last_test_shot
+    assert last is not None
+    assert last.result == SendResult(
+        SendKind.FAILED, "no outcome: the send did not end before the output closed (0.5 s)"
+    )
+    assert snaps[-1].last_sent_shot is None
 
 
 def test_the_bridge_is_closed_also_when_the_stop_of_the_output_raises() -> None:

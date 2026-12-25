@@ -477,12 +477,14 @@ def exact_result(
     *,
     rotation: dict[str, int] | None = None,
     created_utc: str = "2026-12-12T00:00:00.000000Z",
+    devices: Any = None,
 ) -> Any:
     """A camera calibration file (``CalibrationResult``, status "ok", provisional optics) with
     the exact values of a ``CameraCalibration`` (for example
     ``flopshot.synth.calibration.synthetic_camera_calibration``), for the tests of the store,
     the core and the analysis. The quality numbers are 0; ``settings.source`` tells that the
-    values are synthetic. The identifier is that of its content (``with_identifier``)."""
+    values are synthetic. The identifier is that of its content (``with_identifier``).
+    ``devices``: the identity of each camera (None: no such field, as an old file)."""
     from flopshot.calibration.result import CalibrationResult, LensResult, Optics, StereoResult
 
     cams = {
@@ -529,6 +531,7 @@ def exact_result(
         baseline_check=None,
         settings={"source": f"synthetic exact values of {calibration.calibration_id}"},
         created_utc=created_utc,
+        devices=devices,
     ).with_identifier()
 
 

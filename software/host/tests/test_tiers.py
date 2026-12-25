@@ -56,6 +56,22 @@ def test_a_file_out_of_the_app_that_a_test_reads_selects_that_test(
     assert files == sorted(tiers.readers_of(changed) or ())
 
 
+def test_a_detector_selects_each_test_file_that_compiles_it(all_files: list[str]) -> None:
+    """The test files that load ``flopshot.radarbench.replay`` themselves compile the C code (the
+    path is in that module, thus the check of the paths does not find it)."""
+    compiles = {
+        name
+        for name in all_files
+        if name.startswith("test_radarbench_")
+        and "from flopshot.radarbench.replay import"
+        in (tiers.TESTS / name).read_text(encoding="utf-8")
+    }
+    assert "test_radarbench_v1.py" in compiles
+    for path in ("main/radar_det_v1.c", "main/radar_detector.h", "test/radar_replay.c"):
+        files, _ = tiers.select(["software/firmware/" + path])
+        assert compiles <= set(files), path
+
+
 def test_the_workflow_starts_for_each_file_that_a_test_reads() -> None:
     path = tiers.REPO / ".github" / "workflows" / "host.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
