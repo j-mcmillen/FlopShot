@@ -37,6 +37,11 @@ use it):
     image in camera B.
 ``two-images``
     The club head, and only 2 flashes after the impact (the other flashes before it).
+``full-scene``
+    The scene of a real full swing (issue #416): the club head with the shaft, the legs and the
+    shoes of the player behind the flight of the ball, and the background, in each shot record.
+    The unit is at the usual position of the profile, and the flashes are those of a full swing.
+    The benchmark of Vision 4 uses it with the profile ``measured``.
 
 The spin sets of Vision 8 (``SPIN_SETS``, task V8-T4, issue #105) are not in ``SETS``: the
 benchmark of Vision 8 (``flopshot.benchmark.vision8``) makes them, and the manifest of the
@@ -67,7 +72,8 @@ from flopshot.synth.sets.clubs import CHIP_CLUBS, CLUB_DATA, CLUB_GROUPS, MIXED_
 #: 0.6 m in the middle).
 DISTANCES_M: tuple[float, ...] = (0.5, 0.6, 0.7)
 #: Objects of the scene of a set (``build.scene_options``).
-OBJECTS = ("none", "club", "background", "glare", "round")
+#: ``scene``: the club, the player and the background together.
+OBJECTS = ("none", "club", "background", "glare", "round", "scene")
 #: The time from the impact to the image time of the first flash after the impact, as a window
 #: (us). The impact is ``launch_us`` for a shot without the club head, and the start of the
 #: contact phase with it (``ShotSpec.impact_us``). The upper limit None is the flash period
@@ -451,6 +457,18 @@ def _defs() -> list[SetDef]:
             "club",
             _counts(100, 1),
             _with(_swings(MIXED_CLUBS, two_after=True), objects="club"),
+        ),
+        # 72_110 and 72_111 are the seeds of the spin sets (``SPIN_SETS``).
+        SetDef(
+            "full-scene",
+            72_112,
+            "The scene of a real full swing: the club head with the shaft, the legs and the "
+            "shoes of the player behind the flight of the ball, and the background; the usual "
+            "position of the unit and all the flashes of the profile.",
+            "V4-T7 (reported); issues #414, #415 and #418",
+            "scene",
+            _counts(100, 2),
+            _with(_swings(MIXED_CLUBS), objects="scene"),
         ),
     ]
     return out

@@ -312,7 +312,7 @@ def test_the_manifest_has_the_sessions_of_the_measured_profiles() -> None:
     manifest = load_manifest()
     base = manifest_base()
     for name in MEASURED:
-        for size, count in (("ci", 42), ("full", 96)):
+        for size, count in (("ci", 45), ("full", 99)):
             todo = jobs(profiles=[name], size=size)
             assert len(todo) == count
             for job in todo:

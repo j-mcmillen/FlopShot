@@ -45,8 +45,8 @@ from flopshot.synth.sets.profiles import (
     unit,
 )
 
-#: The sets of the issue bullets (each bullet is one set or more).
-ISSUE_SETS = {
+#: The sets of the bullets of issue #72 (each bullet is one set or more).
+FIRST_SETS = {
     "full-driver",
     "full-woods",
     "full-hybrids",
@@ -62,6 +62,8 @@ ISSUE_SETS = {
     "club-cover",
     "two-images",
 }
+#: All the sets: also the set of issue #416 (``tests/test_synth_sets_full_scene.py``).
+ISSUE_SETS = FIRST_SETS | {"full-scene"}
 
 
 @pytest.fixture(scope="module")
@@ -184,7 +186,8 @@ def test_the_spec_hashes_are_the_hashes_of_the_manifest() -> None:
 FIRST_PROFILES = ("default", "study", "study-7")
 #: SHA-256 of ``canonical`` of the entry ``profiles`` of the manifest for ``FIRST_PROFILES``,
 #: and of the spec hash of each of their sessions (414 sessions, the sizes ``full`` and
-#: ``ci``), from the manifest of ``main`` at commit 8e52878 (13 December 2026).
+#: ``ci``, of the sets ``FIRST_SETS``), from the manifest of ``main`` at commit 8e52878
+#: (13 December 2026).
 FIRST_PROFILES_JSON_SHA256 = "05573c70aa44f97b28badd338ba8ab17e475f82ad26c78eb732ce7dd551a59ce"
 FIRST_PROFILES_SPECS_SHA256 = "e6be78f1decd26c5da5a111a57f66168f7fa046f4d519981d6b1a8c2c9aac005"
 
@@ -213,8 +216,9 @@ def test_the_first_three_profiles_do_not_change() -> None:
             "note",
         ]
     specs = {}
+    sets = [name for name in SETS if name in FIRST_SETS]
     for size in plans.SIZES:
-        for job in jobs(profiles=list(FIRST_PROFILES), size=size):
+        for job in jobs(sets=sets, profiles=list(FIRST_PROFILES), size=size):
             # The seed: the seed of the set, then the index of the profile, of the distance
             # and of the session.
             index = FIRST_PROFILES.index(job.profile)
