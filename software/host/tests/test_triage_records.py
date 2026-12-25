@@ -352,6 +352,8 @@ def test_an_analysis_that_stopped_with_an_error(session):
     assert "someone" not in repr(r)
     assert states(r)[m.BALL_FOUND] == m.PASS  # from the capture checks
     assert states(r)[m.ASSOCIATION] == states(r)[m.CALIBRATION] == m.NOT_KNOWN
+    # The counts of 0 in this file are no measurement: not known, not "0 ball images".
+    assert {(c.ball_images, c.club_images) for c in r.cameras.values()} == {(None, None)}
 
 
 def test_no_camera_calibration_is_the_cause_of_one_camera(session):

@@ -19,12 +19,14 @@ from flopshot.triage.model import (
     CONDITION_IDS,
     FAIL,
     NOT_KNOWN,
+    OUTPUT,
     PASS,
     AnalysisFacts,
     CameraFacts,
     Condition,
     RecordTriage,
     SessionTriage,
+    StepResult,
     Times,
     ValueFacts,
 )
@@ -642,6 +644,17 @@ def test_52_a_shot_that_did_not_show(bad: RecordTriage) -> None:
 def test_52_a_refused_result_is_not_a_fail() -> None:
     refused = shot(30, analysis=analysis(output_error="no spin: select a club"))
     c = one("5.2", session(shots(60, {30: refused})))
+    assert (c.state, c.value) == (NOT_KNOWN, "30 of 50 accepted by the output")
+    assert "refuses 1 live result" in c.text
+
+
+def test_51_and_52_a_record_that_the_output_refuses() -> None:
+    """The output accepts the values, but not the record: only the step "output" tells it."""
+    refused = shot(30, steps=(StepResult(OUTPUT, FAIL, "The output does not send the record."),))
+    assert refused.analysis is not None and refused.analysis.output_error is None
+    s = session(shots(60, {30: refused}))
+    assert one("5.1", s).value == "59 of 60 accepted by the output"
+    c = one("5.2", s)
     assert (c.state, c.value) == (NOT_KNOWN, "30 of 50 accepted by the output")
     assert "refuses 1 live result" in c.text
 

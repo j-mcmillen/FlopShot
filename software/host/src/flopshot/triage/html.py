@@ -429,8 +429,10 @@ def _thumb(thumb: Thumb) -> str:
     else:
         image = '<div class="noimage">No image</div>'
     note = f" {_t(', '.join(facts))}." if facts else ""
+    # The style has the width of the default small image: a larger one gets its own width.
+    width = f' style="width:{int(thumb.width)}px"' if thumb.width > 320 else ""
     return (
-        f"<figure>{image}<figcaption><strong>{_t(name)}</strong> ({_t(thumb.file)}). "
+        f"<figure{width}>{image}<figcaption><strong>{_t(name)}</strong> ({_t(thumb.file)}). "
         f"{_t(thumb.text)}{note}</figcaption></figure>"
     )
 

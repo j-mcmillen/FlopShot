@@ -344,6 +344,8 @@ def _camera(cam: str, record: ShotRecord, times: m.Times, data: Mapping[str, Any
     found = _map(_map(data.get("cameras")).get(cam))
     circle = _map(_map(_map(data.get("ball_at_rest")).get("cameras")).get(cam))
     xyr = [_num(circle.get(k)) for k in ("x", "y", "r")]
+    # Without a frame, the counts of 0 are no measurement (``analysis.result.failed_json``).
+    examined = bool(found.get("frames"))
     text = _text(found.get("text"))
     if not text and rec is not None:
         problems = [p for (c, _), p in record.frame_problems.items() if c == cam]
@@ -355,8 +357,8 @@ def _camera(cam: str, record: ShotRecord, times: m.Times, data: Mapping[str, Any
         frames_ok=len(good),
         frame_files=tuple(f.file for f in good if f.file),
         flash_us=tuple(t for f in frames for t in _ints(f.flash_us)),
-        ball_images=_int(found.get("ball_images")),
-        club_images=_int(found.get("club_images")),
+        ball_images=_int(found.get("ball_images")) if examined else None,
+        club_images=_int(found.get("club_images")) if examined else None,
         text=text,
         rest_circle=None if None in xyr else (xyr[0], xyr[1], xyr[2]),  # type: ignore[arg-type]
     )
@@ -515,8 +517,6 @@ class _ShotJudge(_Judge):
     def analysed_images(self, cam: str) -> int | None:
         """The ball images that the analysis found, or None if it examined no frame."""
         if self.analysis is None or self.stopped:
-            return None
-        if not _map(_map(self.data.get("cameras")).get(cam)).get("frames"):
             return None
         return self.cameras[cam].ball_images
 

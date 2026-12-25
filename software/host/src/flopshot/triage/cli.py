@@ -91,6 +91,8 @@ def _thumbs(
     """The small images by record number. If two records have one number: of the first one."""
     wanted: dict[int, m.RecordTriage] = {}
     for r in session.records:
+        if r.kind != names.SHOT:  # a missed-shot record has no images
+            continue
         if images == IMAGES_ALL or (images == IMAGES_FAILED and not r.ok):
             wanted.setdefault(r.number, r)
     out: dict[int, tuple[m.Thumb, ...]] = {}

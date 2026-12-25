@@ -79,9 +79,11 @@ The lines
 - 4.6: ``duration_ms`` less than 2000 for the live results with shot data. ``duration_ms`` is
   only a part of the time to the shot data (capture app design section 7.1).
 - 5.1 and 5.2: no file tells what was sent (section 12.2, issue #425): no ``PASS``. The value
-  counts the live results that the output accepts. 5.2 is a ``FAIL`` if no 50 attempts in a row
-  are possible without a shot that certainly did not show: a missed-shot record, or a live result
-  "failed" (it is never sent, OpenGolfSim output document section 4.1). A result that the output
+  counts the live results that the output accepts, of the records that it accepts (a record with
+  a failed capture check is not sent: ``integration.is_eligible_record``, the step "output").
+  5.2 is a ``FAIL`` if no 50 attempts in a row are possible without a shot that certainly did not
+  show: a missed-shot record, or a live result "failed" (it is never sent, OpenGolfSim output
+  document section 4.1). A result that the output
   refuses for another cause is not known: it depends on the output settings of the app.
 """
 
@@ -99,6 +101,7 @@ from flopshot.triage.model import (
     CONDITION_IDS,
     FAIL,
     NOT_KNOWN,
+    OUTPUT,
     PASS,
     AnalysisFacts,
     Condition,
@@ -838,6 +841,12 @@ def _c46(sessions: Sequence[SessionTriage]) -> _Outcome:
 NO_SEND_RECORD = "No file tells what was sent to OpenGolfSim or what it showed (issue #425)."
 
 
+def _refused(a: AnalysisFacts, r: RecordTriage) -> bool:
+    """The output refuses the result, or the record with values that it accepts (for example a
+    failed capture check): only the step "output" has the second one."""
+    return a.output_error is not None or r.step(OUTPUT).state == FAIL
+
+
 def _accepted(r: RecordTriage) -> bool:
     """The record has a live result that the OpenGolfSim output accepts."""
     a = r.analysis
@@ -846,7 +855,7 @@ def _accepted(r: RecordTriage) -> bool:
         and a.origin == "live"
         and a.result != "failed"
         and a.output_known
-        and a.output_error is None
+        and not _refused(a, r)
     )
 
 
@@ -891,9 +900,7 @@ def _c52(sessions: Sequence[SessionTriage]) -> _Outcome:
         )
     texts.append(_few_text(len(items), OUTPUT_ROW, "attempts in a row"))
     refused = sum(
-        r.analysis is not None
-        and r.analysis.origin == "live"
-        and r.analysis.output_error is not None
+        r.analysis is not None and r.analysis.origin == "live" and _refused(r.analysis, r)
         for r in (i.record for i in items)
     )
     if refused:
