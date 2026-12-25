@@ -54,7 +54,8 @@ fit            F ``analysis_error``, ``result_failed``, the flags below, ``value
                ``flag:few_ball_images`` when too few ball positions explain such a value.
 calibration    F the flags below, ``calibration_id``, ``session_calibration_id``.
 output         F ``output:<reason>`` (the rule of the values, ``shotvalues.REFUSE_*``),
-               ``output:record`` (``is_eligible_record`` refuses the record).
+               ``output:record`` (``is_eligible_record`` refuses the record),
+               ``output:practice_swing`` (``practice_swing_reason``: the ball did not move).
 =============  ==================================================================================
 
 - The bad-capture report is a fail of "ball found": its meaning is "the record is not usable,
@@ -79,7 +80,10 @@ output         F ``output:<reason>`` (the rule of the values, ``shotvalues.REFUS
   it refuses the name ``truth.json``.
 - The output uses the default options of the live output (``OpenGolfSimConfig``), but accepts
   each known origin: a result of the replay tool shows what the output does with these values
-  (OpenGolfSim document, section 8.1). A manual trigger is not a reason here.
+  (OpenGolfSim document, section 8.1). A manual trigger is not a reason here. A failed capture
+  check alone is not a cause of the step "output" (issue #432): it is a cause of its own step.
+  The sequence is that of the live output: a record or a result that is refused for another
+  reason is not examined for a practice swing.
 
 Quality flags
 -------------
@@ -149,7 +153,12 @@ from flopshot.core.checks import check_detection_before_impact, is_real_shot
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.core.counts import SessionCounter
 from flopshot.dataset.comparison import _best, shot_row, sound_delay_us
-from flopshot.output.integration import OpenGolfSimConfig, is_eligible_record, live_reason
+from flopshot.output.integration import (
+    OpenGolfSimConfig,
+    is_eligible_record,
+    live_reason,
+    practice_swing_reason,
+)
 from flopshot.output.shotvalues import ShotDecision, ValueRules, decide_shot
 from flopshot.storage import names
 from flopshot.storage.model import MissedRecord, ShotRecord
@@ -937,6 +946,7 @@ class _ShotJudge(_Judge):
             self.passed[m.FIT] = "The ball speed and the vertical launch angle are measured."
 
     def output(self) -> None:
+        """The gate of the live output: the record, the values, then the practice swing rule."""
         a, d = self.analysis, self.decision
         if a is None or d is None:
             return
@@ -948,6 +958,9 @@ class _ShotJudge(_Judge):
         if not ok:
             text = f"The live output does not send the record: {reason}."
             self.add(m.OUTPUT, _FAIL, "output:record", text, "output", reason)
+        elif d.sent and (swing := practice_swing_reason(self.record, d)) is not None:
+            text = f"The live output does not send the record: {swing}."
+            self.add(m.OUTPUT, _FAIL, "output:practice_swing", text, "output", swing)
         self.passed[m.OUTPUT] = "The OpenGolfSim output accepts the result."
 
 

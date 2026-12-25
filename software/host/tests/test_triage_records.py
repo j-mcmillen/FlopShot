@@ -177,11 +177,13 @@ def test_a_missing_frame(session):
 
 
 def test_a_missing_frame_explains_a_result_from_one_camera(session):
+    """Camera A saw the ball in flight: the live output sends the shot of one camera."""
     record = tr.good_shot(session, analysis=False)
     tr.lose_frame(record, "b")
     rig.add_analysis(record, **rig.ONE_CAMERA_RESULT)
     r = one(session)
-    assert r.first_failed == m.FRAMES and fails(r) == ["check:frame_b", "output:record"]
+    assert r.first_failed == m.FRAMES and fails(r) == ["check:frame_b"]
+    assert states(r)[m.OUTPUT] == m.PASS
     assert states(r)[m.ASSOCIATION] == m.NOT_KNOWN and states(r)[m.FIT] == m.PASS
     assert "flag:one_camera" in warnings(r)
 
@@ -288,9 +290,61 @@ def test_the_analysis_finds_a_ball_that_the_check_does_not_find(session):
     tr.good_shot(session, failed=("ball_seen_a",))
     r = one(session)
     assert states(r)[m.BALL_FOUND] == m.PASS and "check:ball_seen_a" in warnings(r)
-    # The live output uses the check, thus it does not send the shot.
-    assert r.first_failed == m.OUTPUT and fails(r) == ["output:record"]
-    assert r.analysis.output_error is None
+    # A failed check does not stop the send: the result shows the ball with certainty.
+    assert r.ok and fails(r) == [] and states(r)[m.OUTPUT] == m.PASS
+
+
+def test_the_output_accepts_a_good_result_without_the_radar_record(session):
+    tr.good_shot(session, failed=("radar_data",))
+    r = one(session)
+    assert r.verdict == "fail"
+    assert r.first_failed == m.FRAMES and fails(r) == ["check:radar_data"]
+    assert states(r)[m.OUTPUT] == m.PASS
+    assert evaluate(triage_session(session))[-2].value == "1 of 1 accepted by the output"
+
+
+BALL_SEEN = ("ball_seen_a", "ball_seen_b")
+
+
+def few_positions() -> dict:
+    return tr.quality(tr.flag("few_ball_images", value=2, text="The fit uses 2 ball positions."))
+
+
+def test_a_practice_swing_is_not_sent(session):
+    """The analysis took parts of the club for ball images: only the step "output" fails."""
+    record = tr.good_shot(session, analysis=False, failed=BALL_SEEN)
+    tr.add_result(record, quality=few_positions())
+    r = one(session)
+    assert r.first_failed == m.OUTPUT and fails(r) == ["output:practice_swing"]
+    assert r.step(m.OUTPUT).text == (
+        "The live output does not send the record: practice swing: the ball did not move "
+        "(no ball image in camera A or B; analysis flags: few_ball_images)."
+    )
+    assert r.analysis.output_error is None  # the values alone are good
+    assert evaluate(triage_session(session))[-2].value == "0 of 1 accepted by the output"
+
+
+def test_a_practice_swing_with_the_ball_images_of_one_camera(session):
+    record = tr.good_shot(session, analysis=False, failed=BALL_SEEN)
+    rig.add_analysis(record, **rig.ONE_CAMERA_RESULT)
+    r = one(session)
+    assert states(r)[m.BALL_FOUND] == m.FAIL  # camera B: the earlier step stays the first
+    assert r.first_failed != m.OUTPUT and fails(r)[-1] == "output:practice_swing"
+
+
+def test_a_record_that_is_not_a_practice_swing(session):
+    """The two parts of the rule are necessary, and another reason of the output comes first."""
+    tr.good_shot(session, 1, failed=BALL_SEEN)  # no flag: the result shows the ball
+    one_check = tr.good_shot(session, 2, analysis=False, failed=BALL_SEEN[:1])
+    tr.add_result(one_check, quality=few_positions())
+    failed = tr.good_shot(session, 3, analysis=False, failed=BALL_SEEN)
+    tr.add_result(failed, result="failed", quality=few_positions())
+    label = tr.good_shot(session, 4, analysis=False, failed=BALL_SEEN, bad_capture=True)
+    tr.add_result(label, quality=few_positions())
+    codes = [
+        [c for c in fails(r) if c.startswith("output:")] for r in triage_session(session).records
+    ]
+    assert codes == [[], [], ["output:failed"], ["output:record"]]
 
 
 def test_the_check_sees_objects_that_are_not_the_ball(session):
@@ -762,7 +816,6 @@ def test_two_faults_give_the_earlier_step(session):
         "flag:fit_rejected",
         "flag:unit_moved",
         "output:failed",
-        "output:record",
         "flag:level_not_confirmed",
     ]
 

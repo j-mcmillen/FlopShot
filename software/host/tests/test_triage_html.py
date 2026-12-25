@@ -334,7 +334,7 @@ def test_the_causes_are_ranked() -> None:
 
 
 def test_a_frequent_effect_comes_after_the_causes() -> None:
-    """The output refuses each record that has another fault: it is not the first cause."""
+    """The output refuses the two records because of another fault: it is not the first cause."""
     effect = _cause("output", "c:output")
     records = [
         _record(1, "exposure", causes=(_cause("exposure", "c:exposure"), effect)),
@@ -344,8 +344,9 @@ def test_a_frequent_effect_comes_after_the_causes() -> None:
     assert re.findall(r"text of (c:\w+)", table) == ["c:exposure", "c:fit", "c:output"]
 
 
-def test_the_output_accepts_the_values_but_not_the_record() -> None:
-    cause = replace(_cause("output", "output:record"), text="The output does not send the record.")
+@pytest.mark.parametrize("code", ["output:record", "output:practice_swing"])
+def test_the_output_accepts_the_values_but_not_the_record(code: str) -> None:
+    cause = replace(_cause("output", code), text="The output does not send the record.")
     text = _one(_record(1, "output", causes=(cause,))).text()
     assert "accepts the values. The output does not send the record." in text
 

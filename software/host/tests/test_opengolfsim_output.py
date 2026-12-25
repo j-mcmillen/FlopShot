@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import socket
 import struct
@@ -13,6 +14,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from ogs_server import Answer, SimOpenGolfSim
 
 from flopshot.output import cli as opengolfsim_cli
 from flopshot.output.opengolfsim import (
@@ -1074,3 +1076,64 @@ def test_import_flopshot_output_and_the_test_command_stay_light() -> None:
         "assert 'OpenGolfSimBridge' in dir(o)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+# The two tests below use the shared simulated server (tests/ogs_server.py, issue #425).
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+@pytest.mark.parametrize("code", [200, 400])
+def test_the_texts_of_opengolfsim_are_clean_and_not_long(persistent: bool, code: int) -> None:
+    """Half of a surrogate pair is correct JSON, but UTF-8 cannot write it."""
+    results: list[SendResult] = []
+    with SimOpenGolfSim() as server:
+        for text in ("bad \ud800", "x" * 5000):
+            line = json.dumps({"Code": code, "Message": text}).encode() + b"\n"
+            server.on_shot(Answer(line), count=1)
+        out = OpenGolfSimOutput(
+            server.host,
+            server.port,
+            persistent=persistent,
+            on_shot_status=lambda _token, result: results.append(result),
+        )
+        try:
+            for _ in range(2):
+                out.submit(OpenGolfSimShot(100, 10))
+            assert out.flush(10.0)
+        finally:
+            out.close()
+    first, second = results
+    if code == 200:
+        assert (first.answer, first.text) == ("bad ?", "sent: bad ?")
+        assert second.answer == "x" * 197 + "..."
+    else:
+        assert first.text == "send failed: bad ?"
+        assert second.text == "send failed: " + "x" * 197 + "..."
+
+
+def test_a_device_status_goes_only_when_it_is_not_the_last_one_on_the_connection() -> None:
+    with SimOpenGolfSim() as server:
+        out = OpenGolfSimOutput(
+            server.host,
+            server.port,
+            persistent=True,
+            reconnect_s=0.05,
+            initial_device_status="busy",
+        )
+        out.start()
+        try:
+            server.wait_device("busy")
+            for _ in range(200):  # the worker is slower: it sees "busy" again
+                out.set_device_status("ready")
+                out.set_device_status("busy")
+            out.submit(OpenGolfSimShot(100, 10))
+            assert out.flush(10.0)
+            statuses = server.device_statuses()
+            assert all(a != b for a, b in itertools.pairwise(statuses)), statuses
+            # After a new connect the status goes again, also when it did not change.
+            count = len(statuses)
+            server.close_connections()
+            server.wait_for(lambda: len(server.device_statuses()) > count, "status")
+            assert server.device_statuses()[-1] == "busy"
+        finally:
+            out.close()
