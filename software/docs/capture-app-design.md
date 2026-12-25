@@ -724,7 +724,7 @@ The tabs of the settings window:
   - "Send the last shot again" (issue #425), with the number and the send state of the last shot record. The menu "Connection" has the same action after "OpenGolfSim...". It sends `SendOpenGolfSimAgain`; a question comes first when OpenGolfSim has the shot or possibly has it ([OpenGolfSim shot output](opengolfsim-output.md), section 12.2).
   - The rpm field applies a typed number on Enter, on the loss of the focus or with the arrows, not each part of it. A bad port gives "The port is a number from 1 to 65535." (ASCII digits only).
 
-  The output belongs to the core of a session. The main window keeps the settings and the wish of the user for the run of the app (`OpenGolfSimControl`): when a session starts and the user turned the output on, the app sends `SetOpenGolfSim` again. Without a session the tab shows "NO SESSION". At each start of the app the output is off. Only the option `--opengolfsim` of `flopshot` turns it on at the start (the tab shows it as on). The preference store keeps the host, the port and the switches (when the user pushes Connect or changes a switch). It never keeps the host and the port of `--opengolfsim-host` and `--opengolfsim-port`: the app uses them for this run only. With `--opengolfsim` and a host that is not this computer (of the option or of the store), the main window gives a warning in its message area.
+  The output belongs to the core of a session. The main window keeps the settings and the wish of the user for the run of the app (`OpenGolfSimControl`): when a session starts and the user turned the output on, the app sends `SetOpenGolfSim` again (with the modes of issue #140: only for a session in OpenGolfSim mode, section 10.3). Without a session the tab shows "NO SESSION". At each start of the app the output is off. Only the option `--opengolfsim` of `flopshot` turns it on at the start (the tab shows it as on). The preference store keeps the host, the port and the switches (when the user pushes Connect or changes a switch). It never keeps the host and the port of `--opengolfsim-host` and `--opengolfsim-port`: the app uses them for this run only. With `--opengolfsim` and a host that is not this computer (of the option or of the store), the main window gives a warning in its message area.
 
   The store never keeps "on", although issue #61 asks to save the settings. This is a safety decision: the app never connects to OpenGolfSim (and never sends a shot into its session) without an action of the user in this run, Connect or the option `--opengolfsim`.
 
@@ -809,6 +809,34 @@ The shot browser:
 - The browser does not close while an export runs or while a label change is not complete. The main window asks the browser before it closes. If the browser cannot close, the main window does not close.
 - The keys of the main window do not operate in the browser. Esc in the browser sends `stop`. The browser stays open.
 
+### 10.3 Capture mode and OpenGolfSim mode
+
+Issue #138 defines the two modes. **The storage part exists** (`settings.mode`, `settings.reference` and `reference.json`: [shot record format](shot-record-format.md), sections 5.10 and 6.1). **The code of the modes and of the reference panel comes with issue #140.** Until then, the app operates as before: it has no mode.
+
+- **Capture mode**: the app records the shots, and the user can type the reference data of each shot. The reference data is the shot data of a second launch monitor.
+- **OpenGolfSim mode**: the app records the shots and can send the shot data to OpenGolfSim.
+
+| Function | Capture mode | OpenGolfSim mode |
+| --- | --- | --- |
+| Records, labels, live analysis | Yes | Yes |
+| Reference panel (key D, or automatically after a record) | Yes | No. Key D gives a message: the panel is for capture mode only. |
+| Edit of the reference data in the shot browser | Yes | Yes. It is a change of recorded data. |
+| OpenGolfSim output | Off. The core refuses to turn it on. | As section 10.2 tells: on only after Connect or with the option `--opengolfsim` |
+
+Rules:
+
+- The mode is a setting of the session: `settings.mode` in `session.json`. The user selects it in the start-session window. The window starts with capture mode selected.
+- The option `--opengolfsim` of `flopshot` makes OpenGolfSim mode the mode of each new session of the run: the start-session window starts with this mode selected, and the user can change it. At the start of each new session in OpenGolfSim mode the app turns the output on, as before. (As before, Disconnect ends this: the output then stays off until Connect.)
+- The user can change the mode during the session, in the menu "Session" of the main window. The app writes each change to `session.json` and as a `settings` event.
+- The main window shows the mode in the session row.
+- When the mode becomes capture mode, the core turns the OpenGolfSim output off. While the mode is capture mode, the core refuses `SetOpenGolfSim` with the output on, and a message tells the reason. Thus a capture session does not send shots into a round of the simulator.
+- A session that starts in capture mode, and a change to capture mode, clear the wish "output on" of the run (section 10.2). The app then sends no `SetOpenGolfSim` with the output on. A Connect of an earlier session does not apply after that. (With the option `--opengolfsim`, the next new session in OpenGolfSim mode turns the output on again: the rule above.)
+- When the mode of an open session becomes OpenGolfSim mode, the output does not start automatically. The user pushes Connect, also if the output was on before.
+- When the app opens a session again, it uses the mode in the file, also with the option `--opengolfsim`. A session without `settings.mode` is in capture mode: the output stays off. If the user asked for the output (the option, or Connect before in this run), a message tells the reason and where to change the mode (menu "Session", "Mode"). For a session with `"opengolfsim"` in the file, the rules of a new session in OpenGolfSim mode apply.
+- The mode does not change the arm rules and the safety rules of section 9. No record is lost in one of the two modes.
+
+The settings of the reference data are also settings of the session (`settings.reference`): the device, its position, the ball type of the device, the units, the sequence of the fields, and the automatic open of the panel. Each change of the reference data goes through the queue of the storage writer (`StorageWriter.submit_reference_command`). The reference data has its own history and its own undo. "Undo the last label" of the main window does not change it. The analysis does not read it.
+
 ## 11. Keyboard
 
 The keys operate when the main window has the focus and no text field of the main window is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
@@ -820,6 +848,7 @@ Rules for Esc (safety):
 - Esc in the main window always sends `stop`. This is also true when a text field has the focus.
 - Esc in a dialog of the main window also sends `stop`. Then the dialog gets the key as usual. Example: the setup preview closes.
 - The fault window does not close with Esc. Only its button and the close button of its title bar close it, because the close tells the core that the user read the fault.
+- The reference panel (section 10.3, issue #140) does not change these rules: Esc sends `stop` also when a field of the panel has the focus.
 - The Stop button always operates.
 - Stop sends no user extension.
 - Without a session, Esc and the Stop button show "No session: the app cannot send stop."
@@ -841,6 +870,7 @@ Rules for Esc (safety):
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record |
 | Ctrl+T | Manual trigger (`trig`) |
+| D | Open the reference panel for the last record, only in capture mode (section 10.3). The code comes with issue #140. |
 
 Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes. While the connection page is open, Ctrl+C has the same effect as the button Close of the page: the cameras close and the app ends with exit status 0.
 
