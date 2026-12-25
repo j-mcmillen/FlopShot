@@ -91,6 +91,10 @@ def test_the_rule_needs_a_saturated_disc_a_saturated_mat_and_a_bad_background() 
     inside = np.hypot(xx - c.x, yy - c.y) <= c.r
     # The mat is not saturated.
     assert not classic._background_saturated(np.where(inside, image, 100), c, *limits)
+    # The saturated pixels are the next ball image (one side only), or the tee (below the ball).
+    for other in (xx > c.x, np.abs(xx - c.x) < 0.2 * c.r):
+        near = np.where(inside | other, image, 100)
+        assert not classic._background_saturated(near, c, *limits)
     # The ball is not saturated.
     assert not classic._background_saturated(np.where(inside, 200, image), c, *limits)
     # A circle outside the frame has no ring.

@@ -335,11 +335,17 @@ SATURATED_AGREE_FRACTION = 0.04
 #: a saturated disc is not used if more than ``SATURATED_RING_MAX`` of the pixels
 #: ``SATURATED_RING_IN_PX`` to ``SATURATED_RING_OUT_PX`` outside it are at 255 and the RMS of the
 #: residuals of the background is more than ``SATURATED_RING_RMS_DN`` grey levels
-#: (``_background_saturated``; vision-design.md section 7.3, step 6a).
+#: (``_background_saturated``; vision-design.md section 7.3, step 6a). The saturated pixels must be
+#: the mat, not the next ball image (on one side only) or the tee (below the ball): on each side,
+#: more than ``SATURATED_RING_SIDE_MIN`` of the ring from ``SATURATED_RING_SIDE_FROM_DEG`` to
+#: ``SATURATED_RING_SIDE_TO_DEG`` from the direction down in the image is at 255.
 SATURATED_RING_MAX = 0.15
 SATURATED_RING_IN_PX = 2.0
 SATURATED_RING_OUT_PX = 6.0
 SATURATED_RING_RMS_DN = 15.0
+SATURATED_RING_SIDE_MIN = 0.1
+SATURATED_RING_SIDE_FROM_DEG = 15.0
+SATURATED_RING_SIDE_TO_DEG = 30.0
 #: Step 7 (the same case, not so strong): above these two values, a refined circle with a saturated
 #: disc whose fit ratio is not known gets the uncertainty of the fit ratio ``FIT_RATIO_MAX`` (else
 #: it gets that of a perfect fit: 0.15 px to 0.2 px for an error of 1 px to 2.6 px).
@@ -839,8 +845,9 @@ def _background_saturated(
     image: np.ndarray, c: shading.ShadedCircle, ring_max: float, rms_dn: float
 ) -> bool:
     """Steps 6a and 7 (version 1.10.0, issue #318): the disc of ``c`` is saturated, more than
-    ``ring_max`` of the background around it too, and the background is not a plane: the RMS of its
-    residuals is more than ``rms_dn`` (``SATURATED_RING_MAX``)."""
+    ``ring_max`` of the background around it too (the mat, on the two sides of the tee), and the
+    background is not a plane: the RMS of its residuals is more than ``rms_dn``
+    (``SATURATED_RING_MAX``)."""
     if not c.outside_rms_dn > rms_dn:
         return False
     if _disc_stats(image, c.x, c.y, c.r)[1] < SATURATED_FIT_FRACTION:
@@ -851,9 +858,19 @@ def _background_saturated(
     y0, y1 = max(0, math.floor(c.y - reach)), min(h, math.ceil(c.y + reach) + 1)
     if x0 >= x1 or y0 >= y1:
         return False
-    d = np.hypot(np.arange(x0, x1)[None, :] - c.x, np.arange(y0, y1)[:, None] - c.y)
-    ring = image[y0:y1, x0:x1][(d > c.r + SATURATED_RING_IN_PX) & (d < reach)]
-    return np.count_nonzero(ring == 255) > ring_max * max(1, ring.size)
+    dx, dy = np.arange(x0, x1)[None, :] - c.x, np.arange(y0, y1)[:, None] - c.y
+    d = np.hypot(dx, dy)
+    inside = (d > c.r + SATURATED_RING_IN_PX) & (d < reach)
+    ring = image[y0:y1, x0:x1][inside] == 255
+    if not np.count_nonzero(ring) > ring_max * max(1, ring.size):
+        return False
+    # The angle from the direction down in the image: positive to the right.
+    down = np.degrees(np.arctan2(*np.broadcast_arrays(dx, dy)))[inside]
+    for side in (down, -down):
+        part = ring[(side >= SATURATED_RING_SIDE_FROM_DEG) & (side < SATURATED_RING_SIDE_TO_DEG)]
+        if not np.count_nonzero(part) > SATURATED_RING_SIDE_MIN * max(1, part.size):
+            return False
+    return True
 
 
 def _saturated_move(again: shading.ShadedCircle | None, shaded: shading.ShadedCircle) -> float:
