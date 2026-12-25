@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -140,17 +141,52 @@ def test_refused_acknowledgement_and_error_key() -> None:
             output.close()
 
 
-def _result_of_one_shot(reply: bytes | None, *, persistent: bool) -> SendResult:
+def _reset_at_close(connection: socket.socket) -> None:
+    """The close of ``connection`` resets it (``SO_LINGER`` with the time 0). The structure has
+    two ``u_short`` on Windows and two ``int`` on the other systems."""
+    linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+
+
+def _result_of_one_shot(
+    reply: bytes | None, *, persistent: bool, reset: bool = False
+) -> SendResult:
     """The one ``SendResult`` of a shot. ``reply``: the answer of the simulated OpenGolfSim to
-    the shot line (empty: it closes the connection); None: no server listens on the port."""
-    server = SimOpenGolfSim(listen=reply is not None)
-    if reply is not None:
-        server.on_shot(Answer(reply).then_close())
+    the shot line (empty: it closes the connection); None: no server listens on the port.
+    ``reset``: after the answer the server resets the connection (a listener of this test: the
+    shared simulated server does not reset a connection)."""
+    if reset:
+        assert reply is not None
+        sock, port = listener()
+        assert port != DEFAULT_PORT
+
+        def serve() -> None:
+            with sock:
+                connection, _ = sock.accept()
+                with connection, connection.makefile("rb") as lines:
+                    for line in lines:
+                        if json.loads(line)["type"] == "shot":
+                            connection.sendall(reply)
+                            _reset_at_close(connection)
+                            return
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        host = "127.0.0.1"
+
+        def close() -> None:
+            thread.join(2)
+
+    else:
+        server = SimOpenGolfSim(listen=reply is not None)
+        if reply is not None:
+            server.on_shot(Answer(reply).then_close())
+        host, port, close = server.host, server.port, server.close
     results: list[tuple[object, SendResult]] = []
     statuses: list[str] = []
     output = OpenGolfSimOutput(
-        server.host,
-        server.port,
+        host,
+        port,
         timeout_s=2.0,
         persistent=persistent,
         on_status=statuses.append,
@@ -161,7 +197,7 @@ def _result_of_one_shot(reply: bytes | None, *, persistent: bool) -> SendResult:
         assert output.flush(timeout_s=5.0) is True
     finally:
         output.close()
-        server.close()
+        close()
     ((token, result),) = results
     assert token == "shot"
     assert result.text not in statuses  # the result goes to one place only
@@ -203,6 +239,15 @@ def test_the_result_of_a_failed_connection_is_not_sent(persistent: bool) -> None
     result = _result_of_one_shot(None, persistent=persistent)
     assert result.kind is SendKind.NOT_SENT and not result.sent
     assert result.text.startswith("send failed (not sent): no answer from 127.0.0.1:")
+    assert result.answer == ""
+
+
+def test_a_reset_after_the_shot_gives_failed_in_per_shot_mode() -> None:
+    """The server resets the connection after it has the full shot line: the shot is possibly
+    in OpenGolfSim, so the kind is not ``NOT_SENT``."""
+    result = _result_of_one_shot(b"", persistent=False, reset=True)
+    assert result.kind is SendKind.FAILED
+    assert result.text.startswith("send failed: ")  # the reason is a text of the system
     assert result.answer == ""
 
 

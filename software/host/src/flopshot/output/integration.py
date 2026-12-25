@@ -10,7 +10,8 @@ reason (docs/opengolfsim-output.md, section 4).
 
 The capture checks of the record are not a gate (issue #432): the analysis examined the images,
 and the value status of the result is the gate. A failed capture check gives a note
-(``capture_check_note``) in the texts of the shot.
+(``capture_check_note``) in the texts of the shot. One exception (owner decision of 25 December
+2026): a practice swing, where the ball did not move, is not sent (``practice_swing_reason``).
 
 The bridge also gives the state objects of ``flopshot.output.sendstate`` (issue #425): the send
 state of each record, one ``SendEvent`` for each finished attempt, the device status, and the
@@ -101,6 +102,7 @@ __all__ = [
     "live_reason",
     "load_live_analysis",
     "load_live_analysis_result",
+    "practice_swing_reason",
     "shot_result_from_analysis",
 ]
 
@@ -143,6 +145,11 @@ _REASON_PREFIX = {
     SendKind.FAILED: "send failed: ",
     SendKind.DROPPED: "send warning: ",
 }
+
+#: The capture checks that tell if a camera saw the ball in flight (``practice_swing_reason``).
+BALL_SEEN_CHECKS = ("ball_seen_a", "ball_seen_b")
+#: The quality flags of a result that does not show a moved ball with certainty.
+NO_MOVED_BALL_FLAGS = ("one_camera", "few_ball_images")
 
 MessageLevel = Literal["info", "warning", "error"]
 ShotAnalyzer = Callable[[ShotRecord], "ShotResult | Mapping[str, Any] | None"]
@@ -393,27 +400,70 @@ def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[b
     return True, ""
 
 
-def failed_capture_checks(record: ShotRecord) -> tuple[str, ...]:
-    """The names of the failed capture checks of ``record``, in the order of ``checks.results``.
-
-    Each stored check whose ``pass`` is not ``True`` is in the list: the checks that are
-    required for the verdict (``required`` true, for example ``radar_data``) and the other
-    checks (for example ``ball_seen_a``, ``impact_time``). A check that is not in ``results``
-    is not in the list. Empty if all checks pass, or if the record has no checks."""
+def _check_results(record: ShotRecord) -> list[Mapping[str, Any]] | None:
+    """The usable entries of ``checks.results``; None if the record has no such list."""
     checks = record.checks
     results = checks.get("results") if isinstance(checks, Mapping) else None
     if not isinstance(results, list):
-        return ()
-    return tuple(
-        str(r.get("name")) for r in results if isinstance(r, Mapping) and r.get("pass") is not True
-    )
+        return None
+    return [r for r in results if isinstance(r, Mapping)]
+
+
+def failed_capture_checks(record: ShotRecord) -> tuple[str, ...]:
+    """The names of the failed capture checks of ``record``, in the order of ``checks.results``.
+
+    Each stored check whose ``pass`` is not ``True`` is in the list, one time: the checks that
+    are required for the verdict (``required`` true, for example ``radar_data``) and the other
+    checks (for example ``ball_seen_a``, ``impact_time``). A check that is not in ``results``
+    and an entry whose name is not a text are not in the list. Empty if all checks pass, or if
+    the record has no checks."""
+    names = (r.get("name") for r in _check_results(record) or () if r.get("pass") is not True)
+    return tuple(dict.fromkeys(n for n in names if isinstance(n, str) and n))
 
 
 def capture_check_note(record: ShotRecord) -> str | None:
     """One note with the names of all the failed capture checks of ``record``, for example
-    ``"capture check failed: radar_data, ball_seen_a"``; None if no check failed."""
+    ``"capture check failed: radar_data, ball_seen_a"``. If no failed check has a name but the
+    verdict of the checks is not ``"pass"`` (a damaged record): ``"capture verdict: fail"``.
+    None if no check failed."""
     failed = failed_capture_checks(record)
-    return f"capture check failed: {', '.join(failed)}" if failed else None
+    if failed:
+        return f"capture check failed: {', '.join(failed)}"
+    checks = record.checks
+    verdict = checks.get("verdict") if isinstance(checks, Mapping) else None
+    return None if verdict is None or verdict == "pass" else f"capture verdict: {verdict}"
+
+
+def _check_notes(record: ShotRecord) -> tuple[str, ...]:
+    """``capture_check_note`` as a tuple of notes (empty: no note)."""
+    note = capture_check_note(record)
+    return () if note is None else (note,)
+
+
+def practice_swing_reason(record: ShotRecord, decision: ShotDecision) -> str | None:
+    """The reason why ``record`` is a practice swing (the ball did not move), or None.
+
+    Owner decision of 25 December 2026: a shot is sent only if the ball moves. A record is a
+    practice swing when both are true:
+
+    - No camera saw the ball in flight: ``ball_seen_a`` and ``ball_seen_b`` do not pass. A check
+      that is not in the list ``checks.results`` did not pass. A record without that list has no
+      information about the ball: the rule does not apply to it.
+    - The result does not show a moved ball with certainty: a flag of ``NO_MOVED_BALL_FLAGS``
+      applies to the ball (``ShotDecision.ball_flags``). A ``ShotResult`` object of an analyzer
+      has no flags: the rule does not apply to it."""
+    results = _check_results(record)
+    if results is None:
+        return None
+    if any(r.get("name") in BALL_SEEN_CHECKS and r.get("pass") is True for r in results):
+        return None
+    flags = [name for name in decision.ball_flags if name in NO_MOVED_BALL_FLAGS]
+    if not flags:
+        return None
+    return (
+        "practice swing: the ball did not move (no ball image in camera A or B; "
+        f"analysis flags: {', '.join(flags)})"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -853,15 +903,17 @@ class OpenGolfSimBridge:
             return True
         number = getattr(record, "number", None)
         log.debug("opengolfsim: skip record %s (%s)", number, reason)
-        if reason not in QUIET_REASONS and isinstance(number, int):
-            self._report_not_sent(number, reason, "warning", _Attempt())
+        if reason not in QUIET_REASONS and isinstance(record, ShotRecord):
+            self._report_not_sent(
+                record.number, reason, "warning", _Attempt(), notes=_check_notes(record)
+            )
         return False
 
     def _deliver(self, decision: ShotDecision, record: ShotRecord, attempt: _Attempt) -> bool:
-        """Send the shot, or report the reason. The two texts name the failed capture checks."""
+        """Send the shot, or report the reason: a refusal of the rule of the values, then the
+        practice swing rule. The two texts name the failed capture checks."""
         record_number = record.number
-        note = capture_check_note(record)
-        check_notes = () if note is None else (note,)
+        check_notes = _check_notes(record)
         if decision.debug_notes:
             log.debug("opengolfsim: record %s: %s", record_number, "; ".join(decision.debug_notes))
         if decision.result is None:
@@ -869,6 +921,12 @@ class OpenGolfSimBridge:
             level: MessageLevel = "info" if quiet else "warning"
             self._report_not_sent(
                 record_number, live_reason(decision), level, attempt, notes=check_notes
+            )
+            return False
+        practice_swing = practice_swing_reason(record, decision)
+        if practice_swing is not None:
+            self._report_not_sent(
+                record_number, practice_swing, "warning", attempt, notes=check_notes
             )
             return False
         return self._submit_result(decision.result, record_number, check_notes, attempt)

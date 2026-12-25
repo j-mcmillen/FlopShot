@@ -37,7 +37,12 @@ from flopshot.output import (
     shot_result_from_analysis,
     shotvalues,
 )
-from flopshot.output.integration import capture_check_note, failed_capture_checks, live_reason
+from flopshot.output.integration import (
+    capture_check_note,
+    failed_capture_checks,
+    live_reason,
+    practice_swing_reason,
+)
 from flopshot.output.opengolfsim import MIN_MESSAGE_GAP_S, SendKind, SendResult
 from flopshot.output.sendstate import DeviceDecision
 from flopshot.output.shotvalues import ValueRules, decide_shot
@@ -604,6 +609,14 @@ def test_a_test_shot_that_is_not_sent_gives_its_reason_and_no_last_sent_shot() -
             "error",
             True,
         ),
+        # A refusal is not a sent shot, also when its text starts with "sent".
+        (
+            SendResult(SendKind.REFUSED, "sent shot refused"),
+            "warning",
+            "OpenGolfSim: sent shot refused.",
+            "error",
+            True,
+        ),
         (
             SendResult(SendKind.FAILED, "send failed: OpenGolfSim returned invalid JSON"),
             "warning",
@@ -710,12 +723,169 @@ def test_the_names_of_the_failed_capture_checks() -> None:
     failed = _shot_record(radar=False, ball_a=False)
     assert failed_capture_checks(failed) == ("radar_data", "ball_seen_a")
     assert capture_check_note(failed) == "capture check failed: radar_data, ball_seen_a"
-    for checks in (None, {}, {"verdict": "fail"}, {"results": None}, {"results": ["frame_a"]}):
-        damaged = dataclasses.replace(_shot_record(), checks=checks)  # type: ignore[arg-type]
-        assert failed_capture_checks(damaged) == ()
 
 
-def test_a_record_without_analysis_is_told_but_a_label_is_quiet(
+FAILED_A = {"name": "a", "pass": False}
+
+
+@pytest.mark.parametrize(
+    ("checks", "names", "note"),
+    [
+        (None, (), None),
+        (5, (), None),
+        ("x", (), None),
+        ([], (), None),
+        ({}, (), None),
+        ({"results": 5}, (), None),
+        ({"results": {"a": 1}}, (), None),
+        ({"results": (FAILED_A,)}, (), None),
+        ({"results": [{"pass": False}]}, (), None),
+        ({"results": [{"name": None, "pass": False}]}, (), None),
+        ({"results": [{"name": ["x"], "pass": False}]}, (), None),
+        ({"results": [{"name": "a"}]}, ("a",), "capture check failed: a"),
+        ({"results": [{"name": "a", "pass": 1}]}, ("a",), "capture check failed: a"),
+        ({"results": [FAILED_A] * 2}, ("a",), "capture check failed: a"),
+        ({"verdict": "fail"}, (), "capture verdict: fail"),
+        ({"verdict": "fail", "results": []}, (), "capture verdict: fail"),
+        ({"verdict": "fail", "results": [{"pass": False}]}, (), "capture verdict: fail"),
+        ({"verdict": "fail", "results": [FAILED_A]}, ("a",), "capture check failed: a"),
+        ({"verdict": "pass", "results": []}, (), None),
+        (
+            {"results": [None, 3, {"name": "b", "pass": False}]},
+            ("b",),
+            "capture check failed: b",
+        ),
+    ],
+)
+def test_malformed_checks_give_no_exception_and_no_false_name(
+    checks: Any, names: tuple[str, ...], note: str | None
+) -> None:
+    record = dataclasses.replace(_shot_record(), checks=checks)
+    assert failed_capture_checks(record) == names
+    assert capture_check_note(record) == note
+    practice_swing_reason(record, decide_shot(_flagged("one_camera"), LIVE))  # no exception
+
+
+# ------------------------------------------------------------------ the practice swing
+
+BALL_KEYS = ["ball_speed_mps", "vla_deg", "hla_deg"]
+
+
+def _flagged(*names: str, keys: Any = BALL_KEYS, **values: Any) -> dict[str, Any]:
+    """A live analysis result with the quality flags ``names`` (format, section 12.6)."""
+    data = _analysis(**values)
+    data["quality"]["flags"] = [{"name": n, "keys": keys, "value": 2, "text": n} for n in names]
+    return data
+
+
+def _swing_text(number: int, flags: str) -> str:
+    return (
+        f"OpenGolfSim record {number} not sent: practice swing: the ball did not move "
+        f"(no ball image in camera A or B; analysis flags: {flags}); "
+        "capture check failed: ball_seen_a, ball_seen_b."
+    )
+
+
+@pytest.mark.parametrize("path", ["analysis.json", "analyzer"])
+def test_a_swing_without_a_moved_ball_is_not_sent_and_told(tmp_path: Path, path: str) -> None:
+    """Owner decision of 25 December 2026: a shot is sent only if the ball moves."""
+    server = _StubServer().start()
+    results: dict[int, dict[str, Any]] = {}
+    msgs: list[tuple[str, str]] = []
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=1.0),
+        analyzer=(lambda rec: results[rec.number]) if path == "analyzer" else None,
+        on_message=lambda lvl, txt: msgs.append((lvl, txt)),
+    )
+
+    def told(data: dict[str, Any], number: int, **checks: bool) -> tuple[str, str]:
+        """Give the record to the bridge; its one message."""
+        record = _shot_record(number, **checks)
+        if path == "analyzer":
+            results[number] = data
+            bridge(record)
+        else:
+            folder = tmp_path / f"{number:04d}_shot"
+            folder.mkdir()
+            (folder / "analysis.json").write_text(json.dumps(data), encoding="utf-8")
+            bridge.on_analysis_written(record, folder)
+        prefix = f"OpenGolfSim record {number}"
+        assert _wait(lambda: any(m[1].startswith(prefix) for m in msgs), 3.0)
+        (message,) = [m for m in msgs if m[1].startswith(prefix)]
+        return message
+
+    no_ball = {"ball_a": False, "ball_b": False}
+    try:
+        both = _flagged("one_camera", "few_ball_images", "club_overlap")
+        text = _swing_text(1, "one_camera, few_ball_images")
+        assert told(both, 1, **no_ball) == ("warning", text)
+        assert bridge.snapshot().last_refusal == text
+        assert told(_flagged("few_ball_images"), 2, **no_ball) == (
+            "warning",
+            _swing_text(2, "few_ball_images"),
+        )
+        # A refusal of the rule of the values keeps its reason.
+        no_speed = _flagged("one_camera", ball_speed_mps=(None, "none"))
+        assert told(no_speed, 3, **no_ball)[1] == (
+            "OpenGolfSim record 3 not sent: the ball speed is none; "
+            "capture check failed: ball_seen_a, ball_seen_b."
+        )
+        assert server.shots() == []
+
+        # One camera saw the ball in flight: sent.
+        level, text = told(both, 4, ball_b=False)
+        assert level == "info" and "record 4: sent" in text
+        # The two checks fail, but the result has none of the two flags: sent with the note.
+        level, text = told(_flagged("club_overlap"), 5, **no_ball)
+        assert level == "info" and "record 5: sent" in text
+        assert text.endswith("; capture check failed: ball_seen_a, ball_seen_b.")
+        # A lost radar record alone never stops a shot.
+        level, text = told(both, 6, radar=False)
+        assert level == "info" and "record 6: sent" in text
+        assert text.endswith("; capture check failed: radar_data.")
+        assert len(server.wait_shots(3)) == 3
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_the_practice_swing_rule_reads_the_checks_and_the_flags_of_the_ball() -> None:
+    swing = _shot_record(ball_a=False, ball_b=False)
+    decision = decide_shot(_flagged("one_camera"), LIVE)
+    assert decision.ball_flags == ("one_camera",)
+    assert practice_swing_reason(swing, decision) is not None
+    # A check that is not in the list did not pass; a record without the list has no
+    # information about the ball.
+    for results in ([], [{"name": "radar_data", "pass": True}]):
+        record = dataclasses.replace(swing, checks={"verdict": "pass", "results": results})
+        assert practice_swing_reason(record, decision) is not None
+    for checks in ({}, {"verdict": "fail"}, {"results": None}):
+        record = dataclasses.replace(swing, checks=checks)
+        assert practice_swing_reason(record, decision) is None
+    # ``one_camera`` of the club points only does not tell about the ball.
+    club = decide_shot(_flagged("one_camera", keys=["club_speed_mps"]), LIVE)
+    assert club.ball_flags == () and practice_swing_reason(swing, club) is None
+    # Damaged flags give no exception; a flag without usable keys counts.
+    assert decide_shot(_flagged("one_camera", keys=None), LIVE).ball_flags == ("one_camera",)
+    for quality in (None, [], {}, {"flags": 3}, {"flags": [None, "one_camera", {"name": 1}]}):
+        assert decide_shot({**_analysis(), "quality": quality}, LIVE).ball_flags == ()
+
+
+def test_a_shot_result_object_of_an_analyzer_has_no_flags_and_is_sent() -> None:
+    server = _StubServer().start()
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=1.0),
+        analyzer=lambda rec: ShotResult(ball_speed_mps=50.0, vla_deg=12.0),
+    )
+    try:
+        bridge(_shot_record(1, ball_a=False, ball_b=False))
+        assert len(server.wait_shots(1)) == 1
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_a_record_without_analysis_and_a_failed_check_are_told_but_a_label_is_quiet(
     tmp_path: Path,
 ) -> None:
     bridge, _snaps, msgs = _bridge_with_messages(free_port())
@@ -725,8 +895,21 @@ def test_a_record_without_analysis_is_told_but_a_label_is_quiet(
             "info",
             "OpenGolfSim record 3 not sent: no live analysis result (analysis.json).",
         ) in msgs
+        # The failed checks come after the reason, for each refusal that the user sees.
+        assert bridge.on_analysis_written(_shot_record(4, radar=False), tmp_path) is False
+        assert (
+            "info",
+            "OpenGolfSim record 4 not sent: no live analysis result (analysis.json); "
+            "capture check failed: radar_data.",
+        ) in msgs
+        bridge(_shot_record(7, lost_controller=True, radar=False, ball_a=False))
+        assert (
+            "warning",
+            "OpenGolfSim record 7 not sent: incomplete controller record; "
+            "capture check failed: radar_data, ball_seen_a.",
+        ) in msgs
         before = len(msgs)
-        bridge(_shot_record(5, false_trigger=True))
+        bridge(_shot_record(5, false_trigger=True, radar=False))
         bridge(_shot_record(6, trigger="manual"))
         assert bridge.on_analysis_written(_shot_record(5, false_trigger=True), tmp_path) is False
         assert [m for m in msgs[before:] if "not sent" in m[1]] == []
@@ -1379,6 +1562,20 @@ def test_the_last_status_has_the_no_outcome_line_as_its_last_error() -> None:
     assert msgs == [("warning", _no_outcome_line(7))]
     assert snaps[-1].state == "closed"
     assert snaps[-1].last_error == _no_outcome_line(7)
+
+
+def test_a_test_shot_without_an_outcome_at_the_close_has_the_kind_failed() -> None:
+    """The shot is possibly in OpenGolfSim: the kind is not ``NOT_SENT``."""
+    outputs = _FakeOutputs(close_result=False)  # the worker did not end in time
+    bridge, snaps, _msgs = _fake_bridge(outputs)
+    assert bridge.send_test_shot(OpenGolfSimShot(150.0, 12.5)) is True
+    assert bridge.close() is False
+    last = snaps[-1].last_test_shot
+    assert last is not None
+    assert last.result == SendResult(
+        SendKind.FAILED, "no outcome: the send did not end before the output closed (0.5 s)"
+    )
+    assert snaps[-1].last_sent_shot is None
 
 
 def test_the_bridge_is_closed_also_when_the_stop_of_the_output_raises() -> None:
