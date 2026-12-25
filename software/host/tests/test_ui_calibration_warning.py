@@ -30,6 +30,7 @@ from flopshot.ui.calibration_warning import (
     HEADLINES,
     HLA_AS_ZERO_TEXT,
     NOMINAL_WITH_SESSION_HEADLINE,
+    OLD_CAMERA_HEADLINE,
     calibration_warning,
 )
 from flopshot.ui.main_window import RADAR_LOWEST
@@ -39,6 +40,17 @@ pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 MISMATCH = "The camera calibration is for the rotation 90, the shot has the rotation 270."
 WARNING_MODES = (MODE_NOMINAL, MODE_NO_SESSION)
 QUIET_MODES = (MODE_FULL, MODE_SYNTHETIC, "unknown")
+
+
+OLD_CAMERA = LiveCalibrationStatus(
+    1,
+    MODE_FULL,
+    "session_calibration_old_camera",
+    "The session calibration was made with another camera calibration.",
+    None,
+    "cam-0123456789abcdef",
+    "sc-20261225-1",
+)
 
 
 def live(mode: str, text: str = "", number: int | None = None) -> LiveCalibrationStatus:
@@ -115,6 +127,17 @@ def test_nominal_with_a_session_calibration_has_a_horizontal_launch_angle() -> N
     assert warning.detail.split("\n") == [warning.headline, MISMATCH, ESTIMATED_ON_TEXT]
 
 
+def test_full_with_the_old_camera_calibration_warns_only_with_the_output_on() -> None:
+    assert calibration_warning(OLD_CAMERA, False, True) is None
+    warning = calibration_warning(OLD_CAMERA, True, True)
+    assert warning is not None
+    assert "do the session calibration again" in warning.headline
+    assert warning.detail.split("\n") == [OLD_CAMERA_HEADLINE, OLD_CAMERA.text, ESTIMATED_ON_TEXT]
+    # Another reason code, or none, with the mode "full": no warning.
+    for code in ("", "another_code"):
+        assert calibration_warning(replace(OLD_CAMERA, reason_code=code), True, True) is None
+
+
 # ---------------------------------------------------------------- the main window
 
 
@@ -136,6 +159,15 @@ def test_the_warning_stays_and_follows_the_output(rig: UiRig, mode: str) -> None
     assert shown(rig) == ""
     rig.emit(ogs(True))
     assert shown(rig) == HEADLINES[mode]
+
+
+def test_the_window_warns_of_the_old_camera_calibration(rig: UiRig) -> None:
+    rig.start()
+    rig.emit(ogs(True), OLD_CAMERA)
+    assert shown(rig) == OLD_CAMERA_HEADLINE
+    assert rig.window.calibration_warning_bar.reason_label.text() == OLD_CAMERA.text
+    rig.emit(replace(OLD_CAMERA, reason_code="", text=""))  # a new session calibration
+    assert shown(rig) == ""
 
 
 def test_the_tooltip_follows_the_switch_of_the_output(rig: UiRig) -> None:

@@ -4,7 +4,8 @@ without the full calibration (issue #411).
 The core gives the calibration of the live analysis (``LiveCalibrationStatus``) and the state
 of the OpenGolfSim output (``OpenGolfSimStatus.enabled``). The warning shows while the output
 is on and the mode is "nominal" (no camera calibration is used) or "no_session" (a camera
-calibration, but no session calibration).
+calibration, but no session calibration). It also shows for the mode "full" when the session
+calibration still uses an old camera calibration (``SESSION_CALIBRATION_OLD_CAMERA``).
 
 The warning only informs: the state of the calibration does not block a shot. The rules of the
 output decide what is sent (opengolfsim-output.md, section 4.1): a missing horizontal launch
@@ -21,7 +22,7 @@ from dataclasses import dataclass
 
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 
-from flopshot.core.analysis import MODE_NO_SESSION, MODE_NOMINAL
+from flopshot.core.analysis import MODE_FULL, MODE_NO_SESSION, MODE_NOMINAL
 from flopshot.core.outputs import LiveCalibrationStatus
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
@@ -42,6 +43,15 @@ HEADLINES: dict[str, str] = {
 NOMINAL_WITH_SESSION_HEADLINE = (
     "CAMERA CALIBRATION NOT USED: shot data estimated, also the horizontal launch angle "
     "(default lens of another unit, one camera)"
+)
+
+#: The reason code of a session calibration that still uses the old camera calibration, because
+#: the app could not solve it again for the new one (owner decision of 25 December 2026). The
+#: value is that of ``REASON_SESSION_CALIBRATION_OLD_CAMERA`` of core/analysis.py.
+SESSION_CALIBRATION_OLD_CAMERA = "session_calibration_old_camera"
+#: The first line for "full" with this reason code. The shots have a horizontal launch angle.
+OLD_CAMERA_HEADLINE = (
+    "SESSION CALIBRATION USES THE OLD CAMERA CALIBRATION: do the session calibration again"
 )
 
 #: The rules of the OpenGolfSim output, for the tooltip.
@@ -68,7 +78,10 @@ class CalibrationWarning:
 
 
 def _headline(status: LiveCalibrationStatus) -> str | None:
-    """The first line, or None: no warning ("full", "synthetic" or "unknown")."""
+    """The first line, or None: no warning ("synthetic", "unknown", or "full" with the present
+    camera calibration)."""
+    if status.mode == MODE_FULL and status.reason_code == SESSION_CALIBRATION_OLD_CAMERA:
+        return OLD_CAMERA_HEADLINE
     if status.mode == MODE_NOMINAL and status.session_calibration_id is not None:
         return NOMINAL_WITH_SESSION_HEADLINE
     return HEADLINES.get(status.mode)
@@ -76,7 +89,9 @@ def _headline(status: LiveCalibrationStatus) -> str | None:
 
 def _has_hla(status: LiveCalibrationStatus) -> bool:
     """True if a session calibration applies: the analysis can give a horizontal launch angle."""
-    return status.mode != MODE_NO_SESSION and status.session_calibration_id is not None
+    return status.mode == MODE_FULL or (
+        status.mode == MODE_NOMINAL and status.session_calibration_id is not None
+    )
 
 
 def calibration_warning(
