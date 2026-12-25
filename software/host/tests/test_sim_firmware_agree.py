@@ -279,6 +279,36 @@ def _r14_state(fw: FirmwareSource) -> list[str]:
     return out
 
 
+#: The lines of ``shot.c`` that the calibration frames need (issue #132): the function, the text
+#: and what it does.
+CAL_LINES = [
+    ("static void cal_frames_task", "} if (why == NULL) { why = cal_abort_why(); } "
+     "atomic_store(&s_creq, CREQ_NONE); link_cal_end(q.cal, frames, flashes, "
+     "why == NULL && lit, why);", "a halt in the last frame is in the 'cal' end record"),
+    ("static void cal_frames_task", 'watch_stop("calibration"); } '
+     "send_state_if_changed(LINK_GATE_CLOSED, false);", "the 'state' record before the frames"),
+    ("static void cal_frames_task", "cal_start_us(esp_timer_get_time() + WATCH_LEAD_US, "
+     "s_c_have_cam, s_c_last_cam_us, s_w_have_cam, s_w_last_cam_us, s_w_period_us);",
+     "frame 0 comes one watch period after the last watch frame"),
+    ("static void watch_start", "cal_watch_start_us(esp_timer_get_time() + WATCH_LEAD_US, "
+     "s_c_have_cam, s_c_last_cam_us, s_w_period_us);",
+     "the watch frames start one watch period after the last calibration frame"),
+    ("static void watch_frame", "int64_t t_cam = camera_trigger(s.trigger_high_us); "
+     "s_w_have_cam = true; s_w_last_cam_us = t_cam;", "the time of the last watch frame"),
+    ("static const char *cal_frame(", "if (cal_frame_too_late(k, due_us, esp_timer_get_time()))",
+     "the limit of a late frame"),
+]  # fmt: skip
+
+
+def _cal_wiring(fw: FirmwareSource) -> list[str]:
+    """No host test compiles ``shot.c`` (it needs ESP-IDF): these lines are compared as text."""
+    return [
+        f"calibration frames of shot.c: {what}: the text is not there"
+        for function, text, what in CAL_LINES
+        if text not in re.sub(r"\s+", " ", fw.body("shot.c", function))
+    ]
+
+
 def differences(fw: FirmwareSource) -> list[str]:
     """Each difference between the firmware source and the simulator, in words."""
     out: list[str] = []
@@ -317,6 +347,7 @@ def differences(fw: FirmwareSource) -> list[str]:
         out.append(f"arm time refusal of 'ready': not {refusal!r}")
     out += _ready_wiring(fw, parse)
     out += _r14_state(fw)
+    out += _cal_wiring(fw)
     rows = [
         tuple(part.removesuffix("\n") for part in row)
         for row in fw.print_calls("main.c", "static int cmd_status")
@@ -485,6 +516,11 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "false, s_ready_mode, kind, &why)", "'ready' does not use the decision"),
         ("shot.c", "bool user = (kind != STROBE_READY_AUTO);",
          "bool user = (kind == STROBE_READY_NORMAL);", "user extension of 'ready'"),
+        # Issue #132: a halt in the last calibration frame, the camera triggers around a command.
+        ("shot.c", "    if (why == NULL) {\n        why = cal_abort_why();\n    }\n", "",
+         "calibration frames of shot.c: a halt in the last frame"),
+        ("shot.c", "    s_w_last_cam_us = t_cam;\n", "",
+         "calibration frames of shot.c: the time of the last watch frame"),
         # Issue #132, rule R14: nothing gives a new budget, and each sequence uses it.
         ("strobe.c", "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n",
          "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n    s_cal_n = 0;\n",
