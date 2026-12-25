@@ -65,10 +65,6 @@ from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.sets.build import Job, jobs, write_job
 from flopshot.synth.truth import read_truth
 
-#: The mark of a test that needed the join of the parts of issue #415. The parts are joined:
-#: no mark. The name stays: it shows the cases that were wrong before the correction.
-NEEDS_JOIN = ()
-
 PLAYER_SET = "difficult-player"
 SETS = [
     "difficult-glare",
@@ -214,15 +210,14 @@ def player_values(folder_of_the_sessions: Path, values: list[dict]) -> list[dict
     return [v for v in rows if v["set"] == PLAYER_SET]
 
 
-@pytest.mark.parametrize("limit", [pytest.param(SPEED_ERROR_MAX, marks=NEEDS_JOIN)])
 def test_no_ball_speed_with_the_player_is_wrong_by_a_flash_spacing(
-    player_values: list[dict], limit: float
+    player_values: list[dict],
 ) -> None:
     """Issue #415: with any confidence, a ball speed that the result gives is not wrong by the
     ratio of two flash spacings."""
     speeds = [v for v in player_values if v["key"] == "ball_speed_mps"]
-    bad = [v for v in speeds if abs(v["value"] / v["truth"] - 1.0) > limit]
-    print(f"\n{PLAYER_SET}: {len(speeds)} ball speeds, {len(bad)} wrong by > {limit:.0%}")
+    bad = [v for v in speeds if abs(v["value"] / v["truth"] - 1.0) > SPEED_ERROR_MAX]
+    print(f"\n{PLAYER_SET}: {len(speeds)} ball speeds, {len(bad)} wrong by > {SPEED_ERROR_MAX:.0%}")
     assert not bad, bad
 
 
