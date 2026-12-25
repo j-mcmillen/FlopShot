@@ -1,7 +1,6 @@
 """The status row and the session row of the main window (design 10.1, issue #32).
 
-The status row: the controller (with the firmware version, or in red with the parts that did
-not start, issue #429), camera A, camera B (with the
+The status row: the controller (with the firmware version), camera A, camera B (with the
 mode), the free disk space, the tee indicator (ui/tee_status.py) and the arm state with a
 countdown. Each connection has a button to connect again (``Reconnect``).
 
@@ -17,6 +16,9 @@ The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10
 - No session: "Arm state not known (no session)". If the last session ended while its last
   ``ArmState`` said armed, "MAYBE ARMED until hh:mm:ss (stop not confirmed)" until 2 s
   after the end of that arm time.
+
+The controller indicator is red with the names of the parts while the controller reports a
+start failure (``LinkStatus.failed``, issue #429).
 
 The session row: the session name and the counts of critical path stage 3
 (``SessionCountsEvent``): the ball images in a row (target 100), the first-trigger complete

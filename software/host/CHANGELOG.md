@@ -16,7 +16,7 @@ Rules:
 - Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
 - `flopshot --env` shows the git commit of the app (#430).
-- The app tells the user when a part of the controller did not start (for example the radar), or when the last restart of the controller had a bad cause (supply voltage too low, an error of the firmware). The tab "Firmware" shows the same values. This needs firmware 0.9.0 (#429).
+- The app tells the user when a part of the controller did not start (for example the radar), or when the last restart of the controller had a bad cause (supply voltage too low, an error of the firmware). The status row shows a part that did not start in red. The tab "Firmware" shows the same values. This needs firmware 0.9.0 (#429).
 
 ### Changed
 
