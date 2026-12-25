@@ -158,7 +158,8 @@ static void v1_step(radar_det_state_t *s, const int32_t *q, const int32_t *i, si
     bool over = false;         /* step 5 */
     bool loud = false;         /* one side is over the threshold: the floor goes slowly */
     size_t lo = 0, hi = 0;
-    if (d->n_floor >= V1_WARMUP && band(p->extra[V1_MIN_HZ], p->extra[V1_MAX_HZ], &lo, &hi)) {
+    if (d->n_floor >= V1_WARMUP && !isnan(p->extra[V1_DIRECTION]) &&
+        band(p->extra[V1_MIN_HZ], p->extra[V1_MAX_HZ], &lo, &hi)) {
         const float direction = p->extra[V1_DIRECTION];
         const side_t pos = side(d, false, lo, hi), neg = side(d, true, lo, hi);
         const bool both = fabsf(direction) < 0.5f;
@@ -205,7 +206,7 @@ static void v1_step(radar_det_state_t *s, const int32_t *q, const int32_t *i, si
 
 static const radar_det_extra_t s_extra[] = {
     [V1_MIN_HZ] = { "min_hz", "Hz", "low limit of the band: 161 Hz is 1 m/s along the line of sight",
-                    1000.0f, 200.0f, 5000.0f },
+                    1500.0f, 200.0f, 5000.0f },
     [V1_MAX_HZ] = { "max_hz", "Hz", "high limit of the band", 10000.0f, 1000.0f, 23800.0f },
     [V1_DIR_RATIO] = { "dir_ratio", "", "the approaching band must have more than this x the receding power",
                        2.0f, 0.0f, 100.0f },

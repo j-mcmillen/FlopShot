@@ -14,6 +14,8 @@
 #include "settings.h"
 #include "radar_dsp.h"
 #include "radar_ring.h"
+#include "radar_detector.h"
+#include "radar_det_v1.h"
 #include "watch_logic.h"
 #include "blank_logic.h"
 
@@ -1784,6 +1786,288 @@ static void test_blank_mic_overlap(void)
     CHECK(blank_mic_end_us(&b) == A + BLANK_SLACK_US + 7 * 1750 + W);
 }
 
+/* ---------------------------------------------------------------------------------------------------------- */
+/* The detector list and detector v1 (radar_detector.h, radar_det_v1.h)                                         */
+
+#define V1_QUIET   300      /* blocks of noise before a tone: the floor is stable */
+#define V1_SIGMA   900.0f   /* counts: noise of each channel */
+
+typedef struct {
+    radar_det_state_t state;
+    radar_det_params_t p;
+    radar_det_result_t r;
+    uint32_t rnd;
+    uint32_t frame;         /* the phase of the tones is continuous */
+    uint32_t detections;
+} v1_run_t;
+
+static v1_run_t s_v1;
+
+static float v1_noise(uint32_t *x)
+{
+    /* the sum of 12 uniform values: near to a Gaussian with sigma 1 */
+    float sum = -6.0f;
+    for (int k = 0; k < 12; k++) {
+        *x = *x * 1664525u + 1013904223u;
+        sum += (float)(*x >> 8) / 16777216.0f;
+    }
+    return sum;
+}
+
+static void v1_start(v1_run_t *t)
+{
+    memset(&t->state, 0xA5, sizeof(t->state));
+    radar_detector_v1.reset(&t->state);
+    radar_detector_defaults(&radar_detector_v1, &t->p);
+    t->rnd = 1;
+    t->frame = 0;
+    t->detections = 0;
+}
+
+/* One block: noise, a DC value and two tones (amplitude in counts; the sign of hz is the direction). */
+static bool v1_block(v1_run_t *t, float hz1, float amp1, float hz2, float amp2, bool blanked)
+{
+    int32_t q[RADAR_BLOCK_FRAMES], i[RADAR_BLOCK_FRAMES];
+    for (size_t k = 0; k < RADAR_BLOCK_FRAMES; k++) {
+        double n = (double)t->frame++ / RADAR_FS_HZ * 2.0 * M_PI;
+        q[k] = (int32_t)lrint(15000.0 + V1_SIGMA * v1_noise(&t->rnd) + amp1 * cos(n * hz1) + amp2 * cos(n * hz2));
+        i[k] = (int32_t)lrint(-9000.0 + V1_SIGMA * v1_noise(&t->rnd) + amp1 * sin(n * hz1) + amp2 * sin(n * hz2));
+    }
+    radar_detector_v1.step(&t->state, q, i, RADAR_BLOCK_FRAMES, &t->p, blanked, &t->r);
+    t->detections += t->r.detected ? 1 : 0;
+    return t->r.detected;
+}
+
+/* Noise until the floor is stable. */
+static void v1_quiet(v1_run_t *t)
+{
+    v1_start(t);
+    for (int k = 0; k < V1_QUIET; k++) {
+        v1_block(t, 0, 0, 0, 0, false);
+    }
+}
+
+/* The number of detections in n blocks with the two tones. */
+static uint32_t v1_count(v1_run_t *t, int n, float hz1, float amp1, float hz2, float amp2)
+{
+    uint32_t before = t->detections;
+    for (int k = 0; k < n; k++) {
+        v1_block(t, hz1, amp1, hz2, amp2, false);
+    }
+    return t->detections - before;
+}
+
+static void test_detector_list(void)
+{
+    CHECK(radar_detector_count() == 2);
+    CHECK(radar_detector_get(0) == &radar_detector_v0);      /* v0 stays the first entry */
+    CHECK(radar_detector_get(1) == &radar_detector_v1);
+    CHECK(radar_detector_get(2) == NULL);
+    CHECK(radar_detector_find("v0") == &radar_detector_v0);
+    CHECK(radar_detector_find("v1") == &radar_detector_v1);
+    CHECK(radar_detector_find("v9") == NULL);
+    for (size_t k = 0; k < radar_detector_count(); k++) {
+        const radar_detector_t *d = radar_detector_get(k);
+        CHECK(d->state_size <= RADAR_DET_STATE_MAX && d->n_extra <= RADAR_DET_EXTRA && d->aux_name != NULL);
+        for (size_t e = 0; e < d->n_extra; e++) {
+            CHECK(d->extra[e].min <= d->extra[e].def && d->extra[e].def <= d->extra[e].max);
+        }
+    }
+    radar_det_params_t p;
+    radar_detector_defaults(&radar_detector_v1, &p);
+    CHECK(p.threshold == 6.0f && p.blocks == 3);
+    CHECK(p.extra[V1_MIN_HZ] == 1500.0f && p.extra[V1_MAX_HZ] == 10000.0f && p.extra[V1_DIR_RATIO] == 2.0f);
+    CHECK(p.extra[V1_DIRECTION] == 1.0f && p.extra[V1_TRACK_HZ] == 0.0f && p.extra[5] == 0.0f);
+    CHECK(strcmp(radar_detector_v1.extra[V1_TRACK_HZ].name, "track_hz") == 0);
+}
+
+/* The FFT against a direct DFT in double precision. */
+static void test_v1_fft(void)
+{
+    static radar_det_state_t st;
+    memset(&st, 0xA5, sizeof(st));
+    radar_detector_v1.reset(&st);
+    float re[V1_FFT_N], im[V1_FFT_N], xr[V1_FFT_N], xi[V1_FFT_N];
+    uint32_t rnd = 7;
+    for (size_t k = 0; k < V1_FFT_N; k++) {
+        re[k] = xr[k] = v1_noise(&rnd);
+        im[k] = xi[k] = v1_noise(&rnd);
+    }
+    radar_v1_fft(&st, re, im);
+    double worst = 0.0;
+    for (size_t k = 0; k < V1_FFT_N; k++) {
+        double sr = 0.0, si = 0.0;
+        for (size_t n = 0; n < V1_FFT_N; n++) {
+            double a = -2.0 * M_PI * (double)((k * n) % V1_FFT_N) / V1_FFT_N;
+            sr += xr[n] * cos(a) - xi[n] * sin(a);
+            si += xr[n] * sin(a) + xi[n] * cos(a);
+        }
+        worst = fmax(worst, hypot(re[k] - sr, im[k] - si));
+    }
+    CHECK(worst < 1e-4);      /* the values are approximately 20 */
+}
+
+static void test_v1_tones(void)
+{
+    v1_run_t *t = &s_v1;
+    /* Noise only: 12 000 blocks (60 s) give no over-block, and the value stays near 1. */
+    v1_start(t);
+    float most = 0.0f;
+    bool warm = true;
+    for (int k = 0; k < 12000; k++) {
+        v1_block(t, 0, 0, 0, 0, false);
+        warm = warm && (k < V1_WARMUP ? t->r.value == 0.0f : t->r.value > 0.0f);
+        most = fmaxf(most, t->r.value);
+    }
+    CHECK(warm && t->detections == 0 && most < 3.0f);
+
+    /* An approaching tone in the band: a detection after exactly 'blocks' blocks, then the count starts again. */
+    for (uint32_t blocks = 1; blocks <= 5; blocks++) {
+        v1_quiet(t);
+        t->p.blocks = blocks;
+        for (uint32_t k = 1; k <= 3 * blocks; k++) {
+            CHECK(v1_block(t, 4000.0f, 5000.0f, 0, 0, false) == (k % blocks == 0));
+            CHECK(t->r.value > 6.0f && t->r.aux > 10.0f);
+        }
+    }
+    /* freq_hz is accurate to one bin, with its sign. */
+    v1_quiet(t);
+    for (float hz = 1600.0f; hz < 9900.0f; hz += 333.0f) {
+        t->p.extra[V1_DIRECTION] = 1.0f;
+        v1_block(t, hz, 5000.0f, 0, 0, false);
+        CHECK(fabsf(t->r.freq_hz - hz) <= V1_BIN_HZ);
+        t->p.extra[V1_DIRECTION] = -1.0f;
+        v1_block(t, -hz, 5000.0f, 0, 0, false);
+        CHECK(fabsf(t->r.freq_hz + hz) <= V1_BIN_HZ);
+    }
+    /* A receding tone: none with direction +1, a detection with -1 and with 0. */
+    const float sign[] = { 1.0f, -1.0f, 0.0f };
+    for (int k = 0; k < 3; k++) {
+        v1_quiet(t);
+        t->p.extra[V1_DIRECTION] = sign[k];
+        CHECK(v1_count(t, 3, -4000.0f, 5000.0f, 0, 0) == (k == 0 ? 0 : 1));
+        CHECK(k == 0 || t->r.freq_hz < 0.0f);
+        v1_quiet(t);
+        t->p.extra[V1_DIRECTION] = sign[k];
+        CHECK(v1_count(t, 3, 4000.0f, 5000.0f, 0, 0) == (k == 1 ? 0 : 1));
+    }
+    /* The image of a strong receding tone, 18 dB below it (1.5 dB and 10 degrees between I and Q): over the
+     * threshold, but no detection. With no direction comparison (dir_ratio 0) it is one. */
+    v1_quiet(t);
+    CHECK(v1_count(t, 20, -4000.0f, 80000.0f, 4000.0f, 10000.0f) == 0);
+    CHECK(t->r.value > 6.0f && t->r.aux < -10.0f);
+    t->p.extra[V1_DIR_RATIO] = 0.0f;
+    CHECK(v1_count(t, 3, -4000.0f, 80000.0f, 4000.0f, 10000.0f) == 1);
+    /* The image of a strong approaching tone does not stop its detection. */
+    v1_quiet(t);
+    CHECK(v1_count(t, 3, 4000.0f, 80000.0f, -4000.0f, 10000.0f) == 1);
+    /* A strong slow tone below min_hz: none. With a weaker fast tone: the detection comes. */
+    v1_quiet(t);
+    CHECK(v1_count(t, 100, 800.0f, 100000.0f, 0, 0) == 0);
+    CHECK(v1_count(t, 3, 800.0f, 100000.0f, 5000.0f, 5000.0f) == 1);
+    CHECK(fabsf(t->r.freq_hz - 5000.0f) <= V1_BIN_HZ);
+    /* A tone above max_hz: none. */
+    v1_quiet(t);
+    CHECK(v1_count(t, 20, 12000.0f, 5000.0f, 0, 0) == 0);
+}
+
+static void test_v1_blank_reset(void)
+{
+    v1_run_t *t = &s_v1;
+    /* A blanked block gives no detection and starts the count again. */
+    v1_quiet(t);
+    CHECK(v1_count(t, 2, 4000.0f, 5000.0f, 0, 0) == 0);
+    CHECK(!v1_block(t, 4000.0f, 5000.0f, 0, 0, true));
+    CHECK(t->r.value == 0.0f && t->r.freq_hz == 0.0f && t->r.aux == 0.0f);
+    CHECK(v1_count(t, 2, 4000.0f, 5000.0f, 0, 0) == 0);
+    CHECK(v1_count(t, 1, 4000.0f, 5000.0f, 0, 0) == 1);
+    /* It does not change the floor: the next value is the same with and without 50 strong blanked blocks. */
+    v1_quiet(t);
+    static v1_run_t u;
+    u = *t;
+    uint32_t rnd = t->rnd;
+    v1_count(&u, 1, 0, 0, 0, 0);
+    for (int k = 0; k < 50; k++) {
+        v1_block(t, 4000.0f, 500000.0f, 0, 0, true);
+    }
+    t->rnd = rnd;
+    v1_count(t, 1, 0, 0, 0, 0);
+    CHECK(t->r.value == u.r.value && t->r.value > 0.0f);
+    /* reset() gives the same results again. v1_start fills the state with a pattern before it. */
+    float first[60];
+    v1_start(t);
+    for (int k = 0; k < 60; k++) {
+        v1_block(t, 4000.0f, k > 40 ? 5000.0f : 0.0f, 0, 0, false);
+        first[k] = t->r.value;
+    }
+    uint32_t det = t->detections;
+    v1_start(t);
+    bool same = true;
+    for (int k = 0; k < 60; k++) {
+        v1_block(t, 4000.0f, k > 40 ? 5000.0f : 0.0f, 0, 0, false);
+        same = same && first[k] == t->r.value;
+    }
+    CHECK(same && det > 0 && t->detections == det);
+    /* A silent input (all zeros) gives finite values and no detection. */
+    v1_start(t);
+    static const int32_t zero[RADAR_BLOCK_FRAMES];
+    for (int k = 0; k < 100; k++) {
+        radar_detector_v1.step(&t->state, zero, zero, RADAR_BLOCK_FRAMES, &t->p, false, &t->r);
+        CHECK(!t->r.detected && t->r.value == 0.0f && isfinite(t->r.aux));
+    }
+    /* Another n (only in a test) stays in the memory of the state. */
+    radar_detector_v1.step(&t->state, zero, zero, 0, &t->p, false, &t->r);
+    CHECK(!t->r.detected);
+}
+
+static void test_v1_params(void)
+{
+    v1_run_t *t = &s_v1;
+    /* The track rule: a peak that jumps by 2000 Hz gives a detection only with the rule off. */
+    for (int on = 0; on < 2; on++) {
+        v1_quiet(t);
+        t->p.extra[V1_TRACK_HZ] = on ? 500.0f : 0.0f;
+        for (int k = 0; k < 10; k++) {
+            v1_block(t, k % 2 ? 3000.0f : 5000.0f, 5000.0f, 0, 0, false);
+        }
+        CHECK(t->detections == (on ? 0 : 3));
+        /* After a jump, the block is number 1 of the new count. */
+        if (on) {
+            CHECK(v1_count(t, 2, 7000.0f, 5000.0f, 0, 0) == 0);
+            CHECK(v1_count(t, 1, 7000.0f, 5000.0f, 0, 0) == 1);
+        }
+    }
+    /* A change of the parameters between two blocks has an effect in the next block. */
+    v1_quiet(t);
+    CHECK(v1_count(t, 2, 3000.0f, 5000.0f, 0, 0) == 0);
+    t->p.extra[V1_MIN_HZ] = 4000.0f;
+    CHECK(v1_count(t, 5, 3000.0f, 5000.0f, 0, 0) == 0);
+    t->p.extra[V1_MIN_HZ] = 2000.0f;
+    CHECK(v1_count(t, 3, 3000.0f, 5000.0f, 0, 0) == 1);
+    /* Bad parameters: no detection. */
+    const struct { int index; float value; } bad[] = {
+        { V1_MIN_HZ, 11000.0f }, { V1_MIN_HZ, NAN }, { V1_MIN_HZ, INFINITY }, { V1_MIN_HZ, 1e30f },
+        { V1_MAX_HZ, 0.0f }, { V1_MAX_HZ, -1e30f }, { V1_MAX_HZ, NAN }, { V1_DIR_RATIO, NAN },
+        { V1_DIRECTION, NAN },
+    };
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        v1_quiet(t);
+        t->p.extra[bad[k].index] = bad[k].value;
+        CHECK(v1_count(t, 10, 4000.0f, 5000.0f, 0, 0) == 0);
+    }
+    v1_quiet(t);
+    t->p.blocks = 0;                                  /* as v0 */
+    CHECK(v1_count(t, 10, 4000.0f, 5000.0f, 0, 0) == 0);
+    v1_quiet(t);
+    t->p.threshold = NAN;
+    CHECK(v1_count(t, 10, 4000.0f, 5000.0f, 0, 0) == 0);
+    /* Limits outside the spectrum are the limits of the spectrum. */
+    v1_quiet(t);
+    t->p.extra[V1_MIN_HZ] = -1e30f;
+    t->p.extra[V1_MAX_HZ] = 1e30f;
+    CHECK(v1_count(t, 3, 4000.0f, 9000.0f, 0, 0) == 1);
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
@@ -1812,6 +2096,11 @@ int main(int argc, char **argv)
     test_blank_mic();
     test_blank_mic_overlap();
     test_evring_split();
+    test_detector_list();
+    test_v1_fft();
+    test_v1_tones();
+    test_v1_blank_reset();
+    test_v1_params();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;
