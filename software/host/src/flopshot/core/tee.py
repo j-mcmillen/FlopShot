@@ -458,6 +458,9 @@ class TeeManager:
         self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
         self._gate_ok = False  # the ok ack of ``ball present`` for this opening
         self._gate_unknown = False  # no ack of ``ball present``: not known until a record
+        # The link was lost in this arm and no new gate value came. Only for ``TeeEvent``
+        # (``gate_known``): the work of the tee watcher does not use it.
+        self._gate_old = False
         self.watch = False
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
@@ -911,7 +914,7 @@ class TeeManager:
         if rec.state != "ready":
             return
         self._arm_started()
-        self._gate_unknown = False  # the record tells the gate
+        self._gate_unknown = self._gate_old = False  # the record tells the gate
         if not rec.has_gate:
             self.gate, self.watch, self._gate_ok = None, False, False
             self.publish()
@@ -1307,7 +1310,7 @@ class TeeManager:
             gate = "open" if shot.gate == "open" else None
         confirmed = self._gate_ok
         self.gate = "closed" if self.gate is not None else None  # R12: closes at the shot
-        self._gate_ok = self._gate_unknown = False
+        self._gate_ok = self._gate_unknown = self._gate_old = False
         self.watch = False
         ended_open = self._ended_open_gate
         self._ended_open_gate = None
@@ -1429,7 +1432,7 @@ class TeeManager:
             self._ended_open_gate = None
         self._close_runs(t_ns)
         self.gate, self.watch = None, False
-        self._gate_ok = self._gate_unknown = False
+        self._gate_ok = self._gate_unknown = self._gate_old = False
         self._gate_before = self._gate_lit = None
         self.arm_prep = None
         g = self.gone
@@ -1465,11 +1468,13 @@ class TeeManager:
         # A lost link does not end the watch runs of an arm: the firmware can continue them
         # (the frames still come). The records of the end (watch stop, state) close them.
         core = self.core
+        if not core.link_ready and self.gate is not None:
+            self._gate_old = True
         if not core.link_ready and not core.arm.armed:
             # Review X7: no arm (the firmware cannot have a gate open): no gate, no run.
             self._close_runs(core.now_ns())
             self.gate, self.watch = None, False
-            self._gate_ok = self._gate_unknown = False
+            self._gate_ok = self._gate_unknown = self._gate_old = False
         elif (
             core.link_ready
             and core.arm.armed
@@ -2132,7 +2137,7 @@ class TeeManager:
             ):
                 self.gate = "open"  # the ack comes after the gate opened
                 self._gate_ok = True
-                self._gate_unknown = False
+                self._gate_unknown = self._gate_old = False
                 self._close_runs(now, hold=True)
                 self.watch = False
                 self._gate_opened()
@@ -2251,6 +2256,7 @@ class TeeManager:
             self.flash_ok,
             self.config if self._config_known else None,  # review N2
             self.enabled,
+            not (self._gate_unknown or self._gate_old),
         )
         if key == self._event_key:
             self._event_dirty = False

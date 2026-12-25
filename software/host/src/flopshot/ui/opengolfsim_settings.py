@@ -10,7 +10,8 @@ This module has:
 - ``OgsSettings``: the values of the tab (host, port, the switches). The preference store
   (QSettings) keeps them for the next start of the app (``load_settings``, ``save_settings``).
   The store never keeps "on": the output starts off at each start of the app, except with the
-  option ``--opengolfsim`` of ``flopshot``.
+  option ``--opengolfsim`` of ``flopshot``. It also never keeps the permission to send the
+  shots of a played session (``send_played`` of ``make_config``).
 - ``parse_endpoint`` and ``make_config``: the check of the typed values with
   ``validate_endpoint`` of the output. A bad value gives a text for the user and no command.
 - The texts of the status area: the connection state in words (``connection_state``,
@@ -204,8 +205,13 @@ def parse_endpoint(host_text: str, port_text: str) -> tuple[str, int]:
     return validate_endpoint(host_text, int(text))
 
 
-def make_config(settings: OgsSettings, enabled: bool) -> OpenGolfSimConfig:
-    """The configuration of ``SetOpenGolfSim``. ``ValueError`` for a bad value."""
+def make_config(
+    settings: OgsSettings, enabled: bool, *, send_played: bool = False
+) -> OpenGolfSimConfig:
+    """The configuration of ``SetOpenGolfSim``. ``ValueError`` for a bad value.
+
+    ``send_played``: the user permits the shots of the played session of now
+    (ui/opengolfsim_played.py). It is not a part of ``OgsSettings``: the store never gets it."""
     return OpenGolfSimConfig(
         enabled=enabled,
         host=settings.host,
@@ -213,6 +219,7 @@ def make_config(settings: OgsSettings, enabled: bool) -> OpenGolfSimConfig:
         allow_estimated=settings.allow_estimated,
         spin_if_none=settings.spin_if_none,
         spin_default_rpm=float(settings.spin_default_rpm),
+        send_played=send_played,
     )
 
 
