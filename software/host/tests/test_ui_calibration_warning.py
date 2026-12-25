@@ -21,6 +21,7 @@ from flopshot.core.analysis import (
     MODE_NOMINAL,
     MODE_SYNTHETIC,
     NOMINAL_TEXT,
+    REASON_SESSION_CALIBRATION_OLD_CAMERA,
 )
 from flopshot.core.outputs import LiveCalibrationStatus, OpenGolfSimStatus
 from flopshot.ui.bridge import AppStarted
@@ -45,8 +46,9 @@ QUIET_MODES = (MODE_FULL, MODE_SYNTHETIC, "unknown")
 OLD_CAMERA = LiveCalibrationStatus(
     1,
     MODE_FULL,
-    "session_calibration_old_camera",
-    "The session calibration was made with another camera calibration.",
+    REASON_SESSION_CALIBRATION_OLD_CAMERA,
+    "The session calibration was made with another camera calibration: do the session "
+    "calibration again.",
     None,
     "cam-0123456789abcdef",
     "sc-20261225-1",
@@ -131,7 +133,7 @@ def test_full_with_the_old_camera_calibration_warns_only_with_the_output_on() ->
     assert calibration_warning(OLD_CAMERA, False, True) is None
     warning = calibration_warning(OLD_CAMERA, True, True)
     assert warning is not None
-    assert "do the session calibration again" in warning.headline
+    assert "do the session calibration" not in warning.headline  # the second line tells it
     assert warning.detail.split("\n") == [OLD_CAMERA_HEADLINE, OLD_CAMERA.text, ESTIMATED_ON_TEXT]
     # Another reason code, or none, with the mode "full": no warning.
     for code in ("", "another_code"):

@@ -5,7 +5,7 @@ The core gives the calibration of the live analysis (``LiveCalibrationStatus``) 
 of the OpenGolfSim output (``OpenGolfSimStatus.enabled``). The warning shows while the output
 is on and the mode is "nominal" (no camera calibration is used) or "no_session" (a camera
 calibration, but no session calibration). It also shows for the mode "full" when the session
-calibration still uses an old camera calibration (``SESSION_CALIBRATION_OLD_CAMERA``).
+calibration still uses an old camera calibration (``REASON_SESSION_CALIBRATION_OLD_CAMERA``).
 
 The warning only informs: the state of the calibration does not block a shot. The rules of the
 output decide what is sent (opengolfsim-output.md, section 4.1): a missing horizontal launch
@@ -22,7 +22,12 @@ from dataclasses import dataclass
 
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 
-from flopshot.core.analysis import MODE_FULL, MODE_NO_SESSION, MODE_NOMINAL
+from flopshot.core.analysis import (
+    MODE_FULL,
+    MODE_NO_SESSION,
+    MODE_NOMINAL,
+    REASON_SESSION_CALIBRATION_OLD_CAMERA,
+)
 from flopshot.core.outputs import LiveCalibrationStatus
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
@@ -46,13 +51,12 @@ NOMINAL_WITH_SESSION_HEADLINE = (
 )
 
 #: The reason code of a session calibration that still uses the old camera calibration, because
-#: the app could not solve it again for the new one (owner decision of 25 December 2026). The
-#: value is that of ``REASON_SESSION_CALIBRATION_OLD_CAMERA`` of core/analysis.py.
-SESSION_CALIBRATION_OLD_CAMERA = "session_calibration_old_camera"
+#: the app could not solve it again for the new one (owner decision of 25 December 2026).
+SESSION_CALIBRATION_OLD_CAMERA = REASON_SESSION_CALIBRATION_OLD_CAMERA
 #: The first line for "full" with this reason code. The shots have a horizontal launch angle.
-OLD_CAMERA_HEADLINE = (
-    "SESSION CALIBRATION USES THE OLD CAMERA CALIBRATION: do the session calibration again"
-)
+#: It gives no instruction: the second line (the text of the event) tells what the user must
+#: do. That is a new session calibration, or first the correction of the new camera calibration.
+OLD_CAMERA_HEADLINE = "SESSION CALIBRATION USES THE OLD CAMERA CALIBRATION"
 
 #: The rules of the OpenGolfSim output, for the tooltip.
 HLA_AS_ZERO_TEXT = "The OpenGolfSim output sends a missing horizontal launch angle as 0."
