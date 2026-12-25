@@ -1166,56 +1166,131 @@ static void test_cal_request(void)
     CHECK(cal_start_us(1005000, true, 1000000) == 1255000);           /* directly after the last frame */
     CHECK(cal_start_us(1254999, true, 1000000) == 1255000 && cal_start_us(1255000, true, 1000000) == 1255000);
     CHECK(cal_start_us(1255001, true, 1000000) == 1255001 && cal_start_us(9000000, true, 1000000) == 9000000);
-    /* The schedule, and the limit of a late frame. */
-    CHECK(cal_frame_due_us(7000000, 0) == 7000000 && cal_frame_due_us(7000000, 7) == 7000000 + 7 * 255000);
+    /* The due time on time: the schedule. The last trigger is exactly one period before, or there is none. */
+    CHECK(cal_frame_due_us(7000000, 0, false, 0) == 7000000);
+    CHECK(cal_frame_due_us(7000000, 7, false, INT64_MAX) == 7000000 + 7 * 255000);
+    CHECK(cal_frame_due_us(7000000, 7, true, 7000000 + 6 * 255000) == 7000000 + 7 * 255000);
+    /* Frame 1 is 60 ms late: frame 2 moves by the same time. An early last trigger never gives an early frame. */
+    CHECK(cal_frame_due_us(7000000, 2, true, 7255000 + 60000) == 7510000 + 60000);
+    CHECK(cal_frame_due_us(7000000, 2, true, 7255001) == 7510001 && cal_frame_due_us(7000000, 2, true, 7254999) == 7510000);
+    CHECK(cal_frame_due_us(7000000, 2, true, 7000000) == 7510000);
+    /* Frame 0 of a second command after a late last frame of the first: also a full period. */
+    CHECK(cal_frame_due_us(cal_start_us(9010000, true, 9000000), 0, true, 9000000) == 9255000);
+    /* The limit of a late frame is measured from the due time, not from the schedule. */
     CHECK(!cal_frame_too_late(7000000, 7062500) && cal_frame_too_late(7000000, 7062501));
     CHECK(!cal_frame_too_late(7000000, 6999000));
+    int64_t due = cal_frame_due_us(7000000, 2, true, 7255000 + 60000);
+    CHECK(!cal_frame_too_late(due, 7510000 + 60000 + 62500) && cal_frame_too_late(due, 7510000 + 60000 + 62501));
+}
+
+/* The start of a sequence: 251 ms or more after the start of the last one, with a wait of 5 ms or less. */
+static void test_cal_flash_plan(void)
+{
+    int64_t at = -1;
+    CHECK(CAL_FLASH_WAIT_MAX_US == 5000u && CAL_FLASH_MARGIN_US == 1000u);
+    CHECK_STR(CAL_TEXT_TOO_NEAR, "The calibration flashes would start less than 250 ms after the last calibration frame.");
+    /* No wait: no earlier sequence (the time is not used), or 251 ms or more after it. */
+    CHECK(cal_flash_plan(1000, false, 1000, &at) && at == 1000);
+    CHECK(cal_flash_plan(1251000, true, 1000000, &at) && at == 1251000);
+    CHECK(cal_flash_plan(9000000, true, 1000000, &at) && at == 9000000);
+    /* A short wait: to 251 ms after the last start, 5000 us at most. */
+    CHECK(cal_flash_plan(1250999, true, 1000000, &at) && at == 1251000);
+    CHECK(cal_flash_plan(1250000, true, 1000000, &at) && at == 1251000);
+    CHECK(cal_flash_plan(1246000, true, 1000000, &at) && at == 1251000);
+    /* No flash. Also for a time that goes back. */
+    CHECK(!cal_flash_plan(1245999, true, 1000000, &at));
+    CHECK(!cal_flash_plan(1000000, true, 1000000, &at) && !cal_flash_plan(5, true, 1000000, &at));
+    /* Each start that the plan gives passes R14 (a) with the same time of the last start, and moves 5000 us or less. */
+    int bad = 0, no = 0, moved = 0;
+    int64_t last = 1000000;
+    for (int64_t nominal = 1200000; nominal < 1300000; nominal += 7) {
+        if (!cal_flash_plan(nominal, true, last, &at)) { no++; continue; }
+        if (cal_ask(at, &last, 1) != NULL || at < nominal || at - nominal > 5000) bad++;
+        if (at != nominal) moved++;
+    }
+    CHECK(bad == 0 && no > 6000 && moved > 700);
 }
 
 /*
- * A model of the frames: commands of 8 frames, 'period' apart, the next command directly after the last frame (the
- * strobe module refuses a full budget, so the model waits for it, as the console does). The shutters open 0 to 4000 us
- * after the trigger (a delay of 2000 us that varies by up to +/- 2000 us); the start estimate is 0 to 200 us late.
- * Returns the number of refusals.
+ * A model of the frames: commands of 8 frames, the next command directly after the last frame (the strobe module
+ * refuses a full budget, so the model waits for it, as the console does). Each camera trigger is 0 to 'late' us after
+ * its due time. The shutters open 0 to 'shutter' us after the trigger. The first flash is flash_delay_us (200 us) after
+ * that, as cal_flash_plan() permits; the start estimate is 0 to 200 us late.
+ * OLD: the schedule before this change, start + k x 255000 us, and no cal_flash_plan(). AT_LIMIT: the same with
+ * 250000 us.
  */
-static int cal_schedule_model(uint32_t period, int commands)
+typedef enum { CAL_M_NEW, CAL_M_OLD, CAL_M_AT_LIMIT } cal_m_t;
+typedef struct {
+    int refused;    /* refusals of the strobe module (R14) */
+    int none;       /* frames with no flash from cal_flash_plan() */
+    int moved;      /* sequences that cal_flash_plan() moved */
+    int near;       /* two real sequence starts less than 250 ms apart */
+    int cam_near;   /* two camera triggers less than 255 ms apart */
+    int early;      /* camera triggers before the planned time */
+    int off_plan;   /* frames that the limit of a late frame refuses, if it is measured from the planned time */
+    int ended;      /* frames that the limit of a late frame refuses (measured from the due time) */
+} cal_m_out_t;
+
+static cal_m_out_t cal_schedule_model(cal_m_t m, int commands, uint32_t late, uint32_t shutter)
 {
+    cal_m_out_t o = { 0 };
     uint32_t rnd = 132;
-    int64_t est[STROBE_CAL_WINDOW_MAX], now = 1000000, last_cam = 0;
+#define CAL_RND(n) (rnd = rnd * 1103515245u + 12345u, (int64_t)((rnd >> 8) % ((n) + 1u)))
+    int64_t est[STROBE_CAL_WINDOW_MAX], now = 1000000, last_cam = 0, last_real = 0;
     uint32_t n = 0;
-    bool have = false;
-    int refused = 0;
+    bool have = false, have_flash = false;
     for (int c = 0; c < commands; c++) {
         while (strobe_cal_in_window(est, n, now) + CAL_FRAMES_MAX > STROBE_CAL_WINDOW_MAX) now += 1000;
         int64_t start = cal_start_us(now + 5000, have, last_cam);
         for (uint32_t k = 0; k < CAL_FRAMES_MAX; k++) {
-            int64_t cam = start + (int64_t)k * period;
-            if (period == CAL_FRAME_PERIOD_US && cam != cal_frame_due_us(start, k)) refused += 100000;
+            int64_t planned = start + (int64_t)k * (m == CAL_M_AT_LIMIT ? STROBE_CAL_PERIOD_MIN_US : CAL_FRAME_PERIOD_US);
+            int64_t due = m == CAL_M_NEW ? cal_frame_due_us(start, k, have, last_cam) : planned;
+            int64_t cam = due + CAL_RND(late);
+            if (cam < planned) o.early++;
+            if (cal_frame_too_late(planned, cam)) o.off_plan++;
+            if (cal_frame_too_late(due, cam)) o.ended++;
+            if (have && cam - last_cam < (int64_t)CAL_FRAME_PERIOD_US) o.cam_near++;
             have = true;
             last_cam = cam;
-            rnd = rnd * 1103515245u + 12345u;
-            int64_t ask = cam + (int64_t)((rnd >> 8) % 4001) + 200;
-            if (cal_ask(ask, est, n) != NULL) { refused++; continue; }
-            rnd = rnd * 1103515245u + 12345u;
+            now = cam + 13000;
+            int64_t nominal = cam + CAL_RND(shutter) + 200, ask = nominal;
+            if (m == CAL_M_NEW && !cal_flash_plan(nominal, have_flash, n > 0 ? est[n - 1] : 0, &ask)) { o.none++; continue; }
+            if (ask != nominal) o.moved++;
+            if (cal_ask(ask, est, n) != NULL) { o.refused++; continue; }
+            if (have_flash && ask - last_real < (int64_t)STROBE_CAL_PERIOD_MIN_US) o.near++;
+            have_flash = true;
+            last_real = ask;
             if (n == STROBE_CAL_WINDOW_MAX) {
                 memmove(&est[0], &est[1], sizeof(est) - sizeof(est[0]));
                 n--;
             }
-            est[n++] = ask + (int64_t)((rnd >> 8) % 201);
-            now = ask + 12000;
+            est[n++] = ask + CAL_RND(200);
+            now = ask + 13000;
         }
     }
-    return refused;
+#undef CAL_RND
+    return o;
 }
 
 static void test_cal_schedule(void)
 {
-    int good = cal_schedule_model(CAL_FRAME_PERIOD_US, 200);
-    int at_limit = cal_schedule_model(STROBE_CAL_PERIOD_MIN_US, 200);
-    CHECK(good == 0);
-    CHECK(at_limit > 100);
-    printf("calibration schedule, 200 commands of 8 frames: %d refused at 255000 us, %d refused at 250000 us\n", good,
-           at_limit);
+    /* Frames 0 to 60 ms late, shutters 2000 us after the trigger +/- 2000 us: every frame gets its flashes. */
+    cal_m_out_t a = cal_schedule_model(CAL_M_NEW, 200, 60000, 4000);
+    CHECK(a.refused == 0 && a.none == 0 && a.near == 0 && a.cam_near == 0 && a.early == 0 && a.ended == 0);
+    CHECK(a.off_plan > 100);   /* measured from the schedule, the limit of a late frame would end the frames */
+    /* Frames on time: only the shutters vary. */
+    cal_m_out_t b = cal_schedule_model(CAL_M_NEW, 200, 0, 4000);
+    CHECK(b.refused == 0 && b.none == 0 && b.near == 0 && b.cam_near == 0 && b.off_plan == 0);
+    /* Shutters that vary by 20 ms: some frames get no flash, but the strobe module never refuses one. */
+    cal_m_out_t c = cal_schedule_model(CAL_M_NEW, 200, 5000, 20000);
+    CHECK(c.refused == 0 && c.near == 0 && c.cam_near == 0 && c.none > 50 && c.moved > 50);
+    /* The model finds the fault of the old schedule, and of triggers exactly 250 ms apart. */
+    cal_m_out_t d = cal_schedule_model(CAL_M_OLD, 200, 60000, 4000);
+    cal_m_out_t e = cal_schedule_model(CAL_M_AT_LIMIT, 200, 0, 4000);
+    CHECK(d.refused > 100 && e.refused > 100);
+    printf("calibration schedule, 200 commands of 8 frames: frames 0 to 60 ms late: %d refused, %d without flash; "
+           "shutters 0 to 20 ms: %d refused, %d without flash, %d moved; the fixed schedule: %d refused; "
+           "250000 us: %d refused\n", a.refused, a.none, c.refused, c.none, c.moved, d.refused, e.refused);
 }
 
 /* The model of strobe_cal_flash() with the pure function: a request each 1 ms for 'seconds'. c: from the decision to
@@ -2265,6 +2340,7 @@ int main(int argc, char **argv)
     test_cal_flash();
     test_cal_model();
     test_cal_request();
+    test_cal_flash_plan();
     test_cal_schedule();
     test_cal_settings();
     test_gate();

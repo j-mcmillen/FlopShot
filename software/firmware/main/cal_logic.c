@@ -8,6 +8,7 @@ _Static_assert(CAL_FRAMES_MAX == 8, "cal_check_request: the text names a number 
 _Static_assert(STROBE_CAL_WINDOW_MAX == 16 && STROBE_CAL_WINDOW_US == 60000000,
                "cal_check_request: the texts name 16 in each 60 s");
 _Static_assert(CAL_FRAME_LATE_MAX_US == 62500, "CAL_TEXT_LATE names 62500 us");
+_Static_assert(STROBE_CAL_PERIOD_MIN_US == 250000, "CAL_TEXT_TOO_NEAR names 250 ms");
 
 const char *cal_check_request(bool seq_idle, bool seq_ready, strobe_mode_t mode, uint32_t ball_gate,
                               watch_gate_t gate, bool cal_running, uint32_t frames, uint32_t used_in_window)
@@ -60,12 +61,30 @@ int64_t cal_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us
     return earliest_us;
 }
 
-int64_t cal_frame_due_us(int64_t start_us, uint32_t k)
+int64_t cal_frame_due_us(int64_t start_us, uint32_t k, bool have_last, int64_t last_camera_us)
 {
-    return start_us + (int64_t)k * (int64_t)CAL_FRAME_PERIOD_US;
+    /* The planned time, or a full period after the last real camera trigger: the same rule as for frame 0. */
+    return cal_start_us(start_us + (int64_t)k * (int64_t)CAL_FRAME_PERIOD_US, have_last, last_camera_us);
 }
 
 bool cal_frame_too_late(int64_t due_us, int64_t now_us)
 {
     return now_us - due_us > (int64_t)CAL_FRAME_LATE_MAX_US;
+}
+
+bool cal_flash_plan(int64_t nominal_us, bool have_last, int64_t last_start_us, int64_t *at_us)
+{
+    *at_us = nominal_us;
+    if (!have_last) {
+        return true;
+    }
+    int64_t earliest = last_start_us + (int64_t)STROBE_CAL_PERIOD_MIN_US + (int64_t)CAL_FLASH_MARGIN_US;
+    if (earliest <= nominal_us) {
+        return true;
+    }
+    if (earliest - nominal_us > (int64_t)CAL_FLASH_WAIT_MAX_US) {
+        return false;   /* no flash on this frame */
+    }
+    *at_us = earliest;
+    return true;
 }

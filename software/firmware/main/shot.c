@@ -189,10 +189,13 @@ static uint32_t s_w_period_us;
 static int64_t s_w_last_idx;
 static bool s_w_have_flash;
 static int64_t s_w_last_flash_us;
-/* 0.8.0: the calibration frames (task-owned). The time of the last camera trigger stays through 'stop', a fault and a
- * new arm (as the times of R14 in the strobe module): the next command keeps its distance to it. */
+/* 0.8.0: the calibration frames (task-owned). The times of the last camera trigger and of the last sequence start stay
+ * through 'stop', a fault and a new arm (as the times of R14 in the strobe module): the next frame, also of the next
+ * command, keeps its distance to them. */
 static bool s_c_have_cam;
 static int64_t s_c_last_cam_us;
+static bool s_c_have_flash;
+static int64_t s_c_last_flash_us;       /* the start estimate of the strobe module: never early */
 static shot_record_t s_cal_rec;         /* one calibration frame, for linkf_calframe() */
 static int64_t s_radar_rearm_us;        /* X1: 0, or the time to arm the radar detector again after a gated trigger */
 
@@ -754,7 +757,7 @@ static const char *cal_wait_until(int64_t target_us)
 }
 
 /*
- * One calibration frame: frame k with the planned camera trigger due_us. The camera trigger and the time of the
+ * One calibration frame: frame k with the due time due_us (cal_frame_due_us()). The camera trigger and the time of the
  * flashes are those of a shot; the end of the frame is that of a watch frame. *frames and *flashes count what the
  * firmware gave. Returns NULL if the next frame can come, or the reason why the frames end. A frame that was
  * triggered always gives its 'calframe' record. *lit: false if the frame got no flashes.
@@ -802,6 +805,12 @@ static const char *cal_frame(const cal_req_t *q, uint32_t k, int64_t due_us, uin
     } else {
         flash_at = r->t_camera_us + s->camera_delay_us;
     }
+    /* A start too near the last sequence moves by 5 ms or less, or the frame gets no flash and the next frames come. */
+    if (flash_at != INT64_MIN && !cal_flash_plan(flash_at, s_c_have_flash, s_c_last_flash_us, &flash_at)) {
+        r->flash_error = CAL_TEXT_TOO_NEAR;
+        flash_at = INT64_MIN;
+    }
+    /* False at once on 'stop' or 'disarm'. After a fault or the end of the arm time the strobe module refuses. */
     if (flash_at != INT64_MIN && watch_wait_until(flash_at)) {
         strobe_record_t sr;
         /* The microphone and the radar ignore the flashes, as those of a shot (blank.h, the per-flash form). */
@@ -812,6 +821,8 @@ static const char *cal_frame(const cal_req_t *q, uint32_t k, int64_t due_us, uin
             r->flash_error = refused_why;
             why = CAL_TEXT_REFUSED;
         } else {
+            s_c_have_flash = true;
+            s_c_last_flash_us = sr.first_start_us;
             r->n_flash = sr.count;
             for (uint32_t i = 0; i < sr.count && i < STROBE_COUNT_MAX; i++) {
                 r->flash_us[i] = sr.first_start_us + sr.start_offset_us[i];
@@ -845,7 +856,7 @@ static const char *cal_frame(const cal_req_t *q, uint32_t k, int64_t due_us, uin
     r->flashes_in_exposure = shot_flashes_in_exposure(r);
     if (r->n_flash == 0) {
         /* No flash: 'stop', 'disarm', a fault or the end of the arm time gives the reason of the end, if one of them
-         * occurred. A frame without its shutters does not end the frames. */
+         * occurred. A frame without its shutters, or with a sequence too near the last one, does not end the frames. */
         *lit = false;
         const char *halt_why = cal_abort_why();
         if (halt_why != NULL) {
@@ -895,7 +906,9 @@ static void cal_frames_task(void)
     uint32_t frames = 0, flashes = 0;
     bool lit = true;
     for (uint32_t k = 0; k < q.frames && why == NULL; k++) {
-        why = cal_frame(&q, k, cal_frame_due_us(start_us, k), &frames, &flashes, &lit);
+        /* A late frame moves the frames after it: never less than CAL_FRAME_PERIOD_US from the last real trigger. */
+        int64_t due_us = cal_frame_due_us(start_us, k, s_c_have_cam, s_c_last_cam_us);
+        why = cal_frame(&q, k, due_us, &frames, &flashes, &lit);
     }
     /* NONE before the record: when the computer reads the record, the console accepts the next command. */
     atomic_store(&s_creq, CREQ_NONE);
