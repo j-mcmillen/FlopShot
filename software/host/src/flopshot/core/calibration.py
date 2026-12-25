@@ -72,6 +72,8 @@ TAG_CAL_SOLVE = "cal_solve"
 TAG_CAL_PRESENCE = "cal_presence"
 TAG_CAL_MOVE = "cal_move"
 TAG_CAL_SHOT_MOVE = "cal_shot_move"
+#: The start of the name of the writer task that writes ``movement.json`` of a record.
+MOVEMENT_TASK_PREFIX = "movement.json of record "
 CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHOT_MOVE})
 
 #: The presence check of spec section 14.6: 10 frames with strobe light of each camera in the
@@ -84,6 +86,14 @@ WATCH_FRESH_NS = 3_000_000_000
 LINK_LINES_BEFORE_NS = 1_000_000_000
 LINK_LINES_KEEP = 256
 WATCH_MOVE_INTERVAL_NS = 1_000_000_000
+
+
+def movement_task_number(name: str | None) -> int | None:
+    """The record number of a ``movement.json`` writer task name, else None."""
+    if not name or not name.startswith(MOVEMENT_TASK_PREFIX):
+        return None
+    text = name[len(MOVEMENT_TASK_PREFIX) :]
+    return int(text) if text.isdigit() else None
 
 
 def _decode_payload_u8(payload: Any) -> np.ndarray | None:
@@ -211,6 +221,10 @@ class CalibrationManager:
         self._presence_in_flight = False
         self._move_in_flight = False
         self._last_move_check_ns = 0
+        # The records whose movement check is not settled (issue #411): record number -> the
+        # session calibration of the check that waits or runs, or None when the check is done
+        # and ``movement.json`` is in the queue of the storage writer.
+        self._movement_open: dict[int, str | None] = {}
         self._load_initial_camera_calibration()
         self._restore_session_calibration()
 
@@ -426,14 +440,16 @@ class CalibrationManager:
                 f"The camera calibration {self.camera_result.calibration_id} applies to the "
                 "cameras."
             )
-        self._link_if_checked()
+        if self._link_if_checked() or self.camera_problem != before:
+            self.core.live_calibration_changed()
 
-    def _link_if_checked(self) -> None:
+    def _link_if_checked(self) -> bool:
         """Write the calibration into session.json (``calibration_id``) when at least one
-        camera reported its rotation and the calibration applies (review I1 of #201)."""
+        camera reported its rotation and the calibration applies (review I1 of #201). True if
+        it gave the write to the storage writer."""
         cal = self.camera_calibration
         if cal is None or not self.frame_rotations() or self._linked_id == cal.calibration_id:
-            return
+            return False
         cid = cal.calibration_id
         self._linked_id = cid
         session = self.core.session
@@ -441,6 +457,7 @@ class CalibrationManager:
             "session.json calibration_id",
             lambda: update_session_calibration_info(session, cid),
         )
+        return True
 
     def frame_rotations(self) -> dict[str, int]:
         """The rotation of each camera that the camera layer reported (shot-record-format.md
@@ -466,7 +483,12 @@ class CalibrationManager:
     def reload_camera_calibration(self, calibration_id: str | None = None) -> None:
         """Read the camera calibration again (``calibration_id``, else the active one), for
         example after the calibration window made one active. The rotation check runs; the
-        session is linked to the calibration only if it applies (review I1 of #201)."""
+        session is linked to the calibration only if it applies (review I1 of #201). Then the
+        live analysis tells the calibration of the next shot again (issue #411)."""
+        self._reload_camera_calibration(calibration_id)
+        self.core.live_calibration_changed()
+
+    def _reload_camera_calibration(self, calibration_id: str | None) -> None:
         skipped: list[str] = []
         try:
             if calibration_id:
@@ -878,7 +900,36 @@ class CalibrationManager:
             res = check_movement(refs, cur, session_calibration_id=sc_id, **kwargs)
             return record.number, record.kind, res
 
-        self.core._calibration_jobs.submit(TAG_CAL_SHOT_MOVE, job)
+        self.core._calibration_jobs.submit(TAG_CAL_SHOT_MOVE, job, number=record.number)
+        self._movement_open[record.number] = sc_id
+
+    # ---------------------------------------------------- the movement check is settled (#411)
+
+    def movement_pending(self, number: int) -> bool:
+        """True while record ``number`` can still get its ``movement.json``: from
+        ``on_shot_record`` to the end of the writer task. False also for a record without a
+        movement check. The core gives the record to the live analysis after this."""
+        return number in self._movement_open
+
+    def on_movement_written(self, number: int) -> None:
+        """The writer task of ``movement.json`` of record ``number`` ended (also with an error:
+        then the record has no file)."""
+        self._settle_movement(number)
+
+    def _settle_movement(self, number: int) -> None:
+        """No more change of ``movement.json`` of record ``number`` comes: tell the core."""
+        if number in self._movement_open:
+            del self._movement_open[number]
+            self.core.movement_settled(number)
+
+    def _settle_old_movement_checks(self) -> None:
+        """After a new session calibration: the results of the checks against an earlier
+        reference are dropped (``on_job``), thus their records do not wait for them."""
+        scal = self.session_calibration
+        current = None if scal is None or scal.status == "fail" else scal.session_calibration_id
+        old = [n for n, sc in self._movement_open.items() if sc is not None and sc != current]
+        for number in old:
+            self._settle_movement(number)
 
     def _queue_write_movement(
         self,
@@ -899,7 +950,9 @@ class CalibrationManager:
             if target.is_dir():
                 save_record_movement(target, status, detail)
 
-        self.core.write_task(f"movement.json of record {number}", write)
+        self._movement_open[number] = None
+        if not self.core.write_task(f"{MOVEMENT_TASK_PREFIX}{number}", write):
+            self._settle_movement(number)  # the writer is closed: no file comes
 
     def _current_movement_result(self, res: MovementCheckResult) -> bool:
         """True if a movement check was made against the reference of the present session
@@ -931,6 +984,7 @@ class CalibrationManager:
             if error is not None:
                 self.core.error("calibration", f"Session calibration failed: {error}")
                 self.publish(f"Session calibration error: {error}")
+                self.core.live_calibration_changed()
                 return
             res, cal_num, fdef_used, geom, cam_cal_used = outcome
             if job_epoch == self._state_epoch and res.calibration.status != "fail":
@@ -981,6 +1035,9 @@ class CalibrationManager:
                 else:
                     self.core.info("calibration", msg)
             self.publish(f"Session calibration {sc.status} ({sc.distance_m:.3f} m)")
+            self._settle_old_movement_checks()
+            # Also a failed session calibration: then none applies (vision-design.md 11.1).
+            self.core.live_calibration_changed()
         elif done.tag == TAG_CAL_PRESENCE:
             self._presence_in_flight = False
             if done.error is not None:
@@ -1013,6 +1070,12 @@ class CalibrationManager:
                 self.publish("Unit moved: run session calibration again.")
         elif done.tag == TAG_CAL_SHOT_MOVE:
             if done.error is not None or done.result is None:
+                failed = done.data.get("number")
+                log.warning(
+                    "calibration: movement check of record %s failed: %s", failed, done.error
+                )
+                if isinstance(failed, int):
+                    self._settle_movement(failed)
                 return
             number, kind, res = done.result
             if not self._current_movement_result(res):
@@ -1021,6 +1084,7 @@ class CalibrationManager:
                 # record gets no movement.json (the analysis then has "not_run" for the
                 # session calibration that applies).
                 log.info("calibration: movement check of record %s dropped (old reference)", number)
+                self._settle_movement(number)
                 return
             mv = res.status
             if self.movement_status.movement == "moved":
