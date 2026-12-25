@@ -8,9 +8,12 @@ Use:  python3 eye_safety_shot_pattern.py [count] [period_us]      (default 7 200
 
 The calibration frames of the session calibration (rule R14 of the firmware, docs/safety.md section 2.5):
       python3 eye_safety_shot_pattern.py cal [count] [width_us] [period_us] [frames] [frame_period_ms] [window_max] [window_s]
-      (default 8 40 1500 8 250 16 60)
+      (default 8 40 1500 8 250 16 60; the calculation takes approximately 1 minute)
 One calibration frame is one sequence of 'count' flashes. One command gives 'frames' frames, 'frame_period_ms' apart.
 A maximum of 'window_max' frames start in each 'window_s' seconds.
+
+The longest time below 12.0 V for all the patterns that the firmware permits (docs/safety.md section 2.5, the low-voltage fault):
+      python3 eye_safety_shot_pattern.py cal scan [step_us]      (default 10; approximately 30 seconds)
 """
 import bisect
 import math
@@ -167,9 +170,12 @@ def cal_starts(frame_period, window_max, window_s, span):
     return out
 
 
-def cal_scenario(count, period, width, starts, span, shots, watch):
-    """Pulse list (start, width): the calibration frames, one shot each 10 s and 10 watch flashes per second (each at 52 us).
-    The firmware gives no shot and no watch flash during calibration frames, so this is more than the firmware can give.
+def cal_scenario(count, period, width, starts, span, shot, watch):
+    """Pulse list (start, width): the calibration frames, the shots and 10 watch flashes per second (each at 52 us).
+    shot: (flashes in one shot, time from flash to flash, time from shot to shot), or None.
+    The firmware gives no shot and no watch flash during calibration frames. This list has them also during the frames, thus for
+    a given rate of the shots it is more than the firmware can give. But the firmware does not limit the rate of the shots to
+    one each 10 s: the lock-out can be 0 to 5000 ms (500 ms is the default). Part C2b gives the results for more shots.
     The board has one switch, thus two flashes cannot be on at the same time: a shot or a watch flash that is at the same
     time as another sequence is moved to 400 us after the end of that sequence. No flash is removed."""
     def seq_len(n, per, w):
@@ -192,8 +198,8 @@ def cal_scenario(count, period, width, starts, span, shots, watch):
             p.extend(train(n, per, w, t))
             bisect.insort(busy, (t, t + length))
 
-    if shots:
-        place([10.0 * k for k in range(int(math.ceil(span / 10.0)))], COUNT, PERIOD, width)
+    if shot:
+        place([shot[2] * k for k in range(int(math.ceil(span / shot[2] - 1e-9)))], shot[0], shot[1], width)
     if watch:
         place([k / WATCH_RATE + 0.05 for k in range(int(round(span * WATCH_RATE)))], 1, 0.0, T_HW)
     p.sort()
@@ -243,11 +249,92 @@ def cal_bank(count, period, width, frames, frame_period, c, i0, v_sup):
     return out, low_max, tau * math.log((v_sup - v_end) / 0.1)
 
 
+def longest_low(count, period, width, frame_period, frames, c, v_sup, flash):
+    """The longest time without a stop below 12.0 V (s). flash: (a, b), the voltage after a flash is a * V + b.
+    The same model as cal_bank(), but faster. A flash that ends below 12.0 V counts with its full time."""
+    tau = R_CHG * c
+    a, b = flash
+    x_in = math.exp(-(period - width) / tau)
+    gap = frame_period - ((count - 1) * period + width)
+    x_gap = math.exp(-gap / tau)
+    v, low, best = v_sup, 0.0, 0.0
+    for k in range(frames):
+        for m in range(count):
+            v = a * v + b
+            last = m == count - 1
+            if v < 12.0:
+                low += width
+                dur = (100 * tau if k == frames - 1 else gap) if last else period - width
+                cross = tau * math.log((v_sup - v) / (v_sup - 12.0))
+                low += min(dur, cross)
+                best = max(best, low)
+                if cross < dur:
+                    low = 0.0
+            else:
+                low = 0.0
+            v = v_sup - (v_sup - v) * (x_gap if last else x_in)
+    return best
+
+
+def cal_scan(step):
+    """All the patterns that rules R2, R3, R4 and R14 (a) permit, with the longest flash: a shorter flash takes less charge, thus the
+    voltage is higher at each time. 16 frames without a stop: rule R14 (b) does not permit more in 60 s. If the flashes of one frame do not
+    fit in the frame period, the next frame starts 400 us after the last flash (the firmware makes one frame for each command then).
+    The step count of bank() makes a flash of 40 us 41 us long and a flash of 52 us 53 us long: the voltage is a little too low."""
+    print('=== Longest time without a stop below 12.0 V for a bank that charges to 13.0 V only (the lowest arm voltage). '
+          '1 to 16 flashes in each frame, all periods in steps of %d us, 16 frames ===' % step)
+    print('The low-voltage fault of the firmware needs more than 1000 ms.')
+    for w in (40e-6, T_HW):
+        for i0 in (I_NOM, I_HIGH):
+            for c in (1600e-6, 2000e-6):
+                # The model of the current is linear in the voltage, thus two flashes give the result of one flash for each voltage.
+                v1, v2 = bank(1, w, w, c, i0, v_start=13.0, v_sup=13.0)[1], bank(1, w, w, c, i0, v_start=8.0, v_sup=13.0)[1]
+                a = (v1 - v2) / 5.0
+                flash = (a, v1 - 13.0 * a)
+                for frame_period in (0.25, 0.255):
+                    best, fault = (0.0, 0, 0.0), []
+                    for count in range(1, 17):
+                        p_us = int(round(w * 1e6)) + 400
+                        while p_us <= 100000 and (count - 1) * p_us * 1e-6 + w <= 0.5:
+                            total = (count - 1) * p_us * 1e-6 + w
+                            low = longest_low(count, p_us * 1e-6, w, max(frame_period, total + GAP_MIN), 16, c, 13.0, flash)
+                            best = max(best, (low, count, p_us))
+                            if low > 1.0:
+                                fault.append((count, p_us))
+                            if count == 1:
+                                break
+                            p_us += step
+                    print('width %2.0f us%s, %.2f A, %.0f uF, frames %.0f ms apart: %.0f ms (%d flashes, %d us apart); %s'
+                          % (w * 1e6, ' (the firmware limit)' if w < 41e-6 else ' (a fault of the firmware limit)', i0, c * 1e6,
+                             frame_period * 1e3, best[0] * 1e3, best[1], best[2],
+                             'more than 1000 ms: none' if not fault else 'more than 1000 ms: %d patterns, %d to %d flashes, %d to %d us apart'
+                             % (len(fault), min(f[0] for f in fault), max(f[0] for f in fault), min(f[1] for f in fault), max(f[1] for f in fault))))
+
+
+def positive(text, name, kind):
+    """A value of the command line that must be a number of more than 0."""
+    try:
+        value = kind(text)
+    except ValueError:
+        value = 0
+    if not 0 < value < math.inf:
+        sys.exit('%s must be a %s of more than 0, not "%s".' % (name, 'whole number' if kind is int else 'number', text))
+    return value
+
+
 def calibration(args):
+    if args and args[0] == 'scan':
+        cal_scan(positive(args[1] if len(args) > 1 else '10', 'The step (us)', int))
+        return
     d_args = ['8', '40', '1500', '8', '250', '16', '60']
     a = args + d_args[len(args):]
-    count, width, period, frames = int(a[0]), float(a[1]) * 1e-6, float(a[2]) * 1e-6, int(a[3])
-    frame_period, window_max, window_s = float(a[4]) * 1e-3, int(a[5]), float(a[6])
+    count = positive(a[0], 'The number of flashes in one frame', int)
+    width = positive(a[1], 'The width of a flash (us)', float) * 1e-6
+    period = positive(a[2], 'The period of the flashes (us)', float) * 1e-6
+    frames = positive(a[3], 'The number of frames of one command', int)
+    frame_period = positive(a[4], 'The time from frame to frame (ms)', float) * 1e-3
+    window_max = positive(a[5], 'The maximum number of frames in the window', int)
+    window_s = positive(a[6], 'The time of the window (s)', float)
     if period < T_HW + 300e-6:
         sys.exit('The period must be 352 us or more (the hardware limit: a flash of 52 us, then 300 us without a flash).')
     if frame_period < (count - 1) * period + T_HW + GAP_MIN:
@@ -267,28 +354,32 @@ def calibration(args):
     for w in (width, T_HW):
         t_frame = (count - 1) * period + w
         t_cmd = (frames - 1) * frame_period + t_frame
+        t_dense = (window_max - 1) * frame_period + t_frame        # the shortest time for the frames of one window
         for d in distances:
             single = l_peak / retina_limit(alpha_at(d, w), w)
             single_c = N * IE_WORST / d ** 2 / cornea_limit(w)
             ef, cf, rf = mean_ratios(count * w, t_frame, d)
             ec, cc, rc = mean_ratios(frames * count * w, t_cmd, d)
+            ed, cd, rd = mean_ratios(window_max * count * w, t_dense, d)
             ew, cw, rw = mean_ratios(window_max * count * w, window_s, d)
             print('width %2.0f us, %3.0f mm: retina one flash %.2f%%, cornea one flash %.3f%%; one frame of %s: retina %.2f%%, cornea %.0f W/m2 (%.3f%%), '
                   'one flash with count^-0.25 %.2f%%; one command, %d frames in %.2f s: retina %.2f%%, cornea %.2f W/m2 (%.3f%%); '
-                  '%d frames in %.0f s: retina %.3f%%, cornea %.2f W/m2 (%.3f%%)'
+                  '%d frames in the shortest time, %.2f s: retina %.3f%%, cornea %.2f W/m2 (%.3f%%); '
+                  '%d frames as a mean of %.0f s: retina %.3f%%, cornea %.2f W/m2 (%.3f%%)'
                   % (w * 1e6, d * 1e3, 100 * single, 100 * single_c, fmt_t(t_frame), 100 * rf, ef, 100 * cf, 100 * single * count ** 0.25,
-                     frames, t_cmd, 100 * rc, ec, 100 * cc, window_max, window_s, 100 * rw, ew, 100 * cw))
+                     frames, t_cmd, 100 * rc, ec, 100 * cc, window_max, t_dense, 100 * rd, ed, 100 * cd, window_max, window_s, 100 * rw, ew, 100 * cw))
 
     # The pulse list is longer than the longest interval (1000 s), thus each interval uses the real list and not a mean.
     span = window_s * math.ceil(1060.0 / window_s)
-    for title, starts in (('C2. The densest frames that rule R14 permits', cal_starts(frame_period, window_max, window_s, span)),
+    limit_starts, fault_starts = cal_starts(frame_period, window_max, window_s, span), cal_starts(frame_period, None, None, span)
+    for title, starts in (('C2. The densest frames that rule R14 permits', limit_starts),
                           ('C3. Bound for a firmware fault: frames without a stop, %.1f per second (rule R14 (b) fails)' % (1 / frame_period),
-                           cal_starts(frame_period, None, None, span))):
+                           fault_starts)):
         fault = title.startswith('C3')
         print('\n=== %s, with 10 watch flashes per second (52 us) and one shot each 10 s (%d flashes). Worst corner, brightest part ==='
               % (title, COUNT))
         for w in (width, T_HW):
-            pulses = cal_scenario(count, period, w, starts, span, True, True)
+            pulses = cal_scenario(count, period, w, starts, span, (COUNT, PERIOD, 10.0), True)
             for d in distances:
                 wr, wc, _, c_long, duty = evaluate(pulses, span, d, IE_WORST)
                 # Not the value of evaluate(), which uses 11 mrad at each distance: at 77 mm the source is 14 mrad.
@@ -302,7 +393,32 @@ def calibration(args):
                          100 * c_long, e_fault, 100 * 100 * c_long / e_fault, 1e3 * math.sqrt(N * IE_WORST * duty / 100.0)))
                 if not fault:
                     largest[d] = max(largest[d], wr[0], wc[0], r_long, c_long)
-    print('largest result of the limits of IEC 62471:2006 in C2: %s' % ', '.join('%.2f%% at %.0f mm' % (100 * largest[d], d * 1e3) for d in distances))
+    print('largest result of the limits of IEC 62471:2006 in C2 (one shot each 10 s): %s'
+          % ', '.join('%.2f%% at %.0f mm' % (100 * largest[d], d * 1e3) for d in distances))
+
+    print('\n=== C2b. More shots, with 10 watch flashes per second. Each flash 52 us, worst corner, brightest part. '
+          'The firmware does not limit the shots to one each 10 s ===')
+    s8, s16 = (COUNT, PERIOD), (16, 440e-6)
+    for title, starts, shot in (
+            ('limit of R14, one shot of 8 each 10 s', limit_starts, s8 + (10.0,)),
+            ('limit of R14, 2 shots of 8 each second (the default lock-out)', limit_starts, s8 + (0.5,)),
+            ('limit of R14, 2 shots of 16 each second', limit_starts, s16 + (0.5,)),
+            ('limit of R14, 10 shots of 8 each second (bound: lock-out 0)', limit_starts, s8 + (0.1,)),
+            ('limit of R14, 10 shots of 16 each second (bound: lock-out 0)', limit_starts, s16 + (0.1,)),
+            ('frames without a stop, 2 shots of 8 each second', fault_starts, s8 + (0.5,)),
+            ('frames without a stop, 10 shots of 16 each second', fault_starts, s16 + (0.1,))):
+        pulses = cal_scenario(count, period, T_HW, starts, span, shot, True)
+        for d in distances:
+            wr, wc, _, c_long, duty = evaluate(pulses, span, d, IE_WORST)
+            r_long = l_peak * duty / retina_limit(alpha_at(d, 1000.0), 1000.0)
+            n10 = sum(1 for s0, _ in pulses if s0 < 10.0)
+            rep10 = l_peak / retina_limit(alpha_at(d, T_HW), T_HW) / max(n10 ** -0.25, 0.2)
+            d100 = 1e3 * math.sqrt(N * IE_WORST * duty / 100.0)
+            print('%-62s %3.0f mm: cornea >1000 s %.2f W/m2 of 100 (%.1f%% of the failure condition), cornea worst window %.2f%% (%s); 100 W/m2 at %.1f mm; '
+                  'retina worst window %.2f%% (%s), retina >10 s %.3f%%, one flash with n^-0.25 for the %d pulses of 10 s %.1f%%; largest result %.1f%%%s'
+                  % (title + ',', d * 1e3, 100 * c_long, 100 * 100 * c_long / (E_FAULT_100 * (0.1 / d) ** 2), 100 * wc[0], fmt_t(wc[1]), d100,
+                     100 * wr[0], fmt_t(wr[1]), 100 * r_long, n10, 100 * rep10, 100 * max(wr[0], wc[0], r_long, c_long),
+                     '' if c_long < 1 and d100 < 77.0 else '. NOTE: THE DISTANCE OF 77 MM IS NOT SUFFICIENT FOR THIS CASE'))
 
     print('\n=== C4. Emitter rating (3 A for pulses of 100 us at a duty cycle of 10 %) ===')
     for w in (width, T_HW):
@@ -310,6 +426,8 @@ def calibration(args):
               % (w * 1e6, period * 1e6, 100 * w / period, 'inside the rating' if w / period <= 0.1 else 'OUTSIDE THE RATING', w / 0.1 * 1e6))
 
     print('\n=== C5. Bank supply for one command (34 ohm to the supply, bank full before the first frame) ===')
+    print('A time below 12.0 V of more than approximately 100 ms is sensitive to the step of the model and to a small change of the period: '
+          'it is not an exact value. The command "cal scan" examines all the patterns.')
     for w in (width, T_HW):
         for name, c, i0, vs in (('typical (2000 uF, 2.46 A)', 2000e-6, I_NOM, V0), ('worst (1600 uF, 2.9 A)', 1600e-6, I_HIGH, V0),
                                 ('lowest arm voltage 13.0 V (1600 uF)', 1600e-6, I_NOM, 13.0)):

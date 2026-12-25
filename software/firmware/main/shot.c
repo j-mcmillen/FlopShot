@@ -189,6 +189,10 @@ static uint32_t s_w_period_us;
 static int64_t s_w_last_idx;
 static bool s_w_have_flash;
 static int64_t s_w_last_flash_us;
+/* 0.8.0: the camera trigger of the last watch frame, for cal_start_us(). It stays through a stop of the watch frames
+ * and a new arm, as s_w_period_us (the period of those frames). */
+static bool s_w_have_cam;
+static int64_t s_w_last_cam_us;
 /* 0.8.0: the calibration frames (task-owned). The times of the last camera trigger and of the last sequence start stay
  * through 'stop', a fault and a new arm (as the times of R14 in the strobe module): the next frame, also of the next
  * command, keeps its distance to them. */
@@ -426,7 +430,9 @@ static void send_state_if_changed(link_gate_t gate, bool watch)
 static void watch_start(void)
 {
     s_w_period_us = watch_period_us(s_sess.watch_hz);
-    s_w_start_us = esp_timer_get_time() + WATCH_LEAD_US;
+    /* 0.8.0: one watch period or more after the last calibration camera trigger. No change in any other case. */
+    s_w_start_us = cal_watch_start_us(esp_timer_get_time() + WATCH_LEAD_US, s_c_have_cam, s_c_last_cam_us,
+                                      s_w_period_us);
     s_w_last_idx = -1;
     s_w_on = true;
     portENTER_CRITICAL(&s_gate_mux);
@@ -619,6 +625,8 @@ static void watch_frame(int64_t idx, int64_t due_us)
     s_pend &= ~BITS_SHUT;
     camera_window_open(s.shutter_open_level);
     int64_t t_cam = camera_trigger(s.trigger_high_us);
+    s_w_have_cam = true;
+    s_w_last_cam_us = t_cam;
     s_w_last_idx = idx;
     portENTER_CRITICAL(&s_wc_mux);
     s_wc.frames++;
@@ -770,7 +778,7 @@ static const char *cal_frame(const cal_req_t *q, uint32_t k, int64_t due_us, uin
     if (why != NULL) {
         return why;
     }
-    if (cal_frame_too_late(due_us, esp_timer_get_time())) {
+    if (cal_frame_too_late(k, due_us, esp_timer_get_time())) {
         return CAL_TEXT_LATE;
     }
     memset(r, 0, sizeof(*r));
@@ -897,10 +905,13 @@ static void cal_frames_task(void)
 
     if (s_w_on) {
         watch_stop("calibration");   /* the last watch frame has ended: this task made it */
-        send_state_if_changed(LINK_GATE_CLOSED, false);
     }
+    /* Also without watch frames: after a 'ball absent' that this task did not serve yet, the last record has the open
+     * gate. No record if the pair is the same. */
+    send_state_if_changed(LINK_GATE_CLOSED, false);
     uint32_t used = strobe_cal_used();
-    int64_t start_us = cal_start_us(esp_timer_get_time() + WATCH_LEAD_US, s_c_have_cam, s_c_last_cam_us);
+    int64_t start_us = cal_start_us(esp_timer_get_time() + WATCH_LEAD_US, s_c_have_cam, s_c_last_cam_us,
+                                    s_w_have_cam, s_w_last_cam_us, s_w_period_us);
     link_cal_start(q.cal, q.frames, start_us, q.count, q.width_us, q.period_us, used);
 
     uint32_t frames = 0, flashes = 0;
@@ -909,6 +920,11 @@ static void cal_frames_task(void)
         /* A late frame moves the frames after it: never less than CAL_FRAME_PERIOD_US from the last real trigger. */
         int64_t due_us = cal_frame_due_us(start_us, k, s_c_have_cam, s_c_last_cam_us);
         why = cal_frame(&q, k, due_us, &frames, &flashes, &lit);
+    }
+    /* A 'stop', a disarm, a fault or the end of the arm time in the last frame after its flashes: cal_frame() gives no
+     * reason, but the frame can be cut and the session ends. The end record tells it. */
+    if (why == NULL) {
+        why = cal_abort_why();
     }
     /* NONE before the record: when the computer reads the record, the console accepts the next command. */
     atomic_store(&s_creq, CREQ_NONE);

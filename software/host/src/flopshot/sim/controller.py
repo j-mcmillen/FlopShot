@@ -69,7 +69,9 @@ the model (a real shutter closes at the end of its exposure, also without a flas
 Not modelled: the refusal "The last watch frame did not end in time", a ``stop`` that arrives
 during the wait of ``ball present`` (the simulator handles the lines one after the other), the
 second decision of ``trig``, the ``late`` watch flashes and the jitter of the frames (also of
-the calibration frames: the shutters always open after the same time).
+the calibration frames: the shutters always open after the same time), and the count ``gated``
+of a radar or microphone trigger during the calibration frames (the firmware counts it after
+the frames, in the new ``watch`` records).
 """
 
 from __future__ import annotations
@@ -379,6 +381,9 @@ class SimController:
         # (rule R14) stay through stop, disarm, a fault and a new arm: only a restart of the
         # controller (this method) clears them.
         self._cal: cal.CalRun | None = None
+        # A fault or the end of the arm time in a calibration frame: (reason, fault). The
+        # sequencer finds it at the end of the frame.
+        self._cal_idle: tuple[str, bool] | None = None
         self._cal_starts: deque[int] = deque(maxlen=cal.CAL_WINDOW_MAX)
         self._cal_no = 0
         self._cal_flashes = 0
@@ -466,7 +471,9 @@ class SimController:
         """The watch frames run from now (the start record follows the state record)."""
         hz = int(self.settings["watch_hz"])
         period = 1_000_000 // hz
-        now += WATCH_START_DELAY_US  # frame 0: 5 ms after the start record
+        # Frame 0: 5 ms after the start record, and one period or more after the last
+        # calibration frame.
+        now = cal.watch_start_us(now + WATCH_START_DELAY_US, self._last_cal_camera_us, period)
         self._watch = {
             "start_us": now,
             "period_us": period,
@@ -561,13 +568,15 @@ class SimController:
         # Firmware 0.5.0: the state record first, then the watch start record. No state record
         # while 'ball present' waits (it sends its own).
         if self.seq == "ready" and self.armed and not self._gate_pending:
-            pair = (self._gate_value(), self.watch_on)
-            if pair != self._pair:
-                self._send_state_ready()
+            self._state_if_changed()
         if started:
             self._send_watch_start()
         if self.watch_on:
             self._watch_step(now)
+
+    def _state_if_changed(self) -> None:
+        if (self._gate_value(), self.watch_on) != self._pair:
+            self._send_state_ready()
 
     def _close_gate(self) -> None:
         self.gate_open = False
@@ -712,6 +721,8 @@ class SimController:
                     return
                 # A late frame moves the frames after it (firmware cal_frame_due_us).
                 due = cal.frame_due_us(run.start_us, run.triggered, self._last_cal_camera_us)
+                # Only the hook and the end of the frame before make a frame late, not a step
+                # that runs late: the times of the records are the planned times.
                 hook = self.cal_late_us
                 late = 0
                 if hook is not None:
@@ -720,7 +731,7 @@ class SimController:
                 at = max(due + late, run.free_us)
                 if now < at:
                     return
-                if max(at, now - late) - due > cal.CAL_FRAME_LATE_MAX_US:
+                if cal.too_late(run.triggered, due, at):
                     self._end_cal(cal.END_LATE)
                     return
                 self._cal_trigger(run, at)
@@ -751,14 +762,18 @@ class SimController:
         if run.phase == "request" and self.watch_on:
             self._stop_watch("calibration")
             run.phase, run.wait_until_us = "wait", self._watch_frame_end()
-        if run.phase == "wait":
-            if now < run.wait_until_us:
-                return False
-            self._send_state_ready()
-        run.phase, run.start_us = "run", now + cal.CAL_START_DELAY_US
-        if self._last_cal_camera_us is not None:  # frame 0 waits after an earlier command
-            earliest = self._last_cal_camera_us + cal.CAL_FRAME_PERIOD_US
-            run.start_us = max(run.start_us, earliest)
+        if run.phase == "wait" and now < run.wait_until_us:
+            return False
+        self._state_if_changed()
+        run.phase, run.start_us = (
+            "run",
+            cal.start_us(
+                now + cal.CAL_START_DELAY_US,
+                self._last_cal_camera_us,
+                self._last_watch_frame_us,
+                self._watch.get("period_us", 0),
+            ),
+        )
         self._send_record(
             {
                 "t": "cal",
@@ -853,10 +868,28 @@ class SimController:
         # Firmware cal_frame(): a wait ends at a stop or a disarm, so the frame has the reason of
         # the end. After a fault or the end of the arm time, strobe_cal_flash() refuses.
         errors = {**CAUSES, "stop": REASON_STOP, "disarm": REASON_DISARM}
-        run.halt = (errors[cause], at)
+        run.halt, run.halt_cuts = (errors[cause], at), cause in ("stop", "disarm")
         seq_end = self._cal_seq_end()
-        if cause in ("stop", "disarm") and seq_end is not None and at < seq_end:
+        if run.halt_cuts and seq_end is not None and at < seq_end:
             self._console_until_us = seq_end  # strobe_disarm() waits, as in a shot
+
+    def _idle_after_cal_frame(self, reason: str, *, fault: bool) -> None:
+        """A fault or the end of the arm time: the strobe is disarmed at once. The sequencer
+        finds it at the end of the calibration frame in progress, then it goes to IDLE."""
+        self._cal_idle = (reason, fault)
+        self.mode = None
+        self._close_gate()
+        self._cal_idle_step(self.clock.now_us())
+
+    def _cal_idle_step(self, now: int | None = None) -> None:
+        """The IDLE of ``_idle_after_cal_frame`` if it is due (``now`` None: at once)."""
+        if self._cal_idle is None:
+            return
+        run = self._cal
+        frame = None if run is None or run.halt_cuts else run.frame
+        if now is None or frame is None or now >= frame.end_us:
+            reason, fault = self._cal_idle
+            self._go_idle(reason, fault=fault, aborted=fault)
 
     def _cal_seq_end(self) -> int | None:
         """The end of the flash sequence of the calibration frame in progress, or None."""
@@ -1264,8 +1297,8 @@ class SimController:
         """stop, disarm: disarmed at once; the sequencer sends its last records (the shot
         record of a shot that ends, the watch stop, state idle) after the ack. A ``stop``
         during the flash sequence acts at the end of the sequence (issue #167)."""
-        if self._idle_due_us is not None:
-            return
+        if self._idle_due_us is not None or self._cal_idle is not None:
+            return  # IDLE comes in some ms
         self.mode = None
         self._close_gate()
         self._idle_args = (reason, why)
@@ -1364,6 +1397,7 @@ class SimController:
 
     def _go_idle(self, reason: str, *, fault: bool, aborted: bool, why: str = "disarm") -> None:
         self._idle_due_us = None
+        self._cal_idle = None
         if self.seq == "shot" and self._shot is not None:
             self._send_shot(self._shot, aborted=aborted)
             self._shot = None
@@ -1482,6 +1516,7 @@ class SimController:
             self._pending_fault = None
             self._fault_now(text)
         self._cal_step(now)
+        self._cal_idle_step(now)
         if self.armed and now >= self._arm_end_us:
             self._halt_cal("arm_end", self._arm_end_us)
             if self.seq == "shot":
@@ -1491,7 +1526,7 @@ class SimController:
                 self.mode = None
                 self._lockout_idle = (REASON_DISARM, False, "disarm")
             elif now >= (self._cal_seq_end() or 0):  # a flash sequence runs to its end
-                self._go_idle(REASON_DISARM, fault=False, aborted=False)
+                self._idle_after_cal_frame(REASON_DISARM, fault=False)
         if (
             self.seq == "shot"
             and self._shot is not None
@@ -1739,7 +1774,7 @@ class SimController:
             return
         self._halt_cal("fault", self.clock.now_us())
         if self.armed or self.seq != "idle":
-            self._go_idle(text, fault=True, aborted=True)
+            self._idle_after_cal_frame(text, fault=True)
 
     def test_ready(self, seconds: int = 10**6) -> None:
         """Put the sequencer in READY (normal arm) without a command. NOT A FIRMWARE FUNCTION.
@@ -1753,6 +1788,7 @@ class SimController:
             if self.armed:
                 return
             self._idle_now()
+            self._cal_idle_step()
             now = self.clock.now_us()
             self.mode = "normal"
             self._recorded_mv = self.bank_mv

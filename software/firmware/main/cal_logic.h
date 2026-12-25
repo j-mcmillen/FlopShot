@@ -22,8 +22,8 @@
  * some microseconds earlier than those of the frame before. First value: nobody measured the shutter jitter.
  */
 #define CAL_FRAME_PERIOD_US    255000u
-/* A calibration frame that is later than its due time by more than this is not triggered: the frames end (first
- * value). */
+/* A calibration frame after frame 0 that is later than its due time by more than this is not triggered: the frames end
+ * (first value). */
 #define CAL_FRAME_LATE_MAX_US  62500u
 /* The sequencer starts a calibration sequence 250 ms plus this margin after the start of the last one, or later. */
 #define CAL_FLASH_MARGIN_US    1000u
@@ -55,11 +55,22 @@ const char *cal_check_request(bool seq_idle, bool seq_ready, strobe_mode_t mode,
                               watch_gate_t gate, bool cal_running, uint32_t frames, uint32_t used_in_window);
 
 /*
- * Section 11.3: the planned camera trigger of frame 0: earliest_us (now + 5 ms), or CAL_FRAME_PERIOD_US after the
- * camera trigger of the last calibration frame of any earlier command (have_last, last_camera_us), the later one.
- * Thus the first frame of a second command waits, and R14 (a) does not refuse it.
+ * Section 11.3: the planned camera trigger of frame 0: the latest one of
+ * - earliest_us (now + 5 ms);
+ * - CAL_FRAME_PERIOD_US after the camera trigger of the last calibration frame of any earlier command (have_last,
+ *   last_camera_us). Thus the first frame of a second command waits, and R14 (a) does not refuse it;
+ * - watch_period_us after the camera trigger of the last watch frame (have_watch, last_watch_us). watch_period_us is
+ *   the period of those watch frames. Thus the cameras never get two triggers that are nearer than two watch frames.
  */
-int64_t cal_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us);
+int64_t cal_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us, bool have_watch,
+                     int64_t last_watch_us, uint32_t watch_period_us);
+
+/*
+ * Section 11.3: the camera trigger of the first watch frame of a new start of the watch frames: earliest_us (now +
+ * 5 ms), or watch_period_us after the camera trigger of the last calibration frame (have_last, last_camera_us), the
+ * later one. It changes earliest_us only if the last calibration frame was less than one watch period before it.
+ */
+int64_t cal_watch_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us, uint32_t watch_period_us);
 
 /*
  * Section 11.3: the due time of the camera trigger of frame k (from 0): its planned time start_us +
@@ -69,8 +80,11 @@ int64_t cal_start_us(int64_t earliest_us, bool have_last, int64_t last_camera_us
  */
 int64_t cal_frame_due_us(int64_t start_us, uint32_t k, bool have_last, int64_t last_camera_us);
 
-/* True if a frame with the due time due_us (cal_frame_due_us()) is late by more than CAL_FRAME_LATE_MAX_US at now_us. */
-bool cal_frame_too_late(int64_t due_us, int64_t now_us);
+/*
+ * True if frame k (from 0) with the due time due_us (cal_frame_due_us()) is late by more than CAL_FRAME_LATE_MAX_US at
+ * now_us. Never true for frame 0: it comes at its due time or now, the later one, and the frames after it follow.
+ */
+bool cal_frame_too_late(uint32_t k, int64_t due_us, int64_t now_us);
 
 /*
  * Section 11.3: the start of the calibration sequence of a frame, in the form of watch_flash_plan(). nominal_us: the

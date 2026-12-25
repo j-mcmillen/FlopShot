@@ -950,31 +950,36 @@ If more than one condition is not correct, the text is the first one of this tab
 
 What the sequencer does:
 
-1. It stops the watch frames, if they run: a `watch` stop record with `"why":"calibration"`, then a `state` record with `"gate":"closed","watch":false`.
+1. It stops the watch frames, if they run: a `watch` stop record with `"why":"calibration"`. Then it sends a `state` record with `"gate":"closed","watch":false`, if the last `state` record has other values. Without watch frames this occurs only if `calframes` comes directly after `ball absent`.
 2. It sends the `cal` start record.
 3. It makes the frames. The planned time of frame k is `start_us` + k x 255000 us. The camera trigger comes at the due time: the planned time, or 255000 us after the real camera trigger of the calibration frame before it, the later one. The camera trigger is that of a shot. The time of the flashes follows the rules of a shot: `camera_sync strobe`: `flash_delay_us` after both shutters are open, and no flash if they do not open in `shutter_timeout_us`; `camera_sync delay`: `camera_delay_us` after the camera trigger. The microphone and the radar ignore the flashes as those of a shot. After the end of each frame it sends the `calframe` record.
 4. It sends the `cal` end record. Then the watch frames start again, as after `ball absent`: a `state` record, then a `watch` start record with new counts and a new frame index.
 
 The schedule:
 
-- `start_us` is 5 ms after the firmware makes the start record, or 255000 us after the camera trigger of the last calibration frame of any earlier command, the later one. Thus the firmware accepts a second command directly after the first, and its first frame waits. This time stays through `stop` and a new arm.
+- `start_us` is the latest of three times: 5 ms after the firmware makes the start record; 255000 us after the camera trigger of the last calibration frame of any earlier command; one watch period (`period_us` of the `watch` start record) after the camera trigger of the last watch frame. Thus the firmware accepts a second command directly after the first, and its first frame waits. These times stay through `stop` and a new arm.
+- The first watch frame after the calibration frames comes one watch period or more after the camera trigger of the last calibration frame. The `start_us` of the `watch` start record has this time. Thus two camera triggers around a command are not nearer to each other than two watch frames (52.6 ms with `watch_hz` 19). A start of the watch frames that does not follow calibration frames does not change (section 8.3).
 - Two calibration camera triggers are never less than 255000 us apart. Thus a late frame moves the frames after it by the same time. No frame comes before its planned time. A slow link (a dump) or a long sequence can cause a late frame.
+- If the link is slow at the `cal` start record, frame 0 comes when the record is sent. Frame 0 is never too late.
+- **A sequence of more than approximately 300 ms makes the next frame too late.** Then one command gives one frame only, and the `cal` end record has `complete` `false`. For such a pattern, send one `calframes 1` for each frame.
 - The distance is 255000 us, not 250000 us. The flashes follow the shutter signals, and the firmware knows the start of a sequence only as an estimate that is never early. With exactly 250000 us, a shutter that opens some microseconds earlier than in the frame before gives a sequence that R14 (a) refuses. The 5000 us are the margin.
 - A sequence can also start late in its frame, for example if the shutters open late. If the sequence of the next frame would start less than 251000 us (250 ms of R14 (a), and a margin of 1000 us) after the start of the last sequence, the firmware waits until that time, 5000 us at most. If 5000 us are not sufficient, the frame gets no flash. The flag `flashes_in_exposure` tells if the flashes that waited are in the exposure.
 - **Use `camera_us` of the `calframe` record for the time of a frame**, not the planned time.
 
 The end before the last frame:
 
-- `stop`, `disarm`, a fault and the end of the arm time end the frames. No camera trigger comes after the firmware found one of them. The `cal` end record has `complete` `false` and the reason. Then the firmware goes to IDLE as usual (`state` `"idle"`). A flash sequence that runs ends as the sequence of a shot.
+- `stop`, `disarm`, a fault and the end of the arm time end the frames. No camera trigger comes after the firmware found one of them. The `cal` end record has `complete` `false` and the reason. Then the firmware goes to IDLE as usual (`state` `"idle"`). A flash sequence that runs is not cut: it goes to its end, as the sequence of a shot (10.5 ms with the default settings, 500 ms at most).
+- This is also true in the last frame, before and after its flashes: the firmware examines the four conditions one more time after the last frame, before it sends the `cal` end record. Then `complete` can be `false` when `frames` and `flashes` have their full values.
+- `stop` and `disarm` also end the wait for the end of the frame. Then the `calframe` record does not have the shutter edges that come later (`close_us` `null`, `flashes_in_exposure` `false`). A fault and the end of the arm time do not end this wait: the record has all edges, and the `cal` end record and the `state` `"idle"` record come after the end of the frame.
 - If the strobe module refuses the flashes of a frame, that frame has no flash, and the frames end after its record.
-- If a frame is more than 62500 us later than its due time, the firmware does not trigger it, and the frames end. A smaller delay only moves the frames after it. Do not send `dump` during the frames: it can cause a long delay.
+- If a frame after frame 0 is more than 62500 us later than its due time, the firmware does not trigger it, and the frames end. A smaller delay only moves the frames after it. Do not send `dump` during the frames: it can cause a long delay.
 - If the shutters of a frame do not open in time, the frame has no flash, but the next frames come. The `cal` end record then has `complete` `false` and `reason` `null`.
 - If a sequence would start too near the last one (see the schedule), the frame has no flash, but the next frames come. The record of the frame has the `flash_error` `The calibration flashes would start less than 250 ms after the last calibration frame.` The `cal` end record then has `complete` `false` and `reason` `null`.
 - If the state changed after the console accepted the command and before the first frame (for example `stop`), the firmware sends only the `cal` end record, with `frames` 0 and the reason. A command that waits never runs in a new arm.
 
 During the frames:
 
-- The ball gate stays closed. A radar trigger, a microphone trigger or `trig` does not start a shot. The firmware counts it as gated. It counts a trigger of the radar or the microphone after the frames.
+- The ball gate stays closed. A radar trigger, a microphone trigger or `trig` does not start a shot. The firmware counts it as gated. It counts a trigger of the radar or the microphone after the frames: if the watch frames start again, this trigger is in the count `gated` of the new `watch` records, although it came before their start record. It counts a `trig` at once: this trigger is in no `watch` record. The `dump_gated` record has both.
 - `ball present` is refused: `Refused: Calibration frames are in progress.` `ball absent` has no effect, as with each closed gate.
 - `ready`, `ready auto` and `ready extend` act as in READY. Only they change the end of the arm time. `calframes` never arms, never extends the arm time and never opens the gate. The frames do not start `ball_hold_s` and no lock-out.
 - A changed setting of the camera timing applies from the next frame. A changed setting of the radar or the microphone applies after the frames.
@@ -997,7 +1002,7 @@ New record `cal`, at the start and at the end of one command:
 | `used` | - | `start` only. Calibration sequences in the last 60 s before this command |
 | `max`, `window_s` | - | `start` only. 16 and 60 (rule R14) |
 | `flashes` | - | `end` only. The calibration flashes that the firmware gave in this command |
-| `complete` | - | `end` only. `true` if the firmware triggered all the frames and each frame got its flashes |
+| `complete` | - | `end` only. `true` if the firmware triggered all the frames, each frame got its flash sequence, and no `stop`, `disarm`, fault or end of the arm time came before the end of the last frame. It does not mean that the flashes are in the exposure: the app must also examine `flashes_in_exposure` of each `calframe` record. |
 | `reason` | - | `end` only. `null`, or why the frames stopped, in words |
 
 The reasons of the `end` record:
@@ -1033,7 +1038,7 @@ Changes of other records:
 - The list `ignored` of the `dump` record has a maximum of 28 entries (0.7.0: 30), so that the line has less than 4000 characters.
 - Worst lines with the line end (host test): `dump` 3978 characters, `shot` 3568, `calframe` 1933, `cal` start 232, `cal` end 2114.
 
-Sequence of one command: the `ack`; `watch` stop and `state` (only if the watch frames ran); `cal` start; the `calframe` records; `cal` end; `state` and `watch` start (only if the watch frames run again). The `ack` can come before or after the first records: use the `cal` records, not the place of the `ack`. When the app has the `cal` end record, the firmware accepts the next `calframes`.
+Sequence of one command: the `ack`; `watch` stop (only if the watch frames ran); `state` (only if its values changed); `cal` start; the `calframe` records; `cal` end; `state` and `watch` start (only if the watch frames run again). The `ack` can come before or after the first records: use the `cal` records, not the place of the `ack`. When the app has the `cal` end record, the firmware accepts the next `calframes`.
 
 ### 11.5 Old firmware
 
@@ -1043,6 +1048,7 @@ Firmware 0.7.0 and earlier (`proto` 5 or less) does not have the command. It giv
 
 - Nobody ran the calibration frames on a board. The firmware README has the bench test (section "Bench test of protocol version 6").
 - The light that the fixture needs is not known. The default pattern (8 flashes of 40 us, 1500 us apart) is a first value.
+- Nobody measured the shortest time that a camera needs between two triggers. The firmware gives one watch period or more around a command. The bench test measures the times between the camera triggers before and after a command: the cameras must give a frame for each trigger.
 - The time of frame 0 after the start record (5 ms), the 255 ms between the frames, the limit for a late frame (62500 us) and the longest wait before a sequence (5000 us) are first values. Nobody measured the jitter of the shutter signals.
 - No host test compiles `strobe.c` and `shot.c`: they need ESP-IDF. The host tests examine the decisions (`strobe_check_cal_flash()`, `cal_check_request()`), the schedule and the records.
 - [The safety document](../../docs/safety.md), section 2.5, gives the exposure of the calibration flashes. It is a calculation, not a measurement.

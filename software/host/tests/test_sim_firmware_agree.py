@@ -233,6 +233,82 @@ def _ready_wiring(fw: FirmwareSource, parse: str) -> list[str]:
     return out
 
 
+#: The end of ``strobe_cal_flash``: the start of a sequence goes into the state of rule R14 only
+#: after its transmission, and each sequence does it.
+R14_RECORD = """why = transmit_locked(n, duration_us);
+    }
+    if (why == NULL) {
+        s_flashes += count;
+        int64_t start_us = s_tx_done_us - duration_us;
+        if (s_cal_n == STROBE_CAL_WINDOW_MAX) {
+            memmove(&s_cal_start_us[0], &s_cal_start_us[1],
+                    (STROBE_CAL_WINDOW_MAX - 1) * sizeof(s_cal_start_us[0]));
+            s_cal_n--;
+        }
+        s_cal_start_us[s_cal_n++] = start_us;"""
+
+
+def _r14_state(fw: FirmwareSource) -> list[str]:
+    """The state of rule R14 in ``strobe.c``. No host test compiles this file (it needs ESP-IDF),
+    thus its lines are compared as text. Only ``strobe_cal_flash`` changes the start times: a
+    disarm, a fault or a new arm that clears them gives a new budget (issue #132)."""
+
+    def joined(text: str) -> str:
+        return re.sub(r"\s+", " ", text)
+
+    out = []
+    text, flash = joined(fw.texts["strobe.c"]), joined(fw.body("strobe.c", "*strobe_cal_flash("))
+    check = re.search(r"why = strobe_check_cal_flash\([^;]*;", flash)
+    if check is None or not check.group(0).endswith("s_cal_start_us, s_cal_n);"):
+        out.append("strobe_cal_flash() does not decide with the state of rule R14")
+    record = joined(R14_RECORD)
+    if flash.count(record) != 1 or (check and check.start() > flash.index(record)):
+        out.append("strobe_cal_flash() does not record the start of each sequence (rule R14)")
+    others = {
+        "strobe_cal_flash()": flash.replace(record, "").replace(
+            check.group(0) if check else "", ""
+        ),
+        "a different function": text.replace(flash, "")
+        .replace("static int64_t s_cal_start_us[STROBE_CAL_WINDOW_MAX];", "", 1)
+        .replace("static uint32_t s_cal_n;", "", 1)
+        .replace("strobe_cal_in_window(s_cal_start_us, s_cal_n, esp_timer_get_time());", "", 1),
+    }
+    for where, rest in others.items():
+        if re.search(r"\bs_cal_(?:n|start_us)\b", rest):
+            out.append(f"the state of rule R14 has one more use in {where}")
+    return out
+
+
+#: The lines of ``shot.c`` that the calibration frames need (issue #132): the function, the text
+#: and what it does.
+CAL_LINES = [
+    ("static void cal_frames_task", "} if (why == NULL) { why = cal_abort_why(); } "
+     "atomic_store(&s_creq, CREQ_NONE); link_cal_end(q.cal, frames, flashes, "
+     "why == NULL && lit, why);", "a halt in the last frame is in the 'cal' end record"),
+    ("static void cal_frames_task", 'watch_stop("calibration"); } '
+     "send_state_if_changed(LINK_GATE_CLOSED, false);", "the 'state' record before the frames"),
+    ("static void cal_frames_task", "cal_start_us(esp_timer_get_time() + WATCH_LEAD_US, "
+     "s_c_have_cam, s_c_last_cam_us, s_w_have_cam, s_w_last_cam_us, s_w_period_us);",
+     "frame 0 comes one watch period after the last watch frame"),
+    ("static void watch_start", "cal_watch_start_us(esp_timer_get_time() + WATCH_LEAD_US, "
+     "s_c_have_cam, s_c_last_cam_us, s_w_period_us);",
+     "the watch frames start one watch period after the last calibration frame"),
+    ("static void watch_frame", "int64_t t_cam = camera_trigger(s.trigger_high_us); "
+     "s_w_have_cam = true; s_w_last_cam_us = t_cam;", "the time of the last watch frame"),
+    ("static const char *cal_frame(", "if (cal_frame_too_late(k, due_us, esp_timer_get_time()))",
+     "the limit of a late frame"),
+]  # fmt: skip
+
+
+def _cal_wiring(fw: FirmwareSource) -> list[str]:
+    """No host test compiles ``shot.c`` (it needs ESP-IDF): these lines are compared as text."""
+    return [
+        f"calibration frames of shot.c: {what}: the text is not there"
+        for function, text, what in CAL_LINES
+        if text not in re.sub(r"\s+", " ", fw.body("shot.c", function))
+    ]
+
+
 def differences(fw: FirmwareSource) -> list[str]:
     """Each difference between the firmware source and the simulator, in words."""
     out: list[str] = []
@@ -270,6 +346,8 @@ def differences(fw: FirmwareSource) -> list[str]:
     if f'"{refusal}"' not in parse:  # not a text of 'arm'
         out.append(f"arm time refusal of 'ready': not {refusal!r}")
     out += _ready_wiring(fw, parse)
+    out += _r14_state(fw)
+    out += _cal_wiring(fw)
     rows = [
         tuple(part.removesuffix("\n") for part in row)
         for row in fw.print_calls("main.c", "static int cmd_status")
@@ -438,6 +516,27 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "false, s_ready_mode, kind, &why)", "'ready' does not use the decision"),
         ("shot.c", "bool user = (kind != STROBE_READY_AUTO);",
          "bool user = (kind == STROBE_READY_NORMAL);", "user extension of 'ready'"),
+        # Issue #132: a halt in the last calibration frame, the camera triggers around a command.
+        ("shot.c", "    if (why == NULL) {\n        why = cal_abort_why();\n    }\n", "",
+         "calibration frames of shot.c: a halt in the last frame"),
+        ("shot.c", "    s_w_last_cam_us = t_cam;\n", "",
+         "calibration frames of shot.c: the time of the last watch frame"),
+        # Issue #132, rule R14: nothing gives a new budget, and each sequence uses it.
+        ("strobe.c", "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n",
+         "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n    s_cal_n = 0;\n",
+         "the state of rule R14 has one more use in a different function"),
+        ("strobe.c", "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n",
+         "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n"
+         "    memset(s_cal_start_us, 0, sizeof(s_cal_start_us));\n",
+         "the state of rule R14 has one more use in a different function"),
+        ("strobe.c", "        s_cal_start_us[s_cal_n++] = start_us;\n", "",
+         "strobe_cal_flash() does not record the start"),
+        ("strobe.c", "        s_cal_start_us[s_cal_n++] = start_us;\n",
+         "        s_cal_start_us[s_cal_n++] = start_us;\n        s_cal_n = 0;\n",
+         "the state of rule R14 has one more use in strobe_cal_flash()"),
+        ("strobe.c", "s_any_pulse, s_last_end_us, s_cal_start_us, s_cal_n);",
+         "s_any_pulse, s_last_end_us, NULL, 0);",
+         "strobe_cal_flash() does not decide with the state"),
         ("main.c", 'FW_VERSION "0.8.0"', 'FW_VERSION "0.8.1"', "FW_VERSION"),
     ],
 )  # fmt: skip
