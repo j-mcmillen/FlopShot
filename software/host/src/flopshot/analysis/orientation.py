@@ -88,6 +88,10 @@ GRID_SIZE = 8192
 COARSE_PIXELS = 250.0
 LEVEL_PIXELS_DEG = 3000.0
 FINE_PIXELS = 2500.0
+#: A level uses at least one of this number of pixels (``_level_pixels``), also for a very small
+#: target: the time of ``_lattice`` increases with the third power of the number. The targets
+#: above need 12 or less (approximately 3000 pixels of ``image_pixels`` or fewer, target 250).
+EVERY_MAX = 32
 #: The second-best orientation of a global search is more than this from the best (degrees).
 SECOND_MIN_DEG = 20.0
 #: The light fit: the iterations, and the ratio to the fit below which a pixel is a mark.
@@ -270,8 +274,10 @@ class Level:
 def _lattice(every: int) -> int:
     """The factor ``a`` of the regular selection "``(row + a * column) % every == 0``" of a
     pixel grid: exactly one of ``every`` pixels, at equal steps. ``a`` gives the largest
-    distance between two selected pixels that are neighbours (the most even selection; the
-    smallest ``a`` when more than one gives it)."""
+    distance between two selected pixels that are neighbours (the smallest ``a`` when more than
+    one gives it). It is thus the most even selection of this form only: for some values of
+    ``every`` a lattice of a different form has a larger distance (12: a squared distance of 13
+    in place of 10). The time increases with the third power of ``every`` (``EVERY_MAX``)."""
     best, best_d2 = 0, 0
     for a in range(every):
         # The other selected pixels nearest to the pixel (0, 0) are in this box.
@@ -290,12 +296,15 @@ def _level_pixels(px: Pixels, target: float) -> np.ndarray:
     """The pixels of a level (a mask): one of ``every`` pixels, a regular selection
     (``_lattice``) on the index of the grid of ``image_pixels`` (``Pixels.rows`` and
     ``Pixels.cols`` are image pixels: multiples of ``Pixels.stride``). ``every`` is the whole
-    number that gives the count nearest to ``target`` (as a ratio)."""
+    number that gives the count nearest to ``target`` (as a ratio), but ``EVERY_MAX`` at most:
+    a very small target (also 0 or less) gives one of ``EVERY_MAX`` pixels, thus more pixels
+    than the target."""
     n = px.n_unit.shape[0]
     ratio = n / max(target, 1.0)
     every = max(1, int(ratio))
     if ratio * ratio > every * (every + 1):  # the count / target of ``every + 1`` is nearer to 1
         every += 1
+    every = min(every, EVERY_MAX)
     if every == 1:
         return np.ones(n, dtype=bool)
     rows, cols = px.rows // px.stride, px.cols // px.stride

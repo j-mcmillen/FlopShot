@@ -10,6 +10,7 @@ optical axis of a camera without distortion, one light), not from the renderer o
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import threading
@@ -242,7 +243,9 @@ def test_each_level_has_its_target_number_of_pixels(dist_m: float, stride: int) 
 @pytest.mark.parametrize("stride", [1, 2, 3])
 def test_the_pixels_of_a_level_are_a_regular_selection(stride: int) -> None:
     """On a full square of the grid: the share is 1 / ``every``, the selection is the same for
-    each step of the grid, and it is even (no two pixels nearer than a square lattice allows)."""
+    each step of the grid, and the selected pixels are not close together: the smallest squared
+    distance of two of them is 0.6 x ``every`` or more (a square lattice of the same density has
+    ``every``). The test permits a selection that is not the most even one."""
     rows, cols = (v.ravel() * stride for v in np.mgrid[0:60, 0:60])
     one = np.ones(rows.size)
     px = ori.Pixels(np.zeros((rows.size, 3)), one, one, rows, cols, 50.0, 0.0, 0.0, stride)
@@ -251,9 +254,34 @@ def test_the_pixels_of_a_level_are_a_regular_selection(stride: int) -> None:
         assert np.sum(sel) == pytest.approx(rows.size / every, rel=0.03)
         i, j = rows[sel] // stride, cols[sel] // stride
         d2 = (i - i[:, None]) ** 2 + (j - j[:, None]) ** 2
-        # A regular lattice of this density has a smallest distance of sqrt(every) (square) to
-        # 1.07 sqrt(every) (hexagonal); whole coordinates give a little less.
+        # The smallest distance of a lattice of this density is sqrt(every) (square) or
+        # 1.07 sqrt(every) (hexagonal, the largest possible). Whole coordinates and the form
+        # "(row + a * column) % every" give less: the limit is 0.6 (every = 3 has 2 of 3).
         assert np.min(d2[d2 > 0]) >= 0.6 * every
+
+
+def test_a_very_small_target_gives_one_of_every_max_pixels(monkeypatch) -> None:
+    """The step of a level has a limit (``EVERY_MAX``): the search of the lattice factor is slow
+    for a large step. The targets of the module do not reach the limit."""
+    rows, cols = (v.ravel() for v in np.mgrid[0:64, 0:64])
+    one = np.ones(rows.size)
+    px = ori.Pixels(np.zeros((rows.size, 3)), one, one, rows, cols, 50.0, 0.0, 0.0, 1)
+    asked = []
+    lattice = ori._lattice
+
+    def checked(every: int) -> int:
+        assert every <= ori.EVERY_MAX  # before the slow search, thus a fault does not hang
+        asked.append(every)
+        return lattice(every)
+
+    monkeypatch.setattr(ori, "_lattice", checked)
+    for target in (rows.size / ori.EVERY_MAX, 30.0, 1.0, 0.0, -5.0):
+        sel = ori._level_pixels(px, target)
+        assert np.sum(sel) == pytest.approx(rows.size / ori.EVERY_MAX, rel=0.03)
+    assert asked == [ori.EVERY_MAX] * 5
+    # The largest step of the module: the most pixels of ``image_pixels``, the coarse target.
+    max_pixels = inspect.signature(ori.image_pixels).parameters["max_pixels"].default
+    assert max_pixels / ori.COARSE_PIXELS < ori.EVERY_MAX / 2
 
 
 def test_the_local_search_from_a_start_8_degrees_away() -> None:
