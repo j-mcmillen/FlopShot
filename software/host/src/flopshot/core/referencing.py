@@ -18,6 +18,7 @@ event ``ReferenceChanged`` with ``queued``; the result of the write gives the se
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import os
 import re
@@ -169,7 +170,9 @@ class ReferenceManager:
 
     def set_settings(self, settings: ref.ReferenceSettings) -> None:
         try:
-            _, problems = ref.reference_settings_from_json(ref.reference_settings_to_json(settings))
+            # ``ignored``: stored content of a later version. It is kept, and it is not a problem.
+            shown = dataclasses.replace(settings, ignored={})
+            _, problems = ref.reference_settings_from_json(ref.reference_settings_to_json(shown))
         except Exception as exc:
             problems = [f"{type(exc).__name__}: {exc}"]
         if problems:

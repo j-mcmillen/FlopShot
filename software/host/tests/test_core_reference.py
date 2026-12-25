@@ -5,6 +5,7 @@ The values are made for the tests. They are not from a device.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from concurrent.futures import Future
 from pathlib import Path
@@ -471,6 +472,19 @@ def test_bad_reference_settings_are_refused(rig: Rig) -> None:
     assert rig.core.reference.settings is before
     assert not rig.of(out.ReferenceSettingsChanged)
     assert len(rig.messages("warning")) == 2
+
+
+def test_settings_with_stored_content_of_a_later_version_can_change(rig: Rig) -> None:
+    stored, problems = ref.reference_settings_from_json(
+        {"units": {"speed": "knots"}, "fields": ["carry", "grip"], "later": 1}
+    )
+    assert problems
+    rig.core.handle(cmd.SetReferenceSettings(dataclasses.replace(stored, auto_open=True)))
+    rig.written()
+    data = session_settings(rig)["reference"]
+    assert data["units"]["speed"] == "knots" and data["fields"] == ["carry", "grip"]
+    assert data["auto_open"] is True and data["later"] == 1
+    assert rig.messages("warning") == []
 
 
 class FakeBridge:
