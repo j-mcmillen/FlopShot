@@ -316,6 +316,7 @@ class MainWindow(QMainWindow):
         ev.tee_watch_sent.connect(self.on_tee_watch_sent)
         ev.analysis_written.connect(self.on_analysis_written)
         ev.calibration_status.connect(self.on_calibration_status)
+        ev.opengolfsim_status.connect(self.on_opengolfsim_status)
         self.status_row.reconnect.connect(self.reconnect)
         self.status_row.calibration_clicked.connect(self.open_calibration)
         self.labels_bar.current_changed.connect(self.on_current_selected)
@@ -795,6 +796,10 @@ class MainWindow(QMainWindow):
         if self.history.summary(event.number) is None:
             return  # the record left the history
         self.set_shot_data(event.number, entry_of_event(event))
+
+    def on_opengolfsim_status(self, status: Any) -> None:
+        """The state of the OpenGolfSim output (issue #425): the badge."""
+        self.status_row.set_opengolfsim(status)
 
     def set_shot_data(self, number: int, entry: ShotDataEntry) -> None:
         self.shot_data[number] = entry
