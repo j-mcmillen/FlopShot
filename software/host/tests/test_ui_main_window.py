@@ -120,6 +120,26 @@ def test_status_row_shows_a_controller_that_does_not_answer(rig: UiRig) -> None:
     assert rig.sent().count("Reconnect") == 4
 
 
+def test_the_reconnect_of_the_user_gives_one_entry_and_no_warning(rig: UiRig) -> None:
+    """Issue #426: the events of the core for ``Reconnect`` with a ready link."""
+    from flopshot.core.core import RECONNECT_TEXT
+
+    rig.start()
+    hello = {"fw": "0.4.0", "proto": 2}
+    rig.emit(out.LinkStatus(1, True, True, "ready", hello, "COM5"))
+    rig.emit(
+        out.Message(2, "info", "link", RECONNECT_TEXT),
+        out.LinkStatus(2, False, False, RECONNECT_TEXT, None, "COM5", asked=True),
+    )
+    assert rig.window.status_row.controller_label.text() == "Controller DISCONNECTED"
+    (entry,) = [e for e in rig.window.messages.entries() if RECONNECT_TEXT in e]
+    assert "WARNING" not in entry
+    rig.emit(out.LinkStatus(3, False, False, "port lost", None, "COM5"))
+    rig.emit(out.LinkStatus(4, True, True, "ready again", hello, "COM5"))
+    rig.emit(out.LinkStatus(5, False, False, "cable pulled", None, "COM5"))
+    assert any("WARNING" in e and "cable pulled" in e for e in rig.window.messages.entries())
+
+
 def test_arm_countdown_and_auto_time(rig: UiRig) -> None:
     rig.start()
     now = rig.clock.value

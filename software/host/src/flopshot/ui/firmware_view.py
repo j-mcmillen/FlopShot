@@ -187,7 +187,8 @@ PORT_OPEN_TEXT = (
     f"firmware, an old firmware or the ROM download mode). {NO_HELLO_RULE}"
 )
 NO_ANSWER_TEXT = (
-    "The controller does not answer. The app closes the port and opens it again each 2 s. "
+    "The controller does not answer. The app closes the port and opens it again after 2 s, "
+    "until the controller answers (one try takes approximately 10 s). "
     f"{NO_HELLO_RULE}"
 )
 

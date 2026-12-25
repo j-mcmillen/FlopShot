@@ -157,14 +157,19 @@ DISCONNECT_TEXT = (
 )
 #: The port is open, but the controller gives no answer (design 12, issue #426).
 NO_ANSWER_TEXT = (
-    "The controller does not answer. The app closes the port and opens it again each 2 s. If "
-    "the strobe was armed, it stays armed until the end of its arm time."
+    "The controller does not answer. The app closes the port and opens it again after 2 s, "
+    "until the controller answers (one try takes approximately 10 s). If the strobe was "
+    "armed, it stays armed until the end of its arm time."
 )
 #: ``Reconnect("controller")`` with a ready link (design 12, issue #426).
 RECONNECT_TEXT = "The app closes the controller port and opens it again now."
 RECONNECT_ARMED_TEXT = (
     "The app does not connect to the controller again: the strobe is armed, or its arm state "
     "is not known. Push Stop, wait until the strobe is not armed, then connect again."
+)
+RECONNECT_RECORD_TEXT = (
+    "The app does not connect to the controller again: a shot record or a missed-shot dump is "
+    "open. Wait for its end, then connect again."
 )
 #: ``ReleaseController`` (design 10.2, issue #195): the texts of the released port.
 RELEASED_TEXT = (
@@ -299,7 +304,8 @@ class Core:
         self.link_silent = False
         # The warnings shown since the controller stopped to answer, until the next LinkReady.
         self._silent_shown: set[str] = set()
-        self._reconnect_asked = False  # ``Reconnect``: until the port opens or closes
+        # ``Reconnect``: until the port opens or closes, or the link is ready or refused.
+        self._reconnect_asked = False
         self.session_settings: dict[str, Any] | None = None
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
@@ -416,6 +422,10 @@ class Core:
         """A shot record is open (its lines arrive, or it waits for its frames)."""
         return bool(self.assembly.shots)
 
+    def _record_or_dump_open(self) -> bool:
+        """A close of the port now loses records: a shot record or a missed-shot dump is open."""
+        return self.record_in_progress() or self.dumps.active
+
     def join(self, timeout: float | None = None) -> bool:
         if self._thread is not None:
             self._thread.join(timeout)
@@ -492,6 +502,11 @@ class Core:
             self._on_released(item)
         elif isinstance(item, LinkRefused):
             self.link_ready = False
+            self._reconnect_asked = False  # the client closes the port for the refusal
+            if self.link_silent:  # the controller answered: "no answer" is not correct now
+                self.emit(
+                    out.LinkStatus(item.t_ns, False, False, item.message, None, self.link_port)
+                )
             self._end_silent()
             self.error("link", item.message)
             self.arm.on_link()
@@ -907,6 +922,8 @@ class Core:
             self.boot = 1
         self.boot_id = hello.boot
         self.link_ready = True
+        # A request that came when the handshake was complete: the client did not close the port.
+        self._reconnect_asked = False
         self._end_silent()
         self._set_relation(item.relation)
         self._jsonl("controller", "connect", self.boot, dict(hello.raw))
@@ -956,7 +973,11 @@ class Core:
             self._warn_silent(NO_ANSWER_TEXT)
         elif asked:
             # The user asked for the close: no warning. The next LinkConnected follows at once.
-            self.emit(out.LinkStatus(item.t_ns, False, False, RECONNECT_TEXT, None, self.link_port))
+            self.emit(
+                out.LinkStatus(
+                    item.t_ns, False, False, RECONNECT_TEXT, None, self.link_port, asked=True
+                )
+            )
         else:
             self.link_silent = False  # the port itself is gone
             text = f"{DISCONNECT_TEXT} ({item.reason})"
@@ -1014,7 +1035,7 @@ class Core:
             reason = "The session ends."
         elif self.arm.armed or self.arm.arm_jobs_out:
             reason = RELEASE_ARMED_TEXT
-        elif self.record_in_progress() or self.dumps.active:
+        elif self._record_or_dump_open():
             reason = RELEASE_RECORD_TEXT
         if reason:
             self.warn("link", f"Port not released: {reason}")
@@ -1848,8 +1869,10 @@ class Core:
         )
 
     def _surely_not_armed(self) -> bool:
-        """The controller confirmed that the strobe is not armed, and no arm command and no
-        ``stop`` is in the queue or on its way."""
+        """The app does not show an arm or a doubt, and no arm command and no ``stop`` is in the
+        queue or on its way. Usually the controller confirmed that the strobe is not armed.
+        After an arm without a ``state`` record of its end, the end of the arm time plus 2 s is
+        sufficient (firmware rule R5; ``ArmManager.on_tick``)."""
         arm = self.arm
         return not (
             arm.armed
@@ -1877,8 +1900,15 @@ class Core:
                 if not self._surely_not_armed():
                     self.warn("link", RECONNECT_ARMED_TEXT)
                     return
+                if self._record_or_dump_open():
+                    self.warn("link", RECONNECT_RECORD_TEXT)
+                    return
                 self._reconnect_asked = True
+                # Not ready from now until the next LinkReady: no arm command goes out while
+                # the port closes. The link client also refuses each line from this call on.
+                self.link_ready = False
                 fn(force=True)
+                self.arm.publish()
                 self.info("link", RECONNECT_TEXT)
                 return
             self._reconnect_asked = True

@@ -236,7 +236,7 @@ def test_a_controller_that_does_not_answer_has_the_rule_of_an_open_port(
     tab, looked = _port_open(rig, UART_BRIDGE_PORT)
     rig.emit(LinkStatus(4, False, False, "silent", None, PORT, no_answer=True))
     assert tab.state.text() == "NO ANSWER" and tab.port.text() == PORT and looked == [PORT]
-    assert "does not answer" in tab.detail.text() and "USB 10C4:EA60" in tab.detail.text()
+    assert "opens it again after 2 s" in tab.detail.text() and "USB 10C4:EA60" in tab.detail.text()
     select(rig, write_file(tmp_path))
     assert not tab.update_button.isEnabled()
     assert "The port is not the USB connector of the controller" in tab.reasons.text()

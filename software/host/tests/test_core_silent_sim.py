@@ -10,8 +10,9 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
 from integration_rig import Events
-from test_core_arm_sim import arm_state, push_ready, sent
+from test_core_arm_sim import arm_lines, arm_state, push_ready, sent
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -20,7 +21,7 @@ from flopshot.core.config import CoreConfig
 from flopshot.core.core import NO_ANSWER_TEXT, RECONNECT_ARMED_TEXT, RECONNECT_TEXT
 from flopshot.link.client import SILENT_AFTER
 from flopshot.link.transport import TcpTransport
-from flopshot.runner.simulate import SimSetup
+from flopshot.runner.simulate import SimSetup, make_sim_setup
 
 #: Short times of the link client. One failed clock measurement: 8 tries of approximately 0.1 s.
 LINK = {
@@ -150,3 +151,37 @@ def test_reconnect_on_request_with_a_ready_link_and_no_arm(
         )
     finally:
         app.end()
+
+
+@pytest.mark.parametrize(("proto", "command"), [(2, cmd.Ready()), (4, cmd.BenchArm(30, True))])
+def test_an_arm_command_directly_after_the_reconnect_does_not_arm(
+    tmp_path: Path, proto: int, command: cmd.Command
+) -> None:
+    """The review of issue #426, Core 1: the port must not close while the strobe is armed.
+    Before the correction, the strobe was armed at the close in 30 of 30 tries."""
+    s = make_sim_setup(seed=3, proto=proto)
+    try:
+        app, events = start(tmp_path, s)
+        armed_at_close: list[bool] = []
+        close = app.link.transport.close
+
+        def watched_close() -> None:
+            armed_at_close.append(s.server.controller.armed)
+            close()
+
+        app.link.transport.close = watched_close  # type: ignore[method-assign]
+        try:
+            for _ in range(30):
+                before, closes = ready_count(events), len(armed_at_close)
+                app.command(cmd.Reconnect("controller"))
+                app.command(command)
+                events.wait(out.LinkStatus, before + 1, pred=lambda e: e.ready)
+                assert len(armed_at_close) > closes
+            assert armed_at_close.count(True) == 0 and arm_lines(s) == []
+            app.command(command)  # the link is ready: now it arms
+            events.wait(out.ArmState, pred=lambda e: e.armed)
+            assert len(arm_lines(s)) == 1
+        finally:
+            app.end()
+    finally:
+        s.close()

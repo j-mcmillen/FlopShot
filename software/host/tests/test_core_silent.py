@@ -10,7 +10,8 @@ from typing import Any
 
 import core_rig
 import pytest
-from core_rig import Rig, S
+from core_rig import Rig, S, make_hello
+from test_core_safety import is_arm_command
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -19,6 +20,7 @@ from flopshot.core.core import (
     DISCONNECT_TEXT,
     NO_ANSWER_TEXT,
     RECONNECT_ARMED_TEXT,
+    RECONNECT_RECORD_TEXT,
     RECONNECT_TEXT,
     RELEASED_TEXT,
 )
@@ -27,6 +29,7 @@ from flopshot.link.client import (
     LinkConnected,
     LinkDisconnected,
     LinkProblem,
+    LinkRefused,
     LinkReleased,
     RequestTimeout,
 )
@@ -121,7 +124,10 @@ def test_no_answer_gives_the_status_and_one_warning(rig: Rig) -> None:
     assert not status.released and status.port == PORT
     assert status.text.startswith(NO_ANSWER_TEXT) and "test" in status.text
     assert rig.messages("warning")[before:] == [NO_ANSWER_TEXT]
-    assert "each 2 s" in NO_ANSWER_TEXT and "stays armed until the end" in NO_ANSWER_TEXT
+    assert (
+        "opens it again after 2 s" in NO_ANSWER_TEXT
+        and "stays armed until the end" in NO_ANSWER_TEXT
+    )
     assert not rig.core.link_ready
     line = rig.jsonl()[-1]  # the format does not change: no field for the cause
     assert line["event"] == "disconnect"
@@ -241,7 +247,7 @@ def test_reconnect_with_a_ready_link_that_is_not_armed(rig: Rig) -> None:
     assert calls(rig) == ["reconnect force"] and rig.link.commands == sent
     assert rig.messages("info")[-1] == RECONNECT_TEXT
     gone(rig, "a new connection on request")
-    assert last(rig).text == RECONNECT_TEXT and not last(rig).connected
+    assert last(rig).text == RECONNECT_TEXT and not last(rig).connected and last(rig).asked
     opened(rig)
     rig.ready()
     assert last(rig).ready and rig.messages("warning")[before:] == []
@@ -370,3 +376,148 @@ def test_release_while_silent(rig: Rig) -> None:
     assert last(rig).connected and not last(rig).no_answer
     silent(rig)  # after the update: a new silent period
     assert rig.messages("warning").count(NO_ANSWER_TEXT) == 2
+
+
+# ---------------------------------------------------------------- the review of issue #426
+
+
+def _arm_commands(r: Rig) -> list[str]:
+    return [c for c in r.link.commands if is_arm_command(c)]
+
+
+@pytest.mark.parametrize("command", [cmd.Ready(), cmd.BenchArm(30, True)])
+def test_no_arm_command_goes_out_after_the_request(rig: Rig, command: cmd.Command) -> None:
+    """Core 1: from the request until the next LinkReady the core does not arm."""
+    rig.core.handle(cmd.Reconnect("controller"))
+    assert calls(rig) == ["reconnect force"] and not rig.core.link_ready
+    assert not rig.of(out.ArmState)[-1].can_arm
+
+    def try_it() -> None:
+        rig.core.handle(command)
+        rig.run_jobs()
+        assert _arm_commands(rig) == []
+
+    try_it()  # the port is still open
+    gone(rig, "a new connection on request")
+    try_it()
+    opened(rig)
+    try_it()
+    rig.ready()
+    rig.core.handle(command)
+    rig.run_jobs()
+    assert len(_arm_commands(rig)) == 1
+
+
+def test_a_request_that_the_client_ignores_does_not_hide_a_later_disconnect(rig: Rig) -> None:
+    """Core 2: the handshake was complete when the request came, thus the port stays open."""
+    gone(rig)
+    opened(rig)
+    rig.core.handle(cmd.Reconnect("controller"))
+    rig.ready()
+    before = len(rig.messages("warning"))
+    gone(rig, "cable pulled")
+    assert rig.messages("warning")[before:] == [DISCONNECT_TEXT]
+    assert last(rig).text.startswith(DISCONNECT_TEXT) and not last(rig).asked
+
+
+def test_a_request_ends_when_the_port_opens(rig: Rig) -> None:
+    """Core 8: the port was closed at the request. The new connection is then lost."""
+    gone(rig)
+    rig.core.handle(cmd.Reconnect("controller"))
+    opened(rig)
+    before = len(rig.messages("warning"))
+    gone(rig, "cable pulled")
+    assert rig.messages("warning")[before:] == [DISCONNECT_TEXT] and not last(rig).asked
+
+
+def _refused(r: Rig) -> None:
+    r.core.handle(LinkRefused(r.clock.now_ns(), make_hello(proto=1), "protocol 1 refused"))
+
+
+def test_a_refused_version_ends_a_request(rig: Rig) -> None:
+    gone(rig)
+    opened(rig)
+    rig.core.handle(cmd.Reconnect("controller"))
+    _refused(rig)
+    gone(rig, "protocol version refused")
+    assert not last(rig).asked and last(rig).text != RECONNECT_TEXT
+
+
+def test_a_refused_version_ends_the_silent_period(rig: Rig) -> None:
+    """Core 7: the controller answered, thus NO ANSWER goes. Core 8: a new silent period gives
+    a new warning."""
+    silent(rig)
+    opened(rig)
+    _refused(rig)
+    status = last(rig)
+    assert not status.no_answer and not status.connected and status.text == "protocol 1 refused"
+    assert status.port == PORT and not rig.core.link_silent
+    silent(rig)
+    assert last(rig).no_answer and rig.messages("warning").count(NO_ANSWER_TEXT) == 2
+
+
+def _open_shot(r: Rig) -> None:
+    r.feed(r.lines(1, 5.0)[:1])
+    assert r.core.record_in_progress()
+
+
+def _open_dump(r: Rig) -> None:
+    r.core.handle(cmd.MissedShot())
+    r.run_jobs()
+    assert r.core.dumps.active
+
+
+@pytest.mark.parametrize("prepare", [_open_shot, _open_dump])
+def test_reconnect_is_refused_while_a_record_is_open(
+    rig: Rig, prepare: Callable[[Rig], None]
+) -> None:
+    """Core 4: the close of the port loses the records that come. Without a ready link there
+    is nothing to lose: permitted."""
+    prepare(rig)
+    assert rig.core._surely_not_armed()
+    rig.core.handle(cmd.Reconnect("controller"))
+    assert calls(rig) == [] and rig.core.link_ready
+    assert rig.messages("warning")[-1] == RECONNECT_RECORD_TEXT
+    gone(rig)
+    rig.core.handle(cmd.Reconnect("controller"))
+    assert calls(rig) == ["reconnect"]
+
+
+def test_reconnect_is_refused_after_a_stop_that_failed_two_times(rig: Rig) -> None:
+    """Core 8: only ``stop_pending`` tells it."""
+    rig.link.replies["stop"] = RequestTimeout("no ack")
+    rig.core.handle(cmd.Stop())
+    rig.run_jobs()
+    arm = rig.core.arm
+    assert arm.stop_pending
+    assert not (arm.armed or arm.unconfirmed or arm.arm_jobs_out or arm._stops_out)
+    rig.core.handle(cmd.Reconnect("controller"))
+    assert calls(rig) == [] and rig.messages("warning")[-1] == RECONNECT_ARMED_TEXT
+
+
+def test_reconnect_is_refused_when_only_the_arm_state_is_not_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Core 8: only ``unconfirmed`` tells it (the stop of the session start failed, then the
+    controller refused Ready)."""
+    monkeypatch.setattr(core_rig, "FakeLink", PortLink)
+    r = Rig(tmp_path)
+    r.link.replies["stop"] = RequestTimeout("no ack")
+    r.ready()
+    r.link.replies["ready"] = core_rig.reply("ready", False, "refused (test)")
+    r.core.handle(cmd.Ready())
+    r.run_jobs()
+    arm = r.core.arm
+    assert arm.unconfirmed
+    assert not (arm.armed or arm.stop_pending or arm.arm_jobs_out or arm._stops_out)
+    r.core.handle(cmd.Reconnect("controller"))
+    assert calls(r) == [] and r.messages("warning")[-1] == RECONNECT_ARMED_TEXT
+
+
+def test_a_silent_controller_ends_the_dump_and_the_gate_of_the_tee_watcher(rig: Rig) -> None:
+    """Core 8: as for a lost link."""
+    _open_dump(rig)
+    rig.core.tee.gate, rig.core.tee.watch = "closed", True
+    silent(rig)
+    assert not rig.core.dumps.active
+    assert rig.core.tee.gate is None and rig.core.tee.watch is False

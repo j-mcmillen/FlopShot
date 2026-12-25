@@ -23,7 +23,8 @@ class LinkStatus:
     opened one time; it stays while the link is lost. ``released``: the port is released for
     the firmware update (``ReleaseController``). ``no_answer``: the port was open, but the
     controller gave no answer. The link client closes the port and opens it again; until the
-    controller answers, the core sends no other status, and ``connected`` stays False."""
+    controller answers, the core sends no other status, and ``connected`` stays False.
+    ``asked``: the app closed the port because the user asked for a new connection."""
 
     t_ns: int
     connected: bool
@@ -33,6 +34,7 @@ class LinkStatus:
     port: str | None = None
     released: bool = False
     no_answer: bool = False
+    asked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
