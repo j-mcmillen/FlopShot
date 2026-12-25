@@ -113,6 +113,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--rate", type=float, default=0.0, metavar="BYTES_PER_S", help="limit the link speed"
     )
     g.add_argument(
+        "--busy-wait-ms",
+        type=float,
+        default=0.0,
+        metavar="MS",
+        help="busy port: during a dump, each ack and each state record waits this time behind "
+        "the dump lines (more than 600: the record is then dropped, as in the firmware); use it "
+        "with --rate",
+    )
+    g.add_argument(
         "--ack-delay",
         type=_cmd_ms,
         action="append",
@@ -185,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         drop_probability=args.drop_probability,
         line_delay_s=args.line_delay_ms / 1000,
         rate_bytes_per_s=args.rate,
+        busy_wait_s=args.busy_wait_ms / 1000,
         ack_delay_s=dict(args.ack_delay),
         silent=args.silent,
         seed=args.seed or 1,

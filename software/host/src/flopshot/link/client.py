@@ -47,17 +47,36 @@ from flopshot.link.protocol import (
 )
 from flopshot.link.transport import Transport, TransportError, WriteTimeout
 
-# --- Time-outs (controller link section 7.1) --------------------------------------------
-#: Commands with "1 s or less" to the ack. The first word, or the first two words.
+# --- Time-outs (controller link section 7.1, "Longest time to the ack record") -----------
+#: The longest time of one record of the firmware while the port is busy (a slow dump):
+#: ``LINK_LOCK_WAIT_MS`` (600 ms) + ``LINK_WRITE_MS`` (200 ms) of ``firmware/main/link.h``.
+RECORD_S = 0.8
+#: The longest wait of the console text of a command, before its ack: one dump line holds the
+#: console output (``DUMP_STALL_MS``, 500 ms, ``firmware/main/dump.h``).
+CONSOLE_TEXT_S = 0.5
+#: Commands that work for a maximum of 1 s (``SLOW_WORK_S``) before their text and their ack.
+#: The first word, or the first two words.
 SLOW_COMMANDS = frozenset({"flash", "flashtest", "hold", "selftest", "radar restart"})
-#: Time to the ack of the slow commands, from the document.
-SLOW_ACK_S = 1.0
-#: Time to the ack of all other commands (including ``dump``), from the document.
-FAST_ACK_S = 0.1
-#: Our margin on top of the document values. It covers the USB polling, the Windows
-#: scheduler, a record line that the firmware is sending when the command arrives (a
-#: firmware line waits a maximum of 200 ms for the link) and the reader thread. First value.
+SLOW_WORK_S = 1.0
+#: The longest time to the ack of a usual command (including ``stop`` and ``dump``).
+FAST_ACK_S = CONSOLE_TEXT_S + RECORD_S
+#: The longest time to the ack of the slow commands.
+SLOW_ACK_S = SLOW_WORK_S + FAST_ACK_S
+#: ``ready ...``: an extension sends its ``state`` record before its text and its ack.
+READY_ACK_S = RECORD_S + FAST_ACK_S
+#: ``set`` of a watch setting: after ``stop`` the firmware waits for IDLE before it does the
+#: ``set`` (``SETTINGS_IDLE_WAIT_MS``, 2500 ms, ``firmware/main/settings.c``; section 8.1).
+WATCH_SETTINGS = frozenset(
+    {"watch_hz", "watch_flash_div", "watch_flash_width_us", "ball_gate", "ball_hold_s"}
+)
+WATCH_SET_ACK_S = 2.5 + FAST_ACK_S
+#: Our margin on top of the document values. It covers the USB polling, the scheduler of the
+#: computer and the reader thread. First value.
 TIMEOUT_MARGIN_S = 0.4
+#: The time-out of each ``clock`` request of a clock measurement. It is not the longest time to
+#: an ack: a late ack gives a bad measurement, and this time decides when the client finds a
+#: controller that does not answer (issue #426: 10 s to 19 s). Do not change it with the others.
+CLOCK_TIMEOUT_S = 0.5
 
 #: Number of ``clock`` requests for one measurement (section 7.2).
 CLOCK_TRIES = 8
@@ -82,6 +101,10 @@ def ack_timeout(command: str, margin_s: float = TIMEOUT_MARGIN_S) -> float:
     two = " ".join(words[:2])
     if two == GATE_OPEN_COMMAND:
         return GATE_OPEN_ACK_S + margin_s
+    if first == "ready":
+        return READY_ACK_S + margin_s
+    if first == "set" and words[1:2] and words[1] in WATCH_SETTINGS:
+        return WATCH_SET_ACK_S + margin_s
     slow = first in SLOW_COMMANDS or two in SLOW_COMMANDS
     return (SLOW_ACK_S if slow else FAST_ACK_S) + margin_s
 
@@ -348,6 +371,7 @@ class LinkClient:
         clock_interval_s: float | None = CLOCK_INTERVAL_S,
         hello_timeout_s: float = HELLO_TIMEOUT_S,
         timeout_margin_s: float = TIMEOUT_MARGIN_S,
+        clock_timeout_s: float = CLOCK_TIMEOUT_S,
         arm_guard: bool = False,
         silent_after: int | None = SILENT_AFTER,
     ) -> None:
@@ -367,6 +391,9 @@ class LinkClient:
 
         ``reconnect_s``: the time between two opens of the port, after a failed open and
         after a lost connection. Also the time before a failed handshake is tried again.
+
+        ``timeout_margin_s``: the margin of ``ack_timeout`` for the requests without a time-out.
+        ``clock_timeout_s``: the time-out of each ``clock`` request of a clock measurement.
 
         ``arm_guard`` (the capture app sets it): ``request`` refuses the words of
         ``ARM_WORDS`` and the ``ball`` lines other than ``ball`` and ``ball absent`` unless the
@@ -390,6 +417,7 @@ class LinkClient:
         self._clock_interval_s = clock_interval_s
         self._hello_timeout_s = hello_timeout_s
         self._margin_s = timeout_margin_s
+        self._clock_timeout_s = clock_timeout_s
         self._arm_guard = arm_guard
         self._silent_after = silent_after
         self._arm_key: object | None = None
@@ -660,7 +688,7 @@ class LinkClient:
             for _ in range(tries):
                 done += 1
                 try:
-                    reply = self.request("clock")
+                    reply = self.request("clock", self._clock_timeout_s)
                 except RequestTimeout:
                     continue
                 except WriteStalled as exc:

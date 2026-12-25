@@ -15,7 +15,7 @@ from typing import Any
 
 from flopshot.cameras.interface import CameraMode
 from flopshot.core.safety import SafeLink
-from flopshot.link.client import LinkError
+from flopshot.link.client import LinkError, ack_timeout
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,8 @@ WATCH_FLASH_WIDTH_US = 12
 BALL_HOLD_S = 120
 #: The time-out of ``get`` and ``set`` of the tee watcher settings. Controller link 8.1: just
 #: after ``stop`` the firmware waits up to 2.5 s for IDLE before the ack of a watch ``set``.
-TEE_ACK_S = 3.5
+#: The time-out of the link client for these commands (4.2 s) includes this wait.
+TEE_ACK_S = ack_timeout("set watch_hz 0")
 
 OLD_FIRMWARE = "The controller firmware is older than 0.5.0"
 
