@@ -79,11 +79,11 @@ jobs:
       matrix: ${{ steps.select.outputs.matrix }}
       count: ${{ steps.select.outputs.count }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       # The version of the app (pyproject.toml, requires-python): tiers.py parses its sources.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Select
@@ -104,8 +104,8 @@ jobs:
       run:
         working-directory: software/host
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Install
         id: install
         run: uv sync --locked
@@ -141,7 +141,7 @@ jobs:
         run: |
           $files = @("junit-light-parallel.xml", "junit-light-serial.xml") | Where-Object { Test-Path $_ }
           if ($files) { uv run python tests/tiers.py light-check --junit $files >> $env:GITHUB_STEP_SUMMARY }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: junit-light
@@ -166,7 +166,7 @@ jobs:
           --doc "${{ runner.temp }}/v4-report/vision-benchmark-vision-4.md"
       - name: Vision 4 report (small part)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vision-4-benchmark-small-part
           path: ${{ runner.temp }}/v4-report
@@ -184,7 +184,7 @@ jobs:
           --load "GitHub runner, 2 processes"
       - name: Vision 8 report (small part)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vision-8-benchmark-small-part
           path: ${{ runner.temp }}/v8-report
@@ -208,8 +208,8 @@ jobs:
       run:
         working-directory: software/host
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Install
         id: install
         run: uv sync --locked
@@ -255,7 +255,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/actions
       - uses: ./.github/actions/render-cache/join

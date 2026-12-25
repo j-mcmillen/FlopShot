@@ -38,8 +38,8 @@ jobs:
       run:
         working-directory: software/host
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Install
         run: uv sync --locked
       - name: Full run
@@ -55,7 +55,7 @@ jobs:
             --data ../docs/vision-benchmark-vision-4 --doc ../docs/vision-benchmark-vision-4.md
       - name: Upload the report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vision-4-benchmark-full-run
           path: |
