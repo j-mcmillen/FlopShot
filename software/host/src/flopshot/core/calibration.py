@@ -32,15 +32,18 @@ from flopshot.calibration.movement import (
 )
 from flopshot.calibration.result import CalibrationMismatch, CalibrationResult
 from flopshot.calibration.store import (
+    _SC_ID_RE,
     calibration_root_for,
     default_fixture_file,
     device_identity,
     get_active_calibration_result,
     load_calibration_result,
     load_fixture_definition,
+    load_record_movement,
     load_reference_images,
     load_session_calibration_payload,
     load_session_calibrations,
+    read_session_calibration_id,
     record_frames,
     reference_geometry_from_json,
     save_record_movement,
@@ -77,6 +80,7 @@ from flopshot.storage.model import (
     FrameRecord,
     ShotRecord,
 )
+from flopshot.storage.reader import FormatError, list_records, read_session_info
 from flopshot.synth.objects.fixture import FixtureDefinition
 
 if TYPE_CHECKING:
@@ -259,6 +263,126 @@ def _iso_utc(dt: datetime) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionCalibrationCheck:
+    """Can a session that the app continues use its last session calibration (issue #428)?"""
+
+    usable: bool
+    text: str
+    """The reason, for the user."""
+    session_calibration_id: str | None = None
+    """The last session calibration, or None if the session has none."""
+
+
+def _local_time(session_folder: Path, session_calibration_id: str) -> str:
+    """The local time of a session calibration, with the date if it is not today. The text of
+    the file, not ``SessionCalibration.created_utc``: after a read from the disk that value is
+    correct only for a comparison with the other values of the store."""
+    payload = load_session_calibration_payload(session_folder, session_calibration_id) or {}
+    try:
+        local = datetime.fromisoformat(str(payload.get("created_utc"))).astimezone()
+    except ValueError:
+        return "an unknown time"
+    return local.strftime("%H:%M" if local.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
+
+
+def movement_found(session_folder: Path, session_calibration_id: str) -> bool:
+    """True if the app found a movement of the unit after this session calibration. The newest
+    ``movement.json`` of the calibration tells it: after a movement, each later record has
+    ``"moved"`` (shot-record-format.md section 6.5)."""
+    for ref in reversed(list_records(session_folder)):
+        status = load_record_movement(ref.path)
+        if status is not None:
+            return (
+                status.session_calibration_id == session_calibration_id
+                and status.movement == "moved"
+            )
+    return False
+
+
+def _newest_session_calibration_id(session_folder: Path) -> str | None:
+    """The identifier of the newest session calibration of a session, also when its result file
+    cannot be read. The number at the end of the identifier increases with each session
+    calibration of the session (format section 6.5). The names of the result files and
+    ``session_calibration_ids`` of session.json give the identifiers: the app writes the result
+    file first."""
+    folder = Path(session_folder)
+    found = [path.stem for path in (folder / names.CALIBRATIONS_DIR).glob("sc-*.json")]
+    try:
+        listed = read_session_info(folder).extra.get("session_calibration_ids")
+    except (OSError, FormatError):
+        listed = None
+    if isinstance(listed, list):
+        found += [str(item) for item in listed]
+    numbered = [(int(m.group(2)), m.group(0)) for m in map(_SC_ID_RE.match, found) if m]
+    return max(numbered)[1] if numbered else None
+
+
+def check_session_calibration(
+    session_folder: Path, calibration_root: Path | None = None
+) -> SessionCalibrationCheck:
+    """Tell if the last session calibration of a session with no end can still be used.
+
+    It cannot be used when there is none, when the last one failed or cannot be read (an older
+    one does not apply: vision-design.md section 11.1), when a movement of the unit after it is
+    recorded, or when its camera calibration is not the active one of the store. A movement
+    that the app found on the watch frames (between two shots) is only in memory (``on_job``),
+    so it is not known here, and the app cannot know a movement while it was off. There is no
+    limit for the age. The text tells this, the time and what the user must do. Reads files
+    only; raises no error for a damaged file.
+    ``calibration_root``: the store (default: that of the data root of the session)."""
+    folder = Path(session_folder)
+    root = calibration_root_for(folder.parent) if calibration_root is None else calibration_root
+    again = "Do the session calibration again."
+    scals = load_session_calibrations(folder)
+    newest = _newest_session_calibration_id(folder)
+    if newest is not None and newest not in {s.session_calibration_id for s in scals}:
+        text = f"The last session calibration ({newest}) cannot be read. {again}"
+        return SessionCalibrationCheck(False, text, newest)
+    if not scals:
+        return SessionCalibrationCheck(False, "This session has no session calibration.")
+    scal = scals[-1]
+    sc_id, when = scal.session_calibration_id, _local_time(folder, scal.session_calibration_id)
+
+    def refuse(why: str) -> SessionCalibrationCheck:
+        return SessionCalibrationCheck(False, f"{why} {again}", sc_id)
+
+    if scal.status == "fail":
+        return refuse(f"The last session calibration ({when}) failed.")
+    if movement_found(folder, sc_id):
+        return refuse(f"The app found that the unit moved after the session calibration of {when}.")
+    try:
+        load_calibration_result(scal.calibration_id, root)
+        active = get_active_calibration_result(root)
+    except Exception as exc:
+        why = str(exc).rstrip(".")
+        return refuse(f"The camera calibration of the session calibration cannot be read: {why}.")
+    if active is not None and active.calibration_id != scal.calibration_id:
+        return refuse(
+            f"The camera calibration changed after the session calibration of {when} "
+            f"(before: {scal.calibration_id}, now: {active.calibration_id})."
+        )
+    warning = " (with a warning)" if scal.status == "warning" else ""
+    try:
+        has_reference = bool(load_reference_images(folder, sc_id))
+    except Exception:
+        has_reference = False
+    movement = (
+        "The app does the movement check again after the continue, but it does not find each "
+        "movement."
+        if has_reference
+        else "The app cannot do the movement check again: the reference images are not there."
+    )
+    return SessionCalibrationCheck(
+        True,
+        f"Session calibration of {when}{warning}: no movement of the unit is recorded for it. A "
+        "movement that the app found between two shots before the stop is not recorded, and the "
+        f"app cannot know a movement while it was off. {movement} If the unit moved, do the "
+        "session calibration again.",
+        sc_id,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class _SolveInput:
     """What a fixture solve needs, but the camera calibration (issue #411). The manager keeps the
     input of the session calibration that applies, to solve it again with a new camera
@@ -334,8 +458,9 @@ class CalibrationManager:
         # The values without the rotation check, for the presence check of the fixture
         # (unchanged behaviour of the ball gate).
         self._camera_values: CameraCalibration | None = None
-        # The calibration that this run wrote into session.json (None: none yet).
-        self._linked_id: str | None = None
+        # The calibration that session.json names (None: none yet). A session that the app
+        # opens again has it from its earlier part.
+        self._linked_id = read_session_calibration_id(core.session.info.extra)
         # Review F5 (b) of #202: the state "session calibration" is kept in session.json. A
         # session that the app opens again starts with the ball gate locked when the state was
         # active (the fixture can still be on the mat).
@@ -404,6 +529,8 @@ class CalibrationManager:
         self._last_cal: tuple[int | None, int] = (None, 0)
         self._text = ""  # the text of the last event
         self._last_move_check_ns = 0
+        #: The check of the session calibration of a session that the app opened again.
+        self.restored_check: SessionCalibrationCheck | None = None
         # The records whose movement check is not settled (issue #411): record number -> the
         # session calibration of the check that waits or runs, or None when the check is done
         # and ``movement.json`` is in the queue of the storage writer.
@@ -445,8 +572,13 @@ class CalibrationManager:
                 self.fixture_definition = None
         if scal.status != "fail":
             # Not checked yet in this run: the checks of the watch frames and of the shots
-            # give the value.
-            self.movement_status = MovementStatus("not_run", session_calibration_id=sc_id)
+            # give the value. A movement that the app found before stays, until the next
+            # session calibration.
+            moved = movement_found(folder, sc_id)
+            self.movement_status = MovementStatus(
+                "moved" if moved else "not_run", session_calibration_id=sc_id
+            )
+        self.restored_check = check_session_calibration(folder, self.calibration_root)
 
     def _movement_arguments(
         self, current_rotations: Mapping[str, Any] | None = None
@@ -499,6 +631,8 @@ class CalibrationManager:
         elif self.camera_problem:
             self.core.warn("calibration", self._problem_warning())
         self._warn_devices()
+        if self.restored_check is not None:  # a session that the app opened again
+            self.core.warn("calibration", self.restored_check.text)
         if self.state_problem:
             self.core.warn("calibration", self.state_problem)
         elif self.state_restored:

@@ -486,13 +486,21 @@ class Session:
             changes["camera_settings"] = dict(settings)
         return self.update(**changes)
 
-    def end(self, counts: SessionCounts | None = None, utc: str | None = None) -> SessionInfo:
+    def end(
+        self,
+        counts: SessionCounts | None = None,
+        utc: str | None = None,
+        *,
+        recovered: bool = False,
+    ) -> SessionInfo:
         """End the session: ``end_utc``, the counts, the ``session_end`` event.
 
         Close the storage writer first (not in its result callback, and not in the core
         thread: this reads all records). The end completes the ``.partial`` records whose
         rename did not occur (``complete_partial_records``). ``counts``: None counts the
         finished records on the disk and the ``restart`` events. The lock is released.
+        ``recovered``: a later end of a session that the app did not end
+        (``recovery.end_open_session``): the event has ``"recovered": true``.
         """
         from flopshot.storage.reader import compute_counts
 
@@ -509,7 +517,7 @@ class Session:
                 counts = dataclasses.replace(counts, extra=dict(self._info.counts.extra))
             self._set_info(dataclasses.replace(self._info, end_utc=utc, counts=counts))
             self._ended = True
-        self.events.session_end(utc)
+        self.events.session_end(utc, **({"recovered": True} if recovered else {}))
         self.close()
         return self.info
 

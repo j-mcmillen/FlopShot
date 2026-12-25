@@ -23,6 +23,7 @@ The UI reads the camera rings only through the read-only accessors ``latest_fram
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import queue
 import threading
@@ -35,6 +36,7 @@ from flopshot.cameras.interface import CameraId, CameraLayer, CameraMode, Frame
 from flopshot.cameras.service import CameraService, ServiceConfig
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core import power
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core, Current, Listener, RecordConsumer, finish_session
@@ -46,7 +48,9 @@ from flopshot.link.linklog import LinkLog
 from flopshot.link.transport import Transport
 from flopshot.output.integration import OpenGolfSimConfig, ShotAnalyzer
 from flopshot.storage.disk import UsageFunction
-from flopshot.storage.model import SessionInfo, SessionNotes
+from flopshot.storage.model import AppInfo, SessionInfo, SessionNotes
+from flopshot.storage.reader import read_session_info
+from flopshot.storage.recovery import EarlierRecords, read_earlier_records
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
 
@@ -55,7 +59,11 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class SessionParams:
-    """The start-session window (design 10.2): name, players, current values, notes."""
+    """The start-session window (design 10.2): name, players, current values, notes.
+
+    ``continue_folder``: the folder of a session that the app continues (issue #428). Then the
+    session keeps its name, its data root, its players and its notes. A current value that is
+    None is the value of the last record of the session."""
 
     name: str
     data_root: Path | None = None
@@ -67,6 +75,7 @@ class SessionParams:
     #: More fields of session.json at the start of the session (``Session.create``), for
     #: example the synthetic mark of a played session (shot record format section 6.1).
     extra: Mapping[str, Any] = field(default_factory=dict)
+    continue_folder: Path | None = None
 
 
 @dataclass
@@ -96,6 +105,7 @@ class CaptureApp:
         opengolfsim: OpenGolfSimConfig | None = None,
         shot_analyzer: ShotAnalyzer | None = None,
         live_analysis: bool = False,
+        sleep_block: power.SleepBlock | None = None,
     ) -> None:
         """``tee_factory``: makes the detector of the tee watcher (tests: a fake). Default:
         ``flopshot.teewatch.TeeWatcher``, imported when the tee watcher is switched on.
@@ -103,7 +113,11 @@ class CaptureApp:
         ``live_analysis``: each shot record that is written gets its analysis in a thread of
         the core and an ``analysis.json`` with the origin ``"live"`` (issue #90,
         ``flopshot.core.analysis``). The programs ``flopshot`` and ``flopshot-record`` switch
-        it on (option ``--no-live-analysis``: off)."""
+        it on (option ``--no-live-analysis``: off).
+
+        ``sleep_block``: the request that the computer does not go to sleep (issue #428,
+        design section 5.2). The app holds it from the start of the session to its end. None:
+        the request of this platform (``power.session_sleep_block``)."""
         self.params = params
         self.transport = transport
         self.camera_setups = dict(cameras or {})
@@ -118,6 +132,8 @@ class CaptureApp:
         self._opengolfsim = opengolfsim
         self._shot_analyzer = shot_analyzer
         self._live_analysis = live_analysis
+        self.sleep_block = sleep_block if sleep_block is not None else power.session_sleep_block()
+        self.wake_watch = power.WakeWatch(self._on_wake)
         self.session: Session | None = None
         self.link_log: LinkLog | None = None
         self.link: LinkClient | None = None
@@ -150,21 +166,12 @@ class CaptureApp:
         # first shot. The entry point calls flopshot.cameras.prepare_environment() before
         # anything imports cv2.
         warm_up_opencv()
+        earlier: EarlierRecords | None = None
+        if self.params.continue_folder is None:
+            session = self._create_session()
+        else:
+            session, earlier = self._continue_session(self.params.continue_folder)
         p = self.params
-        notes = p.notes
-        if p.ball is not None and notes.ball is None:
-            notes.ball = p.ball
-        players = list(p.players)
-        if p.player is not None and p.player not in players:
-            players.append(p.player)
-        self.session = session = Session.create(
-            p.data_root,
-            p.name,
-            players=players,
-            notes=notes,
-            now=lambda: self.clock.utc_text(self.clock.now_ns()),
-            extra=dict(p.extra) or None,
-        )
         self.link_log = session.open_link_log(self.clock)
         # The arm guard is always on in the app: only the ArmLink of the arm manager can
         # send an arm command (it takes the only arm key of the client).
@@ -209,6 +216,10 @@ class CaptureApp:
             opengolfsim=self._opengolfsim,
             shot_analyzer=self._shot_analyzer,
             live_analysis=self._live_analysis,
+            # The records after a continue name the version of the app that makes them;
+            # session.json keeps the version of the session start.
+            app=None if earlier is None else AppInfo.current(),
+            earlier=earlier,
         )
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long
@@ -220,7 +231,102 @@ class CaptureApp:
         self._pump = threading.Thread(target=self._pump_link, name="core-link-pump", daemon=True)
         self._pump.start()
         self.link.start()
+        self._hold_sleep_block(core)
         return core
+
+    # ------------------------------------------------------------------ sleep of the computer
+
+    def _hold_sleep_block(self, core: Core) -> None:
+        """The last step of the start: the computer must not go to sleep during the session.
+        If the request is not possible, the session continues and a message tells the reason:
+        an information on a platform with no request (Linux, macOS: it comes at each session
+        start and is not a fault), a warning if the system refused the request."""
+        if not self.sleep_block.hold():
+            if self.sleep_block.supported:
+                core.warn("app", self.sleep_block.text)
+            else:
+                core.info("app", self.sleep_block.text)
+        self.wake_watch.start()
+
+    def _release_sleep_block(self) -> None:
+        """Each exit path of the session calls it. The two calls never raise, and a second
+        call changes nothing."""
+        try:
+            self.wake_watch.stop()
+        finally:
+            self.sleep_block.release()
+
+    def _on_wake(self, gap_s: float) -> None:
+        """The computer was stopped for ``gap_s`` (a sleep, probably). Runs in the thread of the
+        wake watch. The clock relation of the controller is old now: ask the link worker for a
+        new measurement (it does not wait; the result comes to the core as ``ClockMeasured``).
+        With a closed port the request does nothing: the connect measures the relation. After
+        the end of the session (or of a failed start) the call does nothing."""
+        link, core = self.link, self.core
+        if link is None or core is None or self._pump_stop.is_set():
+            return
+        link.request_clock_update()
+        core.warn(
+            "app",
+            f"the computer was stopped for approximately {gap_s:.0f} s (sleep); the app "
+            "asked for a new measurement of the clock relation of the controller (with a closed "
+            "port, the next connect measures it)",
+        )
+
+    def _utc_now(self) -> str:
+        return self.clock.utc_text(self.clock.now_ns())
+
+    def _create_session(self) -> Session:
+        p = self.params
+        notes = p.notes
+        if p.ball is not None and notes.ball is None:
+            notes.ball = p.ball
+        players = list(p.players)
+        if p.player is not None and p.player not in players:
+            players.append(p.player)
+        self.session = Session.create(
+            p.data_root,
+            p.name,
+            players=players,
+            notes=notes,
+            now=self._utc_now,
+            extra=dict(p.extra) or None,
+        )
+        return self.session
+
+    def _continue_session(self, folder: Path) -> tuple[Session, EarlierRecords]:
+        """Open a session that has no end again (``Session.open``) and read its earlier part.
+        ``params`` then has the values of that session. A session that has an end is refused
+        before ``Session.open``, which removes the end: nothing in the folder is changed."""
+        # An absolute path: the data root is the parent folder, also for the path ".".
+        p, folder = self.params, Path(folder).resolve()
+        stored = read_session_info(folder)
+        if stored.end_utc is not None:
+            raise ValueError(
+                f"The session {folder.name} cannot continue: it has an end "
+                f"({stored.end_utc}). Start a new session."
+            )
+        if p.extra or stored.synthetic is not None:
+            raise ValueError(
+                f"The session {folder.name} cannot continue: a synthetic session does not "
+                "continue, and the player of a synthetic session needs a new session."
+            )
+        self.session = session = Session.open(folder, now=self._utc_now)
+        earlier = read_earlier_records(folder)
+        info = session.info
+        if p.player is not None and p.player not in info.players:
+            info = session.set_players([*info.players, p.player])
+        self.params = dataclasses.replace(
+            p,
+            name=info.name,
+            data_root=folder.parent,
+            players=list(info.players),
+            notes=info.notes,
+            club=earlier.club if p.club is None else p.club,
+            ball=earlier.ball if p.ball is None else p.ball,
+            player=earlier.player if p.player is None else p.player,
+        )
+        return session, earlier
 
     def _abort_start(self) -> None:
         """The start failed: stop the parts that exist, in the reverse order. The Session is
@@ -232,30 +338,34 @@ class CaptureApp:
             except Exception:
                 log.exception("start failed: %s also failed", what)
 
-        if self.link is not None:
-            attempt("the link stop", self.link.stop)
-        self._pump_stop.set()
-        pump = self._pump
-        if pump is not None:
-            attempt("the link pump stop", lambda: pump.join(2.0))
-        core = self.core
-        if core is not None:
-            if core.running:
-                core.put(cmd.EndSession())
-                attempt("the core end", lambda: core.join(10.0))
-            else:  # the core thread never ran: end its job threads here
-                attempt("the core end", core.end_session)
-        for service in self.services.values():
-            attempt(f"the stop of camera {service.camera}", service.stop)
-        writer = self.writer
-        if writer is not None:
-            attempt("the storage writer close", lambda: writer.close(10.0))
-        if self.link_log is not None:
-            attempt("the link.log close", self.link_log.close)
-        if self.session is not None:
-            attempt("the session close", self.session.close)
-        self.core = None  # end() does nothing more
-        self.writer = None
+        try:
+            self.wake_watch.stop()
+            if self.link is not None:
+                attempt("the link stop", self.link.stop)
+            self._pump_stop.set()
+            pump = self._pump
+            if pump is not None:
+                attempt("the link pump stop", lambda: pump.join(2.0))
+            core = self.core
+            if core is not None:
+                if core.running:
+                    core.put(cmd.EndSession())
+                    attempt("the core end", lambda: core.join(10.0))
+                else:  # the core thread never ran: end its job threads here
+                    attempt("the core end", core.end_session)
+            for service in self.services.values():
+                attempt(f"the stop of camera {service.camera}", service.stop)
+            writer = self.writer
+            if writer is not None:
+                attempt("the storage writer close", lambda: writer.close(10.0))
+            if self.link_log is not None:
+                attempt("the link.log close", self.link_log.close)
+            if self.session is not None:
+                attempt("the session close", self.session.close)
+            self.core = None  # end() does nothing more
+            self.writer = None
+        finally:  # also after a KeyboardInterrupt in a step
+            self._release_sleep_block()
 
     def _pump_link(self) -> None:
         """The link client has its own item queue: move its items into the core queue."""
@@ -328,21 +438,27 @@ class CaptureApp:
             self.core.message("error", "app", text)
 
     def _stop_rest(self) -> None:
-        """The link, link.log and the camera services: stop each one, also after an error."""
-        self._pump_stop.set()
-        steps: list[tuple[str, Callable[[], object]]] = []
-        if self._pump is not None:
-            pump = self._pump
-            steps.append(("the link pump", lambda: pump.join(2.0)))
-        if self.link is not None:
-            steps.append(("the link", self.link.stop))
-        if self.link_log is not None:
-            steps.append(("link.log", self.link_log.close))
-        for service in self.services.values():
-            steps.append((f"camera {service.camera}", service.stop))
-        for what, fn in steps:
-            try:
-                fn()
-            except Exception as exc:
-                log.exception("stop of %s", what)
-                self._end_error(f"the stop of {what} failed: {type(exc).__name__}: {exc}")
+        """The link, link.log and the camera services: stop each one, also after an error.
+        Then release the request against the sleep of the computer: it is held during the last
+        writes of the session."""
+        try:
+            self.wake_watch.stop()
+            self._pump_stop.set()
+            steps: list[tuple[str, Callable[[], object]]] = []
+            if self._pump is not None:
+                pump = self._pump
+                steps.append(("the link pump", lambda: pump.join(2.0)))
+            if self.link is not None:
+                steps.append(("the link", self.link.stop))
+            if self.link_log is not None:
+                steps.append(("link.log", self.link_log.close))
+            for service in self.services.values():
+                steps.append((f"camera {service.camera}", service.stop))
+            for what, fn in steps:
+                try:
+                    fn()
+                except Exception as exc:
+                    log.exception("stop of %s", what)
+                    self._end_error(f"the stop of {what} failed: {type(exc).__name__}: {exc}")
+        finally:  # also after a KeyboardInterrupt in a step
+            self._release_sleep_block()

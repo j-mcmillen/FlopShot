@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CameraSetup, CaptureApp, SessionParams
 from flopshot.core.config import CoreConfig
@@ -55,10 +56,12 @@ def start_app(
     config: CoreConfig | None = None,
     cameras: dict[str, CameraSetup] | None = None,
     tee_factory: Any = None,
+    params: SessionParams | None = None,
 ) -> tuple[CaptureApp, Events]:
     events = Events()
     app = CaptureApp(
-        SessionParams(
+        params
+        or SessionParams(
             "integration", tmp_path, players=["Jordan"], club="7i", ball="normal", player="Jordan"
         ),
         TcpTransport("127.0.0.1", s.server.port),
@@ -80,3 +83,17 @@ def start_app(
 def session_folder(tmp_path: Path) -> Path:
     (folder,) = [p for p in tmp_path.iterdir() if p.is_dir()]
     return folder
+
+
+def crash(app: CaptureApp) -> None:
+    """Close the session as after a crash of the app: all the parts stop and the lock is free,
+    but there is no end of the session (``end_utc`` stays null)."""
+    app._abort_start()
+
+
+def shoot(app: CaptureApp, events: Events, numbers: list[int]) -> None:
+    """One shot of the simulator for each number; wait until its record is on the disk."""
+    for number in numbers:
+        app.command(cmd.ManualTrigger())
+        events.wait(out.RecordWritten, pred=lambda e, n=number: e.number == n and e.ok)
+        time.sleep(0.3)  # radar window + lock-out of the simulator

@@ -14,8 +14,8 @@ Owner decision 2 (milestone 4 review, core-verify COUNTS):
 - False triggers: the records with the false-trigger report.
 
 The reports are the current labels: a report that the user removes does not count, so the
-counts are calculated again at each event. The counts are for the records of this run of the
-app (a session that the app opens again starts at zero).
+counts are calculated again at each event. When the app continues a session (issue #428), the core
+adds the records of the earlier part first: the counts are for the complete session.
 """
 
 from __future__ import annotations
