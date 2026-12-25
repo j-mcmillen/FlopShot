@@ -105,7 +105,7 @@ class EventLog:
     def settings(
         self, target: str, name: str, old: Any, new: Any, utc: str | None = None
     ) -> dict[str, Any]:
-        if target not in ("controller", "camera_a", "camera_b"):
+        if target not in ("controller", "camera_a", "camera_b", "app"):
             raise ValueError(f"bad settings target {target!r}")
         return self.append(SETTINGS, utc, target=target, name=name, old=old, new=new)
 
