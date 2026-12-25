@@ -195,6 +195,41 @@ def test_a_synthetic_session_does_not_continue(tmp_path: Path, sim_setup: SimSet
         SessionLock.acquire(session.folder).release()
 
 
+def files_of(folder: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def test_a_session_with_an_end_does_not_continue(tmp_path: Path, sim_setup: SimSetup) -> None:
+    """``Session.open`` removes the end: the app refuses the session before it."""
+    session = Session.create(tmp_path, "ended")
+    info = session.end()
+    session.close()
+    (session.folder / "session.json.1a.tmp").write_text("{", encoding="utf-8")
+    before = files_of(session.folder)
+    error = start_error(SessionParams("x", None, continue_folder=session.folder), sim_setup)
+    assert "cannot continue: it has an end" in str(error) and str(info.end_utc) in str(error)
+    assert files_of(session.folder) == before
+    SessionLock.acquire(session.folder).release()
+
+
+def test_continue_with_a_relative_path(
+    calibrated: Path, sim_setup: SimSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The data root is the parent folder of the session, also for the path "."."""
+    monkeypatch.chdir(calibrated)
+    app, events = start_app(
+        calibrated.parent, sim_setup, params=SessionParams("x", None, continue_folder=Path("."))
+    )
+    assert app.core is not None and app.session is not None
+    root = calibrated.parent.resolve()
+    assert app.session.folder == root / calibrated.name and app.params.data_root == root
+    assert app.core.calibration.calibration_root == root / "calibrations"
+    app.end()
+    texts = [m.text for m in events.of(out.Message)]
+    assert check_session_calibration(calibrated).text in texts
+    assert not [t for t in texts if "not in the store" in t or "No camera calibration" in t]
+
+
 def test_a_failed_continue_leaves_the_session_open_for_the_next_try(
     tmp_path: Path, sim_setup: SimSetup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -272,16 +307,24 @@ def reopen(folder: Path) -> Session:
     return Session.open(folder)
 
 
-def test_a_good_session_calibration_is_kept(calibrated: Path) -> None:
+def test_a_good_session_calibration_can_be_used(calibrated: Path) -> None:
     check = check_session_calibration(calibrated)
     local = datetime(2026, 12, 20, 12, 1, tzinfo=UTC).astimezone()
     assert check.usable and check.session_calibration_id == SC_ID
-    assert f"calibration of {local:%Y-%m-%d %H:%M} is kept" in check.text
-    assert "does not know if the unit moved while it was off" in check.text
+    # The text tells what the files show, and what they cannot show (review A1).
+    assert check.text.startswith(
+        f"Session calibration of {local:%Y-%m-%d %H:%M}: no movement of the unit is recorded"
+    )
+    assert "is kept" not in check.text
+    assert "between two shots before the stop is not recorded" in check.text
+    assert "cannot know a movement while it was off" in check.text
+    assert "does the movement check again after the continue" in check.text
+    assert check.text.endswith("If the unit moved, do the session calibration again.")
     for image in (calibrated / "calibrations").glob("*_ref_*.png"):
         image.unlink()
     check = check_session_calibration(calibrated)
     assert check.usable and "the reference images are not there" in check.text
+    assert "cannot do the movement check again" in check.text
 
 
 def test_no_or_a_failed_session_calibration(calibrated: Path) -> None:
@@ -295,6 +338,37 @@ def test_no_or_a_failed_session_calibration(calibrated: Path) -> None:
     check = check_session_calibration(calibrated)
     assert not check.usable and "failed" in check.text
     assert check.session_calibration_id == "sc-2026-12-20-2"
+
+
+def test_the_newest_session_calibration_cannot_be_read(calibrated: Path) -> None:
+    """An older one does not apply (review A2)."""
+    session = reopen(calibrated)
+    for number in (9, 10):
+        add_calibration(session, "ok", number)
+    session.close()
+    assert check_session_calibration(calibrated).usable
+    newest = "sc-2026-12-20-10"
+    path = calibrated / "calibrations" / f"{newest}.json"
+    text = path.read_text(encoding="utf-8")
+
+    def refused() -> None:
+        check = check_session_calibration(calibrated)
+        assert not check.usable and check.session_calibration_id == newest
+        assert check.text.endswith("cannot be read. Do the session calibration again.")
+
+    path.write_text(text[: len(text) // 2], encoding="utf-8")
+    refused()
+    path.unlink()  # session.json still has its identifier
+    refused()
+    # A stop after the result file and before session.json: only the file tells it.
+    path.write_text(text[: len(text) // 2], encoding="utf-8")
+    data = json.loads((calibrated / "session.json").read_text(encoding="utf-8"))
+    data["session_calibration_ids"] = [SC_ID, "sc-2026-12-20-9"]
+    (calibrated / "session.json").write_text(json.dumps(data), encoding="utf-8")
+    refused()
+    for other in (SC_ID, "sc-2026-12-20-9"):  # no result file can be read
+        (calibrated / "calibrations" / f"{other}.json").unlink()
+    refused()
 
 
 def test_another_or_a_lost_camera_calibration(calibrated: Path) -> None:
@@ -364,7 +438,9 @@ def test_labels_of_the_disk_are_the_base_of_a_change(tmp_path: Path, sim_setup: 
     rewrite_labels(path, lb.set_field(read_labels(path), "note", "of the browser", "browser", utc))
     app, events = continue_app(session.folder, sim_setup)
     app.command(cmd.ToggleReport("false_trigger"))
-    events.wait(out.LabelsChanged)
+    (changed,) = events.wait(out.LabelsChanged)
+    # The record is on the disk: the change does not wait for it, and the text tells it.
+    assert not changed.queued and changed.text == "false_trigger: record 1"
     app.end()
     labels = read_labels(path)
     assert labels.note == "of the browser" and labels.false_trigger

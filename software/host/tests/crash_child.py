@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,10 @@ from flopshot.storage import writer as writer_mod
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
 
-UTC = "2026-12-20T19:30:40.000000Z"
+START = datetime(2026, 12, 20, 19, 30, 0, tzinfo=UTC)
+EVENT_UTC = "2026-12-20T19:30:40.000000Z"
+#: ``created_utc`` of record 2: later than each event of the session.
+SECOND_UTC = "2026-12-20T19:45:00.000000Z"
 #: The files of the test record, in the order of the writes. The main JSON file is the last.
 FILES = ("cam_a_0.png", "cam_b_0.png", "radar.npy", "link.txt", "labels.json", "shot.json")
 
@@ -133,7 +137,9 @@ def stop_in_rewrite(step: str) -> None:
 
 
 def main(data_root: Path, phase: str) -> None:
-    session = Session.create(data_root, "crash", computer="PC", players=["Ann"], now=lambda: UTC)
+    session = Session.create(
+        data_root, "crash", computer="PC", players=["Ann"], now=lambda: EVENT_UTC, start=START
+    )
     writer = StorageWriter(session.folder, session.events).start()
     first = shot_record(session.allocate_record("shot"))
     writer.submit(first)
@@ -143,13 +149,14 @@ def main(data_root: Path, phase: str) -> None:
         stop_in_rewrite(step)
         if file == "labels":
             writer.submit_labels(
-                1, "shot", lb.set_field(first.labels, "note", NEW_NOTE, "key", UTC)
+                1, "shot", lb.set_field(first.labels, "note", NEW_NOTE, "key", EVENT_UTC)
             )
         else:
             writer.submit_task(lambda: session.set_players(["Ann", NEW_PLAYER]), name="players")
     else:
         assert phase in RECORD_PHASES
         second = shot_record(session.allocate_record("shot"))
+        second.created_utc = SECOND_UTC
         if phase == "allocated":
             stop()
         stop_in_record(phase, session)

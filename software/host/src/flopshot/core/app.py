@@ -287,9 +287,17 @@ class CaptureApp:
 
     def _continue_session(self, folder: Path) -> tuple[Session, EarlierRecords]:
         """Open a session that has no end again (``Session.open``) and read its earlier part.
-        ``params`` then has the values of that session."""
-        p, folder = self.params, Path(folder)
-        if p.extra or read_session_info(folder).synthetic is not None:
+        ``params`` then has the values of that session. A session that has an end is refused
+        before ``Session.open``, which removes the end: nothing in the folder is changed."""
+        # An absolute path: the data root is the parent folder, also for the path ".".
+        p, folder = self.params, Path(folder).resolve()
+        stored = read_session_info(folder)
+        if stored.end_utc is not None:
+            raise ValueError(
+                f"The session {folder.name} cannot continue: it has an end "
+                f"({stored.end_utc}). Start a new session."
+            )
+        if p.extra or stored.synthetic is not None:
             raise ValueError(
                 f"The session {folder.name} cannot continue: a synthetic session does not "
                 "continue, and the player of a synthetic session needs a new session."

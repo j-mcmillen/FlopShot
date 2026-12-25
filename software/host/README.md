@@ -157,7 +157,7 @@ If the app stopped before the end of a session, the start-session window shows t
 3. If the unit moved, or if the text tells it, do the session calibration again.
 4. Push R to arm the strobe.
 
-"End the session" writes the end of the session with the time of its last event. The records stay. If you do nothing, the session stays in the list. In each case, the app completes the records that only waited for their rename, and the shot browser shows them.
+"End the session" writes the end of the session with the time of its last event or of its last record (the later one). The records stay. If you do nothing, the session stays in the list. In each case, the start-session window completes the records that only waited for their rename, and the shot browser shows them.
 
 ### End the session
 
@@ -450,7 +450,7 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 
 - Do not put the data root in a folder that OneDrive (or a different sync program) synchronises. For example, do not use `Documents` or `Desktop` if OneDrive backs them up. The sync program opens the new files, and Windows then refuses the rename of the record folders.
 - Use a data root path of 150 characters or less. The app shows a warning for a longer path, because Windows can refuse long file paths.
-- The app writes each new record into a folder with the extension `.partial`. When all the files are complete, the app renames the folder. Do not open or change the files in a `.partial` folder. If Windows refuses the rename, the app tries again. At its start, and when it opens the session again, the app completes the `.partial` folders that have a complete `shot.json` or `missed.json`.
+- The app writes each new record into a folder with the extension `.partial`. When all the files are complete, the app renames the folder. Do not open or change the files in a `.partial` folder. If Windows refuses the rename, the app tries again. When the start-session window looks for the sessions with no end, and when the app opens the session again, the app completes the `.partial` folders that have a complete `shot.json` or `missed.json`.
 - An open session has a lock (`session.lock`). A second app cannot open the same session.
 - The app gives the record number when the record starts. It does not use a number again. Thus a gap in the numbers is possible.
 - Do not change the files of a record. Only the app changes `labels.json`.
@@ -907,7 +907,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--name NAME` | The session name (default `record`) |
-| `--continue FOLDER` | Continue the session in this folder that has no end (after a crash). `--name` and `--data-root` are not used. Not with `--play`. |
+| `--continue FOLDER` | Continue the session in this folder that has no end (after a crash). A session that has an end gives an error and the return code 1, and no file changes. `--name` and `--data-root` are not used. Not with `--play`. |
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |

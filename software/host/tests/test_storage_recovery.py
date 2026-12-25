@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -33,6 +34,7 @@ from flopshot.storage.recovery import (
     complete_session,
     end_open_session,
     find_open_sessions,
+    last_activity_utc,
     read_earlier_records,
 )
 from flopshot.storage.session import Session, SessionInUseError
@@ -110,6 +112,13 @@ def test_a_stop_in_each_phase_of_a_record_write(tmp_path: Path, phase: str) -> N
     recovered = [e["record"] for e in data.events if e.get("recovered")]
     was_partial = [r.number for r in before.partial]
     assert recovered == (was_partial if complete else [])
+
+    # The user ends the session (in a copy): the end is not earlier than a complete record.
+    copy = Path(shutil.copytree(folder, tmp_path / "copy" / folder.name))
+    end_utc = end_open_session(copy, now=lambda: LATER).end_utc
+    assert end_utc == (crash_child.SECOND_UTC if complete else crash_child.EVENT_UTC)
+    created = [read_record(ref.path).created_utc for ref in read_session(copy).records]
+    assert len(created) == len(data.records) and all(end_utc >= utc for utc in created)
 
     # The session continues: the number is not used again, and a new record is written.
     again = Session.open(folder, now=lambda: LATER)
@@ -220,6 +229,19 @@ def test_complete_does_not_end_or_start_the_session(tmp_path: Path) -> None:
     assert (folder / "events.jsonl").stat().st_size == size
 
 
+@pytest.mark.parametrize("action", [complete_session, end_open_session])
+def test_complete_and_end_remove_the_temporary_files(tmp_path: Path, action) -> None:
+    """The temporary files that a stop in a rewrite left (format section 3)."""
+    folder = crashed(tmp_path, records=2)
+    to_partial(folder, 2)
+    left = [folder / "session.json.1a.tmp", folder / "records" / "0001_shot" / "labels.json.2b.tmp"]
+    for path in left:
+        path.write_text('{"format', encoding="utf-8")
+    action(folder)
+    assert not list(folder.rglob("*.tmp"))
+    assert [r.number for r in read_session(folder).records] == [1, 2]
+
+
 def test_complete_and_end_refuse_a_session_in_use(tmp_path: Path) -> None:
     s = make(tmp_path)
     s.allocate_record("shot")
@@ -277,6 +299,29 @@ def test_end_ignores_the_error_of_a_refused_completion(
     assert end_open_session(folder, now=lambda: LATER).end_utc == T0
 
 
+def set_created(folder: Path, number: int, utc: object) -> None:
+    main = folder / "records" / f"{number:04d}_shot" / "shot.json"
+    data = json.loads(main.read_text(encoding="utf-8"))
+    main.write_text(json.dumps({**data, "created_utc": utc}), encoding="utf-8")
+
+
+def test_end_uses_the_latest_time_of_the_records_and_the_events(tmp_path: Path) -> None:
+    """A record counts without its event (a stop between the rename and the event, or lost
+    events), and the order of the lines does not count (a correction of the clock)."""
+    folder = crashed(tmp_path, records=3)
+    set_created(folder, 1, "2026-12-20T19:40:00.000000Z")
+    set_created(folder, 2, "not a time")
+    (folder / "records" / "0003_shot" / "shot.json").write_text("{", encoding="utf-8")
+    events = folder / "events.jsonl"
+    events.write_text("", encoding="utf-8")
+    assert last_activity_utc(folder) == "2026-12-20T19:40:00.000000Z"
+    times = ("2026-12-20T20:00:00.000000Z", "2026-12-20T19:59:00.000000Z")
+    lines = [json.dumps({"utc": utc, "type": "state", "record": {}}) for utc in times]
+    events.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert last_activity_utc(folder) == times[0]
+    assert end_open_session(folder, now=lambda: LATER).end_utc == times[0]
+
+
 def test_end_of_a_session_without_events(tmp_path: Path) -> None:
     folder = crashed(tmp_path, records=0)
     (folder / "events.jsonl").write_text('{"utc": "bad", "type": "state"}\n{"ut', encoding="utf-8")
@@ -309,6 +354,21 @@ def test_read_earlier_records(tmp_path: Path) -> None:
     assert (earlier.club, earlier.ball, earlier.player) == ("PW", "radar", "Pete")
     assert (earlier.boot, earlier.boot_id) == (2, 88)
     assert earlier.controller_settings == {"flash_count": 5, "radar_pre_ms": 100}
+
+
+@pytest.mark.parametrize("number", [[1], {"a": 1}, "1", None, 1.5])
+def test_read_earlier_records_ignores_an_event_with_a_bad_record(
+    tmp_path: Path, number: object
+) -> None:
+    s = make(tmp_path)
+    record = shot_record(s.allocate_record("shot"))
+    record.controller_settings = {"flash_count": 3}
+    write(s, record)
+    s.events.append("record", record=number, kind="shot", verdict="pass")
+    s.close()
+    earlier = read_earlier_records(s.folder)
+    assert [r.number for r in earlier.records] == [1]
+    assert earlier.controller_settings == {"flash_count": 3}
 
 
 def test_read_earlier_records_of_an_empty_session(tmp_path: Path) -> None:

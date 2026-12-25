@@ -30,6 +30,7 @@ from flopshot.calibration.movement import (
 )
 from flopshot.calibration.result import CalibrationMismatch, CalibrationResult
 from flopshot.calibration.store import (
+    _SC_ID_RE,
     calibration_root_for,
     default_fixture_file,
     get_active_calibration_result,
@@ -64,7 +65,7 @@ from flopshot.storage.model import (
     FrameRecord,
     ShotRecord,
 )
-from flopshot.storage.reader import list_records
+from flopshot.storage.reader import FormatError, list_records, read_session_info
 from flopshot.synth.objects.fixture import FixtureDefinition
 
 if TYPE_CHECKING:
@@ -169,21 +170,45 @@ def movement_found(session_folder: Path, session_calibration_id: str) -> bool:
     return False
 
 
+def _newest_session_calibration_id(session_folder: Path) -> str | None:
+    """The identifier of the newest session calibration of a session, also when its result file
+    cannot be read. The number at the end of the identifier increases with each session
+    calibration of the session (format section 6.5). The names of the result files and
+    ``session_calibration_ids`` of session.json give the identifiers: the app writes the result
+    file first."""
+    folder = Path(session_folder)
+    found = [path.stem for path in (folder / names.CALIBRATIONS_DIR).glob("sc-*.json")]
+    try:
+        listed = read_session_info(folder).extra.get("session_calibration_ids")
+    except (OSError, FormatError):
+        listed = None
+    if isinstance(listed, list):
+        found += [str(item) for item in listed]
+    numbered = [(int(m.group(2)), m.group(0)) for m in map(_SC_ID_RE.match, found) if m]
+    return max(numbered)[1] if numbered else None
+
+
 def check_session_calibration(
     session_folder: Path, calibration_root: Path | None = None
 ) -> SessionCalibrationCheck:
     """Tell if the last session calibration of a session with no end can still be used.
 
-    It cannot be used when there is none, when the last one failed (an older one does not
-    apply: vision-design.md section 11.1), when the app found a movement of the unit after it,
-    or when its camera calibration is not the active one of the store. The app cannot know if
-    the unit moved while the app was off, and there is no limit for the age: the text tells
-    the time and what the user must do. Reads files only; raises no error for a damaged file.
+    It cannot be used when there is none, when the last one failed or cannot be read (an older
+    one does not apply: vision-design.md section 11.1), when a movement of the unit after it is
+    recorded, or when its camera calibration is not the active one of the store. A movement
+    that the app found on the watch frames (between two shots) is only in memory (``on_job``),
+    so it is not known here, and the app cannot know a movement while it was off. There is no
+    limit for the age. The text tells this, the time and what the user must do. Reads files
+    only; raises no error for a damaged file.
     ``calibration_root``: the store (default: that of the data root of the session)."""
     folder = Path(session_folder)
     root = calibration_root_for(folder.parent) if calibration_root is None else calibration_root
     again = "Do the session calibration again."
     scals = load_session_calibrations(folder)
+    newest = _newest_session_calibration_id(folder)
+    if newest is not None and newest not in {s.session_calibration_id for s in scals}:
+        text = f"The last session calibration ({newest}) cannot be read. {again}"
+        return SessionCalibrationCheck(False, text, newest)
     if not scals:
         return SessionCalibrationCheck(False, "This session has no session calibration.")
     scal = scals[-1]
@@ -213,15 +238,17 @@ def check_session_calibration(
     except Exception:
         has_reference = False
     movement = (
-        "It examines the next images for a movement, but it does not find each movement."
+        "The app does the movement check again after the continue, but it does not find each "
+        "movement."
         if has_reference
-        else "It cannot find a movement: the reference images are not there."
+        else "The app cannot do the movement check again: the reference images are not there."
     )
     return SessionCalibrationCheck(
         True,
-        f"The session calibration of {when}{warning} is kept. The app does not know if the unit "
-        f"moved while it was off. {movement} If the unit moved, do the session calibration "
-        "again.",
+        f"Session calibration of {when}{warning}: no movement of the unit is recorded for it. A "
+        "movement that the app found between two shots before the stop is not recorded, and the "
+        f"app cannot know a movement while it was off. {movement} If the unit moved, do the "
+        "session calibration again.",
         sc_id,
     )
 

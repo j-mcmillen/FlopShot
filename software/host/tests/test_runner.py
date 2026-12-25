@@ -167,6 +167,11 @@ def test_runner_continues_a_session_with_no_end(
     assert data.info.end_utc is not None and data.info.name == "crashed"
     with pytest.raises(SystemExit):
         cli.main([*args, "--play", str(session.folder)], keys=NoKeys())
+    # The session has an end now: refused, and no file changes.
+    before = {p: p.read_bytes() for p in session.folder.rglob("*") if p.is_file()}
+    assert cli.main(args, keys=NoKeys()) == 1
+    assert "cannot continue: it has an end" in capsys.readouterr().out
+    assert {p: p.read_bytes() for p in session.folder.rglob("*") if p.is_file()} == before
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to a child process: POSIX only")

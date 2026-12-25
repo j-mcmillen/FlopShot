@@ -3,7 +3,8 @@
 - ``find_open_sessions``: the sessions of a data root with ``end_utc`` null that no app has open.
 - ``complete_session``: completes the ``.partial`` records of such a session (the rename did not
   occur before the stop), without a continue and without an end: ``end_utc`` stays null.
-- ``end_open_session``: ends such a session. ``end_utc`` is the time of its last event.
+- ``end_open_session``: ends such a session. ``end_utc`` is the time of its last event or of
+  its last record.
 - ``read_earlier_records``: what a session that the app continues must know again: its records
   (without the images and the radar data), the current values, the controller start-up.
 
@@ -193,8 +194,8 @@ def _has_partials(folder: Path) -> bool:
 def end_open_session(folder: Path, *, now: Callable[[], str] = utc_now) -> SessionInfo:
     """End a session that the app did not end. Its ``.partial`` records are completed first.
 
-    ``end_utc`` is the time of the last event of the session (or the time of the last completed
-    record, if it is later), not the present time. The ``session_end`` event has
+    ``end_utc`` is the time of the last event or of the last record of the session (the later
+    one, ``last_activity_utc``), not the present time. The ``session_end`` event has
     ``"recovered": true``. ``SessionInUseError`` if an app has the session open; ``ValueError``
     if the session has an end.
     """
@@ -207,27 +208,34 @@ def end_open_session(folder: Path, *, now: Callable[[], str] = utc_now) -> Sessi
 
 
 def last_activity_utc(folder: Path) -> str:
-    """The time of the last event of the session (its start if there is none).
+    """The latest time of the session: its start, its events and ``created_utc`` of each
+    complete record.
 
-    The events that a later completion added do not count. The record that such an event names
-    counts with its own time (``created_utc``)."""
+    The events that a later completion added do not count: they have the time of the completion.
+    A record counts also without an event: the app can stop between the rename of the record and
+    its event. Reads only the main JSON file of each record."""
     events, _ = read_events(Path(folder) / names.EVENTS_JSONL)
-    best = read_session_info(folder).start_utc
-    recovered: set[int] = set()
-    last = None
-    for event in events:
-        if event.get("recovered") is True:
-            if isinstance(event.get("record"), int):
-                recovered.add(event["record"])
-        elif not _is_completion_error(event) and _valid_utc(event.get("utc")):
-            last = event["utc"]
-    times = [best] if last is None else [best, last]
-    for ref in list_records(folder):
-        if ref.number in recovered:
-            record = _read_or_none(ref)
-            if record is not None and _valid_utc(record.created_utc):
-                times.append(record.created_utc)
-    return max(times, key=parse_utc)
+    times: list[Any] = [
+        event.get("utc")
+        for event in events
+        if event.get("recovered") is not True and not _is_completion_error(event)
+    ]
+    times += [_created_utc(ref) for ref in list_records(folder)]
+    start = read_session_info(folder).start_utc
+    return max([start, *filter(_valid_utc, times)], key=parse_utc)
+
+
+def _main_json(ref: RecordRef) -> Path:
+    return ref.path / (names.SHOT_JSON if ref.kind == names.SHOT else names.MISSED_JSON)
+
+
+def _created_utc(ref: RecordRef) -> Any:
+    """``created_utc`` of a complete record, or None if its main JSON file is damaged."""
+    try:
+        return _read_format(_main_json(ref), FORMAT_RECORD).get("created_utc")
+    except (OSError, FormatError) as exc:
+        log.warning("the time of record %s is not known: %s", ref.path.name, exc)
+        return None
 
 
 def _is_completion_error(event: Mapping[str, Any]) -> bool:
@@ -251,10 +259,8 @@ def _valid_utc(value: object) -> bool:
 def _read_or_none(ref: RecordRef) -> Record | None:
     """The main JSON file and the labels of a complete record, or None if it is damaged."""
     build: Callable[[dict[str, Any]], Record]
-    if ref.kind == names.SHOT:
-        path, build = ref.path / names.SHOT_JSON, ShotRecord.from_json
-    else:
-        path, build = ref.path / names.MISSED_JSON, MissedRecord.from_json
+    build = ShotRecord.from_json if ref.kind == names.SHOT else MissedRecord.from_json
+    path = _main_json(ref)
     try:
         record = _parse(path, build, _read_format(path, FORMAT_RECORD))
         record.labels = read_labels(ref.path)
@@ -280,8 +286,8 @@ def read_earlier_records(folder: Path) -> EarlierRecords:
             number, value = event.get("boot"), event["hello"].get("boot")
             if isinstance(number, int) and isinstance(value, int):
                 boot, boot_id = number, value
-        elif kind == "record" and of_record.get(event.get("record")):
-            settings = dict(of_record[event["record"]])
+        elif kind == "record" and isinstance(event.get("record"), int):
+            settings = dict(of_record.get(event["record"]) or {}) or settings
         elif kind == "settings" and event.get("target") == "controller" and settings is not None:
             settings[str(event.get("name"))] = event.get("new")
     # A session of which the events were lost: the start-up number of the last record.

@@ -623,16 +623,19 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 
 - The widget examines the data root in a worker thread. It completes the `.partial` records of each session with no end, then shows these sessions, the newest first: the name, the start time, the number of records and of records that are not complete. It does not show a session that an app has open. A damaged session folder gives a line in the log and is not shown. Without such a session the widget is hidden.
 - "Continue the session" starts the session on the same path as a new session, with `SessionParams.continue_folder`. The values of the form are not used and not stored.
-- "End the session" writes the end of the session: `end_utc` is the time of its last event. The app does not end a session without this action.
-- For the selected session, the widget tells if the last session calibration can be used (`core/calibration.py`, `check_session_calibration`). The core gives the same text as a message after the start. The text does not stop the continue.
+- "End the session" writes the end of the session: `end_utc` is the time of its last event or of its last record (the later one). The app does not end a session without this action.
+- For the selected session, the widget tells if the last session calibration can be used (`core/calibration.py`, `check_session_calibration`). The core gives the same text as a message after the start. It gives no such message when it can read no session calibration of the session. The text does not stop the continue.
 
 | The last session calibration | What the app tells |
 | --- | --- |
 | There is none | "This session has no session calibration." |
+| Its result file cannot be read | Do it again. An older one does not apply. |
 | It failed | Do it again. An older one does not apply ([vision design](vision-design.md), section 11.1). |
-| The app found a movement of the unit after it (`movement.json`) | Do it again. The state "moved" stays after the continue. |
+| A movement of the unit after it is recorded (`movement.json` of a record) | Do it again. The state "moved" stays after the continue. |
 | Its camera calibration cannot be read, or another camera calibration is active now | Do it again |
-| All other cases | It is kept. The text gives its time. The app cannot know if the unit moved while the app was off: the text tells this, and that the movement check does not find each movement. There is no limit for the age. |
+| All other cases | Its time, that no movement of the unit is recorded for it, and the limits below. There is no limit for the age. |
+
+The limits of this check: only a record gets a file with its movement check. A movement that the app found on the watch frames, between two shots, is only in memory, so after a crash the app does not know it. The app also cannot know if the unit moved while the app was off. After the continue, the app does the movement check on the watch frames again with the same reference images, but this check does not find each movement. If the unit moved, the user does the session calibration again. The text tells all this.
 
 What a continued session has again from its earlier part: the record numbers, the counts of the session row, the last 10 records in the history (their summaries, not their images), the labels of the last records (a report key changes the last record, also before the first new shot), the current club, ball type and player (those of the last record), the players, the arm time, the settings of the tee watcher, the session calibration with its reference images and its state, and the number of the controller start-up. The strobe is not armed: the user pushes Ready.
 
@@ -835,7 +838,7 @@ These keys operate when the image of the labelling view (shot browser, tab "Labe
 | Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Camera exposure cannot be set or read for the flash sequence, or `exposure_unit` is unknown | Shows one warning until flash settings change or the camera connects again, without looping. Does not block the arm. |
 | User requests a camera exposure below the minimum for the flash sequence | Refuses the command, shows an error message with the minimum, and refreshes the camera controls in the window. |
-| Crash of the app or a power failure during a session | At its next start, the app completes the `.partial` records and offers to continue the session (section 10.2). |
+| Crash of the app or a power failure during a session | The next start-session window completes the `.partial` records and offers to continue the session (section 10.2). |
 | Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
 
 ## 13. Checks (first set)

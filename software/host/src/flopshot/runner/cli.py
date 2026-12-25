@@ -101,8 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="continue_folder",
         type=Path,
         metavar="SESSION",
-        help="continue the session in this folder that has no end (after a crash); --name and "
-        "--data-root are not used",
+        help="continue the session in this folder that has no end (after a crash); a session "
+        "that has an end is refused; --name and --data-root are not used",
     )
     p.add_argument("--club", help="current club, e.g. 7i")
     p.add_argument("--ball", choices=BALL_CHOICES, help="current ball type")
