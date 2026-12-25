@@ -54,6 +54,9 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
 def win(rig: UiRig, tmp_path: Path) -> Iterator[CalibrationWindow]:
     w = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
     w.confirm_leave = lambda text: pytest.fail("a held key pushed 'Leave'")  # type: ignore[method-assign]
+    # The default button of the window: a real file dialog would stop the test run.
+    dialogs: list[int] = []
+    w.select_fixture_file = lambda *_: dialogs.append(1) or False  # type: ignore[method-assign]
     w.show()
     w.activateWindow()
     process_events()
@@ -63,6 +66,7 @@ def win(rig: UiRig, tmp_path: Path) -> Iterator[CalibrationWindow]:
     rig.clear_sent()
     yield w
     w.close()
+    assert dialogs == [], "a key opened the file dialog of the fixture"
 
 
 def _press(win: CalibrationWindow, key: Qt.Key, *, repeat: bool = False) -> None:
