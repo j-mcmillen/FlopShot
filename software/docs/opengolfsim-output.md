@@ -309,7 +309,26 @@ The app writes the event `opengolfsim_send` into `events.jsonl` of the session. 
 
 ### 12.2 Send the last shot again
 
-Not written yet (part 4 of issue #425).
+The action "Send the last shot again" sends the last shot record of the session one more time. The code of the user interface is `flopshot.ui.opengolfsim_again`. The button is in the tab "OpenGolfSim" (section 9), at "Last shot record", with the record number and its send state.
+
+- **Never automatic.** Only a click of the user sends a shot again. A new connection, a club selection, a changed setting or a new session never does it.
+- **The way of the command.** The click sends `SendOpenGolfSimAgain(record, confirmed)` through the app proxy. `record` is the number that the button showed at the click. The bridge does the work (`OpenGolfSimBridge.send_again`), and the UI thread does not wait on the network (section 5).
+- **What the action sends.** It reads `analysis.json` of the record again, and applies the gate and the rule of the values (section 4.1) with the settings of now. Thus these changes after the shot count: the connection is back, "Send estimated values", and "When a shot has no spin".
+- **A club selection after the shot does not count.** The live analysis reads the club label of the record one time, when it calculates the spin of the shot. A later club selection is only for the next shots. A later change of the club label of the record changes the label, not `analysis.json`: no program writes that file a second time. `flopshot-analyse` does not help either: it refuses a session that an app has open, and it writes its result to `analysis_<n>.json` with the origin `"replay"`, which the live output does not read. Thus a shot with the reason "no spin: select a club" gets the same reason again, until the user changes "When a shot has no spin" to a default spin or to 0 rpm. The tooltip of the button tells this.
+- **The question.** `RecordSend.again` (`flopshot.output.sendstate`) gives the rule:
+
+| Last attempt of the record | `again` | Action |
+| --- | --- | --- |
+| No outcome yet, or a record that can never be sent | `no` | Not possible. The tooltip tells why. |
+| Not sent: the gate or the rule of the values refused the record, OpenGolfSim refused the shot, no connection, output closed, queue full | `free` | Sends without a question (`confirmed=False`). |
+| Sent, with an acknowledgement | `confirm` | Question: OpenGolfSim has the record, and a second send gives the shot two times in OpenGolfSim. |
+| Sent, without an acknowledgement | `confirm` | Question: the shot is possibly in OpenGolfSim. Look at `RECENT SHOTS` in OpenGolfSim first. |
+| A fault during or after the write (`failed`) | `confirm` | The same question, with the fault. |
+
+- The default button of the question is No. Only Yes sends the command, with `confirmed=True`. If the send state of the record changes while the question is open, the app sends nothing and tells it. A record that went or possibly went in an earlier attempt keeps its question, also when its last attempt was not sent.
+- **Not possible** also when the output is off, when there is no session, and when the output has no shot record of the session yet.
+- **A double click sends one time.** After the click the button is off until the send state of the record changes. If no new state comes in 3 s (`WAIT_MS`), for example because the bridge refused the command, the button is on again and the tab tells it.
+- **The attempt number.** The first send of a record is attempt 1. Each "send again" is the last attempt plus 1, and the send state shows it, for example "sent (attempt 2)". Each attempt with an outcome gives one send event (section 12.1).
 
 ## 13. A played session (issue #425)
 
