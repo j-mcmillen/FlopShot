@@ -605,6 +605,19 @@ def test_the_end_of_the_arm_time(offset: int, frames: int, flashes: int, error: 
     _expect_end(rig, records, frames, flashes, REASON_DISARM)
 
 
+def test_a_late_step_gives_no_frame_after_the_end_of_the_arm_time() -> None:
+    rig = Rig(arm="ready 2")
+    end = rig.ctl._arm_end_us
+    rig.run_to(end - 4000)
+    assert rig.ask("calframes 8")["ok"]
+    rig.ctl._step()
+    assert rig.ctl._cal is not None and rig.ctl._cal.start_us == end + 1000
+    rig.clock.us = end + 5000  # the thread of the simulator runs late
+    rig.ctl._step()
+    assert not rig.hook
+    _expect_end(rig, rig.out.take(), 0, 0, REASON_DISARM)
+
+
 def test_a_late_frame_ends_the_command() -> None:
     rig = Rig()
     start = rig.start(8)
