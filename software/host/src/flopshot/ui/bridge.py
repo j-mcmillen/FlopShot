@@ -118,6 +118,7 @@ class UiEvents(QObject):
     message = Signal(object)
     session_counts = Signal(object)
     controller_settings = Signal(object)
+    settings_applied = Signal(object)
     fault_raised = Signal(object)
     fault_cleared = Signal(object)
     session_ended = Signal(object)
@@ -156,6 +157,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "Message": "message",
     "SessionCountsEvent": "session_counts",
     "ControllerSettings": "controller_settings",
+    "SettingsApplied": "settings_applied",
     "FaultRaised": "fault_raised",
     "FaultCleared": "fault_cleared",
     "SessionEnded": "session_ended",
