@@ -682,6 +682,7 @@ def test_with_workers_the_old_frame_rule_and_the_errors_do_not_change(
     parent: QWidget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = [100.0]
+    go_event = threading.Event()
     proxy = FakeProxy()
     window = pw.PreviewWindow(parent, proxy, clock=lambda: now[0])
     window.timer.stop()
@@ -718,7 +719,6 @@ def test_with_workers_the_old_frame_rule_and_the_errors_do_not_change(
         assert window.feeds["b"].image is not None and window.feeds["b"].error is None
 
         # The camera disappears while a frame is in work: its result is not shown.
-        go_event = threading.Event()
         started = threading.Event()
 
         def held(payload: Any, encoding: str, expected: Any = None) -> Any:
@@ -737,6 +737,7 @@ def test_with_workers_the_old_frame_rule_and_the_errors_do_not_change(
         settle(window)
         assert window.feeds["a"].image is None
     finally:
+        go_event.set()
         window.close()
 
 
