@@ -11,6 +11,10 @@ reason (docs/opengolfsim-output.md, section 4).
 The capture checks of the record are not a gate (issue #432): the analysis examined the images,
 and the value status of the result is the gate. A failed capture check gives a note
 (``capture_check_note``) in the texts of the shot.
+
+The bridge also gives the state objects of ``flopshot.output.sendstate`` (issue #425): the send
+state of each record, one ``SendEvent`` for each finished attempt, the device status, and the
+hold of a played session.
 """
 
 from __future__ import annotations
@@ -21,23 +25,38 @@ import math
 import numbers
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+from flopshot.output.opengolfsim import _NO_ACKNOWLEDGEMENT as NO_ACKNOWLEDGEMENT
 from flopshot.output.opengolfsim import (
     DEFAULT_HOST,
     DEFAULT_MAX_QUEUE,
     DEFAULT_PORT,
     DEVICE_BUSY,
-    DEVICE_READY,
+    DeviceState,
     OpenGolfSimOutput,
     OpenGolfSimShot,
     SendKind,
     SendResult,
     validate_endpoint,
 )
-from flopshot.output.sendstate import LinkState, RecordSend
+from flopshot.output.sendstate import (
+    KIND_REFUSED_BY_RULE,
+    MAX_RECORD_SENDS,
+    OUTCOME_NOT_SENT,
+    OUTCOME_SENT,
+    REASON_PLAYED,
+    DeviceDecision,
+    LinkState,
+    RecordSend,
+    RecordSendState,
+    SendAgain,
+    SendEvent,
+    result_kind,
+    send_again_rule,
+)
 from flopshot.output.shotvalues import (
     DEFAULT_SPIN_IF_NONE,
     DEFAULT_SPIN_RPM,
@@ -105,6 +124,25 @@ QUIET_REASONS = (
     "bad capture",
     "manual trigger",
 )
+#: The reason of ``is_eligible_record`` that is shown and that no setting changes: such a record
+#: can never be sent (``SendAgain.NO``).
+REASON_INCOMPLETE = "incomplete controller record"
+
+PLAYED_WARNING = (
+    "OpenGolfSim: this is a played session (synthetic shots). Its shots are not sent to "
+    "OpenGolfSim without your permission."
+)
+"""The one warning of a played session whose shots the bridge holds back."""
+
+#: The start of ``SendResult.text`` for each kind that is not "sent". ``RecordSend.reason`` and
+#: ``SendEvent.reason`` are the text without it.
+_REASON_PREFIX = {
+    SendKind.NOT_SENT: "send failed (not sent): ",
+    SendKind.CLOSED: "send failed (not sent): ",
+    SendKind.REFUSED: "send failed: ",
+    SendKind.FAILED: "send failed: ",
+    SendKind.DROPPED: "send warning: ",
+}
 
 MessageLevel = Literal["info", "warning", "error"]
 ShotAnalyzer = Callable[[ShotRecord], "ShotResult | Mapping[str, Any] | None"]
@@ -322,9 +360,10 @@ class OpenGolfSimSnapshot:
     #: the badge of the main window. ``sends``: the send state of the newest shot records (at
     #: most ``MAX_RECORD_SENDS``, the oldest first; one entry for each record: its last
     #: attempt). ``device_status``: the device status that OpenGolfSim has or gets at the next
-    #: connect ("ready", "busy"; None: no device message), with ``device_reason`` in words.
-    #: ``played_held``: the session is a played session and the output holds its records back
-    #: (``OpenGolfSimConfig.send_played`` is off).
+    #: connect ("ready", "busy"; None: no device message, because the output is off, closed or
+    #: in per-shot mode), with ``device_reason`` in words (the reason of the last
+    #: ``DeviceDecision``). ``played_held``: the output is on, the session is a played session
+    #: and the output holds its records back (``OpenGolfSimConfig.send_played`` is off).
     link: LinkState = LinkState.OFF
     sends: tuple[RecordSend, ...] = ()
     device_status: str | None = None
@@ -341,7 +380,7 @@ def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[b
     if not isinstance(record, ShotRecord):
         return False, "not a shot record"
     if record.controller_record is None:
-        return False, "incomplete controller record"
+        return False, REASON_INCOMPLETE
     if record.labels.false_trigger:
         return False, "false trigger"
     if record.labels.bad_capture:
@@ -378,16 +417,53 @@ def capture_check_note(record: ShotRecord) -> str | None:
 
 
 @dataclass(frozen=True, slots=True)
+class _Attempt:
+    """One attempt to send a record, before its outcome. ``number``: 1, 2, ... ``file``: the
+    analysis result file that gives the values (None: an analyzer result, or no file).
+    ``by_user``: the attempt is the user action ``send_again``."""
+
+    number: int = 1
+    file: str | None = None
+    by_user: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class _Pending:
-    """A submitted shot that has no outcome yet (``OpenGolfSimBridge._pending_records``)."""
+    """A submitted shot that has no outcome yet (``OpenGolfSimBridge._pending_records``).
+
+    ``attempt``, ``file``, ``host``, ``port`` and ``played`` go into its ``SendEvent``: they
+    belong to the attempt, also if the configuration changes before the outcome."""
 
     shot: OpenGolfSimShot
     record: int | None
     notes: tuple[str, ...]
     test_number: int = 0
+    attempt: _Attempt = _Attempt()
+    host: str = ""
+    port: int = 0
+    played: bool = False
 
     def outcome(self, result: SendResult) -> OpenGolfSimShotOutcome:
         return OpenGolfSimShotOutcome(self.shot, self.record, self.notes, result, self.test_number)
+
+
+def _result_reason(result: SendResult) -> str:
+    """Why the shot was not sent, for ``RecordSend.reason``: the text of the result without
+    its start ("send failed ...: ") and without the final full stop. Empty for a sent shot."""
+    if result.sent:
+        return ""
+    return result.text.removeprefix(_REASON_PREFIX[result.kind]).removesuffix(".")
+
+
+def _result_answer(result: SendResult) -> str:
+    """The answer of OpenGolfSim, empty when it gave none. The output gives a text
+    ("no acknowledgement") as the answer in that case."""
+    return "" if result == NO_ACKNOWLEDGEMENT else result.answer
+
+
+def _record_name(number: int, attempt: int) -> str:
+    """The record in a message: the second attempt and the next ones show their number."""
+    return f"record {number}" if attempt <= 1 else f"record {number} (attempt {attempt})"
 
 
 class OpenGolfSimBridge:
@@ -397,17 +473,28 @@ class OpenGolfSimBridge:
     ``CaptureApp`` when ``OpenGolfSimConfig`` is enabled.
 
     The non-blocking rule (docs/opengolfsim-output.md, section 5): the core thread calls
-    ``configure``, ``__call__``, ``on_analysis_written``, ``send_test_shot``, ``on_tee_gate``,
-    ``snapshot`` and ``close``. None of them waits on the network or on the worker thread,
-    except ``close`` (the app end): it waits at most ``CLOSE_WAIT_S``, and each shot that has
-    no outcome gets one (issue #243). ``configure`` retires
-    the old output without a wait: its daemon worker ends by itself, and the bridge ignores
-    each later status of it (a generation number), except the outcome of a shot: it gives its
-    message (each record gets exactly one outcome that the user sees).
+    ``configure``, ``__call__``, ``on_analysis_written``, ``send_again``, ``send_test_shot``,
+    ``set_device_status``, ``set_played``, ``snapshot``, ``record_send`` and ``close``. None of
+    them waits on the network or on the worker thread, except ``close`` (the app end): it waits
+    at most ``CLOSE_WAIT_S``, and each shot that has no outcome gets one (issue #243).
+    ``configure`` retires the old output without a wait: its daemon worker ends by itself, and
+    the bridge ignores each later status of it (a generation number), except the outcome of a
+    shot: it gives its message, its send state and its event (each attempt gets exactly one
+    outcome that the user sees).
 
     Each submitted shot has a token (``OpenGolfSimOutput.submit``); the outcome of a shot
     (sent, no acknowledgement, failed, dropped because the queue is full) names its token, and
-    the bridge finds the record by the token.
+    the bridge finds the record and the attempt by the token.
+
+    The send state of each record (``RecordSend``, issue #425): the bridge makes attempt 1 by
+    itself, one time for each record. Only the user action ``send_again`` makes a later attempt.
+    ``record_send`` gives the state of each record of the session, ``snapshot().sends`` those of
+    the ``MAX_RECORD_SENDS`` largest record numbers. Each change of a state gives a status.
+
+    The listeners ``on_status``, ``on_message`` and ``on_send`` are called without a lock, from
+    the worker thread or from the thread that calls the bridge. ``on_send`` gets one
+    ``SendEvent`` for each finished attempt of a record and of the test shot. An exception of a
+    listener goes to the log and does not stop the bridge.
     """
 
     def __init__(
@@ -418,11 +505,13 @@ class OpenGolfSimBridge:
         on_status: Callable[[OpenGolfSimSnapshot], None] | None = None,
         on_message: Callable[[MessageLevel, str], None] | None = None,
         output_factory: OutputFactory | None = None,
+        on_send: Callable[[SendEvent], None] | None = None,
     ) -> None:
         self._config = config or OpenGolfSimConfig()
         self._analyzer = analyzer
         self._on_status = on_status
         self._on_message = on_message
+        self._on_send = on_send
         self._output_factory: OutputFactory = output_factory or OpenGolfSimOutput
         self._lock = threading.Lock()
         #: Makes each retire-and-start sequence of ``configure`` one step (two threads that
@@ -432,7 +521,16 @@ class OpenGolfSimBridge:
         self._closed = False
         #: ``close`` runs: the output stops and the bridge takes only the outcomes of the shots.
         self._closing = False
-        self._sent_records: set[int] = set()
+        #: The send state of each record that had an attempt: its last attempt, by the record
+        #: number. A record in it gets no second attempt by itself.
+        self._sends: dict[int, RecordSend] = {}
+        #: The records that OpenGolfSim has or possibly has from one of their attempts: a second
+        #: send needs a confirmation, also after a later attempt that did not go.
+        self._possibly_there: set[int] = set()
+        self._device: DeviceDecision | None = None
+        self._played = False
+        self._played_warned = False
+        self._link = LinkState.CONNECTING
         self._connected = False
         self._state = "disabled" if not self._config.enabled else "starting"
         self._text = "OpenGolfSim output is off." if not self._config.enabled else "Starting..."
@@ -441,15 +539,13 @@ class OpenGolfSimBridge:
         self._last_result: dict[str, Any] | None = None
         #: Each submitted shot that has no outcome yet, by the token of the shot
         #: (``OpenGolfSimOutput.submit``): its payload, its record (None: a test shot), its
-        #: notes and its test number. The token is unique across outputs: a late outcome of a
-        #: retired output finds its record.
+        #: attempt, its notes and its test number. The token is unique across outputs: a late
+        #: outcome of a retired output finds its record.
         self._pending_records: dict[int, _Pending] = {}
         self._next_token = 0
         self._test_count = 0
         self._last_sent_shot: OpenGolfSimShotOutcome | None = None
         self._last_test_shot: OpenGolfSimShotOutcome | None = None
-        #: The records whose outcome was reported as "not sent" (one report for each record).
-        self._refused_records: set[int] = set()
         self._notes: tuple[str, ...] = ()
         self._last_refusal: str | None = None
         #: The number of the current output; a status of an older output is ignored.
@@ -467,6 +563,27 @@ class OpenGolfSimBridge:
         with self._lock:
             return self._snapshot_locked()
 
+    def record_send(self, number: int) -> RecordSend | None:
+        """The send state of record ``number`` after its last attempt. None: the record had no
+        attempt (also a record with a quiet reason, ``QUIET_REASONS``)."""
+        with self._lock:
+            return self._sends.get(number)
+
+    def _on_locked(self) -> bool:
+        return self._config.enabled and not self._closed
+
+    def _held_locked(self) -> bool:
+        """The output is on and holds the records of a played session back."""
+        return self._on_locked() and self._played and not self._config.send_played
+
+    def _device_locked(self) -> DeviceState | None:
+        """The device status that a persistent output has or gets: "busy" while no status is
+        known. None: no device message (off, closed, per-shot mode)."""
+        if not self._on_locked() or not self._config.persistent:
+            return None
+        status = None if self._device is None else self._device.status
+        return DEVICE_BUSY if status is None else cast(DeviceState, status)
+
     def _snapshot_locked(self) -> OpenGolfSimSnapshot:
         c = self._config
         return OpenGolfSimSnapshot(
@@ -483,6 +600,11 @@ class OpenGolfSimBridge:
             last_refusal=self._last_refusal,
             last_sent_shot=self._last_sent_shot,
             last_test_shot=self._last_test_shot,
+            link=self._link if self._on_locked() else LinkState.OFF,
+            sends=tuple(self._sends[n] for n in sorted(self._sends)[-MAX_RECORD_SENDS:]),
+            device_status=self._device_locked(),
+            device_reason="" if self._device is None or self._closed else self._device.reason,
+            played_held=self._held_locked(),
         )
 
     def _emit_status(self, snap: OpenGolfSimSnapshot) -> None:
@@ -499,6 +621,13 @@ class OpenGolfSimBridge:
             except Exception:
                 log.exception("opengolfsim: message listener failed")
 
+    def _emit_send(self, event: SendEvent) -> None:
+        if self._on_send is not None:
+            try:
+                self._on_send(event)
+            except Exception:
+                log.exception("opengolfsim: send listener failed")
+
     def _start_output(self, cfg: OpenGolfSimConfig) -> None:
         with self._config_lock:
             self._start_output_locked(cfg)
@@ -509,12 +638,14 @@ class OpenGolfSimBridge:
                 return  # no output starts during the close or after it
             self._generation += 1
             gen = self._generation
+            device = self._device_locked() if cfg.persistent else None
         out = self._output_factory(
             cfg.host,
             cfg.port,
             timeout_s=cfg.timeout_s,
             persistent=cfg.persistent,
             max_queue=cfg.max_queue,
+            initial_device_status=device,
             on_status=lambda text: self._handle_output_status(text, gen),
             on_event=lambda event: self._handle_output_event(event, gen),
             on_shot_status=lambda token, result: self._handle_shot_status(token, result, gen),
@@ -525,25 +656,34 @@ class OpenGolfSimBridge:
             else:
                 retired = False
                 self._output = out
+            device_now = self._device_locked()
         if retired:
             out.close(0.0)
             return
         with self._lock:
             self._connected = False
+            self._link = LinkState.CONNECTING
             self._state = "connecting"
             self._text = f"OpenGolfSim {cfg.host}:{cfg.port}: connecting..."
             snap = self._snapshot_locked()
         self._emit_status(snap)
         if cfg.persistent:
+            if device_now is not None and device_now != device:
+                out.set_device_status(device_now)  # it changed while the output was made
             out.start()
 
     def configure(self, config: OpenGolfSimConfig) -> None:
         """Apply new configuration, restarting or stopping the output client.
 
+        A change of only the rule of the values, ``send_manual`` or ``send_played`` keeps the
+        output and its connection. A record that was not sent does not go by itself after a
+        change: the user can send it again (``send_again``).
+
         The retire-and-start sequence is one step (``_config_lock``): a second ``configure``
         from another thread waits for it. No step of it waits on the network."""
         with self._config_lock:
             self._configure(config)
+        self._warn_played()
 
     def _configure(self, config: OpenGolfSimConfig) -> None:
         old_output: OpenGolfSimOutput | None = None
@@ -562,21 +702,26 @@ class OpenGolfSimBridge:
                 and prev.persistent == config.persistent
                 and prev.max_queue == config.max_queue
             )
+            held = self._held_locked()
             self._config = config
+            snap: OpenGolfSimSnapshot | None = None
             if same_endpoint:
-                return
-            old_output, self._output = self._output, None
-            # Each later status of the old output is ignored, except the outcome of a shot
-            # (``_handle_shot_status``: a message only).
-            self._generation += 1
-            if not config.enabled:
-                self._connected = False
-                self._state = "disabled"
-                self._text = "OpenGolfSim output is off."
-                snap = self._snapshot_locked()
+                if self._held_locked() == held:
+                    return
+                snap = self._snapshot_locked()  # the permission of a played session changed
             else:
-                restart = True
-                snap = None
+                old_output, self._output = self._output, None
+                # Each later status of the old output is ignored, except the outcome of a shot
+                # (``_handle_shot_status``).
+                self._generation += 1
+                self._link = LinkState.CONNECTING
+                if not config.enabled:
+                    self._connected = False
+                    self._state = "disabled"
+                    self._text = "OpenGolfSim output is off."
+                    snap = self._snapshot_locked()
+                else:
+                    restart = True
         if old_output is not None:
             # No wait (the non-blocking rule): the daemon worker ends by itself.
             old_output.close(0.0)
@@ -592,7 +737,7 @@ class OpenGolfSimBridge:
                 return
             cfg = self._config
             analyzer = self._analyzer
-            done = isinstance(record, ShotRecord) and self._decided(record.number)
+            done = isinstance(record, ShotRecord) and record.number in self._sends
         if done:
             return
 
@@ -612,24 +757,87 @@ class OpenGolfSimBridge:
         if raw is None:
             return
         decision = self._coerce_result(raw, record.number, cfg)
-        self._deliver(decision, record)
+        self._deliver(decision, record, _Attempt())
 
     def on_analysis_written(self, record: ShotRecord, record_folder: Path) -> bool:
         """Send shot data from ``analysis.json`` after it is written to disk."""
         with self._lock:
             if self._closed or not self._config.enabled:
                 return False
-            if self._decided(record.number):
+            if record.number in self._sends:
                 return False
             cfg = self._config
         if not self._eligible(record, cfg):
             return False
         decision = load_live_analysis(record_folder, cfg.value_rules(), record_number=record.number)
-        return self._deliver(decision, record)
+        return self._deliver(decision, record, self._file_attempt(decision))
 
-    def _decided(self, number: int) -> bool:
-        """The record was sent or reported as not sent (the caller holds the lock)."""
-        return number in self._sent_records or number in self._refused_records
+    def send_again(
+        self, record: ShotRecord, record_folder: Path, *, confirmed: bool = False
+    ) -> bool:
+        """The user action "Send the last shot again". The bridge never calls it by itself.
+
+        It reads ``analysis.json`` again and applies ``is_eligible_record`` and the rule of the
+        values with the configuration of now, and the hold of a played session. True: the shot
+        went into the queue of the output (its state is ``PENDING``, its outcome comes later).
+
+        The attempt number is the number of the last attempt + 1. A record that had no attempt
+        (``record_send`` gives None: the output was off, or its reason was quiet) gets attempt 1.
+
+        Refused, with one warning message that gives the reason, and with no attempt (no change
+        of the ``RecordSend``, no ``SendEvent``):
+
+        - the bridge is closed or the output is off;
+        - the last attempt has no outcome yet;
+        - the record can never be sent (``is_eligible_record``: a missed-shot record, a false
+          trigger, a bad capture, an incomplete controller record, or a manual trigger with
+          ``send_manual`` off);
+        - OpenGolfSim has the shot or possibly has it (``SendAgain.CONFIRM``), and ``confirmed``
+          is False;
+        - the record had no attempt and has no ``analysis.json`` yet: attempt 1 stays for the
+          live analysis, which possibly still operates.
+
+        A refusal by the rule of the values or by the hold is a finished attempt: it gives a new
+        ``NOT_SENT`` state, a ``SendEvent`` and a warning message."""
+        number = getattr(record, "number", None)
+        with self._lock:
+            cfg = self._config
+            last = self._sends.get(record.number) if isinstance(record, ShotRecord) else None
+            closed = self._closed or self._closing
+            off = not cfg.enabled or self._output is None
+        eligible, gate = is_eligible_record(record, allow_manual=cfg.send_manual)
+        reason: str | None = None
+        if closed:
+            reason = "the output is closed"
+        elif off:
+            reason = "the output is off"
+        elif last is not None and last.state is RecordSendState.PENDING:
+            reason = "the last send has no outcome yet"
+        elif not eligible:
+            reason = gate
+        elif last is not None and last.again is SendAgain.CONFIRM and not confirmed:
+            reason = "OpenGolfSim has the shot or possibly has it, and the user did not confirm"
+        if reason is None:
+            decision = load_live_analysis(record_folder, cfg.value_rules(), record_number=number)
+            if last is not None or decision.refusal != "no file":
+                attempt = self._file_attempt(decision, 1 if last is None else last.attempt + 1)
+                return self._deliver(decision, record, replace(attempt, by_user=True))
+            reason = live_reason(decision)
+        self._emit_message("warning", f"OpenGolfSim record {number} not sent again: {reason}.")
+        return False
+
+    @staticmethod
+    def _file_attempt(decision: ShotDecision, number: int = 1) -> _Attempt:
+        """The attempt whose values come from ``analysis.json``."""
+        return _Attempt(number, None if decision.refusal == "no file" else ANALYSIS_FILENAME)
+
+    def _may_begin_locked(self, record_number: int, attempt: _Attempt) -> bool:
+        """The attempt is the next one of the record, and the one before it has its outcome.
+        Of two calls for the same attempt (two threads), only the first one goes on."""
+        last = self._sends.get(record_number)
+        if last is None:
+            return attempt.number == 1
+        return last.attempt == attempt.number - 1 and last.state is not RecordSendState.PENDING
 
     def _eligible(self, record: ShotRecord | MissedRecord, cfg: OpenGolfSimConfig) -> bool:
         """``is_eligible_record``; a reason that is not in ``QUIET_REASONS`` is reported."""
@@ -639,10 +847,10 @@ class OpenGolfSimBridge:
         number = getattr(record, "number", None)
         log.debug("opengolfsim: skip record %s (%s)", number, reason)
         if reason not in QUIET_REASONS and isinstance(number, int):
-            self._report_not_sent(number, reason, "warning")
+            self._report_not_sent(number, reason, "warning", _Attempt())
         return False
 
-    def _deliver(self, decision: ShotDecision, record: ShotRecord) -> bool:
+    def _deliver(self, decision: ShotDecision, record: ShotRecord, attempt: _Attempt) -> bool:
         """Send the shot, or report the reason. The two texts name the failed capture checks."""
         record_number = record.number
         note = capture_check_note(record)
@@ -650,31 +858,133 @@ class OpenGolfSimBridge:
         if decision.debug_notes:
             log.debug("opengolfsim: record %s: %s", record_number, "; ".join(decision.debug_notes))
         if decision.result is None:
-            level: MessageLevel = "info" if decision.refusal == "no file" else "warning"
-            reason = "; ".join((live_reason(decision), *check_notes))
-            self._report_not_sent(record_number, reason, level)
+            quiet = decision.refusal == "no file" and not attempt.by_user
+            level: MessageLevel = "info" if quiet else "warning"
+            self._report_not_sent(
+                record_number, live_reason(decision), level, attempt, notes=check_notes
+            )
             return False
-        return self._submit_result(decision.result, record_number, check_notes)
+        return self._submit_result(decision.result, record_number, check_notes, attempt)
 
-    def _report_not_sent(self, record_number: int, reason: str, level: MessageLevel) -> None:
-        """One status text and one message for a shot record that is not sent."""
-        text = f"OpenGolfSim record {record_number} not sent: {reason}."
+    def _report_not_sent(
+        self,
+        record_number: int,
+        reason: str,
+        level: MessageLevel | None,
+        attempt: _Attempt,
+        *,
+        notes: tuple[str, ...] = (),
+        shot: OpenGolfSimShot | None = None,
+    ) -> None:
+        """A finished attempt of a record that the gate, the rule of the values or the hold of a
+        played session refused: its send state, one status text, one event and one message
+        (``level`` None: no message). ``notes``: also in the text. ``shot``: the payload that
+        would go, if there is one."""
+        name = _record_name(record_number, attempt.number)
+        text = f"OpenGolfSim {name} not sent: {'; '.join((reason, *notes))}."
+        reason = reason.removesuffix(".")
         with self._lock:
-            if self._decided(record_number):
+            if self._closed or not self._may_begin_locked(record_number, attempt):
                 return
-            self._refused_records.add(record_number)
+            self._set_send_locked(
+                RecordSend(
+                    record_number,
+                    RecordSendState.NOT_SENT,
+                    attempt.number,
+                    reason=reason,
+                    notes=notes,
+                    shot=shot,
+                )
+            )
+            event = SendEvent(
+                record_number,
+                OUTCOME_NOT_SENT,
+                KIND_REFUSED_BY_RULE,
+                attempt.number,
+                reason=reason,
+                notes=notes,
+                values=shot,
+                file=attempt.file,
+                host=self._config.host,
+                port=self._config.port,
+                played=self._played,
+            )
             self._state = "skipped"
             self._text = text
             self._last_refusal = text
             snap = self._snapshot_locked()
         self._emit_status(snap)
-        self._emit_message(level, text)
+        self._emit_send(event)
+        if level is not None:
+            self._emit_message(level, text)
+
+    def _set_send_locked(self, send: RecordSend) -> None:
+        """Keep the new send state of a record, with its ``again`` (the caller holds the lock).
+
+        ``send_again_rule``, and: a record that can never be sent gets ``NO``; a record that
+        went or possibly went in one of its attempts stays at ``CONFIRM``."""
+        again = send_again_rule(send.state, send.kind, send.answer)
+        if again is not SendAgain.NO:
+            if again is SendAgain.CONFIRM:
+                self._possibly_there.add(send.record)
+            if send.kind is None and send.reason == REASON_INCOMPLETE:
+                again = SendAgain.NO
+            elif send.record in self._possibly_there:
+                again = SendAgain.CONFIRM
+        self._sends[send.record] = replace(send, again=again)
+
+    def _finish_locked(self, entry: _Pending, result: SendResult) -> SendEvent:
+        """The outcome of a submitted shot (the caller holds the lock and took the entry of the
+        token): the send state of its record, and the event."""
+        number = entry.attempt.number
+        reason = _result_reason(result)
+        answer = _result_answer(result)
+        if entry.record is not None:
+            last = self._sends.get(entry.record)
+            if last is None or last.attempt <= number:
+                state = RecordSendState.SENT if result.sent else RecordSendState.NOT_SENT
+                self._set_send_locked(
+                    RecordSend(
+                        entry.record,
+                        state,
+                        number,
+                        kind=result.kind,
+                        reason=reason,
+                        answer=answer,
+                        notes=entry.notes,
+                        shot=entry.shot,
+                    )
+                )
+            elif result.sent or result.kind is SendKind.FAILED:
+                # A late outcome of an older attempt: the newer state stays, but OpenGolfSim has
+                # the shot or possibly has it.
+                self._possibly_there.add(entry.record)
+                self._set_send_locked(last)
+        return SendEvent(
+            entry.record,
+            OUTCOME_SENT if result.sent else OUTCOME_NOT_SENT,
+            result_kind(result),
+            number,
+            reason=reason,
+            answer=answer,
+            notes=entry.notes,
+            values=entry.shot,
+            file=entry.attempt.file,
+            host=entry.host,
+            port=entry.port,
+            played=entry.played,
+        )
 
     def send_test_shot(self, shot: OpenGolfSimShot | ShotResult) -> bool:
         """Send a standalone test shot without creating or modifying records.
 
         The test shot is a real shot for OpenGolfSim: it goes into the session of the
-        simulator. The rule of the values does not apply to it."""
+        simulator. The rule of the values does not apply to it. The hold of a played session
+        (``set_played``) does not apply either: the user selects this one shot, and its values
+        are fixed values, not those of a synthetic record.
+
+        ``on_send`` gets one event with ``record`` None for its outcome. With the output off
+        there is no attempt, and no event."""
         if isinstance(shot, ShotResult):
             payload = shot.to_opengolfsim()
         elif isinstance(shot, OpenGolfSimShot):
@@ -686,7 +996,7 @@ class OpenGolfSimBridge:
             if self._closed:
                 return False
             self._test_count += 1
-            pending = _Pending(payload, None, (), self._test_count)
+            pending = self._pending_locked(payload, None, (), test_number=self._test_count)
             if not self._config.enabled or self._output is None:
                 self._last_error = "OpenGolfSim output is disabled."
                 self._text = self._last_error
@@ -708,26 +1018,70 @@ class OpenGolfSimBridge:
             out.submit(payload, token=token)
             return True
         except Exception as exc:
+            result = SendResult(SendKind.NOT_SENT, f"not queued: {exc}")
             with self._lock:
-                self._pending_records.pop(token, None)
-                self._last_test_shot = pending.outcome(
-                    SendResult(SendKind.NOT_SENT, f"not queued: {exc}")
-                )
+                if self._pending_records.pop(token, None) is None:
+                    return False  # it has its outcome (``close`` from another thread)
+                self._last_test_shot = pending.outcome(result)
+                event = self._finish_locked(pending, result)
             msg = f"OpenGolfSim test shot not queued: {exc}"
             self._record_error(msg)
+            self._emit_send(event)
             self._emit_message("warning", msg)
             return False
 
     def on_tee_gate(self, gate: str | None) -> None:
-        """Update OpenGolfSim device ready/busy state from the ball gate."""
+        """This method does nothing (issue #425). The ball gate is one input of the rule of the
+        device status, and ``set_device_status`` gets the result of that rule. The method stays
+        until the core does not call it."""
+
+    def set_device_status(self, decision: DeviceDecision) -> None:
+        """The device status of now, the result of the rule of docs/opengolfsim-output.md,
+        section 10.
+
+        The bridge keeps the decision, also while the output is off. The status goes to a
+        persistent output (which sends it only when it changes), and a new persistent output
+        starts with it, or with "busy" when no status is known. A change of only the reason
+        gives a new status of the bridge and no message to OpenGolfSim. A decision that is equal
+        to the last one does nothing, and nothing occurs after ``close``."""
         with self._lock:
-            out = self._output
-            if self._closed or out is None or not self._config.persistent:
+            if self._closed or self._closing or decision == self._device:
                 return
-        if gate == "open":
-            out.set_device_status(DEVICE_READY)
-        elif gate == "closed":
-            out.set_device_status(DEVICE_BUSY)
+            self._device = decision
+            out = self._output if self._config.persistent else None
+            snap = self._snapshot_locked()
+        if out is not None and decision.status is not None:
+            out.set_device_status(cast(DeviceState, decision.status))
+        self._emit_status(snap)
+
+    def set_played(self, played: bool) -> None:
+        """The session is a played session: it has the synthetic mark (issue #425,
+        docs/opengolfsim-output.md, section 13).
+
+        While ``played`` is True and ``OpenGolfSimConfig.send_played`` is False, the output
+        holds each record back that it would send: the record gets the state "not sent" with
+        ``REASON_PLAYED``, and no shot goes to the output. ``OpenGolfSimSnapshot.played_held``
+        is True from the time when the output is on, also before the first record. One warning
+        message (``PLAYED_WARNING``) comes for the session, at that time. A held record does not
+        go by itself after the permission. ``configure`` keeps the played state. The test shot
+        is not held."""
+        with self._lock:
+            if self._closed or self._closing:
+                return
+            held = self._held_locked()
+            self._played = bool(played)
+            snap = self._snapshot_locked() if self._held_locked() != held else None
+        if snap is not None:
+            self._emit_status(snap)
+        self._warn_played()
+
+    def _warn_played(self) -> None:
+        """One warning for the session when the bridge holds its records back."""
+        with self._lock:
+            if self._closing or self._played_warned or not self._held_locked():
+                return
+            self._played_warned = True
+        self._emit_message("warning", PLAYED_WARNING)
 
     def flush(self, timeout_s: float = 2.0) -> bool:
         with self._lock:
@@ -771,11 +1125,15 @@ class OpenGolfSimBridge:
             self._pending_records.clear()
             text = f"no outcome: the send did not end before the output closed ({timeout_s:g} s)"
             texts: list[str] = []
+            events: list[SendEvent] = []
             for entry in left:
                 rec = entry.record
-                prefix = f"OpenGolfSim record {rec}" if rec is not None else "OpenGolfSim"
+                name = "" if rec is None else f" {_record_name(rec, entry.attempt.number)}"
+                prefix = f"OpenGolfSim{name}"
+                result = SendResult(SendKind.FAILED, text)  # possibly in OpenGolfSim
+                events.append(self._finish_locked(entry, result))
                 if rec is None:
-                    self._last_test_shot = entry.outcome(SendResult(SendKind.FAILED, text))
+                    self._last_test_shot = entry.outcome(result)
                 texts.append(
                     f"{prefix}: {text}. FlopShot does not know if OpenGolfSim got this shot."
                 )
@@ -788,6 +1146,8 @@ class OpenGolfSimBridge:
             self._text = "OpenGolfSim output closed."
             snap = self._snapshot_locked()
         self._emit_status(snap)
+        for event in events:
+            self._emit_send(event)
         for line in texts:
             self._emit_message("warning", line)
         return stopped
@@ -815,36 +1175,84 @@ class OpenGolfSimBridge:
         return ShotDecision(None, reason="the analysis gave no shot result", refusal="type")
 
     def _submit_result(
-        self, result: ShotResult, record_number: int, check_notes: tuple[str, ...] = ()
+        self,
+        result: ShotResult,
+        record_number: int,
+        check_notes: tuple[str, ...] = (),
+        attempt: _Attempt = _Attempt(),
     ) -> bool:
         problem = check_result(result)
         if problem is not None:
-            reason = "; ".join((live_reason(problem), *check_notes))
-            self._report_not_sent(record_number, reason, "warning")
+            self._report_not_sent(
+                record_number, live_reason(problem), "warning", attempt, notes=check_notes
+            )
             return False
         payload = result.to_opengolfsim()
+        notes = (*result.notes, *check_notes)
 
         with self._lock:
-            if self._closed or not self._config.enabled or self._output is None:
+            if self._closed or self._closing or not self._config.enabled or self._output is None:
                 return False
-            if record_number in self._sent_records:
+            if not self._may_begin_locked(record_number, attempt):
                 return False
-            self._sent_records.add(record_number)
-            notes = (*result.notes, *check_notes)
-            token = self._add_pending_locked(_Pending(payload, record_number, notes))
-            out = self._output
+            held = self._held_locked()
+            if not held:
+                entry = self._pending_locked(payload, record_number, notes, attempt)
+                token = self._add_pending_locked(entry)
+                self._set_send_locked(
+                    RecordSend(
+                        record_number,
+                        RecordSendState.PENDING,
+                        attempt.number,
+                        notes=notes,
+                        shot=payload,
+                    )
+                )
+                out = self._output
+                snap = self._snapshot_locked()
+        if held:
+            # The one warning of the session told it; a user action gets its own answer.
+            self._report_not_sent(
+                record_number,
+                REASON_PLAYED,
+                "warning" if attempt.by_user else None,
+                attempt,
+                notes=notes,
+                shot=payload,
+            )
+            return False
 
+        self._emit_status(snap)  # before the outcome, which can come from the worker at once
         try:
             out.submit(payload, token=token)
         except Exception as exc:
             with self._lock:
-                self._sent_records.discard(record_number)
-                self._pending_records.pop(token, None)
-            msg = f"OpenGolfSim send failed for record {record_number}: {exc}"
+                if self._pending_records.pop(token, None) is None:
+                    return False  # it has its outcome (``close`` from another thread)
+                event = self._finish_locked(
+                    entry, SendResult(SendKind.NOT_SENT, f"not queued: {exc}")
+                )
+            name = _record_name(record_number, attempt.number)
+            msg = f"OpenGolfSim send failed for {name}: {exc}"
             self._record_error(msg)
+            self._emit_send(event)
             self._emit_message("warning", msg)
             return False
         return True
+
+    def _pending_locked(
+        self,
+        shot: OpenGolfSimShot,
+        record: int | None,
+        notes: tuple[str, ...],
+        attempt: _Attempt = _Attempt(),
+        *,
+        test_number: int = 0,
+    ) -> _Pending:
+        c = self._config
+        return _Pending(
+            shot, record, notes, test_number, attempt, c.host, c.port, played=self._played
+        )
 
     def _add_pending_locked(self, pending: _Pending) -> int:
         """A new token for the shot ``pending`` (the caller holds the lock). The entry exists
@@ -876,6 +1284,7 @@ class OpenGolfSimBridge:
                 # only changes; the bridge does not repeat a state either).
                 changed = not self._connected
                 self._connected = True
+                self._link = LinkState.CONNECTED
                 self._state = "connected"
                 self._text = f"OpenGolfSim connected ({self._config.host}:{self._config.port})."
                 level = "info" if changed else None
@@ -883,6 +1292,7 @@ class OpenGolfSimBridge:
             elif text.startswith("disconnected"):
                 changed = self._connected or self._state != "disconnected"
                 self._connected = False
+                self._link = LinkState.DISCONNECTED
                 self._state = "disconnected"
                 self._text = f"OpenGolfSim {text}."
                 self._last_error = self._text
@@ -902,9 +1312,10 @@ class OpenGolfSimBridge:
     def _handle_shot_status(self, token: object, result: SendResult, generation: int) -> None:
         """The one outcome of the shot ``token`` (``on_shot_status`` of the output).
 
-        The token gives the record (not the place in a list): each record gets exactly one
-        outcome. The outcome of a shot of a retired output (after ``configure``) gives its
-        message only; it does not change the state of the bridge.
+        The token gives the record and the attempt (not the place in a list): each attempt gets
+        exactly one outcome. The outcome of a shot of a retired output (after ``configure``)
+        gives its message, its event and the send state of its record; it does not change the
+        connection state and the text of the bridge.
 
         A sent shot becomes ``last_sent_shot`` (its payload and its notes, from the pending
         entry of its token); each outcome of a test shot becomes ``last_test_shot``."""
@@ -915,11 +1326,15 @@ class OpenGolfSimBridge:
             if entry is None:
                 return
             rec, notes = entry.record, entry.notes
-            prefix = f"OpenGolfSim record {rec}" if rec is not None else "OpenGolfSim"
+            name = "" if rec is None else f" {_record_name(rec, entry.attempt.number)}"
+            prefix = f"OpenGolfSim{name}"
+            event = self._finish_locked(entry, result)
             current = generation == self._generation
             text = result.text
-            if current and rec is None:
-                self._last_test_shot = entry.outcome(result)
+            if current:
+                self._link_after_shot_locked(result.kind)
+                if rec is None:
+                    self._last_test_shot = entry.outcome(result)
             level: MessageLevel
             if result.kind is SendKind.SENT:
                 # The notes of the shot go into the text and the message.
@@ -951,10 +1366,26 @@ class OpenGolfSimBridge:
                     self._state = "error"
                     self._text = msg
                     self._last_error = msg
-            snap = self._snapshot_locked() if current else None
+            snap = self._snapshot_locked() if current or rec is not None else None
         if snap is not None:
             self._emit_status(snap)
+        self._emit_send(event)
         self._emit_message(level, msg)
+
+    def _link_after_shot_locked(self, kind: SendKind) -> None:
+        """What the outcome of a shot tells about the connection (the caller holds the lock).
+
+        In persistent mode the output reports the connection itself: only a shot that found no
+        connection changes the state here. In per-shot mode the last send that made a connection
+        attempt gives it. A shot that the output closed or dropped made no attempt."""
+        if kind is SendKind.NOT_SENT:
+            self._link = LinkState.DISCONNECTED
+        elif not self._config.persistent and kind in (
+            SendKind.SENT,
+            SendKind.REFUSED,
+            SendKind.FAILED,
+        ):
+            self._link = LinkState.CONNECTED
 
     def _handle_output_event(self, event: dict[str, object], generation: int | None = None) -> None:
         if event.get("type") != "result":
