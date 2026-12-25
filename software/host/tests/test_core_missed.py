@@ -58,7 +58,7 @@ def dump_lines(dump_no: int = 1, *, complete: bool = True) -> list[str]:
         "t": "dump_end",
         "dump": dump_no,
         "complete": complete,
-        "reason": None if complete else "A fault of the strobe monitor stopped the dump.",
+        "reason": None if complete else "The strobe monitor found a fault.",
         "radar_chunks": 3,
         "det_chunks": 1,
         "send_ms": 12,

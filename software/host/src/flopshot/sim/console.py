@@ -1,18 +1,34 @@
-"""The console texts of the commands ``status``, ``ball`` and ``shot`` of the simulator.
+"""The console texts of the commands ``status``, ``ball`` and ``shot`` of the simulator, the
+request lines and the text of an ``ack`` record.
 
 The formats are those of the firmware source (``software/firmware/main``: main.c
-``cmd_status``, shot.c ``shot_print_ball`` and ``cmd_shot``), without the line end.
+``cmd_status``, shot.c ``shot_print_ball`` and ``cmd_shot``, cmdline.c, cmdreq.c), without the
+line end.
 ``tests/test_sim_firmware_agree.py`` compares them with that source. Pure functions: they
 give text and send nothing.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from flopshot.sim.records import collect_end_us, halt_fate
+
+#: cmdline.c: the refusals of ``line_done`` and ``run`` (controller link 7.1).
+LINE_TOO_LONG = "Refused: The line is longer than 127 characters."
+BAD_REQUEST = "Refused: A request must be '@<number> <command>' with a number from 1 to 999999."
+NO_COMMAND = "Refused: The request has no command."
+UNKNOWN_COMMAND = "Refused: The command '%s' is not known. Type 'help'."
+
+#: cmdreq.h: the longest line, the longest word of the field ``cmd``, and the limits of the field
+#: ``text`` of the ``ack`` record: its characters, and its characters after the JSON escapes.
+MAX_LINE = 127
+MAX_WORD = 32
+MAX_ACK_TEXT = 1000
+MAX_ACK_JSON = 3000
 
 #: main.c ``print_volts`` (also the bank voltage of ``cmd_shot``).
 VOLTS = "%s %d.%02d V"
@@ -89,6 +105,35 @@ BENCH_DROP_MIN_MV = 1000
 BENCH_DROP_PERCENT = 15
 
 
+_REQUEST = re.compile(r"@([0-9]{1,6})(?: +(.*)|)", re.S)
+
+
+def read_line(line: str) -> tuple[int | None, str]:
+    """The request number and the command of a line (cmdreq.c ``cmdreq_parse``). The number is
+    None for a line of a person (no ``@``) and 0 for a request that is not correct. The command
+    of a request can be empty."""
+    if not line.startswith("@"):
+        return None, line
+    m = _REQUEST.fullmatch(line)
+    return (int(m.group(1)), m.group(2) or "") if m else (0, "")
+
+
+def ack_text(answer: str) -> str:
+    """The field ``text`` of the ``ack`` record (cmdreq.c ``cmdreq_text_append`` and
+    ``cmdreq_text_finish``): no CR, no spaces and line feeds at the end, at most
+    ``MAX_ACK_TEXT`` characters and ``MAX_ACK_JSON`` characters after the JSON escapes."""
+    text = answer.replace("\r", "").replace("\t", " ")
+    text = "".join(c if c == "\n" or " " <= c <= "~" else "?" for c in text).rstrip(" \n")
+    used = mark = 0
+    for k, c in enumerate(text):
+        used += {'"': 2, "\\": 2, "\n": 6}.get(c, 1)
+        if k >= MAX_ACK_TEXT or used > MAX_ACK_JSON:
+            return text[:mark] + "..."
+        if k + 4 <= MAX_ACK_TEXT and used + 3 <= MAX_ACK_JSON:
+            mark = k + 1  # the longest part with room for "..."
+    return text
+
+
 def low_limit_mv(mode: str, recorded_mv: int) -> int:
     """strobe_logic.c ``strobe_low_limit_mv``: the low-voltage limit of an arm, or -1."""
     if mode == "normal":
@@ -98,7 +143,7 @@ def low_limit_mv(mode: str, recorded_mv: int) -> int:
     return recorded_mv - max(BENCH_DROP_MIN_MV, recorded_mv * BENCH_DROP_PERCENT // 100)
 
 
-def _volts(label: str, mv: int) -> str:
+def volts(label: str, mv: int) -> str:
     if mv < 0:
         return VOLTS_NONE % label
     return VOLTS % (label, mv // 1000, mv % 1000 // 10)
@@ -129,11 +174,11 @@ def status_lines(st: StrobeStatus) -> list[str]:
     ]
     if armed:
         lines.append(f["user"] % st.since_user_s)
-    lines.append(_volts(STATUS_VOLT_LABELS["bank"], st.bank_mv))
+    lines.append(volts(STATUS_VOLT_LABELS["bank"], st.bank_mv))
     if st.mode is not None:
-        lines.append(_volts(STATUS_VOLT_LABELS["recorded"], st.recorded_mv))
+        lines.append(volts(STATUS_VOLT_LABELS["recorded"], st.recorded_mv))
         low = low_limit_mv(st.mode, st.recorded_mv)
-        lines.append(_volts(STATUS_VOLT_LABELS["low"], low) if low >= 0 else f["no_low"])
+        lines.append(volts(STATUS_VOLT_LABELS["low"], low) if low >= 0 else f["no_low"])
     return [*lines, f["flashes"] % st.flashes, f["fault"] % st.last_fault]
 
 

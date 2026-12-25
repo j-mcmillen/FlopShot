@@ -107,6 +107,10 @@ TEXT_LITERALS = [
     controller.REASON_STOP,
     controller.REASON_STOP_SHOT,
     controller.REASON_GATE.removeprefix("Refused: "),
+    # Issue #429: the reasons of the 'dump_end' record. ``test_firmware_contract.py`` compares
+    # the texts of the acks.
+    controller.DUMP_FAULT,
+    controller.DUMP_OVERWRITTEN,
     # 0.7.0, issue #50: the refusal of 'ready extend' in IDLE (strobe_logic.c).
     controller.REASON_EXTEND_ONLY.removeprefix("Refused: "),
     # 0.8.0, issue #132: rule R14 (strobe_logic.c), the command 'calframes' (cal_logic.c, shot.c)
@@ -199,11 +203,11 @@ def _settings(specs: tuple[cfg.SettingSpec, ...]) -> list[Setting]:
     out = []
     for s in specs:
         if s.choices is not None:
-            out.append(Setting(s.name, "sync", 0, 1, str(s.default)))
+            out.append(Setting(s.name, "sync", 0, 1, str(s.default), s.unit, s.help))
         else:
             assert s.limits is not None
             kind = "u32" if s.kind is int else "float"
-            out.append(Setting(s.name, kind, *s.limits, s.default))
+            out.append(Setting(s.name, kind, *s.limits, s.default, s.unit, s.help))
     return out
 
 
@@ -441,7 +445,8 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
     ("file", "old", "new", "found"),
     [
         ("link_fmt.h", "DUMP_IGNORED_MAX    28", "DUMP_IGNORED_MAX    29", "DUMP_IGNORED_MAX"),
-        ("link_fmt.h", "LINK_PROTO          6", "LINK_PROTO          7", "LINK_PROTO"),
+        ("link_fmt.h", f"LINK_PROTO          {controller.PROTO}",
+         f"LINK_PROTO          {controller.PROTO + 1}", "LINK_PROTO"),
         ("evring.h", "EVRING_N   64u", "EVRING_N   128u", "EVRING_N"),
         ("strobe_logic.h", "STROBE_WIDTH_MAX_US          40u", "STROBE_WIDTH_MAX_US          47u",
          "setting flash_width_us"),
@@ -537,7 +542,12 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("strobe.c", "s_any_pulse, s_last_end_us, s_cal_start_us, s_cal_n);",
          "s_any_pulse, s_last_end_us, NULL, 0);",
          "strobe_cal_flash() does not decide with the state"),
-        ("main.c", 'FW_VERSION "0.8.0"', 'FW_VERSION "0.8.1"', "FW_VERSION"),
+        ("main.c", f'FW_VERSION "{STRING_DEFINES["FW_VERSION"]}"', 'FW_VERSION "0.0.1"',
+         "FW_VERSION"),
+        # Issue #429: the lines of 'get' and 'set'.
+        ("settings_logic.c", '"flashes per shot"', '"flashes for one shot"', "setting flash_count"),
+        ("settings_logic.c", '"block power / noise floor (first value)"', '"block power"',
+         "setting radar_threshold"),
     ],
 )  # fmt: skip
 def test_a_change_of_the_firmware_source_is_found(

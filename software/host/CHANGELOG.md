@@ -17,6 +17,10 @@ Rules:
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
 - `flopshot --env` shows the git commit of the app (#430).
 
+### Changed
+
+- The simulated controller gives the same answers to the commands as the firmware (#429).
+
 ## [0.1.0] - not released yet
 
 The first version. Nobody has operated the app with the timing and strobe board or recorded a real shot with it. All numbers of the analysis come from synthetic images.

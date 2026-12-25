@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 
 from flopshot.link.protocol import decode_s24le_b64
+from flopshot.sim import controller
 from flopshot.sim.controller import REASON_STOP, STOP_RECORDS_DELAY_S, SimController
 from flopshot.sim.output import SimFaults
 from flopshot.sim.play import PlayedImages, SessionPlayer, load_source
@@ -865,12 +866,12 @@ def test_stop_shot_before_ack_idle_ready_duplicate_and_restart() -> None:
     rig.ctl.handle_line("@2 stop")
     acks = rig.out.take()
     assert [a["req"] for a in acks] == [1, 2]
-    assert acks[0]["text"] == "Stopped." and acks[1]["text"] == "Stopped."
+    assert acks[0]["text"] == acks[1]["text"] == controller.STOPPED
     rig.run_to(rig.clock.us + 400_000)
     assert [r["t"] for r in rig.out.take()] == ["state"]
     rig.ctl.handle_line("@3 stop")
     idle_acks = rig.out.take()
-    assert [a["req"] for a in idle_acks] == [3] and "IDLE" in idle_acks[0]["text"]
+    assert [a["req"] for a in idle_acks] == [3] and idle_acks[0]["text"] == controller.STOPPED
 
     # 2. READY (not in shot) after fresh ready: ack before state idle.
     rig.ctl.handle_line("@13 ready 30")

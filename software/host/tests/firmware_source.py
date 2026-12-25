@@ -1,5 +1,6 @@
 """Reads the firmware source (``software/firmware/main``) as text, for the comparison with the
-simulated controller (``test_sim_firmware_agree.py``). It reads only: it compiles nothing."""
+simulated controller (``test_sim_firmware_agree.py``, ``test_firmware_contract.py``). It reads
+only: it compiles nothing."""
 
 from __future__ import annotations
 
@@ -12,15 +13,17 @@ from pathlib import Path
 FIRMWARE_MAIN = Path(__file__).resolve().parents[2] / "firmware" / "main"
 #: The files that the comparison reads.
 FILES = (
-    "blank_logic.h", "cal_logic.c", "cal_logic.h", "cmdreq.h", "dump.c", "dump.h", "evring.h",
-    "link_fmt.c", "link_fmt.h", "main.c", "radar.h", "radar_dsp.h", "settings.c", "settings.h",
-    "settings_logic.c", "shot.c", "strobe.c", "strobe_logic.c", "strobe_logic.h", "watch_logic.c",
-    "watch_logic.h",
+    "blank_logic.h", "cal_logic.c", "cal_logic.h", "cmdline.c", "cmdreq.h", "dump.c", "dump.h",
+    "evring.h", "link.c", "link_fmt.c", "link_fmt.h", "main.c", "radar.h", "radar_dsp.h",
+    "settings.c", "settings.h", "settings_logic.c", "shot.c", "strobe.c", "strobe_logic.c",
+    "strobe_logic.h", "watch_logic.c", "watch_logic.h",
 )  # fmt: skip
 
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _CAST = re.compile(r"^\((?:unsigned|int|long long)\)\s*")
 _FIELD = re.compile(r"%(?:%|[-+0]*\d*[a-z]+)")
+#: One string: one or more adjacent literals.
+_LITERALS = re.compile(r'"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*')
 _TOKENS = re.compile(r"/\*.*?\*/|//[^\n]*|(\"(?:[^\"\\]|\\.)*\")", re.S)
 
 
@@ -33,6 +36,8 @@ class Setting:
     low: float
     high: float
     default: float | str
+    unit: str = ""
+    help: str = ""
 
 
 class FirmwareSource:
@@ -163,22 +168,37 @@ class FirmwareSource:
         for entry in _split(self.body("settings_logic.c", "sdesc_t DESC[]")):
             macro = re.fullmatch(r"U32\((.*)\)", entry, re.S)
             if macro:
-                name, low, high = _split(macro.group(1))[:3]
+                name, low, high, unit, text = _split(macro.group(1))
                 kind, default = "u32", self.number(defaults[name])
-                out.append(Setting(name, kind, self.number(low), self.number(high), default))
+                limits = (self.number(low), self.number(high))
+                out.append(Setting(name, kind, *limits, default, strings(unit), strings(text)))
                 continue
             fields = _split(entry.strip()[1:-1])
             name = strings(fields[0])
+            words = (strings(fields[7]), strings(fields[8]))  # the unit and the help
             if fields[1] == "T_FLOAT":
                 low, high = fields[5], fields[6]
                 value = self.number(defaults[name])
-                out.append(Setting(name, "float", self.number(low), self.number(high), value))
+                limits = (self.number(low), self.number(high))
+                out.append(Setting(name, "float", *limits, value, *words))
             elif fields[1] == "T_SYNC":
                 word = defaults[name].strip().removeprefix("CAMERA_SYNC_").lower()
-                out.append(Setting(name, "sync", 0, 1, word))
+                out.append(Setting(name, "sync", 0, 1, word, *words))
             else:
                 raise ValueError(f"unknown setting type: {entry!r}")
         return out
+
+    def literal(self, file: str, function: str, start: str) -> str:
+        """The one string literal of a function that starts with ``start`` (adjacent literals are
+        one string), without the line end. ``KeyError``: not there, or more than one."""
+        found = {
+            strings(m.group(0)).removesuffix("\n")
+            for m in _LITERALS.finditer(_without_asserts(self.body(file, function)))
+        }
+        found = {text for text in found if text.startswith(start)}
+        if len(found) != 1:
+            raise KeyError(f"{len(found)} texts {start!r}... in {function!r} of {file}")
+        return found.pop()
 
     def all_strings(self) -> set[str]:
         """All string literals of the files (adjacent literals are one string), without the
@@ -186,7 +206,7 @@ class FirmwareSource:
         return {
             strings(m.group(0))
             for text in map(_without_asserts, self.texts.values())
-            for m in re.finditer(r'"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*', text)
+            for m in _LITERALS.finditer(text)
         }
 
 
