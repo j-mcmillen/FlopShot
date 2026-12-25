@@ -104,21 +104,26 @@ def _gauss_newton(
     points: np.ndarray, weights: np.ndarray, start: tuple[float, float, float]
 ) -> tuple[float, float, float]:
     cx, cy, r = start
+    x, y = points[:, 0], points[:, 1]
+    # The derivatives (n, 3) for x, y and r; the last column does not change.
+    j = np.empty((points.shape[0], 3), dtype=np.float64)
+    j[:, 2] = -1.0
     for _ in range(ITERATIONS):
-        dx = points[:, 0] - cx
-        dy = points[:, 1] - cy
+        dx = x - cx
+        dy = y - cy
         d = np.maximum(np.hypot(dx, dy), 1e-9)
         res = d - r
         a = np.abs(res)
         w = weights * np.where(a <= HUBER_PX, 1.0, HUBER_PX / np.maximum(a, 1e-12))
-        j = np.stack([-dx / d, -dy / d, -np.ones_like(d)], axis=1)
+        np.divide(-dx, d, out=j[:, 0])
+        np.divide(-dy, d, out=j[:, 1])
         jtw = j.T * w
         try:
             step = np.linalg.solve(jtw @ j, -(jtw @ res))
         except np.linalg.LinAlgError:
             break
         cx, cy, r = cx + float(step[0]), cy + float(step[1]), r + float(step[2])
-        if float(np.max(np.abs(step))) < 1e-7:
+        if float(np.abs(step).max()) < 1e-7:
             break
     return cx, cy, r
 
