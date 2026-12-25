@@ -1,7 +1,7 @@
 """The session calibration with the calibration frames of the controller (issue #79, protocol 6;
 controller link section 11) without threads: the tee rig of ``test_tee_core.py``, records and
-camera frames with the times of the simulated controller (frame 0 comes 9 ms after the last
-watch frame, the frames are 255 ms apart, the camera delay is 30 ms). The fake detector sees a
+camera frames with the times of the controller (the frames are 255 ms apart, the camera delay is
+30 ms; ``CalRig.gap_s``: the time from the last watch trigger to frame 0). The fake detector sees a
 still ball, so only the lock of the state "session calibration" stops ``ball present``."""
 
 from __future__ import annotations
@@ -44,7 +44,11 @@ def cal_image(camera: str, index: int) -> np.ndarray:
 
 class CalRig(TeeRig):
     """Armed by the user, the tee watch on, the watch frames run. ``solves``: the solve jobs
-    that the calibration manager started (without the solver): (number, marks of a, of b)."""
+    that the calibration manager started (without the solver): (number, marks of a, of b).
+    ``gap_s``: the time from the last watch trigger to frame 0. The shortest one: 5 ms after the
+    end of the watch frame. Later firmware waits one watch period."""
+
+    gap_s = 0.009
 
     def __init__(
         self,
@@ -96,8 +100,8 @@ class CalRig(TeeRig):
 
     def start(self, cal: int = 1) -> float:
         """The records after the ``ack``: watch stop, state, cal start. Returns the time (s) of
-        frame 0: 9 ms after the camera trigger of the last watch frame."""
-        first = self.last_watch_s() + 0.009
+        frame 0: ``gap_s`` after the camera trigger of the last watch frame."""
+        first = self.last_watch_s() + self.gap_s
         self.now = max(self.now, first - 0.005)
         self.rig.clock.set_ns(round(self.now * S))
         self.watch_stop("calibration")
