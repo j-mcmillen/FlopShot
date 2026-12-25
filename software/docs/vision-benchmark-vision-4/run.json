@@ -1,16 +1,16 @@
 {
- "command": "flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 3",
- "commit": "ae0fe1434b81aa47965eec5bdc3f4dd58806daca",
+ "command": "flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 2",
+ "commit": "ba882b6d495f5a2c90a2e8c2ff723ba125754e63",
  "complete": true,
  "count": null,
- "created_utc": "2026-12-14T00:50:06Z",
+ "created_utc": "2026-12-25T14:32:37Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "image_size": "1280 x 800",
- "jobs": 3,
- "note": "The sessions were rendered on Linux (a cloud computer) from the seeds of the benchmark. The committed tables of before (analysis 0.6.0 and earlier) came from sessions rendered on the development PC (Windows). The render differs between the platforms in some pixels: with analysis 0.6.0, 18 of the 2400 shots of the sets of full swings had another result or another cause on Linux than on Windows (reading (b) 2228 on Linux, 2226 on Windows). Compare these tables with the Linux run of analysis 0.6.0 (vision-design.md section 12.5.2), not with the tables of before.",
+ "jobs": 2,
+ "note": "The sessions were rendered on Linux (a cloud computer) from the seeds of the benchmark. The render differs between the platforms in some pixels: compare these tables only with a run of the same computer (vision-design.md section 12.5.2). Detector 1.10.0 (issue #327): on this computer no field of shots.csv differs from the run of the main branch before it (detector 1.9.0, analysis 0.11.0).",
  "part": "full",
  "platform": "Linux x86_64, Python 3.13.18",
  "profiles": [
@@ -103,17 +103,17 @@
   }
  },
  "time_s": {
-  "analysis": 3255.4,
-  "render": 7054.0,
+  "analysis": 3177.9,
+  "render": 7604.0,
   "render_in_run": 0.0,
-  "wall": 1104.9
+  "wall": 1600.7
  },
  "versions": [
   {
-   "analysis_version": "0.7.0",
+   "analysis_version": "0.12.0",
    "detector": "classic",
-   "detector_version": "1.6.0",
-   "settings_version": "0.8.0",
+   "detector_version": "1.10.0",
+   "settings_version": "0.10.0",
    "shots": 3000
   }
  ]
