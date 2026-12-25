@@ -331,7 +331,7 @@ def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConn
         if connection is None:
             return 0
         options = apply_connection(options, connection)
-        # The first lines of the log have the options before the page: this line gives the selection.
+        # The first lines of the log have the options before the page: here is the selection.
         log.info(
             "The connection of the start page: controller %s, camera mode %s",
             connection.controller,
