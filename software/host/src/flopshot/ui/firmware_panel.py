@@ -472,7 +472,7 @@ class FirmwareUpdateControl(QObject):
 
     def _on_link_status(self, status: Any) -> None:
         """A ``LinkStatus``: look up the USB identity of the port once when the state becomes
-        PORT OPEN (``port_lookup`` opens no port)."""
+        PORT OPEN or NO ANSWER (``port_lookup`` opens no port)."""
         port = getattr(status, "port", None)
         running = self.session_state == "running"
         if not fv.port_open(running, status):
