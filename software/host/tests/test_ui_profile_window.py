@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from integration_rig import crash, session_folder, shoot, start_app
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -20,6 +21,7 @@ from ui_rig import UiRig, process_events
 from flopshot.cameras.test_layer import EXPOSURE_UNIT
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.app import SessionParams
 from flopshot.core.core import setting_ranges
 from flopshot.runner.simulate import SimSetup, make_sim_setup
 from flopshot.sim import settings as cfg
@@ -436,6 +438,28 @@ def test_the_window_of_the_session_start_does_not_take_the_keys(rig: UiRig) -> N
     assert pr.active_name(rig.store) == "Unit 1"
 
 
+def test_the_window_does_not_take_the_keys_when_no_window_is_active_yet(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start-session window is just closed, and the main window is not active yet: the
+    window of the profile became the active one, and it got the key R."""
+    store_profile(rig, flash_count=4)
+
+    class NoActiveWindow:
+        activeWindow = staticmethod(lambda: None)  # noqa: N815 (Qt name)
+        applicationState = staticmethod(QApplication.applicationState)  # noqa: N815 (Qt name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pw, "QApplication", NoActiveWindow)
+        start(rig, settings())
+    window = shown(rig)
+    assert window is not None
+    for _ in range(10):
+        process_events()
+        QTest.qWait(20)
+    assert QApplication.activeWindow() is rig.window
+
+
 def test_the_confirmation_names_the_profile(rig: UiRig, questions: list[str]) -> None:
     store_profile(rig, flash_count=4)
     start(rig, settings())
@@ -663,6 +687,100 @@ def test_the_defaults_with_the_simulated_controller(
     control.window.apply_button.click()
     app.wait(lambda: app.ctl.settings == cfg.default_settings(), what="defaults")
     assert pr.profile_names(app.store) == []
+
+
+@pytest.mark.parametrize("same", [False, True])
+def test_a_continued_session_compares_the_profile_too(
+    tmp_path: Path, arm_sim_setup: SimSetup, questions: list[str], same: bool
+) -> None:
+    """Issue #428: the core compares the controller with the earlier part of the session, and
+    the control compares it with the active profile. The two messages are true together, and no
+    value goes without the confirmation. ``same``: the controller has the profile values."""
+    sim = arm_sim_setup
+    sim.server.controller.settings.update(flash_count=4, lockout_ms=700)
+    first, events = start_app(tmp_path, sim)
+    sim.server.controller.test_ready()
+    shoot(first, events, [1])
+    crash(first)
+    sim.server.restart()  # the default settings
+    folder = session_folder(tmp_path)
+    app = EndToEnd(tmp_path, sim)
+    try:
+        wanted = {"flash_count": 8 if same else 4}
+        pr.save_profile(app.store, UnitProfile("Unit 1", wanted))
+        pr.set_active(app.store, "Unit 1")
+        params = SessionParams("again", tmp_path, continue_folder=folder)
+        assert app.window.start_with(params, app.window.prefs)
+        app.folder = folder
+
+        def told(part: str) -> list[str]:
+            return [m for m in app.window.messages.entries() if part in m]
+
+        control = app.window.profiles
+        app.wait(lambda: bool(told("earlier part of this session")), what="the core compares")
+        app.wait(lambda: "controller" not in control._to_compare and control.values, what="it")
+        (core,) = told("earlier part of this session")
+        assert "flash_count 4 -> 8" in core and "The app did not change them" in core
+        if same:
+            assert told("The controller has the values of the unit profile 'Unit 1'")
+            assert control.window is None
+        else:
+            assert told("1 difference between the unit profile 'Unit 1' and the present values")
+            assert control.window is not None and control.window.isVisible()
+            assert [r[:3] for r in rows(control.window)["STROBE"]] == [("flash_count", "8", "4")]
+        app.settle(0.3)
+        assert app.ctl.settings["flash_count"] == 8 and app.ctl.settings["lockout_ms"] == 500
+        if not same:
+            app.wait(lambda: control.refusal() == "", what="the stop is confirmed")
+            assert control.window is not None
+            control.window.apply_button.click()
+            app.wait(lambda: app.ctl.settings["flash_count"] == 4, what="the value")
+            assert app.ctl.settings["lockout_ms"] == 500  # only the profile, not the earlier part
+        end_session(app)
+    finally:
+        app.close()
+
+
+def test_the_profile_window_and_the_reference_panel(rig: UiRig, questions: list[str]) -> None:
+    """Capture mode (issue #140): the two do not take the keys of each other, and the profile
+    operates in the two modes."""
+    store_profile(rig, flash_count=4)
+    start(rig, settings())
+    window, panel = shown(rig), rig.window.reference_panel
+    assert window is not None and rig.window.capture_mode
+    rig.window.last_number = 1
+    rig.window.profile_action.trigger()
+    process_events()
+    assert QApplication.focusWidget() is window.tree
+    QTest.keyClick(window.tree, Qt.Key.Key_D)
+    process_events()
+    assert panel.isHidden()  # the key of the profile window does not open the panel
+    rig.window.open_reference_panel()
+    process_events()
+    assert not panel.isHidden() and window.isVisible()
+    field = panel.fields.edits["ball_speed"]
+    QTest.keyClicks(field, "61")
+    assert field.text() == "61" and commands(rig, cmd.ApplySettings) == []
+    rig.emit(settings(flash_count=5))  # the window shows new values: the typed text stays
+    assert field.text() == "61" and rows(window)["STROBE"][0][:3] == ("flash_count", "5", "4")
+    window.apply_button.click()
+    assert len(commands(rig, cmd.ApplySettings)) == 1 and field.text() == "61"
+
+
+@pytest.mark.parametrize("mode", ["capture", "opengolfsim"])
+def test_the_profile_operates_in_each_mode(
+    sim_app: EndToEnd, questions: list[str], mode: str
+) -> None:
+    app, control = sim_app, sim_app.window.profiles
+    pr.save_profile(app.store, UnitProfile("Unit 1", {"flash_count": 4}))
+    pr.set_active(app.store, "Unit 1")
+    app.start_from_the_dialog()
+    app.window.on_mode_selected(mode)
+    app.wait(lambda: app.proxy.mode == mode, what="the mode")
+    app.wait(lambda: len(control.differences()) == 1, what="the difference")
+    assert control.window is not None
+    control.window.apply_button.click()
+    app.wait(lambda: app.ctl.settings["flash_count"] == 4, what="the value")
 
 
 def test_an_armed_controller_gets_no_set(

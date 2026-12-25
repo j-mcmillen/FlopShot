@@ -536,6 +536,11 @@ class ProfileControl(QObject):
             window.activateWindow()
             return
         before = QApplication.activeWindow()
+        active = QApplication.applicationState() == Qt.ApplicationState.ApplicationActive
+        if active and (before is None or not before.isVisible()):
+            # The start-session window is just closed, and the main window is not active yet.
+            # When the user is in another app, no window of this app takes the keys.
+            before = self._parent.window()
         window.show()
         if before is not None and before is not window:
             # For a platform that does not use the attribute. No effect if it is still active.

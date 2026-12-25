@@ -130,6 +130,43 @@ def test_continue_after_a_restart_of_the_controller(tmp_path: Path, sim_setup: S
     assert [read_shot(r.path).controller.boot for r in read_session(folder).records] == [1, 2]
 
 
+def test_a_restart_in_a_continued_session_sends_the_present_values(
+    tmp_path: Path, sim_setup: SimSetup
+) -> None:
+    """The settings of the earlier part (issue #428) are only compared: the app never sends
+    them. After values were applied (a unit profile, issue #427), a restart of the controller
+    gets the values that the session has then."""
+    ctl = sim_setup.server.controller
+    ctl.settings.update(flash_count=4, lockout_ms=700)
+    app, events = start_app(tmp_path, sim_setup)
+    ctl.test_ready()
+    shoot(app, events, [1])
+    crash(app)
+    sim_setup.server.restart()  # the default settings: 8 flashes, 500 ms
+    n = len(ctl.lines_received)
+    app, events = continue_app(session_folder(tmp_path), sim_setup)
+    (warning,) = events.wait(out.Message, pred=lambda e: "earlier part of this session" in e.text)
+    assert "flash_count 4 -> 8" in warning.text and "lockout_ms 700 -> 500" in warning.text
+    events.wait(out.ArmState, pred=lambda e: e.state == "idle" and not e.unconfirmed)
+
+    def sets() -> list[str]:
+        return [x[x.index("set ") :] for x in ctl.lines_received[n:] if "set " in x]
+
+    assert sets() == [] and ctl.settings["flash_count"] == 8
+    app.command(cmd.ApplySettings({"flash_count": 6, "mic_wait_ms": 60}))
+    (answer,) = events.wait(out.SettingsApplied)
+    assert answer.ok and sorted(sets()) == ["set flash_count 6", "set mic_wait_ms 60"]
+
+    n = len(ctl.lines_received)
+    sim_setup.server.restart()
+    events.wait(out.Message, pred=lambda e: "mic_wait_ms: 50 -> 60 (session value)" in e.text)
+    assert sorted(sets()) == ["set flash_count 6", "set mic_wait_ms 60"]
+    assert (ctl.settings["flash_count"], ctl.settings["lockout_ms"]) == (6, 500)
+    # The comparison with the earlier part is one time, at the start.
+    assert len(events.of(out.Message, lambda e: "earlier part of this session" in e.text)) == 1
+    app.end()
+
+
 def test_continue_keeps_the_data_of_a_camera_that_does_not_connect(
     tmp_path: Path, sim_setup: SimSetup
 ) -> None:
