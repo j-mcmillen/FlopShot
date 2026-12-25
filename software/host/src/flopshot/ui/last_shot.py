@@ -2,8 +2,8 @@
 
 The verdict is large and has a colour: green for pass, red for fail, orange for a
 missed-shot record. The verdict bar also shows the record number, the trigger source, the
-time, the labels and the reports. During a missed-shot transfer it shows the progress
-("Missed shot: receiving data").
+time, the labels, the reports and the send state of the OpenGolfSim output (issue #425).
+During a missed-shot transfer it shows the progress ("Missed shot: receiving data").
 """
 
 from __future__ import annotations
@@ -25,12 +25,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot.output.sendstate import RecordSendState
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
-from flopshot.ui.history import RecordSummary
+from flopshot.ui.history import RecordSummary, send_detail, send_text
 from flopshot.ui.images import ImageView
 
 TRIGGER_TEXT = {"radar": "radar trigger", "mic": "mic trigger", "manual": "manual trigger"}
+
+SEND_COLOURS = {
+    RecordSendState.PENDING: style.MUTED,
+    RecordSendState.SENT: style.OK,
+    RecordSendState.NOT_SENT: style.WARNING,
+}
 
 
 def dump_progress_text(progress: Any) -> tuple[str, int, int]:
@@ -72,6 +79,9 @@ class VerdictBar(QFrame):
         # lines high (the main window fits a 1366 x 768 screen).
         second = QHBoxLayout()
         second.addWidget(self.labels_label, 1)
+        self.send_label = ElidedLabel(min_text="OpenGolfSim")
+        style.set_font(self.send_label, 13, bold=True)
+        second.addWidget(self.send_label)
         second.addWidget(self.activity_label)
         middle.addLayout(second)
         layout.addLayout(middle, 1)
@@ -96,6 +106,7 @@ class VerdictBar(QFrame):
         self.verdict_label.setStyleSheet(style.badge_css(style.NEUTRAL))
         self.info_label.setText("No record yet")
         self.labels_label.setText("")
+        self.show_send(None)
         self.activity_label.setText("")
         self.clear_dump()
 
@@ -118,6 +129,17 @@ class VerdictBar(QFrame):
             info.append(f"(F, B, L, N change the last record #{last_number:04d})")
         self.info_label.setText("   ".join(info))
         self.show_labels(summary)
+        self.show_send(summary)
+
+    def show_send(self, summary: RecordSummary | None) -> None:
+        """The send state of the record in the OpenGolfSim output. A record without one (the
+        output is off) shows nothing."""
+        send = None if summary is None else summary.send
+        self.send_label.setText(send_text(send))
+        self.send_label.setToolTip(send_detail(send))
+        if send is not None:
+            self.send_label.setStyleSheet(f"color: {SEND_COLOURS[send.state]};")
+        self.send_label.setVisible(send is not None)
 
     def show_labels(self, summary: RecordSummary) -> None:
         parts = [

@@ -14,11 +14,17 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
+from flopshot.output.sendstate import RecordSend, RecordSendState
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.tee_settings import false_trigger_is_auto, tee_detail, tee_of, tee_text
 
 HISTORY_LENGTH = 10
+
+#: The mark of a record that did not go to OpenGolfSim, in the history strip (issue #425).
+NOT_SENT_MARK = "no OGS"
+#: The reason for a record with no outcome of its send when the session ended.
+NO_OUTCOME_REASON = "no outcome before the end of the session"
 
 
 def local_time_text(utc_text: str | None) -> str:
@@ -30,6 +36,19 @@ def local_time_text(utc_text: str | None) -> str:
     except ValueError:
         return ""
     return moment.astimezone().strftime("%H:%M:%S")
+
+
+def send_text(send: RecordSend | None) -> str:
+    """``OpenGolfSim: sent``, ``OpenGolfSim: not sent: <reason>``, or ``""`` for a record
+    without a send state (the output is off)."""
+    return "" if send is None else f"OpenGolfSim: {send.text}"
+
+
+def send_detail(send: RecordSend | None) -> str:
+    """The tooltip of the send state: the text and one line for each note."""
+    if send is None:
+        return ""
+    return "\n".join([send_text(send), *(f"Note: {note}" for note in send.notes)])
 
 
 def failed_check_text(name: str) -> str:
@@ -62,6 +81,8 @@ class RecordSummary:
     #: The result of the ball-gone check (``tee`` object of the record), or "".
     tee_text: str = ""
     tee_detail: str = ""
+    #: The send state of the record in the OpenGolfSim output (issue #425), or None.
+    send: RecordSend | None = None
 
     @classmethod
     def from_completed(cls, event: Any) -> RecordSummary:
@@ -125,6 +146,13 @@ class RecordSummary:
             return style.MISSED
         return style.PASS if self.verdict == "pass" else style.FAIL
 
+    @property
+    def not_sent(self) -> bool:
+        """The shot did not go to OpenGolfSim. (A missed-shot record is never sent: False.)"""
+        if self.send is None or self.kind == "missed":
+            return False
+        return self.send.state is RecordSendState.NOT_SENT
+
     def strip_text(self) -> str:
         """``#0042 PASS 7i``, ``#0041 FAIL no frame_b``, ``#0040 MISSED``."""
         parts = [f"#{self.number:04d}", self.verdict_text]
@@ -136,6 +164,8 @@ class RecordSummary:
             parts.append("FT auto" if self.false_trigger_auto else "FT")
         if self.bad_capture:
             parts.append("BAD")
+        if self.not_sent:
+            parts.append(NOT_SENT_MARK)
         return " ".join(parts)
 
 
@@ -165,6 +195,16 @@ class HistoryStrip(QFrame):
         for index, summary in enumerate(self.summaries):
             if summary.number == number:
                 self.summaries[index] = summary.with_labels(labels, pending)
+                self._rebuild()
+                return self.summaries[index]
+        return None
+
+    def set_send(self, number: int, send: RecordSend) -> RecordSummary | None:
+        """The send state of a record (issue #425). Returns the new summary, or None when the
+        record is not in the history or its state did not change."""
+        for index, summary in enumerate(self.summaries):
+            if summary.number == number and summary.send != send:
+                self.summaries[index] = replace(summary, send=send)
                 self._rebuild()
                 return self.summaries[index]
         return None
@@ -203,9 +243,11 @@ class HistoryStrip(QFrame):
             # tooltip gives the record, the colour gives the verdict).
             button = ElidedButton(summary.strip_text() + (" *" if summary.pending else ""))
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            # Orange letters: not sent to OpenGolfSim (a narrow entry cuts the mark).
+            letters = f" color: {style.WARNING};" if summary.not_sent else ""
             button.setStyleSheet(
                 f"QPushButton {{ border-left: 6px solid {summary.colour}; padding: 4px 8px; "
-                "text-align: left; }"
+                f"text-align: left;{letters} }}"
             )
             tip = f"Record {summary.number}: {summary.verdict_text} {summary.time_text}"
             if summary.failed:
@@ -214,6 +256,8 @@ class HistoryStrip(QFrame):
                 tip += f"\n{summary.tee_text}"
             if summary.false_trigger_auto:
                 tip += "\nFalse trigger: reported by the app (ball still on the tee)"
+            if summary.send is not None:
+                tip += f"\n{send_detail(summary.send)}"
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, n=summary.number: self.selected.emit(n))
             self._layout.insertWidget(index, button)
