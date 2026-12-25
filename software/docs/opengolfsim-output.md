@@ -138,12 +138,14 @@ The first plugin does not:
 The command `flopshot-opengolfsim-send` sends the analysis results of a recorded session to OpenGolfSim. It is an explicit action of the user. It is not the live output: the live output of the app sends only `analysis.json` with `origin` `"live"` (section 4 and [shot-record-format.md §12.9](shot-record-format.md)), and the command does not change that rule. The command uses the rule of the values and the transport of this document: `decide_shot` (section 4.1, with the options of section 8.2) and `OpenGolfSimOutput.send_now`. The code is `flopshot.output.session_send`.
 
     flopshot-opengolfsim-send <session folder> [--records 3-10] [--host 127.0.0.1] [--port 3111]
-                              [--timeout 2] [--gap 5] [--analyse] [--dry-run] [--allow-estimated]
-                              [--missing-hla-as-zero] [--spin-if-none RPM]
+                              [--timeout 2] [--gap 5] [--analyse] [--dry-run] [--again]
+                              [--allow-estimated] [--missing-hla-as-zero] [--spin-if-none RPM]
 
 For each shot record, the command reads the best result of the record: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md); the code is `flopshot.storage.results.best_result`). A file that cannot be read, a file of a later `format_version` and a file whose `analysis_version` is not a version number do not count: the next file then counts, and the line of the record names each file that does not count. A result that the rule of the values refuses (for example `"failed"`) counts: the command does not send an older result in its place. The command sends one shot line for each record, on one connection for each shot.
 
-**Each run sends each selected shot again.** The command keeps no record of what it sent. Two runs on the same records give each shot two times in OpenGolfSim. Use `--records` to send only the shots that are not in OpenGolfSim.
+**The command skips a shot that the app sent before.** The app writes an event for each send (section 12.1). If a record has an event with the outcome `"sent"`, the command does not send the record. Its line is `record 0003: skipped: sent to OpenGolfSim on <utc> (use --again to send it again)`. With the option `--again` the command sends these records too, and OpenGolfSim then has the shots two times. An event with another outcome does not skip the record, also not the kind `"failed"` (the shot is possibly in OpenGolfSim): look in OpenGolfSim (`RECENT SHOTS`) before you send such a session.
+
+**The limit: the command writes no event for its own sends.** Only the app writes the events, because the app can have the session open and the command does not take the session lock. Thus two runs of the command on records that the app did not send give each shot two times in OpenGolfSim. Use `--records` to send only the shots that are not in OpenGolfSim.
 
 ### 8.1 The gates of sections 4 and 7 for a recorded session
 
@@ -179,14 +181,15 @@ A value with the status `"measured"` or `"estimated"` must be a finite number (n
 
 - `--analyse` first does the analysis with the code of `flopshot-analyse` for each selected shot record that has no result. That analysis takes the session lock and writes the result files (and the lock file `session.lock`). If an app has the session open and a selected record needs the analysis, the command stops with the exit status 3 and sends nothing. If each selected shot record has a result, `--analyse` does nothing, and the command does not take the lock.
 - Without `--analyse` the command only reads. It does not take the session lock and it changes no file of the session.
-- `--dry-run` prints each shot line that the command would send, and opens no connection.
+- `--dry-run` prints each shot line that the command would send, and opens no connection. It also shows the skipped records.
+- The skip comes after the records that are never sent (section 8.1) and before the rule of the values (section 8.2). `--analyse` does no analysis for a skipped record.
 - `--gap SECONDS` (default 5, 0 to 60): the wait between two sent shots. No wait after the last shot and none with `--dry-run`. Section 2 tells that two messages in one read buffer give an error; the command uses one connection for each shot, but OpenGolfSim very probably also cannot play several shots that arrive together. **The right gap is not measured on OpenGolfSim yet.**
 - If the connection fails (refused, timed out), the command does not try the next records. An answer of OpenGolfSim that refuses one shot (`Code` or `status` 400 or more) does not stop the next records.
 - If OpenGolfSim received the shot but its answer is not understood (not JSON, not an object, too long), the line says that the shot was delivered and the answer was not understood. The shot can be in OpenGolfSim: look in OpenGolfSim (`RECENT SHOTS`) before you send that record again. The exit status is 1. The next records follow.
 - An error in the handling of one record gives a "not sent" line for that record. The next records and the summary follow.
-- The output has one line for each record: the file, the origin, each value with its unit and its status, and the answer of OpenGolfSim; or the reason why the record is not sent. Then a summary. The summary names at most 5 selected record numbers that are not in the session, then their count.
+- The output has one line for each record: the file, the origin, each value with its unit and its status, and the answer of OpenGolfSim; or the reason why the record is not sent. Then a summary. The summary tells the number of the skipped records, if there are any. It names at most 5 selected record numbers that are not in the session, then their count.
 
-Exit status: 0 when each selected shot record was sent (with `--dry-run`: would be sent); 1 when a selected shot record was not sent, a send failed, a shot was delivered with an answer that is not understood, or a selected record number is not in the session; 2 for a bad argument; 3 when the session cannot be used. The records that are never sent (missed shot, false trigger, bad capture, a trigger that is not a shot trigger) do not change the exit status.
+Exit status: 0 when each selected shot record was sent (with `--dry-run`: would be sent); 1 when a selected shot record was not sent, a send failed, a shot was delivered with an answer that is not understood, or a selected record number is not in the session; 2 for a bad argument; 3 when the session cannot be used. The records that are never sent (missed shot, false trigger, bad capture, a trigger that is not a shot trigger) and the skipped records do not change the exit status.
 
 From a synthetic session to OpenGolfSim in three commands (the host README gives the details):
 
@@ -218,7 +221,16 @@ Not written yet (part 1 of issue #425).
 
 ### 12.1 The event of a send
 
-Not written yet (part 3 of issue #425).
+The app writes the event `opengolfsim_send` into `events.jsonl` of the session. [shot-record-format.md §6.2](shot-record-format.md) gives its fields: the record, the outcome, the reason, the answer of OpenGolfSim, the values in the units of OpenGolfSim, and the address.
+
+- The app writes one event for each attempt, when the attempt has its outcome. A shot that waits in the queue has no event yet. At the session end, each shot gets its outcome and its event before the app closes the session.
+- An attempt that sent nothing also gives an event: for example no connection, a full queue, or a record that the gate or the rule of the values refused (`kind` `"refused_by_rule"`).
+- "Send the last shot again" (section 12.2) gives a new event with the next number in `attempt` and with `again` `true`. The earlier event stays.
+- The quiet reasons give no event, because the user gets no message for them: a missed-shot record, a false trigger, a bad capture, a manual trigger.
+- The test shot gives an event with `record` `null`.
+- The command `flopshot-opengolfsim-send` writes no event. It reads the events to skip the shots that were sent (section 8).
+
+`EventLog.opengolfsim_send` writes the event. `flopshot.output.sendlog` reads the events: `sent_records` gives the last event with the outcome `"sent"` for each record number.
 
 ### 12.2 Send the last shot again
 

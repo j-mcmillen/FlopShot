@@ -715,6 +715,28 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `controller` | The link connected, disconnected, or found a restart. Fields: `event` (`"connect"`, `"disconnect"`, `"restart"`), `boot` (the restart count), `hello` (the `hello` record, or `null`). |
 | `error` | An error. Fields: `source`, `text`. The source `"storage"` is the storage writer: a record or a file that it could not write, a problem in the data of a record (section 3), or a rename that Windows refused. |
 | `calibration` | The app completed a calibration record (section 6.5). Fields: `calibration_number`, `status`. The field `recovered` (`true`) as for `record`. |
+| `opengolfsim_send` | One attempt to send a shot to OpenGolfSim ended (issue #425). Fields: the table below. |
+
+The fields of `opengolfsim_send`. The app writes one event for each attempt, also for an attempt that sent nothing. [OpenGolfSim shot output](opengolfsim-output.md), section 12.1, tells when. The code that reads these events is `flopshot.output.sendlog`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `record` | number or `null` | The record number. `null` for the test shot. |
+| `outcome` | text | `"sent"`: the shot line went out and OpenGolfSim did not refuse it. `"not_sent"`: each other outcome. |
+| `kind` | text | The kind of the outcome. `"sent"`; `"refused"` (OpenGolfSim refused the shot); `"failed"` (a fault during or after the write, or an answer that is not understood: the shot is possibly in OpenGolfSim); `"not_sent"` (for example no connection); `"closed"` (the output closed before the send); `"dropped"` (the queue was full); `"refused_by_rule"` (the gate or the rule of the values refused the record: no shot was given to the output). |
+| `attempt` | number | The number of the attempt for this record, from 1. |
+| `again` | boolean | `true` if the user sent the shot again (`attempt` is 2 or more). |
+| `reason` | text | Why the shot was not sent. Empty for `"sent"`. |
+| `answer` | text | The answer of OpenGolfSim to a sent shot. Empty if it gave no answer. |
+| `notes` | list of texts | The notes of the shot, for example about an estimated value. |
+| `values` | object or `null` | The values for OpenGolfSim, in its units (below). `null` if no shot was made from the record. |
+| `unit` | text | The value of `unit` in the message to OpenGolfSim: `"imperial"`. |
+| `file` | text or `null` | The analysis result file that gave the values (`"analysis.json"`). `null` for the test shot, and if the values do not come from a file. |
+| `origin` | text | `"live"`: the output of the app. |
+| `host`, `port` | text, number | The address of OpenGolfSim. |
+| `played` | boolean | `true` if the session has the synthetic mark (section 6.1). |
+
+The keys of `values` are the keys of the message to OpenGolfSim: `ballSpeed` (mph), `verticalLaunchAngle` (degrees), `horizontalLaunchAngle` (degrees), `spinSpeed` (RPM) and `spinAxis` (degrees).
 
 ### 6.3 link.log
 
@@ -960,6 +982,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Join step of pull request #202. New optional field `reference_geometry` of the session calibration result; new optional fields `reasons` and `region_by_cam` of `movement.json` (section 6.5). Without a fixture definition the app writes a calibration record and a failed result (`no_fixture_definition`, section 6.5). A value of `session_calibration_state` that is not valid starts the state (section 6.1). A movement check of an earlier reference writes no `movement.json` (section 6.5). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarification, no change of the data (issue #252): the check of the fields refuses a `"measured"` ball speed, VLA or HLA of a result from one camera for `analysis_version` 0.4.0 or later; for an older version it refuses only the HLA, as before (section 12.8). No change of `format_version` (section 10) or of the `format_version` of the analysis result. |
 | 1 | 2026-12 | Marked balls (issue #135). New values `"marked"` and `"radar-marked"` of `ball` in `labels.json` (section 5.2) and of the optional `notes.ball` in `session.json` (section 6.1). The rule for a new value of a field with a list of values (section 10). No change of `format_version` (section 10): an app before this change reads the new values as text and keeps them on the disk, but its shot browser shows a wrong ball type for such a record: the value of the record that it showed before (or `-`). |
+| 1 | 2026-12 | The record of a send to OpenGolfSim (issue #425). New event type `opengolfsim_send` (section 6.2). The command `flopshot-opengolfsim-send` skips the shots that have this event with the outcome `"sent"` (section 12.9). A session without these events stays correct, and a reader that does not know the type ignores the event. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1016,7 +1039,7 @@ Which file to read:
 
 | Purpose | File |
 | --- | --- |
-| The result that the OpenGolfSim output used | `analysis.json` with `origin` `"live"` (section 12.9). The command `flopshot-opengolfsim-send` keeps no record of what it sent: no file tells which result it sent, or when. |
+| The result that the OpenGolfSim output used | `analysis.json` with `origin` `"live"` (section 12.9). The events `opengolfsim_send` of `events.jsonl` (section 6.2) tell which shots the app sent, when, and with which values. The command `flopshot-opengolfsim-send` keeps no record of its own sends: no file tells which result it sent, or when. |
 | The best shot data of the record | The analysis result with the highest `analysis_version` (compared as version numbers), then the highest `run` (`flopshot.storage.results.best_result`; a file whose `analysis_version` is not a version number does not count) |
 | A comparison of the runs | All analysis result files, in the sequence of `run` |
 
@@ -1259,7 +1282,7 @@ The OpenGolfSim output (issue #59) sends the shot data of an analysis result to 
 - No program changes or deletes that file (section 12.2). Thus the result that went to OpenGolfSim stays.
 - The file gives the value status of each value. The output decides what it sends for each status.
 
-The record of a send (which file, the values that the output sent, the answer of OpenGolfSim) is the work of issue #59. [The vision frames](vision-frames.md), section 10.1, give the relation of each shot data key to its OpenGolfSim field: the unit conversion (a speed in m/s divided by 0.44704 gives mph) and the signs.
+The record of a send is the event `opengolfsim_send` of `events.jsonl` (section 6.2): the file, the values that the output sent and the answer of OpenGolfSim. The app writes one event for each attempt of the live output. The command `flopshot-opengolfsim-send` reads these events and skips the shots that were sent, but it writes no event for its own sends. [The vision frames](vision-frames.md), section 10.1, give the relation of each shot data key to its OpenGolfSim field: the unit conversion (a speed in m/s divided by 0.44704 gives mph) and the signs.
 
 ### 12.10 Data set index
 

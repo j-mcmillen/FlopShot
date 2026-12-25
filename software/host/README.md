@@ -1103,7 +1103,7 @@ The protocol and current spin assumptions are in [OpenGolfSim shot output](../do
 ## Send a recorded session to OpenGolfSim (flopshot-opengolfsim-send)
 
     uv run flopshot-opengolfsim-send <session folder> [--records 3-10] [--host 127.0.0.1] [--port 3111]
-                                     [--timeout 2] [--gap 5] [--analyse] [--dry-run]
+                                     [--timeout 2] [--gap 5] [--analyse] [--dry-run] [--again]
                                      [--allow-estimated] [--missing-hla-as-zero] [--spin-if-none RPM]
 
 The command sends the current analysis result of each shot record of a recorded session to OpenGolfSim. This is an explicit action of the user. It is not the live output of the app, which sends only `analysis.json` with the origin `live`. The rules are in [OpenGolfSim shot output](../docs/opengolfsim-output.md), section 8. `python -m flopshot.output.session_send` is the same command.
@@ -1117,15 +1117,16 @@ The command sends the current analysis result of each shot record of a recorded 
 | `--gap SECONDS` | The wait between two sent shots, 0 to 60. Default: 5. No wait after the last shot and none with `--dry-run`. OpenGolfSim very probably cannot play shots that arrive together. The right value is not measured on OpenGolfSim yet. |
 | `--analyse` | First do the analysis (the code of `flopshot-analyse`) for each selected shot record without a result. It takes the session lock and writes result files. |
 | `--dry-run` | Print each shot line that the command would send. Open no connection. |
+| `--again` | Also send the shots that the app sent before. Default: they are skipped. |
 | `--allow-estimated` | Also send an estimated ball speed, VLA and HLA, and a result `partial`. Default: measured only. |
 | `--missing-hla-as-zero` | Send a record without HLA (status `none`) with HLA 0. Default: not sent. |
 | `--spin-if-none RPM` | Send this spin rate (0 to 15000 rpm) for a record without spin rate. Default: not sent. |
 
-**Each run sends each selected shot again.** The command keeps no record of what it sent. If you start it two times on the same records, OpenGolfSim gets each shot two times. Use `--records` to send only the shots that are not in OpenGolfSim.
+**The command skips a shot that the app sent before** (the event `opengolfsim_send` of `events.jsonl` tells it). But the command keeps no record of its own sends. If you start it two times on records that the app did not send, OpenGolfSim gets each shot two times. Use `--records` to send only the shots that are not in OpenGolfSim.
 
 The command never sends a missed-shot record, a record with the label false trigger or bad capture, a record whose trigger is not `radar` or `mic` (a manual trigger, no trigger, an unknown trigger), a failed result, or a result of an unknown origin. A spin axis with the status `none` goes as 0 (pure back spin). Without `--analyse` the command only reads the session.
 
-Exit status: 0 when each selected shot record was sent (or, with `--dry-run`, would be sent); 1 when a shot record was not sent, a send failed, a selected record number is not in the session, or a shot arrived but the answer of OpenGolfSim was not understood (then the line says: look in OpenGolfSim before you send it again); 2 for a bad argument; 3 when the session cannot be used.
+Exit status: 0 when each selected shot record was sent (or, with `--dry-run`, would be sent) or was skipped because the app sent it before; 1 when a shot record was not sent, a send failed, a selected record number is not in the session, or a shot arrived but the answer of OpenGolfSim was not understood (then the line says: look in OpenGolfSim before you send it again); 2 for a bad argument; 3 when the session cannot be used.
 
 ### From a synthetic session to OpenGolfSim
 
