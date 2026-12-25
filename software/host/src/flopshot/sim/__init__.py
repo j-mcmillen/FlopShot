@@ -1,7 +1,8 @@
 """Simulated controller (issue #25).
 
 THE SIMULATOR IS NOT THE FIRMWARE. It follows software/docs/controller-link.md (protocol
-version 2, section 7) as written. It does not prove that the firmware behaves the same.
+version 5; older versions with ``proto``) as written. It does not prove that the firmware
+behaves the same.
 A test that passes against the simulator must be done again with the controller board.
 
 This package must not import Qt.
