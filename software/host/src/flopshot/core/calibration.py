@@ -283,7 +283,7 @@ class CalibrationManager:
         self._move_in_flight = False
         #: The session calibration that waits for calibration frames (protocol 6), or None.
         self._run: _FrameRun | None = None
-        self._frames_shown = True  # the field calibration_frames of the last event
+        self._text = ""  # the text of the last event
         self._last_move_check_ns = 0
         self._load_initial_camera_calibration()
         self._restore_session_calibration()
@@ -386,7 +386,7 @@ class CalibrationManager:
         sc = self.session_calibration
         result = self.camera_result
         cid = None if result is None else result.calibration_id
-        self._frames_shown = self._calibration_frames()
+        self._text = text
         self.core.emit(
             out.CalibrationStatusEvent(
                 t_ns=self.core.clock.now_ns(),
@@ -406,7 +406,9 @@ class CalibrationManager:
                 camera_problem=self.camera_error or self.camera_problem or "",
                 aim_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 0], (1, 0, 0)),
                 level_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 2], (0, -1, 0)),
-                calibration_frames=self._frames_shown,
+                calibration_frames=None
+                if self.core.hello is None
+                else self.core.arm.has_calibration_frames,
             )
         )
 
@@ -1178,15 +1180,10 @@ class CalibrationManager:
         return CameraRecord(status, self._device(camera), records, error)
 
     def on_controller(self) -> None:
-        """The controller is ready, restarted or lost: the calibration frames of a lost
-        controller end, and the window gets the instruction for its firmware."""
+        """The link is ready or lost, or the controller restarted: calibration frames that run
+        end, and the window gets an event for the instruction of this firmware."""
         self.poll()
-        if self._frames_shown != self._calibration_frames():
-            self.publish()
-
-    def _calibration_frames(self) -> bool:
-        """The field of the event: False only for a controller that is known to be older."""
-        return self.core.hello is None or self.core.arm.has_calibration_frames
+        self.publish(self._text)  # the last message stays
 
     def mark_record(self, record: Any) -> None:
         """Issue #76 (review F12 of #202): a shot or missed-shot record gets the field

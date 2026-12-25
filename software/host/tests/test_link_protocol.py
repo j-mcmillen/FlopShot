@@ -12,6 +12,8 @@ from flopshot.link.linklog import read_link_log
 from flopshot.link.protocol import (
     KNOWN_PROTOCOLS,
     Ack,
+    Cal,
+    CalFrame,
     ConsoleText,
     Dump,
     DumpDet,
@@ -179,14 +181,32 @@ def test_v4_microphone_blank_fields() -> None:
 
 
 def test_v6_calibration_records_are_kept() -> None:
-    # Controller link 11 (issue #132): no typed class, all the fields stay in raw.
+    # Controller link 11.4 (issue #132): typed classes, all the fields stay in raw.
     assert 6 in KNOWN_PROTOCOLS
-    for line in (
+    lines = (
+        '@{"t":"cal","ev":"start","cal":1,"frames":8,"start_us":5,"period_us":255000,'
+        '"flash":{"count":8,"width_us":40,"period_us":1500},"used":0,"max":16,"window_s":60}',
         '@{"t":"cal","ev":"end","cal":1,"frames":8,"flashes":64,"complete":true,"reason":null}',
-        '@{"t":"calframe","cal":1,"frame":0,"of":8,"camera_us":123456790,"flash_us":[1,2]}',
-    ):
-        r = parse_line(line)
-        assert isinstance(r, UnknownRecord) and r.raw == json.loads(line[1:])
+        '@{"t":"calframe","cal":1,"frame":0,"of":8,"camera_us":123456790,"shutter_a":'
+        '{"open_us":3},"shutter_b":null,"flash_us":[1,2],"flash_error":null,"flash":'
+        '{"count":2},"camera_sync":"strobe","flags":{"flashes_in_exposure":true},'
+        '"bank_mv":14480,"bank_t_us":9,"later":1}',
+        '@{"t":"calframe","cal":"x"}',
+    )
+    start, end, frame, bare = (parse_line(line) for line in lines)
+    for r, line in zip((start, end, frame, bare), lines, strict=True):
+        assert isinstance(r, Cal | CalFrame) and r.raw == json.loads(line[1:])
+    assert (start.ev, start.cal, start.frames, start.start_us) == ("start", 1, 8, 5)
+    assert (start.period_us, start.used, start.max, start.window_s) == (255_000, 0, 16, 60)
+    assert start.flash["count"] == 8 and start.flashes is None and start.complete is None
+    assert (end.ev, end.flashes, end.complete, end.reason) == ("end", 64, True, None)
+    assert end.start_us is None and end.flash is None
+    assert (frame.frame, frame.of, frame.camera_us) == (0, 8, 123456790)
+    assert frame.shutter_a == {"open_us": 3} and frame.shutter_b is None
+    assert frame.flash_us == [1, 2] and frame.flash_error is None and frame.flash == {"count": 2}
+    assert frame.flags == {"flashes_in_exposure": True} and frame.camera_sync == "strobe"
+    assert (frame.bank_mv, frame.bank_t_us) == (14480, 9)
+    assert bare.cal is None and bare.flash_us == [] and bare.flags == {} and bare.flash is None
 
 
 def test_unknown_type_and_unknown_fields_are_kept() -> None:

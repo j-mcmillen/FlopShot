@@ -27,6 +27,8 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.storage.fields import FLASH_KEY
+
 #: The protocol versions that this module knows.
 KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6)
 
@@ -420,7 +422,7 @@ def _make_cal(raw: JsonDict) -> Record:
         frames=_int(raw, "frames"),
         start_us=_int(raw, "start_us"),
         period_us=_int(raw, "period_us"),
-        flash=_dict(raw, "flash"),
+        flash=_dict(raw, FLASH_KEY),
         used=_int(raw, "used"),
         max=_int(raw, "max"),
         window_s=_int(raw, "window_s"),
@@ -441,7 +443,7 @@ def _make_calframe(raw: JsonDict) -> Record:
         shutter_b=_dict(raw, "shutter_b"),
         flash_us=_int_list(raw, "flash_us"),
         flash_error=_str(raw, "flash_error"),
-        flash=_dict(raw, "flash"),
+        flash=_dict(raw, FLASH_KEY),
         camera_sync=_str(raw, "camera_sync"),
         flags=_dict(raw, "flags") or {},
         bank_mv=_int(raw, "bank_mv"),
