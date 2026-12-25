@@ -64,7 +64,13 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
   - `spin_speed_rpm = spin_rate_rpm`
   - `spin_axis_deg = spin_axis_deg`
   - `club_speed_mps` is kept on FlopShot's `ShotResult` model and omitted from the OpenGolfSim FUSE payload.
-- **Eligibility**: Only completed `ShotRecord`s that pass required checks and ball-seen checks (`checks.is_real_shot`), are not `manual` triggers (unless configured), and are not marked `false_trigger` or `bad_capture` are sent. Never send `MissedRecord`s or incomplete records.
+- **Eligibility**: Only completed `ShotRecord`s that are not `manual` triggers (unless configured) and are not marked `false_trigger` or `bad_capture` are sent. Never send `MissedRecord`s or incomplete records (a record whose controller record is lost).
+- **The capture checks are not a gate** (owner decision of 24 December 2026, issue #432). The analysis examined the images, and the value status of the result is the gate (section 4.1). The quality flags of the result have their effect through the value status: the analysis applies the best status of each flag before it writes the file ([vision design](vision-design.md), sections 10.1 and 10.3). The verdict of the checks (`checks.verdict`, [capture app design](capture-app-design.md), section 13) stays as it is for the dataset, and `checks.is_real_shot` stays the rule of the automatic arm extension. For example, a shot with one lost `radar` record is sent when the images give a good result. The two checks `ball_seen_a` and `ball_seen_b` have an effect only as one part of the practice swing rule below.
+- **A practice swing is not sent** (owner decision of 25 December 2026, issue #432: "It's only sent if the ball moves; if a swing is detected but the ball doesn't move it is a practice swing."). Two sources tell that the ball did not move:
+  - The practice swing rule of the live output (`practice_swing_reason` of `flopshot.output.integration`). A record is a practice swing when both are true: (a) no camera saw the ball in flight: the capture checks `ball_seen_a` and `ball_seen_b` both do not pass; (b) the result does not show a moved ball with certainty: the quality flag `one_camera` or `few_ball_images` applies to the ball ([shot-record-format.md §12.6](shot-record-format.md)). The analysis can take parts of the club for ball images: such a result has estimated values that the rule of section 4.1 accepts.
+  - The automatic false-trigger report of the tee watcher, when the ball is still on the tee after the shot ("still_there", [capture app design](capture-app-design.md)): a record marked `false_trigger` is not sent.
+- **Details of the practice swing rule.** The rule comes after the rule of the values, thus a refusal for the values keeps its reason. A check that is not in the list `checks.results` did not pass (also when the list is empty). A record without that list has no information about the ball: the rule does not apply to it. A flag whose `keys` have none of `ball_speed_mps`, `vla_deg` and `hla_deg` does not count (`one_camera` of the club points only). A lost radar record alone never stops a shot. An analyzer of the app that gives a `ShotResult` object gives no flags: the rule does not apply to that result. Known limit: `ball_seen_a` and `ball_seen_b` do not find a slow ball ([capture app design](capture-app-design.md), section 13), thus a chip, a pitch or a putt is not sent when its result has one of the two flags.
+- **A failed capture check gives a note**: one note with the names of all the failed checks, in the order of `checks.results`, for example "capture check failed: radar_data". The note names the required checks and the other checks, each one time; an entry whose name is not a text is not named. If no failed check has a name but the verdict is not `"pass"` (a damaged record), the note is "capture verdict: fail" (with the verdict of the record). A check that does not apply to the shot counts too: `detection_before_impact` fails for each shot that the microphone started. The code is `failed_capture_checks` and `capture_check_note` of `flopshot.output.integration`. The note is the last note of the shot (`OpenGolfSimShotOutcome.notes`).
 - **Live `analysis.json` rule**: When reading from disk, send only `analysis.json` with `origin == "live"`, with the rule of the values below.
 
 ### 4.1 Rule of the values (live output)
@@ -83,6 +89,11 @@ The code is `flopshot.output.shotvalues` (`decide_shot`, `ValueRules`). The comm
 - **`spin_if_none`** (the decision of the owner is open). Three choices: `"refuse"`: do not send, the reason is "no spin: select a club"; `"default"`: send `spin_default_rpm` (default `DEFAULT_SPIN_RPM`, 3000 rpm, a guess near the spin of a driver); `"zero"`: send 0. The default is `"refuse"`: the one constant `DEFAULT_SPIN_IF_NONE` sets it.
 - **Plausible ranges.** A shot with a value out of its range is not sent, and the reason names the value: ball speed more than 0 and at most 100 m/s (`MAX_BALL_SPEED_MPS`: more than any golf shot); VLA -10 to 60 degrees (the help pages give 0 to 45; a live test accepted 50); HLA -45 to 45 degrees and spin axis -45 to 45 degrees (the help pages, [vision-frames.md §10.1](vision-frames.md)); spin rate 0 to 15000 rpm (`MAX_SPIN_RPM`). The ranges apply also to a result of an analyzer of the app.
 - **A shot that does not go is visible.** Each shot record that is not sent gives one status text (`OpenGolfSimSnapshot.last_refusal`, the event `OpenGolfSimStatus.last_refusal`) and one message with the reason, for example "OpenGolfSim record 3 not sent: the spin rate is none: no spin: select a club." A missed-shot record, a false trigger, a bad capture and a manual trigger stay quiet (debug log only). A sent shot shows the notes of the rule in its status text, in its message and in `notes`.
+- **The messages with the note of the capture checks** (section 4), if a capture check failed:
+  - a sent shot, after the notes of the rule: "OpenGolfSim record 3: sent: shot echoed; capture check failed: radar_data.";
+  - each "not sent" message of a record that the gate of section 4, the rule of the values or the practice swing rule refuses, after its reason: "OpenGolfSim record 3 not sent: the ball speed is none; capture check failed: ball_seen_a, ball_seen_b." and "OpenGolfSim record 3 not sent: practice swing: the ball did not move (no ball image in camera A or B; analysis flags: one_camera, few_ball_images); capture check failed: ball_seen_a, ball_seen_b."
+
+  The message of a shot that the output took but did not send (the send failed, the queue dropped it, or the output closed) does not have the note, and also not the notes of the rule. The bridge keeps these notes with the shot, but only the outcome of a sent shot (`OpenGolfSimSnapshot.last_sent_shot`) shows them. The message of an analyzer that raises an exception does not have the note.
 
 ## 5. Transport rules
 
@@ -131,7 +142,7 @@ The first plugin does not:
 - measure spin;
 - send club data unless OpenGolfSim confirms a field;
 - replace shot calculation;
-- make a hardware false trigger into a shot;
+- make a hardware false trigger into a shot: a record marked `false_trigger` (by the user or by the tee watcher) and a practice swing (section 4) are not sent;
 - send missed shots or incomplete records.
 
 ## 8. Send a recorded session (`flopshot-opengolfsim-send`)
@@ -156,11 +167,12 @@ Sections 4 and 7 give the gates of the live output. For a recorded session the c
 | Not marked `false_trigger` or `bad_capture` (4, 7) | Applies: never sent. |
 | Not a `manual` trigger, unless configured (4) | Applies, and stricter: a manual trigger in each letter case (`"Manual"`, `"MANUAL"`) is never sent, and no option sends it. |
 | The trigger (not a gate of section 4: the live output sends a record without a trigger or with an unknown trigger word) | Stricter: only the shot triggers `"radar"` and `"mic"` ([shot-record-format.md](shot-record-format.md), section 4) are sent. A record without a trigger or with another trigger word is never sent. The trigger is `trigger` of `shot.json`, else `trigger` of the controller record. |
-| Pass the required checks (`checks.verdict`) and the ball-seen check (`checks.is_real_shot`) (4) | Does not apply. The analysis examined the images, and the value status of the result is the gate. The line of the record shows the failed check as a note. |
-| Never an incomplete record (4, 7) | Does not apply to a record without a controller record: the analysis result decides. A missed-shot record and a `.partial` folder are never sent. |
+| The capture checks are not a gate (4) | The same rule: the analysis examined the images, and the value status of the result is the gate. The line of the record shows the failed checks with the same note, for example "capture check failed: radar_data". |
+| Never an incomplete record (4, 7) | Does not apply to a record without a controller record: the analysis result decides, and the line of the record shows a note. A missed-shot record and a `.partial` folder are never sent. |
 | Only `analysis.json` with `origin` `"live"` (4) | Does not apply. The command sends the best result of section 12.2 with the origin `"live"`, `"replay"` or `"benchmark"`. A result of another origin is not sent. |
 | The rule of the values (4.1; the live output sends estimated values by default) | Applies with the options of this command, strict by default: the table of section 8.2. |
 | Do not make a hardware false trigger into a shot (7) | Applies through the label false trigger and the trigger rule above. |
+| A practice swing is not sent (4) | Does not apply: the command is an explicit action of the user on a recorded session. The line of the record shows the failed checks `ball_seen_a` and `ball_seen_b` in its note. |
 
 ### 8.2 Rule of the values
 
