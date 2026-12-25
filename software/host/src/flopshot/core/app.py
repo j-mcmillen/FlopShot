@@ -246,22 +246,26 @@ class CaptureApp:
     def _release_sleep_block(self) -> None:
         """Each exit path of the session calls it. The two calls never raise, and a second
         call changes nothing."""
-        self.wake_watch.stop()
-        self.sleep_block.release()
+        try:
+            self.wake_watch.stop()
+        finally:
+            self.sleep_block.release()
 
     def _on_wake(self, gap_s: float) -> None:
         """The computer was stopped for ``gap_s`` (a sleep, probably). Runs in the thread of the
         wake watch. The clock relation of the controller is old now: ask the link worker for a
         new measurement (it does not wait; the result comes to the core as ``ClockMeasured``).
-        With a closed port the request does nothing: the connect measures the relation."""
+        With a closed port the request does nothing: the connect measures the relation. After
+        the end of the session (or of a failed start) the call does nothing."""
         link, core = self.link, self.core
-        if link is None or core is None:
+        if link is None or core is None or self._pump_stop.is_set():
             return
         link.request_clock_update()
         core.warn(
             "app",
-            f"the computer was stopped for approximately {gap_s:.0f} s (sleep); the clock "
-            "relation of the controller is measured again",
+            f"the computer was stopped for approximately {gap_s:.0f} s (sleep); the app "
+            "asked for a new measurement of the clock relation of the controller (with a closed "
+            "port, the next connect measures it)",
         )
 
     def _utc_now(self) -> str:
@@ -321,32 +325,34 @@ class CaptureApp:
             except Exception:
                 log.exception("start failed: %s also failed", what)
 
-        self.wake_watch.stop()
-        if self.link is not None:
-            attempt("the link stop", self.link.stop)
-        self._pump_stop.set()
-        pump = self._pump
-        if pump is not None:
-            attempt("the link pump stop", lambda: pump.join(2.0))
-        core = self.core
-        if core is not None:
-            if core.running:
-                core.put(cmd.EndSession())
-                attempt("the core end", lambda: core.join(10.0))
-            else:  # the core thread never ran: end its job threads here
-                attempt("the core end", core.end_session)
-        for service in self.services.values():
-            attempt(f"the stop of camera {service.camera}", service.stop)
-        writer = self.writer
-        if writer is not None:
-            attempt("the storage writer close", lambda: writer.close(10.0))
-        if self.link_log is not None:
-            attempt("the link.log close", self.link_log.close)
-        if self.session is not None:
-            attempt("the session close", self.session.close)
-        self.core = None  # end() does nothing more
-        self.writer = None
-        self._release_sleep_block()
+        try:
+            self.wake_watch.stop()
+            if self.link is not None:
+                attempt("the link stop", self.link.stop)
+            self._pump_stop.set()
+            pump = self._pump
+            if pump is not None:
+                attempt("the link pump stop", lambda: pump.join(2.0))
+            core = self.core
+            if core is not None:
+                if core.running:
+                    core.put(cmd.EndSession())
+                    attempt("the core end", lambda: core.join(10.0))
+                else:  # the core thread never ran: end its job threads here
+                    attempt("the core end", core.end_session)
+            for service in self.services.values():
+                attempt(f"the stop of camera {service.camera}", service.stop)
+            writer = self.writer
+            if writer is not None:
+                attempt("the storage writer close", lambda: writer.close(10.0))
+            if self.link_log is not None:
+                attempt("the link.log close", self.link_log.close)
+            if self.session is not None:
+                attempt("the session close", self.session.close)
+            self.core = None  # end() does nothing more
+            self.writer = None
+        finally:  # also after a KeyboardInterrupt in a step
+            self._release_sleep_block()
 
     def _pump_link(self) -> None:
         """The link client has its own item queue: move its items into the core queue."""
@@ -422,22 +428,24 @@ class CaptureApp:
         """The link, link.log and the camera services: stop each one, also after an error.
         Then release the request against the sleep of the computer: it is held during the last
         writes of the session."""
-        self.wake_watch.stop()
-        self._pump_stop.set()
-        steps: list[tuple[str, Callable[[], object]]] = []
-        if self._pump is not None:
-            pump = self._pump
-            steps.append(("the link pump", lambda: pump.join(2.0)))
-        if self.link is not None:
-            steps.append(("the link", self.link.stop))
-        if self.link_log is not None:
-            steps.append(("link.log", self.link_log.close))
-        for service in self.services.values():
-            steps.append((f"camera {service.camera}", service.stop))
-        for what, fn in steps:
-            try:
-                fn()
-            except Exception as exc:
-                log.exception("stop of %s", what)
-                self._end_error(f"the stop of {what} failed: {type(exc).__name__}: {exc}")
-        self._release_sleep_block()
+        try:
+            self.wake_watch.stop()
+            self._pump_stop.set()
+            steps: list[tuple[str, Callable[[], object]]] = []
+            if self._pump is not None:
+                pump = self._pump
+                steps.append(("the link pump", lambda: pump.join(2.0)))
+            if self.link is not None:
+                steps.append(("the link", self.link.stop))
+            if self.link_log is not None:
+                steps.append(("link.log", self.link_log.close))
+            for service in self.services.values():
+                steps.append((f"camera {service.camera}", service.stop))
+            for what, fn in steps:
+                try:
+                    fn()
+                except Exception as exc:
+                    log.exception("stop of %s", what)
+                    self._end_error(f"the stop of {what} failed: {type(exc).__name__}: {exc}")
+        finally:  # also after a KeyboardInterrupt in a step
+            self._release_sleep_block()
