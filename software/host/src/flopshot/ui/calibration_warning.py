@@ -1,10 +1,16 @@
-"""The warning that stays in the main window: OpenGolfSim gets shots without the full
-calibration (issue #411).
+"""The warning that stays in the main window: the live analysis gives OpenGolfSim shots
+without the full calibration (issue #411).
 
 The core gives the calibration of the live analysis (``LiveCalibrationStatus``) and the state
 of the OpenGolfSim output (``OpenGolfSimStatus.enabled``). The warning shows while the output
 is on and the mode is "nominal" (no camera calibration is used) or "no_session" (a camera
-calibration, but no session calibration). It only informs: the shots are still sent.
+calibration, but no session calibration). It also shows for the mode "full" when the session
+calibration still uses an old camera calibration (``SESSION_CALIBRATION_OLD_CAMERA``).
+
+The warning only informs: the state of the calibration does not block a shot. The rules of the
+output decide what is sent (opengolfsim-output.md, section 4.1): a missing horizontal launch
+angle goes as 0, and an estimated value goes only with the switch "Send estimated values". Thus
+the two lines tell the effect on the values, and the tooltip tells the rule of the output.
 
 ``calibration_warning`` decides and makes the texts, without a widget. ``CalibrationWarningBar``
 shows them; without a warning it is hidden and takes no space in the window.
@@ -16,7 +22,7 @@ from dataclasses import dataclass
 
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 
-from flopshot.core.analysis import MODE_NO_SESSION, MODE_NOMINAL
+from flopshot.core.analysis import MODE_FULL, MODE_NO_SESSION, MODE_NOMINAL
 from flopshot.core.outputs import LiveCalibrationStatus
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
@@ -25,39 +31,83 @@ from flopshot.ui.fit import ElidedLabel
 #: the details: a narrow window shows only the start of the line.
 HEADLINES: dict[str, str] = {
     MODE_NOMINAL: (
-        "CAMERA CALIBRATION NOT USED: shot data estimated, horizontal launch angle sent as 0 "
+        "CAMERA CALIBRATION NOT USED: shot data estimated, no horizontal launch angle "
         "(default lens of another unit, one camera)"
     ),
     MODE_NO_SESSION: (
-        "NO SESSION CALIBRATION: horizontal launch angle not measured, sent as 0 "
-        "(the camera calibration is used)"
+        "NO SESSION CALIBRATION: no horizontal launch angle (the camera calibration is used)"
     ),
 }
-STILL_SENT_TEXT = "The app still sends the shots to OpenGolfSim."
+#: The first line for "nominal" when a session calibration applies: the horizontal launch angle
+#: has a value (the same distinction as ``_effect`` in core/analysis.py).
+NOMINAL_WITH_SESSION_HEADLINE = (
+    "CAMERA CALIBRATION NOT USED: shot data estimated, also the horizontal launch angle "
+    "(default lens of another unit, one camera)"
+)
+
+#: The reason code of a session calibration that still uses the old camera calibration, because
+#: the app could not solve it again for the new one (owner decision of 25 December 2026). The
+#: value is that of ``REASON_SESSION_CALIBRATION_OLD_CAMERA`` of core/analysis.py.
+SESSION_CALIBRATION_OLD_CAMERA = "session_calibration_old_camera"
+#: The first line for "full" with this reason code. The shots have a horizontal launch angle.
+OLD_CAMERA_HEADLINE = (
+    "SESSION CALIBRATION USES THE OLD CAMERA CALIBRATION: do the session calibration again"
+)
+
+#: The rules of the OpenGolfSim output, for the tooltip.
+HLA_AS_ZERO_TEXT = "The OpenGolfSim output sends a missing horizontal launch angle as 0."
+ESTIMATED_ON_TEXT = (
+    'The switch "Send estimated values" is on: the OpenGolfSim output also sends estimated values.'
+)
+ESTIMATED_OFF_TEXT = (
+    'The switch "Send estimated values" is off: the OpenGolfSim output does not send a shot with '
+    "an estimated ball speed or launch angle."
+)
 
 
 @dataclass(frozen=True, slots=True)
 class CalibrationWarning:
-    headline: str  # the state and its effect on the shot data, one of HEADLINES
+    headline: str  # the state and its effect on the shot data
     reason: str  # the sentence of the analysis that tells the reason, or ""
+    output_rule: str  # what the OpenGolfSim output does with these values
 
     @property
     def detail(self) -> str:
         """The full text (the tooltip)."""
-        return "\n".join(t for t in (self.headline, self.reason, STILL_SENT_TEXT) if t)
+        return "\n".join(t for t in (self.headline, self.reason, self.output_rule) if t)
+
+
+def _headline(status: LiveCalibrationStatus) -> str | None:
+    """The first line, or None: no warning ("synthetic", "unknown", or "full" with the present
+    camera calibration)."""
+    if status.mode == MODE_FULL and status.reason_code == SESSION_CALIBRATION_OLD_CAMERA:
+        return OLD_CAMERA_HEADLINE
+    if status.mode == MODE_NOMINAL and status.session_calibration_id is not None:
+        return NOMINAL_WITH_SESSION_HEADLINE
+    return HEADLINES.get(status.mode)
+
+
+def _has_hla(status: LiveCalibrationStatus) -> bool:
+    """True if a session calibration applies: the analysis can give a horizontal launch angle."""
+    return status.mode == MODE_FULL or (
+        status.mode == MODE_NOMINAL and status.session_calibration_id is not None
+    )
 
 
 def calibration_warning(
-    status: LiveCalibrationStatus | None, output_on: bool
+    status: LiveCalibrationStatus | None, output_on: bool, allow_estimated: bool
 ) -> CalibrationWarning | None:
     """The warning for the last status of the live calibration (None: no status in this
-    session) and the OpenGolfSim output, or None: no warning."""
+    session) and the OpenGolfSim output, or None: no warning. ``allow_estimated``: the switch
+    "Send estimated values" of the output."""
     if status is None or not output_on:
         return None
-    headline = HEADLINES.get(status.mode)
-    if headline is None:  # "full", "synthetic" or "unknown"
+    headline = _headline(status)
+    if headline is None:
         return None
-    return CalibrationWarning(headline, " ".join(status.text.split()))
+    rules = [] if _has_hla(status) else [HLA_AS_ZERO_TEXT]
+    rules.append(ESTIMATED_ON_TEXT if allow_estimated else ESTIMATED_OFF_TEXT)
+    return CalibrationWarning(headline, " ".join(status.text.split()), "\n".join(rules))
 
 
 class CalibrationWarningBar(QFrame):
