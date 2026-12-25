@@ -178,7 +178,7 @@ Rules:
 - Each set is one or more synthetic sessions. `session.json` has the name of the set in `set` of the synthetic mark (shot record format, section 6.1). The benchmark groups the records by this name.
 - Each set is at 0.5 m, 0.6 m and 0.7 m. Each distance has the same shot data. Only the noise is different.
 - The sets have two sizes. `full`: the counts of the table below, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels, for the tests.
-- The manifest (`flopshot/synth/sets/manifest.json`) has the sets, the seeds, the counts, the profiles and three hashes for each session: the specification (the same on each computer), the pixels and the files (for each platform). The files hash uses the exact bytes of each file, but for `truth.json` the data with each floating-point number rounded to 6 decimals: the last digits depend on the type of the processor (issue #396). `flopshot-synth sets --verify` checks a set against the manifest. The entry of a measured profile tells the unit (`unit`: `measured`) and the source of its values (`unit_source`). The manifest has the pixel and file hashes of the `ci` size only (Linux, x86-64). For the `full` size it has only the specification hash: one run of the `full` size takes approximately 2 hours (`default`) to 3.5 hours (`study`) for each profile (the measured profiles: an estimate of 1.5 to 2 times the time of `study`; these times do not include the set `full-scene`), thus it is not part of the work of each change. The option `--workers` renders the records in more processes at the same time; the images and the hashes of the complete sessions do not change (after an error the files of the stopped session can be different: `software/host/README.md`). The owner makes the `full` hashes on Windows (issue #169, `software/host/README.md`).
+- The manifest (`flopshot/synth/sets/manifest.json`) has the sets, the seeds, the counts, the profiles and three hashes for each session: the specification (the same on each computer), the pixels and the files (for each platform). The files hash uses the exact bytes of each file, but for `truth.json` the data with each floating-point number rounded to 6 decimals: the last digits depend on the type of the processor (issue #396). `flopshot-synth sets --verify` checks a set against the manifest. The entry of a measured profile tells the unit (`unit`: `measured`) and the source of its values (`unit_source`). The manifest has the pixel and file hashes of the `ci` size only (Linux, x86-64). For the `full` size it has only the specification hash: one run of the `full` size takes approximately 2 hours (`default`) to 3.5 hours (`study`) for each profile (the measured profiles: an estimate of 1.5 to 2 times the time of `study`; these times do not include the sets `difficult-player` and `full-scene`), thus it is not part of the work of each change. The option `--workers` renders the records in more processes at the same time; the images and the hashes of the complete sessions do not change (after an error the files of the stopped session can be different: `software/host/README.md`). The owner makes the `full` hashes on Windows (issue #169, `software/host/README.md`).
 - Each flash pattern of a set is in the range of the exposure calculation of [the safety document](../../docs/safety.md), section 2.4: 8 flashes or fewer for each shot, 1500 µs or more between two flashes.
 - The values of the shot data are first values. Change them when real data (issue #138) is available.
 
@@ -250,12 +250,12 @@ Limits of the sets:
 
   | Distance, camera | Ball images fully in the image (of 600) | In front of the player | Fully in front of the player | Smallest number of ball images in the image for one shot |
   | --- | --- | --- | --- | --- |
-  | 0.5 m, camera A | 511 | 221 (43 %) | 17 | 3 |
-  | 0.5 m, camera B | 526 | 373 (71 %) | 26 | 3 |
-  | 0.7 m, camera A | 593 | 263 (44 %) | 39 | 5 |
-  | 0.7 m, camera B | 575 | 417 (73 %) | 39 | 4 |
+  | 0.5 m, camera A | 515 | 231 (45 %) | 11 | 3 |
+  | 0.5 m, camera B | 528 | 372 (70 %) | 32 | 3 |
+  | 0.7 m, camera A | 597 | 264 (44 %) | 46 | 5 |
+  | 0.7 m, camera B | 582 | 418 (72 %) | 35 | 4 |
 
-  Each shot has 1 or more ball images in front of the player in each camera, and 3 or more (0.5 m) or 4 or more (0.7 m) flashes with a ball image fully in the images of the two cameras. The club head covers 3 % or less of a ball image after the impact.
+  Each shot has 1 or more ball images in front of the player in camera A and 2 or more in camera B, and 3 or more (0.5 m) or 4 or more (0.7 m) flashes with a ball image fully in the images of the two cameras. The club head covers 5 % or less of a ball image after the impact (the largest cover: 4.5 % at 0.5 m and 3.8 % at 0.7 m in camera A, less than 1 % in camera B).
 - **Movement.** The sets have the movement only in the frames of the shots. The watch frames of a session are not in the shot record format (shot record format, section 13.1).
 - **Spin.** The sets of the table above have no marked ball. The spin sets of Vision 8 (below) have one.
 

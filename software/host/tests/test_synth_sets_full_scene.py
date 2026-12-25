@@ -6,8 +6,8 @@ shot record; the unit is at its usual position. The set is the acceptance test o
 images after the impact are in the two images, and that the legs and the shoes are behind some
 of them in each camera. The numbers come from ``truth.json`` and from the geometry of the plan.
 
-The other sets must not change: the seeds, the spec hashes and the pixel hashes of the manifest
-before this set are fixed here.
+The 14 sets that existed before this set must not change: the spec hashes and the pixel hashes
+of the manifest before this set are fixed here (``OLD_SETS``).
 """
 
 from __future__ import annotations
@@ -39,9 +39,28 @@ NAME = "full-scene"
 PROFILE = "measured"
 DISTANCES = (0.5, 0.7)
 
-#: The manifest of ``main`` at commit 5a0d6a40 (before this set): the number of sessions, the
-#: SHA-256 of ``canonical`` of the spec hash of each session, and of the Linux pixel hash of
-#: each session that has one (the size ``ci``). ``--write-manifest`` cannot change these values.
+#: The sets of the manifest of ``main`` at commit 5a0d6a40 (before this set). A set that came
+#: later (``difficult-player`` of issue #415, this set) is not in the fixed hashes below.
+OLD_SETS = (
+    "full-driver",
+    "full-woods",
+    "full-hybrids",
+    "full-irons",
+    "full-wedges",
+    "chips",
+    "tee-offset",
+    "moved-background",
+    "moved-plain",
+    "difficult-glare",
+    "difficult-round",
+    "difficult-out",
+    "club-cover",
+    "two-images",
+)
+#: The same manifest: the number of sessions, the SHA-256 of ``canonical`` of the spec hash of
+#: each session, and of the Linux pixel hash of each session that has one (the size ``ci``).
+#: ``--write-manifest`` cannot change these values. The hashes ``files`` are not here: the format
+#: version 2 of the manifest changed them (issue #396), and it did not change the two others.
 OLD_SESSIONS = 690
 OLD_SPECS_SHA256 = "e82564ea094e65b12f29325f83c7a6b21d74004ddaddbc65f32f4c20881c334a"
 OLD_PIXELS = 210
@@ -101,11 +120,14 @@ def test_all_the_set_seeds_are_different() -> None:
 
 
 def test_the_sessions_of_the_other_sets_do_not_change() -> None:
-    """The spec hash of each session (the plan, the seed, the name) and the Linux pixel hash of
-    each ``ci`` session are those of the manifest before the set ``full-scene``.
+    """The spec hash of each session of ``OLD_SETS`` (the plan, the seed, the name) and the Linux
+    pixel hash of each of their ``ci`` sessions are those of the manifest before the set
+    ``full-scene``.
     ``tests/test_synth_sets.py`` compares the spec hashes with the code, and the pixels of a new
     render with the manifest."""
-    sessions = {k: v for k, v in load_manifest()["sessions"].items() if k.split("/")[2] != NAME}
+    manifest = load_manifest()["sessions"]
+    sessions = {k: v for k, v in manifest.items() if k.split("/")[2] in OLD_SETS}
+    assert {k.split("/")[2] for k in sessions} == set(OLD_SETS)
     specs = {k: v["spec"] for k, v in sessions.items()}
     assert len(specs) == OLD_SESSIONS
     assert hashlib.sha256(canonical(specs)).hexdigest() == OLD_SPECS_SHA256
@@ -156,9 +178,10 @@ def _views(item: Any, spec: Any) -> dict[str, list[View]]:
 @pytest.mark.parametrize("distance_m", DISTANCES)
 def test_the_player_is_behind_the_ball_images(distance_m: float) -> None:
     """The first 8 shots of the ``full`` size (each club one time), from the geometry of the
-    plan. Of the 100 shots at 0.5 m and 0.7 m (24 December 2026): each shot has 3 or more ball
-    images after the impact inside each image, and in each camera the player is behind one of
-    them or more (behind 43 % to 73 % of the ball images; vision-plan.md section 4.8.1)."""
+    plan. Of the 100 shots at 0.5 m and 0.7 m (25 December 2026, the seed 72113): each shot has 3
+    or more ball images after the impact inside each image, and in each camera the player is
+    behind one of them or more (behind 44 % to 72 % of the ball images; vision-plan.md section
+    4.8.1)."""
     (job,) = jobs(sets=[NAME], profiles=[PROFILE], distances=[distance_m], count=8)
     spec = job.spec()
     assert {i.club for i in spec.items} == set(MIXED_CLUBS)
