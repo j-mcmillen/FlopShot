@@ -21,7 +21,10 @@ class LinkStatus:
     """The link to the controller. ``hello``: the ``hello`` record of a ready link.
     ``port``: the name of the port of the link (``COM5``, ``tcp:127.0.0.1:7878``) after it
     opened one time; it stays while the link is lost. ``released``: the port is released for
-    the firmware update (``ReleaseController``)."""
+    the firmware update (``ReleaseController``). ``no_answer``: the port was open, but the
+    controller gave no answer. The link client closes the port and opens it again; until the
+    controller answers, the core sends no other status, and ``connected`` stays False.
+    ``asked``: the app closed the port because the user asked for a new connection."""
 
     t_ns: int
     connected: bool
@@ -30,6 +33,8 @@ class LinkStatus:
     hello: dict[str, Any] | None = None
     port: str | None = None
     released: bool = False
+    no_answer: bool = False
+    asked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
