@@ -3,6 +3,7 @@
  * (radar_detector.h, issue #413). Pure code, no hardware access.
  */
 #include "radar_detector.h"
+#include "radar_det_v1.h"
 #include <string.h>
 
 _Static_assert(sizeof(radar_det_t) <= RADAR_DET_STATE_MAX, "the state of v0 must fit in radar_det_state_t");
@@ -40,6 +41,7 @@ const radar_detector_t radar_detector_v0 = {
 /* The list. A new detector gets one line here. */
 static const radar_detector_t *const s_detectors[] = {
     &radar_detector_v0,
+    &radar_detector_v1,
 };
 
 void radar_detector_defaults(const radar_detector_t *det, radar_det_params_t *p)
