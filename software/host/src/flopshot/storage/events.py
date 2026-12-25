@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -31,6 +31,10 @@ REPORT = "report"
 ORPHAN_FRAME = "orphan_frame"
 CONTROLLER = "controller"
 ERROR = "error"
+#: One finished send attempt to OpenGolfSim. The same text as ``SEND_EVENT_TYPE`` of
+#: ``flopshot.output.sendstate`` (this package does not import ``flopshot.output``; a test
+#: compares the two).
+OPENGOLFSIM_SEND = "opengolfsim_send"
 EVENT_TYPES = (
     SESSION_START,
     SESSION_END,
@@ -43,6 +47,7 @@ EVENT_TYPES = (
     ORPHAN_FRAME,
     CONTROLLER,
     ERROR,
+    OPENGOLFSIM_SEND,
 )
 
 
@@ -144,6 +149,11 @@ class EventLog:
 
     def error(self, source: str, text: str, utc: str | None = None) -> dict[str, Any]:
         return self.append(ERROR, utc, source=source, text=text)
+
+    def opengolfsim_send(self, fields: Mapping[str, Any], utc: str | None = None) -> dict[str, Any]:
+        """One finished send attempt. ``fields``: ``SendEvent.fields()`` of
+        ``flopshot.output.sendstate``."""
+        return self.append(OPENGOLFSIM_SEND, utc, **fields)
 
     def close(self) -> None:
         with self._lock:

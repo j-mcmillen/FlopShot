@@ -406,7 +406,8 @@ def bridge_for_tab(rig: UiRig) -> tuple[OpenGolfSimBridge, list[HeldOutput]]:
         return outputs[-1]
 
     def on_status(snap: Any) -> None:
-        values = {f.name: getattr(snap, f.name) for f in dataclasses.fields(snap)}
+        names = [f.name for f in dataclasses.fields(snap) if f.name != "sequence"]
+        values = {name: getattr(snap, name) for name in names}
         rig.emit(OpenGolfSimStatus(1, **values))
 
     return OpenGolfSimBridge(config, on_status=on_status, output_factory=factory), outputs

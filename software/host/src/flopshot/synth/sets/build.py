@@ -36,6 +36,7 @@ from flopshot.synth.geometry import SessionGeometry
 from flopshot.synth.objects import (
     BackgroundOptions,
     ClubOptions,
+    PlayerOptions,
     SceneOptions,
     club_shot,
     record_spec,
@@ -152,6 +153,8 @@ def scene_options(objects: str) -> SceneOptions:
                 round_objects=base.round_objects + plans.NEAR_ROUND_OBJECTS
             )
         )
+    if objects == "player":
+        return SceneOptions(player=PlayerOptions(), background=BackgroundOptions())
     raise ValueError(f"unknown objects: {objects}")
 
 

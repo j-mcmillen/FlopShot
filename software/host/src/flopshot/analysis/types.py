@@ -266,6 +266,14 @@ class ClubImage:
     t_us: float | None
 
 
+#: Issue #415: the ambiguity reason of a result whose fit has an ambiguous flash spacing
+#: (``FitChecks.spacing_ambiguous``). It is a reason of ``AnalysisResult.ambiguous_reasons``,
+#: not of ``Association.reasons``: the fit finds it, not the associate step.
+#: The text does not start with the word "flash": the scan of the arm command texts
+#: (``tests/test_core_safety.py``) reads a text that starts with that word as a console command.
+FLASH_SPACING_REASON = "spacing"
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Association:
     """The output of the associate step (section 8.2).
@@ -310,6 +318,15 @@ class Association:
     #: ``False`` if step 5 found more rivals than ``rival_check_max``: ``rivals`` is then not
     #: complete (it is empty).
     rivals_complete: bool = True
+    #: Issue #415. True if ``flashes_at_rest`` and ``flashes_at_rest_range`` come from evidence
+    #: that does not use the flash numbers of the moving images: the brightness of a ball at
+    #: rest that is not merged with a moving image (section 8.2 step 6). False if the count
+    #: comes from the flash numbers of the moving images, from the launch time of the selected
+    #: assignment or from a hint window, or if there is no count. The fit uses a count that is
+    #: not independent for the launch window as before, but not as evidence against another
+    #: flash spacing (``FitChecks.spacing_alternatives``). The default is for an association
+    #: that a test makes by hand; ``associate`` always sets the field.
+    flashes_at_rest_independent: bool = True
 
 
 # --- The output of the position step (section 8.3) ----------------------------------------------
@@ -590,6 +607,52 @@ class FitChecks:
     #: quality step limits the values to ``estimated``.
     radius_contradictions: int = 0
     rest_radius_contradiction: bool = False
+    #: Issue #415, the other flash spacings of a fit of 2 positions (section 8.4). Two positions
+    #: give the path, but the time between them comes only from their flash numbers. The fit
+    #: examines each other pair of flashes ``(a, b)``, ``a < b``, of the frame of the two
+    #: positions: it fits the same two positions with the times of the flashes ``a`` and ``b``.
+    #: A pair is physically possible if all of these are true:
+    #:
+    #: 1. Its ball speed is in ``fit_speed_min_mps`` to ``fit_speed_max_mps``.
+    #: 2. With a ball at rest: its launch time is not after the flash ``a``. If the count of
+    #:    the flashes at rest is independent of the flash numbers (the argument
+    #:    ``rest_count_independent`` of ``fit``, from
+    #:    ``Association.flashes_at_rest_independent``), its launch time is also in the launch
+    #:    window of the count (the rule of ``launch_outside_window``).
+    #: 2b. With a ball at rest, and no flashes of an earlier frame: its launch time is not before
+    #:    the first flash of the frame (the camera saw the ball at rest in the light of a flash
+    #:    of the frame), with the tolerance of ``launch_outside_window``. This applies also if
+    #:    the count is not independent. It is not an entry of ``spacing_evidence``. An
+    #:    independent count of 0 contradicts this rule: it is then not used.
+    #: 3. With an impact time from the microphone and a ball at rest: its launch time does not
+    #:    contradict the microphone (the rule of ``mic_contradiction``).
+    #: 4. With a radar ball speed and its uncertainty: its ball speed does not contradict the
+    #:    radar (the rule of ``radar_contradiction``).
+    #:
+    #: ``spacing_alternatives``: the number of the other pairs that are physically possible and
+    #: whose ball speed is different from the ball speed of the fit by more than
+    #: ``AnalysisSettings.spacing_speed_tolerance`` (a relative value). A pair with the same
+    #: time between its flashes gives the same ball speed: it does not count. ``None``: not
+    #: examined (the fit is rejected, it does not have exactly 2 positions, the 2 positions are
+    #: not in one frame, or fewer than 2 flashes of the frame are known).
+    spacing_alternatives: int | None = None
+    #: The smallest and the largest ball speed (m/s) of the fit and of the pairs that
+    #: ``spacing_alternatives`` counts. ``None`` if not examined.
+    spacing_speed_min_mps: float | None = None
+    spacing_speed_max_mps: float | None = None
+    #: The independent evidence of the time scale that the examination had, in this sequence:
+    #: ``"rest_count"`` (rule 2, an independent count), ``"microphone"`` (rule 3) and
+    #: ``"radar"`` (rule 4). Empty: no evidence, or not examined.
+    spacing_evidence: tuple[str, ...] = ()
+    #: True if ``spacing_alternatives`` is more than 0, or if ``radar_contradiction`` of the
+    #: selected fit is True (also with ``spacing_alternatives`` 0: the radar and the other rules
+    #: then exclude each other pair too). The flash spacing of the 2 positions is ambiguous, and the
+    #: ball speed and the launch time can be wrong by a whole factor. A contradiction of the
+    #: microphone (``mic_contradiction``) or of the launch window (``launch_outside_window``) alone
+    #: does not make it True. False if examined and none of the two applies. ``None`` if not
+    #: examined. The quality step gives the ball speed the status ``none`` and the result gets the
+    #: ambiguity reason ``FLASH_SPACING_REASON`` (section 10.1, the flag ``few_ball_images``).
+    spacing_ambiguous: bool | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
