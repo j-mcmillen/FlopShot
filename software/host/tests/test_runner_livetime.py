@@ -1421,12 +1421,17 @@ def _job(variant: str, times: list[int], *, round_number: int = 1, rate: float =
         }
         for k, t in enumerate(times, 1)
     ]
+    blas = {"internal_api": "b", "version": "1", "threading_layer": "t"}
     return {
         "round": round_number,
+        "source": 1,
         "session": "s",
         "variant": variant,
         "rows": rows,
-        "threads": {"blas": [{"num_threads": 1 if "blas1" in variant else 4}], "opencv": 4},
+        "threads": {
+            "blas": [{**blas, "num_threads": 1 if "blas1" in variant else 4}],
+            "opencv": 4,
+        },
         "pool_ms": 0.2,
         "load_percent": 10.0,
     }
@@ -1452,6 +1457,174 @@ def test_the_comparison_uses_the_same_record_and_not_the_first_shot() -> None:
     assert live["parts_ms"]["detect"] == 1.0 and live["parts_ms"]["spin"] is None
     assert live["app_threads_cpu_ms"] == {"sim-controller": 1.5, "core": 0.5}
     assert live["blas_threads"] == ["4"]
+
+
+def _compare_report(jobs: list[Any], stopped: str | None = None) -> dict[str, Any]:
+    """The report object of ``--compare`` from made data, without its table."""
+    computer = {"processor": "p", "cores": 4, "system": "s", "python": "3"}
+    return {
+        "computer": computer,
+        "libraries": {},
+        "commit": "c",
+        "app_version": "0",
+        "rounds": 1,
+        "every_s": 4.0,
+        "note": "",
+        "created_utc": "t",
+        "stopped": stopped,
+        "variants": ["live", "offline"],
+        "jobs": jobs,
+    }
+
+
+def _compare_text(jobs: list[Any], stopped: str | None = None) -> str:
+    report = _compare_report(jobs, stopped)
+    return lt.compare_markdown({**report, "table": lt.compare_rows(jobs)})
+
+
+def test_a_missing_shot_is_in_the_report_and_not_in_the_medians() -> None:
+    live = _job("live", [9000, 200, 10, 12, 300])
+    lost, failed, halted = live["rows"][1:4]
+    lost.update(result=None, duration_ms=None, shot={})
+    failed.update(result="failed", shot={})
+    halted.update(halt="stop")
+    live["app"] = {
+        "planned": 6,  # the last shot of the session was not played
+        "messages": ["error core: an example"],
+        "end_errors": ["the end failed"],
+    }
+    jobs = [live, _job("offline", [9000, 100, 100, 100, 100])]
+    row, offline = lt.compare_rows(jobs)
+    assert (row["n"], row["median_ms"], row["round_medians_ms"]) == (1, 300, [300])
+    assert row["against_offline_ms"] == 200 and row["different_results"] == 0
+    assert row["missing"] == {
+        "shots": 6,
+        "missing": 4,
+        "no_data": 3,
+        "lost": 2,
+        "halted": 1,
+        "results": {"failed": 1, "no result": 1, "not played": 1, "ok": 3},
+    }
+    assert offline["missing"]["missing"] == 0 and offline["n"] == 4
+    text = _compare_text(jobs)
+    assert f"- Result: **{lt.SHOTS_MISSING}**. 4 of 11 shots are not in the medians" in text
+    assert "| s | live | 1 | 4 | 300 | 300 | 300 | +200 | 0 | 4 | 10 |" in text
+    assert "| s | live | 6 | 3 | 2 | 1 | failed 1, no result 1, not played 1, ok 3 |" in text
+    assert "- s, `live`, round 1: the end failed" in text
+    assert "- s, `live`, round 1: error core: an example" in text
+    # A run without a missing shot, complete and stopped.
+    good = [_job("live", [9000, 200]), _job("offline", [9000, 100])]
+    assert f"- Result: **{lt.COMPLETE}**." in _compare_text(good)
+    assert f"- Result: **{lt.STOPPED}**." in _compare_text(good, "Ctrl+C")
+
+
+def test_a_comparison_in_which_each_shot_failed_has_no_medians() -> None:
+    jobs = [_job("live", [50, 10, 11]), _job("offline", [50, 9, 9])]
+    for row in (r for j in jobs for r in j["rows"]):
+        row["result"] = "failed"
+    for row in lt.compare_rows(jobs):
+        assert (row["n"], row["median_ms"], row["round_medians_ms"]) == (0, None, [None])
+        assert row["missing"]["results"] == {"failed": 3}
+    assert f"**{lt.SHOTS_MISSING}**. 6 of 6 shots" in _compare_text(jobs)
+
+
+def test_the_row_of_a_lost_shot_and_of_a_halted_shot() -> None:
+    lost = lt._live_row(_shot(2, total_ms=None))
+    assert lost["result"] is None and lost["duration_ms"] is None and lost["total_ms"] is None
+    halted = lt._live_row(_failed(3))
+    assert (halted["result"], halted["halt"]) == ("failed", "stop, before the first flash")
+
+
+def test_the_time_of_an_app_thread_is_the_sum_divided_by_the_shots() -> None:
+    """Windows counts in steps of 15.6 ms: the median of single shots hides a thread."""
+    rows = [{"app_cpu_ms": {"core": v, "idle": 0.0}} for v in (0.0, 0.0, 0.0, 15.6)]
+    rows[0]["app_cpu_ms"]["short"] = 0.04
+    assert lt._thread_means(rows) == {"core": pytest.approx(3.9), "short": pytest.approx(0.01)}
+    assert lt._thread_means([{"app_cpu_ms": None}, {}]) is None
+    assert "steps of approximately 15.6 ms" in _compare_text([_job("offline", [1, 2])])
+
+
+def test_a_table_that_cannot_be_made_does_not_lose_the_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(report: Any) -> str:
+        raise TypeError("a fault")
+
+    monkeypatch.setattr(lt, "compare_markdown", broken)
+    jobs = [_job("live", [1, 2]), _job("offline", [1, 2])]
+    said: list[str] = []
+    assert lt.write_compare(_compare_report(jobs), tmp_path, said.append) is False
+    data = json.loads((tmp_path / lt.COMPARE_JSON).read_text(encoding="utf-8"))
+    assert data["jobs"] == jobs and data["table"] is None
+    assert "TypeError: a fault" in said[0] and "is not lost" in said[0]
+
+
+def test_two_sessions_with_the_same_name_and_a_lost_shot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run of the comparison without its processes: a made result for each of them."""
+    sources = []
+    for k, count in enumerate((2, 3), 1):
+        folder = tmp_path / f"full-{count}" / f"2026-12-0{k}_120000_spin-placed-0-50m"
+        for number in range(1, count + 1):
+            (folder / "records" / f"{number:04d}_shot").mkdir(parents=True)
+        (folder / "session.json").write_text("{}", encoding="utf-8")
+        sources.append(folder)
+    real_run = lt.subprocess.run
+
+    def fake_run(command: list[str], **kwargs: Any) -> Any:
+        if "--compare-job" not in command:
+            return real_run(command, **kwargs)
+        file = Path(command[-1])
+        job = json.loads(file.read_text(encoding="utf-8"))
+        played = file.parent / "2026-12-03_120000_played"
+        played.mkdir()
+        (played / "session.json").write_text("{}", encoding="utf-8")
+        second = job["source"] == str(sources[1])
+        made = _job(job["variant"], [9, 1000, 1100] if second else [9, 100])
+        if second and job["variant"] == "live":
+            made["rows"][1].update(result=None, duration_ms=None)
+            made["app"] = {"planned": 3, "messages": [f"error x: {played}"], "end_errors": []}
+        result = {k: v for k, v in made.items() if k not in ("round", "source", "session")}
+        (file.parent / "result.json").write_text(json.dumps(result), encoding="utf-8")
+        return lt.subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(lt.subprocess, "run", fake_run)
+    out = tmp_path / "out"
+    args = ["--compare", "--rounds", "1", "--variants", "live", "--output", str(out)]
+    args += [v for s in sources for v in ("--sessions", str(s))]
+    assert lt.main(args) == 0
+    text = (out / lt.COMPARE_MD).read_text(encoding="utf-8")
+    report = json.loads((out / lt.COMPARE_JSON).read_text(encoding="utf-8"))
+    names = ["spin-placed-0-50m (session 1, 2 shots)", "spin-placed-0-50m (session 2, 3 shots)"]
+    assert [(r["session"], r["variant"], r["n"], r["median_ms"]) for r in report["table"]] == [
+        (names[0], "live", 1, 100),
+        (names[0], "offline", 1, 100),
+        (names[1], "live", 1, 1100),
+        (names[1], "offline", 2, 1050),
+    ]
+    assert [r["different_results"] for r in report["table"]] == [0, 0, 0, 0]
+    assert f"**{lt.SHOTS_MISSING}**. 1 of 10 shots" in text
+    assert str(tmp_path) not in text and str(tmp_path) not in json.dumps(report)
+    # The same output folder again: a clear message, and the old report stays.
+    capsys.readouterr()
+    assert lt.main(args) == 1
+    assert "the output folder already has a comparison" in capsys.readouterr().out
+    assert (out / lt.COMPARE_MD).read_text(encoding="utf-8") == text
+
+
+def test_a_name_that_is_not_double_stays_as_it_is(tmp_path: Path) -> None:
+    folders = [tmp_path / f"2026-12-01_120000_{name}" for name in ("a", "b_c")]
+    assert lt.source_names([lt.PlaySource(f) for f in folders]) == ["a", "b_c"]
+
+
+def test_the_report_tells_the_slower_loop_of_the_simulated_controller() -> None:
+    report = _report([_shot(1)])
+    assert report["sim_loop_in_calculation_ms"] == 20
+    line = "- The loop of the simulated controller runs each 20 ms during a calculation"
+    assert line in lt.markdown(report)
+    del report["sim_loop_in_calculation_ms"]  # a report from before the change
+    assert line not in lt.markdown(report)
 
 
 def test_the_even_rounds_of_the_comparison_are_reversed() -> None:
@@ -1573,10 +1746,13 @@ def test_the_quiet_time_changes_the_loop_of_the_real_simulator() -> None:
         controller._step = step  # type: ignore[method-assign]
         with lt.quiet_sim(controller):
             time.sleep(0.1)
-            quiet = len(periods)
+            start, quiet = time.perf_counter(), len(periods)
             time.sleep(0.4)
-            # At most one turn for each 20 ms (a loaded computer gives fewer).
-            assert 1 <= len(periods) - quiet <= 21
+            turns = len(periods) - quiet
+            real_s = time.perf_counter() - start
+            # At most one turn for each 20 ms of the real time (this thread can sleep longer
+            # than 0.4 s), and the turn that started before. A loaded computer gives fewer.
+            assert 1 <= turns <= real_s / lt.QUIET_TICK_S + 2
             assert periods[-1] == lt.QUIET_TICK_S
         assert controller._tick_s < lt.QUIET_TICK_S
     finally:

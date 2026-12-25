@@ -50,7 +50,9 @@ The events of stages 1, 2 and 7 are public events of ``CaptureApp``; the tool ta
 in its listener (it runs in the core thread). The live analysis has no public event for the
 start of a job and for the write of the file. Thus the tool puts a wrapper around two
 functions of the ``LiveAnalysis`` object of its own app (``_one``: one job; ``_submit_write``:
-the write task). The wrappers only take times. The product code does not change.
+the write task). The wrappers take times. The wrapper around ``_one`` also makes the loop of the
+simulated controller slower during the job (``quiet_sim``, see "The loop of the simulated
+controller"). The product code does not change.
 
 **Not in the time:** the time from a real camera to the computer (the test cameras give the
 frame 30 ms and 34 ms after the camera trigger; task V12-T6 measures the full time with the
@@ -85,9 +87,14 @@ column ``ball`` of each shot and of each session tells ``marked`` or ``plain``; 
 the sets, thus a marked set is a group of its own.
 
 **The loop of the simulated controller (issue #325).** The simulated controller runs in the
-process of the tool, and its loop runs each 2 ms. Each turn takes the lock of the Python
-interpreter from the calculation. The real app has no simulated controller in its process. Thus
-the loop runs each 20 ms while a calculation runs (``quiet_sim``).
+process of the tool, and its loop runs each 2 ms. Each turn needs the lock of the Python
+interpreter that the calculation also uses. The real app has no simulated controller in its
+process. Thus the loop runs each 20 ms while a calculation runs (``quiet_sim``). The measured
+effect (a cloud container with Linux and 4 cores, no other work, 22 shots for each number):
+the fast loop makes the calculation of a marked shot approximately 60 ms to 150 ms longer. For
+a plain shot the measure is not conclusive (its two rounds do not agree). This does not explain
+the 0.4 s to 0.8 s of issue #325. A report from before this change contains the effect: the
+report has a line that tells the slower loop.
 
 **OpenGolfSim.** The owner starts OpenGolfSim himself as a load on the computer. The tool
 sends nothing to it. Only with ``--opengolfsim-send HOST:PORT`` (the host and the port are
@@ -367,9 +374,10 @@ QUIET_TICK_S = 0.02
 @contextlib.contextmanager
 def quiet_sim(controller: Any) -> Iterator[None]:
     """In the ``with`` block (a calculation) the loop of the simulated controller runs each
-    ``QUIET_TICK_S``. Its usual loop takes the lock of the Python interpreter 500 times each
-    second and makes the calculation slower (issue #325). The real app has no simulated
-    controller in its process, thus this time must not be in the result. A shot that starts
+    ``QUIET_TICK_S``. Its usual loop needs the lock of the Python interpreter each 2 ms and
+    makes the calculation of a marked shot a little longer (module text: the measured size). The
+    real app has no simulated controller in its process, thus this time must not be in the
+    result. A shot that starts
     during the calculation of the shot before can start up to ``QUIET_TICK_S`` later; its impact
     time moves with it. ``controller``: None: nothing to do."""
     if controller is None:
@@ -1409,6 +1417,9 @@ def build_report(
         },
         "note": note,
         "opengolfsim_output": opengolfsim_output,
+        # The loop of the simulated controller during a calculation (since issue #325; a
+        # report without this field is from before).
+        "sim_loop_in_calculation_ms": round(QUIET_TICK_S * 1000),
         "computer": computer_info(),
         "computer_load_percent": load_percent,
         "app_version": __version__,
@@ -1472,6 +1483,18 @@ def _real_controller_text(real: Mapping[str, Any] | None) -> str:
     return text + " Task V12-T6 measures it."
 
 
+def _sim_loop_text(period_ms: int | None) -> list[str]:
+    if period_ms is None:
+        return []
+    return [
+        f"- The loop of the simulated controller runs each {period_ms} ms during a calculation "
+        "(usual: each 2 ms), since issue #325. A report without this line is from before that "
+        "change: its calculation (stage 5) and its total contain the fast loop (approximately "
+        "60 ms to 150 ms for a marked shot, measured on one computer with Linux and 4 cores). Do "
+        "not compare the two reports without this difference."
+    ]
+
+
 def markdown(report: Mapping[str, Any]) -> str:
     """The report as markdown text (for the issue)."""
     target = report["target_s"]
@@ -1518,6 +1541,7 @@ def markdown(report: Mapping[str, Any]) -> str:
         f"- Other programs: {report['note'].rstrip('. ') or 'no note (option --note)'}.",
         "- OpenGolfSim output of the app during the measure: "
         f"{'ON (each shot was sent)' if report['opengolfsim_output'] else 'off (nothing sent)'}.",
+        *_sim_loop_text(report.get("sim_loop_in_calculation_ms")),
         f"- Commit: {report['commit'] or 'not known'}. App {report['app_version']}. "
         f"{versions or 'No analysis result was read'}.",
         f"- Made: {report['created_utc']}.",
@@ -2021,12 +2045,25 @@ def _played_folder(root: Path) -> Path:
     return found[0]
 
 
+def _live_row(shot: ShotTimes) -> dict[str, Any]:
+    """The row of a live shot. A lost shot (no result event) has the result None."""
+    return {
+        "record": shot.number,
+        "duration_ms": shot.duration_ms,
+        "result": shot.result,
+        "halt": shot.halt,
+        "total_ms": shot.total_ms(),
+        "shot": {},
+    }
+
+
 def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
     """One variant for one session: the work of one new process (``--compare``). ``job``:
     ``variant``, ``source`` (the synthetic session), ``played`` (the records of the first live
     run, for the offline variants), ``root`` (a folder for the session of the app) and
     ``every_s``."""
     variant = VARIANTS[job["variant"]]
+    app: dict[str, Any] = {}
     import numpy  # noqa: F401  (the BLAS library must be loaded before its limit)
 
     from flopshot.analysis.spin import warm_up
@@ -2053,16 +2090,15 @@ def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
             )
             if info["stopped"] is not None:
                 raise LiveTimeError(f"the live run stopped: {info['stopped']}")
+            app = {
+                "planned": info["records"],
+                "messages": info["messages"],
+                "end_errors": info["end_errors"],
+            }
             folder = _played_folder(root)
             rows = []
             for shot in probe.shots.values():
-                row: dict[str, Any] = {
-                    "record": shot.number,
-                    "duration_ms": shot.duration_ms,
-                    "result": shot.result,
-                    "total_ms": shot.total_ms(),
-                    "shot": {},
-                }
+                row = _live_row(shot)
                 path = record_path(folder, shot.number, SHOT) / "analysis.json"
                 with contextlib.suppress(OSError, ValueError):
                     row["shot"] = _shot_values(json.loads(path.read_text(encoding="utf-8")))
@@ -2077,11 +2113,14 @@ def compare_job(job: Mapping[str, Any], say: Say) -> dict[str, Any]:
     finally:
         timer.remove()
     calls = {c["record"]: c for c in timer.calls}
-    for k, row in enumerate(rows):
+    # The first calculation loads code and data (a lost shot had no calculation).
+    first = next((r["record"] for r in rows if r["duration_ms"] is not None), None)
+    for row in rows:
         row.update(calls.get(row["record"], {}))
-        row["first"] = k == 0
+        row["first"] = row["record"] == first
     return {
         "rows": rows,
+        "app": app,
         "threads": threads,
         "pool_ms": pool_ms(),
         "load_percent": cpu_load_percent(load, cpu_times()),
@@ -2121,25 +2160,74 @@ def compare_order(names: Sequence[str], round_number: int) -> list[str]:
     return list(names) if round_number % 2 else list(reversed(names))
 
 
+def _has_data(row: Mapping[str, Any]) -> bool:
+    """True if a shot of the comparison has a result ``ok`` or ``partial`` and its time."""
+    return row["result"] in DATA_RESULTS and row["duration_ms"] is not None
+
+
+def _is_missing(row: Mapping[str, Any]) -> bool:
+    """True if a shot must not be in the medians: no result ``ok`` or ``partial`` (a failed
+    analysis is fast), or a shot that the app halted (it does not have each ball image)."""
+    return not _has_data(row) or row.get("halt") is not None
+
+
+def _counted(row: Mapping[str, Any]) -> bool:
+    """True if a shot is in the medians: not the first one of its process, not missing."""
+    return not row["first"] and not _is_missing(row)
+
+
+def missing_shots(jobs_done: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The shots of one session and variant without a result ``ok`` or ``partial``
+    (``no_data``), the part of them that is lost (no result came, or the shot was not played)
+    and the halted shots. ``missing``: the shots with one or more of these causes; the first
+    shot of each process is in these numbers. ``results``: the result words."""
+    rows = [r for j in jobs_done for r in j["rows"]]
+    # The live runs know how many shots the source session has.
+    not_played = sum(
+        max(0, (j.get("app") or {}).get("planned", 0) - len(j["rows"])) for j in jobs_done
+    )
+    words: dict[str, int] = {}
+    lost = not_played
+    for r in rows:
+        is_lost = r["result"] is None or (r["result"] in DATA_RESULTS and not _has_data(r))
+        lost += is_lost
+        word = "no result" if is_lost else str(r["result"])
+        words[word] = words.get(word, 0) + 1
+    if not_played:
+        words["not played"] = not_played
+    return {
+        "shots": len(rows) + not_played,
+        "missing": sum(1 for r in rows if _is_missing(r)) + not_played,
+        "no_data": sum(1 for r in rows if not _has_data(r)) + not_played,
+        "lost": lost,
+        "halted": sum(1 for r in rows if r.get("halt") is not None),
+        "results": dict(sorted(words.items())),
+    }
+
+
 def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The table of the comparison: one row for each session and variant. The first shot of
-    each process does not count (it loads code and data). ``against_offline_ms``: the median of
-    the differences of the same record (the median of its rounds) from the variant
-    ``offline``."""
-    sessions = list(dict.fromkeys(str(j["session"]) for j in jobs_done))
+    """The table of the comparison: one row for each session and variant. ``source`` (the
+    number of the session in the run) is the key of a session, not its name. The first shot of
+    each process does not count (it loads code and data), and the missing shots do not count
+    (``missing_shots``). ``against_offline_ms``: the median of the differences of the same
+    record (the median of its rounds) from the variant ``offline``."""
+    sources = list(dict.fromkeys(j.get("source", j["session"]) for j in jobs_done))
     out: list[dict[str, Any]] = []
-    for session in sessions:
-        mine = [j for j in jobs_done if j["session"] == session]
+    for source in sources:
+        by_variant: dict[str, list[Mapping[str, Any]]] = {}
+        for j in jobs_done:
+            if j.get("source", j["session"]) == source:
+                by_variant.setdefault(j["variant"], []).append(j)
         by: dict[str, dict[int, list[Mapping[str, Any]]]] = {}
-        for j in mine:
-            for r in j["rows"]:
-                if not r["first"] and r.get("duration_ms") is not None:
-                    by.setdefault(j["variant"], {}).setdefault(r["record"], []).append(r)
+        for name, mine in by_variant.items():
+            for r in (r for j in mine for r in j["rows"] if _counted(r)):
+                by.setdefault(name, {}).setdefault(r["record"], []).append(r)
         base = {
             n: percentile([r["duration_ms"] for r in rs], 50)
             for n, rs in by.get("offline", {}).items()
         }
-        for name in [v for v in VARIANTS if any(j["variant"] == v for j in mine)]:
+        for name in [v for v in VARIANTS if v in by_variant]:
+            mine = by_variant[name]
             records = by.get(name, {})
             rows = [r for rs in records.values() for r in rs]
             gaps = [
@@ -2152,30 +2240,24 @@ def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
             pairs = [
                 (r["shot"], by["offline"][r["record"]][0]["shot"])
                 for j in mine
-                if j["variant"] == name and j.get("same_records", True)
+                if j.get("same_records", True)
                 for r in j["rows"]
-                if not r["first"] and r["record"] in base
-            ]
-            loads = [j["load_percent"] for j in mine if j["variant"] == name]
-            blas = [
-                str(lib["num_threads"])
-                for j in mine
-                if j["variant"] == name
-                for lib in j["threads"]["blas"]
+                if _counted(r) and r["record"] in base
             ]
             stats = _stats([r["duration_ms"] for r in rows]) or {}
+            threads = _thread_means(rows)
             out.append(
                 {
-                    "session": session,
+                    "source": source,
+                    "session": mine[0]["session"],
                     "variant": name,
                     "n": len(rows),
+                    "missing": missing_shots(mine),
                     "median_ms": stats.get("median_ms"),
                     "largest_ms": stats.get("largest_ms"),
+                    # None: no shot of this round counts.
                     "round_medians_ms": [
-                        round(percentile(v, 50), 1)
-                        for j in mine
-                        if j["variant"] == name
-                        and (v := [r["duration_ms"] for r in j["rows"] if not r["first"]])
+                        _median([r["duration_ms"] for r in j["rows"] if _counted(r)]) for j in mine
                     ],
                     "against_offline_ms": round(percentile(gaps, 50), 1) if gaps else None,
                     "parts_ms": {
@@ -2183,14 +2265,16 @@ def compare_rows(jobs_done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
                         for p in (*PARTS, "spin")
                     },
                     "cpu_ms": _median([r.get("cpu_ms") for r in rows]),
-                    "app_cpu_ms": _median(
-                        [sum(r["app_cpu_ms"].values()) for r in rows if "app_cpu_ms" in r]
-                    ),
-                    "app_threads_cpu_ms": _thread_medians(rows),
+                    "app_cpu_ms": None if threads is None else round(sum(threads.values()), 1),
+                    "app_threads_cpu_ms": threads or {},
                     "different_results": sum(1 for a, b in pairs if a != b) if pairs else None,
-                    "blas_threads": sorted(set(blas)),
-                    "pool_ms": _median([j["pool_ms"] for j in mine if j["variant"] == name]),
-                    "load_percent": [v for v in loads if v is not None],
+                    "blas_threads": sorted(
+                        {str(lib["num_threads"]) for j in mine for lib in j["threads"]["blas"]}
+                    ),
+                    "pool_ms": _median([j["pool_ms"] for j in mine]),
+                    "load_percent": [
+                        j["load_percent"] for j in mine if j["load_percent"] is not None
+                    ],
                 }
             )
     return out
@@ -2201,16 +2285,46 @@ def _median(values: Iterable[float | None]) -> float | None:
     return round(percentile(data, 50), 1) if data else None
 
 
-def _thread_medians(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
-    """The median processor time in one calculation of each thread of the app (ms), the largest
-    first; without the threads below 0.1 ms."""
-    names = {name for r in rows for name in r.get("app_cpu_ms") or {}}
-    medians = {
-        name: _median([(r.get("app_cpu_ms") or {}).get(name, 0.0) for r in rows]) or 0.0
-        for name in names
+def _thread_means(rows: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
+    """The processor time of each thread of the app in one calculation (ms), the largest
+    first: the sum over all the shots divided by their number. Not the median: Windows counts
+    this time in steps of approximately 15.6 ms, thus one shot frequently has 0. Only a thread
+    without any time is not in the result. None: no shot has this measure."""
+    measured = [r["app_cpu_ms"] for r in rows if r.get("app_cpu_ms") is not None]
+    if not measured:
+        return None
+    total: dict[str, float] = {}
+    for times in measured:
+        for name, value in times.items():
+            total[name] = total.get(name, 0.0) + value
+    kept = sorted(((v / len(measured), n) for n, v in total.items() if v > 0), reverse=True)
+    return {n: round(v, 3) for v, n in kept}
+
+
+#: The result words of ``--compare``.
+COMPLETE = "COMPLETE"
+SHOTS_MISSING = "SHOTS ARE MISSING"
+STOPPED = "STOPPED"
+
+
+def compare_result(report: Mapping[str, Any]) -> str:
+    """The line "Result" of the report of ``--compare``."""
+    sums = {
+        key: sum(r["missing"][key] for r in report["table"])
+        for key in ("shots", "missing", "no_data", "lost", "halted")
     }
-    kept = sorted(((v, n) for n, v in medians.items() if v >= 0.1), reverse=True)
-    return {n: v for v, n in kept}
+    words = [STOPPED] if report["stopped"] is not None else []
+    if not sums["missing"]:
+        return (
+            f"**{' and '.join(words) or COMPLETE}**. Each of the {sums['shots']} shots of the "
+            "table has a result `ok` or `partial`, and no shot was halted"
+        )
+    return (
+        f"**{' and '.join([*words, SHOTS_MISSING])}**. {sums['missing']} of {sums['shots']} shots "
+        f"are not in the medians: {sums['no_data']} without a result `ok` or `partial` "
+        f"({sums['lost']} of them lost), {sums['halted']} halted by the app. See "
+        '"Missing shots"'
+    )
 
 
 def compare_markdown(report: Mapping[str, Any]) -> str:
@@ -2223,6 +2337,7 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
     out = [
         "# Live against offline: the calculation of a shot (issue #325)",
         "",
+        f"- Result: {compare_result(report)}.",
         f"- Computer: {comp['processor']}, {comp['cores']} cores, {comp['system']}, "
         f"Python {comp['python']}.",
         f"- BLAS library: {blas or 'not known'}. OpenCV threads: "
@@ -2237,26 +2352,29 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         out.append(f"- **The run was stopped before its end ({report['stopped']}).**")
     out += [
         "",
-        "Each variant of each round ran in a new process on the same played records. The first "
-        "shot of each process does not count. The time is `times.duration_ms` (the "
-        "calculation).",
+        "Each variant of each round ran in a new process. Each live variant played the synthetic "
+        "session again and wrote its own records. The offline variants and `app-threads` used "
+        "the records of the first `live` run of the session. The first shot of each process does "
+        "not count. The time is `times.duration_ms` (the calculation).",
         "",
         "## The calculation (ms)",
         "",
-        "| Session | Variant | Shots | Median | Largest | Median of each round "
+        "| Session | Variant | Shots | Missing | Median | Largest | Median of each round "
         "| Against offline, same record | Different results | BLAS threads "
         "| Load of the computer (%) |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in report["table"]:
         gap = r["against_offline_ms"]
         out.append(
-            f"| {r['session']} | {r['variant']} | {r['n']} | {_ms(r['median_ms'])} "
-            f"| {_ms(r['largest_ms'])} | {', '.join(_ms(v) for v in r['round_medians_ms'])} "
+            f"| {r['session']} | {r['variant']} | {r['n']} | {r['missing']['missing']} "
+            f"| {_ms(r['median_ms'])} | {_ms(r['largest_ms'])} "
+            f"| {', '.join(_ms(v) for v in r['round_medians_ms'])} "
             f"| {'-' if gap is None else f'{gap:+.0f}'} | {_text(r['different_results'])} "
             f"| {'/'.join(r['blas_threads']) or '-'} "
             f"| {', '.join(f'{v:g}' for v in r['load_percent']) or '-'} |"
         )
+    out += ["", *_missing_text(report)]
     out += [
         "",
         "## The parts (median, ms)",
@@ -2265,8 +2383,8 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         "images (`prepare`, thread pool), the searches of the two anchors (`anchors`, one "
         "thread), the other images (`track`, thread pool) and the last fits (`fits`). `CPU`: "
         "the processor time of the process during the calculation. `App threads`: the part of "
-        "it of the threads of the app. `Pool`: the time to make a pool of 4 threads, to run 4 "
-        "empty jobs and to end it (measured after the shots).",
+        "it of the threads of the app (the mean, see the next section). `Pool`: the time to make "
+        "a pool of 4 threads, to run 4 empty jobs and to end it (measured after the shots).",
         "",
         "| Session | Variant | Detect | Spin | Prepare | Anchors | Track | Fits | Other | CPU "
         "| App threads | Pool |",
@@ -2282,29 +2400,142 @@ def compare_markdown(report: Mapping[str, Any]) -> str:
         )
     out += [
         "",
-        "## The threads of the app (processor time in one calculation, median, ms)",
+        "## The threads of the app (processor time in one calculation, mean, ms)",
         "",
-        "The threads `sim-...` are the simulated controller: the real app does not have them.",
+        "The sum over all the counted shots divided by their number. The limit of this measure: "
+        "Windows counts the time of a thread in steps of approximately 15.6 ms. There, one shot "
+        "tells nothing, and with few shots a small value (or no value) is not exact. The threads "
+        "`sim-...` are the simulated controller: the real app does not have them.",
         "",
     ]
     for r in report["table"]:
         if VARIANTS[r["variant"]].kind != "offline":
-            names = ", ".join(f"{n} {v:g}" for n, v in r["app_threads_cpu_ms"].items())
+            names = ", ".join(f"{n} {_cpu(v)}" for n, v in r["app_threads_cpu_ms"].items())
             out.append(f"- {r['session']}, `{r['variant']}`: {names or 'none'}.")
     out += ["", "## The variants", ""]
     out += [f"- `{name}`: {VARIANTS[name].text}." for name in report["variants"]]
-    out += [
+    out += ["", "## How to read it", ""]
+    out += [f"- {text}" for text in READING]
+    out.append("")
+    return "\n".join(out)
+
+
+#: How to read the table of ``--compare`` (README of the host software: the same content).
+READING = (
+    "`offline-pause` minus `offline` is the effect of the pause between two shots (an idle "
+    "processor before the calculation). In `live` the processor is not idle there: the app does "
+    "the work of the shot itself (the frames, the write and the read of the record) directly "
+    "before the calculation.",
+    "`app-threads` minus `offline` is the effect of the threads of the app.",
+    "`live-sim-loop` minus `live` is the effect of the fast loop of the simulated controller "
+    "(only in this tool).",
+    "`live` minus `offline-pause` is the rest of the live path.",
+    "When a variant with one BLAS thread or without the pool has no difference between live and "
+    "offline, but the usual variants have one, these threads are a part of the cause.",
+    "When one BLAS thread makes live AND offline faster, the threads of the calculation compete "
+    "for the processor (more on a busy computer). Then a limit of the BLAS threads is a gain for "
+    "both paths, but it is not the cause of a difference between live and offline.",
+    'One BLAS thread can change the last digits of a result (the column "Different results"). '
+    "This column has only the shots that count, and only the variants with the same record files "
+    'as `offline` (else "-").',
+    "Look at the median of each round: when the rounds do not agree, the difference is not "
+    "conclusive.",
+)
+
+
+def _cpu(value: float) -> str:
+    return f"{value:.1f}" if value >= 1 else f"{value:.2g}"
+
+
+def _missing_text(report: Mapping[str, Any]) -> list[str]:
+    """The missing shots of the comparison, and the messages of the app in the live runs."""
+    out = [
+        "## Missing shots",
         "",
-        "How to read it: `offline-pause` minus `offline` is the effect of the pause between two "
-        "shots (an idle processor). `app-threads` minus `offline` is the effect of the threads "
-        "of the app. `live-sim-loop` minus `live` is the effect of the fast loop of the simulated "
-        "controller (only in this tool). `live` minus `offline-pause` is the rest of the live "
-        "path. When a variant with one BLAS thread or without the pool has no difference between "
-        "live and offline, but the usual variants have one, these threads are a part of the "
-        "cause.",
+        "A shot is missing if it has no result `ok` or `partial` (the analysis failed, or the "
+        "shot is lost: no result came or the shot was not played), or if the app halted it. A "
+        "missing shot is not in the medians: a failed analysis is fast. The first shot of each "
+        "process is in this table.",
         "",
     ]
-    return "\n".join(out)
+    bad = [r for r in report["table"] if r["missing"]["missing"]]
+    if bad:
+        out += [
+            "| Session | Variant | Shots of all rounds | Without `ok` or `partial` "
+            "| Of them lost | Halted | Results |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for r in bad:
+            m = r["missing"]
+            words = ", ".join(f"{k} {v}" for k, v in m["results"].items())
+            out.append(
+                f"| {r['session']} | {r['variant']} | {m['shots']} | {m['no_data']} "
+                f"| {m['lost']} | {m['halted']} | {words} |"
+            )
+    else:
+        out.append("None: 0 in each row of the table above.")
+    problems = [
+        f"{j['session']}, `{j['variant']}`, round {j['round']}: {text}"
+        for j in report.get("jobs", ())
+        for key in ("end_errors", "messages")
+        for text in (j.get("app") or {}).get(key, ())
+    ]
+    if problems:
+        out += ["", "## Warnings and errors of the app", ""]
+        out += [f"- {text}" for text in problems[:40]]
+        if len(problems) > 40:
+            out.append(f"- ... and {len(problems) - 40} more (see the JSON file).")
+    return out
+
+
+def source_names(sources: Sequence[PlaySource]) -> list[str]:
+    """The name of each session in the report of ``--compare``: the folder name without its
+    date and time. Sessions with the same name get their number in the run and their number of
+    shots."""
+    names = [source.folder.name.split("_", 2)[-1] for source in sources]
+    return [
+        name if names.count(name) == 1 else f"{name} (session {k}, {planned_shots(source)} shots)"
+        for k, (name, source) in enumerate(zip(names, sources, strict=True), 1)
+    ]
+
+
+def check_compare_output(output: Path) -> None:
+    """Refuse an output folder that already has a comparison: its data stays as it is."""
+    for name in ("compare", COMPARE_MD, COMPARE_JSON):
+        if (Path(output) / name).exists():
+            raise LiveTimeError(
+                f'the output folder already has a comparison ("{name}"). Give another folder '
+                "with --output, or remove the old comparison. Nothing was changed"
+            )
+
+
+def write_compare(report: Mapping[str, Any], output: Path, say: Say) -> bool:
+    """Write the report of ``--compare`` (``report``: without its table). The measured data is
+    written first: it is not lost when a table cannot be made. True if the report is
+    complete."""
+    data = Path(output) / COMPARE_JSON
+
+    def write_json(obj: Mapping[str, Any]) -> None:
+        data.write_text(json.dumps(obj, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+    write_json({**report, "table": None})
+    try:
+        full = {**report, "table": compare_rows(report["jobs"])}
+        text = compare_markdown(full)
+        (Path(output) / COMPARE_MD).write_text(text, encoding="utf-8", newline="\n")
+        write_json(full)
+    except Exception as exc:
+        say(
+            f"ERROR   The tables of the report were not made ({type(exc).__name__}: "
+            f"{_one_line(str(exc))}). The measured data of each variant is not lost: {data} "
+            '("jobs").'
+        )
+        return False
+    say("")
+    say(text)
+    say(f"Report: {Path(output) / COMPARE_MD}")
+    say(f"Data:   {data}")
+    return True
 
 
 def run_compare(
@@ -2325,6 +2556,7 @@ def run_compare(
     work = Path(output) / "compare"
     work.mkdir(parents=True, exist_ok=True)
     try:
+        sessions = source_names(sources)
         for number in range(1, rounds + 1):
             for k, source in enumerate(sources):
                 played = work / f"r1-s{k + 1}-live"
@@ -2349,27 +2581,31 @@ def run_compare(
                         lines = (ended.stderr or ended.stdout).strip().splitlines() or ["-"]
                         raise LiveTimeError(f"{name}: {lines[-1]}")
                     data = json.loads(result.read_text(encoding="utf-8"))
-                    session = source.folder.name.split("_", 2)[-1]
+                    session = sessions[k]
                     same = VARIANTS[name].kind != "live" or root == played
                     done.append(
                         {
                             "round": number,
+                            "source": k + 1,
                             "session": session,
                             "variant": name,
                             "same_records": same,
                             **data,
                         }
                     )
-                    times = [r["duration_ms"] for r in data["rows"] if not r["first"]]
-                    times = [t for t in times if t is not None]
+                    times = [r["duration_ms"] for r in data["rows"] if _counted(r)]
+                    missing = missing_shots([data])["missing"]
                     say(
                         f"Round {number}, {session}, {name}: {len(times)} shots, median "
-                        f"{_ms(percentile(times, 50) if times else None)} ms"
+                        f"{_ms(_median(times))} ms"
+                        + (f", {missing} SHOTS ARE MISSING" if missing else "")
                     )
     except KeyboardInterrupt:
         stopped = "Ctrl+C"
-    except (LiveTimeError, OSError, ValueError) as exc:
+    except LiveTimeError as exc:
         stopped = f"error: {_one_line(str(exc))}"
+    except Exception as exc:  # the report keeps the variants that ended
+        stopped = f"error: {_one_line(f'{type(exc).__name__}: {exc}')}"
     if stopped is not None:
         say(f"The run stopped: {stopped}")
     if not done:
@@ -2391,20 +2627,10 @@ def run_compare(
         "variants": list(names),
         "stopped": stopped,
         "libraries": libraries,
-        "table": compare_rows(done),
         "jobs": done,
     }
-    report = hide_folders(report, folder_names(folders))
-    text = compare_markdown(report)
-    (output / COMPARE_MD).write_text(text, encoding="utf-8", newline="\n")
-    (output / COMPARE_JSON).write_text(
-        json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n"
-    )
-    say("")
-    say(text)
-    say(f"Report: {output / COMPARE_MD}")
-    say(f"Data:   {output / COMPARE_JSON}")
-    return 0 if stopped is None else 1
+    written = write_compare(hide_folders(report, folder_names(folders)), output, say)
+    return 0 if written and stopped is None else 1
 
 
 def _run_compare_job(file: Path) -> int:
@@ -2616,6 +2842,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     output: Path = args.output if args.output is not None else default_work_folder() / stamp
     cache: Path | None = None
     try:
+        if args.compare:
+            check_compare_output(output)
         # The played sessions are written into the output folder: the app does not arm with
         # too little free space, and then no shot has shot data.
         check_output_disk(output)
