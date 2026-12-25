@@ -200,7 +200,8 @@ def test_the_source_hash_reads_each_file_of_the_renderer(
 ) -> None:
     files = render_cache.renderer_sources()
     names = {p.relative_to(tiers.SRC).as_posix() for p in files}
-    pixel = {m.replace(".", "/") + ".py" for m in (*render_cache.PIXEL_MODULES, *IMPORTED_BY_PIXEL)}
+    modules = {*render_cache.PIXEL_MODULES, *IMPORTED_BY_PIXEL} - {render_cache.CONSTANTS_MODULE}
+    pixel = {m.replace(".", "/") + ".py" for m in modules}
     assert "flopshot/synth/render.py" in pixel and "flopshot/synth/objects/club.py" in pixel
     # The data files in the folders of the pixel modules are the only other files: a study, a
     # shot set or a command of ``flopshot.synth`` does not change the state of the sources.
@@ -231,7 +232,8 @@ IMPORTED_BY_PIXEL = {
     "flopshot.synth.session",
     # The truth of an object as JSON, made after the render.
     "flopshot.synth.truth",
-    # The constants of the ball and of the camera.
+    # The constants of the ball and of the camera. Only their values are in the key, not the file
+    # (``render_cache.constants_in_key``).
     "flopshot.analysis.types",
     # The limit of the BLAS threads of a render worker (``flopshot.synth.parallel``, issue #374).
     # It changes the number of threads, not a value of a render; it imports no module of the app.
@@ -257,7 +259,8 @@ def test_each_module_that_a_pixel_module_imports_is_in_the_key() -> None:
                 found.setdefault(module, set()).add(name)
     assert set(found) == IMPORTED_BY_PIXEL, found
     assert set(found) | set(render_cache.PIXEL_MODULES) == render_cache.pixel_modules()
-    assert render_cache.source_modules() == render_cache.pixel_modules()
+    constants = {render_cache.CONSTANTS_MODULE}
+    assert render_cache.source_modules() == render_cache.pixel_modules() - constants
 
 
 def _imports_of(text: str, name: str, known: set[str]) -> set[str]:
@@ -296,6 +299,301 @@ def test_the_search_for_imports_sees_functions_and_relative_imports() -> None:
         "flopshot.synth.replay",
         "flopshot.synth",
     }
+
+
+# --------------------------------------------------------------------------- the constants
+
+#: The constants of ``flopshot.analysis.types`` that the render modules import now. The key can
+#: have more names (``CAMERAS`` now): the search is by name, and ``flopshot.synth.camera`` has its
+#: own ``CAMERAS``.
+RENDER_CONSTANTS = (
+    "BALL_RADIUS_M",
+    "DISTANCE_MAX_M",
+    "DISTANCE_MIN_M",
+    "FOCAL_NOMINAL_PX",
+    "GRAVITY_MPS2",
+    "IMAGE_HEIGHT_PX",
+    "IMAGE_WIDTH_PX",
+)
+
+
+class _Sources:
+    """A copy of the files of the key in a folder of the test, and the key of that copy."""
+
+    def __init__(self, root: Path) -> None:
+        self.types = root / "flopshot" / "analysis" / "types.py"
+        self.constants = root / "flopshot" / "synth" / "constants.py"
+        self.board = root / "flopshot" / "calibration" / "board.py"
+        # These two modules are not in the key.
+        self.geometry = root / "flopshot" / "analysis" / "geometry.py"
+        self.detect = root / "flopshot" / "calibration" / "detect.py"
+
+    def state(self) -> str:
+        self.forget()
+        return render_cache.source_hash.__wrapped__()
+
+    def reason(self) -> str | None:
+        self.forget()
+        return render_cache.constants_in_key()[1]
+
+    @staticmethod
+    def forget() -> None:
+        for function in ("pixel_modules", "source_modules", "constants_in_key"):
+            getattr(render_cache, function).cache_clear()
+
+
+@pytest.fixture
+def sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    known = tiers._modules()
+    files = {*render_cache.renderer_sources(), known[render_cache.CONSTANTS_MODULE]}
+    others = ("flopshot.analysis", "flopshot.analysis.geometry", "flopshot.calibration.detect")
+    for path in (*files, *(known[name] for name in others)):
+        copy = tmp_path / path.relative_to(tiers.SRC)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(path.read_bytes())
+    monkeypatch.setattr(tiers, "SRC", tmp_path)
+    copied = _Sources(tmp_path)
+    copied.forget()
+    yield copied
+    monkeypatch.undo()
+    copied.forget()
+
+
+def _add(path: Path, text: str) -> None:
+    path.write_bytes(path.read_bytes() + text.encode())
+
+
+def test_the_key_has_the_values_of_the_constants_and_not_the_file() -> None:
+    constants, reason = render_cache.constants_in_key()
+    assert reason is None, (
+        f"{reason}. The key is correct, but it now has the hash of the whole file of "
+        f"{render_cache.CONSTANTS_MODULE}: each change of that file makes the cache empty. In a "
+        "render module, import only plain constants from it, by name (from ... import NAME). If "
+        "the render needs more of it, remove this test and correct the README."
+    )
+    # More names are permitted: each one only adds a value to the key. Thus a new constant of
+    # types.py needs no change of this test.
+    assert set(RENDER_CONSTANTS) <= set(constants)
+    assert "SHOT_KEYS" not in constants  # no module of the key has this name
+    path = tiers._modules()[render_cache.CONSTANTS_MODULE]
+    assert path not in render_cache.renderer_sources()
+
+
+def test_the_copy_of_the_sources_has_the_key_of_the_sources(sources: _Sources) -> None:
+    # Also the same key in a different process.
+    env = {**os.environ, "PYTHONHASHSEED": "7"}
+    out = subprocess.run(
+        [sys.executable, str(tiers.TESTS / "render_cache.py"), "key"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert sources.state()[:20] == out.stdout.strip()
+
+
+def test_a_change_of_another_line_of_the_types_does_not_change_the_key(sources: _Sources) -> None:
+    first = sources.state()
+    text = sources.types.read_text(encoding="utf-8")
+    assert "SHOT_KEYS: tuple[str, ...] = (" in text  # no render module uses it
+    for new in (
+        "# a comment\n" + text,
+        text + "\nSHOT_KEYS = SHOT_KEYS[1:]\n",
+        text + "\n\n@dataclass(frozen=True, slots=True)\nclass New:\n    x: float = 0.0\n",
+        text + "\nNEW_LIMIT_M = 3.0\n",
+        # The same value, from a calculation.
+        text.replace("GRAVITY_MPS2 = 9.81", "GRAVITY_MPS2 = 981 / 100"),
+        text.replace("\n", "\r\n"),
+    ):
+        assert new != text
+        sources.types.write_bytes(new.encode())
+        assert sources.state() == first
+
+
+@pytest.mark.parametrize("name", RENDER_CONSTANTS)
+def test_a_change_of_a_constant_of_the_render_changes_the_key(sources: _Sources, name: str) -> None:
+    first = sources.state()
+    kept = sources.types.read_bytes()
+    states = {first}
+    # A different value, the smallest change of the value, and a value that is not a constant.
+    for change in (f"{name} *= 2", f"{name} = math.nextafter({name}, 9e9)", f"{name} = [{name}]"):
+        sources.types.write_bytes(kept + f"\n{change}\n".encode())
+        states.add(sources.state())
+    assert len(states) == 4
+    sources.types.write_bytes(kept)
+    assert sources.state() == first
+
+
+def test_the_type_of_a_constant_is_in_the_key(sources: _Sources) -> None:
+    first = sources.state()
+    _add(sources.types, "\nIMAGE_WIDTH_PX = float(IMAGE_WIDTH_PX)\n")
+    assert sources.reason() is None
+    assert sources.state() != first
+
+
+def test_a_constant_from_other_constants_has_its_value_in_the_key(sources: _Sources) -> None:
+    _add(sources.types, "\n_HALF = 2.0\nEDGES = (BALL_RADIUS_M / _HALF, 'mm', None)\n")
+    before = sources.state()
+    # A new import is in the key with no change of render_cache.py.
+    _add(sources.constants, "\nfrom flopshot.analysis.types import EDGES as E\n")
+    first = sources.state()
+    assert first != before
+    constants, reason = render_cache.constants_in_key()
+    assert reason is None
+    assert constants["EDGES"] == (0.021335 / 2.0, "mm", None)
+    text = sources.types.read_text(encoding="utf-8")
+    sources.types.write_text(text.replace("_HALF = 2.0", "_HALF = 2.5"), encoding="utf-8")
+    assert sources.state() != first
+
+
+def _change_of_a_value_changes_the_key(sources: _Sources, name: str) -> bool:
+    """Change the constant ``name`` of the copy. The key must have it as a value, not as a file."""
+    first = sources.state()
+    assert sources.reason() is None
+    assert name in render_cache.constants_in_key()[0]
+    _add(sources.types, f"{name} = 0.5\n")
+    return sources.state() != first
+
+
+def test_a_constant_that_an_imported_module_imports_is_in_the_key(sources: _Sources) -> None:
+    # ``calibration.board`` is in ``IMPORTED_BY_PIXEL``, not in ``PIXEL_MODULES``.
+    _add(sources.types, "\nBOARD_GREY = 1.0\n")
+    _add(sources.board, "\nfrom flopshot.analysis.types import BOARD_GREY\n")
+    assert _change_of_a_value_changes_the_key(sources, "BOARD_GREY")
+
+
+@pytest.mark.parametrize(
+    ("way", "lines"),
+    [
+        ("geometry", "from flopshot.analysis.geometry import BOARD_GREY"),
+        ("geometry", "from flopshot.analysis import geometry\nGREY = geometry.BOARD_GREY"),
+        ("detect", "from flopshot.calibration.detect import BOARD_GREY"),
+        ("geometry", "from flopshot.analysis.geometry import *\nGREY = BOARD_GREY"),
+        ("geometry", "from ..analysis import geometry as g\nGREY = getattr(g, 'BOARD_GREY')"),
+        # The name of the module is made at run time.
+        (
+            "geometry",
+            "import importlib\n"
+            "GREY = importlib.import_module('..analysis.types', __package__).BOARD_GREY",
+        ),
+    ],
+)
+def test_a_constant_that_comes_through_a_module_out_of_the_key_is_in_the_key(
+    sources: _Sources, way: str, lines: str
+) -> None:
+    path = getattr(sources, way)
+    _add(sources.types, "\nBOARD_GREY = 1.0\n")
+    _add(path, "\nfrom flopshot.analysis.types import BOARD_GREY\n")
+    _add(sources.board, f"\n{lines}\n")
+    assert path not in render_cache.renderer_sources()
+    assert _change_of_a_value_changes_the_key(sources, "BOARD_GREY")
+
+
+def test_an_array_that_comes_through_a_module_out_of_the_key_puts_the_whole_file_in_the_key(
+    sources: _Sources,
+) -> None:
+    _add(sources.types, "\nBOARD_GREYS = np.ones(2)\n")
+    _add(sources.geometry, "\nfrom flopshot.analysis.types import BOARD_GREYS\n")
+    assert sources.reason() is None
+    _add(sources.board, "\nfrom flopshot.analysis.geometry import BOARD_GREYS\n")
+    assert "BOARD_GREYS" in (sources.reason() or "")
+
+
+def test_an_equal_name_of_a_class_does_not_put_the_whole_file_in_the_key(
+    sources: _Sources,
+) -> None:
+    # ``Flash`` of ``flopshot.synth.flash`` is a different class.
+    assert "class Flash:" in sources.types.read_text(encoding="utf-8")
+    _add(sources.constants, "\nfrom flopshot.synth.flash import Flash\n")
+    _add(sources.types, "\ndef render_shot() -> None: ...\n\n\nimport json\n")
+    _add(sources.constants, "\nrender_shot = json = None\n")
+    assert sources.reason() is None
+
+
+def test_the_output_of_the_command_key_is_only_the_key(
+    sources: _Sources, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The action ``restore`` of GitHub reads this output.
+    _add(sources.types, "\nprint('hello')\n")
+    key = sources.state()[:20]
+    sources.forget()
+    monkeypatch.setattr(render_cache, "source_hash", render_cache.source_hash.__wrapped__)
+    capsys.readouterr()
+    assert render_cache.main(["key"]) == 0
+    out, err = capsys.readouterr()
+    assert out == f"{key}\n"
+    assert err == "hello\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from flopshot.analysis.types import Circle",
+        "from flopshot.analysis.types import Camera",  # a type of ``typing``
+        "from flopshot.analysis.types import ARRAY",
+        "from flopshot.analysis.types import NUMPY_FLOAT",
+        "from flopshot.analysis.types import TABLE",
+        "from flopshot.analysis.types import KIND",
+        "from flopshot.analysis.types import NOT_THERE",
+        "from flopshot.analysis.types import *",
+        "import flopshot.analysis.types as t",
+        "import flopshot.analysis.types",
+        "import flopshot.blasthreads",  # gives the name ``flopshot``
+        "import flopshot.analysis as a",
+        "from flopshot import analysis",
+        "from flopshot.analysis import types",
+        "from flopshot.analysis import AnalysisResult",
+        "from ..analysis import types",
+        "from ..analysis.types import Circle",
+        "def f():\n    from ..analysis import types as t",
+        "NAME = 'flopshot.analysis.types'",
+    ],
+)
+def test_a_use_that_is_not_a_constant_puts_the_whole_file_in_the_key(
+    sources: _Sources, line: str
+) -> None:
+    _add(
+        sources.types,
+        "\nimport enum\n"
+        "ARRAY = np.ones(2)\n"
+        "NUMPY_FLOAT = np.float64(1.0)\n"
+        "TABLE = {'a': 1}\n"
+        "KIND = enum.IntEnum('KIND', 'A').A\n",
+    )
+    assert sources.reason() is None
+    _add(sources.constants, f"\n{line}\n")
+    assert sources.reason()
+    assert sources.types in render_cache.renderer_sources()
+    first = sources.state()
+    _add(sources.types, "# a comment\n")
+    assert sources.state() != first
+
+
+def test_a_constants_file_that_does_not_run_is_in_the_key_as_a_file(sources: _Sources) -> None:
+    _add(sources.types, "\nraise RuntimeError('no')\n")
+    assert "does not run" in (sources.reason() or "")
+    assert not [m for m in sys.modules if m.startswith(f"{render_cache.CONSTANTS_MODULE}_")]
+
+
+def test_a_changed_module_value_does_not_change_the_constants_of_the_key(
+    monkeypatch: pytest.MonkeyPatch, sources: _Sources
+) -> None:
+    # A test that replaces a constant renders without the cache (``code_is_changed``). The key of
+    # the process must not get the value of the test.
+    first = sources.state()
+    monkeypatch.setattr(importlib.import_module(render_cache.CONSTANTS_MODULE), "GRAVITY_MPS2", 1.0)
+    assert sources.state() == first
+
+
+def test_an_object_of_the_constants_module_has_no_fingerprint() -> None:
+    # The code of its class is not in the key.
+    from flopshot.analysis.types import Circle
+
+    with pytest.raises(TypeError, match=r"flopshot\.analysis\.types"):
+        render_cache.fingerprint(Circle(1.0, 2.0, 3.0))
+
+
+# --------------------------------------------------------------------------- the code
 
 
 def test_the_code_that_runs_during_a_render_is_in_the_pixel_modules() -> None:
