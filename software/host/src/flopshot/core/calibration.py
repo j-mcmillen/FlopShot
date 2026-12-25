@@ -123,6 +123,17 @@ LAST_FRAME_WAIT_NS = 1_000_000_000
 END_LATE = "A calibration frame was more than 62500 us late."
 END_REFUSED = "The strobe module refused the calibration flashes."
 ARM_CONTINUES = frozenset({END_LATE, END_REFUSED})
+#: The possible causes of ``END_LATE`` for the user (controller link section 11.3).
+LATE_CAUSES = (
+    "Possible causes: the calibration flash sequence is too long for 8 frames (cal_flash_count x "
+    "cal_flash_period_us above approximately 300 ms gives one frame for each command), or a "
+    "'dump' (the Missed shot key) came during the frames."
+)
+#: The user left the state while the controller can still give calibration flashes.
+STILL_FLASHES = (
+    "The controller can still give calibration flashes for approximately 2 s. Push Stop (Esc) to "
+    "end them."
+)
 #: An end record with one of these reasons: the record of a stop, a fault or a disarm that
 #: follows it must come first (then there is no result).
 END_SETTLE_NS = 250_000_000
@@ -205,12 +216,17 @@ class _FrameRun:
     stop_no: int
     started_ns: int
     deadline_ns: int
+    #: The ``hello`` and the clock relation of the start-up of the frames: after a restart, the
+    #: core has those of the new start-up.
+    hello: dict[str, Any]
+    relation: ClockRelation | None
     #: "gate" (the ball gate closes), "asked" (the command), "frames" (after the start record),
     #: "end" (after the end record: the last camera frames).
     phase: Literal["gate", "asked", "frames", "end"] = "gate"
     asked_ns: int = 0
     answered: bool = False
     cal: int | None = None
+    start_lost: bool = False  # a later record of the command came, but not the start record
     period_ns: int = CAL_PERIOD_NS
     slots: dict[int, _FrameSlot] = field(default_factory=dict)
     end: Cal | None = None
@@ -383,6 +399,9 @@ class CalibrationManager:
         self._move_in_flight = False
         #: The session calibration that waits for calibration frames (protocol 6), or None.
         self._run: _FrameRun | None = None
+        #: The start-up of the controller and the number of the last command that a ``cal`` or a
+        #: ``calframe`` record told.
+        self._last_cal: tuple[int | None, int] = (None, 0)
         self._text = ""  # the text of the last event
         self._last_move_check_ns = 0
         # The records whose movement check is not settled (issue #411): record number -> the
@@ -524,17 +543,25 @@ class CalibrationManager:
         )
 
     def set_state(self, active: bool) -> None:
-        run = self._run
+        run, flashes = self._run, False
         if run is not None:
             if active:
                 self.publish("A session calibration is in progress.")
                 return
             self._end_frame_run(run, "the user ended the state.", solve=False)
+            # The app sends nothing. A command that waited in the queue does not go; a command
+            # that went can still give frames until its end record.
+            flashes = run.phase == "frames" or (
+                run.phase == "asked" and (run.answered or self.core.arm.calibration_frames_out)
+            )
         self._change_state(bool(active))
+        idle = "Session calibration idle."
         self.publish(
             "Session calibration active: ball gate locked."
             if self.session_cal_active
-            else "Session calibration idle."
+            else f"{idle} {STILL_FLASHES}"
+            if flashes
+            else idle
         )
 
     def _change_state(self, active: bool) -> None:
@@ -1039,10 +1066,15 @@ class CalibrationManager:
         first_ns: int,
         status: str = "ok",
         error: str | None = None,
-        relation: ClockRelation | None = None,
+        started: tuple[dict[str, Any], ClockRelation | None] | None = None,
     ) -> None:
-        if relation is None:
-            relation = self.core.relation(self.core.boot_id)
+        """``started``: the ``hello`` and the clock relation of the start-up of the controller
+        that made the frames (None: those of now)."""
+        if started is not None:
+            controller, relation = started
+        else:
+            hello, relation = self.core.hello, self.core.relation(self.core.boot_id)
+            controller = self.core.session.info.controller if hello is None else dict(hello.raw)
         cal_record = CalibrationRecord(
             number=cal_num,
             session_calibration_id=session_calibration_id_for(cal_num, start_dt),
@@ -1050,9 +1082,7 @@ class CalibrationManager:
             start_utc=_iso_utc(start_dt),
             created_utc=_iso_utc(created_dt),
             app=self.core.app,
-            controller=dict(self.core.hello.raw)
-            if self.core.hello is not None
-            else self.core.session.info.controller,
+            controller=controller,
             clock=None
             if relation is None
             else ClockInfo.from_relation(relation, self.core.clock_for_records()),
@@ -1178,6 +1208,8 @@ class CalibrationManager:
             arm.stop_no,
             started_ns=now,
             deadline_ns=now + GATE_WAIT_NS,
+            hello={} if self.core.hello is None else dict(self.core.hello.raw),
+            relation=self.core.relation(self.core.boot_id),
         )
         self.publish(self._text)  # ``frames_running``
         self.poll()
@@ -1236,6 +1268,12 @@ class CalibrationManager:
                 self._end_frame_run(run, reason, solve=False)
             elif now >= run.deadline_ns:
                 reason = "the controller did not start the calibration frames in 2 s."
+                if run.start_lost:
+                    reason = (
+                        "the start record of the calibration frames was lost, so the app cannot "
+                        "use the frames. The command possibly ran: it used a part of the limit of "
+                        "16 calibration sequences in 60 s."
+                    )
                 self._end_frame_run(run, reason, solve=False)
         else:
             self._take_frames(run, now)
@@ -1244,7 +1282,10 @@ class CalibrationManager:
                     reason = "the calibration frames did not end in the time limit."
                     self._end_frame_run(run, reason, solve=True)
             elif now >= run.deadline_ns or (now >= run.settle_ns and run.collected):
-                self._end_frame_run(run, _lower(run.end.reason or ""), solve=True)
+                reason = _lower(run.end.reason or "")
+                if run.end.reason == END_LATE:
+                    reason = f"{reason} {LATE_CAUSES}"
+                self._end_frame_run(run, reason, solve=True)
 
     def _abort_reason(self, run: _FrameRun) -> str:
         """Why the session calibration ends without a result (empty: it continues)."""
@@ -1287,10 +1328,17 @@ class CalibrationManager:
 
     def on_cal(self, rec: Cal | CalFrame) -> None:
         """A ``cal`` or ``calframe`` record (``Core._on_line``)."""
+        boot, last = self._last_cal
+        last = last if boot == self.core.boot_id else 0
+        new = rec.cal is not None and rec.cal > last
+        self._last_cal = self.core.boot_id, max(last, rec.cal or 0)
         run = self._run
         if run is None or self._abort_reason(run):
             self.poll()
             return
+        if new and run.phase == "asked":
+            # The frames of a command are never used without its start record.
+            run.start_lost = isinstance(rec, CalFrame) or (rec.ev == "end" and bool(rec.frames))
         now = self.core.clock.now_ns()
         if isinstance(rec, CalFrame):
             index = rec.frame
@@ -1479,7 +1527,7 @@ class CalibrationManager:
             run.started_ns,
             status,
             error,
-            self.core.relation(run.boot_id),
+            (run.hello, self.core.relation(run.boot_id) or run.relation),
         )
         if not solve:
             self._pending_solves.discard(run.number)
@@ -1543,6 +1591,8 @@ class CalibrationManager:
         ok = sum(r.status == "ok" for r in records)
         status = "missing" if not ok else "ok" if ok == len(records) else "partial"
         error = None if status == "ok" else f"{len(records) - ok} of {len(records)} frames missing"
+        if not records:
+            error = "no calibration frame was made"
         return CameraRecord(status, self._device(camera), records, error)
 
     def on_controller(self) -> None:
