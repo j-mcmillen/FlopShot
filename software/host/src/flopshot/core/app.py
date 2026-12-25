@@ -36,6 +36,7 @@ from flopshot.cameras.interface import CameraId, CameraLayer, CameraMode, Frame
 from flopshot.cameras.service import CameraService, ServiceConfig
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core import power
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core, Current, Listener, RecordConsumer, finish_session
@@ -104,6 +105,7 @@ class CaptureApp:
         opengolfsim: OpenGolfSimConfig | None = None,
         shot_analyzer: ShotAnalyzer | None = None,
         live_analysis: bool = False,
+        sleep_block: power.SleepBlock | None = None,
     ) -> None:
         """``tee_factory``: makes the detector of the tee watcher (tests: a fake). Default:
         ``flopshot.teewatch.TeeWatcher``, imported when the tee watcher is switched on.
@@ -111,7 +113,11 @@ class CaptureApp:
         ``live_analysis``: each shot record that is written gets its analysis in a thread of
         the core and an ``analysis.json`` with the origin ``"live"`` (issue #90,
         ``flopshot.core.analysis``). The programs ``flopshot`` and ``flopshot-record`` switch
-        it on (option ``--no-live-analysis``: off)."""
+        it on (option ``--no-live-analysis``: off).
+
+        ``sleep_block``: the request that the computer does not go to sleep (issue #428,
+        design section 5.2). The app holds it from the start of the session to its end. None:
+        the request of this platform (``power.session_sleep_block``)."""
         self.params = params
         self.transport = transport
         self.camera_setups = dict(cameras or {})
@@ -126,6 +132,8 @@ class CaptureApp:
         self._opengolfsim = opengolfsim
         self._shot_analyzer = shot_analyzer
         self._live_analysis = live_analysis
+        self.sleep_block = sleep_block if sleep_block is not None else power.session_sleep_block()
+        self.wake_watch = power.WakeWatch(self._on_wake)
         self.session: Session | None = None
         self.link_log: LinkLog | None = None
         self.link: LinkClient | None = None
@@ -223,7 +231,38 @@ class CaptureApp:
         self._pump = threading.Thread(target=self._pump_link, name="core-link-pump", daemon=True)
         self._pump.start()
         self.link.start()
+        self._hold_sleep_block(core)
         return core
+
+    # ------------------------------------------------------------------ sleep of the computer
+
+    def _hold_sleep_block(self, core: Core) -> None:
+        """The last step of the start: the computer must not go to sleep during the session.
+        If the request is not possible, the session continues and a message tells the reason."""
+        if not self.sleep_block.hold():
+            core.warn("app", self.sleep_block.text)
+        self.wake_watch.start()
+
+    def _release_sleep_block(self) -> None:
+        """Each exit path of the session calls it. The two calls never raise, and a second
+        call changes nothing."""
+        self.wake_watch.stop()
+        self.sleep_block.release()
+
+    def _on_wake(self, gap_s: float) -> None:
+        """The computer was stopped for ``gap_s`` (a sleep, probably). Runs in the thread of the
+        wake watch. The clock relation of the controller is old now: ask the link worker for a
+        new measurement (it does not wait; the result comes to the core as ``ClockMeasured``).
+        With a closed port the request does nothing: the connect measures the relation."""
+        link, core = self.link, self.core
+        if link is None or core is None:
+            return
+        link.request_clock_update()
+        core.warn(
+            "app",
+            f"the computer was stopped for approximately {gap_s:.0f} s (sleep); the clock "
+            "relation of the controller is measured again",
+        )
 
     def _utc_now(self) -> str:
         return self.clock.utc_text(self.clock.now_ns())
@@ -282,6 +321,7 @@ class CaptureApp:
             except Exception:
                 log.exception("start failed: %s also failed", what)
 
+        self.wake_watch.stop()
         if self.link is not None:
             attempt("the link stop", self.link.stop)
         self._pump_stop.set()
@@ -306,6 +346,7 @@ class CaptureApp:
             attempt("the session close", self.session.close)
         self.core = None  # end() does nothing more
         self.writer = None
+        self._release_sleep_block()
 
     def _pump_link(self) -> None:
         """The link client has its own item queue: move its items into the core queue."""
@@ -378,7 +419,10 @@ class CaptureApp:
             self.core.message("error", "app", text)
 
     def _stop_rest(self) -> None:
-        """The link, link.log and the camera services: stop each one, also after an error."""
+        """The link, link.log and the camera services: stop each one, also after an error.
+        Then release the request against the sleep of the computer: it is held during the last
+        writes of the session."""
+        self.wake_watch.stop()
         self._pump_stop.set()
         steps: list[tuple[str, Callable[[], object]]] = []
         if self._pump is not None:
@@ -396,3 +440,4 @@ class CaptureApp:
             except Exception as exc:
                 log.exception("stop of %s", what)
                 self._end_error(f"the stop of {what} failed: {type(exc).__name__}: {exc}")
+        self._release_sleep_block()

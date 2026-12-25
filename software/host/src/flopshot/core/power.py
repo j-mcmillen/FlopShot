@@ -234,6 +234,12 @@ class SleepBlock:
         self.release()
 
 
+def session_sleep_block() -> SleepBlock:
+    """The request object of one session of the app (``core/app.py``). The tests replace this
+    function (``tests/conftest.py``), so that no test of the app makes the real system call."""
+    return SleepBlock()
+
+
 class WakeWatch:
     """Calls ``on_wake(gap_s)`` when the computer was stopped (sleep) for more than ``limit_s``.
 

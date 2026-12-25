@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import os
+import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -23,6 +24,39 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # process (no worker processes for each small session), if it does not give
 # the option.
 os.environ["FLOPSHOT_SYNTH_WORKERS"] = "1"
+
+
+class SimulatedSleepSystem:
+    """The simulated system call of the request against the sleep of the computer (issue #428).
+    ``calls`` has the name and the thread of each call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    def set_request(self) -> int:
+        self.calls.append(("set", threading.get_ident()))
+        return 1
+
+    def clear_request(self) -> int:
+        self.calls.append(("clear", threading.get_ident()))
+        return 1
+
+
+@pytest.fixture(autouse=True)
+def simulated_sleep_system(monkeypatch: pytest.MonkeyPatch) -> list[SimulatedSleepSystem]:
+    """No test of the app makes the real system call (``SetThreadExecutionState``): each
+    ``CaptureApp`` without its own ``sleep_block`` gets a simulated system. The list has the
+    system of each such app, in the sequence of their creation."""
+    from flopshot.core import power
+
+    systems: list[SimulatedSleepSystem] = []
+
+    def make() -> power.SleepBlock:
+        systems.append(SimulatedSleepSystem())
+        return power.SleepBlock(systems[-1])
+
+    monkeypatch.setattr(power, "session_sleep_block", make)
+    return systems
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
