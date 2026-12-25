@@ -224,8 +224,8 @@ The first row that applies gives the status:
 | 3 | The controller link is not ready | `busy` | "controller link not ready" |
 | 4 | A fault window is open | `busy` | "fault" |
 | 5 | Not armed (idle, stopped) | `busy` | "not armed"; "stop not confirmed" for the arm state "stopped" |
-| 6 | Bench arm | `busy` | "bench arm" |
-| 7 | Armed, not confirmed ("maybe armed": an arm command got no answer) | `busy` | "arm not confirmed" |
+| 6 | Bench arm | `busy` | "strobe armed for the bench test" |
+| 7 | Armed, not confirmed ("maybe armed": an arm command got no answer) | `busy` | "the arm is not confirmed" |
 | 8 | Armed, the tee watcher operates, the ball gate is closed | `busy` | "ball gate closed" |
 | 9 | Armed, the ball gate is open | `ready` | "armed, ball gate open" |
 | 10 | Armed, no gate (the tee watcher is off, or the gate is off) | `ready` | "armed" |

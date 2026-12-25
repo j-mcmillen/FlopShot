@@ -101,12 +101,12 @@ def test_fault(tracker: DeviceTracker) -> None:
 
 def test_unconfirmed_bench_and_stop(tracker: DeviceTracker) -> None:
     maybe = tracker.update(_arm("armed", unconfirmed=True))
-    assert _shown(maybe) == ("busy", "arm not confirmed")
+    assert _shown(maybe) == ("busy", "the arm is not confirmed")
     assert _shown(tracker.update(_arm("armed"))) == READY
     stop = tracker.update(_arm("stopped", armed=True, unconfirmed=True))
     assert _shown(stop) == ("busy", "stop not confirmed")
     tracker.update(_arm("idle"))
-    assert _shown(tracker.update(_arm("bench"))) == ("busy", "bench arm")
+    assert _shown(tracker.update(_arm("bench"))) == ("busy", "strobe armed for the bench test")
     # Without a gate a bench arm stays busy, also with the tee watcher.
     assert tracker.update(_tee(True, None)) is None
 
