@@ -39,7 +39,9 @@ trigger        F ``missed_shot``, ``label:false_trigger``. W ``mic_trigger`` (th
 frames         F ``controller_record_lost``; ``check:`` ``frame_a``, ``frame_b``,
                ``flash_count``, ``radar_data``. N if one of these checks is missing. W
                ``frame_file:<camera>``: the frame arrived, but its file is not in the record
-               folder now, or it is not an 8-bit grey image.
+               folder now, or it is not an 8-bit grey image. W ``radar_file``, and
+               ``detector_file`` of a missed-shot record: the record names the file, but the
+               file is not in the record folder now.
 exposure       F ``check:flashes_in_exposure``; ``dark_frame:<camera>`` and
                ``white_frame:<camera>`` (below). N if the controller record is lost or the check
                is missing.
@@ -169,6 +171,10 @@ _CAMERA_NAMES = {"a": "camera A", "b": "camera B"}
 #: The code of the warning for an image file with a problem: ``frame_file:<camera>``. The page
 #: does not fold a record with it.
 FRAME_FILE = "frame_file"
+#: The codes of the warnings for a lost ``radar.npy`` and a lost ``detector.npy``. The page does
+#: not fold a record with ``RADAR_FILE``, and the notes of the session tell the two.
+RADAR_FILE = "radar_file"
+DETECTOR_FILE = "detector_file"
 #: The fit has too few ball positions below this number (the flag ``few_ball_images``).
 POSITIONS_MIN = AnalysisSettings().flag_positions_min
 
@@ -441,6 +447,14 @@ class _Judge:
             value = _num(value)
         self.causes.append(m.Cause(step, severity, code, no_path(text), source, value))
 
+    def lost_file(self, code: str, file: str | None, data: np.ndarray | None) -> bool:
+        """A warning if the record names the file and the reader found no file (``data`` is
+        ``None``). The same severity as for an image file that is not there."""
+        if not file or data is not None:
+            return False
+        self.add(m.FRAMES, _WARNING, code, f"{file} is not in the record folder.", "record")
+        return True
+
     def not_known(self, steps: Iterable[str], text: str) -> None:
         """These steps have no data to judge them. The first reason stays. A fail cause of
         such a step becomes a warning."""
@@ -480,7 +494,7 @@ _AFTER_TRIGGER = m.STEPS[1:]
 _ANALYSIS_STEPS = (m.ASSOCIATION, m.FIT, m.CALIBRATION, m.OUTPUT)
 
 
-def _judge_missed() -> _Judge:
+def _judge_missed(record: MissedRecord) -> _Judge:
     j = _Judge()
     j.add(
         m.TRIGGER,
@@ -490,6 +504,8 @@ def _judge_missed() -> _Judge:
         "record",
     )
     j.not_known(_AFTER_TRIGGER, "A missed-shot record has no images and no shot data.")
+    j.lost_file(RADAR_FILE, record.radar.file, record.radar.samples)
+    j.lost_file(DETECTOR_FILE, record.detector.file, record.detector.values)
     return j
 
 
@@ -657,6 +673,10 @@ class _ShotJudge(_Judge):
         for cam in names.CAMERAS:
             self._frame_files(cam)
         self.passed[m.FRAMES] = "The frames, the flashes and the radar data arrived."
+        radar = self.record.radar
+        if self.lost_file(RADAR_FILE, radar.file, radar.samples):
+            text = f"The frames and the flashes arrived. {radar.file} is not in the record folder."
+            self.passed[m.FRAMES] = no_path(text)
         if self.failed(m.FRAMES):  # a fail is known, also if another check is missing
             self.unknown.pop(m.FRAMES, None)
 
@@ -935,7 +955,7 @@ class _ShotJudge(_Judge):
 
 
 def _triage_missed(ref: RecordRef, record: MissedRecord) -> m.RecordTriage:
-    steps, first, causes = _judge_missed().result()
+    steps, first, causes = _judge_missed(record).result()
     return m.RecordTriage(
         number=ref.number,
         kind=ref.kind,
@@ -1014,14 +1034,16 @@ def triage_record(
     the session folder."""
     try:
         if ref.kind == names.MISSED:
-            return _triage_missed(ref, read_missed(ref.path)), ()
-        triage, notes = _triage_shot(session, ref, read_shot(ref.path), mic_distance_m)
+            triage, notes = _triage_missed(ref, read_missed(ref.path)), []
+        else:
+            triage, notes = _triage_shot(session, ref, read_shot(ref.path), mic_distance_m)
     except Exception as exc:  # one damaged record must not stop the session
         log.warning("cannot triage the record %s: %s", ref.path.name, type(exc).__name__)
         log.debug("the traceback", exc_info=True)
         error = _error_text(exc)
         return _not_readable(ref, error), (f"{ref.path.name} cannot be read: {error}",)
-    return triage, tuple(f"{ref.path.name}: {n}" for n in notes)
+    lost = [c.text for c in triage.causes if c.code in (RADAR_FILE, DETECTOR_FILE)]
+    return triage, tuple(f"{ref.path.name}: {n}" for n in [*notes, *lost])
 
 
 # ---------------------------------------------------------------- the session
@@ -1082,4 +1104,11 @@ def triage_session(folder: Path, *, mic_distance_m: float | None = None) -> m.Se
     )
 
 
-__all__ = ["FLAG_RULES", "FRAME_FILE", "output_rules", "triage_record", "triage_session"]
+__all__ = [
+    "FLAG_RULES",
+    "FRAME_FILE",
+    "RADAR_FILE",
+    "output_rules",
+    "triage_record",
+    "triage_session",
+]

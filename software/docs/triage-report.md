@@ -27,7 +27,7 @@ The result is one HTML file. It has no script and no link to another file: the s
 1. **Where the records fail.** The number of records for each first failed step, with links to the records.
 2. **Causes over the session.** The causes that are most frequently in the first failed step are first. A cause that is only in a later step is possibly an effect: for example, the output refuses each record that failed a capture check.
 3. **Conditions of stages 3, 4 and 5** (section 6).
-4. **Records**, in the sequence of their numbers: the state of the 8 steps, the causes, the small images, the times, the shot data, the analysis. A record in which each step passes is folded, but not if one of its image files is missing or cannot be used.
+4. **Records**, in the sequence of their numbers: the state of the 8 steps, the causes, the small images, the times, the shot data, the analysis. A record in which each step passes is folded, but not if one of its image files is missing or cannot be used, or if its radar file is missing.
 
 With more than one session, the page starts with a table of the sessions and the conditions for the set. The table names the most frequent first failed step. If two steps or more have the same largest count, it names each of them.
 
@@ -54,7 +54,7 @@ The analysis result is the best result file of the record ([shot record format](
 | Step | Fail | Warning | Not known |
 | --- | --- | --- | --- |
 | Trigger | A missed-shot record. A false-trigger report. | The microphone started the shot (the second trigger). The microphone heard no impact. The detection was not before the impact. | A manual trigger. No trigger source in the record. |
-| Frames | The controller record is lost. A failed capture check `frame_a`, `frame_b`, `flash_count` or `radar_data`. | An image file is not in the record folder now, or it is not an 8-bit grey image (for example a damaged file). | A missed-shot record. The record does not have one of these checks, and no other cause is a fail. |
+| Frames | The controller record is lost. A failed capture check `frame_a`, `frame_b`, `flash_count` or `radar_data`. | An image file is not in the record folder now, or it is not an 8-bit grey image (for example a damaged file). The record names `radar.npy` (or a missed-shot record names `detector.npy`), but the file is not in the record folder now (`radar_file`, `detector_file`): the notes of the session also tell it. | A missed-shot record. The record does not have one of these checks, and no other cause is a fail. |
 | Exposure | A failed check `flashes_in_exposure`. The images of a camera without a usable ball are dark (nothing is lit: no bright region) or white (nothing is brighter than the background). | The flag `saturated`. | The controller record is lost, or the record does not have the check `flashes_in_exposure`, and no image is dark or white. |
 | Ball found | A bad-capture report. A camera does not show the ball. The flag `ball_not_found`. | A failed check `ball_seen` of a camera that gave ball positions to the result. The flag `club_overlap`. | A camera gave no frame. A false trigger. |
 | Association | The flash numbers are not certain and the values depend on them. Only one camera gave the ball positions, but the two cameras show the ball. | Only the club speed comes from one camera. | No analysis result. No ball that moves. A camera without the ball. The controller record is lost. |

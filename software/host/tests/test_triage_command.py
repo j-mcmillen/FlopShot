@@ -30,6 +30,7 @@ from typing import Any
 import dataset_rig as rig
 import numpy as np
 import pytest
+import triage_rig as tr
 
 from flopshot.analysis import cli as analyse
 from flopshot.cameras.interface import Frame
@@ -431,6 +432,26 @@ def small(tmp_path: Path) -> Path:
     rig.add_analysis(rig.add_shot(folder, 1, payload=True))
     rig.add_missed(folder, 2)
     return folder
+
+
+@pytest.mark.light
+def test_the_summary_and_the_page_name_the_files_that_are_gone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = rig.make_session(tmp_path / "data", "gone")
+    (tr.good_shot(folder, 1) / "radar.npy").unlink()
+    (tr.missed_with_data(folder, 2) / "detector.npy").unlink()
+    output = tmp_path / "gone.html"
+    assert cli.main([str(folder), "--no-images", "--output", str(output)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "all steps pass: record 1" in out
+    html = output.read_text(encoding="utf-8")
+    for note in (
+        "0001_shot: radar.npy is not in the record folder.",
+        "0002_missed: detector.npy is not in the record folder.",
+    ):
+        assert f"  Note: {note}\n" in out and f"<li>{note}</li>" in html
+    assert '<article class="record has-pass" id="s1-r1">' in html
 
 
 @pytest.mark.light
