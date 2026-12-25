@@ -41,7 +41,8 @@ def _jackknife_of_a_mean(
     monkeypatch: pytest.MonkeyPatch, values: np.ndarray, groups: int
 ) -> tuple[dict[str, float], dict[str, float]]:
     """``_jackknife`` with a calibration that is only the mean of one number for each picture:
-    the baseline (mm), the turn of camera B (degrees) and the effects are that mean."""
+    the turn of camera B (degrees) and the effects are that mean. The position of camera B (mm)
+    is 1, 2 and 3 times the mean in x, y and z, thus the baseline is ``sqrt(14)`` times it."""
     names = [f"pair_{k:04d}" for k in range(len(values))]
     value_of = dict(zip(names, values, strict=True))
     detection = {n: SimpleNamespace(name=n, accepted=True) for n in names}
@@ -49,7 +50,7 @@ def _jackknife_of_a_mean(
     lens: Any = SimpleNamespace(k=np.eye(3), dist=np.zeros(5))
 
     def result(mean: float) -> dict[str, np.ndarray]:
-        t = np.array([mean / 1000.0, 0.0, 0.0])
+        t = mean / 1000.0 * np.array([1.0, 2.0, 3.0])
         return {"R_unit_cam_b": _turn(mean), "t_unit_cam_b": t}
 
     def stereo_of(_pts: Any, pairs: Any, *_a: Any) -> dict[str, np.ndarray]:
@@ -85,14 +86,17 @@ def test_the_jackknife_of_a_mean_is_its_standard_error(
     sigma, budget = _jackknife_of_a_mean(monkeypatch, values, groups)
     means = np.array([values[i::groups].mean() for i in range(groups)])
     expected = float(means.std(ddof=1)) / math.sqrt(groups)
-    assert sigma["baseline_mm"] == pytest.approx(expected, rel=1e-6)
+    length = math.sqrt(14.0)
+    assert sigma["baseline_mm"] == pytest.approx(length * expected, rel=1e-6)
     assert sigma["t_x_mm"] == pytest.approx(expected, rel=1e-6)
+    assert sigma["t_y_mm"] == pytest.approx(2.0 * expected, rel=1e-6)
+    assert sigma["t_z_mm"] == pytest.approx(3.0 * expected, rel=1e-6)
     assert sigma["rotation_deg"] == pytest.approx(expected, rel=1e-4)
     assert budget["speed_pct"] == pytest.approx(expected, rel=1e-6)
     assert budget["vla_deg"] == pytest.approx(2.0 * expected, rel=1e-6)
     assert budget["hla_deg"] == pytest.approx(3.0 * expected, rel=1e-6)
-    # The value of the archived script: the plain spread of the leave-one-out results.
-    left_out = np.array([np.delete(means, i).mean() for i in range(groups)])
+    # The value of the archived script: the plain spread of the leave-one-out baselines.
+    left_out = np.array([length * np.delete(means, i).mean() for i in range(groups)])
     factor = sigma["baseline_mm"] / float(np.std(left_out))
     assert factor == pytest.approx(math.sqrt(groups - 1), rel=1e-6)
 
@@ -102,9 +106,11 @@ def test_the_jackknife_agrees_with_the_spread_of_many_calibrations() -> None:
 
     The spread of ``TRIALS`` baselines has a relative error of ``1 / sqrt(2 (TRIALS - 1))`` =
     9 %. One jackknife sigma of 10 groups has 30 % (200 trials, run by hand), thus the mean of
-    ``WITH_SIGMA`` has 9 %. Together 13 %. The ratio of the same 200 trials is 1.2: a jackknife
-    is a little too large for a small number of groups. The limits are 1.2 with 3 times the error.
-    A sigma without the factor ``sqrt(k - 1)`` = 3 gives a ratio of approximately 0.4."""
+    ``WITH_SIGMA`` has 9 %. Together 13 %. The jackknife sigma of the baseline is a little
+    too large for this calibration (measured ratio 1.2 to 1.3). The limits are 1.2 with 3 times
+    the error. A sigma without the factor ``sqrt(k - 1)`` = 3 gives a ratio of approximately 0.4.
+    With the ratio of this test (1.13), a wrong factor from 0.62 to 1.50 passes here: the test of
+    the mean finds such a fault exactly."""
     rig = calibration_rig()
     poses = board_poses(20)
     settings = CalibrationSettings(board_shape="flat")
