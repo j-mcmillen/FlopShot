@@ -267,7 +267,7 @@ With `--sim`, `--port` or `--tcp`, the app does not show the connection page and
 
 The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b`, `--camera-mode trigger` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. Without a controller option, the warning tells which options the app uses only with the simulated controller, or only without it. The app refuses `--play` without `--sim`.
 
-The app keeps the connection (the controller, the cameras and the camera mode of the connection page), the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`). It also keeps the unit profiles.
+The app keeps the connection (the controller, the cameras and the camera mode of the connection page), the club list, the players, the unit profiles, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
 ### OpenGolfSim in the app
 
