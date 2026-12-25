@@ -10,7 +10,7 @@ The newest app version is the first row. A row gives the values of the repositor
 
 | App | Firmware | Protocol | Protocols that the app accepts | Shot record format | Analysis result format | Image label format | Data set export format |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.1.0 (not released yet) | 0.6.1 | 4 | 2 to 4 | 1 | 1 | 1 | 1 |
+| 0.1.0 (not released yet) | 0.7.0 | 5 | 2 to 5 | 1 | 1 | 1 | 1 |
 
 | Column | Source in the code |
 | --- | --- |
@@ -34,7 +34,8 @@ The app examines the protocol version in the `hello` record of the controller. I
 | 0.4.0 | 2 | It accepts the controller. The tee watcher is off: it needs protocol version 3. |
 | 0.5.0 | 3 | It accepts the controller. |
 | 0.6.0, 0.6.1 | 4 | It accepts the controller. |
-| A later firmware | 5 or more | The capture app accepts the controller and gives no message (`LinkClient` examines only the lowest version). Issue #429 adds a check at the connection. The firmware update does not accept a protocol version that it does not know as a good result. |
+| 0.7.0 | 5 | It accepts the controller. |
+| A later firmware | 6 or more | The capture app accepts the controller and gives no message (`LinkClient` examines only the lowest version). Issue #429 adds a check at the connection. The firmware update does not accept a protocol version that it does not know as a good result. |
 
 [The controller link](controller-link.md) gives the records and the commands of each protocol version.
 
