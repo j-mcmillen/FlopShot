@@ -37,6 +37,8 @@ Without `--sim`, `--port` and `--tcp`, the app first shows the connection page. 
 
 To find which camera is A and which is B, set "Show the live images" on the page. If they are the wrong way round, push "Exchange A and B". The page closes the cameras before the main window opens. If you close the connection page, the app stops and no session starts.
 
+If you give `--camera-a`, `--camera-b` or `--camera-mode`, the page shows the value of the option with the text "from the option ...", and you cannot change that field. "Exchange A and B" is then off if a camera is given. With `--no-cameras`, the cameras part of the page is off.
+
 1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
 3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. Until firmware issue #50 is done, only R and the Ready button extend the arm time: the other keys and buttons do not. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last push of R (controller setting, default 3600 s).
@@ -182,12 +184,12 @@ Select "End the session" in the menu "Session", or close the main window. The ap
 The app writes its log lines in the console window (the terminal) where you started it. The command `flopshot-app` has no console window (section "Start with no terminal").
 
 - Do not close the console window while a session is open. This stops the app immediately: the app cannot send `stop`, and the strobe stays armed until the end of its arm time (a maximum of 600 s). Close the main window of the app first.
-- Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes.
+- Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes. While the connection page is open, Ctrl+C closes the page, as the button Close does: the app stops and no session starts.
 - Do not select text in the console window while the app operates. In a Windows console with QuickEdit mode, a selection stops the log output of the app until you push Enter or Esc. This can also delay the work of the app (for example `stop`). To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
 
 ### Options
 
-With `--sim`, `--port` or `--tcp`, the app does not show the connection page and does not change the stored connection. `--camera-a`, `--camera-b`, `--camera-mode` and `--no-cameras` have priority over the selection of the page, for this run only.
+With `--sim`, `--port` or `--tcp`, the app does not show the connection page and does not change the stored connection. `--camera-a`, `--camera-b`, `--camera-mode` and `--no-cameras` have priority over the selection of the page, for this run only: the page shows them as fixed fields, and the app does not store them. The live images of the page use `--camera-stream-focus`. If the options and the selection give the same camera for A and B, the app does not start a session: the page (or the console) shows the reason.
 
 | Option | Function |
 | --- | --- |
