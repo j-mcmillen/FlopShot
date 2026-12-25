@@ -550,16 +550,21 @@ def _runs(process: tuple[int, str]) -> bool:
 )
 def test_a_real_sigint_stops_the_command_sets_and_its_workers(tmp_path: Path) -> None:
     """``flopshot-synth sets --workers 2`` gets a SIGINT while the workers render (issue #400).
-    The command ends, no worker stays, and a later run continues."""
+    The command ends, no worker stays, and a later run continues.
+
+    The first session (no objects in the scene) is complete after some seconds. The sessions of
+    ``club-cover`` need much more time: without the signal, the command renders for some tens
+    of seconds more. Thus the signal comes in time also when this process has a pause."""
     out = tmp_path / "sets"
     command = [sys.executable, "-u", "-m", "flopshot.synth.cli", "sets", str(out)]
-    command += ["--size", "ci", "--set", "full-irons", "--count", "6", "--workers", "2"]
+    command += ["--size", "ci", "--set", "full-irons,club-cover", "--distance", "0.5,0.6"]
+    command += ["--workers", "2"]
 
     def log() -> str:
         return (tmp_path / "log.txt").read_text(encoding="utf-8")
 
     with (tmp_path / "log.txt").open("w", encoding="utf-8") as file:
-        proc = subprocess.Popen(command, stdout=file, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([*command, "--count", "20"], stdout=file, stderr=subprocess.STDOUT)
     children: dict[tuple[int, str], str] = {}
     try:
         # The first line comes at the end of the first session. The workers then have the
@@ -588,20 +593,23 @@ def test_a_real_sigint_stops_the_command_sets_and_its_workers(tmp_path: Path) ->
     assert proc.returncode == -signal.SIGINT, log()
     assert log().rstrip().endswith("KeyboardInterrupt")
     index = json.loads((out / "sets.json").read_text(encoding="utf-8"))["sessions"]
-    assert 1 <= len(index) < 3
+    assert 1 <= len(index) < 4
 
-    # As the README tells: remove the session that is not in the index, then do the same
-    # command again. The sessions of the index are not made again.
+    # As the README tells: remove the session that is not in the index, then start the command
+    # again. The sessions of the index are not made again. One shot for each other session: the
+    # key of a session does not have the number of shots, and the run needs less time.
     complete = {(out / entry["folder"]).resolve() for entry in index.values()}
     for path in list(out.rglob("session.json")):
         if path.parent.resolve() not in complete:
             shutil.rmtree(path.parent)
-    again = subprocess.run(command, capture_output=True, text=True, timeout=SIGINT_LIMIT_S * 2)
+    again = subprocess.run(
+        [*command, "--count", "1"], capture_output=True, text=True, timeout=SIGINT_LIMIT_S * 2
+    )
     assert again.returncode == 0, again.stderr
     for key in index:
         assert f"{key}: in the index, not written again" in again.stdout
     after = json.loads((out / "sets.json").read_text(encoding="utf-8"))["sessions"]
-    assert len(after) == 3
+    assert len(after) == 4
     assert {key: after[key] for key in index} == index
 
 
