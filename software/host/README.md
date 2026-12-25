@@ -140,12 +140,12 @@ To change the reference data later, select the record in the shot browser and op
 The shot browser shows the recorded sessions and records. Use it to examine the records, to change the labels, to see the statistics and to export a data set. Select "Shot browser" in the menu "Tools". The browser opens also without a session and while a session records.
 
 1. Select one or more sessions in the list at the left. To find a session, type a part of its name.
-2. Set the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range, and a text of the note. "Clear filters" removes all the filters. The count shows the number of records that the filters let through.
+2. Set the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range, a text of the note, and the reference data ("Reference data", "No reading", "Ref. source"). "Clear filters" removes all the filters. The count shows the number of records that the filters let through.
 3. Click a record in the table. The tab "Record" shows its shot data, its images, its checks and its radar data. Turn the mouse wheel on an image to zoom. Click a column title to sort the table.
 4. To change the labels of one record, select the record. Select a club, a ball type or a player in the list, or type a value and push Enter. Type the note and push Enter (or "Save note"). Click "False trigger" or "Bad capture". Each change goes into the history of `labels.json`. "Undo" sets the last change back.
 5. To change more than one record, select the records (Ctrl+click or Shift+click). Select the club, the ball type or the player: the browser asks, then changes all the selected records. "Mark bad" and "Mark good" set or clear the bad-capture report of the selected records. The browser does not delete a record.
 6. To find the records without a club, a ball type or a player, select "(none)" in that filter.
-7. To change the reference data of one record, open the side tab "Reference" of the tab "Record". "Save" writes all the values. "No reading", "Clear" and "Undo" change the record too.
+7. To change the reference data of one record, open the side tab "Reference" of the tab "Record". "Save" writes all the values. "No reading", "Clear" and "Undo" change the record too. The table below the buttons compares each value with the FlopShot value: the last column is FlopShot minus reference. A grey difference has a value that is not measured. The column "Reference" of the records table tells which records have reference data.
 
 The shot data of the tab "Record" is the best analysis result of the record:
 
@@ -159,7 +159,7 @@ The tab "Statistics" shows the statistics of the selected sessions. The rows "Sh
 
 The tab "Labels" is the labelling view (task V9-T2): mark the ball images and the club head images in the frames of the selected record (`annotations.json`), with the finder labels and the VLM labels. The tab "Review queue" (task V9-T4) lists the frames that a person must look at. The capture app design, sections 10.2 and 11.1, gives the functions and the keys.
 
-"Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result. Each line of the manifest has the shot data of its record (the object `analysis`), and the result line gives the number of records with shot data.
+"Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result. Each line of the manifest has the shot data of its record (the object `analysis`), and the result line gives the number of records with shot data. A record with reference data also has the object `reference`, and the export then contains the table `reference.csv`.
 
 - A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window. If the core refuses the change (for example, the labels changed at the same time), the message line of the browser shows it in red. Do the change again.
 - If the session ended before the browser sent a change, the browser shows "The session ended. Do the change again.".
@@ -818,6 +818,20 @@ Files in the report folder (the CSV files are UTF-8 with a byte order mark, as t
 `comparison_summary.csv`: one row for each session and quantity, then the rows of all sessions (`session` = `all`). The columns `shots` (the shot records), `with_result` (the shot records with a result), `quantity` (`radar_club_difference`, `radar_ball_difference`, `mic_difference_us` or `radar_lead_us`), `n` (the values in the statistics), `n_estimated` (for `radar_club_difference` and `radar_ball_difference`: the rows whose value from the images has the status `estimated`; they are not in the statistics, which use only `measured` image values, as the benchmark; 0 for the times), `mean`, `sd` (the sample standard deviation, empty for fewer than 2 values), `median`, `p95_abs` (the 95th percentile of the absolute values), `min`, `max`.
 
 `comparison.html`: one page without a script or a link to another file: the summary table, a chart of the speed from the images against the speed from the radar (club and ball, with the line of equal values), a chart of `mic_difference_us`, and the table of the shot records. When a quantity has no value, the page tells it ("no value"). The synthetic sessions have no radar values at this time: the signal of the simulated radar is a constant tone, which gives no speed.
+
+### Comparison with the reference data (flopshot-compare-reference)
+
+    uv run flopshot-compare-reference <session folder>... [--out <report folder>] [--utc <time>]
+
+The comparison of FlopShot with a second launch monitor (issue #144). First type the values of the device (section "Capture mode and the reference data") and analyse the sessions with `flopshot-analyse`. For each shot, the command compares the ball speed, the launch angles, the club speed and the spin of the best analysis result with the reference data. It gives the mean of the differences (bias) and their spread for each session, for each club, for each session and club, and for all. `python -m flopshot.dataset.reference_comparison` is the same command.
+
+The command only reads the sessions. It writes three files into the report folder: `reference_report.html` (open it in a browser: the limits, the tables and the charts), `reference_summary.csv` and `reference_shots.csv`. The default report folder is `reference-comparison` in the current folder. A folder in a session folder is refused.
+
+- The reference values are not true values, and the sign rules of the device are not confirmed on the device. Read the part "Limits" of the page before you use a number.
+- Only a pair of two measured values counts in the statistics.
+- Synthetic sessions are not counted together with real sessions.
+
+Exit status: 0, 1 when the files are written but a shot record with reference values has no analysis result that can be read (or when the files cannot be written), 2 for a bad argument, 3 when a session folder cannot be read. [The data set export](../docs/dataset-export.md), section 10, gives the rules and the columns of the files.
 
 ### Play a synthetic session
 

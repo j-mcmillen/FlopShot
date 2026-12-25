@@ -1291,7 +1291,7 @@ The meaning of each value status:
 
 The vision design gives the rule of the status. The confidence does not change the status. The analysis gives the status of each value, thus an output can decide what it does with an estimated value.
 
-Only a measured value counts for the accuracy targets of the vision plan. A comparison report can show the estimated values apart. Issue #138 adds the reference data of a second launch monitor to each record. Issue #145 lets the benchmark compare the analysis result with these data.
+Only a measured value counts for the accuracy targets of the vision plan. A comparison report can show the estimated values apart. Issue #138 adds the reference data of a second launch monitor to each record. The report `flopshot-compare-reference` compares the analysis result with these data ([data set export](dataset-export.md), section 10). Issue #145 lets the benchmark compare them too.
 
 The names of `method` (one list for the file and for the vision design):
 
@@ -1486,6 +1486,7 @@ Rules:
 - The shot browser has no column for shot data in the records table. The record tab shows the shot data of the selected record (capture app design, section 10.2).
 - The statistics use the status and the value of each key, `result` and `cameras_used` (capture app design, section 16).
 - The data set export puts the same fields into the manifest: the object `analysis`, and `files.analysis_json` and `files.analysis_files` ([data set export](dataset-export.md), sections 6.2 and 6.6). The mode "Manifest and copy" copies all files of a record folder without change. Thus the analysis result files are in the copy.
+- **Reference data** (issue #144). For each shot record and each missed-shot record, the index also keeps the data of `reference.json` (section 5.10) without its history. A file that cannot be used does not remove the record from the index: the shot browser shows the reason. The index keeps the time, the size and the file number of `reference.json`, thus it reads the record again after a change. A file that is in use is read again at the next read of the session, as an analysis result file. The records table has the column "Reference" (capture app design, section 10.2), the export has the data ([data set export](dataset-export.md), sections 6.8 and 6.9), and a report compares it with the best analysis result (data set export, section 10). A record without the file costs one more `stat`. A record with a file of all 15 fields and two history entries costs approximately 1 ms more at the first read (measured on one Linux computer with a load, `tests/bench_dataset_index.py`).
 
 ### 12.11 Examples
 
