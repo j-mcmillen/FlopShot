@@ -71,11 +71,11 @@ def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> Dete
 def test_the_classic_detector_obeys_the_detector_interface() -> None:
     det = ClassicDetector()
     assert isinstance(det, Detector)
-    assert (det.name, det.version) == ("classic", "1.9.0")
+    assert (det.name, det.version) == ("classic", "1.10.0")
     out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
     assert isinstance(out, FrameDetections)
     assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
-    assert (out.detector, out.detector_version) == ("classic", "1.9.0")
+    assert (out.detector, out.detector_version) == ("classic", "1.10.0")
     assert all(isinstance(b, BallObservation) for b in out.balls)
 
 
@@ -424,9 +424,11 @@ def _loop(img: np.ndarray, ctx: DetectContext) -> tuple:
     return tuple(b for r in search.regions for b in classic.balls_in_region(img, r, ctx, search))
 
 
-def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region() -> None:
+def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region(monkeypatch) -> None:
     # Section 7.3 step 11 (version 1.4.0): the ball at rest with the club head on it. The
-    # ball loop of steps 1 to 10 finds no ball in the region.
+    # ball loop of steps 1 to 10 finds no ball in the region. Without step 13 (version 1.10.0),
+    # which runs before step 11 and finds this ball too (the next test).
+    monkeypatch.setattr(classic, "balls_in_club_light", lambda *a: list(a[3]))
     img = _ball_and_head(200)
     ctx = context(36.0, 44.0)
     assert _loop(img, ctx) == ()
@@ -442,6 +444,15 @@ def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region() -> None
     assert ball.centre_sigma_px >= classic.SATURATED_CORE_SIGMA_FRACTION * ball.r
     assert ball.r_sigma_px >= classic.SATURATED_CORE_SIGMA_FRACTION * ball.r
     assert math.hypot(ball.x - 420.0, ball.y - 200.0) < ball.centre_sigma_px
+
+
+def test_step_13_finds_the_ball_of_step_11_before_it() -> None:
+    out = ClassicDetector().detect(_ball_and_head(200), context(36.0, 44.0))
+    (ball,) = out.balls
+    assert ball.refined
+    assert math.hypot(ball.x - 420.0, ball.y - 200.0) < 1.0
+    # The uncertainty is less than that of step 11 (0.07 r).
+    assert ball.centre_sigma_px < 0.5 * classic.SATURATED_CORE_SIGMA_FRACTION * ball.r
 
 
 def test_step_11_gives_nothing_without_a_saturated_core() -> None:
