@@ -4,11 +4,11 @@ SAFETY: the strobe gives infrared radiation that nobody can see, and the product
 homes with children and pets. The firmware enforces the strobe rules (firmware README, R1 to
 R10). This module does not replace them, and it must not make them weaker.
 
-This is the only module that makes the text of ``ready``, ``ready extend``, ``ready auto`` and
-``ready bench``. It sends them only through its own ``ArmLink`` (safety.py), in its own job
-runner. ``stop`` goes through a ``SafeLink`` in a runner of its own (``stop_jobs``): it never
-waits behind an arm command, the settings before an arm, or a ``ball present`` that waits for
-its ack.
+This is the only module that makes the text of ``ready``, ``ready extend``, ``ready auto``,
+``ready bench`` and ``calframes``. It sends them only through its own ``ArmLink`` (safety.py),
+in its own job runner. ``stop`` goes through a ``SafeLink`` in a runner of its own
+(``stop_jobs``): it never waits behind an arm command, the settings before an arm, or a
+``ball present`` that waits for its ack.
 
 The principle: check the rules at the send, not only at the queue; an arm command without an
 answer counts as done; a stop intention stays until the controller confirms the disarm.
@@ -92,6 +92,14 @@ The rules (design 9 and 9.1):
   SafeLink. The gate never arms: the gate only restricts the triggers of an arm that the user
   started. The session end does not wait for a ``ball present`` on its way: its ``stop``
   goes first, and again after it.
+- The calibration frames (protocol 6, issue #132): ``calframes <n>`` makes the strobe flash with
+  the ball gate closed. Only this module sends it, through its ArmLink, in the arm runner, and
+  only for a session calibration that the user started (``calibration_frames``). It never arms,
+  never extends the arm time and never opens the gate. It goes only in the app's normal arm that
+  the controller confirmed, with no stop intention, no ``stop`` on its way, no fault and the gate
+  closed; the check is done again just before the write. ``stop`` drops a queued one. It is not
+  an arm command: a lost ack or a crossing with ``stop`` never shows an arm (the firmware refuses
+  it in IDLE), and it is not sent again.
 - Before each arm from IDLE (``Ready``), the job first sends the tee watcher settings of the
   core (``ArmHost.tee_arm_prep``; ``set`` only, through the SafeLink), then the arm command.
 
@@ -112,6 +120,7 @@ from flopshot.core import outputs as out
 from flopshot.core.checks import is_real_shot
 from flopshot.core.jobs import JobDone, Jobs
 from flopshot.core.safety import (
+    CAL_FRAMES_MAX,
     FIRMWARE_ARM_MAX_S,
     FIRMWARE_ARM_MIN_S,
     ArmLink,
@@ -161,15 +170,21 @@ GATE_OPEN_TIMEOUT_S = 4.5
 TAG_GATE_OPEN = "gate_open"
 TAG_GATE_CLOSE = "gate_close"
 GATE_TAGS = frozenset({TAG_GATE_OPEN, TAG_GATE_CLOSE})
+#: The calibration frames of a session calibration (protocol 6): not an arm command.
+TAG_CAL_FRAMES = "cal_frames"
 #: The jobs that send an arm command (all but ``stop``).
 ARM_COMMAND_TAGS = frozenset({TAG_ARM, TAG_USER, TAG_EXTEND, TAG_AUTO, TAG_BENCH})
-TAGS = ARM_COMMAND_TAGS | {TAG_STOP} | GATE_TAGS
+TAGS = ARM_COMMAND_TAGS | {TAG_STOP, TAG_CAL_FRAMES} | GATE_TAGS
+#: The jobs that a stop (or another end of the arm) removes from the queue.
+FLASH_TAGS = ARM_COMMAND_TAGS | {TAG_CAL_FRAMES}
 #: The jobs of the Ready key: an arm in IDLE, a user extension while armed.
 READY_TAGS = frozenset({TAG_ARM, TAG_USER})
 #: The jobs that must not arm: they only extend the arm session that runs.
 ONLY_EXTEND_TAGS = frozenset({TAG_EXTEND, TAG_AUTO})
 #: The first protocol version with the extend-only command (controller link section 10).
 EXTEND_ONLY_PROTO = 5
+#: The first protocol version with the calibration frames (controller link section 11).
+CAL_FRAMES_PROTO = 6
 
 ControllerArm = Literal["idle", "armed", "bench"]
 
@@ -316,6 +331,12 @@ class ArmHost(Protocol):
         """Why ``ball present`` must not go now (empty: it may). Any thread: reads only."""
         ...
 
+    def calibration_frames_reason(self, at_send: bool) -> str:
+        """Why no calibration frames can go now (empty: they can). ``at_send``: also the
+        closed ball gate, and a session calibration that waits for them. Any thread: reads
+        only."""
+        ...
+
     def tee_arm_prep(self) -> ArmPrep | None:
         """The tee watcher settings to send before an arm from IDLE (core thread), or None."""
         ...
@@ -389,6 +410,7 @@ class ArmManager:
         self._extend_unanswered = False
         self._gate_open_out = 0  # ball present jobs in the queue or on their way
         self._gate_close_out = 0
+        self._cal_out = False  # a calibration frames job is in the queue or on its way
         self._idle_reported = False  # a state record with "idle" since the last arm
         # The stop intention stays only for an arm command that crossed the stop.
         self._held_by_crossing = False
@@ -614,7 +636,7 @@ class ArmManager:
         self.stop_pending = True
         self._held_by_crossing = False
         self._stop_failures = 0
-        self._drop_queued(ARM_COMMAND_TAGS, f"stop ({why})")
+        self._drop_queued(FLASH_TAGS, f"stop ({why})")
         self._drop_gate_open(f"stop ({why})")
         self._host.drop_queued_trig()
         for job in self._arm_running:
@@ -721,6 +743,82 @@ class ArmManager:
         self._host.emit(out.FaultRaised(self._host.now_ns(), text, False))
         self.stop("fault")
 
+    # ================================================================== calibration frames
+
+    @property
+    def has_calibration_frames(self) -> bool:
+        """The firmware has the command for calibration frames (else its text must not go)."""
+        hello = self._host.hello
+        return hello is not None and (hello.proto or 0) >= CAL_FRAMES_PROTO
+
+    @property
+    def calibration_frames_out(self) -> bool:
+        """A calibration frames job is in the queue or on its way."""
+        return self._cal_out
+
+    @property
+    def stop_no(self) -> int:
+        """One more at each ``stop`` of the app."""
+        return self._stop_no
+
+    def calibration_reason(self, at_send: bool = False) -> str:
+        """Why no calibration frames can go now, in words for the user (empty: they can).
+        ``at_send`` False: without the ball gate (a session calibration closes it first).
+        Any thread: reads the state only."""
+        if self.controller == "bench":
+            return "A bench arm has no calibration frames. Push Stop, then Ready."
+        reason = self.block_reason()
+        if reason:
+            return reason
+        if not self.has_calibration_frames:
+            return "The controller firmware is older than 0.8.0: it has no calibration frames."
+        if self.stop_pending or self._stops_out:
+            return "A stop waits for the confirmation of the controller."
+        if self.controller != "armed":
+            return "The strobe is not armed. Arm the strobe (Ready key) with the tee watch on."
+        if not self.owned:
+            return "The app did not start this arm. Push Stop, then Ready."
+        if self.unconfirmed:
+            return "The controller did not confirm the arm. Push Ready again."
+        if self.stop_after_record:
+            return "The app stops the strobe after the current record."
+        if self.arm_end_ns is not None and self._host.now_ns() >= self.arm_end_ns:
+            return "The arm time ended. Push Ready again."
+        if at_send and self._gate_open_out:
+            return "A command that opens the ball gate is on its way."
+        return self._host.calibration_frames_reason(at_send)
+
+    def calibration_frames(self, frames: int) -> str:
+        """Ask the controller for ``frames`` calibration frames (1 to 8). Empty if the command
+        is in the queue, else the reason. It never arms and never extends the arm time."""
+        link = self._arm_link
+        if type(frames) is not int or not 1 <= frames <= CAL_FRAMES_MAX:
+            return f"The number of calibration frames must be 1 to {CAL_FRAMES_MAX}."
+        if self._cal_out:
+            return "Calibration frames are already requested."
+        reason = self.calibration_reason(at_send=True)
+        if reason or link is None:
+            return reason or "No controller link in this session."
+        arm_no, stop_no = self._arm_no, self._stop_no
+
+        def check() -> None:
+            # The runner thread, with the send lock of the ArmLink held, just before the write.
+            if arm_no != self._arm_no or stop_no != self._stop_no:
+                raise ArmNotSent("The arm session of this request ended.")
+            why = self.calibration_reason(at_send=True)
+            if why:
+                raise ArmNotSent(why)
+
+        self._cal_out = True
+        self._jobs.submit(
+            TAG_CAL_FRAMES, lambda: link.request(f"calframes {frames}", check=check), arm_no=arm_no
+        )
+        return ""
+
+    def drop_calibration_frames(self) -> None:
+        """The session calibration ended: a queued command does not go."""
+        self._drop_queued(frozenset({TAG_CAL_FRAMES}), "session calibration ended")
+
     # ================================================================== the ball gate
 
     def gate_reason(self) -> str:
@@ -809,7 +907,7 @@ class ArmManager:
     def on_restart(self) -> None:
         """Design 7.2 step 1: the controller is disarmed after a restart. An arm command in
         the queue is dropped: the user must push R again."""
-        self._drop_queued(ARM_COMMAND_TAGS, "controller restart")
+        self._drop_queued(FLASH_TAGS, "controller restart")
         self._drop_gate_open("controller restart")
         self._set_idle()
         self._fault_episode_open = False  # a new fault after the restart is a new fault
@@ -847,7 +945,7 @@ class ArmManager:
                     "Free disk space less than 2 GB: the app stops the strobe after the "
                     "current record.",
                 )
-            self._drop_queued(ARM_COMMAND_TAGS, "disk below 2 GB")
+            self._drop_queued(FLASH_TAGS, "disk below 2 GB")
             self.stop_after_record = True
         else:
             self.stop("disk below 2 GB")
@@ -1053,6 +1151,8 @@ class ArmManager:
                 self._user_pending = False
             elif tag == TAG_EXTEND:
                 self._extend_pending = self._extend_unanswered = False
+            elif tag == TAG_CAL_FRAMES:
+                self._cal_out = False
         if dropped:
             log.info("%s: arm runner jobs not sent: %s", why, ", ".join(dropped))
 
@@ -1060,6 +1160,9 @@ class ArmManager:
         """The result of an arm runner job (or of a ball gate job)."""
         if done.tag in GATE_TAGS:
             self.on_gate_job(done)
+            return
+        if done.tag == TAG_CAL_FRAMES:
+            self._cal_out = False  # the session calibration reads the result; no arm state here
             return
         crossed = False
         if done.tag in READY_TAGS:

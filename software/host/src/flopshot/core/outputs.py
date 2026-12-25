@@ -403,6 +403,10 @@ class CalibrationStatusEvent:
     #: the level (column 3) from the up direction of camera A (-Y). None without a result.
     aim_deg: float | None = None
     level_deg: float | None = None
+    #: The session calibration uses the calibration frames of the controller (protocol 6 or
+    #: later). False: older firmware, the lit watch frames. True also before the app knows the
+    #: controller.
+    calibration_frames: bool = True
 
 
 CoreEvent = (
