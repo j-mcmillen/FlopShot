@@ -407,6 +407,8 @@ class Scrubber:
         for secret in self.secrets:
             if len(secret) >= 6:
                 add(secret, SECRET_TEXT, same_case=True)
+                # The log file has the line end of the system: ``\r\n`` on Windows.
+                add(secret.replace("\n", "\r\n"), SECRET_TEXT, same_case=True)
         labels = [(n, f"player {i}") for i, n in enumerate(self._player_names, 1)]
         for name, label in labels:
             add_words(name, label)

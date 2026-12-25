@@ -493,25 +493,74 @@ def test_after_an_error_the_next_try_comes_later(
     assert len(tries) == 1
 
 
+@pytest.fixture
+def fault_files(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The open fault files. ``applog`` opens only this file with ``open``: the log file is open
+    in the handler."""
+    files: list[Any] = []
+
+    def open_and_keep(*args: Any, **kwargs: Any) -> Any:
+        files.append(open(*args, **kwargs))  # noqa: SIM115 (applog closes it)
+        return files[-1]
+
+    monkeypatch.setattr(applog, "open", open_and_keep, raising=False)
+    return files
+
+
+def close_the_files(fault_files: list[Any]) -> None:
+    """Close the two files of the run, but not the log: Windows does not delete a file that is
+    open, thus the log folder can go away only when the files are closed (for example a drive
+    that is removed)."""
+    file_handler()._drop_stream()
+    [fault_file] = fault_files
+    faulthandler.disable()
+    fault_file.close()
+
+
 def test_a_log_folder_that_is_deleted_is_made_again(
-    setup: Setup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    setup: Setup,
+    fault_files: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(applog, "MAX_BYTES", 2000)
     log = setup()
     write_lines(0, 3)
-    file_handler()._drop_stream()  # Windows does not delete the folder of an open file
+    close_the_files(fault_files)
     shutil.rmtree(log.log_dir)
+    assert not log.log_dir.exists()
     write_lines(3, 60)
     found = lines_on_disk(log)
     assert found == list(range(found[0], 60))
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize(
+    "files_are_open",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                os.name == "nt",
+                reason="Windows refuses this deletion: "
+                "test_windows_does_not_delete_the_log_folder_of_a_run",
+            ),
+        ),
+    ],
+)
 def test_a_log_folder_that_cannot_be_made_again_gives_one_warning(
-    setup: Setup, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    setup: Setup,
+    fault_files: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    files_are_open: bool,
 ) -> None:
+    """With open files, the app sees the error only at the next rotation."""
     monkeypatch.setattr(applog, "MAX_BYTES", 2000)
     log = setup()
+    if not files_are_open:
+        close_the_files(fault_files)
     shutil.rmtree(log.log_dir)
     log.log_dir.write_text("a file in the place of the folder", "utf-8")
     write_lines(0, 60)
@@ -520,6 +569,20 @@ def test_a_log_folder_that_cannot_be_made_again_gives_one_warning(
     before = applog.current()
     log.close()
     assert before is log and applog.current() is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to delete an open file")
+def test_windows_does_not_delete_the_log_folder_of_a_run(setup: Setup) -> None:
+    log = setup()
+    write_lines(0, 3)
+    for path in (log.path, log.fault_path):
+        with pytest.raises(PermissionError):
+            path.unlink()
+    with pytest.raises(PermissionError):
+        shutil.rmtree(log.log_dir)
+    write_lines(3, 6)
+    assert lines_on_disk(log) == list(range(6))
+    assert log.files() == [log.path, log.fault_path]
 
 
 def test_a_bad_log_call_still_gives_its_traceback(

@@ -280,6 +280,20 @@ def test_the_sources_of_the_app(rig: UiRig, tmp_path: Path) -> None:
     dialog.reject()
 
 
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_the_view_of_a_log_has_no_empty_lines(rig: UiRig, tmp_path: Path, eol: str) -> None:
+    """The log file has the line end of the system."""
+    log = tmp_path / LOG_NAME
+    log.write_bytes(f"one line{eol}Jordan{eol}".encode())
+    rig.window.report_sources = ReportSources(log_files=lambda: [log])
+    dialog = open_dialog(rig)
+    row = listed(dialog).index(f"logs/{LOG_NAME}")
+    dialog.entry_list.setCurrentItem(dialog.entry_list.topLevelItem(row))
+    settle(dialog)
+    assert dialog.text_view.toPlainText() == "one line\nplayer 1\n"
+    dialog.reject()
+
+
 # ---------------------------------------------------------------- menu Help
 
 

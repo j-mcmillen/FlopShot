@@ -34,6 +34,15 @@ ME = {"user_names": ["alexs"], "homes": [HOME], "computers": ["BAY-7"]}
 NOW = datetime(2026, 12, 24, 10, 30, 5, tzinfo=UTC)
 
 
+#: The line ends of a log file: the log handler writes the line end of the system. Each system
+#: tests the two of them.
+LINE_ENDS = [pytest.param("\n", id="lf"), pytest.param("\r\n", id="crlf")]
+
+
+def write_log(path: Path, text: str, eol: str) -> None:
+    path.write_bytes(text.replace("\n", eol).encode("utf-8"))
+
+
 def scrubber(*players: str, **changes: object) -> pr.Scrubber:
     values: dict = {"users": ["alexs"], "homes": [HOME], "computers": ["BAY-7"], **changes}
     return pr.Scrubber(players, **values)
@@ -221,47 +230,53 @@ def test_the_log_files_of_three_runs(tmp_path: Path) -> None:
     assert pr.select_log_files(tmp_path / "missing") == []
 
 
-def test_the_logs_are_in_the_zip_without_personal_data(tmp_path: Path) -> None:
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_the_logs_are_in_the_zip_without_personal_data(tmp_path: Path, eol: str) -> None:
     log = tmp_path / "flopshot-20261224T100000Z-p50.log"
-    log.write_text(f"INFO data root {HOME}\\FlopShot\\data on BAY-7\n" * 3000, "utf-8")
+    write_log(log, f"INFO data root {HOME}\\FlopShot\\data on BAY-7\n" * 3000, eol)
     missing = tmp_path / "flopshot-20261224T090000Z-p1.log"
     entries = pr.plan(options(None, log_files=[log, missing]))
     found = read_zip(pr.write(entries, tmp_path / "r.zip"))
-    line = "INFO data root <home>\\FlopShot\\data on computer\n"
+    line = f"INFO data root <home>\\FlopShot\\data on computer{eol}"
     assert found[f"logs/{log.name}"].decode() == line * 3000
     assert f"logs/{missing.name}" not in found
 
 
-def test_the_settings_in_the_first_lines_of_the_logs(session: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_the_settings_in_the_first_lines_of_the_logs(
+    session: Path, tmp_path: Path, eol: str
+) -> None:
     """The names of the settings of this run and of an older run, with the numbers of the
     session files, and the location."""
     start = "2026-12-24T10:00:00.123Z INFO MainThread flopshot.applog: settings: "
     new = tmp_path / "flopshot-20261224T100000Z-p50.log"
-    new.write_text(
+    write_log(
+        new,
         f"{start}players = 'Kim,Jordan'\n{start}player = 'Kim'\n"
         f"{start}location = 'Bay 9, Hill St'\n"
         f"{start}name = 'evening'\nWARNING the label of kim: zoë quill\n",
-        "utf-8",
+        eol,
     )
     old = tmp_path / "flopshot-20261223T100000Z-p50.log"
-    old.write_text(
+    write_log(
+        old,
         f"{start}players = ['Pat', \"O'Neil\"]\n{start}location = ''\n{start}player = None\n"
         "Pat and O'Neil\n",
-        "utf-8",
+        eol,
     )
     settings = {"players": "Kim,Jordan", "player": "Kim", "location": "Bay 9, Hill St"}
     entries = pr.plan(options(session, settings=settings, log_files=[new, old]))
     found = read_zip(pr.write(entries, tmp_path / "r.zip"))
     # The session has player 1 (Jordan) and player 2 (Zoë Quill).
-    assert found[f"logs/{new.name}"].decode() == (
+    assert found[f"logs/{new.name}"].decode().split(eol) == (
         f"{start}players = player 3, player 1\n{start}player = player 3\n"
         f"{start}location = <location>\n{start}name = 'evening'\n"
         "WARNING the label of player 3: player 2\n"
-    )
-    assert found[f"logs/{old.name}"].decode() == (
+    ).split("\n")
+    assert found[f"logs/{old.name}"].decode().split(eol) == (
         f"{start}players = player 4, player 5\n{start}location = ''\n{start}player = None\n"
         "player 4 and player 5\n"
-    )
+    ).split("\n")
     assert json.loads(found["settings.json"]) == {
         "players": "player 3,player 1",
         "player": "player 3",
@@ -301,7 +316,8 @@ def test_no_file_stays_when_the_write_fails(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_no_personal_data_in_any_text_of_the_zip(session: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_no_personal_data_in_any_text_of_the_zip(session: Path, tmp_path: Path, eol: str) -> None:
     settings = {
         "players": "Jordan,Zoë Quill,Kim",
         "firmware/last_folder": f"{HOME}\\Downloads",
@@ -309,10 +325,11 @@ def test_no_personal_data_in_any_text_of_the_zip(session: Path, tmp_path: Path) 
         "service_token": "abcdef123456",
     }
     log = tmp_path / "flopshot-20261224T100000Z-p50.log"
-    log.write_text(
+    write_log(
+        log,
         f"open {HOME}\\a\nopen {HOME.lower()}/b\n{HOME!r}\nkey sk-very-secret, abcdef123456\n"
         "SessionParams(players=('Jordan', 'Kim'), player='Zoë Quill')\n",
-        "utf-8",
+        eol,
     )
     found = read_zip(
         pr.write(
@@ -625,6 +642,34 @@ def test_only_a_line_feed_ends_a_line_of_json(char: str) -> None:
     assert lines == f"{wanted}\r\n{wanted}\n{wanted}"
 
 
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_the_radar_data_and_the_names_of_a_log_with_each_line_end(eol: str) -> None:
+    line = next(x for x in simulated_link_text().splitlines() if '"q"' in x)
+    s = scrubber(*TWO_LETTERS)
+    text = f"Zv{eol}{line}{eol}{HOME}{eol}C:\\Users\\kim{eol}/home/kim{eol}alexs on BAY-7{eol}"
+    assert s.text(text) == eol.join(
+        ["player 672", line, "<home>", "<home>", "<home>", "<user> on computer", ""]
+    )
+
+
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_a_name_at_a_line_end_of_a_long_text(eol: str) -> None:
+    """A long text is changed in blocks. A block ends at a line end."""
+    text = f"Jordan{eol}" * 20_000
+    assert len(text) > 4 * pr._BLOCK_CHARS
+    assert scrubber("Jordan").text(text) == f"player 1{eol}" * 20_000
+
+
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_a_secret_with_more_than_one_line(tmp_path: Path, eol: str) -> None:
+    """For example a private key. The log file has the line end of the system in it."""
+    secret = "-----BEGIN\nMIIabc\nEND-----"
+    log = tmp_path / "flopshot-20261224T100000Z-p50.log"
+    write_log(log, f"the key is {secret} here\n{secret!r}\n", eol)
+    entry = pr.plan(options(None, settings={"private_key": secret}, log_files=[log]))[-1]
+    assert pr.entry_bytes(entry).decode() == f"the key is <set> here{eol}'<set>'{eol}"
+
+
 # ---------------------------------------------------------------- the log at the save
 
 
@@ -651,11 +696,12 @@ def test_a_rotation_after_the_plan_loses_no_line(
     assert [e["name"] for e in json.loads(found["report.json"])["entries"]] == list(found)[1:]
 
 
-def test_new_logs_change_only_the_log_entries(session: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_new_logs_change_only_the_log_entries(session: Path, tmp_path: Path, eol: str) -> None:
     given = options(session, images=True)
     entries = pr.plan(given)
     log = tmp_path / "flopshot-20261224T100000Z-p50.log"
-    log.write_text("I flopshot.applog: settings: players = 'Kim'\nKim, Jordan\n", "utf-8")
+    write_log(log, "I flopshot.applog: settings: players = 'Kim'\nKim, Jordan\n", eol)
     new = pr.with_new_logs(entries, given, [log])
     assert [e for e in new[1:] if e.name != f"logs/{log.name}"] == entries[1:]
     assert [e.name for e in new[3:6]] == [
@@ -664,23 +710,26 @@ def test_new_logs_change_only_the_log_entries(session: Path, tmp_path: Path) -> 
         "session/session.json",
     ]
     text = read_zip(pr.write(new, tmp_path / "r.zip"))[f"logs/{log.name}"].decode()
-    assert text.endswith("settings: players = player 3\nplayer 3, player 1\n")
+    assert text.endswith(f"settings: players = player 3{eol}player 3, player 1{eol}")
 
 
+@pytest.mark.parametrize("eol", LINE_ENDS)
 @pytest.mark.parametrize(
     ("value", "stays"),
     [("SN987650", False), ("0001", True), ("\\\\?\\usb#vid_32e4#SN987650", True)],
 )
 def test_the_cameras_of_the_command_line_in_the_log(
-    tmp_path: Path, value: str, stays: bool
+    tmp_path: Path, value: str, stays: bool, eol: str
 ) -> None:
     header = {"options": {"camera_a": value, "camera_b": None}}
     run = applog.setup(tmp_path, console=False, hooks=False, header=header)
     logging.getLogger("q").error("no camera %s", value)
     run.close()
+    write_log(run.path, run.path.read_text("utf-8"), eol)
     entry = pr.plan(options(None, log_files=[run.path]))[-1]
     text = pr.preview_text(entry)
-    assert "options: camera_a = camera a\n" in text and "options: camera_b = None\n" in text
+    assert f"options: camera_a = camera a{eol}" in text
+    assert f"options: camera_b = None{eol}" in text
     # A path or a short number changes only in the line of the option.
     assert ("no camera camera a" in text) is not stays
 
@@ -688,13 +737,17 @@ def test_the_cameras_of_the_command_line_in_the_log(
 # ---------------------------------------------------------------- view, place, module
 
 
-def test_the_view_of_a_long_log_has_complete_lines(tmp_path: Path) -> None:
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_the_view_of_a_long_log_has_complete_lines(tmp_path: Path, eol: str) -> None:
     log = tmp_path / "flopshot-20261224T100000Z-p50.log"
-    log.write_text("".join(f"{i} alexs\n" for i in range(5000)), "utf-8")
+    write_log(log, "".join(f"{i} alexs\n" for i in range(5000)), eol)
     entry = pr.plan(options(None, log_files=[log]))[-1]
-    view = pr.preview_text(entry, 1000)
-    assert view.startswith("0 <user>\n") and view.endswith("4999 <user>\n")
-    assert "not in this view" in view and "alexs" not in view and len(view) < 1300
+    for limit in range(1000, 1012):  # the cut is at each character of a line and of its end
+        view = pr.preview_text(entry, limit)
+        assert view.startswith(f"0 <user>{eol}") and view.endswith(f"4999 <user>{eol}")
+        assert "not in this view" in view and "alexs" not in view and len(view) < 1300
+        lines = [line for line in view.splitlines() if line and "not in this view" not in line]
+        assert all(re.fullmatch(r"\d+ <user>", line) for line in lines)
 
 
 def test_the_place_of_the_zip(session: Path) -> None:

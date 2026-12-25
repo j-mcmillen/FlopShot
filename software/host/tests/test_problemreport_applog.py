@@ -10,10 +10,14 @@ import logging
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from flopshot import applog, problemreport
 
 
-def test_the_report_removes_the_personal_data_of_a_real_log_file(tmp_path: Path) -> None:
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_the_report_removes_the_personal_data_of_a_real_log_file(tmp_path: Path, eol: str) -> None:
+    """The log file has the line end of the system. The test gives it each of the two."""
     home = "C:\\Users\\alexander"
     settings = {
         "players": ["Mara Lindqvist", "Tom Okafor"],
@@ -30,6 +34,7 @@ def test_the_report_removes_the_personal_data_of_a_real_log_file(tmp_path: Path)
         )
     finally:
         run.close()
+    run.path.write_bytes(run.path.read_text("utf-8").replace("\n", eol).encode("utf-8"))
     files = problemreport.select_log_files(tmp_path / "logs", current=run.path)
     assert run.path in files
     options = problemreport.ReportOptions(
@@ -45,6 +50,7 @@ def test_the_report_removes_the_personal_data_of_a_real_log_file(tmp_path: Path)
         texts = {name: archive.read(name).decode("utf-8", "replace") for name in names}
     log_name = f"logs/{run.path.name}"
     assert log_name in names
+    assert texts[log_name].count(eol) == texts[log_name].count("\n") > 10
     assert "player 1" in texts[log_name] and "<location>" in texts[log_name]
     for name, text in texts.items():
         for secret in ("alexander", "Lindqvist", "Okafor", "Hall 7", "S1-secret-text"):
