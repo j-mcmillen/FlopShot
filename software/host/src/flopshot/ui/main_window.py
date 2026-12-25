@@ -433,6 +433,7 @@ class MainWindow(QMainWindow):
         ev.mode_changed.connect(self.on_mode_changed)
         ev.reference_settings_changed.connect(self.on_reference_settings)
         ev.reference_changed.connect(self.on_reference_changed)
+        ev.reference_loaded.connect(self.on_reference_loaded)
         ev.reference_count.connect(self.session_row.set_reference_count)
         ev.dump_progress.connect(lambda event: self.record_seen(event.number))
         panel = self.reference_panel
@@ -816,6 +817,13 @@ class MainWindow(QMainWindow):
             text = f"The units changed: check the typed values of #{number:04d} before you save."
             self.reference_panel.set_status(text, "warning")
             self.messages.add("warning", "reference", text)
+
+    def on_reference_loaded(self, event: Any) -> None:
+        """A continued session: key D opens the last record of its earlier part, with the stored
+        values, until a new shot comes (as the report keys, which change this record)."""
+        if event.reference is not None:
+            self.references[event.number] = event.reference
+        self.record_seen(event.number)
 
     def on_reference_changed(self, event: Any) -> None:
         """The answer of the core to a change of the reference data (also of the browser)."""

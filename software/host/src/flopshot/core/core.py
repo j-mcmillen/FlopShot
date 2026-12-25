@@ -439,7 +439,11 @@ class Core:
         self._live_checks = 0
         self._live_checks_at: dict[int, int] = {}
         # The mode of the session and the reference data (design 10.3, core/referencing.py).
-        self.reference = ReferenceManager(self, lambda: self._writer)
+        self.reference = ReferenceManager(
+            self,
+            lambda: self._writer,
+            earlier=() if earlier is None else [r.number for r in earlier.records],
+        )
         #: The shot records that waited for their analysis at a change of the mode.
         self._ogs_mode_before: set[int] = set()
         self._ogs_refused_at_start = opengolfsim is not None and self._ogs_refused(opengolfsim)

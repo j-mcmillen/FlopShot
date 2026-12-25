@@ -535,6 +535,16 @@ class ReferenceChanged:
 
 
 @dataclass(frozen=True, slots=True)
+class ReferenceLoaded:
+    """A continued session (issue #428), at the start of the core: the reference data of its last
+    record, for the reference panel. ``reference``: None if the file cannot be read."""
+
+    t_ns: int
+    number: int
+    reference: Reference | None
+
+
+@dataclass(frozen=True, slots=True)
 class ReferenceCount:
     """The records of the session (also those of an earlier run of the app), and those with
     reference data (values or "no reading")."""
@@ -573,5 +583,6 @@ CoreEvent = (
     | ModeChanged
     | ReferenceSettingsChanged
     | ReferenceChanged
+    | ReferenceLoaded
     | ReferenceCount
 )

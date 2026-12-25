@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ from flopshot.storage.reference import (
     ReferenceValue,
     State,
 )
+from flopshot.storage.session import Session
 from flopshot.ui import fake, settings_window
 from flopshot.ui import opengolfsim_again as again_module
 from flopshot.ui.app import AppOptions, ask_before_played_shots, start_opengolfsim
@@ -1015,13 +1017,20 @@ def dialogs_at_their_opening_size() -> None:
     root = Path("C:/a very long path of a data folder") / ("x" * 80)
     settings = ReferenceSettings(ball="rpt")
     prefs = Preferences(reference=settings)
-    for dialog in (SessionDialog(prefs, root), ReferenceSettingsDialog(settings)):
-        dialog.show()
-        process_events()
-        for size in (dialog.size(), dialog.sizeHint(), dialog.minimumSizeHint()):
-            assert size.width() <= 1366 and size.height() <= 698, size
-        assert cut_widgets(dialog) == []
-        dialog.close()
+    with tempfile.TemporaryDirectory() as folder:
+        # The start-session window also with the offer to continue a session (issue #428).
+        Session.create(Path(folder), "crashed " + "x" * 80).close()
+        offered = SessionDialog(prefs, root, offer_root=Path(folder))
+        for dialog in (SessionDialog(prefs, root), offered, ReferenceSettingsDialog(settings)):
+            dialog.show()
+            if dialog is offered:
+                assert offered.offer is not None and offered.offer.wait_idle()
+                assert offered.offer.isVisible()
+            process_events()
+            for size in (dialog.size(), dialog.sizeHint(), dialog.minimumSizeHint()):
+                assert size.width() <= 1366 and size.height() <= 698, size
+            assert cut_widgets(dialog) == []
+            dialog.close()
 
 
 def test_the_reference_settings_and_the_start_session_window_show_all_their_texts() -> None:

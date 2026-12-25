@@ -145,6 +145,7 @@ class UiEvents(QObject):
     mode_changed = Signal(object)
     reference_settings_changed = Signal(object)
     reference_changed = Signal(object)
+    reference_loaded = Signal(object)
     reference_count = Signal(object)
 
 
@@ -182,6 +183,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "ModeChanged": "mode_changed",
     "ReferenceSettingsChanged": "reference_settings_changed",
     "ReferenceChanged": "reference_changed",
+    "ReferenceLoaded": "reference_loaded",
     "ReferenceCount": "reference_count",
 }
 
