@@ -51,14 +51,20 @@ def no_real_sleep_request() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def simulated_sleep_system(
-    no_real_sleep_request: None, monkeypatch: pytest.MonkeyPatch
-) -> list[SimulatedSleepSystem]:
+def simulated_sleep_system(no_real_sleep_request: None) -> Iterator[list[SimulatedSleepSystem]]:
     """The simulated system of each ``CaptureApp`` that is made during this test, in the sequence
-    of their creation (``no_real_sleep_request`` tells which processes this includes)."""
+    of their creation (``no_real_sleep_request`` tells which processes this includes).
+
+    The fixture has its own ``MonkeyPatch`` and does not use the fixture ``monkeypatch``: an
+    autouse fixture that uses ``monkeypatch`` makes it the first fixture of each test, so its
+    undo becomes the last step of the teardown. A test that needs the undo before the teardown
+    of its other fixtures then leaves its patch behind (``test_render_cache.py``: the pool test
+    after ``test_an_object_of_the_app_out_of_the_key_is_rendered_without_the_cache`` waited
+    without end)."""
     systems: list[SimulatedSleepSystem] = []
-    _simulate_sleep(monkeypatch, systems)
-    return systems
+    with pytest.MonkeyPatch.context() as patch:
+        _simulate_sleep(patch, systems)
+        yield systems
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
