@@ -116,41 +116,6 @@ _COMMON_NAMES = frozenset(
         "users",
     ]
 )
-#: Usual words of the logs, of the notes and of the fixed values of the formats. A name of two or
-#: more words can have one of them ("Rose Field"). In small letters it stays: it is the word.
-_USUAL_WORDS = frozenset(
-    re.findall(
-        r"[a-z]+",
-        """
-        active address after again all also analysis and any arm auto axis back background bad
-        ball bay been before being bench best black blue boot box bright brown browser but
-        calibration cam camera cameras can cannot capture change changed check chip chunks
-        classic clean clock close closed club clubs confirm confirmed connect contradiction
-        controller correct could count data day days deg delay depth det did disagrees disarm
-        does done down drive driver early end english error estimated event events examination
-        example exposure face fade fail failed failure false far fault few field file files
-        finder firmware first fit five fixture flash flashes folder for found four frame frames
-        free from gate gave get got grade gray green grip hall hand handler hard has head heel
-        held hello her high hill him his hit hla hook hour house how human idle image images
-        info input into invalid iron just key known labels lane last late launch left lens level
-        light like line list live local lock loft log logs long look lost low made main make man
-        manual mark marked mat may mean measured mic middle miss missed mode model month more
-        most moved movement name names near new night none normal north not now npy null object
-        objects off old one online only open orphan other our out outdated output outside over
-        overlap page park part partial pass path pattern pick pin player png point pop port
-        program pull push putt putter radar radius read ready real record records red rejected
-        release removed render replaced replay report reports rest right rose run sand saturated
-        save saw scale second seconds see seen session set setting settings setup shaft sharp
-        she short shot shots show side sim six size slice slow small some source south speed
-        spin spring stand start started state stereo stop stream strobe strong summer sun swing
-        tag take tee tell temp ten test text than that the their them then there this thread
-        three time tip toe top trace track trigger true two under unit unknown update usb use
-        used user value verdict very vla vlm wait warn warning was watch weak wedge were west
-        what when where which white who why wide width will window windows winter with wood word
-        yes you young zero
-        """,
-    )
-)
 #: The program name in ``synthetic.played.player`` of session.json. It is not a person.
 _SIM_PLAYER = "flopshot-sim"
 #: JSON fields whose values are codes of the format, not free text: a player with the name
@@ -322,6 +287,14 @@ def _url_escape(char: str) -> str:
     return "".join(f"%{b:02X}" for b in char.encode("utf-8", errors="replace"))
 
 
+def _capital_pattern(form: str) -> str:
+    """The form in any upper and lower case, but with its capital letter at the start. The first
+    letter is possibly an escape (``\\u00c9``, ``%C3%89``): its digits tell the capital letter."""
+    if not form[0].isalpha():
+        return re.escape(form)
+    return f"(?-i:{re.escape(form[0])}){re.escape(form[1:])}"
+
+
 def _joined_forms(name: str) -> list[str]:
     """The name with each separator that a file name or a URL has between its words."""
     words = [w for w in re.split(r"[\s_\-]+", name) if w]
@@ -385,20 +358,22 @@ class Scrubber:
         table: dict[str, str] = {}
         exact: list[str] = []  # only with the same capital letters
         loose: list[str] = []
+        capital: list[str] = []  # only with a capital letter at the start
         in_path: list[str] = []
-        seen: set[tuple[bool, str]] = set()
+        seen: set[tuple[int, str]] = set()
 
-        def add(name: str, replacement: str, *, same_case: bool = False) -> None:
+        def add(name: str, replacement: str, into: list[str] = loose) -> None:
             if len(name) < 2 or name.isdigit() or _fold(name) in _COMMON_NAMES:
                 return
-            same_case = same_case or len(name) < 3
+            if len(name) < 3:
+                into = exact
             for form in _forms(name):
                 if len(form) < 2 or table.setdefault(form.casefold(), replacement) != replacement:
                     continue
-                key = (same_case, form if same_case else form.lower())
+                key = (id(into), form if into is exact else form.lower())
                 if key not in seen:
                     seen.add(key)
-                    (exact if same_case else loose).append(form)
+                    into.append(form)
 
         def add_words(name: str, replacement: str) -> None:
             for form in _joined_forms(name):
@@ -406,15 +381,17 @@ class Scrubber:
 
         for secret in self.secrets:
             if len(secret) >= 6:
-                add(secret, SECRET_TEXT, same_case=True)
+                add(secret, SECRET_TEXT, exact)
                 # The log file has the line end of the system: ``\r\n`` on Windows.
-                add(secret.replace("\n", "\r\n"), SECRET_TEXT, same_case=True)
+                add(secret.replace("\n", "\r\n"), SECRET_TEXT, exact)
         labels = [(n, f"player {i}") for i, n in enumerate(self._player_names, 1)]
         for name, label in labels:
             add_words(name, label)
         for name, label in labels:
             # The session name can have the player name ("jordan-lee"): the folder name too.
             clean = names.sanitise_name(name)
+            if "-" not in clean and len(name.split()) > 1:
+                continue  # only a part of the name has letters for a folder name
             if clean != names.DEFAULT_SESSION_NAME and len(clean) >= 3:
                 add_words(clean, label)
         for computer in self.computers:
@@ -425,15 +402,12 @@ class Scrubber:
             if len(serial) >= 6:
                 add(serial, label)
         for name, label in labels:
-            # A first name or a family name alone, for example in a note.
+            # A first name or a family name alone, for example in a note. In small letters it is
+            # possibly a usual word, a logger or a name of the format ("Joe Bridge" and
+            # ``flopshot.ui.bridge``).
             for part in name.split():
-                if len(part) < 3 or not part[0].isupper():
-                    continue
-                if part.lower() in _USUAL_WORDS or _plain(part).lower() in _USUAL_WORDS:
-                    for form in (part, part.capitalize(), part.upper()):
-                        add(form, label, same_case=True)
-                else:
-                    add(part, label)
+                if len(part) >= 3 and part[0].isupper():
+                    add(part, label, capital)
         for name in [*self._player_names, *self.computers, *self.users]:
             if len(name) == 2 and not name.isdigit():  # as a folder: in any upper and lower case
                 in_path += [f for f in _forms(name) if f.casefold() in table]
@@ -444,6 +418,7 @@ class Scrubber:
         only_paths = re.compile("|".join(groups), re.IGNORECASE)
         words = [(w, re.escape(w)) for w in loose]
         words += [(w, f"(?-i:{re.escape(w)})") for w in exact]
+        words += [(w, _capital_pattern(w)) for w in capital]
         if words:
             words.sort(key=lambda item: len(item[0]), reverse=True)
             one_of = "|".join(pattern for _, pattern in words)

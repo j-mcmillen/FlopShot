@@ -191,8 +191,10 @@ READ_BY_TESTS = {
     # (``FILES`` of ``tests/firmware_source.py``).
     "software/firmware/main/": ("test_sim_firmware_agree.py",),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
+    "software/docs/controller-link.md": ("test_problemreport.py",),
     "software/docs/shot-record-format.md": (
         "test_analysis_result.py",
+        "test_problemreport.py",
         "test_storage_annotations.py",
     ),
     # The path comes from the command of the study (``default_out``), not from the test file.

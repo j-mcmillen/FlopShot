@@ -849,13 +849,13 @@ The report changes nothing in the session and takes no session lock. A file that
 | --- | --- |
 | The path of a user folder (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`), with `\`, `/` or `\\`, in capital or small letters, also of another user or another computer | `<home>` |
 | The user name of the account and the name of the user folder, in the forms below | `<user>` |
-| The player names of the session, of the selected records, of the settings and of the settings in the first lines of the log files; also a first name or a family name alone, in the forms below | `player 1`, `player 2`, ... (the same number in all the files of one report) |
+| The player names of the session, of the selected records, of the settings and of the settings in the first lines of the log files; also a first name or a family name alone, if the word in the text starts with a capital letter | `player 1`, `player 2`, ... (the same number in all the files of one report) |
 | The computer name (of `session.json` and of this computer) | `computer` |
 | The setting `location`, in `settings.json` and in the first lines of the log files (the location in the notes of `session.json` stays) | `<location>` |
 | The serial number of a camera, and the values of the options `camera_a` and `camera_b` in the first lines of the log files | `camera a`, `camera b` |
 | The value of a setting whose name tells that it is a secret (the same rule as for the log, section 12.1), and the login in a URL | `<set>` |
 
-The forms of a name: in capital or small letters, with or without its accents (`José` and `Jose`), with the escapes of JSON or of a URL, and with a space, `_`, `-`, `+` or `%20` between its words.
+The forms of a complete name: in capital or small letters, with or without its accents (`José` and `Jose`), with the escapes of JSON or of a URL, and with a space, `_`, `-`, `+` or `%20` between its words.
 
 The radar data of the controller lines (the fields `q` and `i`, base64) does not change, in `link.txt` and in a line that another file has a copy of.
 
@@ -864,7 +864,8 @@ In a JSON file, only the texts in the strings change. Thus the file stays valid 
 Limits of the removal:
 
 - For an account name or a folder name of two words, the app replaces only the complete name: `John` or `Doe` of `John Doe` alone stays.
-- A first name or a family name alone changes only if it starts with a capital letter in the player list. If it is also a usual word (for example `Field`), it changes only with a capital letter: `the field` stays.
+- A first name or a family name alone changes only if it starts with a capital letter in the player list and also in the text. For the player `Joe Bridge`, `Bridge` and `BRIDGE` change; `bridge` alone stays, because it is possibly a usual word, a name of the format or the name of a logger (`flopshot.ui.bridge`). The complete name changes also in small letters (`joe_bridge`). A name of a player that has only one word is a complete name.
+- A first name or a family name alone that is a usual name of an account or of a computer (for example `Guest`, `Home`, `Root`) stays.
 - The host name of the OpenGolfSim computer stays (in the settings and in the logs).
 - A device path in `camera_a` or `camera_b` changes only in the first lines of the log files.
 - The app replaces a name only as a whole word: `alex` in `alexander` or in `alex2` stays. A name of two letters (for example `al`) changes only with the same capital letters, or as a folder of a path. A name of one letter or of digits only changes only in the player fields and in the path of the user folder.

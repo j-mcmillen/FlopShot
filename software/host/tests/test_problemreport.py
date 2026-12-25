@@ -18,9 +18,12 @@ from pathlib import Path
 
 import pytest
 from helpers import EXAMPLE
+from integration_rig import SimSetup, session_folder, start_app
 
 from flopshot import applog
 from flopshot import problemreport as pr
+from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
 from flopshot.link.protocol import dumps_record
 from flopshot.sim.radar import SyntheticRadar, sample_index
 from flopshot.sim.records import ShotRun, shot_records
@@ -522,7 +525,8 @@ def test_an_entry_of_another_caller_is_never_written_with_the_user_name(
         "jos\\u00e9 n\\u00fa\\u00f1ez",
         "Nunez",
         "NÚÑEZ",
-        "nuñez".replace("u", "ú"),
+        "Núñez",
+        "NUNEZ",
         "JOSE",
     ],
 )
@@ -536,26 +540,41 @@ def test_the_forms_of_a_player_name(text: str) -> None:
 
 def test_other_forms_of_names() -> None:
     s = scrubber("Zed Quimby", "Søren Łuk", users=["John Doe"], homes=["C:\\Users\\John Doe"])
-    assert s.text("QUIMBY quimby zed_quimby zed%20quimby") == " ".join(["player 1"] * 4)
-    assert s.text("Soren Luk, SØREN, luk") == "player 2, player 2, player 2"
+    assert s.text("QUIMBY Quimby zed_quimby zed%20quimby zed quimby Zed+quimby") == (
+        " ".join(["player 1"] * 6)
+    )
+    assert s.text("Soren Luk, SØREN, Luk, soren luk") == ", ".join(["player 2"] * 4)
     assert s.text("D:\\John_Doe\\x john%20doe JOHN-DOE") == "D:\\<user>\\x <user> <user>"
     # The limits of section 12.2.
     assert s.text("John moved the tee, quimbyfan") == "John moved the tee, quimbyfan"
 
 
-def test_a_family_name_that_is_a_usual_word() -> None:
-    """In small letters it is the word, not the name."""
-    s = scrubber("Rose Field", "Al Pass")
-    assert s.text("Field saw the field, FIELD, rose field") == (
-        "player 1 saw the field, player 1, player 1"
-    )
-    assert json.loads(
-        s.json_text('{"field": "note", "verdict": "pass", "note": "Pass, pass"}')
-    ) == {
-        "field": "note",
-        "verdict": "pass",
-        "note": "player 2, pass",
-    }
+@pytest.mark.parametrize(
+    ("player", "text", "clean"),
+    [
+        ("Rose Field", "Field saw the field, FIELD, rose field", "# saw the field, #, #"),
+        ("Joe Bridge", "E flopshot.ui.bridge: Bridge, BRIDGE", "E flopshot.ui.bridge: #, #"),
+        ("Ann Storage", "E flopshot.storage.session: x", "E flopshot.storage.session: x"),
+        ("Sam Wall", "the wall is wet, joe_wall, sam_wall", "the wall is wet, joe_wall, #"),
+        ("Kim Impact", "impact_time, Impact_time, kim-impact", "impact_time, #_time, #"),
+        ("Joe Post", "post 3 restart", "post 3 restart"),
+        ("Zed Quimby", "quimby, zed, Zed, QuimBy", "quimby, zed, #, #"),
+        # The first letter in each of its forms: accents, no accents, JSON and URL.
+        ("Ana Élan", "élan, elan, e\u0301lan, \\u00e9lan, %C3%A9lan", None),
+        ("Ana Élan", "Élan ELAN E\u0301LAN \\u00c9lan %C3%89lan", "# # # # #"),
+        # "bridge" is the complete folder name of this player, but only a part of the name.
+        ("李 Bridge", "flopshot.ui.bridge, Bridge, 李 bridge", "flopshot.ui.bridge, #, #"),
+        ("bridge", "flopshot.ui.bridge", "flopshot.ui.#"),  # a complete name: section 12.2
+    ],
+)
+def test_a_part_of_a_name_changes_only_with_a_capital_letter(
+    player: str, text: str, clean: str | None
+) -> None:
+    """In small letters it is possibly a usual word, a logger or a name of the format."""
+    wanted = text if clean is None else clean.replace("#", "player 1")
+    s = scrubber(player)
+    assert s.text(text) == wanted
+    assert json.loads(s.json_text(json.dumps({"note": text}))) == {"note": wanted}
 
 
 def simulated_link_text() -> str:
@@ -573,26 +592,107 @@ def simulated_link_text() -> str:
     return "".join(lines)
 
 
-def test_no_name_changes_a_word_of_the_format() -> None:
-    """A family name can be equal to each word of the files of a record: no file changes."""
-    record = EXAMPLE / "records" / "0001_shot"
-    files = {
-        "events.jsonl": (EXAMPLE / names.EVENTS_JSONL).read_text("utf-8"),
-        "shot.json": (record / names.SHOT_JSON).read_text("utf-8"),
-        "analysis.json": (record / "analysis.json").read_text("utf-8"),
-        "link.txt": simulated_link_text(),
+DOCS = Path(__file__).resolve().parents[2] / "docs"
+#: A word in small letters of 3 letters or more, also in ``impact_time``.
+SMALL_WORD = re.compile(r"(?<![^\W_])[a-z]{3,}(?![^\W_])")
+
+
+def words_of_the_formats() -> set[str]:
+    """The words of the fixed values and names (the code texts) of the two format documents."""
+    files = (DOCS / "shot-record-format.md", DOCS / "controller-link.md")
+    code = [
+        part
+        for file in files
+        for part in re.findall(r"(?s)```.*?```|`[^`\n]+`", file.read_text("utf-8"))
+    ]
+    return set(SMALL_WORD.findall("\n".join(code)))
+
+
+def logger_names() -> list[str]:
+    """The module names of the package: each module uses its name as the name of its logger."""
+    package = Path(pr.__file__).parent
+    files = [p.relative_to(package.parent).with_suffix("") for p in package.rglob("*.py")]
+    return sorted(".".join(p.parts).removesuffix(".__init__") for p in files)
+
+
+def family_names(words: set[str]) -> pr.Scrubber:
+    """Each word is the family name of a player. "Jordan" is the player 1."""
+    return scrubber("Jordan", *(f"Zed {w.capitalize()}" for w in sorted(words)))
+
+
+@pytest.mark.parametrize("eol", LINE_ENDS)
+def test_no_name_changes_a_word_of_the_format(eol: str) -> None:
+    """A family name can be equal to each word of the formats and of the logger names: the word
+    in small letters stays in the JSON files, in ``link.txt`` and in the log."""
+    loggers = logger_names()
+    words = words_of_the_formats() | set(SMALL_WORD.findall(" ".join(loggers)))
+    assert {"impact", "major", "wall", "post", "press", "ring", "bridge", "storage"} <= words
+    assert len(words) > 600
+    s = family_names(words)
+    lines = [
+        # Not ERROR: a player Zed Error changes a word in capital letters.
+        *(f"2026-12-24T10:00:00.123Z E MainThread {name}: x" for name in loggers),
+        *(f"the {w} 3, {w}_time, x_{w}, {w}s, D:\\{w}.x, '{w}', --{w}={w}" for w in sorted(words)),
+    ]
+    log = "".join(line + eol for line in lines)
+    assert s.file_text("flopshot.log", log) == log
+    # Each word as a field name and as a value. Not the value of the field with its own name:
+    # the values of some fields change always (``player``, ``serial``, ``key``).
+    values = {
+        w: {w: 1, f"{w}_us": 2, "name": f"{w}_time", "note": f"the {w}", "all": [w]} for w in words
     }
-    text = re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}", "", "".join(files.values()))  # no record_id
-    words = {
-        w
-        for w in re.findall(r"\b[a-z]{3,}\b", text)
-        # A word that also starts a sentence ("Camera A") changes there, as a name does.
-        if w.capitalize() not in text and w.upper() not in text
-    }
-    assert {"pass", "radar", "strobe", "measured"} <= words
-    s = scrubber(*(f"Zed {w.capitalize()}" for w in sorted(words)))
-    for name, text in files.items():
-        assert s.file_text(name, text) == text, name
+    data = {**values, "raw": {"text": log}}
+    for text in (json.dumps(data), json.dumps(data, indent=1).replace("\n", eol)):
+        assert s.file_text("shot.json", text) == text
+    events = "".join(
+        json.dumps({w: 1, "reason": w, "text": f"the {w}"}) + eol for w in sorted(words)
+    )
+    assert s.file_text("events.jsonl", events) == events
+    link = "".join(f"@{json.dumps({'t': w, w: 1, 'text': w})}{eol}" for w in sorted(words))
+    assert s.file_text("link.txt", link) == link
+    # A test of the test: each of these names operates.
+    stays = {w for w in words if s.text(w.capitalize()) == w.capitalize()}
+    assert stays == words & pr._COMMON_NAMES
+    assert all(s.text(w.upper()).startswith("player ") for w in words - stays)
+
+
+def test_no_name_changes_a_word_of_a_simulated_session(tmp_path: Path, sim_setup: SimSetup) -> None:
+    """The same for all the texts of a real session and its log: each word of these texts is the
+    family name of a player."""
+    run = applog.setup(tmp_path / "logs", "debug", console=False, hooks=False)
+    try:
+        app, events = start_app(tmp_path / "data", sim_setup)
+        sim_setup.server.controller.test_ready()
+        app.command(cmd.ManualTrigger())
+        events.wait(out.RecordCompleted)
+        app.end()
+    finally:
+        run.close()
+    folder = session_folder(tmp_path / "data")
+    files = [p for p in folder.rglob("*") if p.suffix in (".json", ".jsonl", ".txt")]
+    found = {p.name: p.read_bytes().decode("utf-8") for p in [*files, run.path]}
+    assert {"session.json", "events.jsonl", "shot.json", "labels.json", "link.txt"} < set(found)
+    # Not the words of the radar data: they are not text.
+    texts = [pr._DATA_FIELD.sub("", text) for text in found.values()]
+    words = set(SMALL_WORD.findall("\n".join(texts).lower()))
+    words -= {"jordan"} | set(SMALL_WORD.findall(str(tmp_path).lower()))
+    assert {"strobe", "trigger", "clock", "camera", "flopshot"} <= words
+    s, only_jordan = family_names(words), scrubber("Jordan")
+    for name, original in found.items():
+        for eol in ("\n", "\r\n"):
+            # In small letters: a word at the start of a sentence can be a name.
+            text = original.replace("\r\n", "\n").replace("\n", eol).lower()
+            assert s.file_text(name, text) == only_jordan.file_text(name, text), name
+            text = original.replace("\r\n", "\n").replace("\n", eol)
+            clean, wanted = s.file_text(name, text), only_jordan.file_text(name, text)
+            if name.endswith(".json"):
+                assert field_names(json.loads(clean)) == field_names(json.loads(wanted)), name
+
+
+def field_names(value: object) -> list[str]:
+    if isinstance(value, dict):
+        return [n for k, v in value.items() for n in (k, *field_names(v))]
+    return [n for v in value for n in field_names(v)] if isinstance(value, list) else []
 
 
 # ---------------------------------------------------------------- radar data, lines
