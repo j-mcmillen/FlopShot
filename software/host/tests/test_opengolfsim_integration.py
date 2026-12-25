@@ -44,6 +44,7 @@ from flopshot.output.integration import (
     practice_swing_reason,
 )
 from flopshot.output.opengolfsim import MIN_MESSAGE_GAP_S, SendKind, SendResult
+from flopshot.output.sendstate import DeviceDecision
 from flopshot.output.shotvalues import ValueRules, decide_shot
 from flopshot.runner import cli as runner_cli
 from flopshot.sim import settings as sim_settings
@@ -1726,26 +1727,14 @@ def test_core_managed_opengolfsim_and_analysis_file_delivery(tmp_path: Path) -> 
         assert rig.core.opengolfsim.flush(2.0) is True
         assert len(server.shots()) == 1
 
-        # TeeEvent updates device status on persistent socket.
-        rig.core.emit(
-            out.TeeEvent(rig.clock.now_ns(), True, "", None, "closed", False, False, None)
-        )
-        deadline = time.monotonic() + 2.0
-        while (
-            not any(m.get("status") == "busy" for m in server.device_messages())
-            and time.monotonic() < deadline
-        ):
-            time.sleep(0.02)
-        assert any(m["status"] == "busy" for m in server.device_messages())
-
-        rig.core.emit(out.TeeEvent(rig.clock.now_ns(), True, "", None, "open", False, False, None))
-        deadline = time.monotonic() + 2.0
-        while (
-            sum(1 for m in server.device_messages() if m.get("status") == "ready") < 2
-            and time.monotonic() < deadline
-        ):
-            time.sleep(0.02)
-        assert sum(1 for m in server.device_messages() if m.get("status") == "ready") >= 2
+        # The device status goes out on the persistent socket: "busy" at the start (no status
+        # is known), then each change.
+        assert server.device_messages()[0]["status"] == "busy"
+        for status in ("ready", "busy"):
+            rig.core.opengolfsim.set_device_status(DeviceDecision(status, "a reason", 10))
+            assert _wait(
+                lambda status=status: server.device_messages()[-1]["status"] == status, 5.0
+            )
 
         # TestOpenGolfSim sends a test shot without creating a record.
         before_count = len(rig.writer.records)

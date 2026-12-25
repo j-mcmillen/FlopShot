@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from flopshot.output.integration import OpenGolfSimShotOutcome
+from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
 from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
@@ -383,6 +384,10 @@ class TeeEvent:
     config: TeeWatchConfig | None = None
     #: The on/off setting of the session (``enabled`` above also needs protocol 3).
     config_enabled: bool = False
+    #: False when ``gate`` is possibly not the state of the controller: ``ball present`` got no
+    #: answer, or the link was lost in this arm and no new gate value came from the controller.
+    #: Only the device status for OpenGolfSim uses it (issue #425).
+    gate_known: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,6 +414,22 @@ class OpenGolfSimStatus:
     last_sent_shot: OpenGolfSimShotOutcome | None = None
     #: The outcome of the last test shot (sent or not): the result of "Send test shot".
     last_test_shot: OpenGolfSimShotOutcome | None = None
+    #: Issue #425: the same fields as ``OpenGolfSimSnapshot`` (``flopshot.output.sendstate``).
+    #: ``link``: the connection state for the badge. ``sends``: the send state of the newest
+    #: shot records, the oldest first. ``device_status``, ``device_reason``: the device status
+    #: for OpenGolfSim. ``played_held``: the records of a played session are held back.
+    link: LinkState = LinkState.OFF
+    sends: tuple[RecordSend, ...] = ()
+    device_status: str | None = None
+    device_reason: str = ""
+    played_held: bool = False
+    #: The last shot record of the session, also a record with no send state: the record of
+    #: "Send the last shot again". None: no such record yet. ``last_record_refusal``: why it
+    #: cannot be sent now ("false trigger", "bad capture", "manual trigger", "incomplete
+    #: controller record", "its write or its analysis did not end yet", "it was not
+    #: written"), or empty.
+    last_record: int | None = None
+    last_record_refusal: str = ""
 
 
 @dataclass(frozen=True, slots=True)
