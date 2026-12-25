@@ -37,22 +37,29 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 @pytest.fixture(autouse=True)
 def no_log_file_in_the_folder_of_the_user(
-    request: pytest.FixtureRequest,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
     """A test never writes a log file to the log folder of the user (``FlopShot/logs``, issue
     #423). A test that starts the app without ``log_dir`` (for example ``run_app`` with the
     connection page) gets a folder in the temporary folder of the test run. ``test_applog.py``
-    has its own, stricter rule, and it tests the real function."""
+    has its own, stricter rule, and it tests the real function.
+
+    This fixture has its own ``MonkeyPatch`` object. It must not use the fixture ``monkeypatch``:
+    an autouse fixture would make that fixture the first one of each test, and thus the last
+    one that is undone. A test that patches ``RenderPool.submit`` with ``monkeypatch`` then
+    keeps its patch until after the render cache is active again, and the cache keeps the
+    patch as the original function: a later test of the pool never ends."""
     if request.module.__name__ == "test_applog":
+        yield
         return
     from flopshot import applog
 
     def temporary_log_dir() -> Path:
         return tmp_path_factory.getbasetemp() / "flopshot-logs"
 
-    monkeypatch.setattr(applog, "default_log_dir", temporary_log_dir)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(applog, "default_log_dir", temporary_log_dir)
+        yield
 
 
 @pytest.fixture(scope="module", autouse=True)
