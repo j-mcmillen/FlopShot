@@ -170,6 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     environment_ok = prepare_environment()
     parser = build_parser()
     args = parser.parse_args(argv)
+    from flopshot.buildinfo import start_commit_search
+
+    start_commit_search()  # the commit of the start, not of the first session
     if args.env:
         print(environment_report())
         return 0
