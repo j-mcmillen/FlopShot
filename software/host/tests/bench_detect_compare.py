@@ -2,6 +2,7 @@
 and which ball values change (issue #327; not a test: run it by hand).
 
     uv run python tests/bench_detect_compare.py dump --work FOLDER --out FILE [--jobs N]
+        [--blas-threads N]
     uv run python tests/bench_detect_compare.py compare OLD NEW [--list]
 
 ``dump`` finds each session below the folder (for example the work folder of a benchmark), runs
@@ -11,12 +12,17 @@ with their status, the club speed, the truth and the reasons of the spin step. `
 the changes for each group of records (the name of the set, the profile and the distance from the
 session name), apart for the records with and without a club head in the scene. An observation is
 the same only if all its fields are the same (bit for bit).
+
+``--blas-threads``: the threads of the linear algebra library (1; 0: the default, one for each
+processor core, as in the live analysis and in the benchmarks). The last bits of a matrix product
+depend on it, and through the fits some values: compare only runs with the same number.
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 import math
 import re
@@ -26,9 +32,10 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from threadpoolctl import threadpool_limits
+
 from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis.detect import classic
-from flopshot.blasthreads import one_blas_thread
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 
@@ -52,14 +59,14 @@ def _count_step_13(ran: list[bool]) -> None:
     classic._club_in_frame = club_in_frame
 
 
-def dump_session(folder: str) -> list[dict[str, Any]]:
+def dump_session(folder: str, threads: int = 1) -> list[dict[str, Any]]:
     out = []
     ran: list[bool] = []
     if getattr(classic, "_counted", None) is None:
         _count_step_13(ran)
         classic._counted = ran  # type: ignore[attr-defined]
     ran = classic._counted  # type: ignore[attr-defined]
-    with one_blas_thread():
+    with threadpool_limits(limits=threads or None, user_api="blas"):
         session = read_session(Path(folder))
         provider = SyntheticCalibrationProvider()
         for ref in session.records:
@@ -74,6 +81,10 @@ def dump_session(folder: str) -> list[dict[str, Any]]:
                 "club_in_scene": "club" in truth["objects"],
                 "balls": [[dataclasses.asdict(b) for b in d.balls] for d in res.detections],
                 "clubs": [[round(c.confidence, 3) for c in d.clubs] for d in res.detections],
+                # Each field of each frame: status, balls, clubs, background, occluders.
+                "all_fields": hashlib.sha256(
+                    repr([dataclasses.asdict(d) for d in res.detections]).encode()
+                ).hexdigest(),
                 "flags": [f.name for f in res.quality.flags],
                 "step_13": sum(ran),
                 "values": {},
@@ -92,10 +103,12 @@ def dump_session(folder: str) -> list[dict[str, Any]]:
     return out
 
 
-def dump(work: Path, out: Path, jobs: int) -> None:
+def dump(work: Path, out: Path, jobs: int, threads: int) -> None:
     folders = [str(p.parent) for p in sorted(work.rglob("session.json", recurse_symlinks=True))]
     with ProcessPoolExecutor(jobs) as pool:
-        rows = [r for part in pool.map(dump_session, folders) for r in part]
+        rows = [
+            r for part in pool.map(dump_session, folders, [threads] * len(folders)) for r in part
+        ]
     data = {"detector": classic.DETECTOR_VERSION, "rows": rows}
     out.write_text(json.dumps(data), encoding="utf-8")
 
@@ -135,6 +148,7 @@ def compare(old_file: Path, new_file: Path, show: bool) -> str:
             continue
         c = groups[r["club_in_scene"], r["group"]]
         c["records"] += 1
+        c["shots with a changed field"] += o.get("all_fields") != r.get("all_fields")
         c["frames with step 13"] += r["step_13"]
         for fo, fn in zip(o["balls"], r["balls"], strict=True):
             c["obs old"] += len(fo)
@@ -222,13 +236,14 @@ def main() -> int:
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--jobs", type=int, default=1)
+    p.add_argument("--blas-threads", type=int, default=1)
     p = sub.add_parser("compare")
     p.add_argument("old", type=Path)
     p.add_argument("new", type=Path)
     p.add_argument("--list", action="store_true")
     a = ap.parse_args()
     if a.command == "dump":
-        dump(a.work, a.out, a.jobs)
+        dump(a.work, a.out, a.jobs, a.blas_threads)
     else:
         print(compare(a.old, a.new, a.list))
     return 0
