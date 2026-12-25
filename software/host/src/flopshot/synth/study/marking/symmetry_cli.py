@@ -217,6 +217,8 @@ def tracker_table(rows: list[dict[str, Any]]) -> list[str]:
             forced = [r for r in s if r["forced_deg"] != ""]
             sc = [r["forced_score"] for r in forced]
             some = [r for r in s if r["used_turned"] > 0]
+            off = [r["forced_from_around_deg"] for r in s if r["forced_from_around_deg"] != ""]
+            inside = [r["forced_inside_score"] for r in s if r["forced_inside_score"] != ""]
             body.append(
                 [
                     fam,
@@ -227,6 +229,7 @@ def tracker_table(rows: list[dict[str, Any]]) -> list[str]:
                     sum(r["used_turned"] < r["used"] for r in some),
                     len(forced) if mode != "natural" else "",
                     f"{np.median(sc):.2f} / {max(sc):.2f}" if sc else "",
+                    f"{max(off):.0f} / {max(inside):.2f}" if inside else "",
                     sum(r["forced_used"] == "True" for r in forced) if mode != "natural" else "",
                     sum(r["outcome"] == "right" for r in s),
                     sum(r["outcome"] == "no spin" for r in s),
@@ -243,6 +246,7 @@ def tracker_table(rows: list[dict[str, Any]]) -> list[str]:
         "Shots with mixed orientations",
         "Wrong anchor given",
         "Its score, median / largest",
+        "Largest angle from the middle of the region (deg) / largest score inside the region",
         "Wrong anchor used",
         "Right spin",
         "No spin",

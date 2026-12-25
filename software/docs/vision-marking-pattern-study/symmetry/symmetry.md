@@ -218,14 +218,14 @@ Each cell: wrong spin / no spin / tries. The other tries have a right spin.
 
 ### The real spin step on rendered images
 
-| Shots | Anchor | Tries | Used images | Of them wrong | Shots with mixed orientations | Wrong anchor given | Its score, median / largest | Wrong anchor used | Right spin | No spin | Wrong spin | Shots that the check changes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| low driver | natural | 200 | 1854 | 0 | 0 | - | - | - | 200 | 0 | 0 | 0 |
-| low driver | forced1 | 200 | 1776 | 173 | 11 | 200 | 0.54 / 0.71 | 30 | 189 | 0 | 11 | 20 |
-| low driver | forced2 | 200 | 1724 | 80 | 33 | 190 | 0.55 / 0.72 | 33 | 167 | 0 | 33 | 6 |
-| all clubs | natural | 200 | 2204 | 0 | 0 | - | - | - | 200 | 0 | 0 | 0 |
-| all clubs | forced1 | 200 | 2090 | 217 | 15 | 200 | 0.54 / 0.71 | 34 | 185 | 0 | 15 | 21 |
-| all clubs | forced2 | 200 | 1970 | 92 | 37 | 195 | 0.54 / 0.70 | 37 | 163 | 1 | 36 | 5 |
+| Shots | Anchor | Tries | Used images | Of them wrong | Shots with mixed orientations | Wrong anchor given | Its score, median / largest | Largest angle from the middle of the region (deg) / largest score inside the region | Wrong anchor used | Right spin | No spin | Wrong spin | Shots that the check changes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| low driver | natural | 200 | 1854 | 0 | 0 | - | - | - | - | 200 | 0 | 0 | 0 |
+| low driver | forced1 | 200 | 1776 | 173 | 11 | 200 | 0.54 / 0.71 | - | 30 | 189 | 0 | 11 | 20 |
+| low driver | forced2 | 200 | 1854 | 0 | 0 | 190 | 0.42 / 0.64 | 55 / 0.57 | 0 | 200 | 0 | 0 | 0 |
+| all clubs | natural | 200 | 2204 | 0 | 0 | - | - | - | - | 200 | 0 | 0 | 0 |
+| all clubs | forced1 | 200 | 2090 | 217 | 15 | 200 | 0.54 / 0.71 | - | 34 | 185 | 0 | 15 | 21 |
+| all clubs | forced2 | 200 | 2196 | 2 | 1 | 195 | 0.41 / 0.63 | 55 / 0.60 | 1 | 199 | 0 | 1 | 0 |
 
 ### The search of an anchor (one search in one image of `a1`)
 

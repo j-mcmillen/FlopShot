@@ -815,7 +815,11 @@ TRACKER_COLUMNS = (
     "used_turned",
     "forced_deg",
     "forced_score",
+    # Only forced2: the angle from the middle of the region, and the best score of the wrong
+    # orientations that are less than the 45 degrees of the region from it (the refinement of a
+    # start of the region can go out of the region, ``symmetry.REGION_MOVE_DEG``).
     "forced_from_around_deg",
+    "forced_inside_score",
     "forced_used",
     "reason",
     "flashes_used",
@@ -962,7 +966,9 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
             r, s = wrong[0]
             forced.update(deg=ori.angle_deg(r, r_true), score=s, R=r)
             if second:
-                forced.update(around=ori.angle_deg(r, kw["around"]))
+                off = [ori.angle_deg(q, kw["around"]) for q, _ in wrong]
+                inside = [x for (_, x), a in zip(wrong, off, strict=True) if a <= kw["within_deg"]]
+                forced.update(around=off[0], inside=inside[0] if inside else None)
             return dataclasses.replace(res, R_unit_ball=r, score=s)
 
         with mock.patch.object(ori, "search_global", search):
@@ -980,6 +986,9 @@ def run_tracker_one(task: tuple[str, str, float, int, int]) -> list[dict[str, An
             "forced_deg": sy._r(forced["deg"], 1) if forced else "",
             "forced_score": sy._r(forced["score"], 4) if forced else "",
             "forced_from_around_deg": sy._r(forced["around"], 1) if "around" in forced else "",
+            "forced_inside_score": ""
+            if forced.get("inside") is None
+            else sy._r(forced["inside"], 4),
             "forced_used": any(ori.angle_deg(im.R_unit_ball, forced["R"]) < 3.0 for im in used)
             if forced
             else "",
