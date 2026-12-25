@@ -69,7 +69,9 @@ the model (a real shutter closes at the end of its exposure, also without a flas
 Not modelled: the refusal "The last watch frame did not end in time", a ``stop`` that arrives
 during the wait of ``ball present`` (the simulator handles the lines one after the other), the
 second decision of ``trig``, the ``late`` watch flashes and the jitter of the frames (also of
-the calibration frames: the shutters always open after the same time).
+the calibration frames: the shutters always open after the same time), and the count ``gated``
+of a radar or microphone trigger during the calibration frames (the firmware counts it after
+the frames, in the new ``watch`` records).
 """
 
 from __future__ import annotations
