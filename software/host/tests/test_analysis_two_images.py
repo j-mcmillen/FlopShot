@@ -29,7 +29,6 @@ from two_image_rig import (
     with_radar,
 )
 
-from flopshot.analysis.pipeline import sound_delay_us
 from flopshot.analysis.types import FLASH_SPACING_REASON, AnalysisInput
 from flopshot.synth.sets.build import launch_us
 
@@ -233,13 +232,24 @@ def test_the_ball_speed_of_the_rendered_shot_of_the_issue_is_correct_or_none(
         _spacing_flagged(o)
 
 
-def test_the_rendered_shot_with_the_sound_delay_of_the_session_calibration(rendered) -> None:
-    """Issue #335: ``record_input`` gives this sound delay, thus the associate step has the impact
-    time of the record. The flash numbers are then others than without it, and the result still
-    has no wrong ball speed."""
+def _flash_numbers(o: Outcome) -> dict[str, list[int | None]]:
+    a = o.result.association
+    return {c: [b.flash for b in a.moving[c]] for c in ("a", "b")}
+
+
+def test_the_sound_delay_changes_the_rendered_shot_only_with_the_hint(rendered) -> None:
+    """Issue #335: ``record_input`` gives the sound delay of the session calibration. By default
+    the result is that of no sound delay. With the setting ``mic_hint`` the associate step gets
+    the impact time and gives other flash numbers; the result has no wrong ball speed."""
     inp, detector = rendered
-    delay_us = sound_delay_us(inp.camera_calibration, inp.session_calibration)
-    assert delay_us == pytest.approx(0.7 / 343.0 * 1e6, abs=0.01)
-    o = outcome(replace(inp, sound_delay_us=delay_us), detector, SPEED_MPS)
-    assert detector.not_found["a"] == 0
-    _correct_or_none(o, SPEED_MPS)
+    assert inp.sound_delay_us == pytest.approx(0.7 / 343.0 * 1e6, abs=0.01)
+    assert inp.settings.mic_hint is False
+    hint = replace(inp.settings, mic_hint=True)
+    nothing = outcome(replace(inp, sound_delay_us=None), detector, SPEED_MPS)
+    off = outcome(inp, detector, SPEED_MPS)
+    on = outcome(replace(inp, settings=hint), detector, SPEED_MPS)
+    _spacing_flagged(off)
+    assert _flash_numbers(off) == _flash_numbers(nothing) != _flash_numbers(on)
+    assert (off.reasons, off.flags, off.ratio) == (nothing.reasons, nothing.flags, nothing.ratio)
+    assert off.result.fit.checks.mic_launch_z is None
+    _correct_or_none(on, SPEED_MPS)

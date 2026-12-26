@@ -1390,7 +1390,7 @@ Fields of `times`:
 | `launch_us` | number | The time when the path of the ball passes the centre of the ball at rest, in controller time. `null` without a ball at rest, and when the time between the two ball images of the result is not certain (`few_ball_images`, below). |
 | `impact_us` | number | The time of the impact from the images, in controller time. `null` if not known. |
 | `impact_utc` | time | The same time, changed to computer time (section 5.3). `null` if not known. |
-| `mic_difference_us` | number | `impact_us` minus the microphone time of the impact (`mic_us` of the controller record minus the sound delay), in microseconds. `null` if one of these times is not known. |
+| `mic_difference_us` | number | `impact_us` minus the microphone time of the impact (`mic_us` of the controller record minus the sound delay), in microseconds. `null` if one of these times is not known. Since `analysis_version` 0.13.0 the sound delay comes from the session calibration. A comparison only: with the default settings (`settings_version` 0.11.0) the microphone changes no other value of the result ([vision design](vision-design.md), section 8.4). |
 | `duration_ms` | number | The time that the analysis took to calculate the result, in milliseconds. Task V5-T4 uses it for the time target. |
 
 The analysis result has no flash number at this time. A later field with a flash number uses the numbering of the image label file (section 5.9): the index in the list `flash_us` of the frame in `shot.json`, from 0.

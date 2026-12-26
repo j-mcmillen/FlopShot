@@ -9,8 +9,8 @@ Five parts:
   truth of each of the two. An error that is large with the first and small with the second is
   not a wrong orientation: the flash number is wrong, and the error is the rotation of the ball
   between the two flashes. For each shot also the same analysis with the sound delay of the
-  microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth: the first
-  analysis has none), because the associate step then knows the impact time; the errors of the other
+  microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth: the benchmark
+  gives none), because the associate step then knows the impact time; the errors of the other
   values (ball speed, launch angles, launch time) with and without it; and the prototype of a
   check of the symmetric orientations (below). ``known_records`` renders the cases of issue
   #305 that are not in the sets of the part ``full``.
@@ -324,9 +324,6 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
     ref = session.records[task[1]]
     record = read_shot(ref.path, load_images=True)
     inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
-    # The first analysis has no sound delay. Since analysis version 0.13.0 (issue #335),
-    # ``record_input`` gives one from the session calibration.
-    inp = dataclasses.replace(inp, sound_delay_us=None)
     seen: dict[str, Any] = {}
 
     def keep_inputs(
@@ -341,7 +338,9 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
         t_analysis = time.perf_counter() - t0
     truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
     delay = float((record.controller_record or {})["mic_us"]) - impact_us(truth)
-    heard = analyse_record(dataclasses.replace(inp, sound_delay_us=delay))
+    # The analysis uses the microphone time only with the setting ``mic_hint`` (issue #335).
+    hint = dataclasses.replace(inp.settings, mic_hint=True)
+    heard = analyse_record(dataclasses.replace(inp, sound_delay_us=delay, settings=hint))
     profile, name, distance = _place(folder)
     head = {"profile": profile, "set": name, "distance_m": distance, "record": int(ref.number)}
     true_r = {
@@ -511,6 +510,7 @@ def run_delay_one(task: tuple[str, int, tuple[float | None, ...]]) -> list[dict[
     inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
     truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
     delay = float((record.controller_record or {})["mic_us"]) - impact_us(truth)
+    hint = dataclasses.replace(inp.settings, mic_hint=True)
     profile, name, distance = _place(folder)
     real = pipeline.detect_frames
     kept: list[Any] = []
@@ -526,7 +526,7 @@ def run_delay_one(task: tuple[str, int, tuple[float | None, ...]]) -> list[dict[
     with mock.patch.object(pipeline, "detect_frames", detect):
         for error in task[2]:
             given = None if error is None else delay + error
-            res = analyse_record(dataclasses.replace(inp, sound_delay_us=given))
+            res = analyse_record(dataclasses.replace(inp, sound_delay_us=given, settings=hint))
             a = res.association
             orient = {(im[0], im[1]): im[3] for im in spin_images(res)}
             compared = compare_images(

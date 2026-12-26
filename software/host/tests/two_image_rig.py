@@ -243,12 +243,14 @@ def with_radar(inp: AnalysisInput, speed_mps: float, sigma_mps: float = RADAR_SI
 
 def with_microphone(inp: AnalysisInput, launch_us: float):
     """The input with an impact time of the microphone that agrees with the launch time
-    ``launch_us`` (the analysis adds half of the contact time)."""
+    ``launch_us`` (the analysis adds half of the contact time), and with the setting that makes
+    it evidence (``mic_hint``)."""
     impact = launch_us - inp.settings.contact_half_us
     record = replace(
         inp.record, controller_record={**(inp.record.controller_record or {}), "mic_us": impact}
     )
-    return replace(inp, record=record, sound_delay_us=0.0)
+    settings = replace(inp.settings, mic_hint=True)
+    return replace(inp, record=record, sound_delay_us=0.0, settings=settings)
 
 
 def outcome(inp: AnalysisInput, detector: Any, truth_mps: float) -> Outcome:
@@ -324,9 +326,7 @@ def rendered_input(
     rest = {"a": _place(truth["ball_at_rest"]["cameras"]["a"])}
     places = {"a": [_place(f["cameras"]["a"]) for f in truth["flashes"] if f["flash"] in keep]}
     inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
-    # As ``case_input``: no impact time. Since analysis version 0.13.0 (issue #335),
-    # ``record_input`` gives the sound delay of the session calibration.
-    return replace(inp, sound_delay_us=None), KeepTwo(places, rest)
+    return inp, KeepTwo(places, rest)
 
 
 def _place(circle: Mapping[str, Any]) -> tuple[float, float]:

@@ -426,17 +426,15 @@ def rendered(tmp_path_factory):
         session = read_session(write_job(job, root / job.key.replace("/", "_")).folder)
         for ref in session.records:
             inp = record_input(session, ref.path, read_shot(ref.path, load_images=True), provider)
-            # Without the impact time of the microphone the flash numbers can have a rival
-            # (issue #335: ``record_input`` gives the sound delay).
-            res = analyse_record(replace(inp, sound_delay_us=None))
+            # By default the microphone time is not evidence: the flash numbers can have a rival.
+            hint = replace(inp, settings=replace(inp.settings, mic_hint=True))
             where = f"{job.key} {ref.number}"
-            out.append((where, res, analyse_record(inp), read_truth(ref.path)))
+            out.append((where, analyse_record(inp), analyse_record(hint), read_truth(ref.path)))
     return out
 
 
 def test_rendered_rival_shots_have_values_that_agree_and_no_measured_value_outside(rendered):
-    """Without the impact time of the microphone (no session calibration, or no microphone
-    time)."""
+    """With the default settings: the microphone time is not evidence."""
     measured = 0
     for where, res, _with_mic, record_truth in rendered:
         truth = record_truth["shot"]
@@ -464,9 +462,9 @@ def test_rendered_rival_shots_have_values_that_agree_and_no_measured_value_outsi
 
 
 def test_the_impact_time_of_the_microphone_removes_the_rivals_of_the_rendered_shots(rendered):
-    """Issue #335: the same shots with the sound delay of the session calibration. The impact
-    time selects the correct flash numbers: no rival, the launch time of the truth, and the same
-    values of the ball."""
+    """Issue #335: the same shots with the setting ``mic_hint``. The impact time selects the
+    correct flash numbers: no rival, the launch time of the truth, and the same values of the
+    ball."""
     checked = 0
     for where, res, with_mic, truth in rendered:
         if res.association.reasons != ("rival",) or not res.fit.ok:

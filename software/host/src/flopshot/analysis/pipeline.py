@@ -142,7 +142,8 @@ log = logging.getLogger(__name__)
 #: no ball speed and the reason ``spacing`` (issue #415, settings 0.10.0).
 #: 0.12.0: detector 1.10.0, the ball images in the light of the club head (issue #327).
 #: 0.13.0: ``record_input`` gives the sound delay of the microphone from the session calibration
-#: (issue #335). A record without a session calibration gives the results of 0.12.0.
+#: (issue #335), for ``mic_difference_us`` only: the setting ``mic_hint`` is off (settings
+#: 0.11.0). The other values are those of 0.12.0.
 ANALYSIS_VERSION = "0.13.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
@@ -760,10 +761,11 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
-    # Open item 8 (task V4-T5): a microphone time that is possibly late is not evidence of the
-    # launch time. The associate step and the fit do not get it; the club step keeps it for
-    # the comparison ``mic_difference_us``.
-    evidence = None if mic_possibly_late(record) else impact
+    # The microphone time is evidence only with the setting ``mic_hint`` (off by default, issue
+    # #335), and not if it is possibly late (open item 8, task V4-T5). Else the associate step
+    # and the fit do not get it. The club step always gets it for the comparison
+    # ``mic_difference_us``.
+    evidence = impact if settings.mic_hint and not mic_possibly_late(record) else None
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(

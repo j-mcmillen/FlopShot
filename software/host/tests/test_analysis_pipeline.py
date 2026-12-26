@@ -556,9 +556,9 @@ def test_without_a_session_calibration_the_hla_is_none_and_the_vla_is_honest(res
 
 def test_the_radar_and_the_microphone_seam_carries_injected_values(results):
     """The input fields of the radar and of the sound delay are the seam: injected values reach
-    ``FitChecks`` and the status. Without them, the checks have no value."""
-    _, inp, _, truth = results[0]
-    first = analyse_record(replace(inp, sound_delay_us=None))
+    ``FitChecks`` and the status (the microphone only with the setting ``mic_hint``). Without
+    them, the checks have no value."""
+    _, inp, first, truth = results[0]
     assert first.fit.checks.mic_launch_z is None and first.fit.checks.radar_ball_z is None
     launch = truth["times"]["launch_us"]
     speed = truth["shot"]["ball_speed_mps"]
@@ -569,6 +569,7 @@ def test_the_radar_and_the_microphone_seam_carries_injected_values(results):
         inp,
         record=record,
         sound_delay_us=0.0,
+        settings=AnalysisSettings(mic_hint=True),
         radar=RadarValues(ball_speed_mps=0.97 * speed, ball_speed_sigma_mps=0.5),
     )
     res = analyse_record(good)
@@ -638,9 +639,9 @@ def test_record_input_gives_no_sound_delay_without_a_session_calibration(results
 
 
 def test_the_sound_delay_of_record_input_gives_the_launch_time_check(results, made, monkeypatch):
-    """Issue #335: with a microphone at the distance of the session calibration, the impact time
-    reaches the associate step, and the launch time of the fit agrees with it. Without a session
-    calibration, no step gets an impact time."""
+    """Issue #335, the setting ``mic_hint``: with a microphone at the distance of the session
+    calibration, the impact time reaches the associate step, and the launch time of the fit agrees
+    with it. Without a session calibration, no step gets an impact time."""
     path, inp, _, truth = results[0]
     session = read_session(made[0])
     impact = truth["times"]["launch_us"] - AnalysisSettings().contact_half_us
@@ -657,15 +658,47 @@ def test_the_sound_delay_of_record_input_gives_the_launch_time_check(results, ma
 
     monkeypatch.setattr(pipeline, "associate", spy)
     cal = RecordCalibration(inp.camera_calibration, inp.session_calibration)
-    res = analyse_record(record_input(session, path, record, _FixedProvider(cal)))
+    hint = AnalysisSettings(mic_hint=True)
+    res = analyse_record(record_input(session, path, record, _FixedProvider(cal), settings=hint))
     assert seen == [pytest.approx(impact, abs=0.01)]
     c = res.fit.checks
     assert abs(c.mic_launch_difference_us) < 100.0 and c.mic_contradiction is False
     assert "hint-conflict" not in res.association.reasons
     failed = replace(cal, session_calibration=replace(inp.session_calibration, status="fail"))
-    res = analyse_record(record_input(session, path, record, _FixedProvider(failed)))
+    provider = _FixedProvider(failed)
+    res = analyse_record(record_input(session, path, record, provider, settings=hint))
     assert seen[1:] == [None]
     assert res.fit is None or res.fit.checks.mic_launch_z is None
+
+
+def _steps(res: AnalysisResult) -> str:
+    """The result without the microphone time that the club step reports."""
+    club = replace(res.club, mic_impact_us=None, mic_difference_us=None)
+    return repr(replace(res, club=club))
+
+
+@pytest.mark.parametrize("late_us", [0.0, 1750.0])
+def test_by_default_the_microphone_only_gives_the_reported_difference(results, late_us):
+    """Issue #335: the setting ``mic_hint`` is off by default. Each step gives the result of no
+    sound delay, also with a wrong microphone time. Only the club step reports the difference,
+    with the delay of the session calibration. With the setting, the wrong time changes the
+    result."""
+    _, inp, _, _ = results[0]
+    rec = dict(inp.record.controller_record)
+    rec["mic_us"] += late_us
+    inp = replace(inp, record=replace(inp.record, controller_record=rec))
+    assert inp.settings.mic_hint is False
+    nothing = analyse_record(replace(inp, sound_delay_us=None))
+    off = analyse_record(inp)
+    assert _steps(off) == _steps(nothing)
+    assert off.fit.checks.mic_launch_z is None and off.fit.checks.mic_contradiction is None
+    assert nothing.club.mic_impact_us is None and nothing.club.mic_difference_us is None
+    delay_us = inp.session_calibration.distance_m / SPEED_OF_SOUND_M_S * 1e6
+    assert off.club.mic_impact_us == pytest.approx(rec["mic_us"] - delay_us)
+    assert off.club.mic_difference_us == pytest.approx(off.club.impact_us - off.club.mic_impact_us)
+    on = analyse_record(replace(inp, settings=AnalysisSettings(mic_hint=True)))
+    assert on.fit.checks.mic_launch_z is not None or on.association.reasons
+    assert _steps(on) != _steps(nothing)
 
 
 def test_record_input_without_a_provider_and_with_bad_tee_zones(results, made):
