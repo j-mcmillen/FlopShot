@@ -10,7 +10,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -336,8 +336,10 @@ def open_from_main(rig: UiRig, root: Path) -> BrowserWindow:
     return window
 
 
-def close_modal_dialogs_later() -> None:
-    """A modal dialog (the browser before the fix) would block the test: close it in 2 s."""
+@pytest.fixture
+def close_modal_dialogs_later() -> Iterator[Callable[[], None]]:
+    """A modal dialog (the browser before the fix) would block the test: the function closes it
+    in 2 s. The timer stops at the end of the test: else it closes a dialog of a later test."""
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
@@ -346,7 +348,12 @@ def close_modal_dialogs_later() -> None:
         if modal is not None:
             modal.done(0)
 
-    QTimer.singleShot(2000, close)
+    qapp()
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(close)
+    yield lambda: timer.start(2000)
+    timer.stop()
 
 
 def click_stop_button(rig: UiRig) -> None:
@@ -363,7 +370,7 @@ def click_stop_button(rig: UiRig) -> None:
 
 
 def test_the_stop_button_operates_while_a_question_of_the_browser_is_open(
-    tmp_path: Path,
+    tmp_path: Path, close_modal_dialogs_later: Callable[[], None]
 ) -> None:
     root = tmp_path / "data"
     session = make_session(root, "alpha")
@@ -390,7 +397,9 @@ def test_the_stop_button_operates_while_a_question_of_the_browser_is_open(
         window.close()
 
 
-def test_the_stop_button_operates_while_the_save_dialog_is_open(tmp_path: Path) -> None:
+def test_the_stop_button_operates_while_the_save_dialog_is_open(
+    tmp_path: Path, close_modal_dialogs_later: Callable[[], None]
+) -> None:
     from PySide6.QtWidgets import QFileDialog
 
     root = tmp_path / "data"
