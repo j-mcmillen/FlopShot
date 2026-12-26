@@ -20,7 +20,7 @@ runs:
         if [ -d ../../render-new ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
     - name: Upload the new frames
       if: steps.new.outputs.found == 'true'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: render-new-${{ inputs.group }}-${{ github.run_attempt }}
         path: render-new

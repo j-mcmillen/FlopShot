@@ -49,8 +49,8 @@ jobs:
         shell: bash
         working-directory: software/host
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Install
         run: uv sync --locked
       # The sessions of the last run. The command makes a session again only if the plan of the
@@ -82,7 +82,7 @@ jobs:
             'software/host/src/flopshot/analysis/detect/regions.py',
             'software/host/uv.lock') }}
       - name: Restore the sessions
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/v4-sets
           key: ${{ steps.state.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
@@ -115,7 +115,7 @@ jobs:
       - name: Save the sessions
         if: ${{ !cancelled() && steps.new.outputs.found == 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/v4-sets
           key: ${{ steps.state.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
@@ -133,7 +133,7 @@ jobs:
           exit "$status"
       - name: Upload the report and the comparison
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vision-4-benchmark-full-run
           path: ${{ runner.temp }}/v4-report
