@@ -322,7 +322,7 @@ def test_no_detector_gives_not_available(tmp_path: Path) -> None:
 def test_restore_after_restart_skips_the_tee_settings(tmp_path: Path) -> None:
     t = TeeRig(tmp_path)
     t.core.session_settings = {"flash_count": 4, "ball_gate": 1, "watch_hz": 20}
-    t.core._submit_restore(dict(t.core.session_settings), 1)
+    t.core._submit_restore(attempt=1)
     t.rig.run_jobs()
     assert "set flash_count 4" in t.sent()
     assert not [c for c in t.sent() if "ball_gate" in c or "watch_hz" in c]

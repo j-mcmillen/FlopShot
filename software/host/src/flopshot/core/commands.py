@@ -167,7 +167,12 @@ class SetPreview:
 
 @dataclass(frozen=True, slots=True)
 class ReadSettings:
-    """``get`` (controller link 7.3): the core answers with ``ControllerSettings``."""
+    """``get`` (controller link 7.3): the core answers with ``ControllerSettings``.
+
+    ``request``: a number that the answer gives back, for a caller that must know the answer to
+    its own command (0: not used)."""
+
+    request: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +183,16 @@ class ChangeSetting:
 
     name: str
     value: int | float | str
+
+
+@dataclass(frozen=True, slots=True)
+class ApplySettings:
+    """``set`` for a group of controller settings (a unit profile, issue #427), after the user
+    confirmed it. The core sends it only while the strobe is not armed. It examines the values
+    again with a new ``get`` and selects the order of the commands. The answer is one
+    ``SettingsApplied``."""
+
+    values: Mapping[str, int | float | str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,6 +385,7 @@ Command = (
     | SetPreview
     | ReadSettings
     | ChangeSetting
+    | ApplySettings
     | SetCameraControls
     | Reconnect
     | ReleaseController

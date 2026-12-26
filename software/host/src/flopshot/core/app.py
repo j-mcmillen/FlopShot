@@ -417,10 +417,10 @@ class CaptureApp:
         return None if service is None else service.latest()
 
     def camera_settings(self, camera: CameraId) -> dict[str, Any]:
-        """The camera service ``settings()``: exposure, gain, ranges if known, pixels, format.
+        """The camera service settings: exposure, gain, ranges if known, pixels, format.
         A copy; empty if the camera has no service. Thread-safe."""
         service = self.services.get(camera)
-        return {} if service is None else service.settings()
+        return {} if service is None else service.settings_with_ranges()
 
     # ------------------------------------------------------------------ end
 

@@ -208,6 +208,8 @@ Optional fields of the camera settings of the OpenCV camera layer (also in `came
 | `focus_flag` | text | `"Auto"` or `"Manual"`: the flag of the UVC control Focus that the layer read back (`null`) |
 | `focus_stream` | true or false | `true`: `focus_flag` is the stream flag of the camera model (stream mode); `false`: the trigger flag (`null`) |
 
+The ranges of the controls (`ranges`, which the settings window shows) are not stored.
+
 ### 5.5 Radar data
 
 `radar.npy` is a NumPy array file (format version 1.0, see the NumPy documentation for `.npy`). Other languages can read it: the header is text, the data is a plain array.
