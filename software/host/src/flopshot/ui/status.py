@@ -18,6 +18,9 @@ The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10
   ``ArmState`` said armed, "MAYBE ARMED until hh:mm:ss (stop not confirmed)" until 2 s
   after the end of that arm time.
 
+The controller indicator is red with the names of the parts while the controller reports a
+start failure (``LinkStatus.failed``, issue #429).
+
 The session row: the session name and the counts of critical path stage 3
 (``SessionCountsEvent``): the ball images in a row (target 100), the first-trigger complete
 sets in the last 100 attempts (target 95 of 100), the false triggers, the attempts and the
@@ -39,6 +42,7 @@ from typing import Any, cast, get_args
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
+from flopshot.core.health import failed_text
 from flopshot.core.outputs import ArmState, ArmStateName
 from flopshot.core.referencing import OUTPUT_OFF_TEXT
 from flopshot.output.sendstate import LinkState
@@ -281,6 +285,9 @@ def link_text(status: Any | None) -> tuple[str, str]:
     fw = hello.get("fw")
     version = f" fw {fw}" if fw else ""
     if status.connected and status.ready:
+        failed = getattr(status, "failed", ())  # until a start-up without a failure (12)
+        if failed:
+            return f"Controller START FAILURE: {', '.join(failed)}", style.FAIL
         return f"Controller OK{version}", style.OK
     if status.connected:
         return f"Controller connecting{version}", style.WARNING
@@ -289,6 +296,14 @@ def link_text(status: Any | None) -> tuple[str, str]:
     if getattr(status, "no_answer", False):  # the port opens, the controller is silent (12)
         return "Controller NO ANSWER", style.FAIL
     return "Controller DISCONNECTED", style.FAIL
+
+
+def link_tooltip(status: Any | None) -> str:
+    """The text of the core and, for a start failure, what does not operate and what to do."""
+    if status is None:
+        return ""
+    failure = failed_text(getattr(status, "failed", ())) if status.ready else None
+    return status.text if failure is None else f"{status.text}\n{failure}"
 
 
 def camera_text(camera: str, status: Any | None) -> tuple[str, str]:
@@ -643,7 +658,7 @@ class StatusRow(QFrame):
     def refresh(self) -> None:
         link = self.link_status
         text, colour = link_text(link)
-        _set_badge(self.controller_label, text, colour, "" if link is None else link.text)
+        _set_badge(self.controller_label, text, colour, link_tooltip(link))
         for camera, label in self.camera_labels.items():
             status = self.cameras[camera]
             text, colour = camera_text(camera, status)

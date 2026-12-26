@@ -125,6 +125,9 @@ def test_each_line_parses_as_its_record_and_keeps_its_values(lines: list[str]) -
             value = getattr(record, key)
             if key == "gated" and raw["t"] == "dump_gated":
                 value = [list(pair) for pair in value]
+            if key == "failed" and raw["t"] == "hello":  # the parser gives a tuple of the names
+                assert isinstance(value, tuple)
+                value = list(value)
             assert (type(value), value) == (type(raw[key]), raw[key]), (raw["t"], key)
 
 

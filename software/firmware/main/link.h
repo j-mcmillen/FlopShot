@@ -59,7 +59,8 @@ esp_err_t link_init(void);
 void link_set_boot(uint32_t boot);
 uint32_t link_boot(void);
 
-void link_hello(const char *fw_version);
+/* 0.9.0: reset is the word of the last reset, failed the set of the parts that did not start (link_part_bit()). */
+void link_hello(const char *fw_version, const char *reset, uint32_t failed);
 /* 0.5.0: with the fields 'gate' and 'watch' (controller-link.md section 8.5). */
 void link_state_ready(const char *mode, uint32_t seconds, link_gate_t gate, bool watch);
 /* 0.4.0: fault = true if a fault of the strobe caused the disarm; then reason is the fault message. */

@@ -775,7 +775,12 @@ static size_t line_check(const char *name, void (*fill)(jsonw_t *, const void *)
 
 static char s_quotes[6000];
 
-static void fill_hello(jsonw_t *w, const void *a)   { linkf_hello(w, "0.4.0", T_MIN_PLUS, UINT32_MAX, 16); }
+static void fill_hello(jsonw_t *w, const void *a)   
+{
+    /* 0.9.0: a version that is too long is cut; all parts failed; the longest reset word */
+    linkf_hello(w, "0.9.0-a-version-that-is-longer-than-32-characters", T_MIN_PLUS, UINT32_MAX, UINT32_MAX,
+                "deep_sleep", UINT32_MAX);
+}
 static void fill_ready(jsonw_t *w, const void *a)   { linkf_state_ready(w, "normal", UINT32_MAX, LINK_GATE_CLOSED, false); }
 static void fill_watch_start(jsonw_t *w, const void *a)
 {
@@ -1776,9 +1781,36 @@ static void test_records_exact(void)
                      "\"watch\":false}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
-    linkf_hello(&w, "0.8.0", 5000000, 7, 16);
+    linkf_hello(&w, "0.9.0", 5000000, 7, 16, "power_on", 0);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.8.0\",\"proto\":6,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":7,\"now_us\":5000000,\"boot\":7,\"ring_s\":16,"
+                     "\"reset\":\"power_on\",\"failed\":[]}");
+    /* 0.9.0, section 12: the health. All parts failed, the longest reset word. */
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_hello(&w, "0.9.0", 5000000, UINT32_MAX, 16, "deep_sleep", UINT32_MAX);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":7,\"now_us\":5000000,\"boot\":4294967295,"
+                     "\"ring_s\":16,\"reset\":\"deep_sleep\",\"failed\":[\"adc\",\"strobe\",\"link\",\"camera\","
+                     "\"mic\",\"radar\",\"sequencer\",\"dump\"]}");
+    /* The set that app_main() makes: only the parts that did not start, always in the same sequence. */
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_hello(&w, "0.9.0", 1, 2, 16, "brownout",
+                link_part_bit(LINK_PART_RADAR, true) | link_part_bit(LINK_PART_DUMP, false)
+                    | link_part_bit(LINK_PART_MIC, true));
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":7,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
+                     "\"reset\":\"brownout\",\"failed\":[\"mic\",\"radar\"]}");
+    CHECK(link_part_name(LINK_PART_COUNT) == NULL);
+    /* A version that is too long is cut at LINK_FW_MAX (32) characters. */
+    CHECK(LINK_FW_MAX == 32);
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_hello(&w, "0.9.0-a-version-that-is-longer-than-32-characters", 1, 2, 16, "power_on", 0);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":7,\"now_us\":1,"
+                     "\"boot\":2,\"ring_s\":16,\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.8.0: the records of 'calframes' (section 11.4) */
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);

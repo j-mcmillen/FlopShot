@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from flopshot.core.health import summary
 from flopshot.firmware import FirmwareImage, Outcome, Progress, Stage, UpdateResult
 from flopshot.firmware.flasher import BOOT_BUTTON_STEPS, FAILURE_TEXT, FlashFailure
 from flopshot.firmware.update import (
@@ -220,6 +221,7 @@ def controller_now(
     if status.ready and fw is not None:
         version = f"{fw} (protocol {proto})" if proto is not None else fw
         detail = f"SIMULATED CONTROLLER. {SIM_TEXT}" if simulated else ""
+        detail = " ".join(t for t in (summary(hello), detail) if t)
         return ControllerNow("CONNECTED", version, port, detail, fw, proto, simulated)
     if status.connected:
         return ControllerNow(

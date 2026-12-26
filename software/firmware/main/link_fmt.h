@@ -1,6 +1,7 @@
 /*
  * FlopShot: the JSON objects of the link records (controller-link.md, protocol version 3 since 0.5.0, protocol
- * version 4 since 0.6.0, protocol version 5 since 0.7.0, protocol version 6 since 0.8.0).
+ * version 4 since 0.6.0, protocol version 5 since 0.7.0, protocol version 6 since 0.8.0, protocol version 7 since
+ * 0.9.0).
  * Pure code: no hardware access, no lock, no allocation. link.c sends the lines.
  * test/run_host_tests.sh builds each record with its worst values and checks that the line fits.
  *
@@ -14,7 +15,7 @@
 #include "shot_record.h"
 #include "settings.h"
 
-#define LINK_PROTO          6   /* 0.8.0: section 11 */
+#define LINK_PROTO          7   /* 0.9.0: section 12 */
 #define LINK_LINE_MAX       4000
 /* Characters around the object: "\r\n@" before it, "\r\n" after it. */
 #define LINK_LINE_FRAME     5
@@ -112,7 +113,34 @@ typedef struct {
     uint32_t n_gated;
 } link_dump_info_t;
 
-void linkf_hello(jsonw_t *w, const char *fw, int64_t now_us, uint32_t boot, uint32_t ring_s);
+/*
+ * 0.9.0 (section 12): the parts of app_main() whose start can fail, in the sequence of its console messages. The
+ * hello field 'failed' has the names of the parts that did not start. A set of parts is a number with one bit for
+ * each part.
+ */
+typedef enum {
+    LINK_PART_ADC = 0,
+    LINK_PART_STROBE,
+    LINK_PART_LINK,
+    LINK_PART_CAMERA,
+    LINK_PART_MIC,
+    LINK_PART_RADAR,
+    LINK_PART_SEQUENCER,
+    LINK_PART_DUMP,
+    LINK_PART_COUNT
+} link_part_t;
+const char *link_part_name(link_part_t part);   /* NULL for a value that is not a part */
+static inline uint32_t link_part_bit(link_part_t part, bool failed)
+{
+    return failed ? 1u << (unsigned)part : 0u;
+}
+/* The longest firmware version and the longest reset word of a 'hello' record. A longer text is cut. */
+#define LINK_FW_MAX         32u
+#define LINK_RESET_MAX      16u
+
+/* 0.9.0: reset is one word (main.c, reset_reason_word()), failed is a set of link_part_bit(). */
+void linkf_hello(jsonw_t *w, const char *fw, int64_t now_us, uint32_t boot, uint32_t ring_s, const char *reset,
+                 uint32_t failed);
 /* 0.5.0: with the fields 'gate' and 'watch' (section 8.5). */
 void linkf_state_ready(jsonw_t *w, const char *mode, uint32_t seconds, link_gate_t gate, bool watch);
 void linkf_state_idle(jsonw_t *w, const char *reason, bool fault);

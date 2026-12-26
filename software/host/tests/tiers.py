@@ -204,6 +204,7 @@ READ_BY_TESTS = {
     "software/firmware/main/": (
         "test_firmware_contract.py",
         "test_link_ack_time.py",
+        "test_link_health.py",
         "test_radarbench_cli.py",
         "test_radarbench_replay.py",
         "test_radarbench_report.py",

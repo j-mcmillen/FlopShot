@@ -54,7 +54,7 @@ _Static_assert(FITS(DET_LINE_MAX), "a detector record must fit in one line");
          "\"q\":\"\",\"i\":\"\"}") + 4u * U32 + I64 + 2u * JSONW_S24_B64_LEN(LINK_RADAR_CHUNK))
 _Static_assert(FITS(RADAR_LINE_MAX), "a radar chunk with its header must fit in one line");
 
-/* dump_end, hello, state, fault. */
+/* dump_end, state, fault. */
 #define DUMP_END_LINE_MAX \
     (LIT("{\"t\":\"dump_end\",\"dump\":,\"complete\":false,\"reason\":\"\",\"radar_chunks\":,\"det_chunks\":," \
          "\"send_ms\":}") + 4u * U32 + LINK_REASON_MAX)
@@ -109,6 +109,13 @@ _Static_assert(FITS(CAL_START_LINE_MAX), "the cal start record must fit in one l
 _Static_assert(FITS(CAL_END_LINE_MAX), "the cal end record must fit in one line");
 _Static_assert(FITS(CALFRAME_LINE_MAX), "the calframe record must fit in one line");
 
+/* 0.9.0 (section 12): hello with the reset word and the names of all parts. */
+#define HELLO_LINE_MAX \
+    (LIT("{\"t\":\"hello\",\"fw\":\"\",\"proto\":,\"now_us\":,\"boot\":,\"ring_s\":,\"reset\":\"\",\"failed\":[" \
+         "\"adc\",\"strobe\",\"link\",\"camera\",\"mic\",\"radar\",\"sequencer\",\"dump\"]}") \
+     + LINK_FW_MAX + LINK_RESET_MAX + 3u * U32 + I64)
+_Static_assert(FITS(HELLO_LINE_MAX), "the hello record must fit in one line");
+
 /* ---------------------------------------------------------------------------------------------------------- */
 
 const char *link_src_name(uint32_t src)
@@ -137,14 +144,37 @@ const char *shot_trigger_name(trig_source_t t)
     }
 }
 
-void linkf_hello(jsonw_t *w, const char *fw, int64_t now_us, uint32_t boot, uint32_t ring_s)
+const char *link_part_name(link_part_t part)
+{
+    switch (part) {
+    case LINK_PART_ADC:       return "adc";
+    case LINK_PART_STROBE:    return "strobe";
+    case LINK_PART_LINK:      return "link";
+    case LINK_PART_CAMERA:    return "camera";
+    case LINK_PART_MIC:       return "mic";
+    case LINK_PART_RADAR:     return "radar";
+    case LINK_PART_SEQUENCER: return "sequencer";
+    case LINK_PART_DUMP:      return "dump";
+    default:                  return NULL;
+    }
+}
+
+void linkf_hello(jsonw_t *w, const char *fw, int64_t now_us, uint32_t boot, uint32_t ring_s, const char *reset,
+                 uint32_t failed)
 {
     jsonw_key(w, "t");      jsonw_str(w, "hello");
-    jsonw_key(w, "fw");     jsonw_str(w, fw);
+    jsonw_key(w, "fw");     jsonw_str_cap(w, fw, LINK_FW_MAX);
     jsonw_key(w, "proto");  jsonw_u32(w, LINK_PROTO);
     jsonw_key(w, "now_us"); jsonw_i64(w, now_us);
     jsonw_key(w, "boot");   jsonw_u32(w, boot);
     jsonw_key(w, "ring_s"); jsonw_u32(w, ring_s);
+    jsonw_key(w, "reset");  jsonw_str_cap(w, reset, LINK_RESET_MAX);   /* 0.9.0, section 12 */
+    jsonw_key(w, "failed");
+    jsonw_begin_arr(w);
+    for (unsigned p = 0; p < LINK_PART_COUNT; p++) {
+        if (failed & link_part_bit((link_part_t)p, true)) jsonw_str(w, link_part_name((link_part_t)p));
+    }
+    jsonw_end_arr(w);
 }
 
 void linkf_state_ready(jsonw_t *w, const char *mode, uint32_t seconds, link_gate_t gate, bool watch)
