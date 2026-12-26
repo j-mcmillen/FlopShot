@@ -362,7 +362,7 @@ A test shot is a real shot for OpenGolfSim: use the practice range, not a round 
 
 ### 9.2 Connect the capture app
 
-Start the app and a session. Select "OpenGolfSim..." in the menu "Connection", push Connect, then push "Send test shot" ([OpenGolfSim in the app](../software/host/README.md#opengolfsim-in-the-app)). The output is off at each start of the app: push Connect each time.
+Start the app and a session. Select "OpenGolfSim..." in the menu "Connection", push Connect, then push "Send test shot" ([OpenGolfSim in the app](../software/host/README.md#opengolfsim-in-the-app)). The output is off at each start of the app: push Connect each time. The output operates only in a session in OpenGolfSim mode: select this mode in the start-session window, or in the menu "Session", "Mode", before you push Connect.
 
 Keep "Send estimated values" on. Without it, OpenGolfSim gets no live shot at this time, because the live values are estimated (step 10.9).
 
@@ -395,7 +395,7 @@ Put the unit on the ground, 0.5 m to 0.7 m from the ball, with its front to the 
 2. Connect the USB-C power supply. Look at the lamp IR ON, not at the emitters.
 3. Start the app with the command of step 7.5 and the option `--camera-mode trigger`. Without this option the controller gives no watch flashes ([options](../software/host/README.md#options)). The tee watcher and the session calibration need them.
 4. Select the club and the ball type. Without a club, a shot has no spin, and the app does not send it.
-5. Open the practice range of OpenGolfSim. Push Connect as in step 9.2: the output is off at each start of the app.
+5. Open the practice range of OpenGolfSim. Use a session in OpenGolfSim mode and push Connect as in step 9.2: the output is off at each start of the app.
 
 **Result:** the lamp IR ON is dark, D3 is on, and the arm state is "NOT ARMED". The tab "OpenGolfSim" shows CONNECTED.\
 **Status:** **not measured**. No test proved the trigger mode of the cameras.

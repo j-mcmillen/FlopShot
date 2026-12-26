@@ -324,7 +324,7 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
     ref = session.records[task[1]]
     record = read_shot(ref.path, load_images=True)
     inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
-    # The first analysis has no sound delay. Since analysis version 0.12.0 (issue #335),
+    # The first analysis has no sound delay. Since analysis version 0.13.0 (issue #335),
     # ``record_input`` gives one from the session calibration.
     inp = dataclasses.replace(inp, sound_delay_us=None)
     seen: dict[str, Any] = {}

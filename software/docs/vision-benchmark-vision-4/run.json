@@ -1,26 +1,48 @@
 {
- "command": "flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 3",
- "commit": "ae0fe1434b81aa47965eec5bdc3f4dd58806daca",
+ "command": "flopshot-benchmark-v4 run --part full --distance 0.5,0.7 --jobs 4",
+ "commit": "ba3458c8bd1afae8a02a14cddf5cf362257adb9d",
  "complete": true,
+ "computer": {
+  "cpu_count": 4,
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz"
+ },
  "count": null,
- "created_utc": "2026-12-14T00:50:06Z",
+ "created_utc": "2026-12-25T19:52:19Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "image_size": "1280 x 800",
- "jobs": 3,
- "note": "The sessions were rendered on Linux (a cloud computer) from the seeds of the benchmark. The committed tables of before (analysis 0.6.0 and earlier) came from sessions rendered on the development PC (Windows). The render differs between the platforms in some pixels: with analysis 0.6.0, 18 of the 2400 shots of the sets of full swings had another result or another cause on Linux than on Windows (reading (b) 2228 on Linux, 2226 on Windows). Compare these tables with the Linux run of analysis 0.6.0 (vision-design.md section 12.5.2), not with the tables of before.",
+ "jobs": 4,
+ "note": "Detector 1.10.0 (issue #327). The sessions were rendered before this run on the same computer (a cloud computer, Linux) from the seeds of the benchmark; this run made only the analysis, with 4 processes and no other work on the computer, thus the times of the analysis have no render at the same time.",
  "part": "full",
  "platform": "Linux x86_64, Python 3.13.18",
  "profiles": [
   "study",
-  "study-7"
+  "study-7",
+  "measured"
  ],
- "sessions_done": 36,
- "sessions_total": 36,
+ "sessions_done": 46,
+ "sessions_total": 46,
  "sets": {
+  "club-cover": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
+   "seed": 72108,
+   "session_seeds": [
+    721081000,
+    721081200,
+    721082000,
+    721082200
+   ]
+  },
   "difficult-glare": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72105,
    "session_seeds": [
     721051000,
@@ -30,6 +52,10 @@
    ]
   },
   "difficult-out": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72107,
    "session_seeds": [
     721071000,
@@ -39,6 +65,10 @@
    ]
   },
   "difficult-round": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72106,
    "session_seeds": [
     721061000,
@@ -48,6 +78,10 @@
    ]
   },
   "full-driver": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72001,
    "session_seeds": [
     720011000,
@@ -57,6 +91,10 @@
    ]
   },
   "full-hybrids": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72003,
    "session_seeds": [
     720031000,
@@ -66,6 +104,10 @@
    ]
   },
   "full-irons": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72004,
    "session_seeds": [
     720041000,
@@ -74,7 +116,21 @@
     720042200
    ]
   },
+  "full-scene": {
+   "profiles": [
+    "measured"
+   ],
+   "seed": 72113,
+   "session_seeds": [
+    721133000,
+    721133200
+   ]
+  },
   "full-wedges": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72005,
    "session_seeds": [
     720051000,
@@ -84,6 +140,10 @@
    ]
   },
   "full-woods": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72002,
    "session_seeds": [
     720021000,
@@ -93,6 +153,10 @@
    ]
   },
   "tee-offset": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
    "seed": 72102,
    "session_seeds": [
     721021000,
@@ -100,21 +164,34 @@
     721022000,
     721022200
    ]
+  },
+  "two-images": {
+   "profiles": [
+    "study",
+    "study-7"
+   ],
+   "seed": 72109,
+   "session_seeds": [
+    721091000,
+    721091200,
+    721092000,
+    721092200
+   ]
   }
  },
  "time_s": {
-  "analysis": 3255.4,
-  "render": 7054.0,
+  "analysis": 6355.3,
+  "render": 25243.7,
   "render_in_run": 0.0,
-  "wall": 1104.9
+  "wall": 1716.4
  },
  "versions": [
   {
-   "analysis_version": "0.7.0",
+   "analysis_version": "0.12.0",
    "detector": "classic",
-   "detector_version": "1.6.0",
-   "settings_version": "0.8.0",
-   "shots": 3000
+   "detector_version": "1.10.0",
+   "settings_version": "0.10.0",
+   "shots": 4000
   }
  ]
 }

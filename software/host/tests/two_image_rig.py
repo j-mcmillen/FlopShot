@@ -324,7 +324,7 @@ def rendered_input(
     rest = {"a": _place(truth["ball_at_rest"]["cameras"]["a"])}
     places = {"a": [_place(f["cameras"]["a"]) for f in truth["flashes"] if f["flash"] in keep]}
     inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
-    # As ``case_input``: no impact time. Since analysis version 0.12.0 (issue #335),
+    # As ``case_input``: no impact time. Since analysis version 0.13.0 (issue #335),
     # ``record_input`` gives the sound delay of the session calibration.
     return replace(inp, sound_delay_us=None), KeepTwo(places, rest)
 

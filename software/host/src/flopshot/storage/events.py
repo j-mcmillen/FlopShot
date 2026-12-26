@@ -99,13 +99,14 @@ class EventLog:
     def session_start(self, utc: str | None = None, **extra: Any) -> dict[str, Any]:
         return self.append(SESSION_START, utc, **extra)
 
-    def session_end(self, utc: str | None = None) -> dict[str, Any]:
-        return self.append(SESSION_END, utc)
+    def session_end(self, utc: str | None = None, **extra: Any) -> dict[str, Any]:
+        """``extra``: ``recovered=True`` for the later end of a session after a crash."""
+        return self.append(SESSION_END, utc, **extra)
 
     def settings(
         self, target: str, name: str, old: Any, new: Any, utc: str | None = None
     ) -> dict[str, Any]:
-        if target not in ("controller", "camera_a", "camera_b"):
+        if target not in ("controller", "camera_a", "camera_b", "app"):
             raise ValueError(f"bad settings target {target!r}")
         return self.append(SETTINGS, utc, target=target, name=name, old=old, new=new)
 

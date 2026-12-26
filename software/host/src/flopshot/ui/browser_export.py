@@ -71,6 +71,9 @@ def result_text(result: Any, records: int, dest: Path) -> str:
     with_analysis = getattr(result, "with_analysis", None)
     if isinstance(with_analysis, int) and not isinstance(with_analysis, bool):
         text += f" Shot data: {with_analysis} of {count} records."
+    with_reference = getattr(result, "with_reference", 0)
+    if with_reference:
+        text += f" Reference data: {with_reference} of {count} records."
     if getattr(result, "image_labels_file", None) is not None:
         images = getattr(result, "image_label_images", 0)
         boxes = getattr(result, "image_label_annotations", 0)

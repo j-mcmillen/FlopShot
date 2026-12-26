@@ -156,6 +156,10 @@ class CameraLayer(Protocol):
         camera driver. The keys `pixels`, `format` and `frame_note` are always there (None
         until the first frame): the core copies them into settings.cameras.<x>. `pixels` is
         "unchanged" when the frames are the data as the camera sent it.
+
+        Optional: `ranges`, `[minimum, maximum]` of each control with a known range, for the
+        settings window. The key is the name that `set_controls` accepts. The camera service
+        removes it before the records.
         """
         ...
 

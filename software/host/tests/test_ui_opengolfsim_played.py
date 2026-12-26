@@ -78,7 +78,7 @@ def end_session(rig: UiRig) -> None:
 
 
 def test_no_sends_nothing_and_tells_how_to_permit_it(rig: UiRig, asked: Asked) -> None:
-    rig.start()
+    rig.start(mode="opengolfsim")
     turn_on(rig)
     rig.emit(status(held=False))
     assert asked.texts == []  # a real session: no question
@@ -99,7 +99,7 @@ def test_no_sends_nothing_and_tells_how_to_permit_it(rig: UiRig, asked: Asked) -
 
 def test_yes_sends_the_config_of_now_with_the_permission(rig: UiRig, asked: Asked) -> None:
     asked.answer = True
-    rig.start()
+    rig.start(mode="opengolfsim")
     turn_on(rig)
     assert [c.send_played for c in configs(rig)] == [False]
     rig.window.opengolfsim.set_options(ogs.OgsSettings(allow_estimated=False))
@@ -121,7 +121,7 @@ def test_the_permission_goes_at_disconnect_and_the_next_connect_asks_again(
     rig: UiRig, asked: Asked
 ) -> None:
     asked.answer = True
-    rig.start()
+    rig.start(mode="opengolfsim")
     turn_on(rig)
     rig.emit(status())
     rig.clear_sent()
@@ -138,13 +138,14 @@ def test_the_permission_goes_at_disconnect_and_the_next_connect_asks_again(
 
 def test_the_permission_is_for_one_session(rig: UiRig, asked: Asked) -> None:
     asked.answer = True
-    rig.start("first")
+    rig.start("first", mode="opengolfsim")
     turn_on(rig)
     rig.emit(status())
     assert rig.window.opengolfsim.send_played
     end_session(rig)
     assert not rig.window.opengolfsim.send_played
-    rig.start("second")  # the output comes on again by itself, without the permission
+    # The output comes on again by itself, without the permission.
+    rig.start("second", mode="opengolfsim")
     assert [(c.enabled, c.send_played) for c in configs(rig)] == [(True, False)]
     rig.emit(status())
     assert len(asked.texts) == 2
@@ -153,7 +154,7 @@ def test_the_permission_is_for_one_session(rig: UiRig, asked: Asked) -> None:
 
 def test_the_option_opengolfsim_asks_too(rig: UiRig, asked: Asked) -> None:
     start_opengolfsim(rig.window, AppOptions(sim=True, opengolfsim=True, opengolfsim_port=4000))
-    rig.start()
+    rig.start(mode="opengolfsim")
     assert [(c.enabled, c.send_played) for c in configs(rig)] == [(True, False)]
     rig.emit(status())
     assert asked.texts == [played.QUESTION_TEXT]
@@ -163,7 +164,7 @@ def test_the_option_opengolfsim_asks_too(rig: UiRig, asked: Asked) -> None:
 def test_a_yes_after_a_change_has_no_effect(rig: UiRig, asked: Asked, change: str) -> None:
     """The window of the question has its own event loop: the session can end behind it."""
     asked.answer = True
-    rig.start()
+    rig.start(mode="opengolfsim")
     turn_on(rig)
     rig.clear_sent()
     app = rig.fake_app
@@ -181,7 +182,7 @@ def test_the_permission_is_never_stored(tmp_path: Path) -> None:
         asked = Asked()
         asked.answer = True
         ask_before_played_shots(rig.window, asked)
-        rig.start()
+        rig.start(mode="opengolfsim")
         turn_on(rig)
         rig.emit(status())
         control = rig.window.opengolfsim
@@ -196,7 +197,7 @@ def test_the_permission_is_never_stored(tmp_path: Path) -> None:
 
 def test_the_question_is_not_in_the_slot_of_the_status(rig: UiRig, asked: Asked) -> None:
     """The main window gets the events of the core while the question waits."""
-    rig.start()
+    rig.start(mode="opengolfsim")
     turn_on(rig)
     rig.fake_app.emit(status())
     rig.proxy.drain()

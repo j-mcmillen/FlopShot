@@ -55,6 +55,7 @@ from flopshot.storage.model import (
     SessionInfo,
     SessionNotes,
 )
+from flopshot.storage.reference import REFERENCE_FILE
 from flopshot.storage.results import parse_analysis_file_name
 
 log = logging.getLogger(__name__)
@@ -485,13 +486,21 @@ class Session:
             changes["camera_settings"] = dict(settings)
         return self.update(**changes)
 
-    def end(self, counts: SessionCounts | None = None, utc: str | None = None) -> SessionInfo:
+    def end(
+        self,
+        counts: SessionCounts | None = None,
+        utc: str | None = None,
+        *,
+        recovered: bool = False,
+    ) -> SessionInfo:
         """End the session: ``end_utc``, the counts, the ``session_end`` event.
 
         Close the storage writer first (not in its result callback, and not in the core
         thread: this reads all records). The end completes the ``.partial`` records whose
         rename did not occur (``complete_partial_records``). ``counts``: None counts the
         finished records on the disk and the ``restart`` events. The lock is released.
+        ``recovered``: a later end of a session that the app did not end
+        (``recovery.end_open_session``): the event has ``"recovered": true``.
         """
         from flopshot.storage.reader import compute_counts
 
@@ -508,7 +517,7 @@ class Session:
                 counts = dataclasses.replace(counts, extra=dict(self._info.counts.extra))
             self._set_info(dataclasses.replace(self._info, end_utc=utc, counts=counts))
             self._ended = True
-        self.events.session_end(utc)
+        self.events.session_end(utc, **({"recovered": True} if recovered else {}))
         self.close()
         return self.info
 
@@ -613,7 +622,8 @@ def remove_stale_temp_files(session_folder: Path) -> list[Path]:
     """Remove the temporary files that a stop of the app left (format section 3).
 
     ``session.json.<id>.tmp``, and in the record folders ``labels.json.<id>.tmp``,
-    ``annotations.json.<id>.tmp`` (format section 5.9.9), ``analysis.json.<id>.tmp`` and
+    ``annotations.json.<id>.tmp`` (format section 5.9.9), ``reference.json.<id>.tmp``
+    (section 5.10.5), ``analysis.json.<id>.tmp`` and
     ``analysis_<n>.json.<id>.tmp`` (section 12.2, step 4) and ``movement.json.<id>.tmp``
     (section 6.5). For a file that a program changes, the old file is complete. An analysis
     result or a movement check that a stop interrupted can be made again. For these two, the
@@ -631,6 +641,7 @@ def remove_stale_temp_files(session_folder: Path) -> list[Path]:
         f"{names.SESSION_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.LABELS_JSON}.*.tmp",
         f"{names.RECORDS_DIR}/*/{names.ANNOTATIONS_JSON}.*.tmp",
+        f"{names.RECORDS_DIR}/*/{REFERENCE_FILE}.*.tmp",
         *added,
     )
     for pattern in patterns:

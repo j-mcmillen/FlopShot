@@ -76,6 +76,21 @@ def shot_with_result(session: Path, number: int = 1, **changes: Any) -> Path:
     return record
 
 
+def missed_with_data(session: Path, number: int = 1) -> Path:
+    """A missed-shot record with its files ``radar.npy`` and ``detector.npy``."""
+    record = rig.add_missed(session, number)
+    np.save(record / "radar.npy", np.zeros((480, 2), "<i4"))
+    np.save(record / "detector.npy", np.zeros(2, "<f4"))
+
+    def change(data: dict[str, Any]) -> None:
+        data["radar"].update(status="ok", file="radar.npy", fs=48000, first_us=0, n=480)
+        data["detector"].update(file="detector.npy", block_us=5000, first_us=0, n=2)
+        data["status"] = "ok"
+
+    edit_json(record / "missed.json", change)
+    return record
+
+
 def add_result(record: Path, run: int = 1, **changes: Any) -> Path:
     """``dataset_rig.add_analysis`` without a flag, and in agreement with the format: a failed
     result has no differences to the radar (shot record format, section 12.7)."""

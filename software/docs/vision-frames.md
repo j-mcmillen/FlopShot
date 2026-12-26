@@ -392,9 +392,31 @@ Limits of this result:
 
 The milestone "Reference data: Rapsodo MLM2PRO comparison" adds a second launch monitor as a reference. Issue #138 writes the content of this section: the signs and the frame of the reference device against the frames of this document.
 
+**No sign and no frame of the reference device in this section is confirmed on the device.** They come from published pages, or they are assumptions.
+
 - The comparison uses the target line of the session calibration (fixture +X). The reference device has its own aim line. Its offset from the target line is a value of the session (issue #138).
 - Compare the launch angles only for sessions with `level_reference` `"spirit_level_adjusted"`, or show the flag `level_not_confirmed` (section 6.4).
-- The spin of the reference device must use the definition of section 8.2 and section 8.3.
+- The spin of the reference device must use the definition of section 8.2 and section 8.3. The definition of the spin rate and of the spin axis of the MLM2PRO was not found. Thus the comparison assumes that it is the same definition.
+
+**The position and the aim line.** The device stands behind the ball. The [user manual](https://cdn.shopify.com/s/files/1/0628/8710/0602/files/Rapsodo_MLM2PRO_User_Manual.pdf) gives a distance of approximately 6.5 ft to 8.5 ft (2.0 m to 2.6 m), with the alignment line on top of the device toward the target. It also tells that the target line in the app is a launch direction of 0 degrees. This line is the aim line of the device.
+
+- The session keeps the position of the device: `settings.reference.position` in `session.json` ([shot record format](shot-record-format.md), section 6.1). `behind_ball_m` is the distance behind the ball. `offset_right_m` is the distance from the target line, positive to the right (−Y of the target frame).
+- The position is a distance. It does not give the angle between the aim line and the target line. The user points each of the two lines at the target in a separate step: the sight line of the fixture and the alignment line of the device. An angle between them adds a constant difference to the launch direction of all the shots of the session. **Assumption** (no source was found): the side carry gets a difference too, and the ball speed, the launch angle, the spin rate and the spin axis do not use the aim line.
+- FlopShot does not correct a value for the position or for this angle.
+
+**The signs.** The file `reference.json` keeps each value as the screen of the device shows it. The conversion (`flopshot.storage.reference`, shot record format, section 5.10.6) uses these rules for the values with a direction:
+
+| Value of the device | Value in the frames of this document | Rule for a number with a sign | Rule for a letter | Source | Confirmed on the device |
+| --- | --- | --- | --- | --- | --- |
+| Launch direction | `hla_deg` (section 8.2): positive to the right of the target line | Same sign | R positive, L negative | Assumption: a positive value is to the right of the aim line | No |
+| Spin axis | `spin_axis_deg` (section 8.3): positive when the ball curves to the left | Opposite sign | L positive, R negative | [A page of another person](https://flushlabgolf.com/blog/blog-rapsodo.html): a positive value is a fade for a right-handed player (the ball curves to the right) | No |
+| Side carry | Distance to the right of the target line (−Y of the target frame), positive to the right | Same sign | R positive, L negative | [A converter of another person](https://gist.github.com/pblittle/1dcaa232b7beb1f2b6baa1ccf1ed3eba): a positive value is to the right | No |
+| Launch angle | `vla_deg` (section 8.2): positive up | Same sign | - | Assumption | No |
+| Descent angle | Angle below the horizontal, 0 or more | The number without its sign | - | Assumption | No |
+| Club path | Direction of the club head, positive in-to-out for a right-handed player | Same sign | R positive, L negative | [Article of Rapsodo](https://rapsodo.com/blogs/golf/understanding-club-path-and-attack-angle-for-your-golf-launch-monitor) for the sign. Assumption for the letters. | No |
+| Angle of attack | Positive up | Same sign | - | [Article of Rapsodo](https://rapsodo.com/blogs/golf/mlm2pro-vs-foresight-gcquad-clubdata): a downward strike is negative | No |
+
+FlopShot does not calculate the side carry, the descent angle, the club path or the angle of attack at this time. If a check with the device shows that a rule is wrong, change the table here, the table in the shot record format and the table in the code. The stored files do not change.
 
 ## 11. Worked examples
 

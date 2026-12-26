@@ -140,9 +140,10 @@ log = logging.getLogger(__name__)
 #: 0.10.2: spin step 1.2.0, the levels of the orientation search of a marked ball (issue #324).
 #: 0.11.0: a fit of 2 positions examines the other flash spacings; an ambiguous spacing gives
 #: no ball speed and the reason ``spacing`` (issue #415, settings 0.10.0).
-#: 0.12.0: ``record_input`` gives the sound delay of the microphone from the session calibration
-#: (issue #335). A record without a session calibration gives the results of 0.11.0.
-ANALYSIS_VERSION = "0.12.0"
+#: 0.12.0: detector 1.10.0, the ball images in the light of the club head (issue #327).
+#: 0.13.0: ``record_input`` gives the sound delay of the microphone from the session calibration
+#: (issue #335). A record without a session calibration gives the results of 0.12.0.
+ANALYSIS_VERSION = "0.13.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.

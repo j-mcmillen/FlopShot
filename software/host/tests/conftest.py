@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import os
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ import tiers
 
 # Hooks of pytest: the setup time of the shared fixtures, for the light list (tests/tiers.py).
 from shared_setup import pytest_fixture_setup, pytest_runtest_setup  # noqa: F401
+from sleep_fake import SimulatedSleepSystem
 
 from flopshot.link.client import LinkClient
 from flopshot.link.transport import TcpTransport
@@ -25,6 +27,47 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["FLOPSHOT_SYNTH_WORKERS"] = "1"
 
 
+def _simulate_sleep(patch: pytest.MonkeyPatch, systems: list[SimulatedSleepSystem]) -> None:
+    """From now on, each ``CaptureApp`` of this process without its own ``sleep_block`` gets a
+    simulated system. ``systems`` gets it too, in the sequence of the creation."""
+    from flopshot.core import power
+
+    def make() -> power.SleepBlock:
+        systems.append(SimulatedSleepSystem())
+        return power.SleepBlock(systems[-1])
+
+    patch.setattr(power, "session_sleep_block", make)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_real_sleep_request() -> Iterator[None]:
+    """No ``CaptureApp`` in the process of the tests makes the real system call
+    (``SetThreadExecutionState``), also not one that a fixture of a module or of the session
+    makes. This does not include the other processes that a test starts: the runner processes
+    of ``test_runner.py`` make the real call on Windows. Such a request ends at the latest with
+    its process."""
+    with pytest.MonkeyPatch.context() as patch:
+        _simulate_sleep(patch, [])
+        yield
+
+
+@pytest.fixture(autouse=True)
+def simulated_sleep_system(no_real_sleep_request: None) -> Iterator[list[SimulatedSleepSystem]]:
+    """The simulated system of each ``CaptureApp`` that is made during this test, in the sequence
+    of their creation (``no_real_sleep_request`` tells which processes this includes).
+
+    The fixture has its own ``MonkeyPatch`` and does not use the fixture ``monkeypatch``: an
+    autouse fixture that uses ``monkeypatch`` makes it the first fixture of each test, so its
+    undo becomes the last step of the teardown. A test that needs the undo before the teardown
+    of its other fixtures then leaves its patch behind (``test_render_cache.py``: the pool test
+    after ``test_an_object_of_the_app_out_of_the_key_is_rendered_without_the_cache`` waited
+    without end)."""
+    systems: list[SimulatedSleepSystem] = []
+    with pytest.MonkeyPatch.context() as patch:
+        _simulate_sleep(patch, systems)
+        yield systems
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Gives the marker ``light`` to each test of the light list (``tests/tiers.py``; README,
     section "The tiers of the tests"). ``pytest -m light`` runs only these tests."""
@@ -32,6 +75,33 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if tiers.node_id(item.nodeid) in light:
             item.add_marker(pytest.mark.light)
+
+
+@pytest.fixture(autouse=True)
+def no_log_file_in_the_folder_of_the_user(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
+    """A test never writes a log file to the log folder of the user (``FlopShot/logs``, issue
+    #423). A test that starts the app without ``log_dir`` (for example ``run_app`` with the
+    connection page) gets a folder in the temporary folder of the test run. ``test_applog.py``
+    has its own, stricter rule, and it tests the real function.
+
+    This fixture has its own ``MonkeyPatch`` object. It must not use the fixture ``monkeypatch``:
+    an autouse fixture would make that fixture the first one of each test, and thus the last
+    one that is undone. A test that patches ``RenderPool.submit`` with ``monkeypatch`` then
+    keeps its patch until after the render cache is active again, and the cache keeps the
+    patch as the original function: a later test of the pool never ends."""
+    if request.module.__name__ == "test_applog":
+        yield
+        return
+    from flopshot import applog
+
+    def temporary_log_dir() -> Path:
+        return tmp_path_factory.getbasetemp() / "flopshot-logs"
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(applog, "default_log_dir", temporary_log_dir)
+        yield
 
 
 @pytest.fixture(scope="module", autouse=True)

@@ -980,12 +980,19 @@ def _shading_fit(
 
     jac_buf = np.empty((n_par, m), dtype=np.float64)
     shade_work = shading.ShadeWork()
+    # The light of the last call of ``_eval_batch`` without derivatives. An accepted trial is
+    # linearised at the same parameters directly after it: the derivatives then use this light
+    # (issue #323; the same bits as a new calculation).
+    last_light: tuple | None = None
 
     def _eval_batch(
         q: np.ndarray, balls: _BallSamples, *, need_jac: bool
     ) -> tuple[np.ndarray, np.ndarray | None]:
+        nonlocal last_light
+        known, last_light = last_light, None
+        if known is not None and not (need_jac and known[0] is q and known[1] is balls):
+            known = None
         c, rk = geometry(q)
-        val = q[i_b] + q[i_b + 1] * bu + q[i_b + 2] * bv
         (
             cx,
             cy,
@@ -1019,7 +1026,12 @@ def _shading_fit(
             l_2 = jac[i_l + 2]
         single_sample = balls.across == 1.0
         pkd = balls.packed
-        if pkd is not None:
+        val = q[i_b] + q[i_b + 1] * bu + q[i_b + 2] * bv if known is None else known[2]
+        if pkd is not None and known is not None:
+            lit_idx, val_l, derivatives = known[3:]
+            jl_l, jg_l = derivatives(True, True)
+        elif pkd is not None:
+            later: list = []
             lit_idx, val_l, jl_l, jg_l = shading.shade_samples_chunk(
                 pkd.dx,
                 pkd.dy,
@@ -1051,12 +1063,17 @@ def _shading_fit(
                 ball_id=pkd.sample_ball_id,
                 scale_light_with_dist=False,
                 work=shade_work,
+                later=None if need_jac else later,
             )
+            if later:
+                last_light = (q, balls, val, lit_idx, val_l, later[0])
+        if pkd is not None:
             if lit_idx.size:
                 pix_l = pkd.sample_pix[lit_idx]
                 bid_l = pkd.sample_ball_id[lit_idx]
                 amp_l = amps[bid_l]
-                val += np.bincount(pix_l, weights=amp_l * val_l, minlength=m)
+                if known is None:
+                    val += np.bincount(pix_l, weights=amp_l * val_l, minlength=m)
                 if need_jac:
                     assert jac is not None and jl_l is not None and jg_l is not None
                     slot_l = lit_idx if single_sample else pkd.sample_slot[lit_idx]

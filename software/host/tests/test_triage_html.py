@@ -464,6 +464,18 @@ def test_a_record_with_a_problem_of_an_image_file_is_not_folded() -> None:
     assert "The file is not an image." in text
 
 
+def test_a_record_without_its_radar_file_is_not_folded() -> None:
+    radar = _cause("frames", "radar_file", "radar.npy is not in the record folder.", "warning")
+    image = _cause("frames", "frame_file:a", "The file is not an image.", "warning")
+    page = _one(_record(1, causes=(radar,)), _record(2, causes=(image, radar)), _record(3))
+    tags = {a["id"]: t for t, a in page.tags if "id" in a}
+    assert (tags["s1-r1"], tags["s1-r2"], tags["s1-r3"]) == ("article", "article", "details")
+    text = page.text("s1-r1")
+    assert text.startswith("Record 1 (shot): all steps pass, but the radar file is missing")
+    assert "radar.npy is not in the record folder." in text
+    assert "but an image file has a problem and the radar file is missing" in page.text("s1-r2")
+
+
 def test_two_records_with_the_same_number() -> None:
     thumbs = {4: (Thumb("a", 0, "cam_a_0.png", URI, 320, 200, 0.25),)}
     session = _session(_record(4, "fit"), _missed(4))

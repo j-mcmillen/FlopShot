@@ -430,6 +430,39 @@ def test_bench_arm_from_the_settings_window(e2e: EndToEnd, monkeypatch: pytest.M
     e2e.wait(lambda: not e2e.ctl.armed and e2e.sent()[-1] == "stop", what="stop")
 
 
+def test_the_reference_data_goes_from_the_keys_to_the_record(e2e: EndToEnd) -> None:
+    """Issue #140 with the real core and the real storage writer: key D, the values, Enter, and
+    Esc in a field stops an armed strobe. The values are made for the test."""
+    e2e.start_from_the_dialog()
+    assert e2e.window.session_row.mode_label.text() == "Capture"
+    e2e.arm_with_r()
+    e2e.shot(1)
+    e2e.wait(lambda: e2e.arm_lines()[-1] == "ready auto 300", what="ready auto")
+    lines = len(e2e.arm_lines())
+    panel = e2e.window.reference_panel
+    e2e.key(K.Key_D)
+    assert panel.active and panel.number == 1
+    QTest.keyClicks(panel.fields.edits["ball_speed"], "125.3")
+    QTest.keyClick(panel.fields.edits["ball_speed"], K.Key_Return)
+    count = e2e.window.session_row.reference_label
+    e2e.wait(lambda: count.text() == "reference 1 of 1", what="the count of the reference data")
+    assert e2e.folder is not None
+    path = e2e.folder / "records" / "0001_shot" / "reference.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["values"]["ball_speed"] == {"value": 125.3, "unit": "mph", "kind": "measured"}
+    settings = json.loads((e2e.folder / "session.json").read_text(encoding="utf-8"))["settings"]
+    assert settings["mode"] == "capture" and settings["reference"]["auto_open"] is False
+    # Key D and Enter are user activity, as each key (issue #50): they only extend the arm.
+    assert set(e2e.arm_lines()[lines:]) <= {"ready extend 300"}
+    e2e.key(K.Key_D)
+    QTest.keyClicks(panel.fields.edits["club_speed"], "9")
+    assert e2e.ctl.armed
+    QTest.keyClick(panel.fields.edits["club_speed"], K.Key_Escape)
+    e2e.wait(lambda: e2e.sent()[-1] == "stop", 1.0, "stop at once")
+    e2e.wait(lambda: not e2e.ctl.armed and e2e.arm.state == "idle", what="idle")
+    assert "club_speed" not in json.loads(path.read_text(encoding="utf-8"))["values"]
+
+
 def test_missed_shot_key_dumps_and_adds_a_missed_record(e2e: EndToEnd) -> None:
     e2e.start_from_the_dialog()
     progress: list[Any] = []

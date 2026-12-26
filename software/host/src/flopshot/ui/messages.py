@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QResizeEvent
 from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
@@ -19,6 +19,9 @@ from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel
 
 MAX_MESSAGES = 300
+#: The largest height of the message area, and the smallest height of its list.
+MAX_PX = 140
+LOG_MIN_PX = 36
 
 
 class MessageLine(ElidedLabel):
@@ -59,9 +62,34 @@ class MessagePanel(QWidget):
         style.set_font(self.line, 13, bold=True)
         self.log = QListWidget()
         self.log.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.log.setMinimumHeight(36)
+        self.log.setMinimumHeight(LOG_MIN_PX)
         layout.addWidget(self.line)
         layout.addWidget(self.log, 1)
+        self._given = 0
+        self.setMaximumHeight(MAX_PX)
+
+    def give_height(self, pixels: int) -> None:
+        """Give this height of the list to another row of the window (0: take it back). The
+        list hides while its height is less than its minimum height; the line always stays."""
+        self._given = pixels
+        self.setMaximumHeight(max(MAX_PX - pixels, self.line.line_height()))
+        # With a minimum height here, the list does not make the window higher.
+        self.setMinimumHeight(self.line.line_height() if pixels else 0)
+        self._show_log()
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        """The same height with and without the list: the list does not change its own space."""
+        return QSize(super().sizeHint().width(), self.maximumHeight())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        self._show_log()
+
+    def _show_log(self) -> None:
+        spacing = max(0, self.layout().spacing())
+        free = self.height() - self.line.line_height() - spacing
+        self.log.setVisible(not self._given or free >= LOG_MIN_PX)
 
     def add(self, level: str, source: str, text: str) -> None:
         stamp = datetime.now().strftime("%H:%M:%S")

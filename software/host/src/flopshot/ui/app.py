@@ -15,7 +15,8 @@
   result is stored. A camera option of the command line fixes its field of the page. The start
   never arms the strobe.
 - ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
-  (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
+  (``--opengolfsim-host``, ``--opengolfsim-port``), and the start-session window shows
+  OpenGolfSim mode (issue #140). Without it the output is off until the
   user pushes Connect in the OpenGolfSim tab of the settings window.
 - With ``--play`` and the OpenGolfSim output on, the app asks before the played shots go
   (issue #425, ``flopshot.ui.opengolfsim_played``).
@@ -30,7 +31,7 @@ import contextlib
 import logging
 import signal
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,9 @@ from typing import Any
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from flopshot import applog, problemreport
 from flopshot.core import commands as cmd
+from flopshot.sim.play import PlayError
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
 from flopshot.ui.connection import (
@@ -53,6 +56,7 @@ from flopshot.ui.connection import (
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.opengolfsim_played import PlayedQuestion
 from flopshot.ui.preferences import Preferences, settings_store
+from flopshot.ui.qtlog import install_qt_message_handler
 from flopshot.ui.style import apply_dark_style
 
 log = logging.getLogger(__name__)
@@ -95,6 +99,17 @@ class AppOptions:
     #: ``--no-live-analysis`` gives False: no analysis of the shots during the session. Default:
     #: each shot record that is written gets its ``analysis.json`` (issue #90).
     live_analysis: bool = True
+    #: ``--log-level`` and ``--log-dir``: the log file of the app (applog.py, issue #423).
+    #: ``log_dir`` None: the folder ``FlopShot/logs`` of the user.
+    log_level: str = applog.DEFAULT_LEVEL
+    log_dir: Path | None = None
+
+    @property
+    def offer_open_sessions(self) -> bool:
+        """The start-session window offers to continue a session with no end (issue #428). Not
+        with the simulated controller: its shots must not go into a session of real shots, and
+        a played session is always a new session."""
+        return not self.sim and self.play is None
 
 
 def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
@@ -281,19 +296,42 @@ def ask_on_page(stored: Connection | None, options: AppOptions) -> Connection | 
     return ask_connection(stored, options)
 
 
+@contextlib.contextmanager
+def app_log(options: AppOptions) -> Iterator[applog.AppLog]:
+    """The log of the app while the app operates (design 12.1). An error that stops the app is in
+    the log file too: here the hook of ``applog`` does not see it."""
+    store = settings_store()
+    header = {"options": vars(options), "settings": {k: store.value(k) for k in store.allKeys()}}
+    run = applog.setup(options.log_dir, options.log_level, header=header)
+    restore_qt = install_qt_message_handler()
+    try:
+        yield run
+    except PlayError as exc:
+        log.error("The session cannot be played: %s", exc)  # __main__ tells it on the console
+        raise
+    except Exception:
+        logging.getLogger(applog.UNEXPECTED).critical("The app stops", exc_info=True)
+        raise
+    finally:
+        restore_qt()
+        run.close()
+
+
 def run_app(
     options: AppOptions,
     qt_args: Sequence[str] | None = None,
     ask: AskConnection = ask_on_page,
 ) -> int:
-    """Start the window and the Qt event loop. Returns the exit code.
+    """Start the log, the window and the Qt event loop. Returns the exit code.
 
     ``ask`` is called only if the options give no controller. If it gives None, the app ends
     with 0 and nothing starts. If the connection with the camera options in it has a fault, the
     app shows the text and ends with 1: nothing starts and nothing is stored."""
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    with app_log(options):
+        return _run_window(options, qt_args, ask)
+
+
+def _run_window(options: AppOptions, qt_args: Sequence[str] | None, ask: AskConnection) -> int:
     app = QApplication.instance() or QApplication([sys.argv[0], *(qt_args or [])])
     assert isinstance(app, QApplication)
     app.setApplicationName("FlopShot capture")
@@ -304,14 +342,35 @@ def run_app(
         if connection is None:
             return 0
         options = apply_connection(options, connection)
+        # The first lines of the log have the options before the page: here is the selection.
+        log.info(
+            "The connection of the start page: controller %s, camera mode %s",
+            connection.controller,
+            connection.camera_mode,
+        )
         fault = connection_fault(options)
         if fault is not None:  # flopshot-app shows this text in a message window
+            log.error("The connection cannot be used: %s", fault)
             print(f"ERROR   The connection cannot be used: {fault}", flush=True)
             return 1
         save_connection(store, connection)
     factory, cleanup = make_factory(options, store)
     proxy = AppProxy(factory)
-    window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
+    run = applog.current()
+    window = MainWindow(
+        proxy,
+        Preferences.load(store),
+        store=store,
+        data_root=options.data_root,
+        offer_open_sessions=options.offer_open_sessions,
+        log_dir=None if run is None else run.log_dir,
+    )
+    if run is not None:
+        # The problem report gets the log of this run and of the 2 runs before it. A second
+        # app that started later does not count (design 12.2).
+        window.report_sources.log_files = lambda: problemreport.select_log_files(
+            run.log_dir, current=run.path
+        )
     window.showMaximized()  # the window fits a 1366 x 768 screen too
     play_timer = None
     if options.sim and options.play is not None:
@@ -361,6 +420,7 @@ def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
     Connect in the OpenGolfSim tab."""
     if not options.opengolfsim:
         return
+    window.new_session_mode = "opengolfsim"  # the output needs this mode (design 10.3)
     control = window.opengolfsim
     control.start_from_option(options.opengolfsim_host, options.opengolfsim_port)
     where = f"{control.settings.host}:{control.settings.port}"

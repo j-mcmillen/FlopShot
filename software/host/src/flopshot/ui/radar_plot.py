@@ -133,10 +133,16 @@ def radar_series(record: Any) -> RadarSeries:
     if data is not None:
         series.t_ms, series.q, series.i = data
     status = getattr(radar, "status", "none")
-    if data is None:
+    if data is None and getattr(radar, "file", None) and radar.samples is None:
+        series.text = f"{radar.file} is missing."
+    elif data is None:
         series.text = f"No radar data (status {status})."
     elif status != "ok":
         series.text = f"Radar data {status}."
+    # Only a missed-shot record has a file with the detector values.
+    detector = getattr(record, "detector", None)
+    if getattr(detector, "file", None) and detector.values is None:
+        series.text = f"{series.text} {detector.file} is missing.".strip()
     return series
 
 

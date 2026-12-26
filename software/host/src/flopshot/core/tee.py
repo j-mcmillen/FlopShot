@@ -766,6 +766,12 @@ class TeeManager:
 
     # ------------------------------------------------------------------ firmware settings
 
+    @property
+    def firmware_lock(self) -> threading.Lock:
+        """The lock of the firmware settings before an arm: a job that has it can send a
+        ``set``, and no arm from IDLE goes at the same time (protocol 3)."""
+        return self._fw_lock
+
     def arm_prep_fn(self) -> Callable[[SafeLink], object] | None:
         """For the arm job (arm manager): the firmware settings before the arm command. The
         job raises ``ArmNotSent`` if the settings of the controller are not known."""

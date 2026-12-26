@@ -9,6 +9,7 @@ real shot only extend an arm that the app started. The runner (flopshot-record) 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any, Literal
 from flopshot.output.integration import OpenGolfSimConfig
 from flopshot.output.opengolfsim import OpenGolfSimShot
 from flopshot.storage.model import Labels
+from flopshot.storage.reference import ReferenceSettings, ReferenceValue
 from flopshot.teewatch.types import TeeWatchConfig
 
 Report = Literal["false_trigger", "bad_capture"]
@@ -165,7 +167,12 @@ class SetPreview:
 
 @dataclass(frozen=True, slots=True)
 class ReadSettings:
-    """``get`` (controller link 7.3): the core answers with ``ControllerSettings``."""
+    """``get`` (controller link 7.3): the core answers with ``ControllerSettings``.
+
+    ``request``: a number that the answer gives back, for a caller that must know the answer to
+    its own command (0: not used)."""
+
+    request: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +183,16 @@ class ChangeSetting:
 
     name: str
     value: int | float | str
+
+
+@dataclass(frozen=True, slots=True)
+class ApplySettings:
+    """``set`` for a group of controller settings (a unit profile, issue #427), after the user
+    confirmed it. The core sends it only while the strobe is not armed. It examines the values
+    again with a new ``get`` and selects the order of the commands. The answer is one
+    ``SettingsApplied``."""
+
+    values: Mapping[str, int | float | str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,6 +302,68 @@ class ReloadCameraCalibration:
     calibration_id: str | None = None
 
 
+# ---------------------------------------------------------------- capture mode and the
+# reference data (design section 10.3, issue #140; core/referencing.py). These commands never
+# arm, never extend an arm and never stop.
+
+
+@dataclass(frozen=True, slots=True)
+class SetMode:
+    """The mode of the session: ``"capture"`` or ``"opengolfsim"``. The core writes it to
+    session.json and answers with ``ModeChanged``. Capture mode turns the OpenGolfSim output
+    off. A change to OpenGolfSim mode does not start the output."""
+
+    mode: str
+
+
+@dataclass(frozen=True, slots=True)
+class SetReferenceSettings:
+    """The settings of the reference data (``settings.reference`` of session.json). The core
+    answers with ``ReferenceSettingsChanged``."""
+
+    settings: ReferenceSettings
+
+
+@dataclass(frozen=True, slots=True)
+class EnterReference:
+    """The reference panel, only in capture mode: the values of the second launch monitor.
+
+    ``values``: field key -> value, all the values of the record. None: the device did not read
+    the shot ("no reading"). ``number``: the record that the panel showed (a recent record of
+    this run of the app). None: the last record. The core answers with ``ReferenceChanged``
+    (``request`` is a number of the caller)."""
+
+    values: Mapping[str, ReferenceValue] | None
+    request: int = 0
+    number: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UndoReference:
+    """Undo the last change of the reference panel (``EnterReference``) that was written. A
+    second one is the redo. The core refuses it when the last change was not written, and when
+    the shot browser changed the record after it. ``number``: the record that the panel showed;
+    the core refuses it when the last change is of a different record. None: any record."""
+
+    request: int = 0
+    number: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EditRecordReference:
+    """The shot browser changes the reference data of a record of this session.
+
+    ``command``: one ``storage.reference.Command``, made from the file. The core gives it to
+    the storage writer. ``done`` gets the new content, or the exception of the write.
+    ``folder``: the session folder of the record; the core refuses a different folder."""
+
+    number: int
+    kind: str
+    command: Any
+    done: Future[Any] = field(compare=False)
+    folder: Path | None = None
+
+
 Command = (
     MissedShot
     | ToggleReport
@@ -306,6 +385,7 @@ Command = (
     | SetPreview
     | ReadSettings
     | ChangeSetting
+    | ApplySettings
     | SetCameraControls
     | Reconnect
     | ReleaseController
@@ -316,4 +396,9 @@ Command = (
     | SetSessionCalibrationState
     | RunSessionCalibration
     | ReloadCameraCalibration
+    | SetMode
+    | SetReferenceSettings
+    | EnterReference
+    | UndoReference
+    | EditRecordReference
 )

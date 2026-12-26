@@ -83,9 +83,12 @@ from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
 from flopshot.core.ogs_device import DeviceTracker
+from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.safety import Requester, SafeLink
+from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
+from flopshot.core.tee_fw import TEE_ACK_S
 from flopshot.link.client import (
     ClockMeasured,
     ControllerRestart,
@@ -139,6 +142,7 @@ from flopshot.storage.model import (
     SessionInfo,
     ShotRecord,
 )
+from flopshot.storage.recovery import EarlierRecords
 from flopshot.storage.session import Session
 from flopshot.storage.writer import WriteResult, WriteState
 
@@ -216,6 +220,19 @@ RELEASE_ARMED_TEXT = (
     "update again."
 )
 TAKE_BACK_TEXT = "The app connects to the controller again."
+#: ``ApplySettings`` (issue #427): a group of settings goes only while the strobe is not armed.
+APPLY_ARMED_TEXT = (
+    "The strobe is armed, or an arm command is on its way. Push Stop, then apply the settings "
+    "again."
+)
+APPLY_UNCONFIRMED_TEXT = (
+    "The controller did not confirm its arm state yet. Wait, then apply the settings again."
+)
+POSSIBLY_TAKEN_TEXT = "The controller possibly took the value."
+APPLY_RESTART_TEXT = (
+    "The controller restarted while the app sent the settings: it lost the new values. The app "
+    "sends the earlier values of the session again. Compare, then apply the settings again."
+)
 #: A settings command while the port is released: nothing goes to the controller.
 RELEASED_SETTINGS_TEXT = (
     "Not sent: the controller port is released for the firmware update. Change the settings "
@@ -283,7 +300,9 @@ class Core:
         opengolfsim_bridge: OpenGolfSimBridge | None = None,
         calibration_root: Path | None = None,
         live_analysis: bool | LiveAnalysis = False,
+        earlier: EarlierRecords | None = None,
     ) -> None:
+        """``earlier``: the part of a continued session that is on the disk (issue #428)."""
         self.session = session
         self.clock = clock
         self.config = config or CoreConfig()
@@ -325,6 +344,10 @@ class Core:
         self.preview_open = False
         self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
         self._camera_devices: dict[str, CameraDevice | None] = {}
+        # A continued session: session.json keeps the data of a camera that does not connect
+        # again. A new session has none.
+        self._stored_cameras = dict(session.info.cameras)
+        self._stored_camera_settings = dict(session.info.camera_settings)
         # The camera controls and the automatic exposure (core/controls.py).
         self.controls = CameraControls(self)
         # The device status for OpenGolfSim (issue #425): ``emit`` gives it each event, also
@@ -350,9 +373,9 @@ class Core:
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
         self._stale_warned = False
-        # Design 7.2 step 4 after a failed first try: the settings to send at the next clock
-        # measurement or handshake (one more try).
-        self._restore_retry: dict[str, Any] | None = None
+        # Design 7.2 step 4 after a failed first try: send the session settings at the next
+        # clock measurement or handshake (one more try).
+        self._restore_retry = False
 
         # Disk
         self.disk_level: DiskLevel | None = None
@@ -366,6 +389,9 @@ class Core:
         # change needs them: the writer can still have the first one in its queue.
         self._browser_labels: dict[int, Labels] = {}
         self.counts = SessionCounter()
+        self._earlier = earlier
+        if earlier is not None:
+            self._take_earlier(earlier)
         # The arm manager (design 9): the only part that sends the arm commands. A session
         # that the app opens again keeps its arm time (session.json settings.arm_time_s).
         self.arm = ArmManager(
@@ -427,6 +453,17 @@ class Core:
         # each record: a result with a smaller value is older than the last check.
         self._live_checks = 0
         self._live_checks_at: dict[int, int] = {}
+        # The mode of the session and the reference data (design 10.3, core/referencing.py).
+        self.reference = ReferenceManager(
+            self,
+            lambda: self._writer,
+            earlier=() if earlier is None else [r.number for r in earlier.records],
+        )
+        #: The shot records that waited for their analysis at a change of the mode.
+        self._ogs_mode_before: set[int] = set()
+        self._ogs_refused_at_start = opengolfsim is not None and self._ogs_refused(opengolfsim)
+        if opengolfsim is not None and self._ogs_refused_at_start:
+            opengolfsim = dataclasses.replace(opengolfsim, enabled=False)
         # A given bridge keeps its own listeners (``on_status``, ``on_message``, ``on_send``):
         # the core gets its status, its messages and its send events only if its maker gives
         # them to the core.
@@ -451,15 +488,21 @@ class Core:
     def put(self, item: object) -> None:
         """Give an input to the core (any thread)."""
         self.inbox.put(item)
-        if self.ended and isinstance(item, cmd.EditRecordAnnotations):
+        if self.ended and isinstance(item, _LATE_COMMANDS):
             self._refuse_late_annotations()  # the core reads the inbox no more
 
     def start(self) -> None:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
-        self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
+        if self._earlier is not None:
+            self._emit_continued(self._earlier)
+        # The session row: zero, or the counts of the earlier part of a continued session.
+        self.emit(self.counts.event(self.clock.now_ns()))
         self.calibration.publish()
         self.calibration.warn_at_start()
+        self.reference.publish()
+        if self._ogs_refused_at_start:
+            self.warn("opengolfsim", OUTPUT_OFF_TEXT)
         if self.opengolfsim is not None:
             self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
@@ -470,6 +513,23 @@ class Core:
             self._check_live_calibration()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
+
+    def _take_earlier(self, earlier: EarlierRecords) -> None:
+        """A continued session (issue #428): the counts, the labels of the last records (the
+        report keys change the last record) and the start-up number of the controller."""
+        for record in earlier.records:
+            self.counts.add(record)
+            self.labels.add(record.number, record.kind, record.labels)
+            self.labels.written(record.number, True)
+        self.boot = earlier.boot
+
+    def _emit_continued(self, earlier: EarlierRecords) -> None:
+        now, count = self.clock.now_ns(), len(earlier.records)
+        text = f"The session continues: it has {count} record{'' if count == 1 else 's'}."
+        last = earlier.records[-out.CONTINUED_RECORDS :]
+        self.emit(out.SessionContinued(now, str(self.session.folder), count, last, text))
+        c = self.current
+        self.emit(out.CurrentValues(now, c.club, c.ball, c.player))
 
     @property
     def running(self) -> bool:
@@ -527,6 +587,8 @@ class Core:
         if self.ended:
             if isinstance(item, cmd.EditRecordAnnotations):
                 _refuse_after_end(item)
+            elif isinstance(item, _REFERENCE_CHANGES):
+                self.reference.refuse_after_end(item)
             return
         if isinstance(item, LineReceived):
             self._on_line(item)
@@ -930,6 +992,7 @@ class Core:
         """The session row (design 10.1) and the arm (design 9) after each record."""
         self.counts.add(record)
         self.emit(self.counts.event(self.clock.now_ns()))
+        self.reference.record_added(record.number)
         checks = record.checks if isinstance(record, ShotRecord) else None
         self.arm.on_record(record.kind, checks)
 
@@ -941,11 +1004,14 @@ class Core:
         """
         record.labels = self.labels.add(record.number, record.kind, record.labels)
         self.calibration.mark_record(record)  # calibration_id in the record (issue #76)
+        problem: str | None = None
         try:
             self._writer.submit(record)
         except Exception as exc:
+            problem = str(exc)
             self.labels.written(record.number, False)
             self.error("storage", f"record {record.number} not given to the writer: {exc}")
+        self.reference.record_given(record.number, problem)  # its reference data follows it
         for consumer in self._consumers:
             try:
                 consumer(record)
@@ -1099,6 +1165,8 @@ class Core:
         self.hello = hello
         if self.boot == 0:
             self.boot = 1
+        elif first and self._earlier is not None and self._earlier.boot_id != hello.boot:
+            self.boot += 1  # a restart of the controller while no app had the session open
         self.boot_id = hello.boot
         self.link_ready = True
         # A request that came when the handshake was complete: the client did not close the port.
@@ -1116,9 +1184,9 @@ class Core:
                 self.link_port,
             )
         )
-        if first:
+        session = self.session
+        if first and session.info.controller is None:  # a continued session has it already
             raw = dict(hello.raw)
-            session = self.session
             self._write_task("session.json controller", lambda: session.set_controller(raw))
         if self.session_settings is None:
             self._link_job("get_initial", "get")
@@ -1255,7 +1323,7 @@ class Core:
         # 1. Not armed: the controller is disarmed after a restart.
         self.arm.on_restart()
         self.tee.on_restart()
-        self._restore_retry = None
+        self._restore_retry = False
         # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
         if self.dumps.active:
@@ -1270,7 +1338,7 @@ class Core:
         self._jsonl("controller", "restart", self.boot, dict(item.hello.raw))
         # 4. The settings again, and the session settings back if they differ.
         if self.session_settings is not None:
-            self._submit_restore(dict(self.session_settings), attempt=1)
+            self._submit_restore(attempt=1)
         else:
             self._link_job("get_initial", "get")
         self.calibration.on_controller()
@@ -1300,6 +1368,8 @@ class Core:
             self._on_settings_read(done)
         elif tag == "settings_change":
             self._on_setting_changed(done)
+        elif tag == "settings_apply":
+            self._on_settings_applied(done)
         elif tag == "dump":
             self.dumps.on_request_done(done.result, done.error)
         elif tag == "get_initial":
@@ -1331,29 +1401,53 @@ class Core:
         self.controller_settings = dict(settings)
         if self.session_settings is None:
             self.session_settings = dict(settings)
+            self._compare_earlier_settings(settings)
         self.controls.check_exposures()
 
-    def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
-        # The tee watcher settings are not restored: the tee watcher sends them in IDLE and
-        # before each arm, in the order of the rate rule (contract section 3).
-        wanted = {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
+    def _compare_earlier_settings(self, settings: dict[str, Any]) -> None:
+        """A continued session: a warning when the controller has other settings than in the
+        earlier part of the session (for example after a power failure). The app does not send
+        the earlier values. The settings of the tee watcher are its own: not compared."""
+        earlier = None if self._earlier is None else self._earlier.controller_settings
+        changed = [
+            f"{name} {old} -> {settings[name]}"
+            for name, old in (earlier or {}).items()
+            if name in settings and name not in TEE_SETTINGS and settings[name] != old
+        ]
+        if changed:
+            self.warn(
+                "controller",
+                "The controller settings are not those of the earlier part of this session: "
+                f"{', '.join(changed)}. The app did not change them. Look at the Controller tab "
+                "of the settings window.",
+            )
+
+    def _restore_values(self) -> dict[str, Any]:
+        """The session values that a restore sends now (core thread and link job thread).
+
+        The tee watcher settings are not restored: the tee watcher sends them in IDLE and
+        before each arm, in the order of the rate rule (contract section 3)."""
+        wanted = dict(self.session_settings or {})
+        return {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
+
+    def _submit_restore(self, attempt: int) -> None:
         link = self._link
         if link is not None:
+            # The values of the time when the job runs: a change can be in the queue before it.
             self._link_jobs.submit(
-                "restore", lambda: restore_settings(link, wanted), wanted=wanted, attempt=attempt
+                "restore", lambda: restore_settings(link, self._restore_values()), attempt=attempt
             )
 
     def _retry_restore(self) -> None:
         """Design 7.2 step 4, second try: at the next clock measurement or handshake."""
-        wanted, self._restore_retry = self._restore_retry, None
-        if wanted is not None:
-            self._submit_restore(wanted, attempt=2)
+        if self._restore_retry:
+            self._restore_retry = False
+            self._submit_restore(attempt=2)
 
     def _on_restore(self, done: JobDone) -> None:
         if done.error is not None:
-            wanted = done.data.get("wanted")
-            if done.data.get("attempt") == 1 and isinstance(wanted, dict):
-                self._restore_retry = wanted
+            if done.data.get("attempt") == 1:
+                self._restore_retry = True
                 self.warn(
                     "controller",
                     f"the session settings were not sent again: {done.error}. The app tries "
@@ -1370,7 +1464,12 @@ class Core:
                 self.info("controller", f"setting {name}: {old} -> {new} (session value)")
             else:
                 self.error("controller", f"setting {name} not set again to {new}: {text}")
+        self._emit_settings(result.after, result.ranges, "")
         self.controls.check_exposures()
+        if result.wanted != self._restore_values():
+            # The job of a change ended just before this job, and the core got its result
+            # after this job read the session values: send the new values.
+            self._submit_restore(attempt=int(done.data.get("attempt", 1)))
 
     # ================================================================== cameras and frames
 
@@ -1442,9 +1541,25 @@ class Core:
                 self.calibration.on_camera_settings()
             return
         self._camera_devices[camera] = device
+        self._compare_camera(camera, device)
         self.controls.first_settings(camera, detail.get("settings"))
         self._write_session_cameras()
         self._check_rotations()
+
+    def _compare_camera(self, camera: CameraId, device: CameraDevice | None) -> None:
+        """A continued session: a warning when the camera is not the camera of the earlier
+        part. Its session calibration is then not valid."""
+        old = self._stored_cameras.get(camera)
+        if self._earlier is None or old is None or device is None:
+            return
+        before, now = ((d.serial or d.path or d.name) for d in (old, device))
+        if before and now and before != now:
+            self.warn(
+                "cameras",
+                f"Camera {camera.upper()} is not the camera of the earlier part of this session "
+                f"({now}, before: {before}), or it is on another USB port. If the camera is "
+                "another one, do the camera calibration and the session calibration again.",
+            )
 
     def _check_rotations(self) -> None:
         """A warning when camera A and camera B turn their frames by different angles
@@ -1469,7 +1584,8 @@ class Core:
         self._write_session_cameras()
 
     def _write_session_cameras(self) -> None:
-        devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
+        devices = {**self._stored_cameras, **self._camera_devices}
+        all_settings = {**self._stored_camera_settings, **self._camera_settings}
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
         self.calibration.on_camera_settings()  # the rotation check of the camera calibration
@@ -1483,6 +1599,8 @@ class Core:
         then it gets no live analysis and no output. The next records do not wait for it."""
         self._show_warnings(result)
         self._note_rename(result)
+        if result.kind == "task" and self.reference.on_task(result):
+            return
         if result.kind == "task" and task_number(result.name) is not None:
             self._on_analysis_written(result)
             return
@@ -1518,6 +1636,7 @@ class Core:
             lost = self.labels.written(result.number, result.ok)
             if lost is not None:
                 self.warn("labels", lost)
+            self.reference.record_written(result.number, result.ok)
         text = (
             f"record {result.number} written ({result.seconds:.2f} s)"
             if result.ok
@@ -1718,6 +1837,8 @@ class Core:
         """Give a written shot record to the OpenGolfSim output (one time). ``record_dir``
         None: the record was not written, and the output does not get it."""
         rec = self._ogs_pending.pop(number, None)
+        mode_before = number in self._ogs_mode_before
+        self._ogs_mode_before.discard(number)
         if rec is None:
             return
         if record_dir is None:
@@ -1726,6 +1847,9 @@ class Core:
             return
         self._ogs_keep(rec, record_dir)
         if self.opengolfsim is None:
+            return
+        if mode_before:  # only "Send the last shot again" can send it (issue #140)
+            self._ogs_tell_last_record()
             return
         # The record with its labels of now: a "false trigger" or "bad capture" that came after
         # the record was complete (the key, the tee watcher) stops the send.
@@ -1913,10 +2037,12 @@ class Core:
                 self._write_arm_time()
         elif isinstance(c, cmd.SetPreview):
             self._set_preview(bool(c.open))
+        elif isinstance(c, cmd.ApplySettings):
+            self._apply_settings(dict(c.values))
         elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
             self.warn("controller", RELEASED_SETTINGS_TEXT)
         elif isinstance(c, cmd.ReadSettings):
-            self._link_job("settings_read", "get")
+            self._link_job("settings_read", "get", request=c.request)
         elif isinstance(c, cmd.ChangeSetting):
             self._change_setting(c.name, c.value)
         elif isinstance(c, cmd.SetCameraControls):
@@ -1927,6 +2053,10 @@ class Core:
             self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
             self.tee.set_tee_watch(c.enabled, c.config)
+        elif isinstance(c, cmd.SetOpenGolfSim) and self._ogs_refused(c.config):
+            self.warn("opengolfsim", OUTPUT_OFF_TEXT)
+        elif isinstance(c, cmd.SendOpenGolfSimAgain) and self.reference.capture_mode:
+            self.warn("opengolfsim", f"Not sent again. {OUTPUT_OFF_TEXT}")
         elif isinstance(c, cmd.SetOpenGolfSim):
             self._set_opengolfsim(c.config)
         elif isinstance(c, cmd.TestOpenGolfSim):
@@ -1942,6 +2072,8 @@ class Core:
             self.calibration.run_session_calibration(c)
         elif isinstance(c, cmd.ReloadCameraCalibration):
             self.calibration.reload_camera_calibration(c.calibration_id)
+        else:
+            self._on_reference_command(c)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()
@@ -2078,10 +2210,51 @@ class Core:
     def _browser_labels_changed(self, number: int, labels: Labels, queued: bool, text: str) -> None:
         now = self.clock.now_ns()
         self.emit(out.LabelsChanged(now, number, labels, queued, text))
-        # The counts are for the records of this run of the app (counts.py).
+        # The counts have the records that the core knows (counts.py).
         if any(e.number == number for e in self.counts.entries):
             self.counts.labels(number, labels)
             self.emit(self.counts.event(now))
+
+    # ------------------------------------------------------------------ issue #140 commands
+    # Capture mode, OpenGolfSim mode and the reference data (design 10.3, core/referencing.py).
+
+    def _on_reference_command(self, c: cmd.Command) -> None:
+        if isinstance(c, cmd.SetMode):
+            self._set_mode(c.mode)
+        elif isinstance(c, cmd.SetReferenceSettings):
+            self.reference.set_settings(c.settings)
+        elif isinstance(c, cmd.EnterReference):
+            self.reference.enter(c)
+        elif isinstance(c, cmd.UndoReference):
+            self.reference.undo(c)
+        elif isinstance(c, cmd.EditRecordReference):
+            self.reference.edit(c)
+
+    def _set_mode(self, mode: str) -> None:
+        if not self.reference.set_mode(mode):
+            return
+        # No shot of the mode before goes to the simulator by itself after the change. The
+        # records stay known: the last shot record of the session is still correct (#425).
+        self._ogs_mode_before.update(self._ogs_pending)
+        if self.reference.capture_mode and self._ogs_off():
+            self.info("opengolfsim", "The OpenGolfSim output is off in capture mode.")
+
+    def _ogs_refused(self, config: OpenGolfSimConfig) -> bool:
+        return config.enabled and self.reference.capture_mode
+
+    def _ogs_off(self) -> bool:
+        """Turn the OpenGolfSim output off (no wait on the network). True: it was on."""
+        bridge = self.opengolfsim
+        if bridge is None or not bridge.config.enabled:
+            return False
+        # As Disconnect: the device status tracker knows it, and the permission of a played
+        # session goes (issue #425).
+        self._set_opengolfsim(dataclasses.replace(bridge.config, enabled=False, send_played=False))
+        return True
+
+    def jsonl_mode(self, old: str, new: str) -> None:
+        """The ``settings`` event of a change of the mode (format section 6.2)."""
+        self._jsonl("settings", "app", "mode", old, new)
 
     # ------------------------------------------------------------------ milestone 4 commands
 
@@ -2166,7 +2339,7 @@ class Core:
         self.controller_settings = dict(reply.ack.settings)
         if self.session_settings is None:
             self.session_settings = dict(reply.ack.settings)
-        self._emit_settings(reply, "")
+        self._emit_reply(reply, "", int(done.data.get("request", 0)))
         self.arm.publish()
         self.controls.check_exposures()
 
@@ -2212,9 +2385,79 @@ class Core:
             self.warn("controller", f"the settings were not read after 'set': {why}")
             self.controls.check_exposures()
             return
-        self._emit_settings(get, set_reply.text if set_reply is not None else "")
+        self._emit_reply(get, set_reply.text if set_reply is not None else "")
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
+
+    def _not_idle_text(self) -> str:
+        """Why the strobe is possibly armed (empty: it is not armed, and no arm command waits).
+        The same conditions as for the tee watcher settings in IDLE (core/tee.py). Only reads:
+        the job of ``ApplySettings`` also calls it, from its thread."""
+        arm = self.arm
+        if arm.armed or arm.arm_jobs_out:
+            return APPLY_ARMED_TEXT
+        if arm.start_unknown or arm.stop_pending:
+            return APPLY_UNCONFIRMED_TEXT
+        return ""
+
+    def _apply_settings(self, values: dict[str, Any]) -> None:
+        """``ApplySettings``: only while the strobe is not armed. One ``SettingsApplied``."""
+        link = self._link
+        reason = ""
+        if self.link_released:
+            reason = RELEASED_SETTINGS_TEXT
+        elif link is None or not self.link_ready:
+            reason = "The controller is not connected."
+        elif text := self._not_idle_text():
+            reason = text
+        if reason or link is None:
+            self._emit_applied(reason, _not_sent(values, reason))
+            return
+
+        boot = self.boot
+
+        def cancel() -> str:
+            if self.ending:
+                return "The session ends."
+            return APPLY_RESTART_TEXT if self.boot != boot else self._not_idle_text()
+
+        lock = self.tee.firmware_lock
+        self._link_jobs.submit(
+            "settings_apply",
+            lambda: apply_settings(link, values, cancel, lock),
+            values=values,
+            boot=boot,
+        )
+
+    def _on_settings_applied(self, done: JobDone) -> None:
+        if done.error is not None or not isinstance(done.result, ApplyResult):
+            reason = f"The settings were not changed: {done.error}"
+            self._emit_applied(reason, _not_sent(done.data.get("values") or {}, reason))
+            return
+        result: ApplyResult = done.result
+        if done.data.get("boot") != self.boot:
+            # The link gives the restart before the answers that come after it. Thus the core
+            # knows here each restart before the last answer, also one that ``cancel`` missed.
+            result = _after_restart(result)
+        else:
+            self.controller_settings = result.after
+        for outcome in result.outcomes:
+            old, new = result.before.get(outcome.name), result.after.get(outcome.name)
+            if outcome.state == "set" and old != new:
+                self._session_setting(outcome.name, new, old)
+        if result.get_reply is None:
+            self.warn("controller", f"the settings were not read after 'set': {result.get_error}")
+        else:
+            self._emit_reply(result.get_reply, "")
+        self._emit_applied(result.stopped, result.outcomes, result.known)
+        self.arm.publish()  # auto_limit_s can change auto_end_ns
+        self.controls.check_exposures()
+
+    def _emit_applied(
+        self, text: str, outcomes: tuple[out.SettingOutcome, ...], values_known: bool = True
+    ) -> None:
+        ok = not text and all(o.state == "set" for o in outcomes)
+        self.emit(out.SettingsApplied(self.clock.now_ns(), ok, text, outcomes, values_known))
 
     def _session_setting(self, name: str, new: object, old: object) -> None:
         """A controller setting of the session changed: design 7.2 step 4 restores it."""
@@ -2223,15 +2466,14 @@ class Core:
         self.session_settings[name] = new
         self._jsonl("settings", "controller", name, old, new)
 
-    def _emit_settings(self, reply: Reply, text: str) -> None:
-        self.emit(
-            out.ControllerSettings(
-                self.clock.now_ns(),
-                dict(reply.ack.settings or {}),
-                setting_ranges(reply.ack.ranges),
-                text,
-            )
-        )
+    def _emit_reply(self, reply: Reply, text: str, request: int = 0) -> None:
+        self._emit_settings(reply.ack.settings or {}, reply.ack.ranges, text, request)
+
+    def _emit_settings(
+        self, values: dict[str, Any], ranges: dict[str, Any] | None, text: str, request: int = 0
+    ) -> None:
+        now = self.clock.now_ns()
+        self.emit(out.ControllerSettings(now, dict(values), setting_ranges(ranges), text, request))
 
     def _surely_not_armed(self) -> bool:
         """The app does not show an arm or a doubt, and no arm command and no ``stop`` is in the
@@ -2340,6 +2582,8 @@ class Core:
         for item in self._drain():
             if isinstance(item, cmd.EditRecordAnnotations):
                 _refuse_after_end(item)
+            elif isinstance(item, _REFERENCE_CHANGES):
+                self.reference.refuse_after_end(item)
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
@@ -2394,6 +2638,7 @@ class Core:
                 self._calibration_jobs.close(max(0.0, deadline - time.monotonic()))
         # The changes of the image labels that came during the last steps (issue #339).
         self._end_drain(_EndStep.LAST)
+        self.reference.end()  # each change that still waits for its record is told
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -2538,6 +2783,8 @@ class RestoreResult:
     before: dict[str, Any]
     after: dict[str, Any]
     changes: list[tuple[str, Any, Any, bool, str]]  # name, old, new, ok, text
+    wanted: dict[str, Any]
+    ranges: dict[str, Any] | None
 
 
 def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
@@ -2558,7 +2805,7 @@ def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
         changes.append((name, before.get(name), value, set_reply.ok, set_reply.text))
         if set_reply.ok:
             after[name] = value
-    return RestoreResult(before, after, changes)
+    return RestoreResult(before, after, changes, wanted, reply.ack.ranges)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2585,6 +2832,118 @@ def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
         return SettingChange(set_reply, link.request("get"), None, set_error)
     except LinkError as exc:
         return SettingChange(set_reply, None, str(exc), set_error)
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyResult:
+    """``stopped``: why the job did not send all the values (else empty). ``get_reply``: the
+    last ``get``, or None (``get_error``)."""
+
+    before: dict[str, Any]
+    after: dict[str, Any]
+    outcomes: tuple[out.SettingOutcome, ...]
+    stopped: str = ""
+    get_reply: Reply | None = None
+    get_error: str = ""
+    restarted: bool = False
+
+    @property
+    def known(self) -> bool:
+        """The app knows the values that the controller has after the job."""
+        return self.get_reply is not None and not self.restarted
+
+
+def _after_restart(result: ApplyResult) -> ApplyResult:
+    """The controller restarted during the job. Only a value that the app never sent because of
+    its own problem keeps its result; the app does not know the others."""
+    outcomes = tuple(
+        o
+        if o.state == "not_sent" and o.text != result.stopped
+        else out.SettingOutcome(o.name, o.value, "not_known", APPLY_RESTART_TEXT)
+        for o in result.outcomes
+    )
+    return dataclasses.replace(
+        result, outcomes=outcomes, stopped=APPLY_RESTART_TEXT, restarted=True
+    )
+
+
+def _not_sent(values: dict[str, Any], reason: str) -> tuple[out.SettingOutcome, ...]:
+    return tuple(out.SettingOutcome(n, v, "not_sent", reason) for n, v in values.items())
+
+
+def apply_settings(
+    link: SafeLink, wanted: dict[str, Any], cancel: Callable[[], str], lock: threading.Lock
+) -> ApplyResult:
+    """``get``, the ``set`` commands of the values that differ and are permitted, then ``get``
+    (``ApplySettings``, issue #427). Link job thread. Only ``get`` and ``set`` go.
+
+    ``cancel`` gives the reason to stop, or an empty text. It is examined before each ``set``,
+    with ``lock``. What the lock covers: ``Ready`` from IDLE with protocol 3 or later. That arm
+    job takes the same lock for the tee watcher settings before its arm command, thus no
+    ``set`` of this job goes after that arm command. The lock does not cover a bench arm or an
+    arm with protocol 2: these jobs do not take it. For them there is only the check before
+    each ``set``, and at most one ``set`` can go after the arm command.
+    """
+    reply = link.request("get")
+    if not reply.ok or reply.ack.settings is None:
+        raise LinkError(f"'get' gave no settings: {reply.text}")
+    before = dict(reply.ack.settings)
+    after = dict(before)
+    plan = plan_settings(before, setting_ranges(reply.ack.ranges), wanted)
+    results: dict[str, tuple[out.SettingState, str]] = {
+        name: ("not_sent", problem) for name, problem in plan.problems.items()
+    }
+    left = dict(plan.send)
+    stopped = ""
+    unknown: str | None = None  # the setting without an answer to its ``set``
+    while left:
+        name = next_setting(after, left)
+        value = left.pop(name)
+        text = setting_text(value)
+        if not stopped:
+            with lock:
+                stopped = cancel()
+                if not stopped and text is not None:
+                    try:
+                        answer = link.request(f"set {name} {text}", TEE_ACK_S)
+                    except LinkError as exc:
+                        stopped = f"No answer to 'set {name} {text}': {exc}"
+                        unknown = name
+                        continue
+        if stopped or text is None:
+            results[name] = ("not_sent", stopped or f"the value {value!r} is not valid")
+        elif answer.ok:
+            after[name] = value
+            results[name] = ("set", "")
+        else:
+            results[name] = ("refused", answer.text)
+    get_reply: Reply | None = None
+    get_error = ""
+    try:
+        get_reply = link.request("get")
+        if get_reply.ok and get_reply.ack.settings is not None:
+            after = dict(get_reply.ack.settings)
+        else:
+            get_reply, get_error = None, get_reply.text
+    except LinkError as exc:
+        get_error = str(exc)
+    if unknown is not None:
+        if get_reply is None:
+            results[unknown] = ("not_known", f"{stopped}. {POSSIBLY_TAKEN_TEXT}")
+        elif same_value(after.get(unknown), wanted[unknown]):
+            results[unknown] = ("set", "")
+        else:
+            results[unknown] = ("refused", stopped)
+    for name, (state, _text) in list(results.items()):
+        if state == "set" and not same_value(after.get(name), wanted[name]):
+            results[name] = ("refused", f"the controller has {after.get(name)} after 'set'")
+    outcomes = tuple(
+        out.SettingOutcome(n, v, *results.get(n, ("set", "")))  # no result: it had the value
+        for n, v in wanted.items()
+    )
+    if all(o.state == "set" for o in outcomes):
+        stopped = ""  # the last 'set' had no answer, but the controller has its value
+    return ApplyResult(before, after, outcomes, stopped, get_reply, get_error)
 
 
 _SETTING_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -2749,6 +3108,12 @@ _END_INPUTS: dict[type, _EndInput] = {
     # The caller of a label change waits for the result (issues #406 and #339).
     cmd.EditRecordLabels: _EndInput(Core._edit_record_labels, _EndStep.LAST),
     cmd.EditRecordAnnotations: _EndInput(Core._edit_record_annotations, _EndStep.LAST),
+    # The mode and the reference data (issue #140): an entry of the user is not lost.
+    cmd.SetMode: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.SetReferenceSettings: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.EnterReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.UndoReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
+    cmd.EditRecordReference: _EndInput(Core._on_reference_command, _EndStep.LAST),
     # Each shot gets its message, its status and its send event (issues #243 and #425).
     _OgsStatus: _EndInput(Core._on_ogs_status, _EndStep.OUTPUT),
     _OgsMessage: _EndInput(Core._on_ogs_message, _EndStep.OUTPUT),
@@ -2763,6 +3128,11 @@ _END_INPUTS: dict[type, _EndInput] = {
     # Only the movement check of a shot record (issue #411).
     JobDone: _EndInput(Core._on_end_job, _EndStep.CAPTURE, live_only=True),
 }
+
+#: The changes of the reference data (issue #140), and all the commands that get an answer also
+#: after the session end.
+_REFERENCE_CHANGES = (cmd.EnterReference, cmd.UndoReference, cmd.EditRecordReference)
+_LATE_COMMANDS = (cmd.EditRecordAnnotations, *_REFERENCE_CHANGES)
 
 
 def _refuse_after_end(c: cmd.EditRecordAnnotations) -> None:
