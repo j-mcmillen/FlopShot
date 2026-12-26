@@ -30,8 +30,8 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Select all
@@ -55,8 +55,8 @@ jobs:
       run:
         working-directory: software/host
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Install
         id: install
         run: uv sync --locked
@@ -88,7 +88,7 @@ jobs:
         uses: ./.github/actions/render-cache/upload
         with:
           group: full-${{ strategy.job-index }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: junit-${{ strategy.job-index }}
@@ -108,7 +108,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/actions
       - uses: ./.github/actions/render-cache/join
@@ -123,8 +123,8 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         # Without an artifact (the groups did not start) the issue step must still run.
         continue-on-error: true
         with:
@@ -132,7 +132,7 @@ jobs:
           pattern: junit-*
           path: junit
       # The version of the app (pyproject.toml, requires-python): tiers.py parses the test files.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         continue-on-error: true
         with:
           python-version: "3.13"
@@ -157,7 +157,7 @@ jobs:
               echo "The result of the groups is '$RESULT': the file is possibly not complete. Do not use it."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.times.outcome == 'success'
         continue-on-error: true
         with:

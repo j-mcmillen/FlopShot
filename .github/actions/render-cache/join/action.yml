@@ -22,7 +22,7 @@ runs:
   using: composite
   steps:
     - name: Download the new frames
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         # One folder for each artifact: two groups can have the same frame.
         pattern: render-new-*
@@ -50,7 +50,7 @@ runs:
         echo "state=$state" >> "$GITHUB_OUTPUT"
     - name: Restore the joined cache
       if: steps.state.outputs.state != ''
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: software/host/.render-cache
         key: render-${{ runner.os }}-${{ steps.state.outputs.state }}-joined-${{ github.run_id }}-${{ github.run_attempt }}
@@ -80,7 +80,7 @@ runs:
         echo "After: $(find "$cache" -name '*.bin' | wc -l) frames, $(du -sm "$cache" | cut -f1) MB"
     - name: Save the joined cache
       if: steps.state.outputs.state != ''
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: software/host/.render-cache
         key: render-${{ runner.os }}-${{ steps.state.outputs.state }}-joined-${{ github.run_id }}-${{ github.run_attempt }}
