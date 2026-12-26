@@ -35,7 +35,7 @@ from flopshot.sim import SimServer
 #: Short times: a measurement without an ack takes 0.3 s, a handshake without a hello 0.15 s.
 FAST: dict[str, Any] = {
     "clock_tries": 2,
-    "timeout_margin_s": 0.05,
+    "clock_timeout_s": 0.15,
     "hello_timeout_s": 0.05,
     "reconnect_s": 0.1,
 }

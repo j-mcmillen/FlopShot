@@ -1246,6 +1246,7 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--drop-probability 0.01` | Drop each line with a probability of 1 % |
 | `--rate 250000` | Send a maximum of 250 000 bytes per second |
 | `--line-delay-ms 5` | Wait 5 ms after each line |
+| `--busy-wait-ms 600` | A busy port: during a dump, each `ack` and each `state` record waits 600 ms behind the dump lines. With more than 600, the record is dropped after 600 ms, as in the firmware. The `ack` of `dump` does not wait behind its own dump. The simulator does not model the wait of the console text in the firmware (500 ms more at most), thus an `ack` of the firmware can come later than here. Use it with a slow link, for example `--rate 40000`. |
 | `--ack-delay get:300` | Send the `ack` of `get` 300 ms late |
 | `--restart-every 60` | Restart the controller each 60 s (new `boot` value, the clock starts again near 0) |
 | `--restart-disconnect` | Close the connection at each restart, as the USB port that disappears |

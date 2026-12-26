@@ -227,7 +227,10 @@ class UpdateTiming:
 
     hello_s: float = 5.0  # the handshake: the hello record (and the clock relation)
     hello_try_s: float = 1.0  # the wait for the hello after one 'info'
-    request_s: float = 1.0  # the ack of 'status', 'shot', 'stop'
+    #: The ack of 'status', 'shot' and 'stop': the longest time of the firmware and the margin
+    #: (controller link 7.1). Also for 'stop', other than in the link client: the update sends
+    #: it one time, only to a controller that is not armed.
+    request_s: float = 1.7
     console_s: float = 1.0  # the console answer of a protocol 1 firmware
     release_s: float = 0.5  # after the close of the port, before the flasher opens it
     reconnect_s: float = 30.0  # after the reset: the port and the hello record
@@ -401,6 +404,7 @@ def _open_client(
     client = LinkClient(
         UpdateTransport(factory()),
         min_proto=1,
+        max_proto=None,  # the update can replace a firmware that the app refuses as too new
         clock_interval_s=None,
         reconnect_s=timing.reopen_s,
         hello_timeout_s=hello_try_s or timing.hello_try_s,
