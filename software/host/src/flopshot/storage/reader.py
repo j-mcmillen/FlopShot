@@ -9,7 +9,9 @@
   a later format version gives ``FormatError`` (format section 10). A damaged file (not JSON,
   a required field missing, a value of a bad type) also gives ``FormatError``.
 - ``radar.npy`` must be ``<i4`` with the shape (n, 2) and ``detector.npy`` ``<f4`` with the
-  shape (n,), with the ``n`` of the record; else ``FormatError``.
+  shape (n,), with the ``n`` of the record; else ``FormatError``. If the main JSON file names
+  one of them and the file is missing, the record is read without that data: a warning in the
+  log, ``samples`` or ``values`` is ``None``, and ``file`` keeps the name.
 """
 
 from __future__ import annotations
@@ -182,9 +184,14 @@ def read_link_lines(record_dir: Path) -> list[str]:
     return [ln.removesuffix("\r") for ln in lines]
 
 
-def _load_npy(path: Path) -> np.ndarray:
+def _load_npy(path: Path) -> np.ndarray | None:
+    """The array of a .npy file. ``None`` and a warning in the log if the file is missing (the
+    other data of the record is still good); ``FormatError`` if the file is damaged."""
     try:
         array = np.load(path, allow_pickle=False)
+    except FileNotFoundError:
+        log.warning("%s: the file %s is missing; ignored", path.parent.name, path.name)
+        return None
     except (ValueError, EOFError) as exc:
         raise FormatError(f"{path}: not a valid .npy file: {exc}") from exc
     if not isinstance(array, np.ndarray):
@@ -192,9 +199,12 @@ def _load_npy(path: Path) -> np.ndarray:
     return array
 
 
-def load_radar(path: Path, n: int | None) -> np.ndarray:
-    """radar.npy: ``<i4``, shape (n, 2) (format section 5.5). ``FormatError`` if not."""
+def load_radar(path: Path, n: int | None) -> np.ndarray | None:
+    """radar.npy: ``<i4``, shape (n, 2) (format section 5.5). ``FormatError`` if not.
+    ``None`` if the file is missing."""
     array = _load_npy(path)
+    if array is None:
+        return None
     if array.dtype != RADAR_DTYPE or array.ndim != 2 or array.shape[1] != 2:
         raise FormatError(f"{path}: radar data must be <i4 (n, 2), not {array.dtype} {array.shape}")
     if n is not None and array.shape[0] != n:
@@ -202,9 +212,12 @@ def load_radar(path: Path, n: int | None) -> np.ndarray:
     return array
 
 
-def load_detector(path: Path, n: int | None) -> np.ndarray:
-    """detector.npy: ``<f4``, shape (n,) (format section 8). ``FormatError`` if not."""
+def load_detector(path: Path, n: int | None) -> np.ndarray | None:
+    """detector.npy: ``<f4``, shape (n,) (format section 8). ``FormatError`` if not.
+    ``None`` if the file is missing."""
     array = _load_npy(path)
+    if array is None:
+        return None
     if array.dtype != DETECTOR_DTYPE or array.ndim != 1:
         raise FormatError(
             f"{path}: detector data must be <f4 (n,), not {array.dtype} {array.shape}"

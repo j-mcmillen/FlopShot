@@ -26,15 +26,20 @@ from browser_rig import (
 )
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from test_storage_factory import missed_record, shot_record
 from ui_rig import process_events
 
 from flopshot.core import commands as cmd
 from flopshot.core.outputs import LabelsChanged, RecordWritten
 from flopshot.storage.model import Labels
+from flopshot.storage.reader import read_record
+from flopshot.storage.session import Session
+from flopshot.storage.writer import StorageWriter
 from flopshot.ui import browser_window as bw
 from flopshot.ui import fake
 from flopshot.ui.browser_detail import Detail
 from flopshot.ui.browser_model import COL_NUMBER, COL_REPORTS, COL_VERDICT
+from flopshot.ui.radar_plot import radar_series
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -288,6 +293,54 @@ def test_a_missed_record_shows_its_radar_and_status(
     assert not any(view.has_image for view in detail.image_pair.views.values())
     assert detail.checks_list.rows()[0][1] == "Missed-shot record: status incomplete"
     assert detail.radar_plot.series is not None
+
+
+def written(tmp_path: Path, kind: str, **radar: Any) -> Path:
+    """The folder of one record that the storage wrote. ``radar``: changed fields of its radar."""
+    session = Session.create(tmp_path, "plot", computer="PC")
+    number = session.allocate_record(kind)
+    record = missed_record(number) if kind == "missed" else shot_record(number)
+    for name, value in radar.items():
+        setattr(record.radar, name, value)
+    result = StorageWriter(session.folder, session.events).write_now(record)
+    session.close()
+    assert result.path is not None
+    return result.path
+
+
+@pytest.mark.parametrize("kind", ["shot", "missed"])
+def test_the_radar_plot_tells_that_radar_npy_is_missing(tmp_path: Path, kind: str) -> None:
+    # Issue #244: the text was "No radar data (status ok).".
+    folder = written(tmp_path, kind)
+    whole = radar_series(read_record(folder))
+    assert whole.has_radar and whole.text == ""
+    (folder / "radar.npy").unlink()
+    series = radar_series(read_record(folder))
+    assert not series.has_radar
+    assert series.text == "radar.npy is missing."
+
+
+def test_the_radar_plot_tells_that_detector_npy_is_missing(tmp_path: Path) -> None:
+    # Issue #244: there was no text.
+    folder = written(tmp_path, "missed")
+    assert radar_series(read_record(folder)).det is not None
+    (folder / "detector.npy").unlink()
+    series = radar_series(read_record(folder))
+    assert series.has_radar and series.det is None
+    assert series.text == "detector.npy is missing."
+    (folder / "radar.npy").unlink()
+    series = radar_series(read_record(folder))
+    assert series.text == "radar.npy is missing. detector.npy is missing."
+
+
+@pytest.mark.parametrize("kind", ["shot", "missed"])
+def test_a_record_with_no_radar_by_design_keeps_the_text_of_the_radar_plot(
+    tmp_path: Path, kind: str
+) -> None:
+    folder = written(tmp_path, kind, status="none", samples=None)
+    record = read_record(folder)
+    assert record.radar.file is None and not (folder / "radar.npy").exists()
+    assert radar_series(record).text == "No radar data (status none)."
 
 
 def test_a_record_that_cannot_be_read_shows_the_error(old: BrowserRig) -> None:

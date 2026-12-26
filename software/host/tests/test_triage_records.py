@@ -673,6 +673,55 @@ def test_an_image_file_that_is_damaged_is_a_warning(session, damage):
     assert (r.causes[0].step, r.causes[0].text) == (m.FRAMES, text)
 
 
+def test_a_radar_file_that_is_gone_is_a_warning(session):
+    (tr.good_shot(session) / "radar.npy").unlink()
+    r = one(session)
+    # The same as for an image file that is gone: the step passes, with a warning.
+    assert r.ok and r.attempt and warnings(r) == ["radar_file"]
+    text = "radar.npy is not in the record folder."
+    assert (r.causes[0].step, r.causes[0].text) == (m.FRAMES, text)
+    assert r.step(m.FRAMES).text == f"The frames and the flashes arrived. {text}"
+    assert triage_session(session).notes == (f"0001_shot: {text}",)
+
+
+def test_a_radar_file_and_all_the_results_of_the_analysis_are_gone(session):
+    """The note of the radar file is not a reason for a result file that cannot be used."""
+    (tr.good_shot(session, analysis=False) / "radar.npy").unlink()
+    r = one(session)
+    assert warnings(r) == ["radar_file"]
+    assert "radar.npy" not in r.step(m.FIT).text
+
+
+@pytest.mark.parametrize(
+    ("gone", "codes"),
+    [
+        ((), []),
+        (("radar.npy",), ["radar_file"]),
+        (("detector.npy",), ["detector_file"]),
+        (("radar.npy", "detector.npy"), ["radar_file", "detector_file"]),
+    ],
+)
+def test_a_missed_shot_record_tells_its_files_that_are_gone(session, gone, codes):
+    record = tr.missed_with_data(session)
+    for name in gone:
+        (record / name).unlink()
+    r = one(session)
+    assert r.attempt and r.first_failed == m.TRIGGER and fails(r) == ["missed_shot"]
+    assert states(r)[m.FRAMES] == m.NOT_KNOWN and warnings(r) == codes
+    texts = [f"{name} is not in the record folder." for name in gone]
+    assert [c.text for c in r.causes[1:]] == texts
+    assert triage_session(session).notes == tuple(f"0001_missed: {t}" for t in texts)
+
+
+def test_a_record_with_no_radar_file_by_design_has_no_warning(session):
+    shot = tr.good_shot(session, 1)
+    (shot / "radar.npy").unlink()
+    tr.edit_json(shot / "shot.json", lambda d: d["radar"].update(status="none", file=None))
+    rig.add_missed(session, 2)  # it names no radar file and no detector file
+    s = triage_session(session)
+    assert [warnings(r) for r in s.records] == [[], []] and s.notes == ()
+
+
 def test_the_truth_file_as_a_frame_is_not_opened(session, monkeypatch):
     record = tr.good_shot(session, failed=("ball_seen_a",))
     (record / "TRUTH.json").write_bytes((record / "cam_a_0.png").read_bytes())
