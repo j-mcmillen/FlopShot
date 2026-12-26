@@ -62,6 +62,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from flopshot.acoustics import SPEED_OF_SOUND_M_S
 from flopshot.analysis.associate import _club_images as club_images
 from flopshot.analysis.associate import associate, impact_from_microphone, record_flashes
 from flopshot.analysis.calibration import (
@@ -140,7 +141,10 @@ log = logging.getLogger(__name__)
 #: 0.11.0: a fit of 2 positions examines the other flash spacings; an ambiguous spacing gives
 #: no ball speed and the reason ``spacing`` (issue #415, settings 0.10.0).
 #: 0.12.0: detector 1.10.0, the ball images in the light of the club head (issue #327).
-ANALYSIS_VERSION = "0.12.0"
+#: 0.13.0: ``record_input`` gives the sound delay of the microphone from the session calibration
+#: (issue #335), for ``mic_difference_us`` only: the setting ``mic_hint`` is off (settings
+#: 0.11.0). The other values are those of 0.12.0.
+ANALYSIS_VERSION = "0.13.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -187,6 +191,30 @@ def _circle(c: object) -> Circle | None:
     return c if all(math.isfinite(v) for v in values) and values[2] > 0.0 else None
 
 
+def sound_delay_us(
+    camera_calibration: CameraCalibration | None,
+    session_calibration: SessionCalibration | None,
+) -> float | None:
+    """The sound delay from the ball to the microphone (us): ``distance_m`` of the session
+    calibration divided by the speed of sound (issue #335). ``None`` if no session calibration
+    applies (``applicable_session_calibration``: for example none, or the status ``"fail"``).
+
+    An approximation. ``distance_m`` is the distance from the optical centre of camera A to the
+    reference point of the fixture (vision-frames.md section 6.3), not from the microphone to the
+    ball. The microphone is on the board, 0.08 m from camera A, and the ball is above the
+    reference point. The calculated error is approximately 0.07 ms or less for the usual
+    placement and 0.11 ms or less in the full placement range (vision-design.md section 6.4).
+    This is less than ``AnalysisSettings.impact_sigma_us`` (0.3 ms).
+    """
+    # No warning here: ``analyse_record`` gives it, one time for each record.
+    session_cal = applicable_session_calibration(
+        camera_calibration, session_calibration, warn=False
+    )
+    if session_cal is None:
+        return None
+    return session_cal.distance_m / SPEED_OF_SOUND_M_S * 1e6
+
+
 def record_input(
     session: SessionData,
     record_dir: Path | None,
@@ -205,7 +233,8 @@ def record_input(
     task V6-T3): ``None`` if the record has no usable radar data (status not ``"ok"``, missing
     rows, no samples), else a ``RadarValues`` whose rejected values are ``None``. The toy
     signal of the simulated controller gives ``RadarValues()`` (all ``None``). The sound delay
-    is not known yet (task V5-T1): ``None``.
+    comes from the distance of the session calibration (``sound_delay_us``, issue #335):
+    ``None`` without a session calibration that applies.
     """
     cal = RecordCalibration()
     if calibration is not None and record_dir is not None:
@@ -220,6 +249,7 @@ def record_input(
         tee_zones=_tee_zones(session),
         settings=settings or AnalysisSettings(),
         radar=radar_input(record),
+        sound_delay_us=sound_delay_us(cal.camera_calibration, cal.session_calibration),
     )
 
 
@@ -734,10 +764,11 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
-    # Open item 8 (task V4-T5): a microphone time that is possibly late is not evidence of the
-    # launch time. The associate step and the fit do not get it; the club step keeps it for
-    # the comparison ``mic_difference_us``.
-    evidence = None if mic_possibly_late(record) else impact
+    # The microphone time is evidence only with the setting ``mic_hint`` (off by default, issue
+    # #335), and not if it is possibly late (open item 8, task V4-T5). Else the associate step
+    # and the fit do not get it. The club step always gets it for the comparison
+    # ``mic_difference_us``.
+    evidence = impact if settings.mic_hint and not mic_possibly_late(record) else None
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(

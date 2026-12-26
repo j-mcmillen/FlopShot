@@ -559,6 +559,37 @@ def test_the_calibration_none_can_be_selected_for_a_synthetic_session(session: P
     assert check_analysis_object(data) == []
 
 
+def test_the_command_reports_the_microphone_with_the_sound_delay_of_the_session_calibration(
+    session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #335: the club step gets ``mic_us`` minus the sound delay of the distance of the
+    session calibration (0.6 m), for the reported difference. With ``--calibration none`` it gets
+    no impact time. The associate step never gets one (the setting ``mic_hint`` is off)."""
+    seen: list[float | None] = []
+    evidence: list[float | None] = []
+    real, real_associate = pipeline_module.club, pipeline_module.associate
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["mic_impact_us"])
+        return real(*args, **kwargs)
+
+    def associate(*args: Any, **kwargs: Any) -> Any:
+        evidence.append(kwargs["impact_us"])
+        return real_associate(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline_module, "club", spy)
+    monkeypatch.setattr(pipeline_module, "associate", associate)
+    assert _run(session, "--records", "1") == cli.EXIT_OK
+    shot = json.loads((_records(session)[0] / names.SHOT_JSON).read_text(encoding="utf-8"))
+    mic_us = shot["controller_record"]["mic_us"]
+    assert seen == [pytest.approx(mic_us - 0.6 / 343.0 * 1e6, abs=0.01)]
+    times = read_analysis_file(_records(session)[0] / "analysis.json")["times"]
+    assert times["mic_difference_us"] == pytest.approx(times["impact_us"] - seen[0])
+    assert _run(session, "--records", "1", "--calibration", "none", "--force") == cli.EXIT_OK
+    assert seen[1:] == [None]
+    assert evidence == [None, None]
+
+
 def test_a_folder_that_is_not_a_session_is_refused(tmp_path: Path) -> None:
     assert cli.main([str(tmp_path)]) == cli.EXIT_SESSION
     with pytest.raises(SystemExit) as exc:

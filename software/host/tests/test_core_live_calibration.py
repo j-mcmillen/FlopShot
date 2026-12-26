@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from flopshot.analysis import pipeline
+from flopshot.analysis import cli, pipeline
 from flopshot.analysis.detect import ClassicDetector
 from flopshot.analysis.pipeline import analyse_record, record_input
 from flopshot.analysis.result import to_json
@@ -38,7 +38,7 @@ from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import list_records, read_session, read_shot
-from flopshot.storage.results import check_analysis_object
+from flopshot.storage.results import analysis_files, check_analysis_object, read_analysis_file
 from flopshot.synth.calibration import synthetic_camera_calibration, synthetic_session_calibration
 from flopshot.synth.camcal import exact_result
 from flopshot.synth.cli import full_swing_session
@@ -216,6 +216,43 @@ def test_a_session_calibration_between_two_shots_applies_to_the_second(world: Wo
     assert world.messages[0].text.startswith(f"Live analysis: {first.text} ")
     assert "no horizontal launch angle" in world.messages[0].text
     assert sc_id in world.messages[1].text and "record 2" in world.messages[1].text
+
+
+def test_the_live_analysis_and_the_tool_use_the_same_sound_delay(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #335: in a real session, the live analysis and ``flopshot-analyse`` get the sound
+    delay of the distance of the session calibration that applies. There is no delay without a
+    session calibration and with one of the status ``fail``."""
+    seen: list[float | None] = []
+    real = pipeline.impact_from_microphone
+
+    def spy(record: Any, sound_delay_us: float | None) -> Any:
+        seen.append(sound_delay_us)
+        return real(record, sound_delay_us)
+
+    monkeypatch.setattr(pipeline, "impact_from_microphone", spy)
+    _stored(world)
+    world.session_calibration(1, world.times[1] - timedelta(seconds=1))
+    world.session_calibration(2, world.times[2] - timedelta(seconds=1), status="fail")
+    distance_m = world.geometry.distance_m
+    expected = [None, pytest.approx(distance_m / 343.0 * 1e6, abs=0.01), None]
+    world.start()
+    live_times = [world.shot(n)[1]["times"] for n in (1, 2, 3)]
+    assert seen == expected
+    assert world.analysis is not None and world.analysis.close(30.0) == 0
+
+    seen.clear()
+    # --force: the result of the live analysis has the same versions.
+    assert cli.main([str(world.folder), "--calibration", "real", "--force"]) == cli.EXIT_OK
+    assert seen == expected
+    files = [analysis_files(record) for record in world.records]
+    assert [len(f) for f in files] == [2, 2, 2]
+    replay = [read_analysis_file(f[-1][1]) for f in files]
+    assert [r["origin"] for r in replay] == ["replay"] * 3
+    differences = [t["mic_difference_us"] for t in live_times]
+    assert [d is None for d in differences] == [True, False, True]
+    assert differences == [r["times"]["mic_difference_us"] for r in replay]
 
 
 def test_a_late_job_uses_the_calibration_of_the_time_of_its_shot(world: World) -> None:
