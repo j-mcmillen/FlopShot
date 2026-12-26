@@ -246,7 +246,7 @@ Record `ack`:
 | --- | --- | --- |
 | `t` | - | `"ack"` |
 | `req` | - | The request number |
-| `cmd` | - | The first word of the command |
+| `cmd` | - | The first word of the command. Empty if the request has no command or is too long (section 7.10). |
 | `ok` | - | `true` if the firmware did the command. `false` if it refused the command. |
 | `text` | - | The console answer, or the reason for the refusal, in words. Maximum 1000 characters. If the answer is longer, the firmware cuts it and adds `...`. |
 
@@ -287,8 +287,8 @@ Longest time to the `ack` record, when a slow dump holds the port (issue #429). 
 
 Examples:
 
-    @{"t":"ack","req":17,"cmd":"set","ok":true,"text":"flash_count = 4"}
-    @{"t":"ack","req":18,"cmd":"trig","ok":false,"text":"Refused: the sequencer is not in READY."}
+    @{"t":"ack","req":17,"cmd":"set","ok":true,"text":"flash_count          4            (1 to 16) flashes per shot\u000aThe value applies from the next shot."}
+    @{"t":"ack","req":18,"cmd":"trig","ok":false,"text":"Refused: The sequencer is IDLE. Type 'ready bench 60' or 'ready' first."}
 
 ### 7.2 Clock request
 
@@ -515,7 +515,7 @@ Requests (section 7.1):
 
 - The firmware does not echo a line that starts with `@`, and it shows no prompt after it. The answer of the command also goes to the console as text.
 - The number must come immediately after the `@`, and a space must follow it. A line that starts with `@` but has no correct number (1 to 999999) gives no `ack` record. The console shows the reason.
-- A request with no command, or with a command that the firmware does not know, gives an `ack` record with `ok` `false`.
+- A request with no command (`@9`) gives an `ack` record with `ok` `false`, an empty `cmd` and the text "Refused: The request has no command.". A command that the firmware does not know gives `ok` `false` and the text "Refused: The command 'x' is not known. Type 'help'.".
 - A request line longer than 127 characters gives an `ack` record with `ok` `false` and an empty `cmd`.
 - `cmd` has a maximum of 32 characters.
 - `text`: the firmware removes CR and the line breaks at the end. A line break in the text is `\u000a`. Other control characters become `?`. The text also stops at 3000 characters after the JSON escapes. If the firmware cuts the text, the text ends with `...`.

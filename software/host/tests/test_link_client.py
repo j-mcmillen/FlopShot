@@ -46,6 +46,7 @@ from flopshot.link.protocol import (
 )
 from flopshot.link.transport import TcpTransport, TransportError
 from flopshot.sim import ReplayServer, SimServer, controller
+from flopshot.sim import settings as cfg
 from flopshot.sim.controller import BOOT_START_US
 
 
@@ -108,8 +109,8 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
     all_held = threading.Event()
 
     def hold(kind: str, line: str) -> bool:
-        """Keep the ack of each ``get`` (the simulated controller does not send it now)."""
-        if kind != "ack" or '"cmd":"get"' not in line:
+        """Keep the ack of each ``set`` (the simulated controller does not send it now)."""
+        if kind != "ack" or '"cmd":"set"' not in line:
             return False
         held.append(line)
         if len(held) == len(names):
@@ -121,7 +122,7 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
 
     def worker(name: str) -> None:
         try:
-            reply = client.request(f"get {name}", timeout=BLOCK_S)
+            reply = client.request(f"set {name} {values[name]}", timeout=BLOCK_S)
             results[name] = (reply.text, reply.ack.req)
         except Exception as exc:
             errors.append(f"get {name}: {type(exc).__name__}: {exc}")
@@ -141,12 +142,13 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
     _join_all(threads, errors)
     assert errors == []
     assert sorted(results) == sorted(names)
-    # The number of each request, from the line that the controller received: "@<n> get <name>".
+    # The number of each request, from the line that the controller received:
+    # "@<n> set <name> <value>".
     lines = [line.split() for line in sim.controller.lines_received[first_line:]]
-    numbers = {w[2]: int(w[0].removeprefix("@")) for w in lines if w[1:2] == ["get"]}
+    numbers = {w[2]: int(w[0].removeprefix("@")) for w in lines if w[1:2] == ["set"]}
     assert len(set(numbers.values())) == 12  # all request numbers differ
     for name, (text, req) in results.items():
-        assert text.startswith(f"{name} = {values[name]} (")
+        assert text.startswith(cfg.SPEC_BY_NAME[name].table_line(values[name]))
         assert req == numbers[name]
 
 
@@ -175,7 +177,7 @@ def test_request_numbers_differ_while_acks_come_at_once(
             for i in range(count):
                 name = names[(first + i) % len(names)]
                 threading.current_thread().name = f"get {name} (thread {first}, request {i})"
-                reply = client.request(f"get {name}", timeout=BLOCK_S)
+                reply = client.request(f"set {name} {values[name]}", timeout=BLOCK_S)
                 replies.append((reply.ack.req, name, reply.text))
         except Exception as exc:
             errors.append(f"thread {first}, get {name}: {type(exc).__name__}: {exc}")
@@ -185,22 +187,22 @@ def test_request_numbers_differ_while_acks_come_at_once(
         t.start()
     _join_all(threads, errors)
     assert errors == []
-    # The requests, from the lines that the controller received: "@<n> get <name>".
+    # The requests, from the lines that the controller received: "@<n> set <name> <value>".
     lines = [line.split() for line in sim.controller.lines_received[first_line:]]
-    sent = [(int(w[0].removeprefix("@")), w[2]) for w in lines if w[1:2] == ["get"]]
+    sent = [(int(w[0].removeprefix("@")), w[2]) for w in lines if w[1:2] == ["set"]]
     assert len(sent) == len(names) * count
     numbers = [number for number, _ in sent]
     again = sorted({n for n in numbers if numbers.count(n) > 1})
     assert again == [], f"these request numbers were used more than one time: {again}"
     assert sorted((req, name) for req, name, _ in replies) == sorted(sent)
     for _, name, text in replies:
-        assert text.startswith(f"{name} = {values[name]} (")
+        assert text.startswith(cfg.SPEC_BY_NAME[name].table_line(values[name]))
 
 
 def test_refused_command_returns_ok_false(sim: SimServer, make_client: ClientFactory) -> None:
     client = make_client(sim)
     reply = client.request("trig")
-    assert reply.ok is False and reply.text == "Refused: the sequencer is not in READY."
+    assert reply.ok is False and reply.text.startswith("Refused: The sequencer is IDLE.")
     assert reply.ack.cmd == "trig" and reply.rtt_ns > 0
 
 

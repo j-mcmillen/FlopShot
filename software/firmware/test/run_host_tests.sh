@@ -2,7 +2,7 @@
 # FlopShot firmware: unit tests of the pure code on a computer (gcc, Linux or a POSIX shell with gcc).
 # Usage: sh software/firmware/test/run_host_tests.sh
 # The script compiles the pure files of main/ with test_host.c, runs the tests, and checks that every
-# worst-case record line is correct JSON (if python3 is installed).
+# record line is correct JSON (if python3 is installed).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 MAIN="$HERE/../main"
@@ -27,7 +27,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
     obj = json.loads(line[1:])
     assert isinstance(obj, dict) and "t" in obj
     n += 1
-print(f"JSON check: {n} worst-case lines are correct JSON objects")
+print(f"JSON check: {n} record lines are correct JSON objects")
 PY
 else
     echo "JSON check: skipped (no python3)"
