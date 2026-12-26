@@ -21,6 +21,8 @@ Rules:
 
 ### Changed
 
+- The app refuses a controller with a later protocol version than it knows, and tells the user to update the app. Before, it connected with no message (#429).
+- The app waits longer for the answer to a command that does not arm and does not stop the strobe (1.7 s for most of these commands, before 0.5 s), because the firmware can answer late during a slow missed-shot dump. For `stop` and the arm commands (`ready`) the app still waits 0.5 s, so that a lost `stop` goes again fast. Thus during a slow dump the app can send a second `stop`, or tell that the controller did not confirm the arm: then push R again. The time to find a controller that does not answer did not change (#429).
 - The simulated controller gives the same answers to the commands as the firmware (#429).
 
 ## [0.1.0] - not released yet

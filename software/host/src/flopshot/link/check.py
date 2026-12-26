@@ -489,6 +489,7 @@ def _client_checks(
         clock=clock,
         link_log=log,
         min_proto=1,
+        max_proto=None,  # report each firmware, also a later one than the app knows
         clock_interval_s=None,
         silent_after=None,
     )

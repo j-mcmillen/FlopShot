@@ -203,6 +203,7 @@ READ_BY_TESTS = {
     # ``test_firmware_contract.py`` compiles the host test of the firmware with these sources.
     "software/firmware/main/": (
         "test_firmware_contract.py",
+        "test_link_ack_time.py",
         "test_radarbench_cli.py",
         "test_radarbench_replay.py",
         "test_radarbench_report.py",

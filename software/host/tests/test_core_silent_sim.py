@@ -27,7 +27,7 @@ from flopshot.runner.simulate import SimSetup, make_sim_setup
 LINK = {
     "reconnect_s": 0.2,
     "clock_interval_s": 0.3,
-    "timeout_margin_s": 0.05,
+    "clock_timeout_s": 0.15,
     "hello_timeout_s": 0.2,
 }
 

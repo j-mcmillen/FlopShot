@@ -208,6 +208,8 @@ Optional fields of the camera settings of the OpenCV camera layer (also in `came
 | `focus_flag` | text | `"Auto"` or `"Manual"`: the flag of the UVC control Focus that the layer read back (`null`) |
 | `focus_stream` | true or false | `true`: `focus_flag` is the stream flag of the camera model (stream mode); `false`: the trigger flag (`null`) |
 
+The ranges of the controls (`ranges`, which the settings window shows) are not stored.
+
 ### 5.5 Radar data
 
 `radar.npy` is a NumPy array file (format version 1.0, see the NumPy documentation for `.npy`). Other languages can read it: the header is text, the data is a plain array.
@@ -217,6 +219,7 @@ Optional fields of the camera settings of the OpenCV camera layer (also in `came
 - The values are the 24-bit values of the converter: -8388608 to 8388607.
 - The time of row k is `first_us + k x 1000000 / fs`, in controller time.
 - Missing samples are 0, as in the controller record.
+- If `file` has a name and the file is not in the record folder, a reader reads the record without this data and tells the problem. A damaged file is an error of the record.
 
 Fields of `radar` in `shot.json`:
 
@@ -973,7 +976,7 @@ The `orphan_frame` event tells about each file.
 
 **Status: implemented (tasks V3-T5 and V3-T10, issues #79 and #133).** The storage package writes the calibration records; the app writes one for each session calibration, and the result of the fixture solver (below, "The result"). The firmware of the controller gives the source of the calibration frames:
 
-- **Firmware 0.8.0 or later (protocol version 6 or more, also a later version that the app does not know): the calibration frames are the frames of the command `calframes 8`** ([controller link](controller-link.md), section 11; [calibration fixture specification](calibration-fixture-spec.md), section 14.6). Nobody ran this command on a board (issue #132).
+- **Firmware 0.8.0 or later (protocol version 6 or more; the app refuses a protocol version that it does not know, [controller link](controller-link.md), section 7.8): the calibration frames are the frames of the command `calframes 8`** ([controller link](controller-link.md), section 11; [calibration fixture specification](calibration-fixture-spec.md), section 14.6). Nobody ran this command on a board (issue #132).
   - `trigger_us` of each frame is the controller time of its camera trigger (`camera_us` of the `calframe` record), and `trigger_utc` is the same time in UTC. `flash_us` has the times of its calibration flashes (empty if they did not occur). `frame_utc` is the time of the frame, as in section 5.4. If the `calframe` record of a frame did not come, the frame has the status `"missing"` and no times.
   - `link.txt` has the `cal` and `calframe` lines of the command, and the `watch` and `state` lines from 1 s before the start of the session calibration to the end of the frames. It also has the last `watch` `start` line before them.
   - `settings.controller` has all the controller settings of the session at that time. The calibration flashes have the settings `cal_flash_count`, `cal_flash_width_us` and `cal_flash_period_us`.
@@ -1132,7 +1135,7 @@ The user reports a missed shot when the controller did not see a shot. The app g
 | `missed.json` | The record (fields below) | No |
 | `labels.json` | As in section 5.2 | Yes |
 | `radar.npy` | The radar data of the dump. The same format as section 5.5. Approximately 3.8 MB for 10 s. | No |
-| `detector.npy` | The detector values: 32-bit floating point (`<f4`), one value for each 5 ms block | No |
+| `detector.npy` | The detector values: 32-bit floating point (`<f4`), one value for each 5 ms block. If the file is missing or damaged: as in section 5.5. | No |
 | `link.txt` | The controller lines of the dump, without change. With controller protocol version 3 or later, this includes the `dump_gated` record: the triggers that the ball gate blocked in the window. | No |
 
 A missed-shot record has no images. The cameras did not get a trigger.
