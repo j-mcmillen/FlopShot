@@ -21,7 +21,7 @@ runs:
         state="$(uv run python tests/render_cache.py key | tr -d '\r')"
         echo "state=$state" >> "$GITHUB_OUTPUT"
     - name: Restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: software/host/.render-cache
         key: render-${{ runner.os }}-${{ steps.state.outputs.state }}-joined-${{ github.run_id }}-${{ github.run_attempt }}
