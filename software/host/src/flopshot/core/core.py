@@ -86,8 +86,10 @@ from flopshot.core.missed import OpenDump
 from flopshot.core.ogs_device import DeviceTracker
 from flopshot.core.referencing import OUTPUT_OFF_TEXT, ReferenceManager
 from flopshot.core.safety import Requester, SafeLink
+from flopshot.core.settings_rules import next_setting, plan_settings, same_value
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
+from flopshot.core.tee_fw import TEE_ACK_S
 from flopshot.link.client import (
     ClockMeasured,
     ControllerRestart,
@@ -219,6 +221,19 @@ RELEASE_ARMED_TEXT = (
     "update again."
 )
 TAKE_BACK_TEXT = "The app connects to the controller again."
+#: ``ApplySettings`` (issue #427): a group of settings goes only while the strobe is not armed.
+APPLY_ARMED_TEXT = (
+    "The strobe is armed, or an arm command is on its way. Push Stop, then apply the settings "
+    "again."
+)
+APPLY_UNCONFIRMED_TEXT = (
+    "The controller did not confirm its arm state yet. Wait, then apply the settings again."
+)
+POSSIBLY_TAKEN_TEXT = "The controller possibly took the value."
+APPLY_RESTART_TEXT = (
+    "The controller restarted while the app sent the settings: it lost the new values. The app "
+    "sends the earlier values of the session again. Compare, then apply the settings again."
+)
 #: A settings command while the port is released: nothing goes to the controller.
 RELEASED_SETTINGS_TEXT = (
     "Not sent: the controller port is released for the firmware update. Change the settings "
@@ -363,9 +378,9 @@ class Core:
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
         self._stale_warned = False
-        # Design 7.2 step 4 after a failed first try: the settings to send at the next clock
-        # measurement or handshake (one more try).
-        self._restore_retry: dict[str, Any] | None = None
+        # Design 7.2 step 4 after a failed first try: send the session settings at the next
+        # clock measurement or handshake (one more try).
+        self._restore_retry = False
 
         # Disk
         self.disk_level: DiskLevel | None = None
@@ -1335,7 +1350,7 @@ class Core:
         # 1. Not armed: the controller is disarmed after a restart.
         self.arm.on_restart()
         self.tee.on_restart()
-        self._restore_retry = None
+        self._restore_retry = False
         # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
         if self.dumps.active:
@@ -1350,7 +1365,7 @@ class Core:
         self._jsonl("controller", "restart", self.boot, dict(item.hello.raw))
         # 4. The settings again, and the session settings back if they differ.
         if self.session_settings is not None:
-            self._submit_restore(dict(self.session_settings), attempt=1)
+            self._submit_restore(attempt=1)
         else:
             self._link_job("get_initial", "get")
         self.calibration.on_controller()
@@ -1393,6 +1408,8 @@ class Core:
             self._on_settings_read(done)
         elif tag == "settings_change":
             self._on_setting_changed(done)
+        elif tag == "settings_apply":
+            self._on_settings_applied(done)
         elif tag == "dump":
             self.dumps.on_request_done(done.result, done.error)
         elif tag == "get_initial":
@@ -1445,27 +1462,32 @@ class Core:
                 "of the settings window.",
             )
 
-    def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
-        # The tee watcher settings are not restored: the tee watcher sends them in IDLE and
-        # before each arm, in the order of the rate rule (contract section 3).
-        wanted = {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
+    def _restore_values(self) -> dict[str, Any]:
+        """The session values that a restore sends now (core thread and link job thread).
+
+        The tee watcher settings are not restored: the tee watcher sends them in IDLE and
+        before each arm, in the order of the rate rule (contract section 3)."""
+        wanted = dict(self.session_settings or {})
+        return {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
+
+    def _submit_restore(self, attempt: int) -> None:
         link = self._link
         if link is not None:
+            # The values of the time when the job runs: a change can be in the queue before it.
             self._link_jobs.submit(
-                "restore", lambda: restore_settings(link, wanted), wanted=wanted, attempt=attempt
+                "restore", lambda: restore_settings(link, self._restore_values()), attempt=attempt
             )
 
     def _retry_restore(self) -> None:
         """Design 7.2 step 4, second try: at the next clock measurement or handshake."""
-        wanted, self._restore_retry = self._restore_retry, None
-        if wanted is not None:
-            self._submit_restore(wanted, attempt=2)
+        if self._restore_retry:
+            self._restore_retry = False
+            self._submit_restore(attempt=2)
 
     def _on_restore(self, done: JobDone) -> None:
         if done.error is not None:
-            wanted = done.data.get("wanted")
-            if done.data.get("attempt") == 1 and isinstance(wanted, dict):
-                self._restore_retry = wanted
+            if done.data.get("attempt") == 1:
+                self._restore_retry = True
                 self.warn(
                     "controller",
                     f"the session settings were not sent again: {done.error}. The app tries "
@@ -1482,7 +1504,12 @@ class Core:
                 self.info("controller", f"setting {name}: {old} -> {new} (session value)")
             else:
                 self.error("controller", f"setting {name} not set again to {new}: {text}")
+        self._emit_settings(result.after, result.ranges, "")
         self.controls.check_exposures()
+        if result.wanted != self._restore_values():
+            # The job of a change ended just before this job, and the core got its result
+            # after this job read the session values: send the new values.
+            self._submit_restore(attempt=int(done.data.get("attempt", 1)))
 
     # ================================================================== cameras and frames
 
@@ -2050,10 +2077,12 @@ class Core:
                 self._write_arm_time()
         elif isinstance(c, cmd.SetPreview):
             self._set_preview(bool(c.open))
+        elif isinstance(c, cmd.ApplySettings):
+            self._apply_settings(dict(c.values))
         elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
             self.warn("controller", RELEASED_SETTINGS_TEXT)
         elif isinstance(c, cmd.ReadSettings):
-            self._link_job("settings_read", "get")
+            self._link_job("settings_read", "get", request=c.request)
         elif isinstance(c, cmd.ChangeSetting):
             self._change_setting(c.name, c.value)
         elif isinstance(c, cmd.SetCameraControls):
@@ -2350,7 +2379,7 @@ class Core:
         self.controller_settings = dict(reply.ack.settings)
         if self.session_settings is None:
             self.session_settings = dict(reply.ack.settings)
-        self._emit_settings(reply, "")
+        self._emit_reply(reply, "", int(done.data.get("request", 0)))
         self.arm.publish()
         self.controls.check_exposures()
 
@@ -2396,9 +2425,79 @@ class Core:
             self.warn("controller", f"the settings were not read after 'set': {why}")
             self.controls.check_exposures()
             return
-        self._emit_settings(get, set_reply.text if set_reply is not None else "")
+        self._emit_reply(get, set_reply.text if set_reply is not None else "")
         self.arm.publish()  # auto_limit_s can change auto_end_ns
         self.controls.check_exposures()
+
+    def _not_idle_text(self) -> str:
+        """Why the strobe is possibly armed (empty: it is not armed, and no arm command waits).
+        The same conditions as for the tee watcher settings in IDLE (core/tee.py). Only reads:
+        the job of ``ApplySettings`` also calls it, from its thread."""
+        arm = self.arm
+        if arm.armed or arm.arm_jobs_out:
+            return APPLY_ARMED_TEXT
+        if arm.start_unknown or arm.stop_pending:
+            return APPLY_UNCONFIRMED_TEXT
+        return ""
+
+    def _apply_settings(self, values: dict[str, Any]) -> None:
+        """``ApplySettings``: only while the strobe is not armed. One ``SettingsApplied``."""
+        link = self._link
+        reason = ""
+        if self.link_released:
+            reason = RELEASED_SETTINGS_TEXT
+        elif link is None or not self.link_ready:
+            reason = "The controller is not connected."
+        elif text := self._not_idle_text():
+            reason = text
+        if reason or link is None:
+            self._emit_applied(reason, _not_sent(values, reason))
+            return
+
+        boot = self.boot
+
+        def cancel() -> str:
+            if self.ending:
+                return "The session ends."
+            return APPLY_RESTART_TEXT if self.boot != boot else self._not_idle_text()
+
+        lock = self.tee.firmware_lock
+        self._link_jobs.submit(
+            "settings_apply",
+            lambda: apply_settings(link, values, cancel, lock),
+            values=values,
+            boot=boot,
+        )
+
+    def _on_settings_applied(self, done: JobDone) -> None:
+        if done.error is not None or not isinstance(done.result, ApplyResult):
+            reason = f"The settings were not changed: {done.error}"
+            self._emit_applied(reason, _not_sent(done.data.get("values") or {}, reason))
+            return
+        result: ApplyResult = done.result
+        if done.data.get("boot") != self.boot:
+            # The link gives the restart before the answers that come after it. Thus the core
+            # knows here each restart before the last answer, also one that ``cancel`` missed.
+            result = _after_restart(result)
+        else:
+            self.controller_settings = result.after
+        for outcome in result.outcomes:
+            old, new = result.before.get(outcome.name), result.after.get(outcome.name)
+            if outcome.state == "set" and old != new:
+                self._session_setting(outcome.name, new, old)
+        if result.get_reply is None:
+            self.warn("controller", f"the settings were not read after 'set': {result.get_error}")
+        else:
+            self._emit_reply(result.get_reply, "")
+        self._emit_applied(result.stopped, result.outcomes, result.known)
+        self.arm.publish()  # auto_limit_s can change auto_end_ns
+        self.controls.check_exposures()
+
+    def _emit_applied(
+        self, text: str, outcomes: tuple[out.SettingOutcome, ...], values_known: bool = True
+    ) -> None:
+        ok = not text and all(o.state == "set" for o in outcomes)
+        self.emit(out.SettingsApplied(self.clock.now_ns(), ok, text, outcomes, values_known))
 
     def _session_setting(self, name: str, new: object, old: object) -> None:
         """A controller setting of the session changed: design 7.2 step 4 restores it."""
@@ -2407,15 +2506,14 @@ class Core:
         self.session_settings[name] = new
         self._jsonl("settings", "controller", name, old, new)
 
-    def _emit_settings(self, reply: Reply, text: str) -> None:
-        self.emit(
-            out.ControllerSettings(
-                self.clock.now_ns(),
-                dict(reply.ack.settings or {}),
-                setting_ranges(reply.ack.ranges),
-                text,
-            )
-        )
+    def _emit_reply(self, reply: Reply, text: str, request: int = 0) -> None:
+        self._emit_settings(reply.ack.settings or {}, reply.ack.ranges, text, request)
+
+    def _emit_settings(
+        self, values: dict[str, Any], ranges: dict[str, Any] | None, text: str, request: int = 0
+    ) -> None:
+        now = self.clock.now_ns()
+        self.emit(out.ControllerSettings(now, dict(values), setting_ranges(ranges), text, request))
 
     def _surely_not_armed(self) -> bool:
         """The app does not show an arm or a doubt, and no arm command and no ``stop`` is in the
@@ -2725,6 +2823,8 @@ class RestoreResult:
     before: dict[str, Any]
     after: dict[str, Any]
     changes: list[tuple[str, Any, Any, bool, str]]  # name, old, new, ok, text
+    wanted: dict[str, Any]
+    ranges: dict[str, Any] | None
 
 
 def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
@@ -2745,7 +2845,7 @@ def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
         changes.append((name, before.get(name), value, set_reply.ok, set_reply.text))
         if set_reply.ok:
             after[name] = value
-    return RestoreResult(before, after, changes)
+    return RestoreResult(before, after, changes, wanted, reply.ack.ranges)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2772,6 +2872,118 @@ def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
         return SettingChange(set_reply, link.request("get"), None, set_error)
     except LinkError as exc:
         return SettingChange(set_reply, None, str(exc), set_error)
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyResult:
+    """``stopped``: why the job did not send all the values (else empty). ``get_reply``: the
+    last ``get``, or None (``get_error``)."""
+
+    before: dict[str, Any]
+    after: dict[str, Any]
+    outcomes: tuple[out.SettingOutcome, ...]
+    stopped: str = ""
+    get_reply: Reply | None = None
+    get_error: str = ""
+    restarted: bool = False
+
+    @property
+    def known(self) -> bool:
+        """The app knows the values that the controller has after the job."""
+        return self.get_reply is not None and not self.restarted
+
+
+def _after_restart(result: ApplyResult) -> ApplyResult:
+    """The controller restarted during the job. Only a value that the app never sent because of
+    its own problem keeps its result; the app does not know the others."""
+    outcomes = tuple(
+        o
+        if o.state == "not_sent" and o.text != result.stopped
+        else out.SettingOutcome(o.name, o.value, "not_known", APPLY_RESTART_TEXT)
+        for o in result.outcomes
+    )
+    return dataclasses.replace(
+        result, outcomes=outcomes, stopped=APPLY_RESTART_TEXT, restarted=True
+    )
+
+
+def _not_sent(values: dict[str, Any], reason: str) -> tuple[out.SettingOutcome, ...]:
+    return tuple(out.SettingOutcome(n, v, "not_sent", reason) for n, v in values.items())
+
+
+def apply_settings(
+    link: SafeLink, wanted: dict[str, Any], cancel: Callable[[], str], lock: threading.Lock
+) -> ApplyResult:
+    """``get``, the ``set`` commands of the values that differ and are permitted, then ``get``
+    (``ApplySettings``, issue #427). Link job thread. Only ``get`` and ``set`` go.
+
+    ``cancel`` gives the reason to stop, or an empty text. It is examined before each ``set``,
+    with ``lock``. What the lock covers: ``Ready`` from IDLE with protocol 3 or later. That arm
+    job takes the same lock for the tee watcher settings before its arm command, thus no
+    ``set`` of this job goes after that arm command. The lock does not cover a bench arm or an
+    arm with protocol 2: these jobs do not take it. For them there is only the check before
+    each ``set``, and at most one ``set`` can go after the arm command.
+    """
+    reply = link.request("get")
+    if not reply.ok or reply.ack.settings is None:
+        raise LinkError(f"'get' gave no settings: {reply.text}")
+    before = dict(reply.ack.settings)
+    after = dict(before)
+    plan = plan_settings(before, setting_ranges(reply.ack.ranges), wanted)
+    results: dict[str, tuple[out.SettingState, str]] = {
+        name: ("not_sent", problem) for name, problem in plan.problems.items()
+    }
+    left = dict(plan.send)
+    stopped = ""
+    unknown: str | None = None  # the setting without an answer to its ``set``
+    while left:
+        name = next_setting(after, left)
+        value = left.pop(name)
+        text = setting_text(value)
+        if not stopped:
+            with lock:
+                stopped = cancel()
+                if not stopped and text is not None:
+                    try:
+                        answer = link.request(f"set {name} {text}", TEE_ACK_S)
+                    except LinkError as exc:
+                        stopped = f"No answer to 'set {name} {text}': {exc}"
+                        unknown = name
+                        continue
+        if stopped or text is None:
+            results[name] = ("not_sent", stopped or f"the value {value!r} is not valid")
+        elif answer.ok:
+            after[name] = value
+            results[name] = ("set", "")
+        else:
+            results[name] = ("refused", answer.text)
+    get_reply: Reply | None = None
+    get_error = ""
+    try:
+        get_reply = link.request("get")
+        if get_reply.ok and get_reply.ack.settings is not None:
+            after = dict(get_reply.ack.settings)
+        else:
+            get_reply, get_error = None, get_reply.text
+    except LinkError as exc:
+        get_error = str(exc)
+    if unknown is not None:
+        if get_reply is None:
+            results[unknown] = ("not_known", f"{stopped}. {POSSIBLY_TAKEN_TEXT}")
+        elif same_value(after.get(unknown), wanted[unknown]):
+            results[unknown] = ("set", "")
+        else:
+            results[unknown] = ("refused", stopped)
+    for name, (state, _text) in list(results.items()):
+        if state == "set" and not same_value(after.get(name), wanted[name]):
+            results[name] = ("refused", f"the controller has {after.get(name)} after 'set'")
+    outcomes = tuple(
+        out.SettingOutcome(n, v, *results.get(n, ("set", "")))  # no result: it had the value
+        for n, v in wanted.items()
+    )
+    if all(o.state == "set" for o in outcomes):
+        stopped = ""  # the last 'set' had no answer, but the controller has its value
+    return ApplyResult(before, after, outcomes, stopped, get_reply, get_error)
 
 
 _SETTING_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")

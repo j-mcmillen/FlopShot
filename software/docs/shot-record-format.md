@@ -208,6 +208,8 @@ Optional fields of the camera settings of the OpenCV camera layer (also in `came
 | `focus_flag` | text | `"Auto"` or `"Manual"`: the flag of the UVC control Focus that the layer read back (`null`) |
 | `focus_stream` | true or false | `true`: `focus_flag` is the stream flag of the camera model (stream mode); `false`: the trigger flag (`null`) |
 
+The ranges of the controls (`ranges`, which the settings window shows) are not stored.
+
 ### 5.5 Radar data
 
 `radar.npy` is a NumPy array file (format version 1.0, see the NumPy documentation for `.npy`). Other languages can read it: the header is text, the data is a plain array.
@@ -217,6 +219,7 @@ Optional fields of the camera settings of the OpenCV camera layer (also in `came
 - The values are the 24-bit values of the converter: -8388608 to 8388607.
 - The time of row k is `first_us + k x 1000000 / fs`, in controller time.
 - Missing samples are 0, as in the controller record.
+- If `file` has a name and the file is not in the record folder, a reader reads the record without this data and tells the problem. A damaged file is an error of the record.
 
 Fields of `radar` in `shot.json`:
 
@@ -1132,7 +1135,7 @@ The user reports a missed shot when the controller did not see a shot. The app g
 | `missed.json` | The record (fields below) | No |
 | `labels.json` | As in section 5.2 | Yes |
 | `radar.npy` | The radar data of the dump. The same format as section 5.5. Approximately 3.8 MB for 10 s. | No |
-| `detector.npy` | The detector values: 32-bit floating point (`<f4`), one value for each 5 ms block | No |
+| `detector.npy` | The detector values: 32-bit floating point (`<f4`), one value for each 5 ms block. If the file is missing or damaged: as in section 5.5. | No |
 | `link.txt` | The controller lines of the dump, without change. With controller protocol version 3 or later, this includes the `dump_gated` record: the triggers that the ball gate blocked in the window. | No |
 
 A missed-shot record has no images. The cameras did not get a trigger.
