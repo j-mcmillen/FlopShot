@@ -9,8 +9,9 @@ Five parts:
   truth of each of the two. An error that is large with the first and small with the second is
   not a wrong orientation: the flash number is wrong, and the error is the rotation of the ball
   between the two flashes. For each shot also the same analysis with the sound delay of the
-  microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth: the benchmark
-  gives none), because the associate step then knows the impact time; the errors of the other
+  microphone (``AnalysisInput.sound_delay_us``, the exact value from the truth) as evidence (the
+  setting ``mic_hint``; the first analysis has the default settings, thus it does not use the
+  microphone), because the associate step then knows the impact time; the errors of the other
   values (ball speed, launch angles, launch time) with and without it; and the prototype of a
   check of the symmetric orientations (below). ``known_records`` renders the cases of issue
   #305 that are not in the sets of the part ``full``.
@@ -63,7 +64,13 @@ from flopshot.analysis import analyse_record, pipeline, record_input, spin
 from flopshot.analysis import orientation as ori
 from flopshot.analysis.pattern import load_pattern
 from flopshot.analysis.spinmodel import model_spin
-from flopshot.analysis.types import Association, BallImage, BallObservation, Flash
+from flopshot.analysis.types import (
+    AnalysisInput,
+    Association,
+    BallImage,
+    BallObservation,
+    Flash,
+)
 from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
@@ -338,7 +345,9 @@ def run_record(task: tuple[str, int]) -> tuple[list[dict[str, Any]], dict[str, A
         t_analysis = time.perf_counter() - t0
     truth = json.loads((Path(ref.path) / "truth.json").read_text(encoding="utf-8"))
     delay = float((record.controller_record or {})["mic_us"]) - impact_us(truth)
-    heard = analyse_record(dataclasses.replace(inp, sound_delay_us=delay))
+    # The analysis uses the microphone time only with the setting ``mic_hint`` (issue #335).
+    hint = dataclasses.replace(inp.settings, mic_hint=True)
+    heard = analyse_record(dataclasses.replace(inp, sound_delay_us=delay, settings=hint))
     profile, name, distance = _place(folder)
     head = {"profile": profile, "set": name, "distance_m": distance, "record": int(ref.number)}
     true_r = {
@@ -497,6 +506,21 @@ DELAY_COLUMNS = (
 )
 
 
+def with_delay_error(inp: AnalysisInput, delay_us: float, error_us: float | None) -> AnalysisInput:
+    """The input of a row of the part ``delay``: the microphone is evidence (``mic_hint``), with
+    the true sound delay ``delay_us`` and the error ``error_us`` of the delay (``None``: no
+    delay). The error is on ``mic_us``, with the opposite sign: the impact time is the same as
+    with the delay ``delay_us + error_us``. That sum can be negative (the true delay is 1.5 ms at
+    0.5 m), and the analysis then uses no microphone time."""
+    settings = dataclasses.replace(inp.settings, mic_hint=True)
+    if error_us is None:
+        return dataclasses.replace(inp, sound_delay_us=None, settings=settings)
+    rec = dict(inp.record.controller_record or {})
+    rec["mic_us"] = float(rec["mic_us"]) - error_us
+    record = dataclasses.replace(inp.record, controller_record=rec)
+    return dataclasses.replace(inp, record=record, sound_delay_us=delay_us, settings=settings)
+
+
 def run_delay_one(task: tuple[str, int, tuple[float | None, ...]]) -> list[dict[str, Any]]:
     """The rows (one for each error of the sound delay) of one record. The detector runs one
     time: it does not use the sound delay. ``orient_err_*``: the orientation error of each image
@@ -522,8 +546,7 @@ def run_delay_one(task: tuple[str, int, tuple[float | None, ...]]) -> list[dict[
     rows = []
     with mock.patch.object(pipeline, "detect_frames", detect):
         for error in task[2]:
-            given = None if error is None else delay + error
-            res = analyse_record(dataclasses.replace(inp, sound_delay_us=given))
+            res = analyse_record(with_delay_error(inp, delay, error))
             a = res.association
             orient = {(im[0], im[1]): im[3] for im in spin_images(res)}
             compared = compare_images(

@@ -74,7 +74,12 @@ from flopshot.synth.objects.club import CLUB_SHAPES, ClubHead
 from flopshot.synth.objects.marked import DOT_DIRECTIONS
 from flopshot.synth.objects.shapes import rotation
 from flopshot.synth.render import union_rects
-from flopshot.synth.session import SessionSpec, strobe_latency_us, write_session
+from flopshot.synth.session import (
+    SessionSpec,
+    record_mic_distance_m,
+    strobe_latency_us,
+    write_session,
+)
 from flopshot.synth.sets.manifest import platform_key
 from flopshot.synth.sets.profiles import PROFILES, unit
 from flopshot.synth.shot import build_scene, shot_truth
@@ -559,10 +564,34 @@ def test_the_controller_hears_the_impact(tmp_path: Path) -> None:
     spec = SessionSpec(rig, g, [rec], seed=3)
     written = write_session(spec, tmp_path)
     data = json.loads((written.records[0].path / "shot.json").read_text(encoding="utf-8"))
-    delay = round(spec.mic_distance_m / 343.0 * 1_000_000)
+    # The microphone on the board of the unit (issue #335): 43.7 mm from the centre of the
+    # baseline (0.10 m) toward camera A, 24.1 mm below it and 8.2 mm behind it.
+    mic_unit_m = np.array([0.05 - 0.0437, 0.0241, -0.0082])
+    ball_unit_m = g.R_unit_fixture @ np.array(rec.shot.ball_fixture_m) + g.t_unit_fixture
+    delay = round(float(np.linalg.norm(ball_unit_m - mic_unit_m)) / 343.0 * 1_000_000)
     assert data["controller_record"]["mic_us"] == round(rec.shot.impact_us) + delay
     truth = read_truth(written.records[0].path)
     assert truth["times"]["impact_us"] == pytest.approx(rec.shot.impact_us)
+    # A given distance of the microphone is used as it is.
+    written = write_session(dataclasses.replace(spec, mic_distance_m=1.0), tmp_path / "given")
+    data = json.loads((written.records[0].path / "shot.json").read_text(encoding="utf-8"))
+    assert data["controller_record"]["mic_us"] == round(rec.shot.impact_us) + 2915
+
+
+@pytest.mark.parametrize("profile", ["default", "study", "measured"])
+@pytest.mark.parametrize("distance_m", [0.5, 0.7])
+def test_the_microphone_of_a_set_is_on_the_unit(profile: str, distance_m: float) -> None:
+    """Issue #335: the sound delay of the sets agrees with the delay of the session calibration
+    (``distance_m`` / 343 m/s) with the error of the real unit, not exactly and not 1.0 m."""
+    from flopshot.synth.sets.build import jobs
+
+    for name, limit_us in (("full-driver", 75.0), ("club-cover", 110.0)):
+        (job,) = jobs(sets=[name], profiles=[profile], distances=[distance_m], size="ci")
+        spec = job.spec()
+        for rec in spec.items:
+            real_us = record_mic_distance_m(spec, rec) / 343.0 * 1e6
+            error_us = real_us - spec.geometry.distance_m / 343.0 * 1e6
+            assert 1.0 < abs(error_us) < limit_us, name
 
 
 #: SHA-256 of the two 8-bit frames of scenes without a club, taken on the base commit of issue

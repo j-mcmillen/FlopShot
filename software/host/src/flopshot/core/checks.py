@@ -18,11 +18,11 @@ from typing import Any, Literal, TypedDict, TypeGuard
 
 import numpy as np
 
+from flopshot.acoustics import SPEED_OF_SOUND_M_S
 from flopshot.core.ballfind import BALL_MAX_POSITIONS, decode_image, find_balls
 from flopshot.storage.fields import FLASH_KEY
 
 CHECKS_VERSION = 1
-SPEED_OF_SOUND_M_S = 343.0
 
 FrameStatus = Literal["ok", "missing", "error"]
 RadarStatus = Literal["ok", "incomplete", "none"]

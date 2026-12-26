@@ -88,6 +88,7 @@ from flopshot.storage.model import SYNTHETIC_FIELD, AppInfo, CameraDevice, Sessi
 from flopshot.storage.names import PNG_GRAY8, SHOT, TRUTH_JSON, record_path
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
+from flopshot.synth.arrangement import microphone_position
 from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
@@ -192,6 +193,11 @@ class SessionSpec:
     - ``session_id``: None gives a UUID from ``seed``.
     - ``controller_settings``: changes of the controller settings (sim defaults otherwise).
       The flash settings come from the pattern of each record.
+    - ``mic_distance_m``: the distance from the ball to the microphone. None: calculated for
+      each record from the ball at rest to the microphone on the board of the unit
+      (``arrangement.microphone_position``). The check ``detection_before_impact`` then uses
+      the default setting of the app (``MIC_DISTANCE_M``), as a session of the app. A number:
+      the distance of all the records, and the setting of the check.
     - ``set_name``: the name of the shot set of the session (task V2-T4). It goes into ``set``
       of the synthetic mark (shot record format section 6.1). None: no ``set``.
     """
@@ -212,7 +218,7 @@ class SessionSpec:
         default_factory=lambda: dict(DEFAULT_FRAME_DELAY_MS)
     )
     proto: int = SESSION_PROTO
-    mic_distance_m: float = MIC_DISTANCE_M
+    mic_distance_m: float | None = None
     set_name: str | None = None
 
 
@@ -372,6 +378,17 @@ def _apply_offsets(record: dict[str, Any], pattern: FlashPattern) -> None:
             sh["open_us"] <= f and f + pattern.width_us <= sh["close_us"] for f in flash_us
         )
     record["flags"]["flashes_in_exposure"] = inside
+
+
+def record_mic_distance_m(spec: SessionSpec, rec: RecordSpec) -> float:
+    """The distance from the ball to the microphone for a record: ``SessionSpec.mic_distance_m``,
+    or (None) from the ball at rest to the microphone on the board of the unit. Thus the sound
+    delay of a record is not exactly that of the distance of the session calibration (camera A to
+    the reference point): it has the error of the real unit (vision-design.md section 6.4)."""
+    if spec.mic_distance_m is not None:
+        return spec.mic_distance_m
+    ball = rec.shot.p0_unit_m(rec.geometry or spec.geometry)
+    return float(np.linalg.norm(ball - microphone_position(spec.rig)))
 
 
 def controller_lines(
@@ -777,7 +794,7 @@ class _Writer:
             settings=self.settings,
             radar=self.radar,
             proto=spec.proto,
-            mic_distance_m=spec.mic_distance_m,
+            mic_distance_m=record_mic_distance_m(spec, rec),
         )
         if trigger_us <= self.last_us:
             raise ValueError(
@@ -840,7 +857,7 @@ class _Writer:
             relation=times.relation(self.boot_id),
             cameras=cams,  # type: ignore[arg-type]
             created_ns=created_ns,
-            mic_distance_m=spec.mic_distance_m,
+            mic_distance_m=(MIC_DISTANCE_M if spec.mic_distance_m is None else spec.mic_distance_m),
         )
         if problems:
             raise AssertionError(f"record {number}: problems in the synthetic data: {problems}")
@@ -936,6 +953,7 @@ __all__ = [
     "SynthSession",
     "controller_lines",
     "item_seed",
+    "record_mic_distance_m",
     "record_seed",
     "render_tasks",
     "strobe_latency_us",

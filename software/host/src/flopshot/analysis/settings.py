@@ -32,8 +32,9 @@ from dataclasses import dataclass
 #: issue #231): ``rival_check_max`` and ``rival_agreement_part``. 0.9.0: ``spin_flashes_min``,
 #: the value of the flag ``spin_few_flashes`` (section 10.1, issue #307). 0.10.0:
 #: ``spacing_speed_tolerance``, the value of the examination of the other flash spacings of a
-#: fit of 2 positions (section 8.4, issue #415).
-SETTINGS_VERSION = "0.10.0"
+#: fit of 2 positions (section 8.4, issue #415). 0.11.0: ``mic_hint``, off (section 8.4, issue
+#: #335).
+SETTINGS_VERSION = "0.11.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +133,12 @@ class AnalysisSettings:
     #: Step 5: two assignments with this difference of the score or less are almost equal
     #: (``ambiguous``).
     ambiguity_score: float = 1.0
+    #: The impact time of the microphone is evidence: the associate step (step 5) and the fit
+    #: (``FitChecks.mic_launch_z``, section 8.4) get it. False: they do not get it, thus the
+    #: microphone changes no value, status, flag or reason; the result only reports
+    #: ``mic_difference_us``. It stays False until real shots show that ``mic_us`` is correct
+    #: (issues #122 and #221); studies on synthetic shots can set it.
+    mic_hint: bool = False
     #: Step 5: the impact time of the microphone gives the launch time: impact time + this
     #: value (us). The fit uses the same value for ``FitChecks.mic_launch_difference_us``. The
     #: time from the impact to the launch is ``T e / (1 + e)``: 181 to 206 us for the contact

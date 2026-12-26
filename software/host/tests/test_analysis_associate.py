@@ -1015,7 +1015,8 @@ def test_the_analysis_input_has_the_defaults_of_section_6_4():
 
 def test_the_settings_have_the_benchmark_fields():
     s = AnalysisSettings()
-    assert SETTINGS_VERSION == "0.10.0"
+    assert SETTINGS_VERSION == "0.11.0"
+    assert s.mic_hint is False  # until the check with real shots (issues #122 and #221)
     assert s.centre_sigma_floor_px > 0.0
     assert s.ambiguity_score > s.first_missing_penalty
     # A missed image and one more flash at rest are equally probable: equal penalties, thus
