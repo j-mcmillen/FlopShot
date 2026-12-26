@@ -202,22 +202,26 @@ class CalibrationProvider(Protocol):
 def applicable_session_calibration(
     camera_calibration: CameraCalibration | None,
     session_calibration: SessionCalibration | None,
+    *,
+    warn: bool = True,
 ) -> SessionCalibration | None:
     """The session calibration that applies (section 11.1), of the one that the provider gave:
     none with the status ``"fail"``, and none that used a different camera calibration (a
-    warning in the log)."""
+    warning in the log, not with ``warn`` False)."""
     if session_calibration is None or session_calibration.status == "fail":
         return None
     if (
         camera_calibration is not None
         and session_calibration.calibration_id != camera_calibration.calibration_id
     ):
-        log.warning(
-            "the session calibration %s used the camera calibration %s, not %s: it does not apply",
-            session_calibration.session_calibration_id,
-            session_calibration.calibration_id,
-            camera_calibration.calibration_id,
-        )
+        if warn:
+            log.warning(
+                "the session calibration %s used the camera calibration %s, not %s: it does not "
+                "apply",
+                session_calibration.session_calibration_id,
+                session_calibration.calibration_id,
+                camera_calibration.calibration_id,
+            )
         return None
     return session_calibration
 

@@ -12,6 +12,10 @@ import numpy as np
 import pytest
 
 from flopshot.analysis import orientation as ori
+from flopshot.analysis.associate import impact_from_microphone
+from flopshot.analysis.settings import AnalysisSettings
+from flopshot.analysis.types import AnalysisInput
+from flopshot.storage.model import AppInfo, ControllerInfo, Labels, ShotRecord
 from flopshot.synth.study.marking import symmetry as sy
 from flopshot.synth.study.marking import symmetry_cli as cli
 from flopshot.synth.study.marking import symmetry_shots as ss
@@ -204,6 +208,37 @@ def test_the_forced_second_anchor_is_in_the_region_of_its_search() -> None:
     for r, _ in found:
         assert ori.angle_deg(r, around) <= 45.0 + sy.REGION_MOVE_DEG
         assert ori.angle_deg(r, v.R_unit_ball) > sy.TRUE_DEG
+
+
+@pytest.mark.parametrize("delay_us", [1471.0, 2099.0, 2915.0])
+def test_each_error_of_the_delay_keeps_the_microphone_hint(delay_us: float) -> None:
+    """The true delay of the spin sets is 1471 us at the least (0.5 m), less than the largest
+    error of the study. Each row with an error must have an impact time, and the impact time must
+    have that error (a delay that is too long gives an impact time that is too early)."""
+    impact_us = 1_000_000.0
+    mic = {"mic_us": impact_us + delay_us}
+    record = ShotRecord(
+        number=1,
+        session_id="s",
+        created_utc="2026-12-26T00:00:00.000Z",
+        app=AppInfo("test"),
+        controller=ControllerInfo(None, None, None, None),
+        trigger="radar",
+        clock=None,
+        controller_record=mic,
+        cameras={},
+    )
+    inp = AnalysisInput(record, None, Labels(), settings=AnalysisSettings())
+    assert min(e for e in ss.DELAY_ERRORS_US if e is not None) == -1500.0
+    for error in ss.DELAY_ERRORS_US:
+        row = ss.with_delay_error(inp, delay_us, error)
+        assert row.settings.mic_hint is True
+        got = impact_from_microphone(row.record, row.sound_delay_us)
+        if error is None:
+            assert got is None
+        else:
+            assert got == pytest.approx(impact_us - error)
+    assert inp.record.controller_record == {"mic_us": impact_us + delay_us}
 
 
 def test_the_delay_table_counts_the_shifted_shots() -> None:

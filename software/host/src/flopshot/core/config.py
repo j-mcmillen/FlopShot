@@ -69,7 +69,9 @@ ARM_TIME_S = 300
 
 #: Distance from the ball to the microphone, for the sound delay of the check
 #: ``detection_before_impact`` (design section 13). A session setting; first value, milestone 5
-#: measures it (design section 17).
+#: measures it (design section 17). The analysis does not use it: its sound delay comes from the
+#: distance of the session calibration (``flopshot.analysis.pipeline.sound_delay_us``,
+#: vision-design.md section 6.4).
 MIC_DISTANCE_M = 1.0
 
 

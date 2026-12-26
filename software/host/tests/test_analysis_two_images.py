@@ -13,6 +13,8 @@ without other evidence, with the radar ball speed and with the impact time of th
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from two_image_rig import (
     CORRECT_ERROR_MAX,
@@ -228,3 +230,26 @@ def test_the_ball_speed_of_the_rendered_shot_of_the_issue_is_correct_or_none(
     _correct_or_none(o, SPEED_MPS)
     if evidence == "nothing" and not o.given:
         _spacing_flagged(o)
+
+
+def _flash_numbers(o: Outcome) -> dict[str, list[int | None]]:
+    a = o.result.association
+    return {c: [b.flash for b in a.moving[c]] for c in ("a", "b")}
+
+
+def test_the_sound_delay_changes_the_rendered_shot_only_with_the_hint(rendered) -> None:
+    """Issue #335: ``record_input`` gives the sound delay of the session calibration. By default
+    the result is that of no sound delay. With the setting ``mic_hint`` the associate step gets
+    the impact time and gives other flash numbers; the result has no wrong ball speed."""
+    inp, detector = rendered
+    assert inp.sound_delay_us == pytest.approx(0.7 / 343.0 * 1e6, abs=0.01)
+    assert inp.settings.mic_hint is False
+    hint = replace(inp.settings, mic_hint=True)
+    nothing = outcome(replace(inp, sound_delay_us=None), detector, SPEED_MPS)
+    off = outcome(inp, detector, SPEED_MPS)
+    on = outcome(replace(inp, settings=hint), detector, SPEED_MPS)
+    _spacing_flagged(off)
+    assert _flash_numbers(off) == _flash_numbers(nothing) != _flash_numbers(on)
+    assert (off.reasons, off.flags, off.ratio) == (nothing.reasons, nothing.flags, nothing.ratio)
+    assert off.result.fit.checks.mic_launch_z is None
+    _correct_or_none(on, SPEED_MPS)

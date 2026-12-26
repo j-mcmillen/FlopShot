@@ -1390,7 +1390,7 @@ Fields of `times`:
 | `launch_us` | number | The time when the path of the ball passes the centre of the ball at rest, in controller time. `null` without a ball at rest, and when the time between the two ball images of the result is not certain (`few_ball_images`, below). |
 | `impact_us` | number | The time of the impact from the images, in controller time. `null` if not known. |
 | `impact_utc` | time | The same time, changed to computer time (section 5.3). `null` if not known. |
-| `mic_difference_us` | number | `impact_us` minus the microphone time of the impact (`mic_us` of the controller record minus the sound delay), in microseconds. `null` if one of these times is not known. |
+| `mic_difference_us` | number | `impact_us` minus the microphone time of the impact (`mic_us` of the controller record minus the sound delay), in microseconds. `null` if one of these times is not known. Since `analysis_version` 0.13.0 the sound delay comes from the session calibration. A comparison only: with the default settings (`settings_version` 0.11.0) the microphone changes no other value of the result ([vision design](vision-design.md), section 8.4). |
 | `duration_ms` | number | The time that the analysis took to calculate the result, in milliseconds. Task V5-T4 uses it for the time target. |
 
 The analysis result has no flash number at this time. A later field with a flash number uses the numbering of the image label file (section 5.9): the index in the list `flash_us` of the frame in `shot.json`, from 0.
@@ -1619,7 +1619,7 @@ The field `_example` is only in the example. Notes on the values:
 - `hla_deg` has an uncertainty of 0.62 degrees. This is more than the limit for a measured value (0.25 degrees), thus the status is `"estimated"`.
 - The fixture was on the mat as it is (`level_reference` `"mat"`), thus the flag `level_not_confirmed` applies. The frames show no background, thus the flag `movement_not_known` applies. Each flag multiplies the confidence of `vla_deg`, `hla_deg` and `spin_axis_deg` by 0.95 (first value). They do not change the status.
 - The spin rate is from the spin model. Its uncertainty is 30 % of the value (`MODEL_SIGMA_RATIO`, vision design section 8.7.2), thus its confidence is 0.72: a spin rate from the model never has a good confidence (vision design, section 10.4). The spin axis has no value.
-- `times.mic_difference_us` is `null`: the sound delay from the ball to the microphone is not known at this time (capture app design, section 17).
+- `times.mic_difference_us` is `null`: this invented result has no sound delay from the ball to the microphone. Since analysis version 0.13.0, the session calibration gives the sound delay (vision design, section 6.4).
 - The radar values show the fields after task V6-T3.
 
 #### Result from one camera only

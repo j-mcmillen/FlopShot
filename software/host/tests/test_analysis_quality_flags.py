@@ -969,13 +969,19 @@ def test_a_microphone_time_that_is_possibly_late_is_not_evidence(small, monkeypa
     monkeypatch.setattr(pipeline, "club", club_spy)
     rec = dict(inp.record.controller_record or {})
     mic = 1_000_000.0
+    # The setting ``mic_hint`` off (the default): only the club step gets the time.
+    record = replace(inp.record, controller_record={**rec, "mic_us": mic, "mic_blank_us": None})
+    analyse_record(replace(inp, record=record, sound_delay_us=2915.0))
+    assert seen["associate"] == [None] and set(seen["fit"]) == {None}
+    assert seen["club"] == [mic - 2915.0]
+    hint = replace(inp.settings, mic_hint=True)
     for blank, late in ((mic - 500.0, True), (mic + 500.0, False), (None, False)):
         record = replace(
             inp.record, controller_record={**rec, "mic_us": mic, "mic_blank_us": blank}
         )
         assert pipeline.mic_possibly_late(record) is late
         first_fit = len(seen["fit"])
-        analyse_record(replace(inp, record=record, sound_delay_us=2915.0))
+        analyse_record(replace(inp, record=record, sound_delay_us=2915.0, settings=hint))
         expected = None if late else mic - 2915.0
         assert seen["associate"][-1] == expected
         # The first fit of a record is the fit of the selected assignment. The fits of the

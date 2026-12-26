@@ -859,7 +859,7 @@ def test_the_oracle_gives_the_club_speed_within_one_percent(oracle) -> None:
 
 
 def test_the_oracle_result_is_a_valid_analysis_object(oracle) -> None:
-    for _profile, _distance, path, res, _truth in oracle:
+    for _profile, distance, path, res, _truth in oracle:
         record = read_shot(path)
         obj = to_json(
             res,
@@ -875,12 +875,18 @@ def test_the_oracle_result_is_a_valid_analysis_object(oracle) -> None:
         assert obj["shot"]["club_speed_mps"]["method"] == "stereo"
         assert obj["analysis_version"] == ANALYSIS_VERSION
         assert obj["settings_version"] == SETTINGS_VERSION
-        # The synthetic records have no sound delay (task V5-T1): no microphone difference.
-        assert obj["times"]["mic_difference_us"] is None
         # The impact time comes from the launch time of the fit. A result with an ambiguous
         # flash spacing has no launch time (issue #415), thus no impact time.
-        assert (obj["times"]["impact_us"] is None) == (obj["times"]["launch_us"] is None)
+        impact_us = obj["times"]["impact_us"]
+        assert (impact_us is None) == (obj["times"]["launch_us"] is None)
         assert (obj["times"]["launch_us"] is None) == ("spacing" in res.ambiguous_reasons)
+        # The sound delay comes from the distance of the session calibration (issue #335). Without
+        # an impact time there is no microphone difference.
+        if impact_us is None:
+            assert obj["times"]["mic_difference_us"] is None
+        else:
+            mic_impact_us = record.controller_record["mic_us"] - distance / 343.0 * 1e6
+            assert obj["times"]["mic_difference_us"] == pytest.approx(impact_us - mic_impact_us)
 
 
 def _physical_radar(record, truth: dict[str, Any], distance_m: float) -> RadarInfo:

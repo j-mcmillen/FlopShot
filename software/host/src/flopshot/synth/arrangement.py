@@ -49,6 +49,13 @@ STROBE_ABOVE_M = 0.05
 #: The strobe of the enclosure (camera bar of pull request #183, hardware/enclosure/README.md):
 #: approximately this distance below the centre of the baseline (issue #188).
 STROBE_BELOW_M = 0.10
+#: The microphone (MK1) on the board of the unit, from the centre of the baseline: toward camera
+#: A, below the optical centres, and behind them (away from the ball). From the board file of
+#: revision N (``hardware/timing-strobe-board/archive/rev-N``) with the placement of the board on
+#: camera bar revision 3 (``hardware/enclosure/README.md``, section "Geometry").
+MIC_TOWARD_A_M = 0.0437
+MIC_BELOW_M = 0.0241
+MIC_BEHIND_M = 0.0082
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,3 +352,20 @@ def strobe_position(placement: Placement, mode: str) -> np.ndarray:
     if mode == "side":
         return np.array([-0.10, -0.08, 0.0])
     raise ValueError(f"unknown strobe mode {mode!r}")
+
+
+def microphone_position(rig: StereoRig) -> np.ndarray:
+    """The microphone in the unit frame (m): ``MIC_TOWARD_A_M``, ``MIC_BELOW_M`` and
+    ``MIC_BEHIND_M`` from the centre of the baseline. Down is the Y axis of camera A, made
+    perpendicular to the baseline. The board does not change with the baseline: a rig with a
+    shorter baseline (the profile ``default``) has the same distances from the centre."""
+    toward_b = rig.t_unit_cam_b / np.linalg.norm(rig.t_unit_cam_b)
+    down = np.array([0.0, 1.0, 0.0]) - toward_b[1] * toward_b
+    down /= np.linalg.norm(down)
+    forward = np.cross(toward_b, down)
+    return (
+        0.5 * rig.t_unit_cam_b
+        - MIC_TOWARD_A_M * toward_b
+        + MIC_BELOW_M * down
+        - MIC_BEHIND_M * forward
+    )
