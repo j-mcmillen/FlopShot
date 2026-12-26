@@ -1,6 +1,7 @@
 /*
  * FlopShot firmware: host unit tests of the pure code (no ESP-IDF). Run with run_host_tests.sh.
- * argv[1]: a file for the worst-case record lines (run_host_tests.sh checks them as JSON).
+ * argv[1]: a file for the record lines (run_host_tests.sh checks them as JSON).
+ * argv[2]: "lines": run only the tests that write record lines (the contract test of the app, issue #429).
  */
 #include <math.h>
 #include <stdio.h>
@@ -3075,9 +3076,166 @@ static void test_v1_params(void)
     CHECK(v1_count(t, 3, 4000.0f, 9000.0f, 0, 0) == 1);
 }
 
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Issue #429: lines with usual values for the contract test of the app                                        */
+/* (software/host/tests/test_firmware_contract.py). That test has the expected values: change the two together. */
+
+#define PUT_LINE(fields) do { \
+    jsonw_t w; \
+    jsonw_init(&w, s_buf, sizeof(s_buf)); \
+    jsonw_begin_obj(&w); \
+    fields; \
+    jsonw_end_obj(&w); \
+    CHECK(!w.overflow); \
+    if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf); \
+} while (0)
+
+static void contract_ack(uint32_t req, const char *cmd, bool ok, const char *answer)
+{
+    static cmdreq_text_t t;
+    cmdreq_text_reset(&t);
+    cmdreq_text_append(&t, answer, strlen(answer));
+    PUT_LINE(linkf_ack(&w, req, cmd, ok, cmdreq_text_finish(&t)));
+}
+
+static void test_contract_lines(void)
+{
+    static const int32_t q[6] = { 0, 1, -1, 8388607, -8388608, 123456 };
+    static const int32_t i[6] = { -123456, 5, 4, 3, 2, 1 };
+    static const float v[3] = { 0.0f, 0.5f, 1234.56f };
+    PUT_LINE(linkf_radar(&w, "radar", "id", 7, 1, 3, 41153311, q, i, 6));
+    PUT_LINE(linkf_radar(&w, "dump_radar", "dump", 2, 0, 1067, 31000000, q, i, 6));
+    PUT_LINE(linkf_det(&w, "shot_det", "id", 7, 0, 1, 41153000, v, 3));
+    PUT_LINE(linkf_det(&w, "dump_det", "dump", 2, 9, 11, 31005000, v, 3));
+    PUT_LINE(linkf_shot_end(&w, 7, 16, 1));
+    PUT_LINE(linkf_state_ready(&w, "normal", 300, LINK_GATE_CLOSED, true));
+    PUT_LINE(linkf_state_ready(&w, "normal", 120, LINK_GATE_OPEN, false));
+    PUT_LINE(linkf_state_ready(&w, "bench", 60, LINK_GATE_NULL, false));
+    PUT_LINE(linkf_state_idle(&w, "The command 'stop' was given.", false));
+    PUT_LINE(linkf_fault(&w, "FAULT: \"a\\b\"\nThe second line."));
+    link_watch_counts_t c = { .frames = 57, .flashes = 29, .no_shutter = 3, .late = 2, .gated = 1 };
+    PUT_LINE(linkf_watch_start(&w, 123456789, 52631, 2, 12));
+    PUT_LINE(linkf_watch_tick(&w, &c));
+    PUT_LINE(linkf_watch_stop(&w, &c, "ball present"));
+    PUT_LINE(linkf_cal_start(&w, 1, 8, 123456789, 8, 40, 1500, 4));
+    PUT_LINE(linkf_cal_end(&w, 1, 8, 64, true, NULL));
+    PUT_LINE(linkf_cal_end(&w, 2, 0, 0, false, CAL_TEXT_NOT_READY));
+
+    static shot_record_t r;   /* a calibration frame with no flash, no shutter signal and no bank value */
+    memset(&r, 0, sizeof(r));
+    settings_defaults(&r.set);
+    r.t_camera_us = 123456790;
+    r.shutter[0].open_us = r.shutter[0].close_us = r.shutter[1].open_us = r.shutter[1].close_us = INT64_MIN;
+    r.flash_error = "The strobe is not armed.";
+    r.bank_mv = -1;
+    r.bank_t_us = INT64_MIN;
+    PUT_LINE(linkf_calframe(&w, 1, 7, 8, &r));
+    r.id = 8;                 /* a shot of 'trig' with no radar detection, no microphone and no radar data */
+    r.trigger = TRIG_MANUAL;
+    r.t_trigger_us = 123456700;
+    r.t_radar_us = r.t_mic_us = r.t_mic_blank_us = r.radar_first_us = INT64_MIN;
+    PUT_LINE(linkf_shot(&w, &r, 0, 0));
+
+    /* A shot with a different value in each field: a field that gets the value of another field is found. */
+    memset(&r, 0, sizeof(r));
+    settings_defaults(&r.set);
+    r.set.flash_count = 3;
+    r.set.flash_width_us = 11;
+    r.set.flash_period_us = 1234;
+    r.set.flash_delay_us = 210;
+    r.set.camera_sync = CAMERA_SYNC_DELAY;
+    r.set.camera_delay_us = 345;
+    r.set.trigger_high_us = 678;
+    r.set.shutter_open_level = 1 - r.set.shutter_open_level;
+    r.id = 9;
+    r.trigger = TRIG_MIC;
+    r.t_trigger_us = 50000100;
+    r.t_radar_us = 50000200;
+    r.t_mic_us = 50000300;
+    r.t_camera_us = 50000400;
+    r.shutter[0].open_us = 50002001;
+    r.shutter[0].close_us = 50009001;
+    r.shutter[0].n_total = 5;
+    r.shutter[0].n_kept = 2;
+    r.shutter[0].edge[0] = (shot_edge_t){ .t_us = 50002001, .level = 0 };
+    r.shutter[0].edge[1] = (shot_edge_t){ .t_us = 50009001, .level = 1 };
+    r.shutter[1].open_us = 50002002;
+    r.shutter[1].close_us = 50009002;
+    r.shutter[1].n_total = 7;
+    r.shutter[1].n_kept = 1;
+    r.shutter[1].edge[0] = (shot_edge_t){ .t_us = 50002002, .level = 1 };
+    r.n_flash = 2;
+    r.flash_us[0] = 50003000;
+    r.flash_us[1] = 50004234;
+    r.flash_error = "The strobe monitor found a fault.";
+    r.bank_mv = 14480;
+    r.bank_t_us = 49999000;
+    r.flashes_in_exposure = true;      /* the flags have two values only: shutter_timeout and aborted stay false */
+    r.mic_seen = true;
+    r.ignored_triggers = 12;
+    r.gate_open = true;
+    r.t_mic_blank_us = 50000250;
+    r.mic_blanked = 13;
+    r.radar_ok = true;
+    r.radar_first_us = 49950000;
+    r.radar_n = 7200;
+    r.radar_missing = 48;
+    PUT_LINE(linkf_shot(&w, &r, 16, 1));
+
+    static link_dump_info_t d;
+    memset(&d, 0, sizeof(d));
+    d.dump = 2;
+    d.req = 41;
+    d.cmd_us = d.to_us = 41000000;
+    d.from_us = 31000000;
+    d.state = "ready";
+    d.radar_first_us = 31000000;
+    d.radar_n = 480000;
+    d.radar_missing = 480;
+    d.radar_chunks = 1067;
+    d.det_first_us = 31005000;
+    d.det_n = 1999;
+    d.det_chunks = 10;
+    d.n_mic = 2; d.mic_us[0] = 32000000; d.mic_us[1] = 33000000;
+    d.n_mic_blank = 1; d.mic_blank_us[0] = 32500000;
+    d.n_ignored = 2;
+    d.ignored_us[0] = 34000000; d.ignored_src[0] = LINK_SRC_RADAR;
+    d.ignored_us[1] = 35000000; d.ignored_src[1] = LINK_SRC_MIC;
+    d.n_shots = 2; d.shots[0] = 6; d.shots[1] = 7;
+    settings_defaults(&d.settings);
+    PUT_LINE(linkf_dump(&w, &d));
+    d.req = 0;                                       /* no request number, no radar data */
+    d.radar_first_us = d.det_first_us = INT64_MIN;
+    PUT_LINE(linkf_dump(&w, &d));
+    PUT_LINE(linkf_dump_end(&w, 2, true, NULL, 1067, 10, 12034));
+    PUT_LINE(linkf_dump_end(&w, 3, false, "The strobe monitor found a fault.", 12, 0, 140));
+
+    /* The acks. main.c and settings.c add the fields of 'clock' and 'get' in the same way: the pytest file compares
+     * the names of the fields with clock_fields() and get_ack_fields(). */
+    PUT_LINE(linkf_ack(&w, 17, "clock", true, ""); jsonw_key(&w, "now_us"); jsonw_i64(&w, 41203311));
+    settings_t s;
+    settings_defaults(&s);
+    PUT_LINE(linkf_ack(&w, 18, "get", true, ""); jsonw_key(&w, "settings"); settings_json(&w, &s);
+             jsonw_key(&w, "ranges"); settings_ranges_json(&w));
+    contract_ack(19, "nonsense", false, "Refused: \"a\\b\"\tc\r\nThe second line. \n\n");
+    /* The line of the table for each setting with its default: the first line of the answer to 'set'. */
+    for (size_t k = 0; k < settings_count(); k++) {
+        char line[200];
+        CHECK(settings_line(&s, k, line, sizeof(line)));
+        contract_ack(100 + (uint32_t)k, "set", true, line);
+    }
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
+    if (argc > 2 && strcmp(argv[2], "lines") == 0) {   /* only the tests that write record lines */
+        test_lines();
+        test_records_exact();
+        test_contract_lines();
+        if (s_lines != NULL) fclose(s_lines);
+        return s_fail == 0 && s_lines != NULL ? 0 : 1;
+    }
     test_ready_decide();
     test_ready_parse();
     test_ready_extend();
@@ -3104,6 +3262,7 @@ int main(int argc, char **argv)
     test_schedule();
     test_watch_settings();
     test_records_exact();
+    test_contract_lines();
     test_urgent();
     test_reader();
     test_urgent_scan();

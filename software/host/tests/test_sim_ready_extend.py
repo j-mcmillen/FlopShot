@@ -17,7 +17,7 @@ from flopshot.sim.controller import SimController
 from flopshot.sim.output import SimFaults, SimOutput
 
 NOT_ARMED = "Refused: The strobe is not armed."
-BENCH = "Refused: a bench arm cannot be extended."
+BENCH = "Refused: A bench arm cannot be extended."
 EXTEND_TEXTS = ("ready extend", "ready extend 1", "ready extend 60", "ready extend 600")
 
 
@@ -77,6 +77,14 @@ class Rig:
         assert self.arm() == before
 
 
+def help_text(rig: Rig) -> str:
+    """The console text of ``help``: it is not in the ``ack`` (controller-link.md 7.10)."""
+    texts: list[str] = []
+    rig.ctl._send_text = texts.append  # type: ignore[method-assign]
+    assert rig.ask("help")["text"] == ""
+    return "\n".join(texts)
+
+
 def test_hello_gives_the_versions() -> None:
     for proto, fw in (
         (7, "0.9.0-sim"),
@@ -117,7 +125,10 @@ def test_extends_a_normal_arm(command: str, seconds: int) -> None:
     rig.lines.clear()
     ack = rig.ask(command)
     assert ack["ok"] and ack["cmd"] == "ready"
-    assert ack["text"] == f"User extension: the strobe stays armed for {seconds} s from now."
+    assert ack["text"].splitlines() == [
+        f"User extension: the strobe stays armed for {seconds} s from now.",
+        "Automatic extensions are permitted for 3600 s more.",
+    ]
     assert [r["t"] for r in rig.lines] == ["state", "ack"]  # the state record comes first
     state = rig.lines[0]
     assert (state["state"], state["mode"], state["seconds"]) == ("ready", "normal", seconds)
@@ -212,9 +223,8 @@ def test_wrong_arguments(armed: bool) -> None:
         assert rig.ask("ready 60")["ok"]
     for word in WRONG:
         rig.refused(f"ready extend {word}", controller.REASON_ARM_TIME)
-    usage = "Usage: ready [bench|auto|extend] [seconds]"
     for args in ("extend 60 60", "extend bench 60", "bench extend 60", "auto extend 60"):
-        rig.refused(f"ready {args}", usage)
+        rig.refused(f"ready {args}", controller.READY_USAGE)
     rig.refused("ready EXTEND", controller.REASON_ARM_TIME)
     assert rig.ctl.armed is armed
 
@@ -227,10 +237,10 @@ def test_old_firmware_refuses_it(proto: int, arm: str | None) -> None:
         assert rig.ask(arm)["ok"]
     rig.skip(5)
     rig.refused("ready extend", controller.REASON_ARM_TIME)
-    rig.refused("ready extend 60", "Usage: ready [bench|auto] [seconds]")
+    rig.refused("ready extend 60", controller.READY_USAGE_4)
     assert rig.ctl.armed is (arm is not None)
-    assert "extend" not in rig.ask("help")["text"]
+    assert "extend" not in help_text(rig)
 
 
 def test_the_help_names_the_form() -> None:
-    assert "ready [bench|auto|extend] [seconds]" in Rig().ask("help")["text"]
+    assert "ready [bench|auto|extend] [seconds]" in help_text(Rig())

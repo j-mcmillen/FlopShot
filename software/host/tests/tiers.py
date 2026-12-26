@@ -200,7 +200,9 @@ READ_BY_TESTS = {
     # (``FILES`` of ``tests/firmware_source.py``).
     # The tests of the radar bench compile the detectors of the folder and the C side of the tool
     # (``FIRMWARE`` of ``flopshot.radarbench.replay``).
+    # ``test_firmware_contract.py`` compiles the host test of the firmware with these sources.
     "software/firmware/main/": (
+        "test_firmware_contract.py",
         "test_link_ack_time.py",
         "test_link_health.py",
         "test_radarbench_cli.py",
@@ -216,6 +218,9 @@ READ_BY_TESTS = {
         "test_radarbench_report.py",
         "test_radarbench_v1.py",
     ),
+    "software/firmware/test/run_host_tests.sh": ("test_firmware_contract.py",),
+    "software/firmware/test/stubs/": ("test_firmware_contract.py",),
+    "software/firmware/test/test_host.c": ("test_firmware_contract.py",),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
     "software/docs/controller-link.md": ("test_problemreport.py",),
     "software/docs/shot-record-format.md": (

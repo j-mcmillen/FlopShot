@@ -54,17 +54,17 @@ def test_ready_rules_of_section_7_4(sim: SimServer, make_client: ClientFactory) 
     r = c.request("ready auto 60")
     assert not r.ok and "cannot start an arm" in r.text
     r = c.request("ready 300")
-    assert r.ok and r.text == "Normal arm for 300 s."
+    assert r.ok and r.text.startswith("ARMED (normal arm) for 300 s. ")
     s = _state(c)
     assert (s.state, s.mode, s.seconds) == ("ready", "normal", 300)
     r = c.request("ready 120")  # user extension
-    assert r.ok and r.text == "User extension: the strobe stays armed for 120 s from now."
+    assert r.ok and "User extension: the strobe stays armed for 120 s from now." in r.text
     assert _state(c).seconds == 120
     r = c.request("ready auto 90")  # automatic extension, in the limit (default 3600 s)
-    assert r.ok and r.text == "Automatic extension: the strobe stays armed for 90 s from now."
+    assert r.ok and "Automatic extension: the strobe stays armed for 90 s from now." in r.text
     assert _state(c).seconds == 90
     r = c.request("ready bench 60")
-    assert not r.ok and "mode cannot change" in r.text
+    assert not r.ok and "arm mode cannot change" in r.text
     assert not c.request("ready 601").ok
     assert not c.request("ready x").ok
     assert c.request("stop").ok
@@ -85,7 +85,7 @@ def test_ready_auto_limit(sim: SimServer, make_client: ClientFactory) -> None:
     assert c.request("set auto_limit_s 0").ok
     assert c.request("ready 60").ok
     r = c.request("ready auto 60")
-    assert not r.ok and "auto_limit_s 0" in r.text
+    assert not r.ok and "auto_limit_s is 0" in r.text
     assert c.request("set auto_limit_s 1").ok
     # More than auto_limit_s after the last user extension (here: the start of the arm).
     _wait_until(lambda: ctl.clock.now_us() - ctl._last_user_us > 1_000_000, what="1 s")
@@ -117,14 +117,14 @@ def test_automatic_extension_ends_at_auto_limit_after_the_last_user_extension(
     assert ctl._arm_end_us == ctl._last_user_us + 5_000_000  # the cap, not now + 60 s
     granted = _state(c).seconds
     assert granted is not None and 4 <= granted <= 5  # 5 s minus the time since, rounded up
-    assert r.text.splitlines() == [
+    assert r.text.splitlines()[:2] == [
         f"Automatic extension: the strobe stays armed for {granted} s from now.",
         "The automatic extension ends at auto_limit_s after the last user extension.",
     ]
     # An automatic extension shorter than the cap is not changed.
     r = c.request("ready auto 2")
     assert r.ok and _state(c).seconds == 2
-    assert r.text == "Automatic extension: the strobe stays armed for 2 s from now."
+    assert r.text.startswith("Automatic extension: the strobe stays armed for 2 s from now.")
     # A user extension is never capped, and moves the reference time.
     r = c.request("ready 30")
     assert r.ok and _state(c).seconds == 30
@@ -271,7 +271,10 @@ def test_settings_get_set(sim: SimServer, make_client: ClientFactory) -> None:
     assert g.ack.ranges is not None and g.ack.ranges["flash_count"] == [1, 16]
     assert g.ack.ranges["camera_sync"] == ["strobe", "delay"]
     assert g.ack.ranges["auto_limit_s"] == [0, 3600]
-    assert c.request("set flash_count 5").text == "flash_count = 5"
+    assert c.request("set flash_count 5").text.splitlines() == [
+        cfg.SPEC_BY_NAME["flash_count"].table_line(5),
+        "The value applies from the next shot.",
+    ]
     assert c.request("set radar_threshold 7.5").ok
     for bad in (
         "set flash_count 17",
@@ -285,7 +288,8 @@ def test_settings_get_set(sim: SimServer, make_client: ClientFactory) -> None:
     assert not c.request("set flash_period_us 40000").ok  # 15 x 40000 > 500 ms
     s = c.request("get").ack.settings
     assert s is not None and s["flash_count"] == 16 and s["radar_threshold"] == 7.5
-    assert c.request("get lockout_ms").text == "lockout_ms = 500 (0 to 5000)"
+    one = c.request("get lockout_ms")  # the values are in the fields, as for 'get'
+    assert one.text == "" and one.ack.settings == s
     assert not c.request("get nothing").ok
     assert not c.request("flash 1").ok and not c.request("nonsense").ok
 
@@ -406,10 +410,10 @@ def test_console_commands_without_number(sim: SimServer, make_client: ClientFact
     drain(c.items)
     c.send_console("get lockout_ms")
     item = wait_item(c.items, lambda i: isinstance(i, LineReceived)).item
-    assert item.text == "lockout_ms = 500 (0 to 5000)"
+    assert item.text == cfg.SPEC_BY_NAME["lockout_ms"].table_line(500)
     c.send_console("@x broken")
     item = wait_item(c.items, lambda i: isinstance(i, LineReceived)).item
-    assert "not correct" in item.text
+    assert "A request must be" in item.text
 
 
 def test_synthetic_radar_is_repeatable() -> None:

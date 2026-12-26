@@ -89,10 +89,11 @@ def test_example_link_log_lines() -> None:
 
 
 V2_LINES = {
-    "ack_set": '@{"t":"ack","req":17,"cmd":"set","ok":true,"text":"flash_count = 4"}',
+    "ack_set": '@{"t":"ack","req":17,"cmd":"set","ok":true,"text":"'
+    "flash_count          4            (1 to 16) flashes per shot"
+    '\\u000aThe value applies from the next shot."}',
     "ack_refused": (
-        '@{"t":"ack","req":18,"cmd":"trig","ok":false,'
-        '"text":"Refused: the sequencer is not in READY."}'
+        '@{"t":"ack","req":18,"cmd":"trig","ok":false,"text":"Refused: The sequencer is IDLE."}'
     ),
     "ack_get": (
         '@{"t":"ack","req":3,"cmd":"get","ok":true,"text":"",'
@@ -128,7 +129,8 @@ def test_v2_ack_records() -> None:
         17,
         "set",
         True,
-        "flash_count = 4",
+        "flash_count          4            (1 to 16) flashes per shot\n"
+        "The value applies from the next shot.",
     )
     r = parse_line(V2_LINES["ack_refused"])
     assert isinstance(r, Ack) and r.ok is False and r.text.startswith("Refused")

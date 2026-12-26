@@ -76,6 +76,9 @@ class SettingSpec:
     kind: type  # int, float or str
     limits: tuple[float, float] | None = None  # numbers
     choices: tuple[str, ...] | None = None  # text
+    #: The unit and the help of the line that ``get`` and ``set`` show (``table_line``).
+    unit: str = ""
+    help: str = ""
 
     def range_value(self) -> list[Any]:
         if self.choices is not None:
@@ -104,55 +107,169 @@ class SettingSpec:
             raise ValueError(NOT_DECIMAL)
         return value
 
-    def range_text(self) -> str:
+    def table_line(self, value: int | float | str) -> str:
+        """The line of the setting in the answers to ``get`` and ``set`` (``settings_line``)."""
+        text = f"{value:.2f}" if self.kind is float else str(value)
         if self.choices is not None:
-            return " or ".join(self.choices)
-        lo, hi = self.range_value()
-        return f"{lo} to {hi}"
+            limits = " or ".join(self.choices)
+        else:
+            assert self.limits is not None
+            digits = 1 if self.kind is float else 0
+            limits = " to ".join(f"{x:.{digits}f}" for x in self.limits)
+        return f"{self.name:<20} {text:<8} {self.unit:<3} ({limits}) {self.help}"
 
 
 SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("flash_count", 8, int, (1, 16)),
-    SettingSpec("flash_width_us", 12, int, (1, 40)),
-    SettingSpec("flash_period_us", 1750, int, (401, 100_000)),
-    SettingSpec("flash_delay_us", 200, int, (0, 20_000)),
-    SettingSpec("camera_sync", "strobe", str, choices=("strobe", "delay")),
-    SettingSpec("camera_delay_us", 2000, int, (0, 100_000)),
-    SettingSpec("shutter_timeout_us", 20_000, int, (1000, 500_000)),
-    SettingSpec("shutter_open_level", 0, int, (0, 1)),
-    SettingSpec("trigger_high_us", 1000, int, (10, 100_000)),
-    SettingSpec("radar_enable", 1, int, (0, 1)),
-    SettingSpec("radar_threshold", 6.0, float, (1.5, 1000.0)),
-    SettingSpec("radar_blocks", 3, int, (1, 40)),
-    SettingSpec("mic_enable", 1, int, (0, 1)),
-    SettingSpec("mic_wait_ms", 50, int, (0, 1000)),
-    SettingSpec("radar_pre_ms", 50, int, (0, 500)),
-    SettingSpec("radar_post_ms", 100, int, (0, 1000)),
-    SettingSpec("lockout_ms", 500, int, (0, 5000)),
-    SettingSpec("auto_limit_s", 3600, int, (0, 3600)),
+    SettingSpec("flash_count", 8, int, (1, 16), help="flashes per shot"),
+    SettingSpec("flash_width_us", 12, int, (1, 40), unit="us", help="flash width"),
+    SettingSpec(
+        "flash_period_us",
+        1750,
+        int,
+        (401, 100_000),
+        unit="us",
+        help="start to start; at least width + 400 us; (count - 1) x period + width <= 500000 us",
+    ),
+    SettingSpec(
+        "flash_delay_us",
+        200,
+        int,
+        (0, 20_000),
+        unit="us",
+        help="both shutters open to the first flash (camera_sync strobe)",
+    ),
+    SettingSpec(
+        "camera_sync",
+        "strobe",
+        str,
+        choices=("strobe", "delay"),
+        help="strobe: wait for the shutter signals; delay: wait camera_delay_us",
+    ),
+    SettingSpec(
+        "camera_delay_us",
+        2000,
+        int,
+        (0, 100_000),
+        unit="us",
+        help="camera trigger to the first flash (camera_sync delay)",
+    ),
+    SettingSpec(
+        "shutter_timeout_us",
+        20_000,
+        int,
+        (1000, 500_000),
+        unit="us",
+        help="longest wait for the two shutters",
+    ),
+    SettingSpec(
+        "shutter_open_level",
+        0,
+        int,
+        (0, 1),
+        help="level of GPIO15/GPIO16 while the shutter is open (not measured)",
+    ),
+    SettingSpec(
+        "trigger_high_us", 1000, int, (10, 100_000), unit="us", help="camera trigger high time"
+    ),
+    SettingSpec("radar_enable", 1, int, (0, 1), help="1: the radar detection starts a shot"),
+    SettingSpec(
+        "radar_threshold", 6.0, float, (1.5, 1000.0), help="block power / noise floor (first value)"
+    ),
+    SettingSpec(
+        "radar_blocks",
+        3,
+        int,
+        (1, 40),
+        help="consecutive 5 ms blocks above the threshold (first value)",
+    ),
+    SettingSpec("mic_enable", 1, int, (0, 1), help="1: the microphone starts a shot"),
+    SettingSpec(
+        "mic_wait_ms",
+        50,
+        int,
+        (0, 1000),
+        unit="ms",
+        help="after a radar start: longest wait for the microphone",
+    ),
+    SettingSpec(
+        "radar_pre_ms", 50, int, (0, 500), unit="ms", help="radar samples before the trigger"
+    ),
+    SettingSpec(
+        "radar_post_ms", 100, int, (0, 1000), unit="ms", help="radar samples after the trigger"
+    ),
+    SettingSpec(
+        "lockout_ms", 500, int, (0, 5000), unit="ms", help="after a shot, triggers are ignored"
+    ),
+    SettingSpec(
+        "auto_limit_s",
+        3600,
+        int,
+        (0, 3600),
+        unit="s",
+        help="ready auto: refused after this time from the last user key; 0: off",
+    ),
 )
 #: Protocol 3: watch frames, watch flashes and the ball gate (contract section 2.1).
 WATCH_SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("watch_hz", 0, int, (0, 20)),
-    SettingSpec("watch_flash_div", 0, int, (0, 20)),
-    SettingSpec("watch_flash_width_us", 12, int, (1, 40)),
-    SettingSpec("ball_gate", 0, int, (0, 1)),
-    SettingSpec("ball_hold_s", 120, int, (10, 600)),
+    SettingSpec("watch_hz", 0, int, (0, 20), unit="Hz", help="watch frames per second; 0: none"),
+    SettingSpec(
+        "watch_flash_div",
+        0,
+        int,
+        (0, 20),
+        help="a watch flash on every Nth watch frame; 0: none; "
+        "watch_flash_div x 1000000 / watch_hz >= 101000 us",
+    ),
+    SettingSpec(
+        "watch_flash_width_us", 12, int, (1, 40), unit="us", help="time of one watch flash"
+    ),
+    SettingSpec(
+        "ball_gate",
+        0,
+        int,
+        (0, 1),
+        help="1: in a normal arm, a trigger starts a shot only while the ball gate is open",
+    ),
+    SettingSpec(
+        "ball_hold_s", 120, int, (10, 600), unit="s", help="the ball gate closes after this time"
+    ),
 )
 WATCH_NAMES = frozenset(s.name for s in WATCH_SPECS)
 #: Protocol 4: the microphone blank near each flash (first values).
 #: Firmware 0.6.1 adds ``mic_blank`` (0: the microphone is not blanked, the default) and
 #: changes the default of ``mic_blank_after_us`` from 1500 to 0 (controller link 9.5).
 MIC_BLANK_SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("mic_blank_after_us", 0, int, (0, 20_000)),
-    SettingSpec("mic_blank", 0, int, (0, 1)),
+    SettingSpec(
+        "mic_blank_after_us",
+        0,
+        int,
+        (0, 20_000),
+        unit="us",
+        help="microphone ignored after each flash (first value)",
+    ),
+    SettingSpec(
+        "mic_blank",
+        0,
+        int,
+        (0, 1),
+        help="1: the microphone is ignored near each flash; 0: not ignored",
+    ),
 )
 #: Protocol 6 (issue #132): the calibration flashes of one calibration frame. The limits are
 #: those of ``flash_count``, ``flash_width_us`` and ``flash_period_us``.
 CAL_SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("cal_flash_count", 8, int, (1, 16)),
-    SettingSpec("cal_flash_width_us", 40, int, (1, 40)),
-    SettingSpec("cal_flash_period_us", 1500, int, (401, 100_000)),
+    SettingSpec("cal_flash_count", 8, int, (1, 16), help="flashes per calibration frame"),
+    SettingSpec(
+        "cal_flash_width_us", 40, int, (1, 40), unit="us", help="time of one calibration flash"
+    ),
+    SettingSpec(
+        "cal_flash_period_us",
+        1500,
+        int,
+        (401, 100_000),
+        unit="us",
+        help="start to start, calibration flashes; the rules of flash_period_us",
+    ),
 )
 CAL_NAMES = tuple(s.name for s in CAL_SPECS)
 #: The latest protocol version (``controller.PROTO``).

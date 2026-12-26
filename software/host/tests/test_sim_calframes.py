@@ -118,10 +118,12 @@ def test_the_settings_of_protocol_6() -> None:
 def test_the_older_protocols_do_not_know_it(proto: int) -> None:
     rig = Rig(gate=proto >= 3, proto=proto)
     ack = rig.ask("calframes 1")
-    assert not ack["ok"] and ack["text"] == "Unknown command 'calframes'. Type 'help'."
+    assert not ack["ok"] and ack["text"] == controller.console.UNKNOWN_COMMAND % "calframes"
     assert not set(cfg.CAL_NAMES) & rig.ask("get")["settings"].keys()
     assert not rig.ask("set cal_flash_count 4")["ok"]
-    assert "calframes" not in rig.ask("help")["text"]
+    rig.out.lines.clear()
+    rig.ask("help")
+    assert "ready [" in rig.out.lines[0] and "calframes" not in rig.out.lines[0]
     rig.run(600_000)
     assert not of(rig.out.records(), "cal") and not rig.hook
 

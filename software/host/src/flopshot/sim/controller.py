@@ -17,7 +17,9 @@ What it has:
 - The commands ``info``, ``ready`` (with the extension rules of section 7.4), ``stop``,
   ``disarm``, ``trig``, ``get``, ``set``, ``clock``, ``dump``, ``status``, ``shot`` (it only
   shows the state and the last shot) and ``help``, with and without request numbers (section
-  7.1). It refuses the other firmware commands. ``tests/test_sim_firmware_agree.py`` compares
+  7.1). It refuses the other firmware commands (``FIRMWARE_COMMANDS``). The answers are those
+  of the firmware: ``tests/test_firmware_contract.py`` compares the acks and the fields of the
+  records with the firmware. ``tests/test_sim_firmware_agree.py`` compares
   the settings, the limits, the constants and the texts of ``status`` and ``shot`` with the
   firmware source.
 - ``hello`` with ``boot``, ``state`` records, shot records with synthetic radar data,
@@ -91,7 +93,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from flopshot.link.protocol import dumps_record, parse_request
+from flopshot.link.protocol import dumps_record
 from flopshot.sim import calframes as cal
 from flopshot.sim import console
 from flopshot.sim import settings as cfg
@@ -168,12 +170,17 @@ REASON_ARM_TIME = "Refused: The arm time must be a whole number of seconds from 
 #: Protocol 5 (controller link section 10): ``ready extend`` in IDLE.
 REASON_EXTEND_ONLY = "Refused: An extend-only command cannot start an arm. Use 'ready [seconds]'."
 SEND_DELAY_US = 30_000  # from the end of the radar window to the records
-MAX_ACK_TEXT = 1000
-MAX_LINE = 127
+MAX_ACK_TEXT = console.MAX_ACK_TEXT
+MAX_LINE = console.MAX_LINE
 DUMP_MAX_S = 10
 DUMP_DEFAULT_S = 10
 REASON_DUMP_TIME = "Refused: The time must be a whole number of seconds from 1 to 10."
 REASON_DUMP_BUSY = "Refused: A dump is in progress. Wait for its dump_end record."
+#: The answer of ``dump``, and the reasons of the ``dump_end`` record of a dump that stopped
+#: (dump.c).
+DUMP_OK = "Dump %u: the last %u s. The records follow."
+DUMP_FAULT = "The strobe monitor found a fault."
+DUMP_OVERWRITTEN = "New radar data overwrote data that the firmware did not send."
 #: The events that the firmware keeps for a dump (evring.h): when the ring is full, the oldest
 #: event is lost.
 EVENT_RING = 64
@@ -187,8 +194,61 @@ DUMP_IGNORED_MAX_4 = 30  # protocol 4 and 5
 DUMP_IGNORED_MAX_OLD = 32
 DUMP_SHOTS_MAX = 24
 DUMP_GATED_MAX = 64
+#: The commands that only the firmware has. The simulator refuses them with ``FIRMWARE_ONLY``.
+FIRMWARE_COMMANDS = ("pins", "bank", "arm", "flash", "hold", "flashtest", "selftest", "radar")
+FIRMWARE_ONLY = (
+    "Refused: Only the firmware has the command '%s'. The simulated controller does not have it."
+)
 MIC_DELAY_US = 6420  # radar trigger to the impact sound, as in make_example.py
 NORMAL_BANK_MV = (13_000, 15_800)
+
+#: The answers and the refusals of ``ready``, ``stop``, ``disarm`` and ``trig`` (shot.c, main.c,
+#: strobe_logic.c). The app reads "for N s" and "extension" in them (``core/arm.py``).
+READY_USAGE = (
+    "Refused: Too many arguments. Use: ready [seconds], ready bench [seconds], ready auto "
+    "[seconds] or ready extend [seconds]."
+)
+#: Firmware 0.6.1 and earlier (protocol 4): no ``ready extend``.
+READY_USAGE_4 = (
+    "Refused: Too many arguments. Use: ready [seconds], ready bench [seconds] or "
+    "ready auto [seconds]."
+)
+REASON_AUTO_ONLY = "Refused: An automatic extension cannot start an arm. Use 'ready [seconds]'."
+REASON_BENCH = "Refused: A bench arm cannot be extended."
+REASON_MODE = "Refused: The arm mode cannot change. Type 'stop' first."
+REASON_BANK_HIGH = (
+    "Refused: The bank voltage is above 15.8 V, so arming is not permitted in any mode."
+)
+REASON_BANK_LOW = "Refused: The bank voltage is below 13.0 V, so normal arm is not permitted."
+REASON_AUTO_OFF = "Refused: The automatic extension is off (auto_limit_s is 0)."
+REASON_AUTO_LATE = (
+    "Refused: The last user extension is more than auto_limit_s ago. Push a key, or type "
+    "'ready [seconds]'."
+)
+REASON_AUTO_SHORT = (
+    "Refused: The automatic extension ends less than 1 s from now (auto_limit_s after the last "
+    "user extension). Push a key, or type 'ready [seconds]'."
+)
+ARMED = "ARMED (%s arm) for %u s. The sequencer waits for a trigger. Type 'stop' to stop."
+ARMED_BENCH = (
+    "BENCH ARM: THE LOWER LIMIT OF 13.0 V IS NOT APPLICABLE. The upper limit of 15.8 V is "
+    "applicable."
+)
+EXTENDED = "%s extension: the strobe stays armed for %u s from now."
+EXTENDED_SHORT = "The automatic extension ends at auto_limit_s after the last user extension."
+EXTENDED_AUTO_OFF = "The automatic extension is off (auto_limit_s 0)."
+EXTENDED_AUTO_LEFT = "Automatic extensions are permitted for %u s more."
+STOPPED = "Disarmed. The flash command and ARM are low. The sequencer goes to IDLE."
+DISARMED = "Disarmed. The flash command and ARM are low."
+ARGUMENTS_IGNORED = "The command '%s' has no arguments. The arguments were ignored."
+NO_ARGUMENTS = "Refused: The command '%s' has no arguments."
+TRIG_IDLE = "Refused: The sequencer is IDLE. Type 'ready bench 60' or 'ready' first."
+TRIG_BUSY = "Refused: A shot or the lock-out is in progress. The trigger is ignored and counted."
+TRIG_OK = "Manual trigger."
+#: The second line of the answer to ``set`` (settings.c).
+SET_APPLIES = "The value applies from the next shot."
+SET_APPLIES_WATCH = "The value applies from the next arm."
+SET_APPLIES_CAL = "The value applies from the next command 'calframes'."
 
 REASON_STOP = "The command 'stop' was given."
 #: Firmware shot.c (task loop): the reason after a ``stop`` during a shot.
@@ -239,6 +299,8 @@ class _Result:
     until_idle: bool = False
     #: With ``stop_shot_before_ack``: wait until the shot lines and ``state`` ``idle`` went.
     wait_idle: bool = False
+    #: Text that goes only to the console, before the ack (``help``).
+    console: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -618,7 +680,7 @@ class SimController:
 
     def _cmd_ball(self, args: list[str]) -> _Result:
         if self.proto < 3:
-            return _Result(False, "Unknown command 'ball'. Type 'help'.")
+            return _Result(False, console.UNKNOWN_COMMAND % "ball")
         if not args:
             return _Result(True, "\n".join(self._ball_lines()))
         if args == ["absent"]:
@@ -698,7 +760,7 @@ class SimController:
         """``calframes [frames]``: only a request. The sequencer triggers the frames
         (``_cal_step``)."""
         if self.proto < 6:
-            return _Result(False, "Unknown command 'calframes'. Type 'help'.")
+            return _Result(False, console.UNKNOWN_COMMAND % "calframes")
         if len(args) > 1:
             return _Result(False, f"Refused: {cal.REQUEST_USAGE}")
         frames = cfg.parse_u32(args[0], 1, cal.CAL_FRAMES_MAX) if args else 1
@@ -969,17 +1031,25 @@ class SimController:
                         self._console_active = False
 
     def _handle(self, line: str) -> None:
-        req: int | None = None
-        command = line.strip()
-        if line.startswith("@"):
-            parsed = parse_request(line)
-            if parsed is None or len(line) > MAX_LINE:
-                self._send_text("Refused: the request line is not correct.")
+        line = console.without_ignored(line)
+        # Firmware cmdline.c line_done(): of a line that is too long, only the first 127
+        # characters are read, for the request number.
+        req, command = console.read_line(line[:MAX_LINE])
+        command = command.strip()
+        refusal = None
+        if len(line) > MAX_LINE:
+            refusal = console.LINE_TOO_LONG
+        elif req == 0:
+            refusal = console.BAD_REQUEST
+        elif not command:
+            if req is None:
                 return
-            req, command = parsed
-        if not command:
+            refusal = console.NO_COMMAND
+        if refusal is not None:
+            with self._lock:  # no number: a console text, no ack
+                self._send_ack(req or None, "", _Result(False, refusal))
             return
-        word = command.split()[0]
+        word = command.split()[0][: console.MAX_WORD]
         delay = self.output.faults.ack_delay_s.get(word, 0.0)
         with self._lock:
             gen = self._boot_gen
@@ -1041,14 +1111,12 @@ class SimController:
         send_ack()
 
     def _send_ack(self, req: int | None, word: str, result: _Result) -> None:
+        self._send_text(result.console)
         if req is None:
             self._send_text(result.text)
         else:
-            text = result.text
-            if len(text) > MAX_ACK_TEXT:
-                text = text[: MAX_ACK_TEXT - 3] + "..."
             ack: dict[str, Any] = {"t": "ack", "req": req, "cmd": word, "ok": result.ok}
-            ack["text"] = text
+            ack["text"] = console.ack_text(result.text)
             if result.extra:
                 ack.update(result.extra)
             if word == "clock" and result.ok:
@@ -1060,7 +1128,15 @@ class SimController:
     def _do(self, command: str) -> _Result:
         words = command.split()
         name, args = words[0], words[1:]
-        handler = {
+        handler = self._handlers().get(name)
+        if handler is None:
+            if name in FIRMWARE_COMMANDS:
+                return _Result(False, FIRMWARE_ONLY % name)
+            return _Result(False, console.UNKNOWN_COMMAND % name[: console.MAX_WORD])
+        return handler(args)
+
+    def _handlers(self) -> dict[str, Callable[[list[str]], _Result]]:
+        return {
             "info": self._cmd_info,
             "ready": self._cmd_ready,
             "stop": self._cmd_stop,
@@ -1075,16 +1151,11 @@ class SimController:
             "help": self._cmd_help,
             "ball": self._cmd_ball,
             "calframes": self._cmd_calframes,
-        }.get(name)
-        if handler is None:
-            if name in ("pins", "bank", "arm", "flash", "hold", "flashtest", "selftest"):
-                return _Result(False, f"The simulator does not have the command '{name}'.")
-            if name == "radar":
-                return _Result(False, "The simulator does not have the command 'radar'.")
-            return _Result(False, f"Unknown command '{name}'. Type 'help'.")
-        return handler(args)
+        }
 
     def _cmd_info(self, args: list[str]) -> _Result:
+        if args:
+            return _Result(False, NO_ARGUMENTS % "info")
         self.send_hello()
         return _Result(
             True,
@@ -1093,9 +1164,19 @@ class SimController:
         )
 
     def _cmd_help(self, args: list[str]) -> _Result:
+        """The list goes to the console, not into the ``ack`` (controller link 7.10). ``ok`` is
+        false for a wrong argument (ESP-IDF 5.5, components/console/commands.c)."""
+        names = {*self._handlers(), *FIRMWARE_COMMANDS}
+        if self.proto < 6:
+            names.discard("calframes")
+        if self.proto < 3:
+            names.discard("ball")
+        if not console.help_ok(args, names):
+            return _Result(False, "", console=console.HELP_WRONG)
         return _Result(
             True,
-            f"Simulated commands: info, ready [{self._ready_forms()}] [seconds], stop, "
+            "",
+            console=f"Simulated commands: info, ready [{self._ready_forms()}] [seconds], stop, "
             "disarm, trig, get [name], set <name> <value>, clock, dump [seconds], status, "
             "shot, help"
             + (", ball [present|absent]" if self.proto >= 3 else "")
@@ -1104,7 +1185,7 @@ class SimController:
 
     def _cmd_status(self, args: list[str]) -> _Result:
         if args:
-            return _Result(False, "Refused: The command 'status' has no arguments.")
+            return _Result(False, NO_ARGUMENTS % "status")
         now = self.clock.now_us()
         left = self._arm_end_us - now if self.armed else 0
         lines = console.status_lines(
@@ -1126,7 +1207,7 @@ class SimController:
         """The sequencer state and the last shot. This command only gives text: it starts no
         shot and gives no flash (the firmware does the same)."""
         if args:
-            return _Result(False, "Refused: The command 'shot' has no arguments.")
+            return _Result(False, NO_ARGUMENTS % "shot")
         head = self._shot_head()
         if head is not None and self._shot is not None:
             state = console.shot_state(head, self._shot.halt, self.clock.now_us())
@@ -1148,32 +1229,23 @@ class SimController:
         if args and args[0] in self._ready_forms().split("|"):
             kind, args = args[0], args[1:]
         if len(args) > 1:
-            return _Result(False, f"Usage: ready [{self._ready_forms()}] [seconds]")
+            return _Result(False, READY_USAGE if self.proto >= 5 else READY_USAGE_4)
         seconds = cfg.parse_u32(args[0], MIN_ARM_S, MAX_ARM_S) if args else DEFAULT_ARM_S
         if seconds is None:
             return _Result(False, REASON_ARM_TIME)
         self._idle_now()  # the last records of a stop first
         now = self.clock.now_us()
         end = now + seconds * 1_000_000
-        if not self.armed and self.seq != "idle":
-            # Firmware: not IDLE (a shot or the lock-out after a disarm, a fault or the end of
-            # the arm time): an extension of a disarmed strobe (strobe_check_extend).
-            return _Result(False, f"Refused: {NOT_ARMED}")
-        if not self.armed:
+        if self.seq == "idle":
             if kind == "auto":
-                return _Result(False, "Refused: an automatic extension cannot start an arm.")
+                return _Result(False, REASON_AUTO_ONLY)
             if kind not in ("normal", "bench"):  # "extend": it never starts an arm
                 return _Result(False, REASON_EXTEND_ONLY)
             lo, hi = NORMAL_BANK_MV
-            volts = self.bank_mv / 1000
-            if kind == "normal" and not lo <= self.bank_mv <= hi:
-                return _Result(
-                    False,
-                    f"Refused: the bank voltage is {volts:.2f} V. Normal arm needs 13.0 V "
-                    "to 15.8 V.",
-                )
-            if kind == "bench" and self.bank_mv > hi:
-                return _Result(False, f"Refused: the bank voltage is {volts:.2f} V, above 15.8 V.")
+            if self.bank_mv > hi:
+                return _Result(False, REASON_BANK_HIGH)
+            if kind == "normal" and self.bank_mv < lo:
+                return _Result(False, REASON_BANK_LOW)
             self.mode = kind
             self._recorded_mv = self.bank_mv
             self._arm_end_us = end
@@ -1182,43 +1254,37 @@ class SimController:
             self.seq = "ready"
             self._next_auto_us = now + int((self.shot_every_s or 0) * 1_000_000)
             self._arm_records(seconds)
+            lines = [ARMED % (kind, seconds)]
             if kind == "bench":
-                return _Result(
-                    True, f"Bench arm for {seconds} s. The lower limit of 13.0 V is not applicable."
-                )
-            return _Result(True, f"Normal arm for {seconds} s.")
-        if self.mode == "bench":
-            return _Result(False, "Refused: a bench arm cannot be extended.")
+                lines.append(ARMED_BENCH)
+            lines.append(console.volts("Bank voltage at arm:", self.bank_mv))
+            return _Result(True, "\n".join(lines))
+        # An arm session runs (strobe_ready_decide), possibly with a disarmed strobe (a shot or
+        # the lock-out after a disarm, a fault or the end of the arm time).
+        if self._sess_mode == "bench":
+            return _Result(False, REASON_BENCH)
         if kind == "bench":
-            return _Result(False, "Refused: the mode cannot change.")
+            return _Result(False, REASON_MODE)
         return self._extend(kind == "auto", seconds, now)
 
     def _extend(self, auto: bool, seconds: int, now: int) -> _Result:
         """An extension of a running normal arm, as firmware 0.4.0 does it (strobe.c
         strobe_extend, strobe_logic.c strobe_check_extend and strobe_extend_deadline_us)."""
-        if now >= self._arm_end_us:
-            # The arm time ended (for example during a shot): the strobe is not armed. The
+        if not self.armed or now >= self._arm_end_us:
+            # The strobe is not armed (for example the arm time ended during a shot). The
             # sequencer goes to IDLE after the shot, so a new 'ready' is needed.
             return _Result(False, f"Refused: {NOT_ARMED}")
         limit_s = int(self.settings["auto_limit_s"])
         end = now + seconds * 1_000_000
         if auto:
             if limit_s == 0:
-                return _Result(False, "Refused: the automatic extension is off (auto_limit_s 0).")
+                return _Result(False, REASON_AUTO_OFF)
             if now - self._last_user_us > limit_s * 1_000_000:
-                return _Result(
-                    False,
-                    f"Refused: the last user extension is more than auto_limit_s ({limit_s} s) "
-                    "ago.",
-                )
+                return _Result(False, REASON_AUTO_LATE)
             cap = self._last_user_us + limit_s * 1_000_000
             # Firmware 0.4.0 (review F6): refused if less than 1 s remains to the cap.
             if cap - now < 1_000_000:
-                return _Result(
-                    False,
-                    "Refused: the automatic extension ends less than 1 s from now (auto_limit_s "
-                    "after the last user extension).",
-                )
+                return _Result(False, REASON_AUTO_SHORT)
             # Section 7.4: not later than auto_limit_s after the last user extension.
             end = min(end, cap)
         else:
@@ -1228,14 +1294,14 @@ class SimController:
         # Rounded up, as firmware 0.4.0 (strobe_granted_s): never less than the real arm time.
         granted = 0 if left <= 0 else (left + 999_999) // 1_000_000
         self._send_state_ready(granted)
-        lines = [
-            f"{'Automatic' if auto else 'User'} extension: the strobe stays armed for "
-            f"{granted} s from now."
-        ]
+        lines = [EXTENDED % ("Automatic" if auto else "User", granted)]
         if granted < seconds:
-            lines.append(
-                "The automatic extension ends at auto_limit_s after the last user extension."
-            )
+            lines.append(EXTENDED_SHORT)
+        if limit_s == 0:
+            lines.append(EXTENDED_AUTO_OFF)
+        else:
+            since_s = max(0, now - self._last_user_us) // 1_000_000
+            lines.append(EXTENDED_AUTO_LEFT % max(0, limit_s - since_s))
         return _Result(True, "\n".join(lines))
 
     def _arm_records(self, seconds: int) -> None:
@@ -1250,21 +1316,28 @@ class SimController:
         else:
             self._send_state_ready(seconds)
 
+    @staticmethod
+    def _disarm_text(word: str, text: str, args: list[str]) -> str:
+        """The answer of ``stop`` and ``disarm``: they operate also with wrong arguments."""
+        return "\n".join([text, ARGUMENTS_IGNORED % word]) if args else text
+
     def _cmd_stop(self, args: list[str]) -> _Result:
+        text = self._disarm_text("stop", STOPPED, args)
         if self.seq == "idle" and not self.armed:
-            return _Result(True, "Stopped. The sequencer was in IDLE.")
+            return _Result(True, text)
         in_shot = self._halt_shot("stop")
         self._halt_cal("stop", self.clock.now_us())
         self._disarm_soon(REASON_STOP_SHOT if in_shot else REASON_STOP, "stop")
         return _Result(
             True,
-            "Stopped.",
+            text,
             wait_idle=in_shot and self.stop_shot_before_ack and self._idle_due_us is not None,
         )
 
     def _cmd_disarm(self, args: list[str]) -> _Result:
+        text = self._disarm_text("disarm", DISARMED, args)
         if self.seq == "idle" and not self.armed:
-            return _Result(True, "Disarmed.")
+            return _Result(True, text)
         if self._idle_due_us is None and self._halt_shot("disarm"):
             # Firmware shot.c: run_shot() does not look at a disarm. The shot ends as usual
             # (its record comes at its time, without aborted), then the sequencer goes to
@@ -1272,10 +1345,10 @@ class SimController:
             self.mode = None
             self._disarm_after_shot = True
             self._close_gate()
-            return _Result(True, "Disarmed.")
+            return _Result(True, text)
         self._halt_cal("disarm", self.clock.now_us())
         self._disarm_soon(REASON_DISARM, "disarm")
-        return _Result(True, "Disarmed.")
+        return _Result(True, text)
 
     def _shot_head(self) -> dict[str, Any] | None:
         """The ``shot`` record of the shot in progress without a halt."""
@@ -1343,26 +1416,33 @@ class SimController:
         self._go_idle(reason, fault=False, aborted=True, why=why)
 
     def _cmd_trig(self, args: list[str]) -> _Result:
-        if self.seq != "ready" or not self.armed:
-            return _Result(False, "Refused: the sequencer is not in READY.")
+        if args:
+            return _Result(False, NO_ARGUMENTS % "trig")
+        if self.seq in ("shot", "lockout"):
+            self.ignored_triggers += 1  # only the count: not in the list of the dump
+            return _Result(False, TRIG_BUSY)
+        if not self.armed:  # IDLE, or the last records of a stop did not come yet
+            return _Result(False, TRIG_IDLE)
         if self._gate_blocks():
             self._gated_trigger("manual", self.clock.now_us())
             return _Result(False, REASON_GATE)
         if self.player is not None and self.player.finished:
             return _Result(False, PLAYER_END)
         self._start_shot("manual", self.clock.now_us())
-        return _Result(True, "Manual trigger.")
+        return _Result(True, TRIG_OK)
 
     def _cmd_get(self, args: list[str]) -> _Result:
-        extra = {"settings": dict(self.settings), "ranges": cfg.ranges(self.proto)}
-        if not args:
-            return _Result(True, "", extra)  # section 7.3: the text is empty
-        spec = cfg.SPEC_BY_NAME.get(args[0])
-        if spec is None or spec.name not in self.settings:
+        if len(args) > 1:
+            return _Result(False, "Refused: Use: get [name].")
+        if args and args[0] not in self.settings:
             return _Result(False, f"Refused: {cfg.NOT_KNOWN}")
-        return _Result(
-            True, f"{spec.name} = {self.settings[spec.name]} ({spec.range_text()})", extra
-        )
+        if self._current_req is not None:  # section 7.3: the values only, the text is empty
+            ranges = cfg.ranges(self.proto)
+            return _Result(True, "", {"settings": dict(self.settings), "ranges": ranges})
+        return _Result(True, "\n".join(map(self._setting_line, args or self.settings)))
+
+    def _setting_line(self, name: str) -> str:
+        return cfg.SPEC_BY_NAME[name].table_line(self.settings[name])
 
     def _cmd_set(self, args: list[str]) -> _Result:
         if len(args) != 2:
@@ -1383,12 +1463,21 @@ class SimController:
 
     def _apply_set(self, args: list[str]) -> _Result:
         try:
-            value = cfg.apply_setting(self.settings, args[0], args[1])
+            cfg.apply_setting(self.settings, args[0], args[1])
         except ValueError as exc:
             return _Result(False, f"Refused: {exc}")
-        return _Result(True, f"{args[0]} = {value}")
+        applies = SET_APPLIES
+        if args[0] in cfg.WATCH_NAMES:
+            applies = SET_APPLIES_WATCH
+        elif args[0] in cfg.CAL_NAMES:
+            applies = SET_APPLIES_CAL
+        return _Result(True, f"{self._setting_line(args[0])}\n{applies}")
 
     def _cmd_clock(self, args: list[str]) -> _Result:
+        if args:
+            return _Result(False, NO_ARGUMENTS % "clock")
+        if self._current_req is None:
+            return _Result(True, f"esp_timer {self.clock.now_us()} us")
         return _Result(True, "")  # now_us is added when the ack is made
 
     def _cmd_dump(self, args: list[str]) -> _Result:
@@ -1414,7 +1503,7 @@ class SimController:
             )
             t.start()
 
-        return _Result(True, f"Dump {number}: {seconds} s.", after_ack=start)
+        return _Result(True, DUMP_OK % (number, seconds), after_ack=start)
 
     # --- sequencer -----------------------------------------------------------------------------
 
@@ -1700,7 +1789,7 @@ class SimController:
                 reason = self._dump_abort
                 a = from_idx + k * CHUNK
                 if reason is None and a < sample_index(self.clock.now_us()) - self.ring_s * FS:
-                    reason = "New data overwrote data that the firmware did not send."
+                    reason = DUMP_OVERWRITTEN
             if reason is not None:
                 break
             m = min(CHUNK, to_idx - a)
@@ -1724,6 +1813,9 @@ class SimController:
                 if not self.output.send_dump(line, "dump_det", cancel):
                     return
                 sent_det += 1
+        if reason is None:
+            with self._lock:  # a fault after the last line (dump.c check_continue)
+                reason = self._dump_abort
         if self.proto >= 3 and reason is None:
             # Protocol 3: the gated triggers of the window, before dump_end (also empty). Not
             # after a dump that stopped before its end (controller link 8.5).
@@ -1786,7 +1878,7 @@ class SimController:
         self._last_fault = text
         self._send_record({"t": "fault", "text": text})
         if self.dump_active:
-            self._dump_abort = "A fault of the strobe monitor stopped the dump."
+            self._dump_abort = DUMP_FAULT
         if self.seq == "shot" and self._idle_due_us is None and self._halt_shot("fault"):
             # Firmware (issue #167): the shot continues (strobe_flash() refuses before the
             # first flash, strobe.c 363-365), its record is complete, and the lock-out finds
