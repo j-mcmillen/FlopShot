@@ -125,9 +125,9 @@ class RadarSettings:
     #: 0.23 m ahead of the ball along the target line (section 8.10): a ball at 30 m/s passes it
     #: 6 ms to 8 ms after the impact, a club track extrapolates to a similar time.
     t0_window_us: float = 12000.0
-    #: 1.0 m / 343 m/s: the microphone distance of the synthetic sets (core.config
-    #: MIC_DISTANCE_M). The microphone on the board is about 0.5 m to 0.7 m from the ball (1.5 ms
-    #: to 2.0 ms): the hint is then up to 1.4 ms early. This is small against t0_window_us, and
+    #: 1.0 m / 343 m/s (core.config MIC_DISTANCE_M). The microphone on the board, also in the
+    #: synthetic sets, is about 0.5 m to 0.7 m from the ball (1.5 ms to 2.0 ms): the hint is then
+    #: up to 1.5 ms early. This is small against t0_window_us, and
     #: the club track counts back from the blanked flashes (section 8.10).
     sound_delay_hint_us: float = 2915.0
     club_track_us: float = 20000.0  # club track: hint - this .. hint

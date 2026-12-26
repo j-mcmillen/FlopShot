@@ -192,13 +192,19 @@ READ_BY_TESTS = {
     ),
     "software/docs/camera-geometry-study/": ("test_synth_study_unit.py",),
     "software/docs/capture-app-design.md": ("test_runner_livetime.py",),
+    # The committed report is the baseline of the command ``compare``.
+    "software/docs/vision-benchmark-vision-4/": ("test_benchmark_vision4_compare.py",),
     "software/docs/compatibility.md": ("test_release.py",),
     "software/firmware/main/main.c": ("test_firmware_image.py",),
     # The comparison of the simulator with the firmware reads the sources of the folder
     # (``FILES`` of ``tests/firmware_source.py``).
     # The tests of the radar bench compile the detectors of the folder and the C side of the tool
     # (``FIRMWARE`` of ``flopshot.radarbench.replay``).
+    # ``test_firmware_contract.py`` compiles the host test of the firmware with these sources.
     "software/firmware/main/": (
+        "test_firmware_contract.py",
+        "test_link_ack_time.py",
+        "test_link_health.py",
         "test_radarbench_cli.py",
         "test_radarbench_replay.py",
         "test_radarbench_report.py",
@@ -212,9 +218,14 @@ READ_BY_TESTS = {
         "test_radarbench_report.py",
         "test_radarbench_v1.py",
     ),
+    "software/firmware/test/run_host_tests.sh": ("test_firmware_contract.py",),
+    "software/firmware/test/stubs/": ("test_firmware_contract.py",),
+    "software/firmware/test/test_host.c": ("test_firmware_contract.py",),
     "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
+    "software/docs/controller-link.md": ("test_problemreport.py",),
     "software/docs/shot-record-format.md": (
         "test_analysis_result.py",
+        "test_problemreport.py",
         "test_storage_annotations.py",
     ),
     # The path comes from the command of the study (``default_out``), not from the test file.

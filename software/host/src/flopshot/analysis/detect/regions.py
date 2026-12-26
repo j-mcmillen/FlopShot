@@ -162,7 +162,7 @@ def moment_ratio(labels: np.ndarray, stat: np.ndarray, label: int) -> float:
 
 def _split(
     image: np.ndarray, labels: np.ndarray, stat: np.ndarray, label: int, side_px: int
-) -> tuple[list[np.ndarray], np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Step 3a: the pieces of one region that is larger than the area limit.
 
     The local background is the grey level opening of the image with a square of ``side_px``
@@ -173,7 +173,9 @@ def _split(
     close of step 2 follows. Each connected part of these pixels is a piece. The other pixels
     of the region are its smooth part.
 
-    Returns the piece masks and the mask of the smooth part (bool, the box of the region).
+    Returns the label image of the pieces (from 1; the box of the region), the row of
+    ``cv2.connectedComponentsWithStats`` of each piece (row ``k`` is the piece ``k + 1``) and the
+    mask of the smooth part (bool, the box of the region).
     """
     x, y = int(stat[cv2.CC_STAT_LEFT]), int(stat[cv2.CC_STAT_TOP])
     w, h = int(stat[cv2.CC_STAT_WIDTH]), int(stat[cv2.CC_STAT_HEIGHT])
@@ -192,8 +194,8 @@ def _split(
     bright = (region & (above >= THRESHOLD_ABOVE_BACKGROUND)).astype(np.uint8)
     bright = cv2.morphologyEx(bright, cv2.MORPH_CLOSE, np.ones((CLOSE_PX, CLOSE_PX), np.uint8))
     bright &= region.astype(np.uint8)
-    n, parts = cv2.connectedComponents(bright, connectivity=8)
-    return [parts == k for k in range(1, n)], region & (bright == 0)
+    _, parts, stats, _ = cv2.connectedComponentsWithStats(bright, connectivity=8)
+    return parts, stats[1:], region & (bright == 0)
 
 
 def _region(
@@ -225,10 +227,15 @@ def _region(
     )
 
 
-def _piece_stat(piece: np.ndarray, x0: int, y0: int) -> tuple[np.ndarray, np.ndarray]:
-    """The stat row and the centroid (image coordinates) of a piece mask of a box at
-    ``(x0, y0)``, as ``cv2.connectedComponentsWithStats`` gives them."""
+def _piece_stat(
+    piece: np.ndarray, x0: int, y0: int, dx: int = 0, dy: int = 0
+) -> tuple[np.ndarray, np.ndarray]:
+    """The stat row and the centroid (image coordinates) of a piece mask, as
+    ``cv2.connectedComponentsWithStats`` gives them. The first pixel of the mask is ``(dx, dy)``
+    of a box at ``(x0, y0)`` (the mean is that of the pixels in the box, then ``x0`` is added: the
+    last bits depend on this order)."""
     ys, xs = np.nonzero(piece)
+    xs, ys = xs + dx, ys + dy
     left, top = int(xs.min()), int(ys.min())
     stat = np.zeros(5, np.int64)
     stat[cv2.CC_STAT_LEFT] = x0 + left
@@ -287,14 +294,20 @@ def find_regions(
             label = int(i) + 1
             st = stats[label]
             x0, y0 = int(st[cv2.CC_STAT_LEFT]), int(st[cv2.CC_STAT_TOP])
-            parts, smooth = _split(image, labels, st, label, side)
+            parts, part_stats, smooth = _split(image, labels, st, label, side)
             box = labels[y0 : y0 + smooth.shape[0], x0 : x0 + smooth.shape[1]]
             box[smooth] = 0
-            for piece in parts:
-                if not area_min <= np.count_nonzero(piece) <= area_max:
+            for k, ps in enumerate(part_stats, start=1):
+                if not area_min <= int(ps[cv2.CC_STAT_AREA]) <= area_max:
                     continue
-                box[piece] = next_label
-                stat, centroid = _piece_stat(piece, x0, y0)
+                # Only the box of the piece (issue #323: the full box of the mat for each speck
+                # was most of the time of this step).
+                px0, py0 = int(ps[cv2.CC_STAT_LEFT]), int(ps[cv2.CC_STAT_TOP])
+                rows = slice(py0, py0 + int(ps[cv2.CC_STAT_HEIGHT]))
+                cols = slice(px0, px0 + int(ps[cv2.CC_STAT_WIDTH]))
+                piece = parts[rows, cols] == k
+                box[rows, cols][piece] = next_label
+                stat, centroid = _piece_stat(piece, x0, y0, px0, py0)
                 pieces.append(_region(labels, stat, centroid, next_label, area_merged, True))
                 next_label += 1
         if pieces:

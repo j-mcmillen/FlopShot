@@ -14,10 +14,8 @@ from helpers import drain, record_of, wait_item
 from flopshot.link.client import (
     CLOCK_INTERVAL_S,
     CLOCK_TRIES,
-    FAST_ACK_S,
     RECONNECT_S,
     SLOW_ACK_S,
-    TIMEOUT_MARGIN_S,
     ClockMeasured,
     ControllerRestart,
     LineReceived,
@@ -48,16 +46,19 @@ from flopshot.link.protocol import (
 )
 from flopshot.link.transport import TcpTransport, TransportError
 from flopshot.sim import ReplayServer, SimServer, controller
+from flopshot.sim import settings as cfg
 from flopshot.sim.controller import BOOT_START_US
 
 
 def test_ack_timeouts_follow_section_7_1() -> None:
     assert RECONNECT_S == 2.0
+    # The numbers of the table, exact: a text shows them (review of #491, findings 5 and 8).
     for cmd in ("flash 3 12 1000", "flashtest", "hold", "selftest 4", "radar restart"):
-        assert ack_timeout(cmd) == SLOW_ACK_S + TIMEOUT_MARGIN_S
-    for cmd in ("clock", "dump 10", "ready 300", "radar", "get", "set flash_count 4"):
-        assert ack_timeout(cmd) == FAST_ACK_S + TIMEOUT_MARGIN_S
-    assert ack_timeout("hold", margin_s=0.0) == 1.0
+        assert ack_timeout(cmd) == 2.7
+    for cmd in ("clock", "dump 10", "calframes 8", "radar", "get", "set flash_count 4"):
+        assert ack_timeout(cmd) == 1.7
+    assert ack_timeout("set watch_hz 19") == 4.2
+    assert ack_timeout("hold", margin_s=0.0) == SLOW_ACK_S
 
 
 def test_handshake_hello_and_clock_relation(sim: SimServer, make_client: ClientFactory) -> None:
@@ -108,8 +109,8 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
     all_held = threading.Event()
 
     def hold(kind: str, line: str) -> bool:
-        """Keep the ack of each ``get`` (the simulated controller does not send it now)."""
-        if kind != "ack" or '"cmd":"get"' not in line:
+        """Keep the ack of each ``set`` (the simulated controller does not send it now)."""
+        if kind != "ack" or '"cmd":"set"' not in line:
             return False
         held.append(line)
         if len(held) == len(names):
@@ -121,7 +122,7 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
 
     def worker(name: str) -> None:
         try:
-            reply = client.request(f"get {name}", timeout=BLOCK_S)
+            reply = client.request(f"set {name} {values[name]}", timeout=BLOCK_S)
             results[name] = (reply.text, reply.ack.req)
         except Exception as exc:
             errors.append(f"get {name}: {type(exc).__name__}: {exc}")
@@ -141,12 +142,13 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
     _join_all(threads, errors)
     assert errors == []
     assert sorted(results) == sorted(names)
-    # The number of each request, from the line that the controller received: "@<n> get <name>".
+    # The number of each request, from the line that the controller received:
+    # "@<n> set <name> <value>".
     lines = [line.split() for line in sim.controller.lines_received[first_line:]]
-    numbers = {w[2]: int(w[0].removeprefix("@")) for w in lines if w[1:2] == ["get"]}
+    numbers = {w[2]: int(w[0].removeprefix("@")) for w in lines if w[1:2] == ["set"]}
     assert len(set(numbers.values())) == 12  # all request numbers differ
     for name, (text, req) in results.items():
-        assert text.startswith(f"{name} = {values[name]} (")
+        assert text.startswith(cfg.SPEC_BY_NAME[name].table_line(values[name]))
         assert req == numbers[name]
 
 
@@ -175,7 +177,7 @@ def test_request_numbers_differ_while_acks_come_at_once(
             for i in range(count):
                 name = names[(first + i) % len(names)]
                 threading.current_thread().name = f"get {name} (thread {first}, request {i})"
-                reply = client.request(f"get {name}", timeout=BLOCK_S)
+                reply = client.request(f"set {name} {values[name]}", timeout=BLOCK_S)
                 replies.append((reply.ack.req, name, reply.text))
         except Exception as exc:
             errors.append(f"thread {first}, get {name}: {type(exc).__name__}: {exc}")
@@ -185,33 +187,33 @@ def test_request_numbers_differ_while_acks_come_at_once(
         t.start()
     _join_all(threads, errors)
     assert errors == []
-    # The requests, from the lines that the controller received: "@<n> get <name>".
+    # The requests, from the lines that the controller received: "@<n> set <name> <value>".
     lines = [line.split() for line in sim.controller.lines_received[first_line:]]
-    sent = [(int(w[0].removeprefix("@")), w[2]) for w in lines if w[1:2] == ["get"]]
+    sent = [(int(w[0].removeprefix("@")), w[2]) for w in lines if w[1:2] == ["set"]]
     assert len(sent) == len(names) * count
     numbers = [number for number, _ in sent]
     again = sorted({n for n in numbers if numbers.count(n) > 1})
     assert again == [], f"these request numbers were used more than one time: {again}"
     assert sorted((req, name) for req, name, _ in replies) == sorted(sent)
     for _, name, text in replies:
-        assert text.startswith(f"{name} = {values[name]} (")
+        assert text.startswith(cfg.SPEC_BY_NAME[name].table_line(values[name]))
 
 
 def test_refused_command_returns_ok_false(sim: SimServer, make_client: ClientFactory) -> None:
     client = make_client(sim)
     reply = client.request("trig")
-    assert reply.ok is False and reply.text == "Refused: the sequencer is not in READY."
+    assert reply.ok is False and reply.text.startswith("Refused: The sequencer is IDLE.")
     assert reply.ack.cmd == "trig" and reply.rtt_ns > 0
 
 
 def test_request_timeout_and_late_ack(sim: SimServer, make_client: ClientFactory) -> None:
     client = make_client(sim)
     drain(client.items)
-    sim.faults.ack_delay_s["get"] = 0.8
+    sim.faults.ack_delay_s["get"] = 2.2
     t0 = time.monotonic()
-    with pytest.raises(RequestTimeout):
+    with pytest.raises(RequestTimeout, match=r"^no ack for 'get' \(request \d+\) in 1\.7 s$"):
         client.request("get")
-    assert 0.45 <= time.monotonic() - t0 < 1.5  # 100 ms + 400 ms margin; slow CI above
+    assert 1.65 <= time.monotonic() - t0 < 2.7  # 1.3 s + 400 ms margin; slow CI above
     # The late ack arrives later. It goes on the queue as a normal record, without error.
     late = wait_item(client.items, record_of(Ack), timeout=3.0)
     assert late.item.cmd == "get"

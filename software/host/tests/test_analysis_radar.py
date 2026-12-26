@@ -42,7 +42,7 @@ from flopshot.synth.sets.profiles import PROFILES, pattern
 CASES = int(os.environ.get("FLOPSHOT_RADAR_CASES", "12"))
 PROFILE_NAMES = ("study", "study-7")
 DISTANCES = (0.5, 0.6, 0.7)
-SOUND_DELAY_US = 2915  # 1.0 m / 343 m/s, as flopshot.synth.session
+SOUND_DELAY_US = 2915  # 1.0 m / 343 m/s, as RadarSettings.sound_delay_hint_us
 
 
 def _speeds(case: gen.Case, **kw):

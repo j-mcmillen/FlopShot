@@ -334,7 +334,7 @@ def test_the_causes_are_ranked() -> None:
 
 
 def test_a_frequent_effect_comes_after_the_causes() -> None:
-    """The output refuses each record that has another fault: it is not the first cause."""
+    """The output refuses the two records because of another fault: it is not the first cause."""
     effect = _cause("output", "c:output")
     records = [
         _record(1, "exposure", causes=(_cause("exposure", "c:exposure"), effect)),
@@ -344,8 +344,9 @@ def test_a_frequent_effect_comes_after_the_causes() -> None:
     assert re.findall(r"text of (c:\w+)", table) == ["c:exposure", "c:fit", "c:output"]
 
 
-def test_the_output_accepts_the_values_but_not_the_record() -> None:
-    cause = replace(_cause("output", "output:record"), text="The output does not send the record.")
+@pytest.mark.parametrize("code", ["output:record", "output:practice_swing"])
+def test_the_output_accepts_the_values_but_not_the_record(code: str) -> None:
+    cause = replace(_cause("output", code), text="The output does not send the record.")
     text = _one(_record(1, "output", causes=(cause,))).text()
     assert "accepts the values. The output does not send the record." in text
 
@@ -461,6 +462,18 @@ def test_a_record_with_a_problem_of_an_image_file_is_not_folded() -> None:
     text = page.text("s1-r1")
     assert text.startswith("Record 1 (shot): all steps pass, but an image file has a problem")
     assert "The file is not an image." in text
+
+
+def test_a_record_without_its_radar_file_is_not_folded() -> None:
+    radar = _cause("frames", "radar_file", "radar.npy is not in the record folder.", "warning")
+    image = _cause("frames", "frame_file:a", "The file is not an image.", "warning")
+    page = _one(_record(1, causes=(radar,)), _record(2, causes=(image, radar)), _record(3))
+    tags = {a["id"]: t for t, a in page.tags if "id" in a}
+    assert (tags["s1-r1"], tags["s1-r2"], tags["s1-r3"]) == ("article", "article", "details")
+    text = page.text("s1-r1")
+    assert text.startswith("Record 1 (shot): all steps pass, but the radar file is missing")
+    assert "radar.npy is not in the record folder." in text
+    assert "but an image file has a problem and the radar file is missing" in page.text("s1-r2")
 
 
 def test_two_records_with_the_same_number() -> None:

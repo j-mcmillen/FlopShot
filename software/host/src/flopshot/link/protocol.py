@@ -1,9 +1,10 @@
-"""Records of the controller link, protocol versions 1 to 6.
+"""Records of the controller link, protocol versions 1 to 7.
 
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
 version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54, version 4:
 section 9, the microphone blank of issue #162, version 5: section 10, no new record, version 6:
-section 11, the calibration frames of issue #132: the records ``cal`` and ``calframe``).
+section 11, the calibration frames of issue #132: the records ``cal`` and ``calframe``,
+version 7: section 12, the health of the controller in ``hello``, issue #429).
 This module only converts text: it does no I/O.
 
 Rules that this module follows:
@@ -28,7 +29,15 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6)
+KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7)
+
+#: Version 7: the names in ``failed`` of ``hello``, in the sequence of the firmware.
+CONTROLLER_PARTS = ("adc", "strobe", "link", "camera", "mic", "radar", "sequencer", "dump")
+#: Version 7: the words of ``reset`` of ``hello``.
+RESET_REASONS = (
+    "power_on", "external", "software", "panic", "int_wdt", "task_wdt", "wdt", "deep_sleep",
+    "brownout", "sdio", "usb", "jtag", "unknown",
+)  # fmt: skip
 
 #: Request numbers are 1 to 999999 (section 7.1).
 REQUEST_MIN = 1
@@ -76,6 +85,15 @@ def _bool(raw: JsonDict, key: str) -> bool | None:
 def _dict(raw: JsonDict, key: str) -> JsonDict | None:
     value = raw.get(key)
     return value if isinstance(value, dict) else None
+
+
+def _names(raw: JsonDict, key: str) -> tuple[str, ...] | None:
+    """A list of texts. None: no list, or a list with items and no text (not known)."""
+    value = raw.get(key)
+    if not isinstance(value, list):
+        return None
+    names = tuple(v for v in value if isinstance(v, str))
+    return names if names or not value else None
 
 
 def _int_list(raw: JsonDict, key: str) -> list[int]:
@@ -135,6 +153,11 @@ class Hello(Record):
     now_us: int | None = None  # version 2
     boot: int | None = None  # version 2
     ring_s: int | None = None  # version 2
+    #: Version 7, the health: the reason of the last reset (``RESET_REASONS``) and the parts
+    #: that did not start (``CONTROLLER_PARTS``; empty: all started). None: not known, the field
+    #: is not in the record (version 6 or less) or has a wrong type.
+    reset: str | None = None
+    failed: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,6 +400,8 @@ def _make_hello(raw: JsonDict) -> Record:
         now_us=_int(raw, "now_us"),
         boot=_int(raw, "boot"),
         ring_s=_int(raw, "ring_s"),
+        reset=_str(raw, "reset"),
+        failed=_names(raw, "failed"),
     )
 
 

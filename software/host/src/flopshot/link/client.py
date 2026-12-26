@@ -29,6 +29,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import Literal
 
 from flopshot.link.clock import AppClock, ClockRelation, ClockSample
 from flopshot.link.guard import GUARD_CHARS as GUARD_CHARS
@@ -36,6 +37,7 @@ from flopshot.link.guard import UnsafeCommand, guard_words
 from flopshot.link.guard import unsafe_chars as unsafe_chars
 from flopshot.link.linklog import RECEIVED, SENT, LinkLog
 from flopshot.link.protocol import (
+    KNOWN_PROTOCOLS,
     REQUEST_MAX,
     Ack,
     Hello,
@@ -45,17 +47,43 @@ from flopshot.link.protocol import (
 )
 from flopshot.link.transport import Transport, TransportError, WriteTimeout
 
-# --- Time-outs (controller link section 7.1) --------------------------------------------
-#: Commands with "1 s or less" to the ack. The first word, or the first two words.
+# --- Time-outs (controller link section 7.1, "Longest time to the ack record") -----------
+#: The longest time of one record of the firmware while the port is busy (a slow dump):
+#: ``LINK_LOCK_WAIT_MS`` (600 ms) + ``LINK_WRITE_MS`` (200 ms) of ``firmware/main/link.h``.
+RECORD_S = 0.8
+#: The longest wait of the console text of a command, before its ack: one dump line holds the
+#: console output (``DUMP_STALL_MS``, 500 ms, ``firmware/main/dump.h``).
+CONSOLE_TEXT_S = 0.5
+#: Commands that work for a maximum of 1 s (``SLOW_WORK_S``) before their text and their ack.
+#: The first word, or the first two words.
 SLOW_COMMANDS = frozenset({"flash", "flashtest", "hold", "selftest", "radar restart"})
-#: Time to the ack of the slow commands, from the document.
-SLOW_ACK_S = 1.0
-#: Time to the ack of all other commands (including ``dump``), from the document.
-FAST_ACK_S = 0.1
-#: Our margin on top of the document values. It covers the USB polling, the Windows
-#: scheduler, a record line that the firmware is sending when the command arrives (a
-#: firmware line waits a maximum of 200 ms for the link) and the reader thread. First value.
+SLOW_WORK_S = 1.0
+#: The longest time to the ack of a usual command (including ``dump``).
+FAST_ACK_S = CONSOLE_TEXT_S + RECORD_S
+#: The longest time to the ack of the slow commands.
+SLOW_ACK_S = SLOW_WORK_S + FAST_ACK_S
+#: ``set`` of a watch setting: after ``stop`` the firmware waits for IDLE before it does the
+#: ``set`` (``SETTINGS_IDLE_WAIT_MS``, 2500 ms, ``firmware/main/settings.c``; section 8.1).
+WATCH_SETTINGS = frozenset(
+    {"watch_hz", "watch_flash_div", "watch_flash_width_us", "ball_gate", "ball_hold_s"}
+)
+WATCH_SET_ACK_S = 2.5 + FAST_ACK_S
+#: Our margin on top of the document values. It covers the USB polling, the scheduler of the
+#: computer and the reader thread. First value.
 TIMEOUT_MARGIN_S = 0.4
+#: The commands that arm or stop the strobe, and their time-out (decision of the owner, issue
+#: #429). It is shorter than the longest time of the firmware on purpose (1.3 s for ``stop``,
+#: 2.1 s for ``ready``). The app sends a lost ``stop`` again only after this time, and the
+#: session end waits this time for an arm command on its way. While the answer to an arm command
+#: is lost, the app shows "Not armed" for this time. The cost: during a slow dump the ack can
+#: come later than this ("no ack", but the controller did the command). Then the app sends a
+#: second ``stop``, which does no damage, or the user pushes R again.
+ARM_STOP_COMMANDS = frozenset({"stop", "disarm", "ready", "arm"})
+ARM_STOP_TIMEOUT_S = 0.5
+#: The time-out of each ``clock`` request of a clock measurement. It is not the longest time to
+#: an ack: a late ack gives a bad measurement, and this time decides when the client finds a
+#: controller that does not answer (issue #426: 10 s to 19 s). Do not change it with the others.
+CLOCK_TIMEOUT_S = 0.5
 
 #: Number of ``clock`` requests for one measurement (section 7.2).
 CLOCK_TRIES = 8
@@ -74,14 +102,22 @@ NO_ANSWER_REASON = "the controller does not answer"
 
 
 def ack_timeout(command: str, margin_s: float = TIMEOUT_MARGIN_S) -> float:
-    """The time-out in seconds for the ack of ``command``."""
+    """The time-out in seconds for the ack of ``command``: its longest time in the firmware and
+    the margin. ``ARM_STOP_COMMANDS`` have a fixed, shorter time without the margin."""
     words = command.split()
     first = words[0] if words else ""
     two = " ".join(words[:2])
+    if first in ARM_STOP_COMMANDS:
+        return ARM_STOP_TIMEOUT_S
     if two == GATE_OPEN_COMMAND:
-        return GATE_OPEN_ACK_S + margin_s
-    slow = first in SLOW_COMMANDS or two in SLOW_COMMANDS
-    return (SLOW_ACK_S if slow else FAST_ACK_S) + margin_s
+        longest = GATE_OPEN_ACK_S
+    elif first == "set" and words[1:2] and words[1] in WATCH_SETTINGS:
+        longest = WATCH_SET_ACK_S
+    elif first in SLOW_COMMANDS or two in SLOW_COMMANDS:
+        longest = SLOW_ACK_S
+    else:
+        longest = FAST_ACK_S
+    return round(longest + margin_s, 3)  # 0.5 + 0.8 + 0.4 is 1.7000000000000002
 
 
 # --- Errors --------------------------------------------------------------------------------
@@ -188,6 +224,9 @@ def key_may_send(command: str) -> bool:
 
 # --- Items on the output queue -------------------------------------------------------------
 
+#: Why the client refused the protocol version (``LinkRefused.reason``).
+RefusedReason = Literal["too_old", "too_new"]
+
 
 @dataclass(frozen=True, slots=True)
 class LineReceived:
@@ -247,12 +286,17 @@ class ClockMeasured:
 
 @dataclass(frozen=True, slots=True)
 class LinkRefused:
-    """The protocol version is too old. The client closed the port and does not open it
-    again until ``retry()``, so the user can load the firmware with the port free."""
+    """The app does not accept the protocol version. The client closed the port and does not
+    open it again until ``retry()`` or ``reconnect_now()``, so the user can load a firmware
+    with the port free.
+
+    ``reason``: ``"too_old"`` (also a ``hello`` without a version) or ``"too_new"`` (later than
+    the app knows)."""
 
     t_ns: int
     hello: Hello
     message: str
+    reason: RefusedReason = "too_old"
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,17 +376,23 @@ class LinkClient:
         clock: AppClock | None = None,
         link_log: LinkLog | None = None,
         min_proto: int = 2,
+        max_proto: int | None = max(KNOWN_PROTOCOLS),
         reconnect_s: float = RECONNECT_S,
         clock_tries: int = CLOCK_TRIES,
         clock_interval_s: float | None = CLOCK_INTERVAL_S,
         hello_timeout_s: float = HELLO_TIMEOUT_S,
         timeout_margin_s: float = TIMEOUT_MARGIN_S,
+        clock_timeout_s: float = CLOCK_TIMEOUT_S,
         arm_guard: bool = False,
         silent_after: int | None = SILENT_AFTER,
     ) -> None:
         """
         ``min_proto``: the client refuses a controller with a lower protocol version.
         The app uses 2. The link check tool uses 1 so that it can report an old firmware.
+
+        ``max_proto``: the client refuses a controller with a later protocol version (issue
+        #429). The default is the latest version that the app knows. None: no upper limit (the
+        link check tool and the firmware update, which read each firmware).
 
         ``clock_interval_s``: the worker measures the clock relation again at this interval
         (default 10 s, section 7.2 step 5). If None, there is no periodic measurement; the
@@ -352,6 +402,10 @@ class LinkClient:
 
         ``reconnect_s``: the time between two opens of the port, after a failed open and
         after a lost connection. Also the time before a failed handshake is tried again.
+
+        ``timeout_margin_s``: the margin of ``ack_timeout`` for the requests without a time-out
+        (not for ``ARM_STOP_COMMANDS``).
+        ``clock_timeout_s``: the time-out of each ``clock`` request of a clock measurement.
 
         ``arm_guard`` (the capture app sets it): ``request`` refuses the words of
         ``ARM_WORDS`` and the ``ball`` lines other than ``ball`` and ``ball absent`` unless the
@@ -369,11 +423,13 @@ class LinkClient:
         self.link_log = link_log
         self.items: queue.Queue[LinkItem] = queue.Queue()
         self._min_proto = min_proto
+        self._max_proto = max_proto
         self._reconnect_s = reconnect_s
         self._clock_tries = clock_tries
         self._clock_interval_s = clock_interval_s
         self._hello_timeout_s = hello_timeout_s
         self._margin_s = timeout_margin_s
+        self._clock_timeout_s = clock_timeout_s
         self._arm_guard = arm_guard
         self._silent_after = silent_after
         self._arm_key: object | None = None
@@ -583,7 +639,7 @@ class LinkClient:
             with self._lock:
                 self._pending.pop(number, None)
             if pending.ack is None:
-                raise RequestTimeout(f"no ack for '{command}' (request {number}) in {timeout} s")
+                raise RequestTimeout(f"no ack for '{command}' (request {number}) in {timeout:g} s")
         if pending.error is not None:
             raise LinkNotConnected(pending.error)
         assert pending.ack is not None
@@ -644,7 +700,7 @@ class LinkClient:
             for _ in range(tries):
                 done += 1
                 try:
-                    reply = self.request("clock")
+                    reply = self.request("clock", self._clock_timeout_s)
                 except RequestTimeout:
                     continue
                 except WriteStalled as exc:
@@ -821,7 +877,9 @@ class LinkClient:
         with self._lock:
             self._no_answer_count = 0  # a hello is an answer, also after a restart
         if hello.proto is None or hello.proto < self._min_proto:
-            self._refuse(hello, t_ns)
+            self._refuse(hello, t_ns, "too_old")
+        elif self._max_proto is not None and hello.proto > self._max_proto:
+            self._refuse(hello, t_ns, "too_new")
         elif hello.boot is not None:
             if self._boot is None:
                 self._boot = hello.boot
@@ -836,15 +894,24 @@ class LinkClient:
                 self._tasks.put(("measure", self._conn_id))
         self._hello_event.set()
 
-    def _refuse(self, hello: Hello, t_ns: int) -> None:
-        message = (
-            f"The controller has protocol version {hello.proto} (firmware {hello.fw}). "
-            f"This app needs protocol version {self._min_proto} or later. "
-            "Load the firmware again (firmware 0.4.0 or later). "
-            "The app does not use the port until you tell it to try again."
-        )
+    def _refuse(self, hello: Hello, t_ns: int, reason: RefusedReason) -> None:
+        if reason == "too_new":
+            rule = (
+                f"The latest protocol version that this app knows is {self._max_proto}. "
+                "Update the capture app, or load a firmware that this app knows. "
+            )
+        else:
+            rule = (
+                f"This app needs protocol version {self._min_proto} or later. "
+                "Load the firmware again (firmware 0.4.0 or later). "
+            )
+        if hello.proto is None:
+            found = f"The controller did not tell its protocol version (firmware {hello.fw})."
+        else:
+            found = f"The controller has protocol version {hello.proto} (firmware {hello.fw})."
+        message = f"{found} {rule}The app does not use the port until you tell it to try again."
         self._refused = True
-        self._emit(LinkRefused(t_ns, hello, message))
+        self._emit(LinkRefused(t_ns, hello, message, reason))
         self._on_lost("protocol version refused")
 
     # --- worker thread --------------------------------------------------------------------

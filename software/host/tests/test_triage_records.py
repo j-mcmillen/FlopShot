@@ -177,11 +177,13 @@ def test_a_missing_frame(session):
 
 
 def test_a_missing_frame_explains_a_result_from_one_camera(session):
+    """Camera A saw the ball in flight: the live output sends the shot of one camera."""
     record = tr.good_shot(session, analysis=False)
     tr.lose_frame(record, "b")
     rig.add_analysis(record, **rig.ONE_CAMERA_RESULT)
     r = one(session)
-    assert r.first_failed == m.FRAMES and fails(r) == ["check:frame_b", "output:record"]
+    assert r.first_failed == m.FRAMES and fails(r) == ["check:frame_b"]
+    assert states(r)[m.OUTPUT] == m.PASS
     assert states(r)[m.ASSOCIATION] == m.NOT_KNOWN and states(r)[m.FIT] == m.PASS
     assert "flag:one_camera" in warnings(r)
 
@@ -288,9 +290,61 @@ def test_the_analysis_finds_a_ball_that_the_check_does_not_find(session):
     tr.good_shot(session, failed=("ball_seen_a",))
     r = one(session)
     assert states(r)[m.BALL_FOUND] == m.PASS and "check:ball_seen_a" in warnings(r)
-    # The live output uses the check, thus it does not send the shot.
-    assert r.first_failed == m.OUTPUT and fails(r) == ["output:record"]
-    assert r.analysis.output_error is None
+    # A failed check does not stop the send: the result shows the ball with certainty.
+    assert r.ok and fails(r) == [] and states(r)[m.OUTPUT] == m.PASS
+
+
+def test_the_output_accepts_a_good_result_without_the_radar_record(session):
+    tr.good_shot(session, failed=("radar_data",))
+    r = one(session)
+    assert r.verdict == "fail"
+    assert r.first_failed == m.FRAMES and fails(r) == ["check:radar_data"]
+    assert states(r)[m.OUTPUT] == m.PASS
+    assert evaluate(triage_session(session))[-2].value == "1 of 1 accepted by the output"
+
+
+BALL_SEEN = ("ball_seen_a", "ball_seen_b")
+
+
+def few_positions() -> dict:
+    return tr.quality(tr.flag("few_ball_images", value=2, text="The fit uses 2 ball positions."))
+
+
+def test_a_practice_swing_is_not_sent(session):
+    """The analysis took parts of the club for ball images: only the step "output" fails."""
+    record = tr.good_shot(session, analysis=False, failed=BALL_SEEN)
+    tr.add_result(record, quality=few_positions())
+    r = one(session)
+    assert r.first_failed == m.OUTPUT and fails(r) == ["output:practice_swing"]
+    assert r.step(m.OUTPUT).text == (
+        "The live output does not send the record: practice swing: the ball did not move "
+        "(no ball image in camera A or B; analysis flags: few_ball_images)."
+    )
+    assert r.analysis.output_error is None  # the values alone are good
+    assert evaluate(triage_session(session))[-2].value == "0 of 1 accepted by the output"
+
+
+def test_a_practice_swing_with_the_ball_images_of_one_camera(session):
+    record = tr.good_shot(session, analysis=False, failed=BALL_SEEN)
+    rig.add_analysis(record, **rig.ONE_CAMERA_RESULT)
+    r = one(session)
+    assert states(r)[m.BALL_FOUND] == m.FAIL  # camera B: the earlier step stays the first
+    assert r.first_failed != m.OUTPUT and fails(r)[-1] == "output:practice_swing"
+
+
+def test_a_record_that_is_not_a_practice_swing(session):
+    """The two parts of the rule are necessary, and another reason of the output comes first."""
+    tr.good_shot(session, 1, failed=BALL_SEEN)  # no flag: the result shows the ball
+    one_check = tr.good_shot(session, 2, analysis=False, failed=BALL_SEEN[:1])
+    tr.add_result(one_check, quality=few_positions())
+    failed = tr.good_shot(session, 3, analysis=False, failed=BALL_SEEN)
+    tr.add_result(failed, result="failed", quality=few_positions())
+    label = tr.good_shot(session, 4, analysis=False, failed=BALL_SEEN, bad_capture=True)
+    tr.add_result(label, quality=few_positions())
+    codes = [
+        [c for c in fails(r) if c.startswith("output:")] for r in triage_session(session).records
+    ]
+    assert codes == [[], [], ["output:failed"], ["output:record"]]
 
 
 def test_the_check_sees_objects_that_are_not_the_ball(session):
@@ -619,6 +673,55 @@ def test_an_image_file_that_is_damaged_is_a_warning(session, damage):
     assert (r.causes[0].step, r.causes[0].text) == (m.FRAMES, text)
 
 
+def test_a_radar_file_that_is_gone_is_a_warning(session):
+    (tr.good_shot(session) / "radar.npy").unlink()
+    r = one(session)
+    # The same as for an image file that is gone: the step passes, with a warning.
+    assert r.ok and r.attempt and warnings(r) == ["radar_file"]
+    text = "radar.npy is not in the record folder."
+    assert (r.causes[0].step, r.causes[0].text) == (m.FRAMES, text)
+    assert r.step(m.FRAMES).text == f"The frames and the flashes arrived. {text}"
+    assert triage_session(session).notes == (f"0001_shot: {text}",)
+
+
+def test_a_radar_file_and_all_the_results_of_the_analysis_are_gone(session):
+    """The note of the radar file is not a reason for a result file that cannot be used."""
+    (tr.good_shot(session, analysis=False) / "radar.npy").unlink()
+    r = one(session)
+    assert warnings(r) == ["radar_file"]
+    assert "radar.npy" not in r.step(m.FIT).text
+
+
+@pytest.mark.parametrize(
+    ("gone", "codes"),
+    [
+        ((), []),
+        (("radar.npy",), ["radar_file"]),
+        (("detector.npy",), ["detector_file"]),
+        (("radar.npy", "detector.npy"), ["radar_file", "detector_file"]),
+    ],
+)
+def test_a_missed_shot_record_tells_its_files_that_are_gone(session, gone, codes):
+    record = tr.missed_with_data(session)
+    for name in gone:
+        (record / name).unlink()
+    r = one(session)
+    assert r.attempt and r.first_failed == m.TRIGGER and fails(r) == ["missed_shot"]
+    assert states(r)[m.FRAMES] == m.NOT_KNOWN and warnings(r) == codes
+    texts = [f"{name} is not in the record folder." for name in gone]
+    assert [c.text for c in r.causes[1:]] == texts
+    assert triage_session(session).notes == tuple(f"0001_missed: {t}" for t in texts)
+
+
+def test_a_record_with_no_radar_file_by_design_has_no_warning(session):
+    shot = tr.good_shot(session, 1)
+    (shot / "radar.npy").unlink()
+    tr.edit_json(shot / "shot.json", lambda d: d["radar"].update(status="none", file=None))
+    rig.add_missed(session, 2)  # it names no radar file and no detector file
+    s = triage_session(session)
+    assert [warnings(r) for r in s.records] == [[], []] and s.notes == ()
+
+
 def test_the_truth_file_as_a_frame_is_not_opened(session, monkeypatch):
     record = tr.good_shot(session, failed=("ball_seen_a",))
     (record / "TRUTH.json").write_bytes((record / "cam_a_0.png").read_bytes())
@@ -713,7 +816,6 @@ def test_two_faults_give_the_earlier_step(session):
         "flag:fit_rejected",
         "flag:unit_moved",
         "output:failed",
-        "output:record",
         "flag:level_not_confirmed",
     ]
 

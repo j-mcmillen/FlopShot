@@ -21,15 +21,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+from radar_signal import acceptance_case
 
 from flopshot.analysis import cli
 from flopshot.analysis import pipeline as pipeline_module
+from flopshot.analysis.pipeline import record_input
 from flopshot.analysis.result import current_versions
 from flopshot.analysis.types import SHOT_KEYS
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE, SessionLock
+from flopshot.storage.reader import read_session, read_shot
 from flopshot.storage.results import analysis_files, check_analysis_object, read_analysis_file
+from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.cli import full_swing_session
 from flopshot.synth.session import write_session
 
@@ -417,6 +422,83 @@ def test_a_zero_byte_png_loses_only_that_camera(
     assert data["cameras"]["b"]["frames"] == []
 
 
+def _write_physical_radar(folder: Path, *, ball_speed_factor: float) -> None:
+    """Give the record a physical radar signal (``radar_signal.py``). The synthetic session has
+    only a simple signal, which gives no radar speed. The ball of the signal has the true speed
+    of the record x ``ball_speed_factor``. Only this test helper reads ``truth.json``."""
+    truth = json.loads((folder / names.TRUTH_JSON).read_text(encoding="utf-8"))
+    case = acceptance_case(
+        "study",
+        0.6,
+        4,
+        artefacts=False,
+        club_speed_mps=truth["shot"]["club_speed_mps"] * ball_speed_factor,
+        smash=truth["shot"]["ball_speed_mps"] / truth["shot"]["club_speed_mps"],
+    )
+    np.save(folder / names.RADAR_NPY, case.samples.astype("<i4"))
+    path = folder / names.SHOT_JSON
+    data = json.loads(path.read_text(encoding="utf-8"))
+    first_us = round(case.first_us + truth["times"]["launch_us"] - case.impact_us)
+    data["radar"].update(first_us=first_us, n=len(case.samples), fs=int(case.fs))
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _analyse_first(session: Path) -> dict[str, Any]:
+    """Analyse record 1 again and give the result file, which must be correct."""
+    path = _records(session)[0] / "analysis.json"
+    path.unlink(missing_ok=True)
+    assert _run(session, "--records", "1") == cli.EXIT_OK
+    data = read_analysis_file(path)
+    assert check_analysis_object(data) == []
+    return data
+
+
+def _reader_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "flopshot.storage.reader"]
+
+
+def test_a_missing_radar_npy_loses_only_the_radar_values(session: Path) -> None:
+    # Issue #244, item 5: the result was "failed" (the record could not be read).
+    folder = _records(session)[0]
+    _write_physical_radar(folder, ball_speed_factor=1.0)
+    whole = _analyse_first(session)
+    assert {value["status"] for value in whole["radar"].values()} == {"measured"}
+    assert whole["comparison"]["radar_ball_difference"] < 0.02
+    (folder / names.RADAR_NPY).unlink()
+    record = read_shot(folder)
+    inp = record_input(read_session(session), folder, record, SyntheticCalibrationProvider())
+    assert inp.radar is None
+    data = _analyse_first(session)
+    assert data["result"] == whole["result"] and data["result"] in ("ok", "partial")
+    assert data["shot"] == whole["shot"]
+    assert data["shot"]["ball_speed_mps"]["value"] is not None
+    assert {value["status"] for value in data["radar"].values()} == {"none"}
+    assert data["comparison"] == {"radar_ball_difference": None, "radar_club_difference": None}
+
+
+def test_known_limit_only_the_log_tells_that_a_radar_that_disagrees_is_lost(
+    session: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A known limit (issue #244), not a wanted behaviour. A radar that disagrees with the images
+    makes the ball speed ``estimated``. When ``radar.npy`` is missing, this check cannot run, and
+    the ball speed is ``measured``. ``analysis.json`` does not tell that the file is lost: only
+    the warning of the reader in the log tells it."""
+    folder = _records(session)[0]
+    _write_physical_radar(folder, ball_speed_factor=0.8)
+    whole = _analyse_first(session)
+    assert "radar_disagrees" in [flag["name"] for flag in whole["quality"]["flags"]]
+    assert whole["shot"]["ball_speed_mps"]["status"] == "estimated"
+    assert _reader_warnings(caplog) == []
+    (folder / names.RADAR_NPY).unlink()
+    data = _analyse_first(session)
+    assert "radar_disagrees" not in [flag["name"] for flag in data["quality"]["flags"]]
+    speed = data["shot"]["ball_speed_mps"]
+    assert speed["status"] == "measured"
+    assert speed["value"] == whole["shot"]["ball_speed_mps"]["value"]
+    assert data["error"] is None
+    assert _reader_warnings(caplog) == ["0001_shot: the file radar.npy is missing; ignored"]
+
+
 def test_a_missed_shot_record_and_a_partial_folder_get_no_result(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -475,6 +557,37 @@ def test_the_calibration_none_can_be_selected_for_a_synthetic_session(session: P
     data = read_analysis_file(_records(session)[0] / "analysis.json")
     assert data["calibration_id"] is None
     assert check_analysis_object(data) == []
+
+
+def test_the_command_reports_the_microphone_with_the_sound_delay_of_the_session_calibration(
+    session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #335: the club step gets ``mic_us`` minus the sound delay of the distance of the
+    session calibration (0.6 m), for the reported difference. With ``--calibration none`` it gets
+    no impact time. The associate step never gets one (the setting ``mic_hint`` is off)."""
+    seen: list[float | None] = []
+    evidence: list[float | None] = []
+    real, real_associate = pipeline_module.club, pipeline_module.associate
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["mic_impact_us"])
+        return real(*args, **kwargs)
+
+    def associate(*args: Any, **kwargs: Any) -> Any:
+        evidence.append(kwargs["impact_us"])
+        return real_associate(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline_module, "club", spy)
+    monkeypatch.setattr(pipeline_module, "associate", associate)
+    assert _run(session, "--records", "1") == cli.EXIT_OK
+    shot = json.loads((_records(session)[0] / names.SHOT_JSON).read_text(encoding="utf-8"))
+    mic_us = shot["controller_record"]["mic_us"]
+    assert seen == [pytest.approx(mic_us - 0.6 / 343.0 * 1e6, abs=0.01)]
+    times = read_analysis_file(_records(session)[0] / "analysis.json")["times"]
+    assert times["mic_difference_us"] == pytest.approx(times["impact_us"] - seen[0])
+    assert _run(session, "--records", "1", "--calibration", "none", "--force") == cli.EXIT_OK
+    assert seen[1:] == [None]
+    assert evidence == [None, None]
 
 
 def test_a_folder_that_is_not_a_session_is_refused(tmp_path: Path) -> None:

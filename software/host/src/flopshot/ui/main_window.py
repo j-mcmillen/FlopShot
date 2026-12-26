@@ -14,14 +14,16 @@ as a message.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -39,7 +41,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot import problemreport
 from flopshot.core import commands as cmd
+from flopshot.core.referencing import CAPTURE_ONLY_TEXT, NO_RECORD_TEXT
+from flopshot.dataset.reference_entry import range_warning, reading_text
+from flopshot.output.sendstate import RecordSend, RecordSendState
+from flopshot.storage.reference import (
+    EMPTY,
+    FIELDS,
+    MODES,
+    VALUES,
+    Reference,
+    ReferenceSettings,
+    State,
+)
 from flopshot.storage.session import default_data_root
 from flopshot.ui import (
     browser_window,
@@ -54,14 +69,18 @@ from flopshot.ui.calibration_warning import CalibrationWarningBar, calibration_w
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
-from flopshot.ui.history import HistoryStrip, RecordSummary
+from flopshot.ui.history import NO_OUTCOME_REASON, HistoryStrip, RecordSummary
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
 from flopshot.ui.messages import MessagePanel
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.preferences import Preferences
+from flopshot.ui.problem_report import CLOSE_TEXT, ReportSources, open_problem_report, saving_report
+from flopshot.ui.profile_window import ProfileControl
 from flopshot.ui.radar_plot import RadarPlot
+from flopshot.ui.reference_panel import NOTHING_TYPED_TEXT, ReferencePanel
+from flopshot.ui.reference_settings import ReferenceSettingsDialog
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.shot_data_row import (
     LIVE_OFF_TEXT,
@@ -74,7 +93,7 @@ from flopshot.ui.shot_data_row import (
     entry_of_event,
     no_data_entry,
 )
-from flopshot.ui.status import SessionRow, StatusRow, is_arm_not_sent
+from flopshot.ui.status import MODE_TEXTS, SessionRow, StatusRow, is_arm_not_sent
 from flopshot.ui.stop_path import StopRoute, send_stop, stop_route
 from flopshot.ui.tee_settings import load_remembered, save_remembered
 
@@ -87,8 +106,13 @@ COUNTDOWN_INTERVAL_MS = 250
 RADAR_LOWEST = 30
 #: The size of the window before it is maximised. The window also fits a 1366 x 768 screen.
 DEFAULT_SIZE = (1500, 1000)
+#: The space between the rows: the window fits a 1366 x 768 screen (design 10.1).
+ROW_SPACING_PX = 3
 
 NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
+#: The shot data row for a record of the earlier part of a continued session (issue #428).
+EARLIER_TEXT = "before the continue: refer to the shot browser"
+END_TEXT = "End the session? The app sends stop to the controller."
 ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
 #: The button bar of design 10.1: (action, text, tooltip). The key is first in the text.
@@ -100,6 +124,17 @@ BUTTONS: tuple[tuple[Action, str, str], ...] = (
     (Action.BAD_CAPTURE, "B  Bad capture", "Toggle the bad-capture report (key B)"),
     (Action.UNDO, "Ctrl+Z  Undo", "Undo the last label change of the last record"),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    """One entry of the reference panel: the texts of its fields, the units of the typed texts,
+    and all its values in a short text."""
+
+    number: int
+    texts: dict[str, str]
+    units: dict[str, str | None]
+    text: str
 
 
 def fault_closed_text(power_off: bool) -> str:
@@ -131,13 +166,28 @@ class MainWindow(QMainWindow):
         *,
         store: QSettings | None = None,
         data_root: Path | None = None,
+        offer_open_sessions: bool = False,
+        log_dir: Path | None = None,
         parent: QWidget | None = None,
     ) -> None:
+        """``offer_open_sessions``: the start-session window offers to continue a session with
+        no end (issue #428). ``ui/app.py`` switches it on for a real controller only
+        (``AppOptions.offer_open_sessions``)."""
         super().__init__(parent)
         self.proxy = proxy
         self.prefs = prefs or Preferences()
         self.store = store
         self.data_root = data_root
+        self.offer_open_sessions = offer_open_sessions
+        #: The folder of the app log (menu Help), or None: this app writes no log file.
+        self.log_dir = log_dir
+        #: The data of the app for the problem report. The start of the app can replace a
+        #: function, for example to give the log files of this run.
+        self.report_sources = ReportSources(
+            log_files=self._report_log_files,
+            settings=self._report_settings,
+            cameras=self._report_cameras,
+        )
         self.mapper = ActionMapper(proxy.now_ns, self.prefs.clubs, self.prefs.players)
         self.records: OrderedDict[int, Any] = OrderedDict()  # newest last
         self.checks_of: dict[int, dict[str, Any] | None] = {}
@@ -164,6 +214,26 @@ class MainWindow(QMainWindow):
         # does not arm, does not end the session and does not close.
         self.firmware = FirmwareUpdateControl(proxy, store, self)
         self.close_after_update: str | None = None
+        # The unit profiles (issue #427): at each session start the control compares the
+        # active profile. It sends nothing without a confirmation, and it never arms.
+        self.profiles = ProfileControl(proxy, store, self)
+        #: The mode that the start-session window shows first (``--opengolfsim``: OpenGolfSim
+        #: mode; design 10.3).
+        self.new_session_mode = "capture"
+        #: The newest record number of the session (a shot that starts counts), as the core has it.
+        self.last_number: int | None = None
+        #: The reference data of the records that changed in this run (issue #140).
+        self.references: dict[int, Reference] = {}
+        self._reference_requests = itertools.count(1)
+        self._undo_requests: set[int] = set()
+        #: Request -> the texts of an entry of the panel, until the result of its write.
+        self._entries: dict[int, _Entry] = {}
+        #: Request -> the record and its state before the change, until its result.
+        self._references_before: dict[int, tuple[int, Reference]] = {}
+        #: ``auto_open``: a record that waits until the user is done with a text field.
+        self._waiting_record: int | None = None
+        #: The newest record at the last Stop: it does not open the panel automatically.
+        self._no_open_until = 0
         self._build()
         self._build_menus()
         self._connect_events()
@@ -195,7 +265,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(4)
+        layout.setSpacing(ROW_SPACING_PX)
         self.status_row = StatusRow()
         self.session_row = SessionRow()
         self.calibration_warning_bar = CalibrationWarningBar()
@@ -203,6 +273,8 @@ class MainWindow(QMainWindow):
         self.shot_data_row = ShotDataRow()
         self.labels_bar = LabelsBar()
         self.labels_bar.set_lists(self.prefs.clubs, self.prefs.players)
+        self.reference_panel = ReferencePanel()
+        self.reference_panel.hide()  # until key D (or auto_open) opens it
         self.image_pair = ImagePair()
         self.checks_list = ChecksList()
         self.radar_plot = RadarPlot()
@@ -226,11 +298,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.verdict_bar)
         layout.addWidget(self.shot_data_row)
         layout.addWidget(self.labels_bar)
+        layout.addWidget(self.reference_panel)
         layout.addWidget(middle, 1)
         layout.addWidget(self.history)
         layout.addLayout(self._build_buttons())
         layout.addWidget(self.messages)
-        self.messages.setMaximumHeight(140)
 
     def _build_buttons(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -272,6 +344,7 @@ class MainWindow(QMainWindow):
         quit_action.triggered.connect(self.close)
         for action in (self.start_action, self.end_action, self.note_action):
             session.addAction(action)
+        self._build_reference_menu(session)
         session.addSeparator()
         session.addAction(quit_action)
         tools = bar.addMenu("&Tools")
@@ -285,6 +358,9 @@ class MainWindow(QMainWindow):
         self.calibration_action = QAction("Calibration...", self)
         self.calibration_action.triggered.connect(self.open_calibration)
         tools.addAction(self.settings_action)
+        self.profile_action = QAction("Unit profile...", self)
+        self.profile_action.triggered.connect(self.profiles.show_window)
+        tools.addAction(self.profile_action)
         tools.addAction(self.preview_action)
         tools.addAction(self.browser_action)
         tools.addAction(self.calibration_action)
@@ -301,6 +377,37 @@ class MainWindow(QMainWindow):
         self.opengolfsim_action = QAction("OpenGolfSim...", self)
         self.opengolfsim_action.triggered.connect(self.open_opengolfsim)
         connection.addAction(self.opengolfsim_action)
+        # The same action object as the button of the OpenGolfSim tab (issue #425).
+        self.ogs_again_action = QAction("", self)
+        self.ogs_again_action.triggered.connect(lambda: self.opengolfsim.again.trigger(self))
+        connection.addAction(self.ogs_again_action)
+        connection.setToolTipsVisible(True)  # the tooltip tells why it is not possible
+        self.opengolfsim.changed.connect(self._show_ogs_again)
+        self._show_ogs_again()
+        help_menu = bar.addMenu("&Help")
+        self.log_folder_action = QAction("Open the log folder", self)
+        self.log_folder_action.setEnabled(self.log_dir is not None)
+        self.log_folder_action.triggered.connect(self.open_log_folder)
+        self.problem_report_action = QAction("Save a problem report...", self)
+        self.problem_report_action.triggered.connect(self.open_problem_report)
+        help_menu.addAction(self.log_folder_action)
+        help_menu.addAction(self.problem_report_action)
+
+    def _build_reference_menu(self, session: Any) -> None:
+        """Menu Session: the mode and the settings of the reference data (issue #140)."""
+        self.mode_menu = session.addMenu("Mode")
+        group = QActionGroup(self)
+        self.mode_actions: dict[str, QAction] = {}
+        for mode in MODES:
+            action = QAction(MODE_TEXTS[mode], self)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _=False, m=mode: self.on_mode_selected(m))
+            group.addAction(action)
+            self.mode_menu.addAction(action)
+            self.mode_actions[mode] = action
+        self.reference_settings_action = QAction("Reference data settings...", self)
+        self.reference_settings_action.triggered.connect(self.open_reference_settings)
+        session.addAction(self.reference_settings_action)
 
     def _connect_events(self) -> None:
         ev = self.proxy.events
@@ -315,6 +422,7 @@ class MainWindow(QMainWindow):
         ev.disk_status.connect(self.status_row.set_disk)
         ev.message.connect(self.on_message)
         ev.session_counts.connect(self.session_row.set_counts)
+        ev.session_continued.connect(self.on_session_continued)
         ev.fault_raised.connect(self.on_fault_raised)
         ev.fault_cleared.connect(self.on_fault_cleared)
         ev.session_ended.connect(self.on_session_ended)
@@ -329,6 +437,22 @@ class MainWindow(QMainWindow):
         ev.live_calibration_status.connect(self.on_live_calibration_status)
         ev.opengolfsim_status.connect(self.on_opengolfsim_status)
         self.opengolfsim.changed.connect(self.update_calibration_warning)
+        ev.mode_changed.connect(self.on_mode_changed)
+        ev.reference_settings_changed.connect(self.on_reference_settings)
+        ev.reference_changed.connect(self.on_reference_changed)
+        ev.reference_loaded.connect(self.on_reference_loaded)
+        ev.reference_count.connect(self.session_row.set_reference_count)
+        ev.dump_progress.connect(lambda event: self.record_seen(event.number))
+        panel = self.reference_panel
+        panel.save_requested.connect(self.save_reference)
+        panel.no_reading_requested.connect(self.send_no_reading)
+        panel.undo_requested.connect(self.undo_reference)
+        panel.leave_requested.connect(self.on_reference_leave)
+        panel.clicked.connect(self.on_reference_clicked)
+        panel.left.connect(self.settle_reference_panel)
+        self.opengolfsim.turned_off.connect(
+            lambda text: self.messages.add("warning", "opengolfsim", text)
+        )
         self.status_row.reconnect.connect(self.reconnect)
         self.status_row.calibration_clicked.connect(self.open_calibration)
         self.labels_bar.current_changed.connect(self.on_current_selected)
@@ -339,6 +463,9 @@ class MainWindow(QMainWindow):
         self.history.selected.connect(self.show_record)
         self.firmware.report.connect(lambda level, text: self.messages.add(level, "firmware", text))
         self.firmware.finished.connect(self.on_firmware_finished)
+        self.profiles.report.connect(
+            lambda level, text: self.messages.add(level, "unit profile", text)
+        )
 
     # ================================================================== keys and buttons
 
@@ -349,6 +476,7 @@ class MainWindow(QMainWindow):
         route = stop_route(self, obj, event)  # the one Stop path of the windows (stop_path.py)
         if route is StopRoute.OWN:
             self.send_stop()
+            self._no_automatic_open()
             focus = QApplication.focusWidget()
             if is_text_field(focus) and focus is not None and focus.window() is self:
                 focus.clearFocus()
@@ -356,6 +484,7 @@ class MainWindow(QMainWindow):
             return True
         if route is StopRoute.DIALOG:
             self.send_stop()  # the dialog gets the key too (for example to close)
+            self._no_automatic_open()
             return False
         if route is StopRoute.OTHER:
             return False
@@ -395,6 +524,7 @@ class MainWindow(QMainWindow):
         """The commands of a key or a button (UserActivity first, except Stop)."""
         if key_action.action is Action.STOP:
             self.send_stop()
+            self._no_automatic_open()
             return
         try:
             commands = self.mapper.commands_for(key_action)
@@ -414,6 +544,10 @@ class MainWindow(QMainWindow):
             # SetNote goes to the last record (core): show the note of the last record.
             last = self.history.summaries[0] if self.history.summaries else None
             self.labels_bar.open_note(last.note if last and last.note else "")
+        elif key_action.action is Action.REFERENCE and all(sent):
+            self.open_reference_panel()
+        elif key_action.action is Action.NO_READING and all(sent):
+            self.send_no_reading(self.reference_number(), activity=False)
 
     def _not_sent_text(self) -> str:
         return ENDING_TEXT if self.proxy.state == "ending" else NO_SESSION_TEXT
@@ -438,6 +572,340 @@ class MainWindow(QMainWindow):
     def on_note_entered(self, text: str) -> None:
         self.send_with_activity(lambda: cmd.SetNote(text))
         self.centralWidget().setFocus()
+        self.open_waiting_record()
+
+    # ================================================================== reference data (#140)
+
+    @property
+    def capture_mode(self) -> bool:
+        return self.proxy.mode == "capture"
+
+    @property
+    def reference_settings(self) -> ReferenceSettings:
+        return self.proxy.reference_settings or self.prefs.reference
+
+    def reference_number(self) -> int | None:
+        """The record of key D and of key Ctrl+D: the record that the title of the panel shows.
+        This is the last record, but a typed text that is not saved keeps the panel at its
+        record. Without the panel: the last record."""
+        panel = self.reference_panel
+        if panel.isHidden() or panel.number is None:
+            return self.last_number
+        return panel.number
+
+    def _show_reference_row(self, on: bool) -> None:
+        """Show or hide the panel. Its height comes from the list of the messages."""
+        panel = self.reference_panel
+        # ``setVisible`` does the layout at once: the window must not become higher for a moment.
+        if on:
+            self.messages.give_height(panel.minimumSizeHint().height() + ROW_SPACING_PX)
+        panel.setVisible(on)
+        if not on:
+            self.messages.give_height(0)
+
+    def open_reference_panel(self, key: str | None = None) -> None:
+        """Key D: the panel for ``reference_number()``, with the focus in a field."""
+        if not self.capture_mode:
+            self.messages.add("info", "reference", CAPTURE_ONLY_TEXT)
+            return
+        number = self.reference_number()
+        if number is None:
+            self.messages.add("info", "reference", NO_RECORD_TEXT)
+            return
+        if number == self.last_number:
+            self._waiting_record = None
+        self.show_reference(number)
+        self._show_reference_row(True)
+        self.reference_panel.open(key)
+
+    def show_reference(
+        self, number: int, *, keep_typed: bool = True, texts: dict[str, str] | None = None
+    ) -> None:
+        reference = self.references.get(number)
+        state = None if reference is None else reference.state
+        self.reference_panel.show_record(
+            number, state, self.reference_settings, keep_typed=keep_typed, texts=texts
+        )
+
+    def settle_reference_panel(self) -> None:
+        """A panel without a typed text goes to the last record at once: thus its title, key D
+        and key Ctrl+D always agree."""
+        panel, last = self.reference_panel, self.last_number
+        if panel.isHidden() or panel.typed or last is None or panel.number in (None, last):
+            return
+        active = panel.active
+        self.show_reference(last)
+        if active:
+            panel.open()
+
+    def unsaved_reference_text(self) -> str:
+        """The typed text of the panel that is not saved, for the end of the session, or ``""``."""
+        panel = self.reference_panel
+        if panel.number is None or not panel.typed:
+            return ""
+        return f"record #{panel.number:04d}: {panel.fields.typed_text()}"
+
+    def hide_reference_panel(self) -> None:
+        """No session, or not in capture mode: no text stays in the panel."""
+        unsaved = self.unsaved_reference_text()
+        if unsaved:
+            self.messages.add("warning", "reference", f"The typed text was not saved, {unsaved}")
+        if self.reference_panel.active:
+            self.centralWidget().setFocus()
+        self.reference_panel.reset()
+        self._show_reference_row(False)
+        self._waiting_record = None
+
+    def _no_automatic_open(self) -> None:
+        """After Stop: the record that waits, and the record of a shot that is in work, do not
+        take the focus. The keys of the main window operate."""
+        self._waiting_record = None
+        self._no_open_until = self.last_number or 0
+
+    def on_reference_clicked(self, key: str) -> None:
+        """A click on a field: as key D, but the clicked field gets the focus."""
+        if self.proxy.state != "running":
+            self.messages.add("info", "", self._not_sent_text())
+            self.centralWidget().setFocus()
+            return
+        self.proxy.command(cmd.UserActivity())
+        self.open_reference_panel(key=key)
+
+    def _send_reference(self, command: Any, *, activity: bool = True) -> bool:
+        """``UserActivity()``, then the command. False: not sent (the panel keeps its texts)."""
+        try:
+            ok = not activity or self.proxy.command(cmd.UserActivity())
+            ok = bool(ok) and bool(self.proxy.command(command))
+        except Exception as exc:
+            log.exception("reference data")
+            self.messages.add("error", "app", f"The command did not operate: {exc}")
+            return False
+        if not ok:
+            self.messages.add("info", "", self._not_sent_text())
+            self.reference_panel.set_status(f"Not saved. {self._not_sent_text()}", "error")
+        return ok
+
+    def save_reference(self, number: int, values: Any) -> None:
+        """Enter in the panel: the values go to the record that the title of the panel shows."""
+        request, fields = next(self._reference_requests), self.reference_panel.fields
+        if self._send_reference(cmd.EnterReference(values, request, number)):
+            text = reading_text(State(VALUES, values=values), limit=len(FIELDS))
+            self._entries[request] = _Entry(number, fields.texts(), fields.typed_units(), text)
+            fields.mark_sent()
+            self.leave_reference_panel()
+
+    def send_no_reading(self, number: int | None, *, activity: bool = True) -> None:
+        """Ctrl+D, or the button of the panel: "no reading" for the record."""
+        if not self.capture_mode and self.proxy.state == "running":
+            self.messages.add("info", "reference", CAPTURE_ONLY_TEXT)
+            return
+        request = next(self._reference_requests)
+        command = cmd.EnterReference(None, request, number)
+        if self._send_reference(command, activity=activity) and number is not None:
+            if number == self.reference_panel.number:  # the typed texts are not for this record
+                self.reference_panel.reset_texts()
+            self.leave_reference_panel()
+
+    def undo_reference(self) -> None:
+        """Ctrl+Z in a field of the panel (the focus stays in the field), or its button: for the
+        record that the title of the panel shows."""
+        request = next(self._reference_requests)
+        self._undo_requests.add(request)
+        self._send_reference(cmd.UndoReference(request, self.reference_panel.number))
+
+    def on_reference_leave(self) -> None:
+        """Enter with all the fields empty: nothing is written, and the panel hides."""
+        self.reference_panel.reset_texts()
+        self.reference_panel.set_status(NOTHING_TYPED_TEXT)
+        self.messages.add("info", "reference", NOTHING_TYPED_TEXT)
+        self.centralWidget().setFocus()
+        self._show_reference_row(False)
+        self.open_waiting_record()
+
+    def leave_reference_panel(self) -> None:
+        """The focus goes back to the main window: the letter keys operate again. The panel goes
+        to the last record, and opens for it if a record waited (``auto_open``)."""
+        self.centralWidget().setFocus()
+        self.settle_reference_panel()
+        self.open_waiting_record()
+
+    def open_waiting_record(self) -> None:
+        if self.reference_panel.typed:
+            return  # the record waits until the typed text is saved
+        number, self._waiting_record = self._waiting_record, None
+        if number is not None and self.capture_mode and self.proxy.state == "running":
+            self.open_reference_panel()
+
+    def record_seen(self, number: int) -> None:
+        """A record has its number. A panel without a typed text goes to the newest record, so
+        that its title and its empty fields are for the shot that the user sees. A typed text
+        that is not saved keeps the panel at the record of its title, also without the focus."""
+        if self.last_number is not None and number <= self.last_number:
+            return
+        self.last_number = number
+        panel = self.reference_panel
+        if panel.isHidden() or panel.number is None or not panel.typed:
+            self.settle_reference_panel()
+        elif panel.active:
+            panel.set_status(
+                f"New record #{number:04d}. Enter saves #{panel.number:04d}.", "warning"
+            )
+        else:
+            text = (
+                f"New record #{number:04d}. The typed text of #{panel.number:04d} is not saved: "
+                "push D, then Enter."
+            )
+            panel.set_status(text, "warning")
+            self.messages.add("warning", "reference", text)
+
+    def auto_open_reference(self, number: int) -> None:
+        """``settings.reference.auto_open``: a record is complete."""
+        if not (self.reference_settings.auto_open and self.capture_mode):
+            return
+        if self.proxy.state != "running" or number <= self._no_open_until:
+            return
+        panel, focus = self.reference_panel, self.focusWidget()
+        if panel.typed or (is_text_field(focus) and not panel.active):
+            self._waiting_record = number  # the user types: do not take the focus
+        elif not panel.active:  # else it is at the last record already
+            self.open_reference_panel()
+
+    def on_mode_selected(self, mode: str) -> None:
+        self.send_with_activity(lambda: cmd.SetMode(mode))
+        self._show_mode()  # the check mark follows the core, not the click
+
+    def on_mode_changed(self, _event: Any) -> None:
+        self._show_mode()
+        if not self.capture_mode:
+            self.hide_reference_panel()
+
+    def _show_mode(self) -> None:
+        mode = self.proxy.mode
+        self.session_row.set_mode(mode)
+        self.status_row.set_capture_mode(self.capture_mode)
+        for name, action in self.mode_actions.items():
+            action.setChecked(name == mode)
+
+    def open_reference_settings(self) -> None:
+        if self.proxy.state != "running":
+            self.messages.add("info", "", NO_SESSION_TEXT)
+            return
+        dialog = ReferenceSettingsDialog(self.reference_settings, self)
+        dialog.applied.connect(self.apply_reference_settings)
+        dialog.show()
+
+    def apply_reference_settings(self, settings: ReferenceSettings) -> None:
+        self.prefs.reference = settings  # also for the next sessions
+        self.prefs.save(self.store)
+        self.send_with_activity(lambda: cmd.SetReferenceSettings(settings))
+
+    def on_reference_settings(self, _event: Any) -> None:
+        """The texts that the user typed stay, but not those of a field that is not there any
+        more. A message tells it, and tells the user to check the texts after a change of the
+        units."""
+        number, fields = self.reference_panel.number, self.reference_panel.fields
+        if number is None:
+            return
+        typed, texts = fields.typed_units(), fields.texts()
+        self.show_reference(number)
+        gone = [
+            f"{FIELDS[k].title.lower()} {texts[k].strip()}"
+            for k in typed
+            if k not in fields.edits and texts[k].strip()
+        ]
+        name = f"#{number:04d}"
+        if gone:
+            text = f"These typed values of {name} are not in the fields now: {', '.join(gone)}."
+            self.messages.add("warning", "reference", text)
+        self._check_units(number, typed)
+        self.settle_reference_panel()
+
+    def _check_units(self, number: int, before: dict[str, str | None]) -> None:
+        """``before``: the units of the typed texts when the user typed them."""
+        now = self.reference_panel.fields.typed_units()
+        if any(k in now and now[k] != unit for k, unit in before.items()):
+            text = f"The units changed: check the typed values of #{number:04d} before you save."
+            self.reference_panel.set_status(text, "warning")
+            self.messages.add("warning", "reference", text)
+
+    def on_reference_loaded(self, event: Any) -> None:
+        """A continued session: key D opens the last record of its earlier part, with the stored
+        values, until a new shot comes (as the report keys, which change this record)."""
+        if event.reference is not None:
+            self.references[event.number] = event.reference
+        self.record_seen(event.number)
+
+    def on_reference_changed(self, event: Any) -> None:
+        """The answer of the core to a change of the reference data (also of the browser)."""
+        number, panel = event.number, self.reference_panel
+        undo = event.request in self._undo_requests
+        if number is None or not event.ok:
+            self._undo_requests.discard(event.request)
+            self._on_reference_failed(event)
+            return
+        if event.queued:
+            state = self.references.get(number, EMPTY)
+            self._references_before[event.request] = (number, state)
+        else:
+            self._references_before.pop(event.request, None)
+            self._entries.pop(event.request, None)
+        if event.reference is not None:
+            self.references[number] = event.reference
+            if number == panel.number:
+                # An undo replaces the typed texts, but not a text that came after it.
+                self.show_reference(number, keep_typed=not (undo and event.queued))
+                self.settle_reference_panel()
+        reading = reading_text(self.references[number].state) if number in self.references else ""
+        what = "undone, now" if undo else "saved"
+        text = f"#{number:04d} {what}: {reading}"
+        if event.queued:
+            if event.text:  # the record is still open
+                panel.set_status(f"#{number:04d} waits for its record: {reading}")
+            return
+        self._undo_requests.discard(event.request)
+        if not panel.typed:
+            warnings = "" if event.reference is None else self._range_warnings(event.reference)
+            panel.set_status(f"{text}. {warnings}".rstrip(". "), "warning" if warnings else "info")
+        self.messages.add("info", "reference", text)
+
+    def _range_warnings(self, reference: Reference) -> str:
+        """The range warnings of the values that the panel has fields for."""
+        values = reference.state.values
+        texts = [
+            range_warning(k, values[k]) for k in self.reference_panel.fields.edits if k in values
+        ]
+        return " ".join(text for text in texts if text)
+
+    def _on_reference_failed(self, event: Any) -> None:
+        """A change was refused, or its write failed (the core told the reason in a message). The
+        user gets the typed values back: the panel shows them again for their record, or, when it
+        has a typed text of another record, a message names them."""
+        number, panel = event.number, self.reference_panel
+        entry = self._entries.pop(event.request, None)
+        if event.request in self._references_before:
+            # The state before the change is on the disk.
+            _, before = self._references_before.pop(event.request)
+            self.references[number] = before
+            for request, (other, _) in self._references_before.items():
+                if other == number:  # made from the state that was not written
+                    self._references_before[request] = (number, before)
+        later = any(e.number == number for e in self._entries.values())
+        if entry is not None and not later:  # else the texts of the later entry are newer
+            if self.capture_mode and (panel.number == number or not panel.typed):
+                self.show_reference(number, texts=entry.texts)
+                self._show_reference_row(True)
+                self._check_units(number, entry.units)
+                lost = any(
+                    t.strip() and k not in panel.fields.edits for k, t in entry.texts.items()
+                )
+            else:
+                lost = True
+            if lost:
+                text = f"Not written for record #{number:04d}: {entry.text}. Use the shot browser."
+                self.messages.add("warning", "reference", text)
+        elif number is not None and number == panel.number:
+            self.show_reference(number)
+        panel.set_status(event.text, "error")
 
     # ================================================================== session
 
@@ -447,12 +915,20 @@ class MainWindow(QMainWindow):
         self.end_action.setEnabled(state == "running")
         # The setup preview needs a running session: only the core can block the arm.
         self.preview_action.setEnabled(state == "running")
+        self.mode_menu.setEnabled(state == "running")
+        self.reference_settings_action.setEnabled(state == "running")
+        self._show_mode()
 
     def start_session_dialog(self) -> None:
         if self.proxy.state != "none":
             self.messages.add("info", "", "A session is open. End it first.")
             return
-        dialog = SessionDialog(self.prefs, self.data_root, self)
+        root = None
+        if self.offer_open_sessions:
+            root = self.data_root if self.data_root is not None else default_data_root()
+        dialog = SessionDialog(
+            self.prefs, self.data_root, self, offer_root=root, mode=self.new_session_mode
+        )
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -479,8 +955,10 @@ class MainWindow(QMainWindow):
         if not self.proxy.start_session(params):
             self.messages.add("warning", "", "A session is open. End it first.")
             return False
+        self.clear_records()  # before the first event of the new session
         self.session_row.set_name(params.name)
-        self.messages.add("info", "", f"The session '{params.name}' starts. Wait.")
+        verb = "starts" if params.continue_folder is None else "continues"
+        self.messages.add("info", "", f"The session '{params.name}' {verb}. Wait.")
         self.update_session_state()
         return True
 
@@ -494,8 +972,14 @@ class MainWindow(QMainWindow):
             return
         if self._firmware_refuses():
             return
-        if self.confirm("End the session? The app sends stop to the controller."):
+        if self.confirm(self._end_question(END_TEXT)):
             self.end_session()
+
+    def _end_question(self, question: str) -> str:
+        unsaved = self.unsaved_reference_text()
+        if not unsaved:
+            return question
+        return f"{question}\n\nThe typed reference text is not saved, {unsaved}"
 
     def _firmware_refuses(self, text: str = firmware_view.BUSY_CLOSE_TEXT) -> bool:
         """True (and a message) while a firmware update runs: the session must not end and
@@ -538,6 +1022,14 @@ class MainWindow(QMainWindow):
             browser.show()
             browser.raise_()
             return
+        report = saving_report(self)
+        if report is not None:
+            event.ignore()
+            self.close_after_end = False
+            self.messages.add("info", "", CLOSE_TEXT)
+            report.show()
+            report.raise_()
+            return
         if self._firmware_refuses():
             event.ignore()
             self.close_after_end = False
@@ -560,7 +1052,7 @@ class MainWindow(QMainWindow):
                 text = "The session ends. The app closes when the end is complete."
             self.messages.add("info", "", text)
             return
-        if self.confirm("End the session and close the app?"):
+        if self.confirm(self._end_question("End the session and close the app?")):
             self.close_after_end = True
             self.end_session()
 
@@ -583,7 +1075,6 @@ class MainWindow(QMainWindow):
 
     def on_app_started(self, event: Any) -> None:
         self.update_session_state()
-        self.clear_records()
         if event.ok:
             folder = f" Folder: {event.folder}." if event.folder else ""
             self.messages.add("info", "", f"{event.text}{folder} Push R to arm the strobe.")
@@ -612,6 +1103,25 @@ class MainWindow(QMainWindow):
         self.checks_list.show_checks(None, "No record yet")
         self.radar_plot.clear_plot("No record yet")
         self.session_row.set_counts(None)
+        self.last_number = None
+        self.references.clear()
+        self._undo_requests.clear()
+        self._references_before.clear()
+        self._entries.clear()
+        self._no_open_until = 0
+        self.hide_reference_panel()
+
+    def on_session_continued(self, event: Any) -> None:
+        """The last records of the earlier part go into the history (summaries only)."""
+        for record in event.records:
+            try:
+                self.history.add(RecordSummary.from_record(record))
+            except Exception:  # a record of the disk with strange values: the session continues
+                log.exception("history of record %s", getattr(record, "number", None))
+                continue
+            text = MISSED_TEXT if record.kind == "missed" else EARLIER_TEXT
+            self.shot_data[record.number] = no_data_entry(text)
+        self.messages.add("info", "app", event.text)
 
     def on_app_ended(self, event: Any) -> None:
         self.update_session_state()
@@ -624,11 +1134,17 @@ class MainWindow(QMainWindow):
         self.session_row.clear()
         self.status_row.clear(self.proxy.maybe_armed_until_s)
         self.verdict_bar.clear_dump()
+        self.hide_reference_panel()
         # All the events of the session came before this one: a record that still waits for
         # its analysis gets no result.
         for number, entry in list(self.shot_data.items()):
             if entry.pending:
                 self.set_shot_data(number, no_data_entry(SESSION_ENDED_TEXT))
+        for summary in list(self.history.summaries):
+            send = summary.send
+            if send is not None and send.state is RecordSendState.PENDING:
+                state = RecordSendState.NOT_SENT
+                self.set_send(replace(send, state=state, reason=NO_OUTCOME_REASON))
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
 
@@ -672,15 +1188,65 @@ class MainWindow(QMainWindow):
             self, self.proxy, self.store, calibration_root=calibration_root_for(self.data_root)
         )
 
+    # ------------------------------------------------------------------ menu Help (#423)
+
+    def open_log_folder(self) -> None:
+        if self.log_dir is None:
+            return
+        try:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.messages.add("error", "app", f"The log folder did not open: {exc}")
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.log_dir))):
+            self.messages.add("warning", "app", f"Open this folder yourself: {self.log_dir}")
+
+    def open_problem_report(self) -> None:
+        root = self.data_root if self.data_root is not None else default_data_root()
+        folder = getattr(self.proxy.session, "folder", None)
+        try:
+            open_problem_report(
+                self,
+                root,
+                session_dir=Path(folder) if folder else None,
+                sources=self.report_sources,
+            )
+        except Exception as exc:  # the capture continues
+            log.exception("problem report")
+            self.messages.add("error", "app", f"The problem report did not open: {exc}")
+
+    def _report_log_files(self) -> list[Path]:
+        return [] if self.log_dir is None else problemreport.select_log_files(self.log_dir)
+
+    def _report_settings(self) -> dict[str, object]:
+        store = self.store
+        return {} if store is None else {key: store.value(key) for key in store.allKeys()}
+
+    def _report_cameras(self) -> list[dict[str, object]]:
+        """The cameras of the session that runs: the identification (``session.json``) and the
+        settings that the camera layer reads now. Without a session the list is empty, and the
+        report uses the ``session.json`` of the selected session."""
+        info = getattr(self.proxy.session, "info", None)
+        cameras: list[dict[str, object]] = []
+        for name in ("a", "b"):
+            device = (getattr(info, "cameras", None) or {}).get(name)
+            settings = self.proxy.camera_settings(name)
+            status = self.proxy.camera_status(name)
+            if device is None and not settings and status is None:
+                continue
+            camera: dict[str, object] = {"camera": name}
+            for field in ("name", "path", "serial"):
+                camera[field] = getattr(device, field, None)
+            if status is not None:
+                camera |= {"connected": status.connected, "mode": status.mode}
+            cameras.append({**camera, "settings": settings})
+        return cameras
+
     def on_calibration_status(self, event: Any) -> None:
         self.status_row.set_calibration(event)
 
     def on_live_calibration_status(self, event: Any) -> None:
         self.live_calibration = event
-        self.update_calibration_warning()
-
-    def on_opengolfsim_status(self, event: Any) -> None:
-        self.opengolfsim_on = bool(event.enabled)
         self.update_calibration_warning()
 
     def update_calibration_warning(self) -> None:
@@ -757,6 +1323,7 @@ class MainWindow(QMainWindow):
 
     def on_shot_started(self, event: Any) -> None:
         self.verdict_bar.set_activity(f"Shot #{event.number:04d}: receiving the data")
+        self.record_seen(event.number)
 
     def on_session_ended(self, event: Any) -> None:
         self.messages.add("info", "app", f"Session folder: {event.folder}")
@@ -768,6 +1335,7 @@ class MainWindow(QMainWindow):
     def on_record_completed(self, event: Any) -> None:
         summary = RecordSummary.from_completed(event)
         self.history.add(summary)
+        self.update_sends(self.status_row.opengolfsim)
         self.records[event.number] = event.record
         self.checks_of[event.number] = event.checks
         while len(self.records) > RECORDS_IN_MEMORY:
@@ -789,6 +1357,8 @@ class MainWindow(QMainWindow):
             self.verdict_bar.clear_dump()
         self.verdict_bar.set_activity("")
         self.show_record(event.number)
+        self.record_seen(event.number)
+        self.auto_open_reference(event.number)
 
     def show_record(self, number: int) -> None:
         """Show a record of the history: complete if it is in memory, else its summary."""
@@ -848,6 +1418,33 @@ class MainWindow(QMainWindow):
         if self.history.summary(event.number) is None:
             return  # the record left the history
         self.set_shot_data(event.number, entry_of_event(event))
+
+    def on_opengolfsim_status(self, status: Any) -> None:
+        """The state of the OpenGolfSim output: the badge and the send state of each record
+        (issue #425; a send state can come after the next record), and the calibration
+        warning (issue #411)."""
+        # The control got this status before the window: its last error is the one of the tab.
+        self.status_row.set_opengolfsim(status, self.opengolfsim.last_error)
+        self.update_sends(status)
+        # The calibration warning of issue #411 shows only while the output is on.
+        self.opengolfsim_on = bool(status.enabled)
+        self.update_calibration_warning()
+
+    def _show_ogs_again(self) -> None:
+        """The menu action "Send the last shot again", at each change of the control."""
+        again = self.opengolfsim.again.state()
+        self.ogs_again_action.setText(again.text)
+        self.ogs_again_action.setEnabled(again.enabled)
+        self.ogs_again_action.setToolTip(again.tooltip)
+
+    def update_sends(self, status: Any) -> None:
+        for send in () if status is None else status.sends:
+            self.set_send(send)
+
+    def set_send(self, send: RecordSend) -> None:
+        summary = self.history.set_send(send.record, send)
+        if summary is not None and self.shown_number == send.record:
+            self.verdict_bar.show_send(summary)
 
     def set_shot_data(self, number: int, entry: ShotDataEntry) -> None:
         self.shot_data[number] = entry

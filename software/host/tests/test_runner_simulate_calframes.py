@@ -115,7 +115,7 @@ def test_the_default_images_give_calibration_frames(
     ("kwargs", "arm", "text"),
     [
         ({}, False, "The sequencer is IDLE"),
-        ({"proto": 5}, True, "Unknown command 'calframes'"),
+        ({"proto": 5}, True, "The command 'calframes' is not known"),
     ],
     ids=["idle", "protocol-5"],
 )

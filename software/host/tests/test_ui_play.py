@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from test_core_safety import is_arm_command
 from ui_rig import process_events, qapp
 
+from flopshot import applog
 from flopshot.__main__ import main
 from flopshot.core.app import SessionParams
 from flopshot.storage.reader import load_frame_image, read_session, read_shot
@@ -61,10 +62,17 @@ def test_main_passes_the_play_options(source: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_a_session_that_cannot_be_played_gives_a_clear_text(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["--sim", "--play", str(tmp_path / "nothing")]) == 1
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(ui_app, "settings_store", lambda: store)
+    logs = tmp_path / "logs"
+    assert main(["--sim", "--play", str(tmp_path / "nothing"), "--log-dir", str(logs)]) == 1
     assert "The session cannot be played" in capsys.readouterr().out
+    ((path,),) = applog.run_files(logs)
+    text = path.read_text(encoding="utf-8")
+    assert "ERROR MainThread flopshot.ui.app: The session cannot be played" in text
+    assert "Traceback" not in text
 
 
 def test_the_app_records_the_played_session(source: Path, tmp_path: Path) -> None:

@@ -380,6 +380,8 @@ def test_a_real_list_of_more_than_six_rivals_is_not_complete():
         dets, flashes, cal, image_sizes=sizes, settings=replace(S, rival_check_max=100)
     )
     assert more.rivals_complete and len(more.rivals) > S.rival_check_max
+    # Issue #415: a rival has no count of the flashes at rest, thus no independent count.
+    assert not any(a.flashes_at_rest_independent for a in more.rivals)
 
 
 def test_the_difference_to_the_rivals_is_in_the_uncertainty(study):
@@ -423,16 +425,19 @@ def rendered(tmp_path_factory):
     ):
         session = read_session(write_job(job, root / job.key.replace("/", "_")).folder)
         for ref in session.records:
-            res = analyse_record(
-                record_input(session, ref.path, read_shot(ref.path, load_images=True), provider)
-            )
-            out.append((f"{job.key} {ref.number}", res, read_truth(ref.path)["shot"]))
+            inp = record_input(session, ref.path, read_shot(ref.path, load_images=True), provider)
+            # By default the microphone time is not evidence: the flash numbers can have a rival.
+            hint = replace(inp, settings=replace(inp.settings, mic_hint=True))
+            where = f"{job.key} {ref.number}"
+            out.append((where, analyse_record(inp), analyse_record(hint), read_truth(ref.path)))
     return out
 
 
 def test_rendered_rival_shots_have_values_that_agree_and_no_measured_value_outside(rendered):
+    """With the default settings: the microphone time is not evidence."""
     measured = 0
-    for where, res, truth in rendered:
+    for where, res, _with_mic, record_truth in rendered:
+        truth = record_truth["shot"]
         q = res.quality.values
         if res.association.reasons == ("rival",) and res.fit.ok:
             check = res.rival_check
@@ -454,3 +459,25 @@ def test_rendered_rival_shots_have_values_that_agree_and_no_measured_value_outsi
                 assert abs(v.value - truth[key]) <= limit, where
     print(f"\n{len(rendered)} shots, {measured} rival shots with BS and VLA measured")
     assert measured >= CI_MEASURED - 1
+
+
+def test_the_impact_time_of_the_microphone_removes_the_rivals_of_the_rendered_shots(rendered):
+    """Issue #335: the same shots with the setting ``mic_hint``. The impact time selects the
+    correct flash numbers: no rival, the launch time of the truth, and the same values of the
+    ball."""
+    checked = 0
+    for where, res, with_mic, truth in rendered:
+        if res.association.reasons != ("rival",) or not res.fit.ok:
+            continue
+        checked += 1
+        assert with_mic.association.reasons == (), where
+        assert with_mic.fit.checks.mic_contradiction is False, where
+        # The smallest flash interval of the two profiles is 1750 us.
+        assert abs(with_mic.fit.launch_us - truth["times"]["launch_us"]) < 100.0, where
+        assert with_mic.quality.launch_status == "measured", where
+        for key in (BS, VLA, HLA):
+            a, b = res.quality.values[key], with_mic.quality.values[key]
+            assert b.value == pytest.approx(a.value, rel=1e-6, abs=1e-6), where
+            assert b.status == a.status, where
+    print(f"\n{checked} shots with a rival without the microphone")
+    assert checked >= CI_MEASURED - 1

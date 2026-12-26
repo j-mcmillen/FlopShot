@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
+import pytest
 from integration_rig import SimSetup, session_folder, start_app
 
+from flopshot.cameras.test_layer import TestCameraLayer
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.storage.reader import read_session, read_shot
@@ -60,6 +63,36 @@ def test_shots_report_and_session_end(tmp_path: Path, sim_setup: SimSetup) -> No
         for line in sim_setup.server.controller.lines_received
         if line.startswith("@")
     ]
+
+
+def test_the_ranges_of_the_camera_controls_are_not_stored(
+    tmp_path: Path, sim_setup: SimSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #35: the settings window gets ``ranges``; shot.json and session.json have the
+    same camera settings as with a layer that gives no ranges."""
+    plain = TestCameraLayer.settings
+    limits = {"exposure": [-13, -1], "gain": [0, 100]}
+    monkeypatch.setattr(
+        TestCameraLayer, "settings", lambda self: {**plain(self), "ranges": dict(limits)}
+    )
+    app, events = start_app(tmp_path, sim_setup)
+    try:
+        sim_setup.server.controller.test_ready()
+        app.command(cmd.ManualTrigger())
+        events.wait(out.RecordCompleted, pred=lambda e: e.kind == "shot")
+        shown = {c: app.camera_settings(c) for c in ("a", "b")}
+        expected = {c: plain(sim_setup.cameras[c].layer) for c in ("a", "b")}
+    finally:
+        app.end()
+    for c in ("a", "b"):
+        assert shown[c] == {**expected[c], "ranges": limits}
+    data = read_session(session_folder(tmp_path))
+    (ref,) = data.records
+    assert data.info.camera_settings == expected
+    assert read_shot(ref.path).camera_settings == expected
+    for path in (session_folder(tmp_path) / "session.json", ref.path / "shot.json"):
+        cameras = json.loads(path.read_text(encoding="utf-8"))
+        assert "exposure_unit" in json.dumps(cameras) and "ranges" not in json.dumps(cameras)
 
 
 def test_restart_sends_the_session_settings_again(tmp_path: Path, sim_setup: SimSetup) -> None:

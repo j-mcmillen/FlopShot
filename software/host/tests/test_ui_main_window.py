@@ -9,18 +9,24 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+from test_ui_end_to_end import EndToEnd
 from ui_rig import UiRig, process_events
 
 from flopshot.core import outputs as out
+from flopshot.core.health import failed_text
+from flopshot.link.protocol import CONTROLLER_PARTS
+from flopshot.runner.simulate import make_sim_setup
 from flopshot.storage.model import Labels
 from flopshot.storage.reader import read_record
 from flopshot.ui import fake, style
+from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.history import HISTORY_LENGTH
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import RECORDS_IN_MEMORY, MainWindow
@@ -120,6 +126,86 @@ def test_status_row_shows_a_controller_that_does_not_answer(rig: UiRig) -> None:
     assert rig.sent().count("Reconnect") == 4
 
 
+def test_status_row_shows_a_start_failure_of_the_controller(rig: UiRig) -> None:
+    """Issue #429, finding 1 of the review: a start failure is red with the names. The error of
+    the core is the only entry of the message list for it. DISCONNECTED, NO ANSWER and RELEASED
+    come first."""
+    rig.start()
+    label = rig.window.status_row.controller_label
+    hello = {"fw": "0.9.0", "proto": 7}
+
+    def status(ready: bool, **kw: Any) -> None:
+        rig.emit(out.LinkStatus(1, ready, ready, "text", hello if ready else None, "COM5", **kw))
+
+    status(True, failed=("radar",))
+    assert label.text() == "Controller START FAILURE: radar"
+    assert style.FAIL in label.styleSheet()
+    assert label.toolTip() == f"text\n{failed_text(('radar',))}"
+    status(True, failed=("mic", "radar"))
+    assert label.text() == "Controller START FAILURE: mic, radar"
+    assert not any("failure" in e.lower() for e in rig.window.messages.entries())
+    status(True)
+    assert label.text() == "Controller OK fw 0.9.0" and style.OK in label.styleSheet()
+    assert label.toolTip() == "text"
+    for kw, text in (
+        ({}, "Controller DISCONNECTED"),
+        ({"no_answer": True}, "Controller NO ANSWER"),
+        ({"released": True}, "Controller RELEASED (firmware update)"),
+    ):
+        status(False, failed=("radar",), **kw)
+        assert label.text() == text
+
+
+def test_a_start_failure_stays_in_the_status_row_of_a_real_session(tmp_path: Path) -> None:
+    """The real core and the simulated controller: "'stop' done" replaces the error in the large
+    message line, but the status row keeps the failure until a start-up without a failure."""
+    sim = make_sim_setup(seed=11, health_failed=("radar",), reset_reason="brownout")
+    e = EndToEnd(tmp_path, sim)
+    label = e.window.status_row.controller_label
+    failure = "Controller START FAILURE: radar"
+
+    def red() -> bool:
+        return label.text() == failure and style.FAIL in label.styleSheet()
+
+    try:
+        e.start_from_the_dialog()
+        messages = e.window.messages
+        e.wait(lambda: any("'stop' done" in x for x in messages.entries()), what="stop done")
+        e.wait(lambda: any("start failure" in x for x in messages.entries()), what="the error")
+        e.settle(0.5)
+        assert red(), label.text()
+        assert len([x for x in messages.entries() if "start failure" in x]) == 1
+        # The newest entry is first: the error came after the warning of the reset reason.
+        order = [x for x in messages.entries() if "start failure" in x or "last restart" in x]
+        assert ["start failure" in x for x in order] == [True, False]
+        # A lost link, then the same start-up again.
+        sim.server.disconnect()
+        e.wait(lambda: label.text() == "Controller DISCONNECTED", what="disconnected")
+        e.wait(red, what="the failure after the new connection")
+        # A restart with the failure, then a restart without it.
+        sim.server.controller.restart()
+        e.wait(lambda: sum("start failure" in x for x in messages.entries()) == 2, what="again")
+        assert red(), label.text()
+        sim.server.controller.health_failed = ()
+        sim.server.controller.restart()
+        e.wait(lambda: label.text().startswith("Controller OK fw 0.9.0"), what="OK again")
+        assert style.OK in label.styleSheet()
+    finally:
+        e.close()
+        sim.close()
+
+
+def test_the_window_fits_with_a_start_failure_of_all_parts(rig: UiRig) -> None:
+    fill_with_long_texts(rig)
+    hello = {"fw": "0.9.0", "proto": 7}
+    rig.emit(out.LinkStatus(9, True, True, "ready", hello, failed=CONTROLLER_PARTS))
+    assert_fits_the_screen(rig.window)
+    label = rig.window.status_row.controller_label
+    assert isinstance(label, ElidedLabel)
+    assert label.is_elided()  # a narrow badge: the tooltip gives all of the names
+    assert label.tooltip_text().startswith(f"{label.text()}\n")
+
+
 def test_the_reconnect_of_the_user_gives_one_entry_and_no_warning(rig: UiRig) -> None:
     """Issue #426: the events of the core for ``Reconnect`` with a ready link."""
     from flopshot.core.core import RECONNECT_TEXT
@@ -204,7 +290,7 @@ def test_session_row_counts(rig: UiRig) -> None:
     assert texts == [
         "Session: driver-tests",
         "ball images in a row 37 / 100",
-        "first-trigger complete sets 38 of 40 (target 95 of 100)",
+        "first-trigger complete 38 of 40",
         "false triggers 2",
         "attempts 41  missed 1",
     ]

@@ -14,51 +14,20 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from ogs_server import SILENT, SimOpenGolfSim
 
 from flopshot.output import opengolfsim as ogs
-from flopshot.output.opengolfsim import DEFAULT_PORT, OpenGolfSimOutput, OpenGolfSimShot
+from flopshot.output.opengolfsim import OpenGolfSimOutput, OpenGolfSimShot
 
 SHOT = OpenGolfSimShot(100.0, 12.0, 1.0, 2500.0)
 
 
-class _Server:
-    """Accepts one connection, keeps the lines with their time, and gives no answer."""
-
-    def __init__(self) -> None:
-        self.sock = socket.create_server(("127.0.0.1", 0))
-        self.port = int(self.sock.getsockname()[1])
-        assert self.port != DEFAULT_PORT
-        self.lines: list[bytes] = []
-        self.arrived = threading.Condition()
-        self.conn: socket.socket | None = None
-        threading.Thread(target=self._serve, daemon=True).start()
-
-    def _serve(self) -> None:
-        try:
-            self.conn, _ = self.sock.accept()
-            with self.conn.makefile("rb") as stream:
-                for line in stream:
-                    with self.arrived:
-                        self.lines.append(line)
-                        self.arrived.notify_all()
-        except OSError:
-            return
-
-    def wait_lines(self, count: int, timeout_s: float) -> bool:
-        with self.arrived:
-            return self.arrived.wait_for(lambda: len(self.lines) >= count, timeout_s)
-
-    def close(self) -> None:
-        if self.conn is not None:
-            self.conn.close()
-        self.sock.close()
-
-
 @pytest.fixture
-def server() -> Iterator[_Server]:
-    srv = _Server()
-    yield srv
-    srv.close()
+def server() -> Iterator[SimOpenGolfSim]:
+    """It gives no answer to a shot."""
+    with SimOpenGolfSim() as srv:
+        srv.on_shot(SILENT)
+        yield srv
 
 
 @pytest.fixture
@@ -86,18 +55,18 @@ def _wait_for(predicate: Callable[[], bool], timeout_s: float = 5.0) -> bool:
     return True
 
 
-def _idle(output: OpenGolfSimOutput, server: _Server, selects: list[Any]) -> None:
+def _idle(output: OpenGolfSimOutput, server: SimOpenGolfSim, selects: list[Any]) -> None:
     """Start the output and wait until its worker is in the ``select`` of an idle worker."""
     output.start()
-    assert server.wait_lines(1, 5.0)  # the device status after the connect
+    server.wait_messages(1, 5.0)  # the device status after the connect
     assert _wait_for(lambda: bool(selects) and selects[-1][3] == ogs.IDLE_WAIT_S)
 
 
-def _output(server: _Server, **kwargs: Any) -> OpenGolfSimOutput:
+def _output(server: SimOpenGolfSim, **kwargs: Any) -> OpenGolfSimOutput:
     return OpenGolfSimOutput("127.0.0.1", server.port, persistent=True, timeout_s=0.2, **kwargs)
 
 
-def test_an_idle_worker_does_not_poll(server: _Server, selects: list[Any]) -> None:
+def test_an_idle_worker_does_not_poll(server: SimOpenGolfSim, selects: list[Any]) -> None:
     output = _output(server)
     try:
         _idle(output, server, selects)
@@ -108,13 +77,13 @@ def test_an_idle_worker_does_not_poll(server: _Server, selects: list[Any]) -> No
         assert output.close()
 
 
-def test_a_worker_that_did_work_does_not_poll(server: _Server, selects: list[Any]) -> None:
+def test_a_worker_that_did_work_does_not_poll(server: SimOpenGolfSim, selects: list[Any]) -> None:
     """The byte of the wake-up is read: a byte that stays ends each next ``select`` at once."""
     output = _output(server)
     try:
         _idle(output, server, selects)
         output.submit(SHOT)
-        assert server.wait_lines(2, 3.0)
+        server.wait_messages(2, 3.0)
         assert output.flush(3.0)
         _idle(output, server, selects)
         before = len(selects)
@@ -151,7 +120,7 @@ def test_a_wake_socket_without_an_arrival_is_an_error(monkeypatch: pytest.Monkey
 
 
 def test_a_system_that_drops_the_wake_bytes_gives_the_short_poll(
-    server: _Server, monkeypatch: pytest.MonkeyPatch
+    server: SimOpenGolfSim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """For example security software that blocks UDP on this computer. Without the self test of
     the wake socket, a shot waits for ``IDLE_WAIT_S`` (1 s) at most, 0.5 s in the middle."""
@@ -160,13 +129,13 @@ def test_a_system_that_drops_the_wake_bytes_gives_the_short_poll(
     delays = []
     try:
         output.start()
-        assert server.wait_lines(1, 5.0)
+        server.wait_messages(1, 5.0)
         assert output._wake_socket is None
         for k in range(7):
             time.sleep(0.12 + 0.013 * k)  # the worker is idle, at a different place of its wait
             start = time.monotonic()
             output.submit(SHOT)
-            assert server.wait_lines(2 + k, 5.0)
+            server.wait_messages(2 + k, 5.0)
             delays.append(time.monotonic() - start)
             assert output.flush(3.0)
     finally:
@@ -175,18 +144,18 @@ def test_a_system_that_drops_the_wake_bytes_gives_the_short_poll(
     assert sorted(delays)[3] < 0.15, delays
 
 
-def test_each_change_wakes_the_idle_worker(server: _Server, selects: list[Any]) -> None:
+def test_each_change_wakes_the_idle_worker(server: SimOpenGolfSim, selects: list[Any]) -> None:
     """The idle wait is 30 s here. Each change arrives long before its end."""
     output = _output(server)
     try:
         _idle(output, server, selects)
         output.submit(SHOT)
-        assert server.wait_lines(2, 3.0)
+        server.wait_messages(2, 3.0)
         assert b'"type":"shot"' in server.lines[1]
         assert output.flush(3.0)
         _idle(output, server, selects)
         output.set_device_status("busy")
-        assert server.wait_lines(3, 3.0)
+        server.wait_messages(3, 3.0)
         assert server.lines[2] == b'{"type":"device","status":"busy"}\n'
         _idle(output, server, selects)
     finally:
@@ -195,7 +164,9 @@ def test_each_change_wakes_the_idle_worker(server: _Server, selects: list[Any]) 
         assert time.monotonic() - start < 3.0
 
 
-def test_the_wake_socket_is_closed_with_the_worker(server: _Server, selects: list[Any]) -> None:
+def test_the_wake_socket_is_closed_with_the_worker(
+    server: SimOpenGolfSim, selects: list[Any]
+) -> None:
     output = _output(server)
     _idle(output, server, selects)
     wake = output._wake_socket
@@ -210,7 +181,7 @@ def test_the_wake_socket_is_closed_with_the_worker(server: _Server, selects: lis
 
 
 def test_the_wake_socket_is_closed_after_an_unexpected_error(
-    server: _Server, selects: list[Any], monkeypatch: pytest.MonkeyPatch
+    server: SimOpenGolfSim, selects: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(threading, "excepthook", lambda args: None)
     output = _output(server)
@@ -250,7 +221,7 @@ def test_a_full_wake_socket_does_not_block() -> None:
 
 
 def test_the_worker_connects_only_to_the_server(
-    server: _Server, selects: list[Any], monkeypatch: pytest.MonkeyPatch
+    server: SimOpenGolfSim, selects: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The wake socket makes no connection on any system. ``socket.socketpair()`` calls
     ``connect`` on Windows (found by CI): the output does not use it."""
@@ -277,13 +248,15 @@ def test_the_worker_connects_only_to_the_server(
     output = _output(server)
     _idle(output, server, selects)
     output.submit(SHOT)
-    assert server.wait_lines(2, 3.0)
+    server.wait_messages(2, 3.0)
     assert output._wake_socket is not None  # not the slower form without it
     assert output.close(5.0) is True
     assert ports == [("127.0.0.1", server.port)]
 
 
-def test_a_byte_of_another_program_has_no_effect(server: _Server, selects: list[Any]) -> None:
+def test_a_byte_of_another_program_has_no_effect(
+    server: SimOpenGolfSim, selects: list[Any]
+) -> None:
     output = _output(server)
     try:
         _idle(output, server, selects)
@@ -295,14 +268,14 @@ def test_a_byte_of_another_program_has_no_effect(server: _Server, selects: list[
                 other.sendto(data, wake._address)
         assert _wait_for(lambda: len(selects) > before)
         output.submit(SHOT)
-        assert server.wait_lines(2, 3.0)
+        server.wait_messages(2, 3.0)
         assert [b'"device"' in line for line in server.lines] == [True, False]
     finally:
         assert output.close(5.0) is True
 
 
 def test_without_a_wake_socket_the_worker_looks_for_new_work(
-    server: _Server, monkeypatch: pytest.MonkeyPatch
+    server: SimOpenGolfSim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fails() -> None:
         raise OSError("no sockets")
@@ -311,8 +284,8 @@ def test_without_a_wake_socket_the_worker_looks_for_new_work(
     output = _output(server)
     try:
         output.start()
-        assert server.wait_lines(1, 5.0)
+        server.wait_messages(1, 5.0)
         output.submit(SHOT)
-        assert server.wait_lines(2, 5.0)
+        server.wait_messages(2, 5.0)
     finally:
         assert output.close(5.0) is True

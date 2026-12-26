@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3, 4, 5 and 6
+# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6 and 7
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10) and controller firmware 0.8.0 (protocol version 6, sections 2 to 11).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0 (protocol version 7, sections 2 to 12).
 
 ## 1. About this document
 
@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 
 **The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Nobody has run the other records on hardware: `state`, `shot`, `radar` of a shot, `shot_end`, `fault` and the records of sections 8, 9 and 11. The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0 has. Version 7 keeps all records, fields and commands of version 6.
 
 ## 2. Connection
 
@@ -60,11 +60,13 @@ A controller can stop its answers while the port stays open. The app finds this 
 | --- | --- | --- |
 | `t` | - | `"hello"` |
 | `fw` | - | Firmware version |
-| `proto` | - | Protocol version. This document is version 1. |
+| `proto` | - | Protocol version. This section is version 1. |
 
 Example:
 
     @{"t":"hello","fw":"0.3.0","proto":1}
+
+Section 7.8 gives the fields that version 2 adds. Section 12 gives the fields that version 7 adds.
 
 ### 4.2 state
 
@@ -246,13 +248,13 @@ Record `ack`:
 | --- | --- | --- |
 | `t` | - | `"ack"` |
 | `req` | - | The request number |
-| `cmd` | - | The first word of the command |
+| `cmd` | - | The first word of the command. Empty if the request has no command or is too long (section 7.10). |
 | `ok` | - | `true` if the firmware did the command. `false` if it refused the command. |
 | `text` | - | The console answer, or the reason for the refusal, in words. Maximum 1000 characters. If the answer is longer, the firmware cuts it and adds `...`. |
 
 Some commands add fields to the `ack` record (sections 7.2 and 7.3).
 
-Time to the `ack` record, from the end of the received line (first values):
+Usual time to the `ack` record, from the end of the received line, when the port is not busy (first values):
 
 | Commands | Time |
 | --- | --- |
@@ -260,10 +262,35 @@ Time to the `ack` record, from the end of the received line (first values):
 | `dump` | 100 ms or less. The `ack` comes before the dump records (section 7.6). |
 | All other commands | 100 ms or less |
 
+Longest time to the `ack` record, when a slow dump holds the port (issue #429). The values come from the firmware source, not from a measurement:
+
+- A record waits a maximum of 600 ms for the port (`LINK_LOCK_WAIT_MS`) and has a maximum of 200 ms to write its line (`LINK_WRITE_MS`): 800 ms together. After that time the firmware drops the record, and the `ack` does not come.
+- A command writes its console text before its `ack`. One dump line holds the console output for a maximum of 500 ms (`DUMP_STALL_MS`). `clock` and `get` write no console text when they have a request number.
+
+| Commands | Longest time | Time-out of the app (400 ms margin) |
+| --- | --- | --- |
+| `ready` (all forms): an extension sends its `state` record before the text and the `ack` | 800 + 500 + 800 = 2100 ms | 0.5 s, shorter on purpose (see below) |
+| `stop`, `disarm` | 500 + 800 = 1300 ms | 0.5 s, shorter on purpose (see below) |
+| `set` of a watch setting: it waits up to 2.5 s for IDLE (section 8.1) | 2500 + 500 + 800 = 3800 ms | 4.2 s |
+| `flash`, `flashtest`, `hold`, `selftest`, `radar restart` | 1000 + 500 + 800 = 2300 ms | 2.7 s |
+| All other commands, also `dump` | 500 + 800 = 1300 ms | 1.7 s |
+| `ball present` (section 8.6) | 4.0 s (first value) | 4.4 s. The arm manager of the app uses 4.5 s. |
+| `clock` in the clock measurement of the app (section 7.2) | 800 ms | 0.5 s |
+
+- **The app waits only 0.5 s for the `ack` of `stop` and of each form of `ready`** (decision of the owner, issue #429). This is shorter than the longest time of the firmware on purpose:
+  - If the line `stop` is lost, the strobe stays armed until the app sends `stop` again. The app does this only after the time-out. A second Stop of the user does not go before that.
+  - If the `ack` and the `state` record of a `ready` are lost, the app shows "Not armed" until the time-out while the strobe is armed. A session end waits for the arm command on its way before it sends its `stop`.
+  - The cost: during a slow dump the `ack` can come after the time-out, although the controller did the command. After such a `stop`, the app sends `stop` a second time, which does no damage. After such a `ready`, the app tells that the controller did not confirm, and the user pushes R again.
+  - The firmware update waits 1.7 s for the `ack` of its `stop`. It sends this `stop` one time, and only to a controller that is not armed.
+- The time-out of `clock` in the clock measurement is shorter than its longest time on purpose. A late `ack` gives a bad measurement, and this time-out decides when the app finds a controller that does not answer (section 2). Thus a clock measurement during a very slow dump can fail.
+- These times are not in the table: the time of a command that the console does before this one, the wait for the end of a flash sequence (`stop`, `disarm`, `ready`, `status`: a maximum of 500 ms, approximately 13 ms with the default settings), the wait of a second or later line of console text for one more dump line, and the wait of an extension for a `state` record that the sequencer sends at the same time (`s_rec_mx` in `shot.c`: a maximum of 800 ms, or 1300 ms if the sequencer also writes console text). They add to the longest time only if they occur in the same command as the longest wait for the port.
+- `ball present`: the firmware refuses after approximately 3 s without an answer of the sequencer. Its text and its `ack` can then need 1300 ms more. Thus on a very slow link the longest time is near the time-out of the app, or a little longer. The app then sends `ball absent` ([the capture app design](capture-app-design.md), section 12).
+- If the time-out ends, the app does not know if the controller did the command.
+
 Examples:
 
-    @{"t":"ack","req":17,"cmd":"set","ok":true,"text":"flash_count = 4"}
-    @{"t":"ack","req":18,"cmd":"trig","ok":false,"text":"Refused: the sequencer is not in READY."}
+    @{"t":"ack","req":17,"cmd":"set","ok":true,"text":"flash_count          4            (1 to 16) flashes per shot\u000aThe value applies from the next shot."}
+    @{"t":"ack","req":18,"cmd":"trig","ok":false,"text":"Refused: The sequencer is IDLE. Type 'ready bench 60' or 'ready' first."}
 
 ### 7.2 Clock request
 
@@ -460,8 +487,12 @@ Sequence of one shot in version 2:
 | `boot` | - | A random 32-bit number that the firmware selects at each start-up. It does not change until the next start-up. |
 | `ring_s` | s | The length of the radar ring buffer: 16 |
 
+Version 7 adds `reset` and `failed` (section 12).
+
 - The firmware sends `hello` at start-up and after the command `info`. Thus `hello` alone does not show a restart. A different `boot` value shows a restart.
-- The app refuses a controller with `proto` less than 2. It tells the user to load the firmware again.
+- The app refuses a controller with `proto` less than 2 or without `proto`. It tells the user to load the firmware again.
+- The app refuses a controller with `proto` later than the app knows (issue #429). It tells the user the two versions, and to update the app or to load a firmware that the app knows. Thus each new protocol version needs an app that knows it, also if the version only adds fields. [The compatibility table](compatibility.md) gives the versions.
+- After a refusal the app closes the port and does not open it again until the user tells it to connect again. The firmware update of the app still operates. The tool `flopshot-link-check` has no upper limit.
 
 `state` with `state` `"idle"` has one more field:
 
@@ -488,7 +519,7 @@ Requests (section 7.1):
 
 - The firmware does not echo a line that starts with `@`, and it shows no prompt after it. The answer of the command also goes to the console as text.
 - The number must come immediately after the `@`, and a space must follow it. A line that starts with `@` but has no correct number (1 to 999999) gives no `ack` record. The console shows the reason.
-- A request with no command, or with a command that the firmware does not know, gives an `ack` record with `ok` `false`.
+- A request with no command (`@9`) gives an `ack` record with `ok` `false`, an empty `cmd` and the text "Refused: The request has no command.". A command that the firmware does not know gives `ok` `false` and the text "Refused: The command 'x' is not known. Type 'help'.".
 - A request line longer than 127 characters gives an `ack` record with `ok` `false` and an empty `cmd`.
 - `cmd` has a maximum of 32 characters.
 - `text`: the firmware removes CR and the line breaks at the end. A line break in the text is `\u000a`. Other control characters become `?`. The text also stops at 3000 characters after the JSON escapes. If the firmware cuts the text, the text ends with `...`.
@@ -567,7 +598,7 @@ The capture app uses version 3 for the tee watcher: it finds the ball on the tee
 - These five settings change only in IDLE. Otherwise the firmware refuses the `set` with the text "Refused: change the watch settings while the strobe is disarmed."
 - If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` must be 101000 us or more (`period_us` = 1000000 / `watch_hz`, an integer). Thus the lit frames are more than 100 ms apart, and exactly 10 watch flashes per second is refused. The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. For example, from `watch_hz` 19 and `watch_flash_div` 0, the firmware refuses `set watch_flash_div 1` and accepts `set watch_flash_div 2` (105262 us, 9.5 watch flashes per second). It refuses `watch_hz` 20 with `watch_flash_div` 2 (100000 us).
 - The app uses `watch_hz` 19 and `watch_flash_div` 2.
-- After `stop`, the sequencer sends its last records before it is IDLE. A `set` of a watch setting in this time waits up to 2.5 s for IDLE, if the strobe is disarmed. Then the firmware does the `set`, or refuses it. **Thus the `ack` of a `set` of a watch setting can come up to 2.5 s after the command (plus the time of the link).** The app must wait at least this long for the `ack`. During this wait the console does not read commands. Nothing can arm in this time, because the strobe is disarmed and only the console arms.
+- After `stop`, the sequencer sends its last records before it is IDLE. A `set` of a watch setting in this time waits up to 2.5 s for IDLE, if the strobe is disarmed. Then the firmware does the `set`, or refuses it. **Thus the `ack` of a `set` of a watch setting can come up to 2.5 s after the command (plus the time of the link).** The app waits 4.2 s for the `ack` (section 7.1). During this wait the console does not read commands. Nothing can arm in this time, because the strobe is disarmed and only the console arms.
 - The defaults switch the functions off.
 
 ### 8.2 New strobe rules
@@ -1061,3 +1092,74 @@ Firmware 0.7.0 and earlier (`proto` 5 or less) does not have the command. It giv
 - The time of frame 0 after the start record (5 ms), the 255 ms between the frames, the limit for a late frame (62500 us) and the longest wait before a sequence (5000 us) are first values. Nobody measured the jitter of the shutter signals.
 - No host test compiles `strobe.c` and `shot.c`: they need ESP-IDF. The host tests examine the decisions (`strobe_check_cal_flash()`, `cal_check_request()`), the schedule and the records.
 - [The safety document](../../docs/safety.md), section 2.5, gives the exposure of the calibration flashes. It is a calculation, not a measurement.
+
+## 12. Protocol version 7
+
+**Status: implemented in firmware 0.9.0, not run on hardware.** Issue #429 is the source. The owner made the decision on 25 December 2026. The host tests of the pure functions pass.
+
+Before version 7, a part of the firmware that did not start, and the reason of the last reset, were only console text. The app does not read this text. Version 7 puts them in the `hello` record, so that the app can tell the user before the first shot.
+
+Version 7 keeps everything of version 6. It adds two fields at the end of `hello`.
+
+- `hello`: `fw` `"0.9.0"`, `proto` `7`.
+- No command, no setting and no other record changes. The console text does not change. The start sequence and the strobe rules do not change.
+
+### 12.1 The health of the controller in hello
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `reset` | - | The reason of the last reset, one word (the table below) |
+| `failed` | - | The names of the parts that did not start. An empty list if all parts started. |
+
+Examples:
+
+    @{"t":"hello","fw":"0.9.0","proto":7,"now_us":5000000,"boot":7,"ring_s":16,"reset":"power_on","failed":[]}
+    @{"t":"hello","fw":"0.9.0","proto":7,"now_us":1,"boot":2,"ring_s":16,"reset":"brownout","failed":["mic","radar"]}
+
+- The two values do not change until the next start-up. The `hello` at start-up and the `hello` after `info` have the same values.
+- The longest line has 232 characters with the line end (host test: all parts failed).
+
+| `reset` | Meaning |
+| --- | --- |
+| `power_on` | The power came on. The documents of the ESP32-S3 give the same reason for the RESET button (pin EN). It does not exclude a problem of the supply voltage (see below). |
+| `external` | An external pin. The ESP32-S3 probably does not give it. |
+| `software` | The firmware restarted itself |
+| `panic` | The firmware stopped because of an error |
+| `int_wdt`, `task_wdt`, `wdt` | The interrupt watchdog, the task watchdog, a different watchdog |
+| `deep_sleep` | The end of a deep sleep. This firmware does not use it. |
+| `brownout` | The supply voltage was too low |
+| `sdio` | A reset through SDIO. The ESP32-S3 probably does not give it. |
+| `usb`, `jtag` | A reset through the USB port (for example after a firmware update), a reset through JTAG |
+| `unknown` | A different reason, or the chip does not know it. A disturbance (glitch) of the supply voltage or of the clock also gives it. |
+
+**`power_on` does not exclude a problem of the supply voltage.** In the source of ESP-IDF 5.5, the ESP32-S3 has the same value (0x01) for three causes: the power came on, a chip reset because of a low supply voltage, and a reset by the super watchdog. The firmware cannot separate them, thus all three give `power_on`. Only a low supply voltage that the brownout detector reports gives `brownout`. The app gives no message for `power_on` and `unknown`. If the controller starts again and nobody disconnected it or pushed RESET, also examine the USB cable and the power supply when the word is `power_on` or `unknown`. This comes from the source, not from a test on a board.
+
+`failed` has the names in this sequence:
+
+| Name | Part | What does not operate |
+| --- | --- | --- |
+| `adc` | The measurement of the bank voltage | The firmware refuses to arm |
+| `strobe` | The strobe module | The firmware refuses to arm. The flash command and ARM are low. |
+| `link` | The driver of the USB port | The firmware cannot send a record, and the console does not start. Thus this name never comes in a record of the firmware. It is in the list only so that the list is complete. |
+| `camera` | The camera triggers and the capture of the shutter signals | The triggers or the shutter times |
+| `mic` | The microphone trigger | The microphone starts no shot |
+| `radar` | The radar receiver and its ring buffer | Shots have no radar data, and the radar starts no shot. The data of a missed shot can also be absent: without the ring buffer, the firmware refuses the command `dump`, and `failed` has `radar`, not `dump`. |
+| `sequencer` | The shot sequencer | The controller makes no shots |
+| `dump` | The task for the data of a missed shot | The command `dump` |
+
+**A name tells that the firmware could not start its own driver, timer, task or memory. It does not examine the part on the cable.** The radar, the microphone and the cameras give no answer that the start examines. If the radar is disconnected, `failed` is empty, and the samples are zeros or noise.
+
+**`failed` tells only the result of the start.** A part can fail later, and `hello` does not tell it. For example, if the radar receiver does not start again after a restart of its clocks, `failed` stays empty. The start of `dump` also has no failure if there is no memory for the detector values: the dump then sends no detector values.
+
+### 12.2 What the app does
+
+- A `failed` list with names: one error message with the names, what does not operate, and what to do. It is also an `error` line in `events.jsonl`. The status row shows the names in red until the controller starts again without a failure or the link is lost.
+- `reset` is `brownout`, `panic`, `int_wdt`, `task_wdt` or `wdt`: one warning. It comes before the error.
+- The messages come one time for each `boot` value in a session: not again at a new connection to the same start-up, but again after a restart.
+- The arm rules of the app do not use the two fields.
+- A field that is absent (version 6 or less) or that has a wrong type: the health is not known, and the app gives no message. A name or a word that the app does not know: the message has the name, and a word gives no message.
+
+### 12.3 Items that are open
+
+- Nobody saw the two fields on a board. The firmware README has the bench test (section "Bench test of protocol version 7").
+- A check that finds a disconnected radar, microphone or camera at the start does not exist.

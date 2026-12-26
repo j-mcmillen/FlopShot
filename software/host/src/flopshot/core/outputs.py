@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from flopshot.output.integration import OpenGolfSimShotOutcome
+from flopshot.output.sendstate import LinkState, RecordSend
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
+from flopshot.storage.reference import Reference, ReferenceSettings
 from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
 Level = Literal["info", "warning", "error"]
@@ -24,7 +26,9 @@ class LinkStatus:
     the firmware update (``ReleaseController``). ``no_answer``: the port was open, but the
     controller gave no answer. The link client closes the port and opens it again; until the
     controller answers, the core sends no other status, and ``connected`` stays False.
-    ``asked``: the app closed the port because the user asked for a new connection."""
+    ``asked``: the app closed the port because the user asked for a new connection.
+    ``failed``: the parts of the controller that did not start (``Hello.failed``, issue #429),
+    only with a ready link; empty also when the health is not known (protocol 6 or less)."""
 
     t_ns: int
     connected: bool
@@ -35,6 +39,7 @@ class LinkStatus:
     released: bool = False
     no_answer: bool = False
     asked: bool = False
+    failed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,18 +137,73 @@ class ControllerSettings:
     ``ranges``: for each setting ``{"min": a, "max": b}`` (numbers) or ``{"values": [...]}``
     (the permitted values), from the ``[minimum, maximum]`` or the list of the firmware.
     ``text``: the firmware answer of the last ``set`` (empty after ``ReadSettings``).
+    ``request``: the number of the ``ReadSettings`` that this event answers (0: none).
     """
 
     t_ns: int
     values: dict[str, object]
     ranges: dict[str, dict]
     text: str
+    request: int = 0
+
+
+#: "set": the controller has the value. "refused": the controller did not take it. "not_sent":
+#: the app did not send it. "not_known": the app does not know which value the controller has (no
+#: answer to ``set`` and to the last ``get``: the controller possibly took the value; or the
+#: controller restarted during the job).
+SettingState = Literal["set", "refused", "not_sent", "not_known"]
+
+
+@dataclass(frozen=True, slots=True)
+class SettingOutcome:
+    """The result of one value of ``ApplySettings``. ``text``: the reason if not "set"."""
+
+    name: str
+    value: int | float | str
+    state: SettingState
+    text: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsApplied:
+    """The answer to ``ApplySettings``. ``ok``: the controller has each value that was
+    requested. ``text``: why the core stopped or sent nothing (else empty). A
+    ``ControllerSettings`` with the values of the last ``get`` comes before it.
+
+    ``values_known`` False: the last ``get`` had no answer, or the controller restarted during
+    the job. The values of an earlier ``ControllerSettings`` are possibly wrong: send
+    ``ReadSettings``. After a restart, a ``ControllerSettings`` also comes when the core sent
+    the session values again."""
+
+    t_ns: int
+    ok: bool
+    text: str
+    outcomes: tuple[SettingOutcome, ...] = ()
+    values_known: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class SessionContinued:
+    """The app continues a session that had no end (issue #428). It comes at the start, before
+    ``CurrentValues`` and the first ``SessionCountsEvent``. ``records``: the newest records of
+    the earlier part, the oldest first, without images and radar data (at most
+    ``CONTINUED_RECORDS``). ``count``: the number of all its records."""
+
+    t_ns: int
+    folder: str
+    count: int
+    records: tuple[Any, ...]
+    text: str
+
+
+#: The records in ``SessionContinued`` (the history strip of the main window shows 10).
+CONTINUED_RECORDS = 10
 
 
 @dataclass(frozen=True, slots=True)
 class SessionCountsEvent:
     """The session row of design 10.1 (critical path stage 3), at the session start (all
-    zero), after each record and after each report change.
+    zero for a new session), after each record and after each report change.
 
     An attempt: a shot record with the trigger "radar" or "mic" and no false-trigger report,
     or a missed-shot record. Manual-trigger and false-trigger records are not attempts.
@@ -153,7 +213,7 @@ class SessionCountsEvent:
     ``attempts_in_window`` attempts (at most 100), those with the trigger "radar" and the
     verdict "pass" (target 95 of 100). ``false_trigger_count``: records with the
     false-trigger report. ``attempts``, ``missed``: all attempts and the missed records of the
-    session (this run of the app).
+    session (for a session that the app continues, also those before the continue).
     """
 
     t_ns: int
@@ -383,6 +443,10 @@ class TeeEvent:
     config: TeeWatchConfig | None = None
     #: The on/off setting of the session (``enabled`` above also needs protocol 3).
     config_enabled: bool = False
+    #: False when ``gate`` is possibly not the state of the controller: ``ball present`` got no
+    #: answer, or the link was lost in this arm and no new gate value came from the controller.
+    #: Only the device status for OpenGolfSim uses it (issue #425).
+    gate_known: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,6 +473,22 @@ class OpenGolfSimStatus:
     last_sent_shot: OpenGolfSimShotOutcome | None = None
     #: The outcome of the last test shot (sent or not): the result of "Send test shot".
     last_test_shot: OpenGolfSimShotOutcome | None = None
+    #: Issue #425: the same fields as ``OpenGolfSimSnapshot`` (``flopshot.output.sendstate``).
+    #: ``link``: the connection state for the badge. ``sends``: the send state of the newest
+    #: shot records, the oldest first. ``device_status``, ``device_reason``: the device status
+    #: for OpenGolfSim. ``played_held``: the records of a played session are held back.
+    link: LinkState = LinkState.OFF
+    sends: tuple[RecordSend, ...] = ()
+    device_status: str | None = None
+    device_reason: str = ""
+    played_held: bool = False
+    #: The last shot record of the session, also a record with no send state: the record of
+    #: "Send the last shot again". None: no such record yet. ``last_record_refusal``: why it
+    #: cannot be sent now ("false trigger", "bad capture", "manual trigger", "incomplete
+    #: controller record", "its write or its analysis did not end yet", "it was not
+    #: written"), or empty.
+    last_record: int | None = None
+    last_record_refusal: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,6 +532,68 @@ class CalibrationStatusEvent:
     frames_running: bool = False
 
 
+# ---------------------------------------------------------------- capture mode and the
+# reference data (design section 10.3, issue #140; core/referencing.py)
+
+
+@dataclass(frozen=True, slots=True)
+class ModeChanged:
+    """The mode of the session (``"capture"`` or ``"opengolfsim"``), at the start of the core
+    and after each change."""
+
+    t_ns: int
+    mode: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceSettingsChanged:
+    """The settings of the reference data, at the start of the core and after each change."""
+
+    t_ns: int
+    settings: ReferenceSettings
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceChanged:
+    """The reference data of a record changed (or a change failed).
+
+    Each accepted change gives this event two times: with ``queued`` True (the writer has the
+    change, or the record is still open), then with the result of the write. A refused change
+    or a change without a difference gives it one time. ``number``: None if the command named
+    no record. ``reference``: the new content; None if it is not known. ``request``: the number
+    of the command (0: the shot browser)."""
+
+    t_ns: int
+    number: int | None
+    kind: str
+    reference: Reference | None
+    has_data: bool
+    request: int
+    ok: bool
+    text: str
+    queued: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceLoaded:
+    """A continued session (issue #428), at the start of the core: the reference data of its last
+    record, for the reference panel. ``reference``: None if the file cannot be read."""
+
+    t_ns: int
+    number: int
+    reference: Reference | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceCount:
+    """The records of the session (also those of an earlier run of the app), and those with
+    reference data (values or "no reading")."""
+
+    t_ns: int
+    with_data: int
+    records: int
+
+
 CoreEvent = (
     LiveCalibrationStatus
     | LinkStatus
@@ -474,8 +616,14 @@ CoreEvent = (
     | FaultRaised
     | FaultCleared
     | ControllerSettings
+    | SettingsApplied
     | SessionCountsEvent
     | TeeEvent
     | OpenGolfSimStatus
     | CalibrationStatusEvent
+    | ModeChanged
+    | ReferenceSettingsChanged
+    | ReferenceChanged
+    | ReferenceLoaded
+    | ReferenceCount
 )

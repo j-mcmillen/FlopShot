@@ -11,10 +11,11 @@ sequence for each session:
    These links are the filter "failed records": the page needs no script for it.
 2. The causes over the session. The causes that are most frequently in the first failed step are
    first: a cause of a later step is frequently only an effect (for example the output refuses
-   each record that has another fault).
+   each record with a bad-capture report).
 3. The conditions of stages 3, 4 and 5.
 4. The records in the sequence of their numbers (as in the bench notes). A record where all the
-   steps pass is folded, but not if one of its image files has a problem (``FRAME_FILE``).
+   steps pass is folded, but not if one of its image files has a problem (``FRAME_FILE``)
+   or its radar file is missing (``RADAR_FILE``).
 
 Rules:
 
@@ -61,7 +62,7 @@ from flopshot.triage.model import (
     Times,
     ValueFacts,
 )
-from flopshot.triage.records import FRAME_FILE
+from flopshot.triage.records import FRAME_FILE, RADAR_FILE
 from flopshot.triage.thumbs import KIND_COLOURS, KIND_TEXT
 
 DEFAULT_TITLE = "FlopShot triage report"
@@ -586,10 +587,14 @@ def _values_table(a: AnalysisFacts) -> str:
     )
 
 
+#: The causes of the step "output" that refuse the record, not the values (``records``).
+_RECORD_REFUSED = ("output:record", "output:practice_swing")
+
+
 def _analysis_lines(a: AnalysisFacts, causes: Iterable[Cause]) -> str:
     """The facts of the analysis result file. ``causes``: of the record. The output can accept the
-    values and refuse the record (the cause ``output:record``)."""
-    refused = next((c.text for c in causes if c.code == "output:record"), None)
+    values and refuse the record (a cause of ``_RECORD_REFUSED``)."""
+    refused = next((c.text for c in causes if c.code in _RECORD_REFUSED), None)
     lines = [
         f"<li>File <code>{_t(a.file)}</code>: result {_t(a.result)}, run "
         f"{_t(_NOT_KNOWN if a.run is None else a.run)}, origin {_t(a.origin or _NOT_KNOWN)}, "
@@ -678,8 +683,11 @@ def _record(s: _Session, anchor: str, record: RecordTriage, thumbs: Sequence[Thu
         NOT_KNOWN: "no step fails, but not all are known",
     }[state]
     image_problem = any(c.code.startswith(f"{FRAME_FILE}:") for c in record.causes)
-    if state == PASS and image_problem:
-        result += ", but an image file has a problem"
+    radar_problem = any(c.code == RADAR_FILE for c in record.causes)
+    if state == PASS and (image_problem or radar_problem):
+        problems = ["an image file has a problem"] if image_problem else []
+        problems += ["the radar file is missing"] if radar_problem else []
+        result += f", but {' and '.join(problems)}"
     if not record.readable:
         result = "the record cannot be read"
     kind = "missed shot" if record.kind == "missed" else record.kind
@@ -714,7 +722,7 @@ def _record(s: _Session, anchor: str, record: RecordTriage, thumbs: Sequence[Thu
     body.append(_details(record))
     body.append(f'<p><a href="#{s.anchor}">Back to the summary of the session</a></p>')
     css = f"record has-{state}"
-    if state == PASS and not image_problem:
+    if state == PASS and not (image_problem or radar_problem):
         return (
             f'<details class="{css}" id="{anchor}"><summary>{title}</summary>'
             f"{''.join(body)}</details>"

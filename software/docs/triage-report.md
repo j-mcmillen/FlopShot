@@ -25,9 +25,9 @@ A synthetic session gives the same report. It examines the software, not the har
 The result is one HTML file. It has no script and no link to another file: the small images are in it. The parts of the page for each session:
 
 1. **Where the records fail.** The number of records for each first failed step, with links to the records.
-2. **Causes over the session.** The causes that are most frequently in the first failed step are first. A cause that is only in a later step is possibly an effect: for example, the output refuses each record that failed a capture check.
+2. **Causes over the session.** The causes that are most frequently in the first failed step are first. A cause that is only in a later step is possibly an effect: for example, the output refuses each record with a bad-capture report.
 3. **Conditions of stages 3, 4 and 5** (section 6).
-4. **Records**, in the sequence of their numbers: the state of the 8 steps, the causes, the small images, the times, the shot data, the analysis. A record in which each step passes is folded, but not if one of its image files is missing or cannot be used.
+4. **Records**, in the sequence of their numbers: the state of the 8 steps, the causes, the small images, the times, the shot data, the analysis. A record in which each step passes is folded, but not if one of its image files is missing or cannot be used, or if its radar file is missing.
 
 With more than one session, the page starts with a table of the sessions and the conditions for the set. The table names the most frequent first failed step. If two steps or more have the same largest count, it names each of them.
 
@@ -54,13 +54,13 @@ The analysis result is the best result file of the record ([shot record format](
 | Step | Fail | Warning | Not known |
 | --- | --- | --- | --- |
 | Trigger | A missed-shot record. A false-trigger report. | The microphone started the shot (the second trigger). The microphone heard no impact. The detection was not before the impact. | A manual trigger. No trigger source in the record. |
-| Frames | The controller record is lost. A failed capture check `frame_a`, `frame_b`, `flash_count` or `radar_data`. | An image file is not in the record folder now, or it is not an 8-bit grey image (for example a damaged file). | A missed-shot record. The record does not have one of these checks, and no other cause is a fail. |
+| Frames | The controller record is lost. A failed capture check `frame_a`, `frame_b`, `flash_count` or `radar_data`. | An image file is not in the record folder now, or it is not an 8-bit grey image (for example a damaged file). The record names `radar.npy` (or a missed-shot record names `detector.npy`), but the file is not in the record folder now (`radar_file`, `detector_file`): the notes of the session also tell it. | A missed-shot record. The record does not have one of these checks, and no other cause is a fail. |
 | Exposure | A failed check `flashes_in_exposure`. The images of a camera without a usable ball are dark (nothing is lit: no bright region) or white (nothing is brighter than the background). | The flag `saturated`. | The controller record is lost, or the record does not have the check `flashes_in_exposure`, and no image is dark or white. |
 | Ball found | A bad-capture report. A camera does not show the ball. The flag `ball_not_found`. | A failed check `ball_seen` of a camera that gave ball positions to the result. The flag `club_overlap`. | A camera gave no frame. A false trigger. |
 | Association | The flash numbers are not certain and the values depend on them. Only one camera gave the ball positions, but the two cameras show the ball. | Only the club speed comes from one camera. | No analysis result. No ball that moves. A camera without the ball. The controller record is lost. |
 | Fit | The analysis stopped with an error. The result is "failed". A flag of section 5. The ball speed or the vertical launch angle is not measured, and no flag of another step explains it. | A flag that limits only the club speed or the spin. | No analysis result. No ball image that the fit can use. |
 | Calibration | No camera calibration or no session calibration applies. A flag of section 5. | The movement of the unit or the level of the mat is not known. | No analysis result. The analysis stopped with an error. |
-| Output | The rule of the OpenGolfSim output refuses the values or the record. | - | No analysis result. |
+| Output | The rule of the OpenGolfSim output refuses the values or the record. The record is a practice swing (the ball did not move). | - | No analysis result. |
 
 More rules:
 
@@ -72,7 +72,9 @@ More rules:
 - **A number that is not possible** (not finite, or a whole number above 2^53) is not known. It does not stop the report.
 - **A false trigger** has no shot: the steps from "ball found" are not known.
 - **The fit passes** also if the values are only estimated because of a flag of another step. That step then has the fail. The horizontal launch angle is not necessary: the result `ok` of the analysis does not need it.
-- **The output** uses the default options of the live output ([OpenGolfSim output](opengolfsim-output.md)), but it accepts a result of the replay tool also. The app can have different options. The output can accept the values and refuse the record, for example after a failed capture check. A manual trigger is not a cause here.
+- **The output** uses the default options of the live output ([OpenGolfSim output](opengolfsim-output.md)), but it accepts a result of the replay tool also. The app can have different options. The output can accept the values and refuse the record: after a bad-capture report, without a controller record, or for a practice swing. A manual trigger is not a cause here.
+- **A failed capture check alone is not a cause of the step "output"**: the live output sends such a shot when the values are good ([OpenGolfSim output](opengolfsim-output.md), section 4). The check stays a cause or a warning of its own step. For example, a shot with a lost radar record and a good result has "frames" as its first failed step, and its step "output" passes.
+- **A practice swing** has the cause `output:practice_swing`. The rule is that of the live output: the checks `ball_seen_a` and `ball_seen_b` both did not pass, and the flag `one_camera` or `few_ball_images` applies to the ball. The step "output" can be the only failed step, because the analysis can take parts of the club for ball images. A record that the output refuses for another reason does not get this cause.
 
 ## 5. The quality flags
 
@@ -128,12 +130,12 @@ The report has the full text of each line. A number is the stage and the place o
 | 3.7 No false trigger in 30 minutes | The time in which the controller was ready, with the ball gate not closed, is added. Pass: 30 minutes or more of it without a false trigger, at any place of the session. Fail: 30 minutes or more in total, but no 30 minutes without a false trigger. The value gives the longest time without one, and the number of the false triggers. The 5 seconds before the time of a false-trigger record do not count: the trigger was in them. If the app stopped and started again, the ready time ends at the last event before the start. | Less than 30 minutes in total, a record without a known report or time, or no `state` events in the session (also each synthetic session). The files do not tell if the room had normal sounds. |
 | 3.8 200 saved shots | The number of recorded shots that have the frames of the two cameras. Fewer is a fail: the tool sees only the sessions that it gets. | Only if the records that cannot be read, or whose trigger is not known, could complete the number. |
 | 4.1 Shot data for 95 of 100 | Good: the ball speed and the two launch angles are measured, and the club speed has a value. | Fewer than 100 recorded shots with 5 bad ones or fewer, records without an analysis result, or records that are possibly attempts. |
-| 4.2 The times agree | For each recorded shot with a ball speed: the detection is before the impact, and the analysis examined `mic_disagrees` and `launch_outside_window` and did not set them. | No such shot, or a time is missing. |
+| 4.2 The times agree | For each recorded shot with a ball speed: the detection is before the impact, and the analysis examined `mic_disagrees` and `launch_outside_window` and did not set them. **Limit:** by default the analysis does not use the microphone as evidence (the setting `mic_hint` is off, vision design, section 8.4). The flag `mic_disagrees` then cannot occur, and this line does not compare the images with the microphone: it can pass with a large microphone difference (issue #498). Read the largest microphone difference in the text of the line. | No such shot, or a time is missing. |
 | 4.3 Club speed, radar | The difference between the images and the side radar is 10 percent or less. Only the shots with the two values count. | No shot has the two values. The simulated radar gives no speed. |
 | 4.4 Ball speed, radar | As 4.3, for the ball speed. | As 4.3. |
 | 4.5 Launch angles | None. | Always: there is no second source. A person examines the scale check and the flight in the simulator software. |
 | 4.6 Less than 2 seconds | The time of the live analysis. This is only a part of the time from the shot to the shot data. | No live result with shot data. A newer result of the replay tool hides the live result. |
-| 5.1 A shot shows in OpenGolfSim | None. The value gives the number of live results that the output accepts. | Always: no file tells what was sent (issue #425). |
+| 5.1 A shot shows in OpenGolfSim | None. The value gives the number of live results that the output accepts. A result of a practice swing does not count. | Always: no file tells what was sent (issue #425). |
 | 5.2 50 shots in a row | Fail if no 50 attempts in a row are possible without a shot that certainly did not show: a missed shot, or a live analysis that failed. The value gives the longest row that the output accepts. | Each other condition: no file tells what was sent (issue #425). |
 
 ## 7. The small images

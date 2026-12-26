@@ -1,5 +1,5 @@
 /*
- * FlopShot controller firmware 0.8.0: the capture pipeline with controller link protocol version 6.
+ * FlopShot controller firmware 0.9.0: the capture pipeline with controller link protocol version 7.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console
  * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
@@ -11,6 +11,7 @@
  * pattern to 8 flashes, 1750 us apart.
  * 0.7.0 adds 'ready extend': a user extension that never starts an arm (issue #50): shot.c, strobe_logic.c.
  * 0.8.0 adds 'calframes': calibration frames with calibration flashes (R14, issue #132): shot.c, cal_logic.c, strobe.c.
+ * 0.9.0 adds the health to the 'hello' record: the reset reason and the parts that did not start (issue #429).
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Nobody has run this version on hardware.
  */
@@ -45,7 +46,11 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.8.0"
+#define FW_VERSION "0.9.0"
+
+/* 0.9.0: the parts whose start failed (link_part_bit()). app_main() writes it before it starts the console; after
+ * that, only the console task reads it (cmd_info()). */
+static uint32_t s_failed_parts;
 
 static const char *reset_reason_text(esp_reset_reason_t reason)
 {
@@ -62,6 +67,31 @@ static const char *reset_reason_text(esp_reset_reason_t reason)
     case ESP_RST_EXT:      return "external pin";
     default:               return "other";
     }
+}
+
+/* 0.9.0 (controller-link.md section 12): the reset reason as one word for the 'hello' record. */
+static const char *reset_reason_word(esp_reset_reason_t reason)
+{
+    switch (reason) {
+    case ESP_RST_POWERON:   return "power_on";
+    case ESP_RST_EXT:       return "external";
+    case ESP_RST_SW:        return "software";
+    case ESP_RST_PANIC:     return "panic";
+    case ESP_RST_INT_WDT:   return "int_wdt";
+    case ESP_RST_TASK_WDT:  return "task_wdt";
+    case ESP_RST_WDT:       return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_BROWNOUT:  return "brownout";
+    case ESP_RST_SDIO:      return "sdio";
+    case ESP_RST_USB:       return "usb";
+    case ESP_RST_JTAG:      return "jtag";
+    default:                return "unknown";
+    }
+}
+
+static void send_hello(void)
+{
+    link_hello(FW_VERSION, reset_reason_word(esp_reset_reason()), s_failed_parts);
 }
 
 static void print_report(void)
@@ -110,7 +140,7 @@ static int cmd_info(int argc, char **argv)
 {
     if (argc != 1) return refused("The command 'info' has no arguments.");
     print_report();
-    link_hello(FW_VERSION);   /* the computer can ask for the hello record again */
+    send_hello();   /* the computer can ask for the hello record again */
     return 0;
 }
 
@@ -441,7 +471,15 @@ void app_main(void)
     if (radar_err != ESP_OK) printf("The radar did not start (error 0x%x). Shots have no radar data.\n", radar_err);
     if (shot_err != ESP_OK) printf("The shot sequencer did not start (error 0x%x).\n", shot_err);
     if (dump_err != ESP_OK) printf("The dump task did not start (error 0x%x).\n", dump_err);
-    link_hello(FW_VERSION);
+    s_failed_parts = link_part_bit(LINK_PART_ADC, adc_err != ESP_OK)
+                   | link_part_bit(LINK_PART_STROBE, strobe_err != ESP_OK)
+                   | link_part_bit(LINK_PART_LINK, link_err != ESP_OK)
+                   | link_part_bit(LINK_PART_CAMERA, cam_err != ESP_OK)
+                   | link_part_bit(LINK_PART_MIC, mic_err != ESP_OK)
+                   | link_part_bit(LINK_PART_RADAR, radar_err != ESP_OK)
+                   | link_part_bit(LINK_PART_SEQUENCER, shot_err != ESP_OK)
+                   | link_part_bit(LINK_PART_DUMP, dump_err != ESP_OK);
+    send_hello();
 
     /* 0.4.0: own line reader (cmdline.c) in place of the esp_console REPL; the commands stay in esp_console. */
     esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();

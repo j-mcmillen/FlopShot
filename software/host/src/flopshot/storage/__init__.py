@@ -9,6 +9,7 @@ Specification: software/docs/shot-record-format.md. This package must not import
   the encoding of the payload files.
 - ``labels``: pure functions for labels.json (undo and redo).
 - ``reader``: read a session and its records.
+- ``recovery``: find, complete and end the sessions with no end (after a crash of the app).
 - ``disk``: free disk space limits.
 - ``fields``: the data keys that are also console command words (``flash``). Only constants:
   the arm text scan of the safety tests permits the word only there.

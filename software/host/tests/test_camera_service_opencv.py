@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -33,11 +34,11 @@ from flopshot.cameras.assignment import (
 )
 from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.interface import CameraDisconnected, CameraError, CameraLayer
-from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
+from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS, OpenCvCameraLayer, OpenCvConfig
 from flopshot.cameras.payload import PIXELS_UNCHANGED, jpeg_info
 from flopshot.cameras.probe.reader import TimedReader
 from flopshot.cameras.service import CameraEvent, CameraService, ServiceConfig
-from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL, DshowDevice
+from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL, ControlState, DshowDevice
 from flopshot.cameras.windows.mf import MfDevice
 
 LOCATION_0 = "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(1)"
@@ -240,6 +241,113 @@ def test_controls_are_set_and_read_back_on_the_device() -> None:
     with pytest.raises(ValueError):
         layer.set_controls({"focus": 1})  # the mode uses focus
     layer.close()
+
+
+def test_settings_have_the_ranges_that_the_device_gives() -> None:
+    """Issue #35: a control without a known range has no entry."""
+
+    class PartRanges(FakeControls):
+        def read_all(self) -> dict[str, ControlState]:
+            states = super().read_all()
+            states["gain"].minimum = states["gain"].maximum = None  # GetRange failed
+            states["brightness"] = ControlState("brightness", "fake", value=3, minimum=0)
+            return states
+
+    device = FakeDevice("cam")
+    layer, _ = make_layer("DSHOW", device)
+    assert layer.settings()["ranges"] == {}  # not open: nothing was read
+    layer._controls_for = lambda _d: PartRanges(device)
+    layer.open()
+    settings = layer.settings()
+    lo, hi = device.controls["exposure"][2:4]
+    assert settings["ranges"]["exposure"] == [lo, hi]
+    assert settings["gain"] is not None and "gain" not in settings["ranges"]
+    assert settings["brightness"] == 3 and "brightness" not in settings["ranges"]
+    layer.close()
+
+
+def test_the_ranges_have_the_control_names_of_the_settings_window() -> None:
+    """Review 1 of #439: the names of `set_controls`, not the DirectShow names."""
+    device = FakeDevice("cam")
+    expected = {}
+    for i, (name, device_name) in enumerate(SETTABLE_CONTROLS.items()):
+        lo, hi = -20 - i, 20 + i  # a different range for each control
+        device.controls[device_name] = [-6, FLAG_MANUAL, lo, hi, 1, 0]
+        expected[name] = [lo, hi]
+    layer, _ = make_layer("DSHOW", device)
+    layer.open()
+    ranges = layer.settings()["ranges"]
+    layer.close()
+    assert {name: ranges.get(name) for name in SETTABLE_CONTROLS} == expected
+    assert "white_balance" not in ranges and "backlight_compensation" not in ranges
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "lo", "hi", "used"),
+    [
+        ("gain", 10, 0, 0, False),
+        ("brightness", 500, -64, 64, False),
+        ("exposure", -6, -13, -7, False),
+        ("gain", 10, 100, 0, False),  # minimum above maximum
+        ("gain", None, 100, 0, False),
+        ("gain", 10, 10, 10, True),  # one permitted value, and the control has it
+        ("gain", 0, 0, 100, True),
+        ("gain", 100, 0, 100, True),
+        ("gain", None, 0, 100, True),  # the value is not known
+    ],
+)
+def test_a_range_that_does_not_contain_the_value_is_left_out(
+    name: str, value: int | None, lo: int, hi: int, used: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #439. The log has one line for each read, not for each `settings()`."""
+    device = FakeDevice("cam")
+    device.controls[name] = [value, FLAG_MANUAL, lo, hi, 1, 0]  # type: ignore[list-item]
+    layer, _ = make_layer("DSHOW", device)
+    with caplog.at_level(logging.DEBUG, logger="flopshot.cameras.opencv_layer"):
+        layer.open()
+        caplog.clear()
+        layer._read_values()
+        first, second = layer.settings(), layer.settings()
+    layer.close()
+    assert first["ranges"] == second["ranges"] and first[name] == value
+    assert first["ranges"].get(name) == ([lo, hi] if used else None)
+    assert "contrast" in first["ranges"]  # the other controls keep their range
+    lines = [r for r in caplog.records if "is not used" in r.getMessage()]
+    assert len(lines) == (0 if used else 1)
+
+
+def test_settings_without_device_access_have_no_ranges() -> None:
+    layer, _ = make_layer("DSHOW", FakeDevice("cam"), controls=False)
+    layer.open()
+    settings = layer.settings()
+    assert settings["controls_source"] == "opencv" and settings["ranges"] == {}
+    layer.close()
+
+
+def test_the_service_gives_the_ranges_only_to_the_settings_window() -> None:
+    """Issue #35: `settings()` and the connected event go to the records."""
+    device = FakeDevice("cam")
+    layer, _ = make_layer("DSHOW", device)
+    items: list[Any] = []
+    service = CameraService("a", layer, items.append, ServiceConfig(mode="stream"))
+    service.start()
+    try:
+        deadline = time.monotonic() + 5.0
+        while not service.connected:
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        shown, stored = service.settings_with_ranges(), service.settings()
+        changed = service.settings_with_ranges()
+        changed["ranges"]["gain"][0] = -999  # a copy: the service keeps its ranges
+        changed["ranges"].clear()
+        assert service.settings_with_ranges()["ranges"] == shown["ranges"] != {}
+    finally:
+        assert service.stop(10.0)
+    assert shown["ranges"]["gain"] == device.controls["gain"][2:4]
+    assert "ranges" not in stored and stored["gain"] == shown["gain"]
+    (event,) = [i for i in items if isinstance(i, CameraEvent) and i.kind == "connected"]
+    assert event.detail["settings"]["mode"] == "stream"
+    assert "ranges" not in event.detail["settings"]
 
 
 class NoGainCapture(FakeCapture):

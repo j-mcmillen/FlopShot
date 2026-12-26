@@ -25,6 +25,10 @@ Specification: software/docs/dataset-export.md.
 - Image labels (task V9-T5): each shot line has ``files.annotations_json`` and the summary
   ``image_labels``. With ``image_labels`` options, the export also writes the COCO file
   ``image_labels_coco.json`` (``label_export``), from the same folder as the line.
+- Reference data (issue #144): each line has ``files.reference_json`` and the object ``reference``
+  (``reference_index.manifest_reference``). The export reads reference.json from the same folder
+  as the other files of the line. If a line has reference data, the export also writes
+  ``reference.csv``: one row for each line, with the values in the units of FlopShot.
 - The manifest (``manifest.jsonl``) is written last: first to a temporary name, then
   renamed. ``export.json`` is renamed just before it. Thus an export without
   ``manifest.jsonl`` is not complete. If the export fails (or ``progress`` raises, which
@@ -45,6 +49,7 @@ from typing import Any
 from flopshot import __version__
 from flopshot.dataset.analysis_index import NO_ANALYSIS, manifest_analysis, read_record_analysis
 from flopshot.dataset.annotation_index import LabelFile, read_label_file
+from flopshot.dataset.csv_text import csv_text
 from flopshot.dataset.index import (
     RecordSummary,
     failed_check_names,
@@ -56,6 +61,12 @@ from flopshot.dataset.label_export import (
     CocoBuilder,
     ImageLabelOptions,
     read_for_export,
+)
+from flopshot.dataset.reference_index import (
+    CSV_COLUMNS,
+    csv_values,
+    manifest_reference,
+    read_record_reference,
 )
 from flopshot.storage import names
 from flopshot.storage.disk import WARN_FREE_BYTES
@@ -71,11 +82,13 @@ from flopshot.storage.fileio import (
     write_text_durable,
 )
 from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, FORMAT_VERSION
+from flopshot.storage.reference import NO_READING, REFERENCE_FILE, VALUES
 
 EXPORT_FORMAT = "flopshot-export"
 EXPORT_FORMAT_VERSION = 1
 MANIFEST = "manifest.jsonl"
 EXPORT_JSON = "export.json"
+REFERENCE_CSV = "reference.csv"
 #: Free space that must stay on the disk after a copy (a volume without the data root).
 FREE_MARGIN_BYTES = 256 * 1024 * 1024
 #: Free space that must stay on the volume of the data root after a copy: the warning level
@@ -111,6 +124,8 @@ class ExportResult:
     image_labels_file: Path | None = None
     image_label_images: int = 0
     image_label_annotations: int = 0
+    #: The lines of the manifest with reference data (values or "no reading").
+    with_reference: int = 0
 
 
 # ---------------------------------------------------------------- checks
@@ -260,7 +275,11 @@ def _entry_and_labels(
         "link_txt": file_or_none(names.LINK_TXT),
         "radar_npy": file_or_none(radar.get("file")),
         "truth_json": file_or_none(names.TRUTH_JSON),
+        "reference_json": file_or_none(REFERENCE_FILE),
     }
+    reference = read_record_reference(folder)
+    if reference.transient:
+        raise OSError(f"{REFERENCE_FILE} cannot be read now")
     # The analysis result files of the folder (a missed-shot record has none, section 12.1).
     analysis = read_record_analysis(folder) if record.kind == names.SHOT else NO_ANALYSIS
     if analysis.transient:
@@ -365,6 +384,7 @@ def _entry_and_labels(
     else:
         files["annotations_json"] = None
     entry["image_labels"] = label_file.summary().to_json()
+    entry["reference"] = manifest_reference(reference)
     return entry, label_file
 
 
@@ -451,14 +471,16 @@ def export_manifest(
     manifest_tmp = dest / f"{MANIFEST}.{tag}.tmp"
     export_tmp = dest / f"{EXPORT_JSON}.{tag}.tmp"
     coco_tmp = dest / f"{COCO_FILE}.{tag}.tmp"
+    csv_tmp = dest / f"{REFERENCE_CSV}.{tag}.tmp"
     coco = CocoBuilder(options) if options is not None else None
     written: list[Path] = []
     try:
         if progress is not None:
             progress(0, total)
         lines: list[str] = []
+        reference_rows: list[list[Any]] = []
         skipped: list[SkippedRecord] = []
-        n_files = n_bytes = synthetic = with_analysis = 0
+        n_files = n_bytes = synthetic = with_analysis = with_reference = 0
         copied_sessions: set[str] = set()
         path_text = _path_text(dest, copy_files)
         for k, record in enumerate(records):
@@ -505,6 +527,8 @@ def export_manifest(
                 lines.append(json_line(entry) + "\n")
                 synthetic += 1 if entry["session"]["synthetic"] else 0
                 with_analysis += 1 if entry["analysis"] is not None else 0
+                reference_rows.append(csv_values(entry))
+                with_reference += 1 if _has_reference(entry) else 0
             if progress is not None:
                 progress(k + 1, total)
         info = {
@@ -516,6 +540,7 @@ def export_manifest(
             "count": len(lines),
             "synthetic": synthetic,
             "with_analysis": with_analysis,
+            "with_reference": with_reference,
             "copy_files": copy_files,
             "skipped": [
                 {
@@ -528,7 +553,12 @@ def export_manifest(
             ],
             "manifest": MANIFEST,
             "image_labels": None,
+            "reference_csv": REFERENCE_CSV if with_reference else None,
         }
+        if with_reference:  # with a byte order mark, as the other CSV files of the app
+            write_text_durable(csv_tmp, "\ufeff" + csv_text(CSV_COLUMNS, reference_rows))
+            rename_with_retry(csv_tmp, dest / REFERENCE_CSV)
+            written.append(dest / REFERENCE_CSV)
         if coco is not None:
             info["image_labels"] = {
                 "file": COCO_FILE,
@@ -550,6 +580,7 @@ def export_manifest(
         manifest_tmp.unlink(missing_ok=True)
         export_tmp.unlink(missing_ok=True)
         coco_tmp.unlink(missing_ok=True)
+        csv_tmp.unlink(missing_ok=True)
         for p in written:
             p.unlink(missing_ok=True)
         if created:
@@ -568,7 +599,14 @@ def export_manifest(
         dest / COCO_FILE if coco is not None else None,
         len(coco.images) if coco is not None else 0,
         len(coco.annotations) if coco is not None else 0,
+        with_reference,
     )
+
+
+def _has_reference(entry: Mapping[str, Any]) -> bool:
+    """The line has reference data. A file with an error or with only bad values has none."""
+    found = entry["reference"]
+    return found is not None and found["reading"] in (VALUES, NO_READING)
 
 
 def _size(path: Path) -> int:

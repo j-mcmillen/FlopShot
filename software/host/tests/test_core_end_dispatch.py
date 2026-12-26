@@ -16,14 +16,24 @@ from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.analysis import LiveFailed, LiveMessage
-from flopshot.core.core import _EndStep, _OgsMessage, _OgsStatus
+from flopshot.core.core import _EndStep, _OgsMessage, _OgsSend, _OgsStatus
 from flopshot.core.jobs import JobDone
 from flopshot.output.integration import OpenGolfSimSnapshot
+from flopshot.output.sendstate import SendEvent
 from flopshot.storage import labels as lab
 from flopshot.storage.disk import DiskLevel, DiskStatus
+from flopshot.storage.reference import ReferenceSettings
 from flopshot.storage.writer import WriteResult
 
 CAPTURE, OUTPUT, LAST = _EndStep.CAPTURE, _EndStep.OUTPUT, _EndStep.LAST
+#: The commands of the mode and of the reference data (issue #140): handled in each step.
+REFERENCE = {
+    "mode",
+    "reference settings",
+    "reference entry",
+    "reference undo",
+    "reference edit",
+}
 
 
 def _inputs(rig: Rig) -> dict[str, object]:
@@ -34,8 +44,14 @@ def _inputs(rig: Rig) -> dict[str, object]:
         "frame": FrameExpired(frame),
         "labels": cmd.EditRecordLabels(1, "shot", labels, 1),
         "annotations": cmd.EditRecordAnnotations(1, "shot", None, Future(), folder),
+        "mode": cmd.SetMode("opengolfsim"),
+        "reference settings": cmd.SetReferenceSettings(ReferenceSettings(ball="rpt")),
+        "reference entry": cmd.EnterReference(None),
+        "reference undo": cmd.UndoReference(),
+        "reference edit": cmd.EditRecordReference(1, "shot", None, Future(), folder),
         "ogs status": _OgsStatus(OpenGolfSimSnapshot(False, False, "h", 1, "off", "")),
         "ogs message": _OgsMessage("info", "x"),
+        "ogs send": _OgsSend(SendEvent(1, "sent", "sent")),
         "written": WriteResult("shot", 1, False, None, "x", 0.0),
         "live message": LiveMessage("info", "x"),
         "live failed": LiveFailed(1, "x"),
@@ -49,7 +65,11 @@ def _inputs(rig: Rig) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("step", "live", "handled"),
     [
-        (CAPTURE, False, {"frame", "labels", "annotations", "ogs status", "ogs message"}),
+        (
+            CAPTURE,
+            False,
+            {"frame", "labels", "annotations", "ogs status", "ogs message", "ogs send"},
+        ),
         (
             CAPTURE,
             True,
@@ -59,13 +79,14 @@ def _inputs(rig: Rig) -> dict[str, object]:
                 "annotations",
                 "ogs status",
                 "ogs message",
+                "ogs send",
                 "written",
                 "live message",
                 "live failed",
             },
         ),
-        (OUTPUT, False, {"labels", "annotations", "ogs status", "ogs message"}),
-        (OUTPUT, True, {"labels", "annotations", "ogs status", "ogs message"}),
+        (OUTPUT, False, {"labels", "annotations", "ogs status", "ogs message", "ogs send"}),
+        (OUTPUT, True, {"labels", "annotations", "ogs status", "ogs message", "ogs send"}),
         (LAST, False, {"labels", "annotations"}),
         (LAST, True, {"labels", "annotations"}),
     ],
@@ -84,7 +105,7 @@ def test_the_inputs_that_a_step_handles(
         after = (len(rig.writer.items), len(rig.writer.task_names), len(rig.arm_jobs.tags))
         if rig.events or after != before:
             seen.add(name)
-    assert seen == handled
+    assert seen == handled | REFERENCE
 
 
 def test_the_session_end_handles_the_inputs_in_their_order(tmp_path: Path) -> None:

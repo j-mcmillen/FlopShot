@@ -1,8 +1,18 @@
 # Changelog of the controller firmware
 
-This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1 or 0.7.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
+This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
+
+## [0.9.0] - 2026-12-25
+
+- Protocol version 7.
+- The `hello` record has two new fields: `reset` (the reason of the last reset) and `failed` (the parts that did not start). Before, this was only console text (#429).
+
+## [0.8.0] - 2026-12-25
+
+- Protocol version 6.
+- New command `calframes [frames]`: it makes 1 to 8 calibration frames, each with the calibration flashes of the settings `cal_flash_...`, for the session calibration (rule R14) (#132).
 
 ## [0.7.0] - 2026-12-24
 

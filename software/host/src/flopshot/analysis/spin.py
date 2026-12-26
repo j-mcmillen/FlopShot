@@ -69,8 +69,9 @@ for a different ball the spin model of section 8.7.2 stays as it is.
    shot. The mean orientation of one flash (``SpinResult.orientations``) gets the same value,
    not divided by the square root of the number of cameras: the errors of the two cameras at
    one flash are not independent (the same dots are in view). The value comes from the scatter
-   of the images about the fit; an error common to all images (a turn of the ball frame, as in
-   a near-symmetry of the visible marks, vision-design.md section 8.7.1) is not in it.
+   of the images about the fit; an error common to all images (a turn of the ball frame, for
+   example the part of the placement error of the marks that all images see, vision-design.md
+   section 8.7.1) is not in it.
 
 ``measure_spin`` does not raise for bad input: an image that it cannot use gets a reason, and
 too few images give no spin with a reason (``SpinMeasurement.reason``, ``SPIN_REASONS``). The
@@ -106,8 +107,11 @@ from flopshot.storage.model import MARKED_BALL_TYPES
 #: ``ANALYSIS_VERSION``; it is not in ``settings_version`` (as ``RADAR_VERSION``).
 #: 1.0.0: the first version (Vision 8, issues #103 and #104). 1.1.0: ``SpinResult.flashes_used``,
 #: the number of flashes of the images of the fit, for the flag ``spin_few_flashes`` (issue
-#: #307). The spin values do not change.
-SPIN_VERSION = "1.1.0"
+#: #307). The spin values do not change. 1.2.0: the coarse level and the middle levels of the
+#: orientation search use approximately their target number of pixels (issue #324); before, the
+#: step of a level did not see the step of the pixel grid, and most levels used each pixel. The
+#: spin values change a little.
+SPIN_VERSION = "1.2.0"
 
 #: The reasons of an image without an orientation (step 1 of the module text).
 IMAGE_REASONS = (
@@ -190,8 +194,8 @@ class ImageOrientation:
     #: The standard uncertainty of the orientation for each axis (degrees), for the images of
     #: the fit: ``orientation_sigma_deg × sqrt(max(1, chi2 / dof))`` of the fit of the shot
     #: (step 6). The same value for each image of one shot. It does not contain an error that
-    #: is common to all images (a turn of the ball frame, for example a near-symmetry of the
-    #: visible marks, or the placement error of the dots seen in all images).
+    #: is common to all images (a turn of the ball frame, for example from the placement error
+    #: of the dots seen in all images).
     sigma_deg: float | None = None
 
 

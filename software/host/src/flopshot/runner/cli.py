@@ -11,7 +11,8 @@ THIS PROGRAM NEVER ARMS THE STROBE. It sends only the commands of core/safety.py
   player gives the next shot when it is due (the spacing of the source session, ``--speed``,
   or each ``--every`` seconds). After the last record is written, the runner tells the user
   and ends the session. ``--play`` without ``--sim`` is refused: a session is never played
-  to a real controller.
+  to a real controller. With ``--opengolfsim`` the played shots are not sent, except with
+  ``--opengolfsim-send-played`` (issue #425).
 - Real mode: ``--port COM5`` and the OpenCV cameras in stream mode (``--camera-mode trigger``:
   in trigger mode, for the cameras with the hardware trigger; camera probe #26).
 
@@ -52,6 +53,17 @@ DEFAULT_EVERY_S = 15.0
 #: After the lines of the last played record: the longest wait for its record.
 PLAY_END_WAIT_S = 30.0
 PLAY_END_TEXT = "The played session has no more records: {n} records were played. The session ends."
+#: ``--play`` with ``--opengolfsim`` (issue #425; docs/opengolfsim-output.md, section 13).
+PLAYED_NOT_SENT_TEXT = (
+    "WARNING OpenGolfSim: this session is played, its shots are synthetic. THE SHOTS ARE NOT "
+    "SENT to OpenGolfSim. To send them, add the option --opengolfsim-send-played: then "
+    "OpenGolfSim plays each shot as a real shot (its shot list, the score of a round)."
+)
+PLAYED_SENT_TEXT = (
+    "WARNING OpenGolfSim: this session is played, its shots are synthetic. Each shot goes to "
+    "{host}:{port} as a real shot (the shot list, the score of a round). Use the practice range."
+)
+SEND_PLAYED_ALONE_TEXT = "--opengolfsim-send-played works only with --opengolfsim"
 IN_USE_TEXT = (
     "ERROR   The session folder is in use by another FlopShot program. Close it, then try again."
 )
@@ -96,6 +108,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--data-root", type=Path, help="data root (default %%USERPROFILE%%\\FlopShot\\data)"
     )
     p.add_argument("--name", default="record", help="session name (default: record)")
+    p.add_argument(
+        "--continue",
+        dest="continue_folder",
+        type=Path,
+        metavar="SESSION",
+        help="continue the session in this folder that has no end (after a crash); a session "
+        "that has an end is refused; --name and --data-root are not used",
+    )
     p.add_argument("--club", help="current club, e.g. 7i")
     p.add_argument("--ball", choices=BALL_CHOICES, help="current ball type")
     p.add_argument("--player", help="current player")
@@ -138,6 +158,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--opengolfsim-host", default="127.0.0.1", help="OpenGolfSim host")
     p.add_argument("--opengolfsim-port", type=int, default=3111, help="OpenGolfSim TCP port")
     p.add_argument(
+        "--opengolfsim-send-played",
+        action="store_true",
+        help="--play with --opengolfsim: also send the shots of the played session. "
+        "OpenGolfSim plays each synthetic shot as a real shot (use the practice range). "
+        "Without this option the played shots are not sent",
+    )
+    p.add_argument(
         "--no-live-analysis",
         dest="live_analysis",
         action="store_false",
@@ -145,6 +172,29 @@ def build_parser() -> argparse.ArgumentParser:
         "written gets its analysis.json with the origin live, issue #90)",
     )
     return p
+
+
+def opengolfsim_config(args: argparse.Namespace) -> Any:
+    """The ``OpenGolfSimConfig`` of the options, or None without ``--opengolfsim``."""
+    if not args.opengolfsim:
+        return None
+    from flopshot.output.integration import OpenGolfSimConfig
+
+    return OpenGolfSimConfig(
+        enabled=True,
+        host=args.opengolfsim_host,
+        port=args.opengolfsim_port,
+        send_played=args.opengolfsim_send_played,
+    )
+
+
+def played_output_text(args: argparse.Namespace) -> str | None:
+    """The warning at the start for a played session with the OpenGolfSim output, or None."""
+    if args.play is None or not args.opengolfsim:
+        return None
+    if not args.opengolfsim_send_played:
+        return PLAYED_NOT_SENT_TEXT
+    return PLAYED_SENT_TEXT.format(host=args.opengolfsim_host, port=args.opengolfsim_port)
 
 
 def _clock_text() -> str:
@@ -187,6 +237,8 @@ def describe(event: Any) -> str | None:
         return f"#{event.number:04d} labels: {state}{queued}"
     if isinstance(event, out.DiskStatusEvent):
         return f"disk    {event.text}"
+    if isinstance(event, out.SessionContinued):
+        return f"session {event.text}"
     if isinstance(event, out.SessionEnded):
         return f"session ended: {event.counts}"
     if isinstance(event, out.OpenGolfSimStatus):
@@ -200,14 +252,33 @@ def print_event(event: Any) -> None:
         print(f"{_clock_text()} {text}", flush=True)
 
 
-def print_queued(events: queue.SimpleQueue[Any]) -> None:
+class EventQueue(queue.SimpleQueue[Any]):
+    """The events of the core for ``print_queued``. ``ogs_text``: the last printed text of the
+    OpenGolfSim output."""
+
+    ogs_text: str | None = None
+
+    def is_repeated(self, event: Any) -> bool:
+        """A status of the OpenGolfSim output with the same text as the one before. Many changes
+        of the status do not change the text (for example the device status): the same line
+        again looks as if a shot went two times."""
+        from flopshot.core import outputs as out
+
+        if not isinstance(event, out.OpenGolfSimStatus):
+            return False
+        before, self.ogs_text = self.ogs_text, event.text
+        return event.text == before
+
+
+def print_queued(events: EventQueue) -> None:
     """Print the events that the core put in the queue (in the main thread)."""
     while True:
         try:
             event = events.get_nowait()
         except queue.Empty:
             return
-        print_event(event)
+        if not events.is_repeated(event):
+            print_event(event)
 
 
 def rotation_store() -> Any:
@@ -275,6 +346,8 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         parser.error(PLAY_SIM_ONLY)  # never a played session to a real controller
     if args.every is not None and args.every <= 0:
         parser.error("--every must be more than 0")
+    if args.play is not None and args.continue_folder is not None:
+        parser.error("--play needs a new session: not with --continue")
     if args.speed <= 0:
         parser.error("--speed must be more than 0")
     if args.play_calibration < 0:
@@ -286,6 +359,8 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
             parse_host_port(args.tcp)
         except ValueError as exc:
             parser.error(f"--tcp: {exc}")
+    if args.opengolfsim_send_played and not args.opengolfsim:
+        parser.error(SEND_PLAYED_ALONE_TEXT)
     if args.opengolfsim:
         # Standard library only (flopshot.output imports its modules lazily): no cv2 here.
         from flopshot.output.opengolfsim import validate_endpoint
@@ -300,7 +375,6 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
     from flopshot.core import commands as cmd
     from flopshot.core.app import CaptureApp, SessionParams
     from flopshot.link.transport import SerialTransport, TcpTransport
-    from flopshot.output.integration import OpenGolfSimConfig
     from flopshot.runner.keys import KeyReader
     from flopshot.storage.session import SessionInUseError
 
@@ -326,6 +400,9 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
             f"Play: {player.count} records of the synthetic session {player.source.name}.",
             flush=True,
         )
+        played_text = played_output_text(args)
+        if played_text is not None:
+            print(played_text, flush=True)
     if args.sim:
         from flopshot.runner.simulate import make_sim_setup
 
@@ -346,9 +423,11 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         club=args.club,
         ball=args.ball,
         player=args.player,
+        continue_folder=args.continue_folder,
+        mode="opengolfsim" if args.opengolfsim else None,  # the output needs this mode
     )
     # The listener runs in the core thread: it only puts the event in the queue.
-    events: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    events = EventQueue()
     listeners: list[Any] = [events.put]
     completed: list[int] = []  # shot records that the core completed (play: the end)
     if player is not None and truth_writer is not None:
@@ -362,21 +441,12 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
                 completed.append(event.number)
 
         listeners += [truth_writer, count_shot]
-    ogs_config = (
-        OpenGolfSimConfig(
-            enabled=True,
-            host=args.opengolfsim_host,
-            port=args.opengolfsim_port,
-        )
-        if args.opengolfsim
-        else None
-    )
     app = CaptureApp(
         params,
         transport,
         cameras,
         listeners=listeners,
-        opengolfsim=ogs_config,
+        opengolfsim=opengolfsim_config(args),
         live_analysis=args.live_analysis,
     )
     if truth_writer is not None:

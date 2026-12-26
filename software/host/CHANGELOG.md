@@ -16,6 +16,16 @@ Rules:
 - Each record and each `session.json` has the git commit of the app in `app.commit`. Before, the value was always `null` (#430).
 - A built package of the app (wheel and sdist) contains the git commit of the build (#430).
 - `flopshot --env` shows the git commit of the app (#430).
+- `flopshot` writes a log file for each run in the folder `FlopShot/logs` of the user, with the options `--log-level` and `--log-dir`. An unexpected error of the main thread, of another thread or of Qt is in the file, and a crash of the process is in a second file (#423).
+- New menu "Help": "Open the log folder" and "Save a problem report...". The problem report is a zip file with the logs, the versions, the settings and the selected records of one session. The app shows its content before the save, removes the user name, the user folder, the computer name and the player names, and never uploads it (#423).
+- The app tells the user when a part of the controller did not start (for example the radar), or when the last restart of the controller had a bad cause (supply voltage too low, an error of the firmware). The status row shows a part that did not start in red. The tab "Firmware" shows the same values. This needs firmware 0.9.0 (#429).
+
+### Changed
+
+- The app refuses a controller with a later protocol version than it knows, and tells the user to update the app. Before, it connected with no message (#429).
+- The app waits longer for the answer to a command that does not arm and does not stop the strobe (1.7 s for most of these commands, before 0.5 s), because the firmware can answer late during a slow missed-shot dump. For `stop` and the arm commands (`ready`) the app still waits 0.5 s, so that a lost `stop` goes again fast. Thus during a slow dump the app can send a second `stop`, or tell that the controller did not confirm the arm: then push R again. The time to find a controller that does not answer did not change (#429).
+- The result of the analysis has the difference between the microphone and the images (`times.mic_difference_us` of `analysis.json`) when a session calibration applies. Before, the value was always `null`. The microphone does not change the other values of the result (#335).
+- The simulated controller gives the same answers to the commands as the firmware (#429).
 
 ## [0.1.0] - not released yet
 

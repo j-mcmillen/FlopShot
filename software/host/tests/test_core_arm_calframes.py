@@ -14,7 +14,9 @@ from test_calibration_calframes import CALFRAMES, CalRig
 from test_core_safety import is_arm_command
 
 from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
 from flopshot.core.arm import TAG_CAL_FRAMES
+from flopshot.core.core import APPLY_ARMED_TEXT
 from flopshot.core.jobs import run_job
 
 
@@ -191,3 +193,27 @@ def test_low_disk_space_during_a_shot_record_drops_it(
     t.cal.poll()
     t.failed("was not sent")
     assert t.number() == 0
+
+
+def test_the_settings_of_a_profile_do_not_go_during_the_frames(t: CalRig) -> None:
+    """``calframes`` reads the calibration flash settings. ``ApplySettings`` (issue #427) goes
+    only while the strobe is not armed, and the frames are only in an arm: the core refuses it
+    while the command waits, and while the frames run."""
+    values = {"cal_flash_count": 4, "cal_flash_width_us": 20, "cal_flash_period_us": 2000}
+
+    def refused() -> None:
+        n = len(t.rig.of(out.SettingsApplied))
+        t.core.handle(cmd.ApplySettings(values))
+        (answer,) = t.rig.of(out.SettingsApplied)[n:]
+        assert answer.text == APPLY_ARMED_TEXT
+        assert {o.state for o in answer.outcomes} == {"not_sent"}
+        assert not [c for c in t.rig.link.commands if c.startswith("set cal_")]
+
+    ask(t)
+    refused()
+    job = queued_job(t)
+    done = run_job(*job)
+    assert t.sent()[-1] == CALFRAMES
+    refused()  # the controller has the command, the core does not have the answer
+    t.core.handle(done)
+    refused()  # the frames run

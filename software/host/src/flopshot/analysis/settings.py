@@ -30,8 +30,11 @@ from dataclasses import dataclass
 #: (task V6-T2); contact_half_us 225 -> 195. 0.7.0: the values of the quality flags (section
 #: 10.1, task V4-T5). 0.8.0: the values of the check of the rival assignments (section 8.8,
 #: issue #231): ``rival_check_max`` and ``rival_agreement_part``. 0.9.0: ``spin_flashes_min``,
-#: the value of the flag ``spin_few_flashes`` (section 10.1, issue #307).
-SETTINGS_VERSION = "0.9.0"
+#: the value of the flag ``spin_few_flashes`` (section 10.1, issue #307). 0.10.0:
+#: ``spacing_speed_tolerance``, the value of the examination of the other flash spacings of a
+#: fit of 2 positions (section 8.4, issue #415). 0.11.0: ``mic_hint``, off (section 8.4, issue
+#: #335).
+SETTINGS_VERSION = "0.11.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +133,12 @@ class AnalysisSettings:
     #: Step 5: two assignments with this difference of the score or less are almost equal
     #: (``ambiguous``).
     ambiguity_score: float = 1.0
+    #: The impact time of the microphone is evidence: the associate step (step 5) and the fit
+    #: (``FitChecks.mic_launch_z``, section 8.4) get it. False: they do not get it, thus the
+    #: microphone changes no value, status, flag or reason; the result only reports
+    #: ``mic_difference_us``. It stays False until real shots show that ``mic_us`` is correct
+    #: (issues #122 and #221); studies on synthetic shots can set it.
+    mic_hint: bool = False
     #: Step 5: the impact time of the microphone gives the launch time: impact time + this
     #: value (us). The fit uses the same value for ``FitChecks.mic_launch_difference_us``. The
     #: time from the impact to the launch is ``T e / (1 + e)``: 181 to 206 us for the contact
@@ -218,6 +227,10 @@ class AnalysisSettings:
     #: 10.1): a difference of more than this part of the radar speed, and more than
     #: ``radar_sigma_factor`` combined standard uncertainties.
     radar_difference_min: float = 0.05
+    #: ``FitChecks.spacing_alternatives`` (issue #415): another pair of flashes for the 2
+    #: positions of a fit counts only if its ball speed is different from the ball speed of the
+    #: fit by more than this part of the speed of the fit.
+    spacing_speed_tolerance: float = 0.05
     #: The air drag of assumption A10 (section 8.4 step 7): ``k = rho Cd A / (2 m)`` (1/m) with
     #: rho = 1.204 kg/m^3, Cd = 0.30, the radius 21.335 mm and the mass 45.93 g of the ball (the
     #: values of the drag model of ``flopshot.synth.flight``). The fit does not correct the

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from core_rig import Rig, ball_image
 from helpers import EXAMPLE
+from test_opengolfsim_integration import _StubServer
 
 from flopshot.analysis import cli as analyse_cli
 from flopshot.core import analysis as live
@@ -31,6 +32,7 @@ from flopshot.core.analysis import (
 from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core
 from flopshot.core.jobs import JobDone
+from flopshot.output import MPS_PER_MPH, OpenGolfSimBridge, OpenGolfSimConfig
 from flopshot.runner import cli
 from flopshot.storage.disk import DiskLevel, DiskStatus
 from flopshot.storage.model import AppInfo
@@ -274,7 +276,10 @@ class FakeBridge:
         self.written.append((record.number, (Path(record_dir) / "analysis.json").is_file()))
         return True
 
-    def on_tee_gate(self, _gate: Any) -> None:
+    def set_device_status(self, _decision: Any) -> None:
+        pass
+
+    def set_played(self, _played: bool) -> None:
         pass
 
     def flush(self, _timeout_s: float = 2.0) -> bool:
@@ -351,6 +356,44 @@ def test_the_output_gets_the_record_only_when_its_analysis_json_is_on_the_disk(
         assert obj["origin"] == "live" and obj["run"] == 1
     finally:
         rig.core.end_session()
+
+
+def test_a_shot_with_a_lost_radar_record_goes_from_its_live_result_to_the_simulator(
+    tmp_path: Path,
+) -> None:
+    """Issue #432, the path of the app: the lines of the simulated controller without one
+    ``radar`` line, the storage writer, ``analysis.json`` and ``on_analysis_written``."""
+    server = _StubServer().start()
+    rig = _live_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=1.0)
+    )
+    rig.core.opengolfsim = bridge
+    try:
+        rig.ready()
+        rig.frame("a", 5.0 + 0.035, image=ball_image())
+        rig.frame("b", 5.0 + 0.035, image=ball_image())
+        lines = rig.lines(1, 5.0)
+        lost = [i for i, line in enumerate(lines) if '"t":"radar"' in line][2]
+        rig.feed(lines[:lost] + lines[lost + 1 :], at_s=5.2)
+        rig.at(10.0)  # the wait for the lost line ends
+        written = _shot_written(rig)
+        assert written.verdict == "fail"
+        rig.core.handle(written)
+        assert server.shots() == []  # no result yet
+        _wait_queue(rig, 1)
+        for result in rig.writer.flush():
+            rig.core.handle(result)
+        (shot,) = server.wait_shots(1)
+        speed = _example()["shot"]["ball_speed_mps"]["value"]
+        assert shot["shot"]["ballSpeed"] == pytest.approx(speed / MPS_PER_MPH)
+        assert bridge.flush(2.0)
+        text = bridge.snapshot().text
+        assert text.startswith("OpenGolfSim record 1: sent") and "radar_data" in text
+    finally:
+        rig.core.end_session()
+        bridge.close()
+        server.close()
 
 
 def test_a_result_that_cannot_be_written_is_told_and_the_output_tells_no_result(
@@ -667,6 +710,42 @@ def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _played(tmp_path: Path) -> Path:
     (folder,) = [p for p in tmp_path.iterdir() if p.is_dir() and p.name != "replay"]
     return folder
+
+
+def test_the_live_analysis_reports_the_microphone_with_the_sound_delay(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #335: the club step of the live analysis gets ``mic_us`` minus the sound delay of the
+    distance of the session calibration (0.6 m), for the reported difference. The associate step
+    gets no impact time (the setting ``mic_hint`` is off)."""
+    from flopshot.analysis import pipeline
+
+    seen: list[float | None] = []
+    evidence: list[float | None] = []
+    real, real_associate = pipeline.club, pipeline.associate
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["mic_impact_us"])
+        return real(*args, **kwargs)
+
+    def associate(*args: Any, **kwargs: Any) -> Any:
+        evidence.append(kwargs["impact_us"])
+        return real_associate(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "club", spy)
+    monkeypatch.setattr(pipeline, "associate", associate)
+    data_root = tmp_path / "data"
+    args = ["--sim", "--play", str(source), "--every", "1", "--data-root", str(data_root)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    shots = [ref for ref in read_session(_played(data_root)).records if ref.kind == "shot"]
+    assert len(shots) == 2
+    mics = [
+        json.loads((ref.path / "shot.json").read_text("utf-8"))["controller_record"]["mic_us"]
+        for ref in shots
+    ]
+    delay_us = 0.6 / 343.0 * 1e6
+    assert sorted(seen) == [pytest.approx(m - delay_us, abs=0.01) for m in sorted(mics)]
+    assert evidence == [None, None]
 
 
 def test_a_played_shot_gets_the_live_result_of_the_replay_tool(
