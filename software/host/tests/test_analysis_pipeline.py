@@ -630,6 +630,21 @@ def test_record_input_gives_the_sound_delay_of_the_session_calibration(
         assert got.sound_delay_us == pytest.approx(delay_us, abs=0.01)
 
 
+def test_a_session_calibration_of_another_camera_calibration_gives_one_warning(
+    results, made, caplog
+):
+    """``record_input`` and ``analyse_record`` both examine if the session calibration applies:
+    only ``analyse_record`` gives the warning."""
+    path, inp, _, _ = results[0]
+    other = replace(inp.session_calibration, calibration_id="other")
+    provider = _FixedProvider(RecordCalibration(inp.camera_calibration, other))
+    caplog.set_level("WARNING", logger="flopshot")
+    got = record_input(read_session(made[0]), path, inp.record, provider)
+    analyse_record(got)
+    texts = [r.getMessage() for r in caplog.records if "it does not apply" in r.getMessage()]
+    assert len(texts) == 1
+
+
 def test_record_input_gives_no_sound_delay_without_a_session_calibration(results, made):
     path, inp, _, _ = results[0]
     session = read_session(made[0])

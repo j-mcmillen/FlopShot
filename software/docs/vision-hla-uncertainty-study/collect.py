@@ -94,7 +94,9 @@ def _again(res: Any, inp: Any, floor: float, sigma: float | None = None) -> dict
     nominal = nominal_r_unit_fixture(cam.R_unit_cam_b, cam.t_unit_cam_b)
     record = inp.record
     impact = pipeline.impact_from_microphone(record, inp.sound_delay_us)
-    evidence = None if pipeline.mic_possibly_late(record) else impact
+    # As ``analyse_record``: the microphone is evidence only with the setting ``mic_hint``.
+    late = pipeline.mic_possibly_late(record)
+    evidence = impact if settings.mic_hint and not late else None
     bf = fit(
         pos,
         level,

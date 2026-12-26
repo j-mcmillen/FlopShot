@@ -206,7 +206,10 @@ def sound_delay_us(
     placement and 0.11 ms or less in the full placement range (vision-design.md section 6.4).
     This is less than ``AnalysisSettings.impact_sigma_us`` (0.3 ms).
     """
-    session_cal = applicable_session_calibration(camera_calibration, session_calibration)
+    # No warning here: ``analyse_record`` gives it, one time for each record.
+    session_cal = applicable_session_calibration(
+        camera_calibration, session_calibration, warn=False
+    )
     if session_cal is None:
         return None
     return session_cal.distance_m / SPEED_OF_SOUND_M_S * 1e6
