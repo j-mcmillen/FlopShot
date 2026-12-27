@@ -19,9 +19,9 @@ static void v0_step(radar_det_state_t *s, const int32_t *q, const int32_t *i, si
     radar_det_t *d = (radar_det_t *)(void *)s;
     radar_block_stats_t bs;
     radar_block_stats(q, i, n, &bs);
-    /* The value before the step, because the step changes the floor (radar.c has the same sequence). For a blanked
-     * block the value is 0, as radar_detector.h specifies. This is different from radar.c, which stores the real
-     * value of a blanked block. The detections are the same. */
+    /* The value before the step, because the step changes the floor. For a blanked block the value is 0, as
+     * radar_detector.h specifies. Before 0.11.0, radar.c stored the real value of a blanked block. The detections
+     * are the same. */
     out->value = blanked ? 0.0f : radar_det_value(d, bs.power);
     out->freq_hz = 0.0f;
     out->aux = 0.0f;

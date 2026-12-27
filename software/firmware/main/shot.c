@@ -1915,7 +1915,14 @@ static int cmd_radar(int argc, char **argv)
     mic_get_stats(&ms);
     cmd_printf("Radar                %s%s\n", st.running ? "running" : "NOT running", st.psram_ok ? "" : " (no PSRAM)");
     cmd_printf("Block RMS Q / I      %.6f / %.6f of full scale\n", (double)st.rms_q, (double)st.rms_i);
-    cmd_printf("Block power          %.3e (noise floor %.3e)\n", (double)st.power, (double)st.floor);
+    cmd_printf("Block power          %.3e\n", (double)st.power);
+    /* 0.11.0 (issue #413): the selected detector, and the time that its step needs of each block. */
+    cmd_printf("Detector             %s, last block: value %.2f, frequency %.0f Hz\n",
+               st.detector != NULL ? st.detector : "none", (double)st.det_value, (double)st.det_freq_hz);
+    cmd_printf("Detector step        %u us longest, %u us mean, %u steps (one block is %d us)\n",
+               (unsigned)st.step.max_us, (unsigned)radar_step_time_mean(&st.step), (unsigned)st.step.steps,
+               RADAR_BLOCK_US);
+    cmd_printf("Reader stack         %u bytes never used\n", (unsigned)st.stack_free);
     cmd_printf("Detections           %u (detector %s)\n", (unsigned)st.detections, st.detect_armed ? "armed" : "not armed");
     cmd_printf("Blocks               %u received, %u dropped, %u read errors\n",
            (unsigned)st.blocks, (unsigned)st.dropped, (unsigned)st.read_errors);
@@ -1928,7 +1935,7 @@ static int cmd_radar(int argc, char **argv)
            (unsigned)ms.blank_marks, (unsigned)blank_late_count(), BLANK_SLACK_US);
     cmd_printf("Ring buffer          %u s of radar data and detector values\n", (unsigned)RADAR_RING_S);
     cmd_printf("Link lines dropped   %u\n", (unsigned)link_dropped());
-    cmd_printf("Detection v0 is a placeholder. Its threshold and block count are first values.\n");
+    cmd_printf("The threshold, the block count and the speed band are first values.\n");
     return 0;
 }
 

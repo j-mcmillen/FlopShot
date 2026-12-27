@@ -13,25 +13,28 @@
 #include "watch_logic.h"
 #include "blank_logic.h"
 
-typedef enum { T_U32, T_FLOAT, T_SYNC } stype_t;
+typedef enum { T_U32, T_I32, T_FLOAT, T_SYNC } stype_t;
 
 typedef struct {
     const char *name;
     stype_t type;
     size_t off;
-    uint32_t min, max;     /* T_U32 */
+    uint32_t min, max;     /* T_U32; T_I32: the two values as int32_t */
     float fmin, fmax;      /* T_FLOAT */
     const char *unit;
     const char *help;
 } sdesc_t;
 
 #define U32(n, lo, hi, unit, help)  { #n, T_U32, offsetof(settings_t, n), lo, hi, 0, 0, unit, help }
+#define I32(n, lo, hi, unit, help) \
+    { #n, T_I32, offsetof(settings_t, n), (uint32_t)(lo), (uint32_t)(hi), 0, 0, unit, help }
 
 /* The help texts of flash_period_us and watch_flash_div in DESC name these limits as literal numbers. A change of a
  * limit stops the build here: change the text with it. */
 _Static_assert(STROBE_GAP_MIN_US == 400, "DESC flash_period_us: the help names width + 400 us");
 _Static_assert(STROBE_SEQUENCE_MAX_US == 500000, "DESC flash_period_us: the help names 500000 us");
 _Static_assert(WATCH_LIT_SPACING_MIN_US == 101000, "DESC watch_flash_div: the help names 101000 us");
+_Static_assert(RADAR_BAND_MIN_HZ == 200, "DESC radar_max_hz and settings_check: the texts name 200 Hz");
 
 /*
  * Ranges. The strobe values agree with strobe_logic.h (R2 to R4); settings_check() also calls
@@ -79,6 +82,15 @@ static const sdesc_t DESC[] = {
     U32(cal_flash_width_us, STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, "us", "time of one calibration flash"),
     U32(cal_flash_period_us, STROBE_WIDTH_MIN_US + STROBE_GAP_MIN_US, STROBE_PERIOD_MAX_US, "us",
         "start to start, calibration flashes; the rules of flash_period_us"),
+    /* 0.11.0, controller-link.md section 12.4 (issue #413). Only in IDLE (settings_check_when). The ranges of the
+     * parameters of v1 are those of its descriptor (radar_det_v1.c). */
+    U32(radar_detector, 0, 1, "", "club detector: 0: v0 (block power), 1: v1 (speed band and direction)"),
+    U32(radar_min_hz, 200, 5000, "Hz", "v1: low limit of the speed band; 161 Hz is 1 m/s (first value)"),
+    U32(radar_max_hz, 1000, 23800, "Hz", "v1: high limit of the speed band; at least radar_min_hz + 200 Hz (first value)"),
+    { "radar_dir_ratio", T_FLOAT, offsetof(settings_t, radar_dir_ratio), 0, 0, 0.0f, 100.0f, "",
+      "v1: approaching power / receding power (first value)" },
+    I32(radar_direction, -1, 1, "", "v1: sign of the frequency of a club that comes nearer; 0: the two sides"),
+    U32(radar_track_hz, 0, 10000, "Hz", "v1: largest step of the peak between two blocks; 0: off"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
@@ -114,6 +126,12 @@ void settings_defaults(settings_t *s)
         .cal_flash_count = 8,            /* 0.8.0, owner decision of 24 December 2026 (issue #132) */
         .cal_flash_width_us = 40,        /* docs/safety.md section 2.5 has the exposure calculation of this pattern */
         .cal_flash_period_us = 1500,
+        .radar_detector = 1,             /* 0.11.0 (issue #413): v0 detects the backswing (bench, 27 December 2026) */
+        .radar_min_hz = 1500,            /* first value */
+        .radar_max_hz = 10000,           /* first value */
+        .radar_dir_ratio = 2.0f,         /* first value */
+        .radar_direction = -1,           /* measured on the rev N board on 27 December 2026 */
+        .radar_track_hz = 0,
     };
 }
 
@@ -139,6 +157,24 @@ bool settings_parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *
         }
         v = v * 10 + (uint32_t)(*p - '0');
     }
+    if (v < min || v > max) {
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
+bool settings_parse_i32(const char *text, int32_t min, int32_t max, int32_t *out)
+{
+    if (text == NULL) {
+        return false;
+    }
+    bool negative = text[0] == '-';
+    uint32_t digits;
+    if (!settings_parse_u32(negative ? text + 1 : text, 0, 999999999u, &digits)) {
+        return false;
+    }
+    int32_t v = negative ? -(int32_t)digits : (int32_t)digits;
     if (v < min || v > max) {
         return false;
     }
@@ -182,6 +218,10 @@ const char *settings_check(const settings_t *s)
             uint32_t v;
             memcpy(&v, base, sizeof(v));
             if (v < d->min || v > d->max) return "A setting is outside its range.";
+        } else if (d->type == T_I32) {
+            int32_t v;
+            memcpy(&v, base, sizeof(v));
+            if (v < (int32_t)d->min || v > (int32_t)d->max) return "A setting is outside its range.";
         } else if (d->type == T_FLOAT) {
             float v;
             memcpy(&v, base, sizeof(v));
@@ -200,6 +240,10 @@ const char *settings_check(const settings_t *s)
     if (why != NULL) {
         return why;
     }
+    /* 0.11.0: a band with no bin of v1 never detects a club. */
+    if (s->radar_max_hz < s->radar_min_hz + RADAR_BAND_MIN_HZ) {
+        return "radar_max_hz must be radar_min_hz plus 200 Hz or more.";
+    }
     /* 0.8.0: the calibration flashes, the same check (R2, R3, R4). The strobe module checks them again (R14). */
     return strobe_check_sequence(s->cal_flash_count, s->cal_flash_width_us, s->cal_flash_period_us);
 }
@@ -209,7 +253,23 @@ const char *settings_check_when(const char *name, bool seq_idle, bool strobe_arm
     if (name != NULL && watch_is_watch_setting(name) && (!seq_idle || strobe_armed)) {
         return WATCH_SETTING_REFUSAL;
     }
+    if (settings_is_radar_detector(name) && (!seq_idle || strobe_armed)) {
+        return RADAR_SETTING_REFUSAL;
+    }
     return NULL;
+}
+
+bool settings_is_radar_detector(const char *name)
+{
+    static const char *const RADAR_NAMES[] = {
+        "radar_detector", "radar_min_hz", "radar_max_hz", "radar_dir_ratio", "radar_direction", "radar_track_hz",
+    };
+    for (size_t k = 0; name != NULL && k < sizeof(RADAR_NAMES) / sizeof(RADAR_NAMES[0]); k++) {
+        if (strcmp(RADAR_NAMES[k], name) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 const char *settings_apply(settings_t *s, const char *name, const char *value)
@@ -223,6 +283,12 @@ const char *settings_apply(settings_t *s, const char *name, const char *value)
     if (d->type == T_U32) {
         uint32_t v;
         if (!settings_parse_u32(value, d->min, d->max, &v)) {
+            return "The value must be a whole number in the range that 'get' shows.";
+        }
+        memcpy(base, &v, sizeof(v));
+    } else if (d->type == T_I32) {
+        int32_t v;
+        if (!settings_parse_i32(value, (int32_t)d->min, (int32_t)d->max, &v)) {
             return "The value must be a whole number in the range that 'get' shows.";
         }
         memcpy(base, &v, sizeof(v));
@@ -256,6 +322,10 @@ bool settings_format(const settings_t *s, const char *name, char *buf, unsigned 
         uint32_t v;
         memcpy(&v, base, sizeof(v));
         snprintf(buf, len, "%u", (unsigned)v);
+    } else if (d->type == T_I32) {
+        int32_t v;
+        memcpy(&v, base, sizeof(v));
+        snprintf(buf, len, "%d", (int)v);
     } else if (d->type == T_FLOAT) {
         float v;
         memcpy(&v, base, sizeof(v));
@@ -287,6 +357,9 @@ bool settings_line(const settings_t *s, size_t k, char *buf, size_t len)
     if (d->type == T_U32) {
         snprintf(buf, len, "%-20s %-8s %-3s (%u to %u) %s", d->name, v, d->unit, (unsigned)d->min, (unsigned)d->max,
                  d->help);
+    } else if (d->type == T_I32) {
+        snprintf(buf, len, "%-20s %-8s %-3s (%d to %d) %s", d->name, v, d->unit, (int)(int32_t)d->min,
+                 (int)(int32_t)d->max, d->help);
     } else if (d->type == T_FLOAT) {
         snprintf(buf, len, "%-20s %-8s %-3s (%.1f to %.1f) %s", d->name, v, d->unit, (double)d->fmin,
                  (double)d->fmax, d->help);
@@ -317,6 +390,10 @@ void settings_json(jsonw_t *w, const settings_t *s)
             uint32_t v;
             memcpy(&v, base, sizeof(v));
             jsonw_u32(w, v);
+        } else if (d->type == T_I32) {
+            int32_t v;
+            memcpy(&v, base, sizeof(v));
+            jsonw_i64(w, v);
         } else if (d->type == T_FLOAT) {
             float v;
             memcpy(&v, base, sizeof(v));
@@ -338,6 +415,9 @@ void settings_ranges_json(jsonw_t *w)
         if (d->type == T_U32) {
             jsonw_u32(w, d->min);
             jsonw_u32(w, d->max);
+        } else if (d->type == T_I32) {
+            jsonw_i64(w, (int32_t)d->min);
+            jsonw_i64(w, (int32_t)d->max);
         } else if (d->type == T_FLOAT) {
             jsonw_fixed2(w, d->fmin);
             jsonw_fixed2(w, d->fmax);

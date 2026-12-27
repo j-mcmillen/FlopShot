@@ -1,6 +1,5 @@
 /*
- * FlopShot radar: detector v1, a candidate (issue #413). Pure code, no hardware access. See radar_det_v1.h.
- * THE FIRMWARE DOES NOT USE v1.
+ * FlopShot radar: detector v1 (issue #413). Pure code, no hardware access. See radar_det_v1.h.
  */
 #include "radar_det_v1.h"
 #include <math.h>
@@ -103,6 +102,11 @@ static void spectrum(radar_det_state_t *s, const int32_t *q, const int32_t *i, s
     for (size_t k = 0; k < N; k++) {
         d->re[k] = (d->re[k] * d->re[k] + d->im[k] * d->im[k]) * d->scale;
     }
+}
+
+const float *radar_v1_power(const radar_det_state_t *s)
+{
+    return ((const v1_t *)(const void *)s)->re;
 }
 
 /* The band on one side of the spectrum. */
@@ -212,6 +216,7 @@ static const radar_det_extra_t s_extra[] = {
                        2.0f, 0.0f, 100.0f },
     [V1_DIRECTION] = { "direction", "", "sign of an approaching reflector: 0.5 or more: positive; -0.5 or less: "
                        "negative; between them: the two sides with no comparison",
+                       /* the sign of the model data; the firmware setting radar_direction has -1 */
                        1.0f, -1.0f, 1.0f },
     [V1_TRACK_HZ] = { "track_hz", "Hz", "largest step of the peak between two over-blocks; 0 = off",
                       0.0f, 0.0f, 10000.0f },

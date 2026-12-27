@@ -78,7 +78,7 @@ typedef struct {
 
 /* Caps of the lists of the 'dump' record. The host test and a static assert in link_fmt.c check the line. */
 #define DUMP_MIC_MAX        64     /* all events of the microphone ring */
-#define DUMP_IGNORED_MAX    28     /* the newest ignored triggers of the window (the ring has 64); 0.6.1: 30, 0.6.0: 31 */
+#define DUMP_IGNORED_MAX    24     /* the newest ignored triggers of the window (the ring has 64); 0.8.0: 28, 0.6.1: 30 */
 #define DUMP_SHOTS_MAX      24     /* the newest shots of the window */
 /* 0.5.0 (section 8.5): the gated triggers of the window in the record 'dump_gated': at most 64 (the ring). */
 #define DUMP_GATED_MAX      64

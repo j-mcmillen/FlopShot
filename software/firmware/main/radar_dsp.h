@@ -1,9 +1,11 @@
 /*
  * FlopShot radar: block mathematics. Pure code: no hardware access, no allocation, no lock.
  *
- * DETECTION v0 IS A PLACEHOLDER. It finds "more signal power than usual", not a club. It does not separate a
+ * DETECTION v0 IS A PLACEHOLDER. Since 0.11.0 it is not the default: the setting radar_detector 0 selects it. It
+ * finds "more signal power than usual", not a club. It does not separate a
  * swing from other movement (critical-path.md, section 6: 20 of 20 non-swing movements must give no detection).
- * Replace it after radar data of real swings exists. The threshold and the block count are FIRST VALUES.
+ * With the first real swing it detected 1.2 s before the impact (issue #413). Detector v1 is in radar_det_v1.h. The
+ * threshold and the block count are FIRST VALUES.
  *
  * Method v0, per 5 ms block:
  *  1. Remove DC: subtract the mean of the block from each channel.
