@@ -43,10 +43,15 @@ typedef struct {
     int64_t flash_us[STROBE_COUNT_MAX]; /* start of each flash (estimate from the RMT end interrupt, see strobe.c) */
     const char *flash_error;            /* NULL, or the reason why no flash was given */
 
+    /* 0.12.0: the club flashes before the impact (club_logic.h). They are not in flash_us. */
+    uint32_t n_club;
+    int64_t club_flash_us[STROBE_COUNT_MAX];
+    const char *club_flash_error;       /* NULL, or the reason why the strobe module refused a club flash */
+
     int bank_mv;                /* bank voltage before the shot (last measurement in READY), -1 if unknown */
     int64_t bank_t_us;          /* time of that measurement */
 
-    bool flashes_in_exposure;
+    bool flashes_in_exposure;   /* no meaning with camera_sync = delay: shot_exposure_known() */
     bool shutter_timeout;       /* camera_sync = strobe: the two shutters were not open within the time-out */
     bool mic_seen;
     bool aborted;               /* the command 'stop' or a disarm ended the shot early */

@@ -24,6 +24,9 @@
  * 0.8.0 (controller-link.md section 11): the calibration frames (command 'calframes'). This task makes them in READY
  * with the gate closed, in place of the watch frames. The flashes go only through strobe_cal_flash() (R14). The
  * frames never arm, never extend the arm time and never open the gate. The gate stays closed, so a trigger is gated.
+ *
+ * 0.12.0 (controller-link.md section 13, issue #504): the club flashes of a shot that the radar started. The decisions
+ * are in club_logic.c. The flashes go only through strobe_flash(), one flash in each call.
  */
 #include "shot.h"
 #include <stdio.h>
@@ -47,6 +50,7 @@
 #include "cmdline.h"
 #include "watch_logic.h"
 #include "cal_logic.h"
+#include "club_logic.h"
 
 #define BIT_RADAR    (1u << 0)
 #define BIT_MIC      (1u << 1)
@@ -1047,6 +1051,77 @@ static void enter_ready(void)
 /* ---------------------------------------------------------------------------------------------------------- */
 /* One shot                                                                                                   */
 
+/* 0.12.0: with camera_sync delay the controller does not know the exposures (shot_exposure_known()). */
+static const char *exposure_text(const shot_record_t *r)
+{
+    return !shot_exposure_known(r) ? "not known" : r->flashes_in_exposure ? "yes" : "no";
+}
+
+/* Gives one sequence through strobe_flash() (H1) with the blanks. Returns NULL or the reason of the refusal. */
+static const char *shot_flash(const settings_t *s, uint32_t count, strobe_record_t *sr)
+{
+    /* 0.6.0 (issue #162): the microphone is blanked only near each flash (blank_logic.h). */
+    blank_begin(s->mic_blank != 0, s->mic_blank_after_us, true);
+    const char *why = strobe_flash(count, s->flash_width_us, s->flash_period_us, sr);
+    blank_end_after_strobe();
+    return why;
+}
+
+/* 0.12.0: waits until until_us, or until 'stop' or the microphone edge arrives. The last part is a busy wait that also
+ * looks for the two, so that the ball flashes start immediately after the edge. */
+static void club_wait(int64_t until_us)
+{
+    while (!(s_pend & (BIT_STOP | BIT_MIC))) {
+        int64_t rem = until_us - esp_timer_get_time();
+        if (rem <= 0) return;
+        absorb(rem > SPIN_US + 1000 ? pdMS_TO_TICKS((uint32_t)((rem - SPIN_US) / 1000)) : 0);
+    }
+}
+
+/*
+ * 0.12.0 (club_logic.h): the club flashes, until the microphone edge, the end of mic_wait_ms or 'stop'. Returns the time
+ * of the first ball flash, or INT64_MIN if there are no ball flashes (flash_error has the reason; NULL after 'stop').
+ */
+static int64_t club_flashes(shot_record_t *r, int64_t earliest_us)
+{
+    club_plan_t p;
+    club_begin(&p, &r->set, r->t_radar_us, earliest_us);
+    for (;;) {
+        absorb(0);
+        bool edge = (s_pend & BIT_MIC) != 0;
+        int64_t edge_us = edge ? mic_edge_us() : INT64_MIN;
+        int64_t until;
+        switch (club_next(&p, esp_timer_get_time(), (s_pend & BIT_STOP) != 0, edge, edge_us, &until)) {
+        case CLUB_WAIT:
+            club_wait(until);
+            break;
+        case CLUB_FLASH: {
+            strobe_record_t sr;
+            const char *why = shot_flash(&r->set, 1, &sr);
+            if (why != NULL) {
+                r->club_flash_error = why;
+                club_flash_refused(&p);
+            } else {
+                if (r->n_club < STROBE_COUNT_MAX) r->club_flash_us[r->n_club++] = sr.first_start_us;
+                club_flash_given(&p, sr.first_start_us);
+            }
+            break;
+        }
+        case CLUB_BALL:
+            s_pend &= ~BIT_MIC;
+            r->t_mic_us = edge_us;
+            r->mic_seen = true;
+            return club_ball_us(&p, esp_timer_get_time());
+        case CLUB_END:
+            r->flash_error = club_end_text(&p);
+            return INT64_MIN;
+        case CLUB_STOP:
+        default:
+            return INT64_MIN;
+        }
+    }
+}
+
 /* gate_open (0.5.0): the ball gate was open for this shot (the record field 'gate'). */
 static void run_shot(uint32_t src_bit, bool gate_open)
 {
@@ -1110,15 +1185,20 @@ static void run_shot(uint32_t src_bit, bool gate_open)
         flash_at = r->t_camera_us + s->camera_delay_us;   /* the shutter signals are not used */
     }
 
+    /* 0.12.0: the club flashes, if the radar started the shot and club_flash_count is not 0. camera_delay_us has no
+     * effect then: club_delay_us and the microphone edge give the times. */
+    bool club = club_applies(s, r->trigger);
+    if (club && flash_at != INT64_MIN && !(s_pend & BIT_STOP)) {
+        set_state(SQ_FLASH);
+        flash_at = club_flashes(r, s->camera_sync == CAMERA_SYNC_STROBE ? flash_at : esp_timer_get_time());
+    }
+
     /* FLASH: only through strobe_flash() (H1). */
     if (flash_at != INT64_MIN && !(s_pend & BIT_STOP)) {
         set_state(SQ_FLASH);
         if (wait_until_us(flash_at)) {
             strobe_record_t sr;
-            /* 0.6.0 (issue #162): the microphone is blanked only near each flash (blank_logic.h). */
-            blank_begin(s->mic_blank != 0, s->mic_blank_after_us, true);
-            const char *why = strobe_flash(s->flash_count, s->flash_width_us, s->flash_period_us, &sr);
-            blank_end_after_strobe();
+            const char *why = shot_flash(s, s->flash_count, &sr);
             if (why != NULL) {
                 r->flash_error = why;
             } else {
@@ -1139,7 +1219,9 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     int64_t close_end = (last_flash_end > r->t_camera_us + s->shutter_timeout_us
                          ? last_flash_end : r->t_camera_us + s->shutter_timeout_us) + CLOSE_EXTRA_US;
     int64_t radar_end = r->t_trigger_us + (int64_t)s->radar_post_ms * 1000;
-    bool mic_done = (r->trigger != TRIG_RADAR || !s->mic_enable);
+    /* With club flashes, the wait for the microphone is over (club_flashes()). If the shutters did not open, there was no
+     * wait, so the shot waits here. */
+    bool mic_done = (r->trigger != TRIG_RADAR || !s->mic_enable || r->mic_seen || (club && !r->shutter_timeout));
     bool close_done = false, radar_done = false;
     while (!(mic_done && close_done && radar_done)) {
         absorb(pdMS_TO_TICKS(1));
@@ -1200,9 +1282,9 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     s_last = *r;
     s_have_last = true;
     xSemaphoreGive(s_mx);
-    printf("\nShot %u: trigger %s, %u flash(es), flashes in exposure: %s. Type 'shot' for the record.\n",
-           (unsigned)r->id, shot_trigger_name(r->trigger), (unsigned)r->n_flash,
-           r->flashes_in_exposure ? "yes" : "no");
+    printf("\nShot %u: trigger %s, %u club flash(es), %u flash(es), flashes in exposure: %s. Type 'shot' for the "
+           "record.\n", (unsigned)r->id, shot_trigger_name(r->trigger), (unsigned)r->n_club, (unsigned)r->n_flash,
+           exposure_text(r));
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
@@ -1721,9 +1803,16 @@ static int cmd_shot(int argc, char **argv)
                (long long)(r.flash_us[k] - ref));
     }
     if (r.flash_error != NULL) cmd_printf("No flash: %s\n", r.flash_error);
+    cmd_printf("Club flashes         %u of %u, period %u us, delay %u us\n", (unsigned)r.n_club,
+               (unsigned)r.set.club_flash_count, (unsigned)r.set.club_flash_period_us, (unsigned)r.set.club_delay_us);
+    for (uint32_t k = 0; k < r.n_club; k++) {
+        cmd_printf("  club flash %2u       %lld us (%+lld us)\n", (unsigned)(k + 1), (long long)r.club_flash_us[k],
+               (long long)(r.club_flash_us[k] - ref));
+    }
+    if (r.club_flash_error != NULL) cmd_printf("Club flash refused: %s\n", r.club_flash_error);
     if (r.bank_mv >= 0) cmd_printf("Bank voltage before  %d.%02d V\n", r.bank_mv / 1000, (r.bank_mv % 1000) / 10);
     else cmd_printf("Bank voltage before  not measured\n");
-    cmd_printf("Flashes in exposure  %s\n", r.flashes_in_exposure ? "yes" : "no");
+    cmd_printf("Flashes in exposure  %s\n", exposure_text(&r));
     cmd_printf("Shutter time-out     %s\n", r.shutter_timeout ? "yes" : "no");
     cmd_printf("Microphone seen      %s\n", r.mic_seen ? "yes" : "no");
     cmd_printf("Aborted              %s\n", r.aborted ? "yes" : "no");

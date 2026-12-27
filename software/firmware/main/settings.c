@@ -42,8 +42,8 @@ void settings_get(settings_t *out)
 
 const char *settings_set(const char *name, const char *value)
 {
-    /* 0.5.0, section 8.1: the watch settings (0.11.0: also the radar detector settings) only in IDLE with
-     * the strobe disarmed. The console is the only task that starts an arm ('ready', 'arm'), and it also runs this
+    /* 0.5.0, section 8.1: the watch settings (0.11.0: also the radar detector settings, 0.12.0: also the
+     * club flash settings) only in IDLE with the strobe disarmed. The console is the only task that starts an arm ('ready', 'arm'), and it also runs this
      * function, so the state cannot change between the check and the store. */
     bool idle = shot_is_idle();
     bool armed = strobe_is_armed();
@@ -142,7 +142,7 @@ static int cmd_set(int argc, char **argv)
     settings_t s;
     settings_get(&s);
     print_one(&s, (size_t)settings_index(argv[1]));
-    if (watch_is_watch_setting(argv[1])) {
+    if (watch_is_watch_setting(argv[1]) || settings_is_club(argv[1])) {   /* 0.12.0: also the club flashes */
         cmd_printf("The value applies from the next arm.\n");
     } else if (settings_is_radar_detector(argv[1])) {   /* 0.11.0, section 12.4 */
         cmd_printf("The value applies now. The radar detector started again.\n");

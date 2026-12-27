@@ -24,6 +24,11 @@ bool shot_flashes_in_exposure(const shot_record_t *r)
     return true;
 }
 
+bool shot_exposure_known(const shot_record_t *r)
+{
+    return r->set.camera_sync != CAMERA_SYNC_DELAY;
+}
+
 int64_t shot_both_open_us(const shot_record_t *r)
 {
     int64_t a = r->shutter[0].open_us;
