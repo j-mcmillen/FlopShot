@@ -99,7 +99,7 @@ def test_the_settings_of_protocol_6() -> None:
     rig = Rig(arm=None)
     ack = rig.ask("get")
     names = ["cal_flash_count", "cal_flash_width_us", "cal_flash_period_us"]
-    assert list(ack["settings"])[-9:-6] == list(ack["ranges"])[-9:-6] == names
+    assert list(ack["settings"])[-13:-10] == list(ack["ranges"])[-13:-10] == names
     assert [ack["settings"][n] for n in names] == [8, 40, 1500]
     assert [ack["ranges"][n] for n in names] == [[1, 16], [1, 40], [401, 100_000]]
     for n, m in zip(names, ("flash_count", "flash_width_us", "flash_period_us"), strict=True):
@@ -316,7 +316,8 @@ def test_camera_sync_delay_and_no_shutter_signals() -> None:
     rig = Rig("camera_sync delay", "camera_delay_us 5000", cameras=False)
     assert rig.finish(1)["complete"] is True
     r = of(rig.out.records(), "calframe")[0]
-    assert r["flash_us"][0] == r["camera_us"] + 5000 and r["flags"]["flashes_in_exposure"] is False
+    assert r["flash_us"][0] == r["camera_us"] + 5000
+    assert r["flags"]["flashes_in_exposure"] is None  # protocol 8, controller link 13.3
     rig = Rig(cameras=False)
     end = rig.finish(2)
     # No shutter signal: no flash, but the frames go on (the firmware refused no sequence).

@@ -16,7 +16,7 @@
 #define CMDREQ_WORD_MAX      32u
 /* The field 'text' of the ack record: at most this many characters (section 7.1) ... */
 #define CMDREQ_TEXT_MAX      1000u
-/* ... and at most this many characters after the JSON escapes, so that the line stays below 4000 characters. */
+/* ... and at most this many characters after the JSON escapes, so that the line stays below LINK_LINE_MAX. */
 #define CMDREQ_TEXT_JSON_MAX 3000u
 
 typedef enum {

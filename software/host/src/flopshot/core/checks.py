@@ -184,6 +184,18 @@ def check_flash_count(record: Mapping[str, Any] | None) -> CheckResult:
     return _result(name, n == expected, n, text)
 
 
+def exposure_not_examined(record: Mapping[str, Any] | None) -> bool:
+    """Protocol 8 (controller link 13.3): the flag ``flashes_in_exposure`` is null with
+    ``camera_sync`` ``delay``: the cameras in the stream mode expose without the controller, so it
+    has no answer. The check then passes, but nothing examined the exposure."""
+    flags = (record or {}).get("flags")
+    return (
+        isinstance(flags, Mapping)
+        and flags.get("flashes_in_exposure", False) is None
+        and (record or {}).get("camera_sync") == "delay"
+    )
+
+
 def check_flashes_in_exposure(record: Mapping[str, Any] | None) -> CheckResult:
     name = "flashes_in_exposure"
     if record is None:
@@ -192,6 +204,9 @@ def check_flashes_in_exposure(record: Mapping[str, Any] | None) -> CheckResult:
     flag = flags.get("flashes_in_exposure")
     if flag is True:
         return _result(name, True, None, "All flashes were in the exposure of the two cameras.")
+    if exposure_not_examined(record):  # the images show if the flashes are there
+        text = "Not examined: with camera_sync delay the controller does not know the exposures."
+        return _result(name, True, None, text)
     if flag is not False:
         return _result(name, False, None, "The controller record has no flashes_in_exposure flag.")
     reasons: list[str] = []

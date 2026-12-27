@@ -381,6 +381,17 @@ def test_flashes_in_exposure_gives_the_reason() -> None:
     assert "the shutter of camera B was not seen" in r["text"]
 
 
+def test_flashes_in_exposure_is_not_known_in_the_stream_mode() -> None:
+    """Protocol 8 (controller link 13.3): null with ``camera_sync`` ``delay`` is not a failure."""
+    record = sim_record()
+    record["flags"]["flashes_in_exposure"] = None
+    record["camera_sync"] = "delay"
+    r = one(make_input(record), "flashes_in_exposure")
+    assert r["pass"] and r["text"].startswith("Not examined")
+    record["camera_sync"] = "strobe"
+    assert not one(make_input(record), "flashes_in_exposure")["pass"]
+
+
 def test_flashes_in_exposure_without_data() -> None:
     assert not one(make_input(lost=True), "flashes_in_exposure")["pass"]
     record = sim_record()

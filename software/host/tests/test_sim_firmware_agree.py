@@ -89,11 +89,17 @@ EXPRESSIONS: dict[str, float] = {
     "SETTINGS_IDLE_WAIT_MS": controller.SET_IDLE_WAIT_S * 1000,
     "STROBE_TAIL_TICKS / STROBE_TICKS_PER_US": records.TAIL_US,
     "RADAR_BLOCK_FRAMES * 1000000 / RADAR_FS_HZ": 5000,
+    # club_logic.h, 0.12.0 (issue #504)
+    "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US": cfg.CLUB_GAP_US,
 }
 STRING_DEFINES = {
     "FW_VERSION": controller.FW_VERSION.removesuffix("-sim"),
     "WATCH_SETTING_REFUSAL": cfg.WATCH_IDLE_ONLY.removeprefix("Refused: "),
     "RADAR_SETTING_REFUSAL": cfg.RADAR_IDLE_ONLY.removeprefix("Refused: "),
+    "CLUB_SETTING_REFUSAL": cfg.CLUB_IDLE_ONLY.removeprefix("Refused: "),
+    "CLUB_TEXT_NO_EDGE": records.CLUB_NO_EDGE,
+    "CLUB_TEXT_MIC_OFF": records.CLUB_MIC_OFF,
+    "CLUB_TEXT_SHORT_WAIT": cfg.CLUB_SHORT_WAIT,
 }
 #: Texts of the simulator that are complete string literals of the firmware.
 TEXT_LITERALS = [
@@ -103,6 +109,7 @@ TEXT_LITERALS = [
     cfg.NOT_SYNC,
     cfg.BAD_COUNT,
     cfg.BAD_GAP,
+    cfg.BAD_CLUB_GAP,
     cfg.BAD_LENGTH,
     cfg.BAD_WATCH_RATE,
     cfg.BAD_BAND,
@@ -374,6 +381,8 @@ def differences(fw: FirmwareSource) -> list[str]:
     compare("watch settings", set(names), set(cfg.WATCH_NAMES))
     names = re.findall(r'"(\w+)"', fw.body("settings_logic.c", "RADAR_NAMES[]"))
     compare("radar detector settings", set(names), set(cfg.RADAR_NAMES))
+    names = re.findall(r'"(\w+)"', fw.body("settings_logic.c", "CLUB_NAMES[]"))
+    compare("club flash settings", set(names), set(cfg.CLUB_NAMES))
     for name, value in CONSTANTS.items():
         compare(name, fw.define(name), value)
     for expression, value in EXPRESSIONS.items():
@@ -434,6 +443,8 @@ def differences(fw: FirmwareSource) -> list[str]:
         gate and gate.groups(),
         (console.GATE_OPEN_TEXT, console.GATE_NONE_TEXT),
     )
+    exposure = re.findall(r'"([^"]*)"', fw.body("shot.c", "static const char *exposure_text"))
+    compare("exposure of 'shot'", exposure, [console.EXPOSURE_NOT_KNOWN, "yes", "no"])
     states = re.findall(r'"(\w+)"', fw.body("shot.c", "STATE_NAME[]"))
     compare("names of the sequencer states", states, STATES)
     strobe = _strobe_states(fw)
@@ -515,6 +526,14 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "setting radar_direction"),
         ("settings_logic.c", '"radar_direction", "radar_track_hz",', '"radar_direction",',
          "radar detector settings"),
+        ("settings_logic.c", ".club_flash_count = 0,", ".club_flash_count = 8,",
+         "setting club_flash_count"),
+        ("settings_logic.c", '"club_delay_us", "ball_predict_us",', '"club_delay_us",',
+         "club flash settings"),
+        ("club_logic.h", "CLUB_GAP_MARGIN_US   20", "CLUB_GAP_MARGIN_US   30",
+         "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US"),
+        ("club_logic.h", "No microphone edge came", "No edge came", "CLUB_TEXT_NO_EDGE"),
+        ("shot.c", '? "not known"', '? "none"', "exposure of 'shot'"),
         ("settings.h", "RADAR_BAND_MIN_HZ         200u", "RADAR_BAND_MIN_HZ         300u",
          "RADAR_BAND_MIN_HZ"),
         ("settings_logic.c", "strlen(text) > 12", "strlen(text) > 10", "longest number texts"),
@@ -923,6 +942,7 @@ def test_shot_shows_the_last_shot_record() -> None:
         "Flashes              2 x 12 us, period 1750 us, delay 200 us, camera_sync strobe",
         f"  flash  1            {f1} us ({f1 - cam:+d} us)",
         f"  flash  2            {f2} us ({f2 - cam:+d} us)",
+        "Club flashes         0 of 0, period 5000 us, delay 30000 us",
         "Bank voltage before  14.98 V",
         "Flashes in exposure  yes",
         "Shutter time-out     no",
@@ -1029,7 +1049,7 @@ def test_rule_r15_in_the_simulator() -> None:
     assert records.shot_budget_refusal(both, [0]) == records.SHOT_BUDGET  # a time that goes back
 
 
-@pytest.mark.parametrize("proto", [6, 7])
+@pytest.mark.parametrize("proto", [6, 7, 8])
 def test_a_shot_that_breaks_rule_r15_has_no_flash(proto: int) -> None:
     rig = Rig(proto=proto)
     now = rig.ctl.clock.now_us()

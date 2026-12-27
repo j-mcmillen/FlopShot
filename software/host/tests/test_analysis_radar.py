@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import time
@@ -24,6 +25,7 @@ import radar_signal as gen
 from flopshot.analysis.radar import (
     RADAR_VERSION,
     RadarSettings,
+    _record_blanks,
     radar_input,
     radar_speeds,
 )
@@ -527,6 +529,26 @@ def test_radar_input_blanks_the_flashes_of_the_controller_record_without_frames(
     without_frames = radar_input(_record(c, frames=False))
     assert without_frames is not None
     assert without_frames.ball_speed_mps == pytest.approx(with_frames.ball_speed_mps, rel=0.002)
+
+
+def test_radar_input_blanks_the_club_flashes():
+    """Protocol 8 (controller link 13): the club flashes come before the impact, in the time of the
+    club speed. Their artefacts must not change the values."""
+    c = gen.acceptance_case("study", 0.6, 4)
+    club = [round(c.flashes[0][0]) - 6000 - 5000 * k for k in range(6)]
+    record = _record(c)
+    dirty = np.array(record.radar.samples)
+    t_us = c.first_us + np.arange(dirty.shape[0]) * 1e6 / 48000
+    for start in club:
+        near = (t_us >= start) & (t_us < start + 1000)
+        dirty[near] += np.where(np.arange(near.sum()) % 2, 2_000_000, -2_000_000)[:, None]
+    record.controller_record["club_flash_us"] = club
+    assert len(_record_blanks(record)) == len(c.flashes) + 6
+    clean = radar_input(record)
+    radar = dataclasses.replace(record.radar, samples=dirty)
+    same = radar_input(dataclasses.replace(record, radar=radar))
+    assert clean is not None and clean.club_speed_mps is not None
+    assert same == clean
 
 
 @pytest.mark.parametrize("status", ["incomplete", "none", "error"])

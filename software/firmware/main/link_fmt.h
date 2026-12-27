@@ -1,7 +1,7 @@
 /*
  * FlopShot: the JSON objects of the link records (controller-link.md, protocol version 3 since 0.5.0, protocol
  * version 4 since 0.6.0, protocol version 5 since 0.7.0, protocol version 6 since 0.8.0, protocol version 7 since
- * 0.9.0).
+ * 0.9.0, protocol version 8 since 0.12.0).
  * Pure code: no hardware access, no lock, no allocation. link.c sends the lines.
  * test/run_host_tests.sh builds each record with its worst values and checks that the line fits.
  *
@@ -15,8 +15,8 @@
 #include "shot_record.h"
 #include "settings.h"
 
-#define LINK_PROTO          7   /* 0.9.0: section 12 */
-#define LINK_LINE_MAX       4000
+#define LINK_PROTO          8   /* 0.12.0: section 13 */
+#define LINK_LINE_MAX       5000   /* 0.12.0: 5000 (was 4000), for the club flashes in the shot record */
 /* Characters around the object: "\r\n@" before it, "\r\n" after it. */
 #define LINK_LINE_FRAME     5
 /* Radar samples per chunk: 4 characters per sample and channel, so 450 samples need 3600 characters. */

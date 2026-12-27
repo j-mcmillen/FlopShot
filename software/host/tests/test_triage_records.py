@@ -204,6 +204,27 @@ def test_flashes_not_in_the_exposure(session):
     assert r.first_failed == m.EXPOSURE and fails(r) == ["check:flashes_in_exposure"]
 
 
+def test_the_exposure_is_not_known_in_the_stream_mode(session):
+    """Protocol 8 (controller link 13.3): null with ``camera_sync`` ``delay`` passes the check, but
+    nobody examined the exposure. A dark image is still a fail."""
+
+    def change(data):
+        data["controller_record"]["camera_sync"] = "delay"
+        data["controller_record"]["flags"]["flashes_in_exposure"] = None
+
+    record = tr.good_shot(session)
+    tr.edit_json(record / "shot.json", change)
+    r = one(session)
+    assert r.checks["flashes_in_exposure"] and fails(r) == []
+    assert states(r)[m.EXPOSURE] == m.NOT_KNOWN
+    assert r.step(m.EXPOSURE).text.startswith("It is not known if the flashes were in the exposure")
+    dark = tr.good_shot(session, 2, analysis=False, failed=("ball_seen_a",))
+    tr.edit_json(dark / "shot.json", change)
+    tr.write_image(dark, "a", 3)
+    r = triage_session(session).records[1]
+    assert r.first_failed == m.EXPOSURE and "dark_frame:a" in fails(r)
+
+
 @pytest.mark.parametrize(("level", "code"), [(3, "dark_frame:a"), (255, "white_frame:a")])
 def test_a_dark_or_a_white_frame_fails_the_exposure(session, level, code):
     tr.write_image(tr.good_shot(session, analysis=False, failed=("ball_seen_a",)), "a", level)

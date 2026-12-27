@@ -5,6 +5,7 @@
 #include "radar_dsp.h"
 #include "cmdreq.h"
 #include "cal_logic.h"
+#include "shot_logic.h"
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Worst-case line lengths (rule: every line has less than LINK_LINE_MAX characters).                          */
@@ -87,9 +88,11 @@ _Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must 
          "\"shutter_a_seen\":false,\"shutter_b_seen\":false,\"mic_seen\":false,\"aborted\":false," \
          "\"radar_ok\":false},\"ignored_triggers\":,\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":," \
          "\"chunks\":,\"det_chunks\":},\"settings\":,\"camera_trigger_us\":[],\"frame_flash_us\":[[]]," \
-         "\"gate\":\"closed\",\"mic_blank_us\":,\"mic_blanked\":}") \
+         "\"gate\":\"closed\",\"mic_blank_us\":,\"mic_blanked\":,\"club_flash_us\":[],\"club_flash_error\":\"\"," \
+         "\"ball_start\":\"predicted\"}") \
      + U32 + I64 + U32 /* 0.6.0 */ + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
-     + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u))
+     + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u) \
+     + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX /* 0.12.0: the club flashes */)
 _Static_assert(FITS(SHOT_LINE_MAX), "the shot record must fit in one line");
 
 /* 0.8.0 (section 11.4): cal start, cal end, calframe. */
@@ -132,6 +135,11 @@ const char *link_gate_name(link_gate_t g)
 static void str_or_null(jsonw_t *w, const char *text)
 {
     if (text != NULL) jsonw_str(w, text); else jsonw_null(w);
+}
+
+const char *shot_ball_start_name(ball_start_t b)
+{
+    return b == BALL_START_MIC ? "mic" : b == BALL_START_PREDICTED ? "predicted" : NULL;
 }
 
 const char *shot_trigger_name(trig_source_t t)
@@ -229,12 +237,24 @@ static void put_shutter(jsonw_t *w, const char *key, const shot_shutter_t *s)
     jsonw_end_obj(w);
 }
 
+static void put_times(jsonw_t *w, const int64_t *us, uint32_t count)
+{
+    uint32_t n = count < STROBE_COUNT_MAX ? count : STROBE_COUNT_MAX;
+    jsonw_begin_arr(w);
+    for (uint32_t k = 0; k < n; k++) jsonw_i64(w, us[k]);
+    jsonw_end_arr(w);
+}
+
 static void put_flash_list(jsonw_t *w, const shot_record_t *r)
 {
-    uint32_t n = r->n_flash < STROBE_COUNT_MAX ? r->n_flash : STROBE_COUNT_MAX;
-    jsonw_begin_arr(w);
-    for (uint32_t k = 0; k < n; k++) jsonw_i64(w, r->flash_us[k]);
-    jsonw_end_arr(w);
+    put_times(w, r->flash_us, r->n_flash);
+}
+
+/* 0.12.0, section 13.3: null with camera_sync delay. */
+static void put_in_exposure(jsonw_t *w, const shot_record_t *r)
+{
+    jsonw_key(w, "flashes_in_exposure");
+    if (shot_exposure_known(r)) jsonw_bool(w, r->flashes_in_exposure); else jsonw_null(w);
 }
 
 void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t det_chunks)
@@ -268,7 +288,7 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
     jsonw_key(w, "bank_t_us");          jsonw_time(w, r->bank_t_us);
     jsonw_key(w, "flags");
     jsonw_begin_obj(w);
-    jsonw_key(w, "flashes_in_exposure"); jsonw_bool(w, r->flashes_in_exposure);
+    put_in_exposure(w, r);
     jsonw_key(w, "shutter_timeout");     jsonw_bool(w, r->shutter_timeout);
     jsonw_key(w, "shutter_a_seen");      jsonw_bool(w, r->shutter[0].open_us != INT64_MIN);
     jsonw_key(w, "shutter_b_seen");      jsonw_bool(w, r->shutter[1].open_us != INT64_MIN);
@@ -305,6 +325,14 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
      * and the number of blanked edges. A value of mic_us after mic_blank_us is possibly late. */
     jsonw_key(w, "mic_blank_us"); jsonw_time(w, r->t_mic_blank_us);
     jsonw_key(w, "mic_blanked");  jsonw_u32(w, r->mic_blanked);
+    /* 0.12.0 (protocol 8, section 13.2): the club flashes. flash_us and frame_flash_us have the ball flashes only. */
+    jsonw_key(w, "club_flash_us");
+    put_times(w, r->club_flash_us, r->n_club);
+    jsonw_key(w, "club_flash_error");
+    if (r->club_flash_error != NULL) jsonw_str_cap(w, r->club_flash_error, LINK_REASON_MAX); else jsonw_null(w);
+    const char *start = shot_ball_start_name(r->ball_start);
+    jsonw_key(w, "ball_start");
+    if (start != NULL) jsonw_str(w, start); else jsonw_null(w);
 }
 
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,
@@ -526,7 +554,7 @@ void linkf_calframe(jsonw_t *w, uint32_t cal, uint32_t frame, uint32_t of, const
     jsonw_key(w, "camera_sync"); jsonw_str(w, r->set.camera_sync == CAMERA_SYNC_DELAY ? "delay" : "strobe");
     jsonw_key(w, "flags");
     jsonw_begin_obj(w);
-    jsonw_key(w, "flashes_in_exposure"); jsonw_bool(w, r->flashes_in_exposure);
+    put_in_exposure(w, r);
     jsonw_key(w, "shutter_timeout");     jsonw_bool(w, r->shutter_timeout);
     jsonw_key(w, "shutter_a_seen");      jsonw_bool(w, r->shutter[0].open_us != INT64_MIN);
     jsonw_key(w, "shutter_b_seen");      jsonw_bool(w, r->shutter[1].open_us != INT64_MIN);

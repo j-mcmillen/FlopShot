@@ -61,6 +61,13 @@ typedef struct {
     float radar_dir_ratio;        /* the approaching band must have more than this x the receding power */
     int32_t radar_direction;      /* sign of the frequency of a club that comes nearer; 0: the two sides */
     uint32_t radar_track_hz;      /* largest step of the peak between two over-blocks; 0: off */
+    /* 0.12.0 (controller-link.md section 13.1, issue #504): the club flashes of a shot that the radar started
+     * (club_logic.h). They change only while the sequencer is IDLE and the strobe is disarmed (settings_set()). Their
+     * width is flash_width_us. */
+    uint32_t club_flash_count;    /* club flashes at most; 0: off, the behaviour of 0.11.0 */
+    uint32_t club_flash_period_us; /* start to start */
+    uint32_t club_delay_us;       /* from the radar detection to the first club flash */
+    uint32_t ball_predict_us;     /* from the radar detection to the ball flashes if no microphone edge came; 0: off */
 } settings_t;
 
 /* Upper limits of radar_pre_ms and radar_post_ms in the settings table. radar.h asserts that the radar window
@@ -72,6 +79,8 @@ typedef struct {
 #define RADAR_BAND_MIN_HZ         200u
 /* 0.11.0: the reason of the refusal of a detector setting outside IDLE. */
 #define RADAR_SETTING_REFUSAL     "change the radar detector settings while the strobe is disarmed."
+/* 0.12.0: the reason of the refusal of a club flash setting outside IDLE. */
+#define CLUB_SETTING_REFUSAL      "change the club flash settings while the strobe is disarmed."
 
 /* Pure functions (no hardware, no lock): settings_logic.c. */
 void settings_defaults(settings_t *s);
@@ -105,26 +114,30 @@ void settings_ranges_json(jsonw_t *w);
  * 0.6.1: 680 (was 655) for mic_blank; DUMP_IGNORED_MAX is 30 (was 31), for the same reason.
  * 0.8.0: 775 (was 680) for the three calibration settings; DUMP_IGNORED_MAX is 28 (was 30), for the same reason.
  * 0.11.0: 935 (was 775) for the six settings of the radar detector, and 960 (was 800) for their ranges;
- * DUMP_IGNORED_MAX is 24 (was 28), for the same reason. */
-#define SETTINGS_JSON_MAX         935u
-#define SETTINGS_RANGES_JSON_MAX  960u
+ * DUMP_IGNORED_MAX is 24 (was 28), for the same reason.
+ * 0.12.0: 1060 (was 935) for the four club flash settings, and 1085 (was 960) for their ranges. LINK_LINE_MAX is
+ * 5000 (was 4000), so DUMP_IGNORED_MAX does not change. */
+#define SETTINGS_JSON_MAX         1060u
+#define SETTINGS_RANGES_JSON_MAX  1085u
 
 /*
  * 0.5.0, section 8.1: the five watch settings change only while the sequencer is IDLE and the strobe is
  * disarmed. Pure: returns NULL if the change of 'name' is permitted, otherwise the reason
- * (WATCH_SETTING_REFUSAL). 0.11.0: the same for the settings of the radar detector (RADAR_SETTING_REFUSAL). Other
- * settings: always NULL.
+ * (WATCH_SETTING_REFUSAL). 0.11.0: the same for the settings of the radar detector (RADAR_SETTING_REFUSAL). 0.12.0:
+ * the same for the club flash settings (CLUB_SETTING_REFUSAL). Other settings: always NULL.
  */
 const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed);
 
 /* 0.11.0: true if 'name' is one of the six settings of the radar detector (radar_detector to radar_track_hz). */
 bool settings_is_radar_detector(const char *name);
+/* 0.12.0: true if 'name' is one of the four club flash settings (club_flash_count to ball_predict_us). */
+bool settings_is_club(const char *name);
 
 /* Run-time store. */
 void settings_init(void);
 void settings_get(settings_t *out);
 /* 0.5.0: refuses a watch setting outside IDLE (settings_check_when()). 0.11.0: also a setting of the radar detector;
- * it gives the new values to the radar module. */
+ * it gives the new values to the radar module. 0.12.0: also a club flash setting. */
 const char *settings_set(const char *name, const char *value);
 /* Console commands 'set' and 'get'. */
 void settings_register_commands(void);
