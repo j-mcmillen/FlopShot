@@ -3185,6 +3185,67 @@ static uint32_t run_tone(const radar_run_cfg_t *c, float hz, float amp, int n)
     return detections;
 }
 
+/* The runner gives the same results as a direct call of each detector: the same random blocks (noise, sometimes a tone
+ * of a club that comes nearer or moves away), some of them blanked. A reset and a new threshold come between blocks. */
+static void test_radar_run_direct(void)
+{
+    static radar_det_state_t direct;
+    for (uint32_t d = 0; d < 2; d++) {
+        const radar_detector_t *det = radar_detector_get(d);
+        settings_t s;
+        radar_run_cfg_t c;
+        radar_det_params_t p;
+        settings_defaults(&s);
+        s.radar_detector = d;
+        radar_run_config(&s, &c);
+        radar_detector_defaults(det, &p);
+        if (d == 1) p.extra[V1_DIRECTION] = -1.0f;   /* the one default of the firmware that is different */
+        memset(&s_run, 0xA5, sizeof(s_run));
+        memset(&direct, 0x5A, sizeof(direct));
+        radar_run_reset(&s_run);
+        det->reset(&direct);
+        uint32_t rnd = 21, frame = 0, bad = 0, detections = 0, blanks = 0, values = 0, tones = 0;
+        float hz = 0.0f, amp = 0.0f;
+        for (int b = 0; b < 3000; b++) {
+            if (b == 1500) {
+                radar_run_reset(&s_run);
+                det->reset(&direct);
+            }
+            if (b % 500 == 0) {
+                c.p.threshold = p.threshold = b % 1000 == 0 ? 6.0f : 3.0f;
+                c.p.blocks = p.blocks = 1 + (uint32_t)(b / 500) % 3;
+            }
+            if (b % 8 == 0) {   /* groups of 8 blocks; the top bits of the generator are the random ones */
+                rnd = rnd * 1664525u + 1013904223u;
+                amp = (rnd >> 30) == 0 ? 5000.0f : 0.0f;
+                hz = ((rnd >> 29) & 1u) != 0 ? -4000.0f : 4000.0f;
+            }
+            rnd = rnd * 1664525u + 1013904223u;
+            const bool blanked = (rnd >> 28) == 0;
+            int32_t q[RADAR_BLOCK_FRAMES], i[RADAR_BLOCK_FRAMES];
+            for (size_t k = 0; k < RADAR_BLOCK_FRAMES; k++) {
+                const double a = 2.0 * M_PI * (double)hz * (double)frame++ / RADAR_FS_HZ;
+                q[k] = (int32_t)lrint(15000.0 + V1_SIGMA * v1_noise(&rnd) + amp * cos(a));
+                i[k] = (int32_t)lrint(-9000.0 + V1_SIGMA * v1_noise(&rnd) + amp * sin(a));
+            }
+            radar_det_result_t r = { true, NAN, NAN, NAN }, e = { false, NAN, NAN, NAN };
+            radar_run_prepare(&s_run, &c);
+            radar_run_step(&s_run, q, i, RADAR_BLOCK_FRAMES, blanked, &r);
+            det->step(&direct, q, i, RADAR_BLOCK_FRAMES, &p, blanked, &e);
+            if (r.detected != e.detected || r.value != e.value || r.freq_hz != e.freq_hz || r.aux != e.aux) {
+                bad++;   /* also if a field is not set (NAN) */
+            }
+            detections += e.detected ? 1u : 0u;
+            blanks += blanked ? 1u : 0u;
+            values += e.value > 0.0f ? 1u : 0u;
+            tones += e.freq_hz != 0.0f && e.aux != 0.0f ? 1u : 0u;
+        }
+        CHECK(s_run.det == det && bad == 0);
+        CHECK(detections > 20 && blanks > 100 && values > 2000);   /* the data examines each part */
+        CHECK(d == 0 ? tones == 0 : tones > 1000);
+    }
+}
+
 static void test_radar_run(void)
 {
     settings_t s;
@@ -3615,6 +3676,7 @@ int main(int argc, char **argv)
     test_shot_budget();
     test_shot_budget_model();
     test_radar_run();
+    test_radar_run_direct();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;
