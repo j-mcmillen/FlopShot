@@ -222,6 +222,56 @@ const char *strobe_check_cal_flash(bool armed, strobe_mode_t mode, bool seq_runn
     return NULL;
 }
 
+uint32_t strobe_shot_in_window(const int64_t *shot_start_us, uint32_t shot_n, int64_t now_us)
+{
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < shot_n; k++) {
+        /* A start time after now (a time that goes back) also counts: never a new budget from a clock error. */
+        if (now_us - shot_start_us[k] < (int64_t)STROBE_SHOT_WINDOW_US) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* The refusal text of strobe_check_shot_flash() names these limits. strobe_check_shot_flash() counts all the flashes
+ * of the sequence in one interval, so the longest sequence must not be longer than the interval. */
+_Static_assert(STROBE_SHOT_WINDOW_MAX == 32 && STROBE_SHOT_WINDOW_US == 500000,
+               "strobe_check_shot_flash: the text names 32 flashes in 500 ms");
+_Static_assert(STROBE_SEQUENCE_MAX_US <= STROBE_SHOT_WINDOW_US, "R15: one sequence is in one interval");
+_Static_assert(STROBE_COUNT_MAX <= STROBE_SHOT_WINDOW_MAX, "R15: one sequence alone never breaks the rule");
+
+const char *strobe_check_shot_flash(uint32_t count, uint32_t period_us, int64_t now_us,
+                                    const int64_t *shot_start_us, uint32_t shot_n)
+{
+    static const char REFUSED[] = "More than 32 shot flashes in 500 ms are not permitted. Wait, then try again.";
+    /* This also limits the loop for a count that strobe_check_sequence() did not see. */
+    if (count > STROBE_SHOT_WINDOW_MAX) {
+        return REFUSED;
+    }
+    for (uint32_t k = 0; k < count; k++) {
+        /* The interval that ends at the start of flash k: the flashes before the sequence, and flashes 0 to k. */
+        int64_t start_us = now_us + (int64_t)k * period_us;
+        if (strobe_shot_in_window(shot_start_us, shot_n, start_us) + k + 1 > STROBE_SHOT_WINDOW_MAX) {
+            return REFUSED;
+        }
+    }
+    return NULL;
+}
+
+uint32_t strobe_shot_record(int64_t *shot_start_us, uint32_t shot_n, uint32_t count, uint32_t period_us,
+                            int64_t first_us)
+{
+    for (uint32_t k = 0; k < count; k++) {
+        if (shot_n == STROBE_SHOT_WINDOW_MAX) {
+            memmove(&shot_start_us[0], &shot_start_us[1], (STROBE_SHOT_WINDOW_MAX - 1) * sizeof(shot_start_us[0]));
+            shot_n--;
+        }
+        shot_start_us[shot_n++] = first_us + (int64_t)k * period_us;
+    }
+    return shot_n;
+}
+
 const char *strobe_check_arm(strobe_mode_t mode, int bank_mv)
 {
     /* R6, R7: above 15.8 V arming is refused in every mode. */
