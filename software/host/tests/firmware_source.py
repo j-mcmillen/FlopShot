@@ -16,7 +16,8 @@ FILES = (
     "blank_logic.h", "cal_logic.c", "cal_logic.h", "club_logic.c", "club_logic.h", "cmdline.c",
     "cmdreq.h", "dump.c", "dump.h", "evring.h", "link.c", "link_fmt.c", "link_fmt.h", "main.c",
     "radar.h", "radar_dsp.h", "radar_speed.c", "radar_speed.h", "settings.c", "settings.h",
-    "settings_logic.c", "shot.c", "strobe.c", "strobe_logic.c", "strobe_logic.h", "watch_logic.c", "watch_logic.h",
+    "settings_logic.c", "shot.c", "strobe.c", "strobe_logic.c", "strobe_logic.h", "watch_logic.c",
+    "watch_logic.h",
 )  # fmt: skip
 
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')

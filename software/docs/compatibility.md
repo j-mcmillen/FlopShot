@@ -10,7 +10,7 @@ The newest app version is the first row. A row gives the values of the repositor
 
 | App | Firmware | Protocol | Protocols that the app accepts | Shot record format | Analysis result format | Image label format | Data set export format |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.1.0 (not released yet) | 0.12.0 | 8 | 2 to 8 | 1 | 1 | 1 | 1 |
+| 0.1.0 (not released yet) | 0.13.0 | 9 | 2 to 9 | 1 | 1 | 1 | 1 |
 
 | Column | Source in the code |
 | --- | --- |
@@ -37,8 +37,9 @@ The app examines the protocol version in the `hello` record of the controller. I
 | 0.7.0 | 5 | It accepts the controller. |
 | 0.8.0 | 6 | It accepts the controller. The app does not know the health of the controller: it needs protocol version 7. |
 | 0.9.0, 0.10.0, 0.11.0 | 7 | It accepts the controller. The controller has no club flashes: they need protocol version 8. |
-| 0.12.0 | 8 | It accepts the controller. |
-| A later firmware | 9 or more | The app refuses the connection (issue #429). It tells the user to update the app, or to load a firmware that the app knows. It closes the port and does not open it again until the user tells it to connect again. The firmware update still operates, but it does not accept a protocol version that it does not know as a good result. The tool `flopshot-link-check` also talks to this firmware. |
+| 0.12.0 | 8 | It accepts the controller. The controller does not have `club_auto`: it needs protocol version 9. |
+| 0.13.0 | 9 | It accepts the controller. |
+| A later firmware | 10 or more | The app refuses the connection (issue #429). It tells the user to update the app, or to load a firmware that the app knows. It closes the port and does not open it again until the user tells it to connect again. The firmware update still operates, but it does not accept a protocol version that it does not know as a good result. The tool `flopshot-link-check` also talks to this firmware. |
 
 [The controller link](controller-link.md) gives the records and the commands of each protocol version.
 

@@ -288,7 +288,7 @@ These numbers do not show that the target of no detection in 20 of 20 other move
 
 ## 10. The club speed after a detection
 
-Issue #286. The files `software/firmware/main/radar_speed.h` and `radar_speed.c` are pure code. **The firmware does not call them at this time.** All values are first values.
+Issue #286. The files `software/firmware/main/radar_speed.h` and `radar_speed.c` are pure code. Since firmware 0.13.0, the firmware uses them with the setting `club_auto` 1 ([controller link](controller-link.md), section 14). The default is 0. **Nobody ran this on hardware.** All values are first values.
 
 ### 10.1 Method
 
@@ -391,9 +391,11 @@ The numbers of the last two parts come from the review of pull request #508. The
 
 ### 10.4 Limits
 
-- **The start.** The caller must start a measurement only at the first detection of a swing and must ignore the later detections until the shot ends (10.1). The code of `radar_speed.c` cannot know this: it is a task of the caller.
+- **The start.** The caller must start a measurement only at the first detection of a swing and must ignore the later detections until the shot ends (10.1). The code of `radar_speed.c` cannot know this: it is a task of the caller. In firmware 0.13.0 the reader task does it (`radar_measure_start()` in `radar_run.c`): only the detection that starts a shot starts a measurement.
 - One person, one club, one position of the radar, one very slow swing (7.7 m/s) and no full swing. The other speeds are 9.3 m/s to 14.4 m/s. Out of this range the time model is an extrapolation.
 - **The value is not the club speed at the impact.** In the recordings the radar speed increases to 10 m/s to 15 m/s (in `neg_7` only to 8.4 m/s or less, measured by the review) and then decreases before the impact, although the bench measured balls of up to 25 m/s to 29 m/s (rough values, #286). A probable cause is the angle between the path of the club and the line of sight of the radar. This was not measured. Thus the radar speed must not go directly into the table of 10.1: it would select a step that is too slow. A relation between the two speeds is necessary first.
-- The noise floor and the detection of v1 must come from the same blocks. Since firmware 0.11.0, `radar_v1_power()` gives `P` of the last block of v1. A function that gives `F` does not exist at this time.
+- **The relation of firmware 0.13.0 is a rough first value: club speed at the impact = 1.7 x radar speed** (`RADAR_CLUB_RATIO`). It comes from rough numbers, not from a measurement: 13 m/s on the radar for the normal swings, balls of 25 m/s to 29 m/s, and a ball speed of 1.2 to 1.3 times the club speed (an assumption for a wedge). This gives 19 m/s to 24 m/s for the club, or 1.5 to 1.9 times the radar speed. With 1.7, the 19 hits of 10.2 (7.7 m/s to 14.4 m/s) all select the middle row of the table. The limits of the rows are then 7.1 m/s and 14.7 m/s on the radar, so the hit with 14.4 m/s is near a limit. Only the table uses the factor. The time to the impact uses the radar speed, because the model of 10.1 was made with it.
+- **Fast swings.** The model gives no valid time above 29.4 m/s on the radar (less than 30 ms). The firmware then uses the settings. The impact of such a swing can come before the speed is known.
+- The noise floor and the detection of v1 must come from the same blocks. Since firmware 0.11.0, `radar_v1_power()` gives `P` of the last block of v1. Since firmware 0.13.0, `radar_v1_floor()` gives `F`.
 - A flash in the window blanks its blocks. Thus the first club flash must come 30 ms or more after the detection, or the value has fewer blocks. In the recordings the first flash was after the window for the detection of the first column.
-- Nobody ran this code on a controller, and its time there is not measured.
+- Nobody ran this code on a controller, and its time there is not measured. This also applies to firmware 0.13.0 with `club_auto` 1.

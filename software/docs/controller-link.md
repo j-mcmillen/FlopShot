@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7 and 8
+# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7, 8 and 9
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13) and controller firmware 0.13.0 (protocol version 9, sections 2 to 14).
 
 ## 1. About this document
 
@@ -1286,6 +1286,79 @@ This is a decision of the build agent. The owner has not confirmed it.
 - On the bench, the club flashes of 7 shots caused no false edge of the microphone (firmware README, section "Bench test of the club flashes"). A false edge starts the ball flashes too early. It is not known if the ball flashes cause a false edge: after a predicted start, such an edge would be in `mic_us`.
 - The predicted ball flashes did not run on a board.
 - The time from the edge to the first ball flash is not measured.
-- The defaults of the period, the delay and the predicted time are first values. The measured times to the edge are 47 ms to 106 ms, so one predicted time is not correct for each swing. The times do not follow the speed of the club (part C2 of issue #504).
+- The defaults of the period, the delay and the predicted time are first values. The measured times to the edge are 47 ms to 106 ms, so one predicted time is not correct for each swing. The times do not follow the speed of the club. With `club_auto` 1 (version 9, section 14) they do.
 - The simulated controller has the club flashes (`fw` `"0.12.0-sim"`). With them, its microphone edge comes 60 ms after the radar detection. A test can change this time, or make a shot with no edge (attribute `club_mic_delay_us` of the simulator).
 - The app ignores the radar data from each club flash to 1.5 ms after it. The club speed needs 2 ms of free data, so club flashes less than approximately 3.5 ms apart leave no data between them. The replay tool of the detectors uses blocks of 5 ms: with club flashes 5 ms apart or less, each block during the club flashes is blanked.
+
+## 14. Protocol version 9
+
+**Status: implemented in firmware 0.13.0. Nobody ran it on hardware.** Issue #286 (part C2 of issue #504) is the source. The host tests of the pure functions pass.
+
+The radar measures the speed of the club after the detection, and the firmware uses it to set the times of the flashes of the shot. Version 9 keeps everything of version 8. The changes are:
+
+- `hello`: `fw` `"0.13.0"`, `proto` `9`.
+- One setting, `club_auto` (section 14.1). With its default 0, a shot is the same as a shot of version 8, but the record has the two new fields.
+- Two fields at the end of the `shot` record (section 14.3).
+
+No command is new. The strobe rules do not change.
+
+### 14.1 The setting club_auto
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `club_auto` | 0 | 0 or 1 | - | 1: in a shot that the radar started with detector v1 (`radar_detector` 1), the club speed gives the times of the flashes. 0: the settings give all the times. |
+
+- It changes only in IDLE, with the same refusal and the same wait as the club flash settings (section 13.1). It applies from the next arm.
+- With `radar_detector` 0, `club_auto` has no effect.
+- The answer to `set club_auto`, `set club_flash_count` and `set mic_wait_ms` has one more line if `club_auto` is 1 with detector v1 and `mic_wait_ms` is less than 140: `Warning: mic_wait_ms is less than 140. With club_auto 1, the impact of a slow swing can come later than mic_wait_ms, and the shot then has no ball flash.` The `set` is accepted. The slowest speed that the radar can give (5.24 m/s) has its predicted impact 136 ms after the detection.
+
+### 14.2 The sequence of the shot
+
+The rules of section 13.1 apply, with these changes:
+
+1. The measurement uses the radar data from 10 ms to 30 ms after the detection. The speed is known approximately 31 ms after the detection (30 ms and the time of the detector, calculated from the measured step time of 0.6 ms to 1.0 ms). **No club flash comes before it.** A shorter `club_delay_us` or `ball_predict_us` applies only from this time.
+2. **A microphone edge before the speed is known** starts the ball flashes immediately, with `flash_count` and `flash_period_us`. The shot has no club flash, and the two new fields are `null`.
+3. When the speed is known, the firmware calculates the predicted time of the impact: 7 ms + 676 / speed (m/s) ms after the detection ([radar test bench](radar-detector-bench.md), section 10). It is valid from 30 ms to 180 ms.
+4. A table gives the periods. Its input is 1.7 x the speed of the radar, because the club is faster at the impact than the radar speed. **The factor 1.7 is a rough first value, not a measurement** (radar test bench, section 10.4).
+
+| 1.7 x radar speed | Radar speed | Ball flashes | Period of the club flashes |
+| --- | --- | --- | --- |
+| less than 12 m/s | less than 7.1 m/s | 8, 8500 us apart | 5000 us |
+| 12 m/s to less than 25 m/s | 7.1 m/s to less than 14.7 m/s | 7, 4400 us apart | 3500 us |
+| 25 m/s or more | 14.7 m/s or more | 8, 1750 us apart | 1750 us |
+
+5. `flash_count` is the largest number of ball flashes: the table can give fewer, never more. `club_flash_count` is the largest number of club flashes, and `flash_width_us` is the width of all flashes. If a row does not obey the rules R3 and R4 with these settings, step 9 applies.
+6. The last club flash is planned one period before the predicted time: the first one comes `club_flash_count` periods before it. If that time is in the past, the club flashes start immediately, and only the flashes before the predicted time come.
+7. The first microphone edge still has priority: it stops the club flashes and starts the ball flashes, with the count and the period of the table.
+8. If no edge came until the predicted time, the ball flashes start then (`ball_start` `"predicted"`). The predicted time replaces the value of `ball_predict_us`, but `ball_predict_us` 0 still switches this start off. If the predicted time is later than `mic_wait_ms`, there is no predicted start.
+9. **No value.** If the radar gives no speed, or the speed has no valid predicted time (faster than 29.4 m/s on the radar), the settings `club_delay_us`, `club_flash_period_us`, `flash_count`, `flash_period_us` and `ball_predict_us` give all the times, as in version 8 but not before the speed is known. `impact_pred_us` is then `null`.
+10. If the radar gives no answer (for example after a stop of its clocks), the wait ends 40 ms after the detection, and step 9 applies.
+11. With `club_flash_count` 0 and `club_auto` 1, the shot has no club flash, but it still waits for the edge or the predicted time before the ball flashes.
+
+The strobe module examines its rules for each flash as before (R1 to R7 and R15).
+
+### 14.3 Records
+
+The `shot` record has two new fields after `ball_start`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `club_speed_mps` | m/s | The club speed that the radar measured, with 2 decimals. It is the speed along the line of sight, without the factor 1.7: not the club speed at the impact. `null`: no value, an edge or a `stop` before the speed was known, `club_auto` 0, detector v0, or a start from the microphone or `trig`. |
+| `impact_pred_us` | us | The predicted time of the impact, a time of the controller as `radar_us`. **A number tells that the club speed gave the times of the flashes. `null` tells that the settings gave them.** |
+
+- `flash` has the count and the period of the ball flashes that the firmware used: with a number in `impact_pred_us`, the values of the table. `settings` always has the settings.
+- The period of the club flashes is not a field. `club_flash_us` has the times.
+- A list for `club_speed_mps` and `impact_pred_us`: a number and a number (the speed gave the times), a number and `null` (the speed has no valid predicted time), `null` and `null` (no speed).
+- Worst line with the line end (host test): `shot` 4536 characters. The list `ignored` of the `dump` record keeps its maximum of 24 entries.
+
+### 14.4 Old firmware and old apps
+
+- An app that knows versions up to 8 refuses a controller with version 9 ([the compatibility table](compatibility.md)).
+- An app that knows version 9 accepts the older versions. The two fields are then `None`.
+
+### 14.5 Items that are open
+
+- Nobody ran `club_auto` on hardware. The time at which the speed is known on the controller is not measured.
+- The factor 1.7, the table and the model of the impact time are first values. The model comes from 19 short swings of one person (radar test bench, section 10.2).
+- The period of 8500 us needs 59.5 ms for 8 flashes. The app calculates its exposure rule from the settings (`flash_count` x `flash_period_us`). It does not know the values of the table.
+- The simulated controller does not measure a speed. Its attribute `club_speed_mps` gives it (12.7 m/s, or `None` for no value), and it is known 31 ms after the detection.
