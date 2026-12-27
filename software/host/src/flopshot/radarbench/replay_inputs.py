@@ -156,10 +156,13 @@ def _number(value: Any) -> float | None:
 
 
 def flash_blanks(controller_record: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
-    """The interval of each flash of a shot: from its start to 1.5 ms after its end."""
+    """The interval of each flash of a shot, also of each club flash (controller link 13), in the
+    order of the times: from its start to 1.5 ms after its end."""
     width = _number((controller_record.get(FLASH_KEY) or {}).get("width_us")) or 0.0
-    times = [_number(t) for t in controller_record.get("flash_us") or ()]
-    return tuple((t, t + width + BLANK_AFTER_FLASH_US) for t in times if t is not None)
+    keys = ("club_flash_us", "flash_us")
+    times = [_number(t) for key in keys for t in controller_record.get(key) or ()]
+    known = sorted(t for t in times if t is not None)
+    return tuple((t, t + width + BLANK_AFTER_FLASH_US) for t in known)
 
 
 def _shot_reference(record: ShotRecord) -> tuple[float | None, str]:

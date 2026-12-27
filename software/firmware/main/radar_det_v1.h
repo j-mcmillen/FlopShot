@@ -1,8 +1,10 @@
 /*
- * FlopShot radar: detector v1, a candidate (issue #413). Pure code: no hardware access, no allocation, no lock.
+ * FlopShot radar: detector v1 (issue #413). Pure code: no hardware access, no allocation, no lock.
  *
- * THE FIRMWARE DOES NOT USE v1. v0 stays the default. The defaults of v1 are FIRST VALUES from the model data of
- * the radar bench (software/docs/radar-detector-bench.md). They are not from real swings.
+ * The firmware uses v1 since 0.11.0 (setting radar_detector, default 1). The defaults of v1 are FIRST VALUES from the
+ * model data of the radar bench (software/docs/radar-detector-bench.md, section 8.4 has the first real swings).
+ * THE DEFAULT OF direction IS DIFFERENT IN THE FIRMWARE. The descriptor has 1, the sign of the model data. The
+ * setting radar_direction has -1: on the rev N board a club that comes nearer gives a negative frequency of Q + jI.
  *
  * v1 finds a fast reflector that comes nearer to the radar. It does not know the time to the impact.
  *
@@ -47,3 +49,9 @@ extern const radar_detector_t radar_detector_v1;
 /* Step 2, also for the tests: the FFT of re + j im, in place, with the forward sign exp(-j 2 pi k n / 256).
  * The state gives the tables; reset() makes them. */
 void radar_v1_fft(const radar_det_state_t *s, float *re, float *im);
+
+/* The power P[k] of each of the V1_FFT_N bins (step 2) of the last block that was not blanked, all 0 after reset().
+ * Bin k is k x V1_BIN_HZ; the bins above V1_FFT_N / 2 are the negative frequencies (k - V1_FFT_N) x V1_BIN_HZ. The
+ * pointer is into the state: read it in the task that calls step(), before the next step. A blanked block does not
+ * change it: the caller knows from its own 'blanked' that the values are old. */
+const float *radar_v1_power(const radar_det_state_t *s);

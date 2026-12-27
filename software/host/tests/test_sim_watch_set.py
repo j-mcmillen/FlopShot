@@ -60,6 +60,28 @@ def test_a_watch_set_is_refused_while_armed_and_after_the_longest_wait(
     assert acks[0].text == acks[2].text == cfg.WATCH_IDLE_ONLY
 
 
+def test_the_radar_detector_settings_change_only_in_idle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Firmware 0.11.0 (issue #413): the same rule and the same wait, with their own text."""
+    ctl, items = _controller(0.5)
+    ctl.handle_line("@1 set radar_direction 1")  # armed: refused at once
+    ctl.handle_line("@2 set radar_threshold 7")  # not one of them: at any time
+    ctl.handle_line("@3 stop")
+    monkeypatch.setattr("flopshot.sim.controller.SET_IDLE_WAIT_S", 0.02)
+    ctl.handle_line("@4 set radar_detector 0")  # not IDLE after the longest wait
+    acks = [i for i in items if isinstance(i, Ack)]
+    assert [(a.req, a.ok) for a in acks] == [(1, False), (2, True), (3, True), (4, False)]
+    assert acks[0].text == acks[3].text == cfg.RADAR_IDLE_ONLY
+    assert ctl.settings["radar_direction"] == -1 and ctl.settings["radar_detector"] == 1
+    ctl.seq = "idle"
+    for k, (text, ok) in enumerate(
+        [("-1", True), ("0", True), ("1", True), ("-2", False), ("2", False), ("--1", False)], 5
+    ):
+        ctl.handle_line(f"@{k} set radar_direction {text}")
+        ack = items[-1]
+        assert isinstance(ack, Ack) and (ack.req, ack.ok) == (k, ok)
+    assert ctl.settings["radar_direction"] == 1
+
+
 def _disarm_in_a_shot(ctl: SimController, cause: str) -> None:
     ctl.handle_line("@1 trig")
     time.sleep(0.03)

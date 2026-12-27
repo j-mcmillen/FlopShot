@@ -43,8 +43,9 @@ frames         F ``controller_record_lost``; ``check:`` ``frame_a``, ``frame_b``
                ``detector_file`` of a missed-shot record: the record names the file, but the
                file is not in the record folder now.
 exposure       F ``check:flashes_in_exposure``; ``dark_frame:<camera>`` and
-               ``white_frame:<camera>`` (below). N if the controller record is lost or the check
-               is missing.
+               ``white_frame:<camera>`` (below). N if the controller record is lost, if the check
+               is missing, or if the controller did not know the exposures (``camera_sync``
+               ``delay`` with firmware 0.12.0 or later).
 ball_found     F ``label:bad_capture``, ``check:ball_seen_a``, ``check:ball_seen_b``,
                ``ball_images:<camera>``, ``flag:ball_not_found``. N for a camera without a frame.
 association    F ``flag:few_ball_images`` when the flash numbers are not certain and the values
@@ -149,7 +150,7 @@ import numpy as np
 from flopshot.analysis.result import NO_VALUE_ERROR
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.core.ballfind import find_balls
-from flopshot.core.checks import check_detection_before_impact, is_real_shot
+from flopshot.core.checks import check_detection_before_impact, exposure_not_examined, is_real_shot
 from flopshot.core.config import MIC_DISTANCE_M
 from flopshot.core.counts import SessionCounter
 from flopshot.dataset.comparison import _best, shot_row, sound_delay_us
@@ -721,6 +722,12 @@ class _ShotJudge(_Judge):
     def exposure(self) -> None:
         if self.lost:
             text = "The controller record is lost: it is not known if the flashes were in time."
+            self.not_known((m.EXPOSURE,), text)
+        elif exposure_not_examined(self.record.controller_record):
+            text = (
+                "It is not known if the flashes were in the exposure: with camera_sync delay the "
+                "controller does not know the exposures."
+            )
             self.not_known((m.EXPOSURE,), text)
         self.check(m.EXPOSURE, "flashes_in_exposure", _WARNING if self.lost else _FAIL)
         self.passed[m.EXPOSURE] = "The flashes were in the exposure of the two cameras."

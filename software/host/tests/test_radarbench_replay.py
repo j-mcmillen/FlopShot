@@ -500,3 +500,6 @@ def test_the_blank_intervals_of_the_flashes() -> None:
     record = {"flash_us": [1000, 9000], "flash": {"width_us": 12}}
     assert flash_blanks(record) == ((1000, 2512), (9000, 10512))
     assert flash_blanks({"flash_us": None, "flash": None}) == ()
+    # Protocol 8: the club flashes come before the ball flashes (controller link 13).
+    record["club_flash_us"] = [100, 500]
+    assert flash_blanks(record) == ((100, 1612), (500, 2012), (1000, 2512), (9000, 10512))

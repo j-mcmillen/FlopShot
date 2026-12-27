@@ -11,6 +11,7 @@ import pytest
 from flopshot.core.core import setting_ranges
 from flopshot.core.settings_rules import (
     CAL_RULE,
+    CLUB_RULE,
     NO_RANGE_TEXT,
     NOT_KNOWN_TEXT,
     is_number,
@@ -105,6 +106,21 @@ def test_a_value_out_of_its_range_stops_its_complete_group() -> None:
     assert "watch_hz: 1000 is out of the range" in plan.problems["watch_flash_div"]
 
 
+def test_the_speed_band_of_the_radar_detector() -> None:
+    """Issue #413: a band of less than 200 Hz does not go. A new band above or below the present
+    one goes in the order that the firmware accepts at each step."""
+    present = cfg.default_settings()
+    plan = plan_settings(present, RANGES, {"radar_min_hz": 1600, "radar_max_hz": 1799})
+    assert plan.send == {} and all(cfg.BAD_BAND in text for text in plan.problems.values())
+    assert set(plan.problems) == {"radar_min_hz", "radar_max_hz"}
+    low = {"radar_min_hz": 200, "radar_max_hz": 1000}
+    assert plan_settings(present, RANGES, low).send == low
+    assert next_setting(present, {"radar_max_hz": 1000, "radar_min_hz": 200}) == "radar_min_hz"
+    high = {"radar_min_hz": 5000, "radar_max_hz": 5200}
+    assert next_setting({**present, **low}, high) == "radar_max_hz"
+    assert plan_settings(present, RANGES, {"radar_direction": 1}).send == {"radar_direction": 1}
+
+
 #: Count, width and period of the calibration flashes at each limit of the firmware
 #: (``strobe_check_sequence`` in strobe_logic.c), and the refusal, or "" if they are permitted.
 CAL_LIMITS: list[tuple[int, int, int, str]] = [
@@ -171,14 +187,20 @@ def test_the_order_has_no_step_that_the_firmware_refuses() -> None:
             values["cal_flash_count"] = rng.choice([1, 2, 6, 16, rng.randint(1, 16)])
             values["cal_flash_width_us"] = rng.choice([1, 40, rng.randint(1, 40)])
             values["cal_flash_period_us"] = rng.choice([401, 440, 33_333, 99_960, 100_000])
+            values["club_flash_count"] = rng.choice([0, 1, 6, 16])
+            values["club_flash_period_us"] = rng.choice([421, 460, 33_330, 99_960, 100_000])
             values["watch_hz"] = rng.choice([0, 9, 19, 20])
             values["watch_flash_div"] = rng.choice([0, 1, 2, 3])
+            values["radar_min_hz"] = rng.choice([200, 800, 1500, 5000])
+            values["radar_max_hz"] = rng.choice([1000, 1700, 5200, 23_800])
             try:
                 cfg.check_flash_pattern(
                     values["flash_count"], values["flash_width_us"], values["flash_period_us"]
                 )
                 cfg.check_flash_pattern(*(values[n] for n in CAL_RULE))
+                cfg.check_club_pattern(*(values[n] for n in CLUB_RULE))
                 cfg.check_watch_rate(values["watch_hz"], values["watch_flash_div"])
+                cfg.check_radar_band(values["radar_min_hz"], values["radar_max_hz"])
             except ValueError:
                 continue
             return values

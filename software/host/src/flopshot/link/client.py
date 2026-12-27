@@ -67,6 +67,23 @@ SLOW_ACK_S = SLOW_WORK_S + FAST_ACK_S
 WATCH_SETTINGS = frozenset(
     {"watch_hz", "watch_flash_div", "watch_flash_width_us", "ball_gate", "ball_hold_s"}
 )
+#: Firmware 0.11.0 (section 12.4): the settings of the radar detector have the same wait.
+RADAR_DETECTOR_SETTINGS = frozenset(
+    {
+        "radar_detector",
+        "radar_min_hz",
+        "radar_max_hz",
+        "radar_dir_ratio",
+        "radar_direction",
+        "radar_track_hz",
+    }
+)
+#: Firmware 0.12.0 (section 13.1): the club flash settings have the same wait.
+CLUB_SETTINGS = frozenset(
+    {"club_flash_count", "club_flash_period_us", "club_delay_us", "ball_predict_us"}
+)
+#: The settings that change only in IDLE.
+IDLE_SETTINGS = WATCH_SETTINGS | RADAR_DETECTOR_SETTINGS | CLUB_SETTINGS
 WATCH_SET_ACK_S = 2.5 + FAST_ACK_S
 #: Our margin on top of the document values. It covers the USB polling, the scheduler of the
 #: computer and the reader thread. First value.
@@ -111,7 +128,7 @@ def ack_timeout(command: str, margin_s: float = TIMEOUT_MARGIN_S) -> float:
         return ARM_STOP_TIMEOUT_S
     if two == GATE_OPEN_COMMAND:
         longest = GATE_OPEN_ACK_S
-    elif first == "set" and words[1:2] and words[1] in WATCH_SETTINGS:
+    elif first == "set" and words[1:2] and words[1] in IDLE_SETTINGS:
         longest = WATCH_SET_ACK_S
     elif first in SLOW_COMMANDS or two in SLOW_COMMANDS:
         longest = SLOW_ACK_S

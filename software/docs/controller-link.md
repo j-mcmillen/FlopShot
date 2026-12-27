@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6 and 7
+# FlopShot controller link, protocol versions 1, 2, 3, 4, 5, 6, 7 and 8
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0 (protocol version 7, sections 2 to 12).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8), controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1), controller firmware 0.7.0 (protocol version 5, sections 2 to 10), controller firmware 0.8.0 (protocol version 6, sections 2 to 11) and controller firmware 0.9.0, 0.10.0 and 0.11.0 (protocol version 7, sections 2 to 12; 0.10.0 changes no record and no command; section 12.4 gives the changes of 0.11.0) and controller firmware 0.12.0 (protocol version 8, sections 2 to 13).
 
 ## 1. About this document
 
@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 
 **The link check ran on hardware on 12 December 2026**, with firmware 0.6.0 (protocol 4) on the controller board alone (no timing and strobe board), on Windows: the `hello` record, 50 `clock` requests, `get`, a dump of 10 s and a `stop` during the dump were correct ([firmware README](../firmware/README.md), section "First run on hardware"). Nobody has run the other records on hardware: `state`, `shot`, `radar` of a shot, `shot_end`, `fault` and the records of sections 8, 9 and 11. The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0 has. Version 7 keeps all records, fields and commands of version 6.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 and 0.6.1 have. Version 4 keeps all records, fields and commands of version 3. Section 10 gives the change of version 5, which firmware 0.7.0 has. Version 5 keeps all records, fields and commands of version 4 and adds one form of the command `ready`. Section 11 gives the changes of version 6, which firmware 0.8.0 has. Version 6 keeps all records, fields and commands of version 5. Section 12 gives the change of version 7, which firmware 0.9.0 and 0.10.0 have. Version 7 keeps all records, fields and commands of version 6.
 
 ## 2. Connection
 
@@ -20,7 +20,7 @@ Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the ch
 - A machine record is one line. The line starts with `@`. One JSON object follows the `@`.
 - Console text for persons never starts with `@`.
 - The firmware sends an empty line before each record. Thus the `@` is at the start of a line also after a console prompt. Ignore empty lines.
-- Each line has less than 4000 characters.
+- Each line has less than 4000 characters. From protocol version 8: less than 5000 characters (section 13.2).
 - Ignore all lines that do not start with `@`.
 - Ignore a line that is not a correct JSON object. The port can lose characters if the computer does not read the data quickly. The firmware does not repeat a record.
 - Ignore the fields that you do not know. A later version can add fields.
@@ -100,7 +100,7 @@ Firmware 0.3.0 sent "(the arm time ended, or a disarm or a fault occurred)" in t
 | `mic_us` | us | First falling edge of the microphone trigger (GPIO18). `null` if none. The sound delay is not subtracted. |
 | `camera_us` | us | Camera trigger. The time immediately before the two trigger pins go high. |
 | `shutter_a`, `shutter_b` | - | The shutter signal of camera A (GPIO15) and camera B (GPIO16). See the table below. |
-| `flash_us` | us | Start of each flash. Empty if the firmware gave no flash. |
+| `flash_us` | us | Start of each flash. Empty if the firmware gave no flash. Version 8: the ball flashes only, not the club flashes (section 13.2). |
 | `flash_error` | - | Why the firmware gave no flash, in words. `null` if the flashes occurred. |
 | `flash` | - | The flash settings of this shot: `count` (the number of flashes for each camera trigger), `width_us` (us), `period_us` (us, start to start), `delay_us` (us, from "both shutters open" to the first flash) |
 | `camera_sync` | - | `"strobe"`: the firmware waited for the shutter signals. `"delay"`: the firmware waited `camera_delay_us` after the camera trigger. |
@@ -127,7 +127,7 @@ Fields of `flags`:
 
 | Field | Meaning |
 | --- | --- |
-| `flashes_in_exposure` | `true` if each flash was between the open edge and the close edge of the two cameras |
+| `flashes_in_exposure` | `true` if each flash was between the open edge and the close edge of the two cameras. Version 8: `null` with `camera_sync` `"delay"` (section 13.3). |
 | `shutter_timeout` | `true` if the two shutters did not open within `shutter_timeout_us` (`camera_sync` `"strobe"` only). The firmware then gives no flash. |
 | `shutter_a_seen`, `shutter_b_seen` | `true` if the firmware saw the open edge of that camera |
 | `mic_seen` | `true` if the firmware has a microphone time for this shot |
@@ -353,7 +353,7 @@ Rule R5 of the firmware README and section 4 of [the hardware interface document
 ### 7.5 Longer radar history and trigger history
 
 - The radar ring buffer keeps 16 s of data (version 1: 3 s). This is 3200 blocks of 5 ms, approximately 6.2 MB of the 8 MB PSRAM. With the two window buffers (0.6 MB), the PSRAM use is approximately 6.8 MB.
-- The firmware keeps the detector value of each 5 ms block for the same 16 s. The detector value is the block power divided by the noise floor. This is the value that the firmware compares with `radar_threshold`.
+- The firmware keeps the detector value of each 5 ms block for the same 16 s. The detector value is the block power divided by the noise floor. This is the value that the firmware compares with `radar_threshold`. Firmware 0.11.0: the value is the value of the selected detector (section 12.4).
 - The firmware keeps the times of the last 64 microphone events. A microphone event is a falling edge on GPIO18. After each event, the firmware ignores the pin for 20 ms (first value). Then it listens again. Thus one impact gives one event, and the interrupt stays off for most of the time. The firmware records the events also when the sequencer is in IDLE. It does not record the edges during the blanking time of the flashes. Firmware 0.6.0 records a mark for some of these edges (section 9.3).
 - The firmware keeps the times of the last 64 triggers that it ignored (during a shot or during the lock-out), with the source (`radar` or `mic`).
 
@@ -463,7 +463,7 @@ Settings for more than one frame (plan for a test, shot record format, section 5
 | `frame_period_us` | 10000 (first value) | 5000 to 100000 | us | From one camera trigger to the next. It must be more than the minimum frame time of the camera. |
 | `flash_offsets_us` | empty | - | us | Optional list, for example `0,1200,3000`: the start of each flash after the first flash, in place of `flash_period_us`. Different intervals show the sequence of the images. |
 
-The strobe rules of version 1 apply to all the flashes of one shot together: a maximum of 16 flashes, a maximum of 500 ms from the first flash to the last flash, and 400 us or more from the end of one flash to the start of the next.
+The strobe rules apply to each flash sequence: a maximum of 16 flashes, a maximum of 500 ms from the first flash to the last flash, and 400 us or more from the end of one flash to the start of the next. From firmware 0.10.0, the flashes of all the sequences together are also 32 or less in each interval of 500 ms (rule R15, [the firmware README](../firmware/README.md), section "Strobe rules in the firmware"). Thus a shot can have two sequences: 16 flashes for the club and 16 flashes for the ball.
 
 **CAUTION: MORE FLASHES FOR EACH SHOT GIVE MORE INFRARED RADIATION. BEFORE THE FIRST USE OF MORE THAN ONE FRAME, DO THE EXPOSURE CALCULATION OF [THE SAFETY DOCUMENT](../../docs/safety.md) AGAIN FOR THE NEW FLASH PATTERN.**
 
@@ -538,7 +538,7 @@ History (section 7.5):
 
 - The firmware records no microphone events in the first 5 s after start-up.
 - The list of ignored triggers does not have the command `trig`. The firmware counts an ignored `trig` in `ignored_triggers` only.
-- The detector value of a 5 ms block is 0 until the noise floor exists (the first block after the start or a restart of the radar clocks).
+- The detector value of a 5 ms block is 0 until the noise floor exists (the first block after the start or a restart of the radar clocks). Firmware 0.11.0 with detector v1: the first 20 blocks that the firmware does not ignore (section 12.4).
 
 Dump (section 7.6):
 
@@ -632,7 +632,7 @@ The new function of the strobe module is `const char *strobe_watch_flash(uint32_
 | `ball absent` | Anywhere | Closes the gate if it is open. Then the watch frames start again, and a `state` record follows. `ok` `true` also if the gate was already closed. |
 | `ball` | Anywhere | Shows the gate, the watch frames and the counts |
 
-`status` also shows the gate and the watch counts.
+`status` also shows the gate and the watch counts. Firmware 0.10.0: also the shot flashes of the last 500 ms (rule R15 of the strobe, [the firmware README](../firmware/README.md)).
 
 ### 8.5 Records
 
@@ -1163,3 +1163,129 @@ Examples:
 
 - Nobody saw the two fields on a board. The firmware README has the bench test (section "Bench test of protocol version 7").
 - A check that finds a disconnected radar, microphone or camera at the start does not exist.
+
+### 12.4 Firmware 0.11.0: the settings of the club detector
+
+**Status: implemented in firmware 0.11.0, not run on hardware.** Issue #413 is the source. CI builds it with ESP-IDF 5.5.6 with no compiler warnings, and the host tests pass. Detector v1 with fixed parameters ran on a board in a bench build ([the test bench document](radar-detector-bench.md), section 8.4).
+
+Firmware 0.11.0 keeps protocol version 7: `hello` has `fw` `"0.11.0"` and `proto` `7`. It adds six settings, as firmware 0.6.1 added a setting to version 4 (section 9.5). No record, no field outside `settings` and `ranges`, and no command is new. An app that knows version 7 reads the names and the ranges from the answer to `get`. A new protocol version would make such an app refuse the controller, with no advantage.
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `radar_detector` | 1 | 0 or 1 | - | The club detector: 0: v0 (block power). 1: v1 (speed band and direction). |
+| `radar_min_hz` | 1500 | 200 to 5000 | Hz | v1: low limit of the speed band. 161 Hz is 1 m/s. |
+| `radar_max_hz` | 10000 | 1000 to 23800 | Hz | v1: high limit of the speed band |
+| `radar_dir_ratio` | 2.0 | 0.0 to 100.0 | - | v1: the minimum of the approaching power divided by the receding power |
+| `radar_direction` | -1 | -1 to 1 | - | v1: the sign of the frequency of a club that comes nearer. 0: the two sides. |
+| `radar_track_hz` | 0 | 0 to 10000 | Hz | v1: the largest step of the peak between two consecutive blocks. 0: off. |
+
+- `radar_direction` is the first setting with a negative value. The value and the low limit in `ranges` are JSON integers with a `-`. `set` accepts one `-` before the digits, and no `+`.
+- The six settings change only while the sequencer is IDLE and the strobe is disarmed. The text of the refusal is `change the radar detector settings while the strobe is disarmed.` After `stop`, a `set` waits up to 2.5 s for IDLE, as for the watch settings (section 8.1). Thus the `ack` can be late by the same time.
+- `radar_max_hz` must be `radar_min_hz` plus 200 Hz or more. The firmware examines the rule at each `set` with the current value of the other setting: the sequence of the two commands is important.
+- A changed value that the selected detector uses starts the detector again. A `set` to the present value, or a change of a setting of v1 while `radar_detector` is 0, does not. v1 gives no detection for the first 20 blocks (100 ms) after a start.
+- Known limit: with the default settings, a radar start gives no images of the ball, and usually no microphone time. The flashes come immediately after the detection and end after approximately 12.5 ms, and the firmware waits only 50 ms (`mic_wait_ms`) for the microphone. The measured times from the detection to the first microphone edge are 47 ms to 106 ms (issue #413). The edge then comes during the shot or its lock-out, so the microphone cannot start a second shot. Until issue #504 is done, use the microphone start (`radar_enable` 0), or set `camera_delay_us` (it applies only with `camera_sync` `delay`), the `flash_...` settings and `mic_wait_ms` for a radar start.
+- Known limit: the first 20 blocks (100 ms) that the firmware does not ignore after a start of v1 make its noise floor, with no check of their power. A strong movement in this time makes v1 insensitive: in a computer test, the first detection came 1 s to 6 s later. A changed setting of the detector, `radar restart` and the end of the 5 s after the start of the radar clocks can cause this. Do not move in front of the radar at these times.
+- `radar_threshold` and `radar_blocks` apply to the two detectors, and they change at any time as before.
+- The values of `shot_det` and `dump_det` are the values of the selected detector. A block that the firmware ignores (a flash, the first 5 s after the start-up) has the value 0. Before 0.11.0 it had the value of v0.
+- The `settings` objects have the six settings at the end. The list `ignored` of the `dump` record has a maximum of 24 entries (0.8.0 to 0.10.0: 28), so that the line has less than 4000 characters.
+- Worst lines with the line end (host test): `dump` 3968 characters, `shot` 3726, `ack` of `get` 1945.
+- The simulated controller has the six settings (`fw` `"0.11.0-sim"`). It keeps the values only: its detector values and its shots do not depend on them.
+- The command `radar` shows the step time of the detector. [The firmware README](../firmware/README.md), section "The club detector", has the first measurement.
+
+## 13. Protocol version 8
+
+**Status: implemented in firmware 0.12.0.** Issue #504 is the source. The owner decided on 27 December 2026 that a shot has club flashes and ball flashes, and that a shot with no sound gets predicted ball flashes. The host tests of the pure functions pass. The club flashes ran on a rev N board on 27 December 2026 with no sound ([the firmware README](../firmware/README.md), section "Bench test of the club flashes"). The start of the ball flashes from a microphone edge and the predicted ball flashes did not run on hardware.
+
+On the bench, the radar detection came 47 ms to 106 ms before the first microphone edge. Version 8 uses this time: the radar detection starts flashes that show the club, and the microphone edge (the impact) starts the flashes that show the ball. If no edge comes, the ball flashes start at a predicted time.
+
+Version 8 keeps everything of version 7 and of section 12.4. The changes are:
+
+- `hello`: `fw` `"0.12.0"`, `proto` `8`.
+- Four settings (section 13.1).
+- Three fields at the end of the `shot` record (section 13.2). The `flash` fields and `frame_flash_us` do not change.
+- `flashes_in_exposure` can be `null` in the `shot` record and in the `calframe` record (section 13.3).
+- A line has less than 5000 characters (before: 4000).
+
+No command is new. The strobe rules do not change.
+
+### 13.1 The club flashes
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `club_flash_count` | 0 | 0 to 16 | - | The largest number of club flashes. 0: no club flash. The shot is then the same as a shot of version 7. |
+| `club_flash_period_us` | 5000 (first value) | 421 to 100000 | us | The time between two club flashes, start to start |
+| `club_delay_us` | 30000 (first value) | 0 to 200000 | us | The time from the radar detection to the first club flash |
+| `ball_predict_us` | 62000 (first value) | 0 to 500000 | us | The time from the radar detection to the ball flashes if no microphone edge came. 0: off. The default is the median of the measured times to the edge. |
+
+- The width of a club flash is `flash_width_us`. A separate width does not exist.
+- The rules of `flash_period_us` apply to the club flashes with `flash_width_us`: the period is the width plus 420 us or more (R3 and a margin of 20 us: the firmware cannot give a shorter period), and (count - 1) x period + width is 500000 us or less. The firmware examines them at each `set` of one of these settings, also of `flash_width_us`, and also with `club_flash_count` 0.
+- The four settings change only while the sequencer is IDLE and the strobe is disarmed. The text of the refusal is `change the club flash settings while the strobe is disarmed.` After `stop`, a `set` waits up to 2.5 s for IDLE, as for the watch settings (section 8.1). A changed value applies from the next arm.
+
+The sequence of a shot with club flashes:
+
+1. Only a shot that the radar started has club flashes. A shot that the microphone or `trig` started does not change.
+2. The first club flash comes `club_delay_us` after `radar_us`. With `camera_sync` `strobe` it does not come before the two shutters are open plus `flash_delay_us`. If the shutters do not open, the shot has no flash, as before.
+3. Each next club flash comes on the schedule of `club_flash_period_us` from the planned time of the first one. A late flash does not move the schedule. No club flash starts later than `mic_wait_ms` after `radar_us`.
+4. Each club flash is one flash sequence with one flash. The strobe module examines all its rules for each of them (R1 to R7, and R15: 32 shot flashes or less in 500 ms). 16 club flashes and 16 ball flashes obey R15.
+5. The first microphone edge stops the club flashes, also if not all of them occurred. The ball flashes (`flash_count`, `flash_width_us`, `flash_period_us`) start immediately, but not less than 420 us after the end of the last club flash (R3 and a margin of 20 us). `camera_delay_us` has no effect on this shot.
+6. If no edge came until `ball_predict_us` after `radar_us`, the club flashes stop and the ball flashes start at that time, with the same gap of 420 us after the last club flash. No club flash starts at or after the predicted time. An edge at the predicted time counts as an edge. A later edge does not change the flashes. If it comes until `mic_wait_ms` after `radar_us`, its time is in `mic_us` and `mic_seen` is `true`: the shot waits for it until then. With `camera_sync` `strobe`, the ball flashes do not come before the time of step 2.
+7. If `ball_predict_us` is 0, or later than `mic_wait_ms`, step 6 does not apply. If no edge then comes until `mic_wait_ms` after `radar_us`, the shot has no ball flash. An edge at a later time does not count for this shot.
+8. If the strobe module refuses a club flash, no more club flashes come. The microphone edge or the predicted time still starts the ball flashes, and the strobe module decides again.
+9. `stop` ends the shot: no more flashes.
+
+With `mic_enable` 0, no edge can come. The predicted ball flashes then come in each shot with club flashes. If step 6 does not apply, the shot ends after the last club flash with no ball flash.
+
+Set `mic_wait_ms` before you use the club flashes. Its default (50 ms) is shorter than most of the measured times to the impact. 150 ms contains all of them. With the default, the predicted time (62 ms) is later than `mic_wait_ms`, so the shot also has no predicted ball flashes. Set `radar_post_ms` to 200 ms, so that the radar window contains the impact.
+
+The answer to `set club_flash_count` and to `set mic_wait_ms` has one more line if `mic_wait_ms` ends before the end of the last club flash (`club_delay_us` + (count - 1) x `club_flash_period_us` + `flash_width_us`) and step 6 does not apply: `Warning: mic_wait_ms is shorter than the club flashes. With no microphone edge in this time, a shot has no ball flash.` The `set` is accepted (`ok` `true`). The other settings do not give this line. No line does not tell that the wait is long enough for the impact: 4 club flashes end 45 ms after the detection, before the default wait ends.
+
+Two limits:
+
+- R15 counts the club flashes and the ball flashes of all shots. With 16 + 16 flashes and a `lockout_ms` that is too short, the club flashes of the next shot can use the budget, and its ball flashes are refused. The two error fields tell it. In a model of 4 shots in sequence, all flashes came with `lockout_ms` 400 and 500. With 300, the shots 2 and 4 had no flash.
+- `camera_sync` `strobe` is permitted with club flashes, but it is not useful for cameras in the trigger mode: the camera trigger comes at the radar detection, and one exposure usually ends before the ball flashes. The club flashes are for cameras in the stream mode with `camera_sync` `delay`.
+
+With `mic_blank` 1, the firmware also ignores the microphone near each club flash (section 9.2). An impact in this time gives no edge, and the ball flashes then start at the predicted time. Use `mic_blank` 0 (the default).
+
+### 13.2 Records
+
+The `shot` record has three new fields after `mic_blanked`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `club_flash_us` | us | A list: the start of each club flash. Empty if there was none. The times have the same source as `flash_us`. |
+| `club_flash_error` | - | Why the strobe module refused a club flash, in words. `null` if it refused none. The flashes before the refusal are in `club_flash_us`. |
+| `ball_start` | - | What started the ball flashes of a shot with club flashes: `"mic"` (the microphone edge) or `"predicted"` (`ball_predict_us`). `null` if the shot has no ball flash, and in each shot without club flashes (`club_flash_count` 0, or a start from the microphone or `trig`). |
+
+With `ball_start` `"predicted"`, the impact is possibly before or after the ball flashes. `mic_us` is then `null` or later than the predicted time.
+
+
+- `flash_us`, `frame_flash_us` and `flash` are for the ball flashes only.
+- `flash_error` is for the ball flashes only. New texts: `No microphone edge came within mic_wait_ms. No ball flash was given.` and, with `mic_enable` 0, `mic_enable is 0, so no microphone edge can start the ball flashes. No ball flash was given.`
+- The firmware ignores the radar detection from the first flash of a group to 1.5 ms after the last one. Club flashes that are 20 ms apart or less are one group. Thus the detector values in `shot_det` are 0 for this time. The radar samples do not change.
+- Worst lines with the line end (host test): `shot` 4447 characters, `dump` 4088, `ack` of `get` 2183. The list `ignored` of the `dump` record keeps its maximum of 24 entries.
+
+### 13.3 The flag flashes_in_exposure
+
+With `camera_sync` `delay`, the firmware does not wait for the shutter signals. Cameras in the stream mode make their images without the camera trigger. Thus the firmware does not know which exposures belong to the shot, and `true` or `false` would have no meaning.
+
+- `camera_sync` `delay`: the flag is `null` in the `shot` record and in the `calframe` record. The edges in `shutter_a` and `shutter_b` stay in the record.
+- `camera_sync` `strobe`: no change. The flag is for the ball flashes only.
+- The app does not fail the check `flashes_in_exposure` for `null` with `camera_sync` `delay`. The text of the check tells that the app did not examine it. Before version 8, the firmware sent `false` for most of these shots, and each of them failed a necessary check. The triage report shows the step "exposure" as not known.
+- This also applies with `club_flash_count` 0, to the shots of the microphone and of `trig`, and to the calibration frames.
+- **A lost warning:** the session calibration of the app warns when the flag of a `calframe` record is `false` (flashes outside the exposure). With `camera_sync` `delay`, this warning never comes now. A real fault of cameras in the trigger mode with `delay` also does not fail the check any more.
+
+This is a decision of the build agent. The owner has not confirmed it.
+
+### 13.4 Old firmware and old apps
+
+- An app that knows versions up to 7 refuses a controller with version 8 ([the compatibility table](compatibility.md)).
+- An app that knows version 8 accepts the older versions. It then has no club flashes: `club_flash_us` is an empty list and `ball_start` is `None`.
+
+### 13.5 Items that are open
+
+- On the bench, the club flashes of 7 shots caused no false edge of the microphone (firmware README, section "Bench test of the club flashes"). A false edge starts the ball flashes too early. It is not known if the ball flashes cause a false edge: after a predicted start, such an edge would be in `mic_us`.
+- The predicted ball flashes did not run on a board.
+- The time from the edge to the first ball flash is not measured.
+- The defaults of the period, the delay and the predicted time are first values. The measured times to the edge are 47 ms to 106 ms, so one predicted time is not correct for each swing. The times do not follow the speed of the club (part C2 of issue #504).
+- The simulated controller has the club flashes (`fw` `"0.12.0-sim"`). With them, its microphone edge comes 60 ms after the radar detection. A test can change this time, or make a shot with no edge (attribute `club_mic_delay_us` of the simulator).
+- The app ignores the radar data from each club flash to 1.5 ms after it. The club speed needs 2 ms of free data, so club flashes less than approximately 3.5 ms apart leave no data between them. The replay tool of the detectors uses blocks of 5 ms: with club flashes 5 ms apart or less, each block during the club flashes is blanked.

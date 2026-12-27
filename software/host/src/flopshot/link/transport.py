@@ -23,7 +23,7 @@ from abc import ABC, abstractmethod
 import serial
 
 #: A line longer than this without a line end is given as one line (protection only;
-#: the firmware lines have less than 4000 characters).
+#: the firmware lines have less than 5000 characters).
 MAX_LINE_BYTES = 65_536
 
 #: Driver buffer sizes that ``SerialTransport`` asks for after the open (Windows only).

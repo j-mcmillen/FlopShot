@@ -4,16 +4,17 @@
  *
  * A detector gets the radar data block by block and tells when it finds the club. Detection v0 (radar_dsp.h)
  * and each candidate detector have this interface, so that the test bench (software/docs/radar-detector-bench.md)
- * runs them with the same tool. THE FIRMWARE DOES NOT USE THIS INTERFACE AT THIS TIME: radar.c calls
- * radar_det_step() of radar_dsp.h directly, and v0 is the only detector that can start a shot.
+ * runs them with the same tool. Since 0.11.0 the firmware runs the detector that the setting radar_detector
+ * selects through this interface (radar_run.h, radar.c).
  *
  * Rules for each detector:
  *  1. One call of step() is one block of RADAR_BLOCK_FRAMES frames (5 ms). The blocks come in sequence, with no
  *     gap. step() can be called with another n only in a test.
  *  2. The samples are 24-bit values (full scale = 2^23). q[] is the channel Q and i[] is the channel I.
  *     The complex signal is z = Q + jI. In the synthetic data, a reflector that comes nearer to the radar gives
- *     a positive frequency. The sign of the real module is not known: a detector that uses the direction has a
- *     parameter for the sign.
+ *     a positive frequency. On the rev N board the sign is the opposite: a club that comes nearer gives a NEGATIVE
+ *     frequency (measured on 27 December 2026, issue #413). A detector that uses the direction has a parameter for
+ *     the sign.
  *  3. A detection is the result of the block that completes it. Its time is the end of that block. After a
  *     detection the detector starts its count again (it can detect again in a later block).
  *  4. A blanked block (a flash, the start of the clocks) gives no detection. It does not change a noise floor,

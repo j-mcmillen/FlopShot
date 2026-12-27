@@ -15,7 +15,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from flopshot.sim.records import collect_end_us, halt_fate
+from flopshot.sim.records import club_end_us, collect_end_us, halt_fate, has_club_phase
 
 #: cmdline.c: the refusals of ``line_done`` and ``run`` (controller link 7.1).
 LINE_TOO_LONG = "Refused: The line is longer than 127 characters."
@@ -46,6 +46,7 @@ STATUS_FORMATS = {
     "user": "Last user key  %u s ago (ready auto needs less than auto_limit_s)",
     "no_low": "Low limit      none (bench arm, empty bank)",
     "flashes": "Flashes sent   %u",
+    "shot_used": "Shot flashes   %u in the last 500 ms (32 at most)",  # firmware 0.10.0
     "fault": "Last fault     %s",
 }
 STATUS_VOLT_LABELS = {
@@ -78,6 +79,10 @@ SHOT_FORMATS = {
     "flashes": "Flashes              %u x %u us, period %u us, delay %u us, camera_sync %s",
     "one_flash": "  flash %2u            %d us (%+d us)",
     "no_flash": "No flash: %s",
+    "ball_start": "Flashes started by   %s",
+    "club": "Club flashes         %u of %u, period %u us, delay %u us",
+    "one_club": "  club flash %2u       %d us (%+d us)",
+    "club_error": "Club flash refused: %s",
     "bank": "Bank voltage before  %d.%02d V",
     "no_bank": "Bank voltage before  not measured",
     "exposure": "Flashes in exposure  %s",
@@ -99,6 +104,8 @@ TIME_LABELS = {
     "open_us": "  open",
     "close_us": "  close",
 }
+#: shot.c ``exposure_text`` with ``camera_sync`` ``delay`` (firmware 0.12.0).
+EXPOSURE_NOT_KNOWN = "not known"
 GATE_OPEN_TEXT = "open"
 GATE_NONE_TEXT = "none (ball_gate 0 or bench arm)"
 
@@ -181,6 +188,7 @@ class StrobeStatus:
     recorded_mv: int
     flashes: int
     last_fault: str
+    shot_used: int | None = None  # None: a firmware before 0.10.0 (no rule R15)
 
 
 def status_lines(st: StrobeStatus) -> list[str]:
@@ -200,7 +208,10 @@ def status_lines(st: StrobeStatus) -> list[str]:
         lines.append(volts(STATUS_VOLT_LABELS["recorded"], st.recorded_mv))
         low = low_limit_mv(st.mode, st.recorded_mv)
         lines.append(volts(STATUS_VOLT_LABELS["low"], low) if low >= 0 else f["no_low"])
-    return [*lines, f["flashes"] % st.flashes, f["fault"] % st.last_fault]
+    lines.append(f["flashes"] % st.flashes)
+    if st.shot_used is not None:
+        lines.append(f["shot_used"] % st.shot_used)
+    return [*lines, f["fault"] % st.last_fault]
 
 
 def ball_lines(
@@ -242,6 +253,8 @@ def shot_state(head: Mapping[str, Any], halt: Any, now_us: int) -> str:
             return "WAIT_SHUTTER"
     if planned and now_us < (fate.seq_end_us or planned[0]) and fate.cut_us is None:
         return "FLASH"
+    if has_club_phase(head) and now_us < club_end_us(head) and fate.cut_us is None:
+        return "FLASH"
     return "COLLECT" if now_us < (fate.cut_us or collect_end_us(head)) else "SEND"
 
 
@@ -274,9 +287,21 @@ def shot_lines(state: str, ignored: int, record: Mapping[str, Any] | None) -> li
         lines.append(f["one_flash"] % (k, t, t - ref))
     if record.get("flash_error") is not None:
         lines.append(f["no_flash"] % record["flash_error"])
+    if record.get("ball_start") is not None:  # firmware 0.12.0: only with club flashes
+        lines.append(f["ball_start"] % record["ball_start"])
+    if "club_flash_us" in record:  # firmware 0.12.0 and later
+        club, s = record["club_flash_us"], record["settings"]
+        names = ("club_flash_count", "club_flash_period_us", "club_delay_us")
+        lines.append(f["club"] % (len(club), *(s.get(n) or 0 for n in names)))
+        for k, t in enumerate(club, 1):
+            lines.append(f["one_club"] % (k, t, t - ref))
+        if record.get("club_flash_error") is not None:
+            lines.append(f["club_error"] % record["club_flash_error"])
     mv = record.get("bank_mv")
     lines.append(f["no_bank"] if mv is None else f["bank"] % (mv // 1000, mv % 1000 // 10))
-    lines.append(f["exposure"] % yes("flashes_in_exposure"))
+    known = (record.get("flags") or {}).get("flashes_in_exposure", False) is not None
+    exposure = yes("flashes_in_exposure") if known else EXPOSURE_NOT_KNOWN
+    lines.append(f["exposure"] % exposure)
     lines.append(f["timeout"] % yes("shutter_timeout"))
     lines.append(f["mic"] % yes("mic_seen"))
     lines.append(f["aborted"] % yes("aborted"))

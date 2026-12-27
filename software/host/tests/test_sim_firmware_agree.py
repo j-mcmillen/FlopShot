@@ -44,6 +44,9 @@ CONSTANTS: dict[str, float] = {
     "STROBE_CAL_PERIOD_MIN_US": calframes.CAL_PERIOD_MIN_US,
     "STROBE_CAL_WINDOW_US": calframes.CAL_WINDOW_US,
     "STROBE_CAL_WINDOW_MAX": calframes.CAL_WINDOW_MAX,
+    # 0.10.0, rule R15 (issue #506)
+    "STROBE_SHOT_WINDOW_US": records.SHOT_WINDOW_US,
+    "STROBE_SHOT_WINDOW_MAX": records.SHOT_WINDOW_MAX,
     # cal_logic.h
     "CAL_FRAMES_MAX": calframes.CAL_FRAMES_MAX,
     "CAL_FRAME_PERIOD_US": calframes.CAL_FRAME_PERIOD_US,
@@ -74,6 +77,8 @@ CONSTANTS: dict[str, float] = {
     "RADAR_BLOCK_FRAMES": radar.BLOCK,
     # cmdreq.h
     "CMDREQ_LINE_MAX": controller.MAX_LINE,
+    # settings.h, 0.11.0 (issue #413)
+    "RADAR_BAND_MIN_HZ": cfg.MIN_BAND_HZ,
     "CMDREQ_TEXT_MAX": controller.MAX_ACK_TEXT,
     "CMDREQ_REQ_MIN": protocol.REQUEST_MIN,
     "CMDREQ_REQ_MAX": protocol.REQUEST_MAX,
@@ -84,10 +89,17 @@ EXPRESSIONS: dict[str, float] = {
     "SETTINGS_IDLE_WAIT_MS": controller.SET_IDLE_WAIT_S * 1000,
     "STROBE_TAIL_TICKS / STROBE_TICKS_PER_US": records.TAIL_US,
     "RADAR_BLOCK_FRAMES * 1000000 / RADAR_FS_HZ": 5000,
+    # club_logic.h, 0.12.0 (issue #504)
+    "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US": cfg.CLUB_GAP_US,
 }
 STRING_DEFINES = {
     "FW_VERSION": controller.FW_VERSION.removesuffix("-sim"),
     "WATCH_SETTING_REFUSAL": cfg.WATCH_IDLE_ONLY.removeprefix("Refused: "),
+    "RADAR_SETTING_REFUSAL": cfg.RADAR_IDLE_ONLY.removeprefix("Refused: "),
+    "CLUB_SETTING_REFUSAL": cfg.CLUB_IDLE_ONLY.removeprefix("Refused: "),
+    "CLUB_TEXT_NO_EDGE": records.CLUB_NO_EDGE,
+    "CLUB_TEXT_MIC_OFF": records.CLUB_MIC_OFF,
+    "CLUB_TEXT_SHORT_WAIT": cfg.CLUB_SHORT_WAIT,
 }
 #: Texts of the simulator that are complete string literals of the firmware.
 TEXT_LITERALS = [
@@ -97,13 +109,16 @@ TEXT_LITERALS = [
     cfg.NOT_SYNC,
     cfg.BAD_COUNT,
     cfg.BAD_GAP,
+    cfg.BAD_CLUB_GAP,
     cfg.BAD_LENGTH,
     cfg.BAD_WATCH_RATE,
+    cfg.BAD_BAND,
     "Refused: Use: set <name> <value>.\n",
     "Use: ball, ball present or ball absent.",
     "The command 'status' has no arguments.",
     "The command 'shot' has no arguments.",
     records.SHUTTER_TIMEOUT_TEXT,
+    records.SHOT_BUDGET,
     controller.REASON_STOP,
     controller.REASON_STOP_SHOT,
     controller.REASON_GATE.removeprefix("Refused: "),
@@ -186,6 +201,7 @@ STATUS_ROWS: list[tuple[str, ...]] = [
     ("print_volts", console.STATUS_VOLT_LABELS["low"], "st.low_limit_mv"),
     ("cmd_printf", console.STATUS_FORMATS["no_low"]),
     ("cmd_printf", console.STATUS_FORMATS["flashes"], "st.flashes"),
+    ("cmd_printf", console.STATUS_FORMATS["shot_used"], "st.shot_used"),
     ("cmd_printf", console.STATUS_FORMATS["fault"], "st.last_fault"),
     # The simulator does not give this line: it has no latched fault.
     ("cmd_printf", "A fault is latched. Restart the controller before you arm again."),
@@ -206,7 +222,7 @@ def _settings(specs: tuple[cfg.SettingSpec, ...]) -> list[Setting]:
             out.append(Setting(s.name, "sync", 0, 1, str(s.default), s.unit, s.help))
         else:
             assert s.limits is not None
-            kind = "u32" if s.kind is int else "float"
+            kind = "float" if s.kind is not int else "i32" if s.limits[0] < 0 else "u32"
             out.append(Setting(s.name, kind, *s.limits, s.default, s.unit, s.help))
     return out
 
@@ -283,6 +299,42 @@ def _r14_state(fw: FirmwareSource) -> list[str]:
     return out
 
 
+#: The state of rule R15 in ``strobe.c`` (issue #506): each use of it, in the sequence of the file.
+R15_USES = [
+    "static int64_t s_shot_start_us[STROBE_SHOT_WINDOW_MAX];",
+    "static uint32_t s_shot_n;",
+    "why = strobe_check_shot_flash(count, period_us, esp_timer_get_time(), s_shot_start_us, "
+    "s_shot_n);",
+    "s_shot_n = strobe_shot_record(s_shot_start_us, s_shot_n, count, period_us, "
+    "s_tx_done_us - duration_us);",
+    "st->shot_used = strobe_shot_in_window(s_shot_start_us, s_shot_n, esp_timer_get_time());",
+]
+
+
+def _r15_state(fw: FirmwareSource) -> list[str]:
+    """The state of rule R15 in ``strobe.c``, compared as text as that of rule R14. Only
+    ``strobe_flash`` changes the start times, and only after the transmission."""
+    text = re.sub(r"\s+", " ", fw.texts["strobe.c"])
+    flash = re.sub(r"\s+", " ", fw.body("strobe.c", "*strobe_flash("))
+    check, record = R15_USES[2], R15_USES[3]
+    places = [
+        flash.find(t)
+        for t in (
+            f"if (why == NULL) {{ {check}",
+            "why = transmit_locked(n, duration_us);",
+            f"if (why == NULL) {{ s_flashes += count; {record}",
+        )
+    ]
+    out = []
+    if -1 in places or places != sorted(places):
+        out.append("strobe_flash() does not decide, transmit and record with rule R15")
+    for use in R15_USES:
+        text = text.replace(use, "", 1)
+    if re.search(r"\bs_shot_(?:n|start_us)\b", text):
+        out.append("the state of rule R15 has one more use")
+    return out
+
+
 #: The lines of ``shot.c`` that the calibration frames need (issue #132): the function, the text
 #: and what it does.
 CAL_LINES = [
@@ -327,6 +379,10 @@ def differences(fw: FirmwareSource) -> list[str]:
         compare(f"setting {a.name}", a, b)
     names = re.findall(r'"(\w+)"', fw.body("watch_logic.c", "NAMES[]"))
     compare("watch settings", set(names), set(cfg.WATCH_NAMES))
+    names = re.findall(r'"(\w+)"', fw.body("settings_logic.c", "RADAR_NAMES[]"))
+    compare("radar detector settings", set(names), set(cfg.RADAR_NAMES))
+    names = re.findall(r'"(\w+)"', fw.body("settings_logic.c", "CLUB_NAMES[]"))
+    compare("club flash settings", set(names), set(cfg.CLUB_NAMES))
     for name, value in CONSTANTS.items():
         compare(name, fw.define(name), value)
     for expression, value in EXPRESSIONS.items():
@@ -351,6 +407,7 @@ def differences(fw: FirmwareSource) -> list[str]:
         out.append(f"arm time refusal of 'ready': not {refusal!r}")
     out += _ready_wiring(fw, parse)
     out += _r14_state(fw)
+    out += _r15_state(fw)
     out += _cal_wiring(fw)
     rows = [
         tuple(part.removesuffix("\n") for part in row)
@@ -386,6 +443,8 @@ def differences(fw: FirmwareSource) -> list[str]:
         gate and gate.groups(),
         (console.GATE_OPEN_TEXT, console.GATE_NONE_TEXT),
     )
+    exposure = re.findall(r'"([^"]*)"', fw.body("shot.c", "static const char *exposure_text"))
+    compare("exposure of 'shot'", exposure, [console.EXPOSURE_NOT_KNOWN, "yes", "no"])
     states = re.findall(r'"(\w+)"', fw.body("shot.c", "STATE_NAME[]"))
     compare("names of the sequencer states", states, STATES)
     strobe = _strobe_states(fw)
@@ -444,7 +503,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
 @pytest.mark.parametrize(
     ("file", "old", "new", "found"),
     [
-        ("link_fmt.h", "DUMP_IGNORED_MAX    28", "DUMP_IGNORED_MAX    29", "DUMP_IGNORED_MAX"),
+        ("link_fmt.h", "DUMP_IGNORED_MAX    24", "DUMP_IGNORED_MAX    25", "DUMP_IGNORED_MAX"),
         ("link_fmt.h", f"LINK_PROTO          {controller.PROTO}",
          f"LINK_PROTO          {controller.PROTO + 1}", "LINK_PROTO"),
         ("evring.h", "EVRING_N   64u", "EVRING_N   128u", "EVRING_N"),
@@ -461,6 +520,22 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
         ("settings_logic.c", ".camera_sync = CAMERA_SYNC_STROBE,",
          ".camera_sync = CAMERA_SYNC_DELAY,", "setting camera_sync"),
         ("settings_logic.c", "U32(mic_enable,", "U32(mic_on,", None),
+        ("settings_logic.c", ".radar_direction = -1,", ".radar_direction = 1,",
+         "setting radar_direction"),
+        ("settings_logic.c", "I32(radar_direction, -1, 1,", "I32(radar_direction, -2, 1,",
+         "setting radar_direction"),
+        ("settings_logic.c", '"radar_direction", "radar_track_hz",', '"radar_direction",',
+         "radar detector settings"),
+        ("settings_logic.c", ".club_flash_count = 0,", ".club_flash_count = 8,",
+         "setting club_flash_count"),
+        ("settings_logic.c", '"club_delay_us", "ball_predict_us",', '"club_delay_us",',
+         "club flash settings"),
+        ("club_logic.h", "CLUB_GAP_MARGIN_US   20", "CLUB_GAP_MARGIN_US   30",
+         "STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US"),
+        ("club_logic.h", "No microphone edge came", "No edge came", "CLUB_TEXT_NO_EDGE"),
+        ("shot.c", '? "not known"', '? "none"', "exposure of 'shot'"),
+        ("settings.h", "RADAR_BAND_MIN_HZ         200u", "RADAR_BAND_MIN_HZ         300u",
+         "RADAR_BAND_MIN_HZ"),
         ("settings_logic.c", "strlen(text) > 12", "strlen(text) > 10", "longest number texts"),
         ("strobe.c", 'st->state = "armed"', 'st->state = "ARMED"', "names of the strobe states"),
         ("strobe.c", 'st->state = "not started"', 'st->state = "off"',
@@ -526,6 +601,18 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "calibration frames of shot.c: a halt in the last frame"),
         ("shot.c", "    s_w_last_cam_us = t_cam;\n", "",
          "calibration frames of shot.c: the time of the last watch frame"),
+        # Issue #506, rule R15: the same.
+        ("strobe.c", "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n",
+         "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n    s_shot_n = 0;\n",
+         "the state of rule R15 has one more use"),
+        ("strobe.c", "why = strobe_check_shot_flash(count, period_us, esp_timer_get_time(), "
+         "s_shot_start_us, s_shot_n);", "",
+         "strobe_flash() does not decide, transmit and record with rule R15"),
+        ("strobe.c", "s_shot_n = strobe_shot_record(s_shot_start_us, s_shot_n, count, period_us, "
+         "s_tx_done_us - duration_us);", "",
+         "strobe_flash() does not decide, transmit and record with rule R15"),
+        ("strobe_logic.h", "STROBE_SHOT_WINDOW_MAX       32u", "STROBE_SHOT_WINDOW_MAX       48u",
+         "STROBE_SHOT_WINDOW_MAX"),
         # Issue #132, rule R14: nothing gives a new budget, and each sequence uses it.
         ("strobe.c", "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n",
          "    s_mode = STROBE_MODE_NONE;\n    s_recorded_mv = -1;\n    s_cal_n = 0;\n",
@@ -546,7 +633,7 @@ def _changed(file: str, old: str, new: str) -> FirmwareSource:
          "FW_VERSION"),
         # Issue #429: the lines of 'get' and 'set'.
         ("settings_logic.c", '"flashes per shot"', '"flashes for one shot"', "setting flash_count"),
-        ("settings_logic.c", '"block power / noise floor (first value)"', '"block power"',
+        ("settings_logic.c", '"power / noise floor; v0: the block, ', '"power; v0: the block, ',
          "setting radar_threshold"),
     ],
 )  # fmt: skip
@@ -588,7 +675,7 @@ def test_the_message_of_a_static_assert_is_not_a_text_of_the_console() -> None:
 def test_two_status_lines_that_change_places_are_found() -> None:
     lines = TEXTS["main.c"].splitlines(keepends=True)
     k = next(k for k, line in enumerate(lines) if "Flashes sent   %u" in line)
-    assert "Last fault     %s" in lines[k + 1]
+    assert "Shot flashes   %u" in lines[k + 1]
     lines[k], lines[k + 1] = lines[k + 1], lines[k]
     texts = differences(FirmwareSource(TEXTS | {"main.c": "".join(lines)}))
     assert len(texts) == 1 and texts[0].startswith("lines of 'status'")
@@ -611,7 +698,7 @@ def test_a_name_with_two_values_is_an_error(new: str) -> None:
 
 def test_a_define_with_a_space_after_the_sign_is_read() -> None:
     changed = _changed(
-        "link_fmt.h", "#define DUMP_IGNORED_MAX    28", "# define DUMP_IGNORED_MAX 27"
+        "link_fmt.h", "#define DUMP_IGNORED_MAX    24", "# define DUMP_IGNORED_MAX 23"
     )
     assert any(t.startswith("DUMP_IGNORED_MAX:") for t in differences(changed))
 
@@ -779,6 +866,7 @@ def test_status_and_shot_of_an_idle_controller() -> None:
         "Seconds left   0",
         "Bank voltage   14.98 V",
         "Flashes sent   0",
+        "Shot flashes   0 in the last 500 ms (32 at most)",
         "Last fault     none",
         "Ball gate            none (IDLE, bench arm or ball_gate 0)",
         "Watch frames         not running (settings: watch_hz 0, watch_flash_div 0, ball_gate 0)",
@@ -854,6 +942,7 @@ def test_shot_shows_the_last_shot_record() -> None:
         "Flashes              2 x 12 us, period 1750 us, delay 200 us, camera_sync strobe",
         f"  flash  1            {f1} us ({f1 - cam:+d} us)",
         f"  flash  2            {f2} us ({f2 - cam:+d} us)",
+        "Club flashes         0 of 0, period 5000 us, delay 30000 us",
         "Bank voltage before  14.98 V",
         "Flashes in exposure  yes",
         "Shutter time-out     no",
@@ -894,10 +983,11 @@ def test_status_prints_the_values_in_the_sequence_of_the_firmware() -> None:
             "st.recorded_mv": recorded,
             "st.low_limit_mv": low,
             "st.flashes": 23,
+            "st.shot_used": 9,
             "st.last_fault": "a fault text",
         }
         lines = console.status_lines(
-            console.StrobeStatus(mode, 41, 17, 14_980, recorded, 23, "a fault text")
+            console.StrobeStatus(mode, 41, 17, 14_980, recorded, 23, "a fault text", 9)
         )
         rows = [_status_row(row, values) for row in STATUS_ROWS[:-1]]
         places = [rows.index(line) for line in lines]
@@ -940,3 +1030,66 @@ def test_the_state_names_of_a_shot() -> None:
     assert [console.shot_state(head, None, t) for t, _ in times] == [name for _, name in times]
     halt = records.add_halt(None, "stop", head["camera_us"] + 10)
     assert console.shot_state(head, halt, head["camera_us"] + 20) == "SEND"
+
+
+# ----- rule R15 (firmware 0.10.0, issue #506) ----------------------------------------------------
+
+
+def test_rule_r15_in_the_simulator() -> None:
+    """32 shot flashes are permitted in 500 ms, 33 are not; at 500 ms the first one is out."""
+    first = [1_000_000 + k * 1000 for k in range(16)]
+    second = [1_100_000 + k * 1000 for k in range(16)]
+    assert records.shot_budget_refusal([], first) is None
+    assert records.shot_budget_refusal(first, second) is None
+    both = first + second
+    assert records.shot_budget_refusal(both, [1_499_999]) == records.SHOT_BUDGET
+    assert records.shot_budget_refusal(both, [1_500_000]) is None
+    assert records.shot_budget_refusal(both, [1_500_000 + k * 1000 for k in range(16)]) is None
+    assert records.shot_budget_refusal(both, [1_500_000 + k * 999 for k in range(16)])
+    assert records.shot_budget_refusal(both, [0]) == records.SHOT_BUDGET  # a time that goes back
+
+
+@pytest.mark.parametrize("proto", [6, 7, 8])
+def test_a_shot_that_breaks_rule_r15_has_no_flash(proto: int) -> None:
+    rig = Rig(proto=proto)
+    now = rig.ctl.clock.now_us()
+    rig.ctl._shot_starts.extend([now] * 32)
+    assert rig.ask("ready 60")[0] and rig.ask("trig")[0]
+    run = rig.ctl._shot
+    assert run is not None
+    head = records.shot_head(run, cameras=True)
+    if proto == 6:  # firmware 0.8.0 does not have the rule
+        assert len(head["flash_us"]) == 8 and head["flash_error"] is None
+        assert "Shot flashes" not in rig.ask("status")[1]
+    else:
+        assert head["flash_us"] == [] and head["flash_error"] == records.SHOT_BUDGET
+        assert "Shot flashes   32 in the last 500 ms (32 at most)" in rig.ask("status")[1]
+
+
+def test_shots_without_a_lockout_never_break_rule_r15(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Real shots, 16 flashes each, as fast as the simulator permits (``lockout_ms`` 0): no
+    interval of 500 ms has more than 32 flashes, and some shots have no flash."""
+    rig = Rig()
+    ctl = rig.ctl
+    now = ctl.clock.now_us()
+    monkeypatch.setattr(ctl.clock, "now_us", lambda: now)
+    for setting in ("lockout_ms 0", "radar_post_ms 50", "flash_count 16", "flash_period_us 1000"):
+        ok, text = rig.ask(f"set {setting}")
+        assert ok, text
+    assert rig.ask("ready 60")[0]
+    heads: list[dict[str, Any]] = []
+    end = now + 10_000_000
+    while now < end:
+        if ctl.seq == "ready":
+            assert rig.ask("trig")[0]
+            assert ctl._shot is not None
+            heads.append(records.shot_head(ctl._shot, cameras=True))
+        now += 1000
+        ctl._tick()
+    flashes = [t for head in heads for t in head["flash_us"]]
+    refused = [head for head in heads if not head["flash_us"]]
+    assert flashes == sorted(flashes)
+    assert len(heads) * 16 > 64 * 10  # without the rule, the flashes would pass the limit
+    assert refused and {head["flash_error"] for head in refused} == {records.SHOT_BUDGET}
+    windows = [sum(1 for t in flashes if first <= t < first + 500_000) for first in flashes]
+    assert max(windows) == 32  # the limit is used, and never passed

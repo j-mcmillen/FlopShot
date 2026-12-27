@@ -59,6 +59,7 @@ typedef struct {
     int recorded_mv;            /* bench arm only, else -1 */
     int low_limit_mv;           /* -1: no low-voltage check */
     uint32_t flashes;           /* flash commands given while armed, since start-up */
+    uint32_t shot_used;         /* 0.10.0, R15: flashes of strobe_flash() that started in the last 500 ms */
     const char *last_fault;
     bool fault_latched;         /* true: restart the controller before the next arm */
 } strobe_status_t;
@@ -84,6 +85,11 @@ void strobe_disarm(void);
  * Sends count flashes of width_us, start to start period_us, in one RMT transmission. Blocks until the
  * sequence is sent. Preconditions: armed (R4); parameters as strobe_check_sequence(); at least 400 us since the
  * end of the last flash (R3). rec can be NULL.
+ * 0.10.0, R15 (issue #506): the flashes of this function are 32 or less in each interval of 500 ms. The decision is
+ * strobe_check_shot_flash() (strobe_logic.c), made under the mutex. A sequence that would break R15 is refused as a
+ * whole, with no flash. The start times stay through a disarm, 'stop', a fault, the end of the arm time and a new arm:
+ * only a restart of the controller clears them. Watch flashes, calibration flashes, the hold test, the flash test and
+ * the self test do not count.
  */
 const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_record_t *rec);
 

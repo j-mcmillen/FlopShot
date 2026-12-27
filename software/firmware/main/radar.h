@@ -1,5 +1,5 @@
 /*
- * FlopShot radar: I2S reception from the PCM1808 converter, ring buffer in PSRAM, detection v0 (a placeholder).
+ * FlopShot radar: I2S reception from the PCM1808 converter, ring buffer in PSRAM, club detection.
  * Specification: software/docs/hardware-interface.md, section 6.
  *
  * Pins (owned by this module after radar_init()): MCLK GPIO7 (12.288 MHz), BCLK GPIO5, WS GPIO6, DIN GPIO4.
@@ -12,6 +12,9 @@
  *   counter after the copy to find an overwrite. Readers: radar_copy_window() (only the sequencer) and
  *   radar_span_open() / radar_span_read() (only the dump task, 0.4.0).
  * - 0.4.0: each block also holds its detector value (power / noise floor, controller-link.md section 7.5).
+ * - 0.11.0 (issue #413): the settings select the detector (radar_run.h): v0 (radar_dsp.h) or v1 (radar_det_v1.h).
+ *   The detector value of a block is the value of the selected detector. It is 0 for a blanked block (a flash, the
+ *   start of the clocks). The reader task owns the detector and its state; the settings go through s_mux.
  * - Detector settings, detection result and statistics: one spinlock (s_mux).
  *
  * Times: every block has the esp_timer time of its first sample and the running sample count of that sample.
@@ -28,6 +31,7 @@
 #include "freertos/task.h"
 #include "radar_dsp.h"
 #include "radar_ring.h"
+#include "radar_run.h"
 #include "settings.h"      /* RADAR_PRE_MS_MAX, RADAR_POST_MS_MAX */
 
 #define RADAR_RING_BLOCKS      3200     /* 16 s in PSRAM (controller-link.md section 7.5) */
@@ -48,8 +52,11 @@ typedef struct {
     bool psram_ok;
     float rms_q;              /* last block, full scale = 1.0 */
     float rms_i;
-    float floor;              /* noise floor (power) */
     float power;              /* last block power */
+    const char *detector;     /* 0.11.0: the name of the detector of the last block, NULL before the first block */
+    float det_value;          /* its value for the last block (radar_det_result_t) */
+    float det_freq_hz;        /* its frequency for the last block, with the sign; 0: none */
+    radar_step_time_t step;   /* the time of its steps, from its last start */
     uint32_t detections;      /* since start-up, armed or not */
     uint32_t blocks;          /* blocks received */
     uint32_t dropped;         /* DMA buffers lost (the reader was late) */
@@ -69,6 +76,9 @@ void radar_detect_arm(float threshold, uint32_t blocks);
 void radar_detect_disarm(void);
 /* Changes the threshold and the block count without a change of the armed state. */
 void radar_detect_params(float threshold, uint32_t blocks);
+/* 0.11.0: selects the detector and gives it its parameters (the settings radar_...). If the detector or a parameter
+ * of v1 changes, the reader task starts the detector again before the next block. Do not call it while armed. */
+void radar_detect_config(const settings_t *s);
 /* Time of the last detection while armed (end of the last block), INT64_MIN if none since the last arm. */
 int64_t radar_detection_us(void);
 
@@ -76,6 +86,10 @@ int64_t radar_detection_us(void);
 const char *radar_restart(void);
 
 void radar_get_stats(radar_stats_t *st);
+
+/* 0.11.0: bytes of the stack of the reader task that were never used, 0 if the task does not run. It scans the stack
+ * and is slow: only for the command 'radar'. */
+uint32_t radar_stack_free(void);
 
 /* End time of the newest block, INT64_MIN if none. */
 int64_t radar_newest_end_us(void);

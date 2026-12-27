@@ -1,8 +1,34 @@
 # Changelog of the controller firmware
 
-This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
+This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware. Rule R15 of version 0.10.0 ran on a rev N board on 27 December 2026. The club detector of version 0.11.0 ran on the same board on that day with no flash and no swing: the step time, the free stack, the settings and the `dump` command. The other functions of these two versions have no recorded test on hardware. The club flashes of version 0.12.0 ran on the same board on that day with no sound and no predicted ball flashes.** [The README](README.md), section "Status", tells what ran on hardware.
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
+
+## [0.12.0] - not merged yet
+
+- Protocol version 8.
+- New: club flashes. The radar detection starts them, and the first microphone edge stops them and starts the ball flashes. New settings `club_flash_count` (default 0: off), `club_flash_period_us` (the width plus 420 us or more) and `club_delay_us`. They change only while the strobe is disarmed (#504).
+- New: predicted ball flashes. With club flashes and no microphone edge until `ball_predict_us` after the detection (default 62000, 0: off), the ball flashes start at that time. If this time is 0 or later than `mic_wait_ms`, a shot with no edge in `mic_wait_ms` has no ball flash, and `flash_error` tells it (#504).
+- `set club_flash_count` and `set mic_wait_ms` give a warning if `mic_wait_ms` is shorter than the club flashes and no predicted ball flashes come (#504).
+- The `shot` record has the new fields `club_flash_us`, `club_flash_error` and `ball_start` (#504).
+- With `camera_sync delay`, the flag `flashes_in_exposure` of the `shot` and `calframe` records is `null` (not known) (#504).
+- A line of the link has less than 5000 characters (before: 4000) (#504).
+
+## [0.11.0] - not merged yet
+
+- Protocol version 7 (no change).
+- New club detector v1 of the radar: it uses the speed and the direction of the club. It is the default. `set radar_detector 0` selects the detector v0 of the versions before (#413).
+- New settings `radar_detector`, `radar_min_hz`, `radar_max_hz`, `radar_dir_ratio`, `radar_direction` and `radar_track_hz`. They change only while the strobe is disarmed (#413).
+- The command `radar` shows the detector and the time of its steps. It does not show the noise floor any more (#413).
+- The detector value of a block that the firmware ignores is 0 (#413).
+- The list `ignored` of the `dump` record has a maximum of 24 entries (before: 28) (#413).
+
+## [0.10.0] - 2026-12-27
+
+- Protocol version 7 (no change).
+- New strobe rule R15: the shot flashes are 32 or less in each interval of 500 ms. The strobe module enforces it itself. A sequence that would break the rule is refused as a whole, with no flash. The limit of 16 flashes in one sequence (rule R4) does not change (#506).
+- With a short lock-out and triggers without a stop, a shot can now have no flash. The shot record then tells the reason in `flash_error`. The default settings never cause this (#506).
+- The command `status` shows the shot flashes of the last 500 ms (#506).
 
 ## [0.9.0] - 2026-12-25
 

@@ -11,12 +11,15 @@ not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us
 ``mic_blank_after_us`` 0. The simulators of protocol 3 and 2 keep the flash pattern of their
 firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``). Protocol 5 (firmware 0.7.0) has the
 settings of protocol 4. Protocol 6 (firmware 0.8.0, issue #132, section 11) adds the three
-settings of the calibration flashes (``CAL_SPECS``).
+settings of the calibration flashes (``CAL_SPECS``). Firmware 0.11.0 (protocol 7, issue #413,
+section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``). Protocol 8
+(firmware 0.12.0, issue #504, section 13.1) adds the four club flash settings (``CLUB_SPECS``).
 """
 
 from __future__ import annotations
 
 import struct
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,6 +40,14 @@ NOT_DECIMAL = "The value must be a decimal number in the range that 'get' shows.
 NOT_SYNC = "camera_sync must be strobe or delay."
 BAD_COUNT = "The count must be from 1 to 16."
 BAD_GAP = "The period must be at least the width plus 400 us."
+#: Protocol 8 (club_logic.h): the gap of R3 and the margin after a club flash.
+CLUB_GAP_US = 400 + 20  # STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US
+BAD_CLUB_GAP = "club_flash_period_us must be flash_width_us plus 420 us or more."
+#: club_logic.h ``CLUB_TEXT_SHORT_WAIT``.
+CLUB_SHORT_WAIT = (
+    "Warning: mic_wait_ms is shorter than the club flashes. With no microphone edge in this time, "
+    "a shot has no ball flash."
+)
 BAD_LENGTH = (
     "The sequence is longer than 500 ms: (count - 1) x period + width must be 500000 us or less."
 )
@@ -46,12 +57,24 @@ BAD_WATCH_RATE = (
 )
 
 
+BAD_BAND = "radar_max_hz must be radar_min_hz plus 200 Hz or more."
+
+
 def parse_u32(text: str, low: int, high: int) -> int | None:
     """A whole number as the firmware reads it (``settings_parse_u32``): the digits 0 to 9
     only, no sign, 9 characters or less, in the range. Else None."""
     if not 0 < len(text) <= MAX_U32_TEXT or not _DIGITS.issuperset(text):
         return None
     value = int(text)
+    return value if low <= value <= high else None
+
+
+def parse_i32(text: str, low: int, high: int) -> int | None:
+    """As ``parse_u32``, with one optional ``-`` before the digits (``settings_parse_i32``)."""
+    digits = parse_u32(text.removeprefix("-"), 0, 999_999_999)
+    if digits is None:
+        return None
+    value = -digits if text.startswith("-") else digits
     return value if low <= value <= high else None
 
 
@@ -98,7 +121,7 @@ class SettingSpec:
         assert self.limits is not None
         lo, hi = self.limits
         if self.kind is int:
-            whole = parse_u32(text, int(lo), int(hi))
+            whole = (parse_i32 if lo < 0 else parse_u32)(text, int(lo), int(hi))
             if whole is None:
                 raise ValueError(NOT_WHOLE)
             return whole
@@ -173,7 +196,11 @@ SPECS: tuple[SettingSpec, ...] = (
     ),
     SettingSpec("radar_enable", 1, int, (0, 1), help="1: the radar detection starts a shot"),
     SettingSpec(
-        "radar_threshold", 6.0, float, (1.5, 1000.0), help="block power / noise floor (first value)"
+        "radar_threshold",
+        6.0,
+        float,
+        (1.5, 1000.0),
+        help="power / noise floor; v0: the block, v1: approaching side of the band (first value)",
     ),
     SettingSpec(
         "radar_blocks",
@@ -272,15 +299,109 @@ CAL_SPECS: tuple[SettingSpec, ...] = (
     ),
 )
 CAL_NAMES = tuple(s.name for s in CAL_SPECS)
+#: Firmware 0.11.0 (protocol 7, issue #413): the club detector of the radar. The simulator only
+#: keeps the values: its detector values and its shots do not depend on them.
+RADAR_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        "radar_detector",
+        1,
+        int,
+        (0, 1),
+        help="club detector: 0: v0 (block power), 1: v1 (speed band and direction)",
+    ),
+    SettingSpec(
+        "radar_min_hz",
+        1500,
+        int,
+        (200, 5000),
+        unit="Hz",
+        help="v1: low limit of the speed band; 161 Hz is 1 m/s (first value)",
+    ),
+    SettingSpec(
+        "radar_max_hz",
+        10_000,
+        int,
+        (1000, 23_800),
+        unit="Hz",
+        help="v1: high limit of the speed band; at least radar_min_hz + 200 Hz (first value)",
+    ),
+    SettingSpec(
+        "radar_dir_ratio",
+        2.0,
+        float,
+        (0.0, 100.0),
+        help="v1: approaching power / receding power (first value)",
+    ),
+    SettingSpec(
+        "radar_direction",
+        -1,
+        int,
+        (-1, 1),
+        help="v1: sign of the frequency of a club that comes nearer; 0: the two sides",
+    ),
+    SettingSpec(
+        "radar_track_hz",
+        0,
+        int,
+        (0, 10_000),
+        unit="Hz",
+        help="v1: largest step of the peak between two blocks; 0: off",
+    ),
+)
+RADAR_NAMES = frozenset(s.name for s in RADAR_SPECS)
+#: Protocol 8 (issue #504): the club flashes of a shot that the radar started. Their width is
+#: ``flash_width_us``.
+CLUB_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        "club_flash_count",
+        0,
+        int,
+        (0, 16),
+        help="club flashes after a radar start, before the impact; 0: off",
+    ),
+    SettingSpec(
+        "club_flash_period_us",
+        5000,
+        int,
+        (421, 100_000),
+        unit="us",
+        help="start to start, club flashes; at least flash_width_us + 420 us",
+    ),
+    SettingSpec(
+        "club_delay_us",
+        30_000,
+        int,
+        (0, 200_000),
+        unit="us",
+        help="radar detection to the first club flash (first value)",
+    ),
+    SettingSpec(
+        "ball_predict_us",
+        62_000,
+        int,
+        (0, 500_000),
+        unit="us",
+        help="radar detection to the ball flashes if no microphone edge came; 0: off (first value)",
+    ),
+)
+CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS)
+#: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
+MIN_BAND_HZ = 200
 #: The latest protocol version (``controller.PROTO``).
-LATEST = 7
+LATEST = 8
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000
 WATCH_IDLE_ONLY = "Refused: change the watch settings while the strobe is disarmed."
+RADAR_IDLE_ONLY = "Refused: change the radar detector settings while the strobe is disarmed."
+CLUB_IDLE_ONLY = "Refused: change the club flash settings while the strobe is disarmed."
 
 
 def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
+    if proto >= 8:
+        return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS + RADAR_SPECS + CLUB_SPECS
+    if proto >= 7:
+        return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS + RADAR_SPECS
     if proto >= 6:
         return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS
     if proto >= 4:
@@ -317,6 +438,31 @@ def check_flash_pattern(count: int, width_us: int, period_us: int) -> None:
         raise ValueError(BAD_LENGTH)
 
 
+def check_club_pattern(count: int, width_us: int, period_us: int) -> None:
+    """The club flashes as one pattern (``settings_check``). ``count`` 0 (off): the period must
+    still be correct. Raises ValueError."""
+    if period_us < width_us + CLUB_GAP_US:
+        raise ValueError(BAD_CLUB_GAP)
+    check_flash_pattern(max(count, 1), width_us, period_us)
+
+
+def club_predicts(settings: Mapping[str, Any]) -> bool:
+    """A shot with club flashes and no microphone edge gets the predicted ball flashes
+    (``club_predicts`` in club_logic.c)."""
+    return 0 < settings.get("ball_predict_us", 0) <= settings["mic_wait_ms"] * 1000
+
+
+def club_wait_warning(settings: Mapping[str, Any]) -> str | None:
+    """The warning of ``set club_flash_count`` and ``set mic_wait_ms`` (``club_wait_warning`` in
+    club_logic.c)."""
+    count = settings.get("club_flash_count", 0)
+    if not count or club_predicts(settings):
+        return None
+    pattern = (count - 1) * settings["club_flash_period_us"] + settings["flash_width_us"]
+    short = settings["mic_wait_ms"] * 1000 < settings["club_delay_us"] + pattern
+    return CLUB_SHORT_WAIT if short else None
+
+
 def check_watch_rate(watch_hz: int, flash_div: int) -> None:
     """The watch flash rate rule (contract 2.1 and 7): less than 10 watch flashes each
     second, with slack."""
@@ -326,6 +472,12 @@ def check_watch_rate(watch_hz: int, flash_div: int) -> None:
         and flash_div * (1_000_000 // watch_hz) < MIN_FLASH_SPACING_US
     ):
         raise ValueError(BAD_WATCH_RATE)
+
+
+def check_radar_band(min_hz: int, max_hz: int) -> None:
+    """The speed band of detector v1 has 200 Hz or more (``settings_check``)."""
+    if max_hz < min_hz + MIN_BAND_HZ:
+        raise ValueError(BAD_BAND)
 
 
 def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float | str:
@@ -342,7 +494,12 @@ def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float
     trial[name] = value
     if "watch_hz" in trial:
         check_watch_rate(int(trial["watch_hz"]), int(trial["watch_flash_div"]))
+    if "radar_min_hz" in trial:
+        check_radar_band(trial["radar_min_hz"], trial["radar_max_hz"])
     check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
+    if "club_flash_count" in trial:
+        count, period = trial["club_flash_count"], trial["club_flash_period_us"]
+        check_club_pattern(count, trial["flash_width_us"], period)
     if "cal_flash_count" in trial:
         check_flash_pattern(*(trial[n] for n in CAL_NAMES))
     settings[name] = value

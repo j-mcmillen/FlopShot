@@ -73,7 +73,7 @@ def _client_hello(**sim_args: Any) -> Hello:
 
 def test_the_client_gets_the_health_from_the_simulated_controller() -> None:
     h = _client_hello(reset_reason="brownout", health_failed=("mic", "radar"))
-    assert (h.fw, h.proto, h.reset, h.failed) == ("0.9.0-sim", 7, "brownout", ("mic", "radar"))
+    assert (h.fw, h.proto, h.reset, h.failed) == ("0.12.0-sim", 8, "brownout", ("mic", "radar"))
     assert list(h.raw)[-3:] == ["reset", "failed", "sim"]
     h = _client_hello()
     assert (h.reset, h.failed) == ("power_on", ())
@@ -153,7 +153,7 @@ def test_the_options_reach_the_simulated_controller(
     argv = ["--port", "0", "--health-fail", "radar,mic", "--reset-reason", "brownout"]
     assert cli.main(argv) == 0
     [h] = got
-    assert (h.proto, h.reset, h.failed) == (7, "brownout", ("mic", "radar"))
+    assert (h.proto, h.reset, h.failed) == (8, "brownout", ("mic", "radar"))
 
 
 def test_the_options_of_the_simulator(capsys: pytest.CaptureFixture[str]) -> None:
@@ -161,7 +161,7 @@ def test_the_options_of_the_simulator(capsys: pytest.CaptureFixture[str]) -> Non
     args = parser.parse_args(["--health-fail", "radar,mic", "--reset-reason", "brownout"])
     assert args.health_fail == ("mic", "radar") and args.reset_reason == "brownout"
     args = parser.parse_args([])
-    assert args.health_fail == () and args.reset_reason == "power_on" and args.proto == 7
+    assert args.health_fail == () and args.reset_reason == "power_on" and args.proto == 8
     wrong = (
         ["--health-fail", "radio"],
         ["--reset-reason", "heat"],

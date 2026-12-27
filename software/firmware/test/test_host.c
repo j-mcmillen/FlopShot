@@ -17,10 +17,12 @@
 #include "radar_ring.h"
 #include "radar_detector.h"
 #include "radar_det_v1.h"
+#include "radar_run.h"
 #include "watch_logic.h"
 #include "blank_logic.h"
 #include "cal_logic.h"
 #include "shot_logic.h"
+#include "club_logic.h"
 #include "radar_speed.h"
 
 static int s_fail;
@@ -516,7 +518,10 @@ static void test_settings(void)
                      "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600,\"watch_hz\":0,"
                      "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120,"
                      "\"mic_blank_after_us\":0,\"mic_blank\":0,\"cal_flash_count\":8,\"cal_flash_width_us\":40,"
-                     "\"cal_flash_period_us\":1500}");
+                     "\"cal_flash_period_us\":1500,\"radar_detector\":1,\"radar_min_hz\":1500,"
+                     "\"radar_max_hz\":10000,\"radar_dir_ratio\":2.0,\"radar_direction\":-1,\"radar_track_hz\":0,"
+                     "\"club_flash_count\":0,\"club_flash_period_us\":5000,\"club_delay_us\":30000,"
+                     "\"ball_predict_us\":62000}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -526,7 +531,11 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
                         "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
     CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000],\"mic_blank\":[0,1],"
-                        "\"cal_flash_count\":[1,16],\"cal_flash_width_us\":[1,40],\"cal_flash_period_us\":[401,100000]}") != NULL);   /* 0.8.0 */
+                        "\"cal_flash_count\":[1,16],\"cal_flash_width_us\":[1,40],\"cal_flash_period_us\":[401,100000],") != NULL);   /* 0.8.0 */
+    CHECK(strstr(s_buf, "\"radar_detector\":[0,1],\"radar_min_hz\":[200,5000],\"radar_max_hz\":[1000,23800],"
+                        "\"radar_dir_ratio\":[0.0,100.0],\"radar_direction\":[-1,1],\"radar_track_hz\":[0,10000],"
+                        "\"club_flash_count\":[0,16],\"club_flash_period_us\":[421,100000],\"club_delay_us\":[0,200000],"
+                        "\"ball_predict_us\":[0,500000]}") != NULL);   /* 0.12.0 */
     /* The ranges of radar_pre_ms and radar_post_ms are RADAR_PRE_MS_MAX and RADAR_POST_MS_MAX (radar.h asserts
      * them against the window buffer). */
     char range[64];
@@ -762,7 +771,7 @@ static void test_ring(void)
 static size_t line_check(const char *name, void (*fill)(jsonw_t *, const void *), const void *arg)
 {
     jsonw_t w;
-    jsonw_init(&w, s_buf, LINK_LINE_MAX - LINK_LINE_FRAME + 1);   /* "\r\n@" + object + "\r\n" < 4000 */
+    jsonw_init(&w, s_buf, LINK_LINE_MAX - LINK_LINE_FRAME + 1);   /* "\r\n@" + object + "\r\n" < LINK_LINE_MAX */
     jsonw_begin_obj(&w);
     fill(&w, arg);
     jsonw_end_obj(&w);
@@ -898,8 +907,12 @@ static void test_lines(void)
     r.gate_open = true;
     r.t_mic_blank_us = T_MIN_PLUS;   /* 0.6.0 */
     r.mic_blanked = UINT32_MAX;
+    r.n_club = STROBE_COUNT_MAX;     /* 0.12.0 */
+    for (unsigned k = 0; k < STROBE_COUNT_MAX; k++) r.club_flash_us[k] = T_MIN_PLUS;
+    r.club_flash_error = s_quotes;
+    r.ball_start = BALL_START_PREDICTED;
     size_t shot_len = line_check("shot", fill_shot, &r);
-    CHECK(shot_len > 3000);   /* the test really fills the record */
+    CHECK(shot_len > 3500);   /* the test really fills the record */
     size_t cal_len = line_check("calframe", fill_calframe, &r);   /* 0.8.0 */
     CHECK(cal_len > 1800);
     line_check("cal start", fill_cal_start, NULL);
@@ -959,7 +972,8 @@ static void test_lines(void)
     CHECK(strstr(s_buf, "\"radar\":{\"fs\":48000,\"first_us\":41153311,\"n\":7200,\"missing\":0,\"chunks\":16,"
                         "\"det_chunks\":1}") != NULL);
     CHECK(strstr(s_buf, "\"camera_trigger_us\":[41203342],\"frame_flash_us\":[[41205431,41206931,41208431]],"
-                        "\"gate\":null,\"mic_blank_us\":null,\"mic_blanked\":0}") != NULL);
+                        "\"gate\":null,\"mic_blank_us\":null,\"mic_blanked\":0,"
+                        "\"club_flash_us\":[],\"club_flash_error\":null,\"ball_start\":null}") != NULL);
     CHECK(strstr(s_buf, "\"settings\":{\"flash_count\":3,") != NULL);
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
     /* No flash: frame_flash_us has one empty list. */
@@ -1001,11 +1015,18 @@ static void test_lines(void)
     rb.n_flash = 3;
     rb.t_mic_blank_us = 41209011;
     rb.mic_blanked = 7;
+    rb.n_club = 2;                  /* 0.12.0 */
+    rb.club_flash_us[0] = 41205000; rb.club_flash_us[1] = 41205500;
+    rb.ball_start = BALL_START_PREDICTED;
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
     linkf_shot(&w, &rb, 16, 1);
     jsonw_end_obj(&w);
-    CHECK(strstr(s_buf, "\"gate\":null,\"mic_blank_us\":41209011,\"mic_blanked\":7}") != NULL);
+    CHECK(strstr(s_buf, "\"gate\":null,\"mic_blank_us\":41209011,\"mic_blanked\":7,"
+                        "\"club_flash_us\":[41205000,41205500],\"club_flash_error\":null,"
+                        "\"ball_start\":\"predicted\"}") != NULL);
+    /* 0.12.0: the club flashes are not in flash_us and frame_flash_us. */
+    CHECK(strstr(s_buf, "\"frame_flash_us\":[[41205431,41206931,41208431]]") != NULL);
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
 }
@@ -1718,7 +1739,7 @@ static void test_cal_settings(void)
     /* after the last setting of 0.7.0, in this sequence, at the end of the list */
     int first = settings_index("mic_blank") + 1;
     CHECK(settings_index("cal_flash_count") == first && settings_index("cal_flash_width_us") == first + 1 &&
-          settings_index("cal_flash_period_us") == first + 2 && settings_count() == (size_t)first + 3);
+          settings_index("cal_flash_period_us") == first + 2 && settings_count() >= (size_t)first + 3);
     /* the ranges */
     CHECK(settings_apply(&s, "cal_flash_count", "0") != NULL && settings_apply(&s, "cal_flash_count", "17") != NULL);
     CHECK(settings_apply(&s, "cal_flash_width_us", "0") != NULL && settings_apply(&s, "cal_flash_width_us", "41") != NULL);
@@ -1742,6 +1763,74 @@ static void test_cal_settings(void)
     CHECK(settings_check_when("cal_flash_count", false, true) == NULL &&
           settings_check_when("cal_flash_width_us", false, true) == NULL &&
           settings_check_when("cal_flash_period_us", false, true) == NULL);
+}
+
+/* 0.11.0 (issue #413, controller-link.md section 12.4): the settings of the radar detector. */
+static void test_radar_settings(void)
+{
+    static const char *const names[] = { "radar_detector", "radar_min_hz", "radar_max_hz", "radar_dir_ratio",
+                                         "radar_direction", "radar_track_hz" };
+    settings_t s;
+    settings_defaults(&s);
+    CHECK(s.radar_detector == 1 && s.radar_min_hz == 1500 && s.radar_max_hz == 10000 && s.radar_dir_ratio == 2.0f &&
+          s.radar_direction == -1 && s.radar_track_hz == 0);
+    CHECK(settings_check(&s) == NULL);
+    int first = settings_index("cal_flash_period_us") + 1;
+    for (int k = 0; k < 6; k++) {
+        CHECK(settings_index(names[k]) == first + k && settings_is_radar_detector(names[k]));
+        /* only in IDLE with the strobe disarmed */
+        CHECK(settings_check_when(names[k], true, false) == NULL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, false)), RADAR_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], true, true)), RADAR_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, true)), RADAR_SETTING_REFUSAL);
+    }
+    CHECK(settings_check_when("radar_threshold", false, true) == NULL && settings_check_when("radar_blocks", false, true) == NULL);
+    CHECK(settings_check_when(NULL, false, true) == NULL && !settings_is_radar_detector("radar_enable"));
+    CHECK_STR(STR0(settings_check_when("watch_hz", false, true)), WATCH_SETTING_REFUSAL);
+    /* the ranges */
+    const struct { const char *name, *low, *high, *under, *over; } range[] = {
+        { "radar_detector", "0", "1", "-1", "2" },          { "radar_min_hz", "200", "5000", "199", "5001" },
+        { "radar_max_hz", "1000", "23800", "999", "23801" }, { "radar_dir_ratio", "0", "100", "-1", "100.1" },
+        { "radar_direction", "-1", "1", "-2", "2" },         { "radar_track_hz", "0", "10000", "-1", "10001" },
+    };
+    for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
+        settings_defaults(&s);
+        if (strcmp(range[k].name, "radar_max_hz") == 0) s.radar_min_hz = 200;   /* the band rule permits 1000 Hz */
+        const settings_t before = s;
+        CHECK(settings_apply(&s, range[k].name, range[k].under) != NULL);
+        CHECK(settings_apply(&s, range[k].name, range[k].over) != NULL);
+        CHECK(memcmp(&s, &before, sizeof(s)) == 0);
+        CHECK(settings_apply(&s, range[k].name, range[k].low) == NULL);
+        CHECK(settings_apply(&s, range[k].name, range[k].high) == NULL);
+    }
+    /* the signed value: text, value, JSON, table line */
+    settings_defaults(&s);
+    char v[24], line[200];
+    CHECK(settings_apply(&s, "radar_direction", "1") == NULL && s.radar_direction == 1);
+    CHECK(settings_apply(&s, "radar_direction", "0") == NULL && s.radar_direction == 0);
+    CHECK(settings_apply(&s, "radar_direction", "-1") == NULL && s.radar_direction == -1);
+    CHECK(settings_format(&s, "radar_direction", v, sizeof(v)));
+    CHECK_STR(v, "-1");
+    CHECK(settings_line(&s, (size_t)settings_index("radar_direction"), line, sizeof(line)));
+    CHECK(strstr(line, "radar_direction      -1 ") == line && strstr(line, "(-1 to 1)") != NULL);
+    static const char *const bad[] = { "", "-", "--1", "+1", " 1", "1 ", "-x", "1.0", "-1.0", "2147483649", "-4294967295" };
+    int32_t out = 7;
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        CHECK(!settings_parse_i32(bad[k], -1, 1, &out) && out == 7);
+    }
+    CHECK(!settings_parse_i32(NULL, -1, 1, &out) && out == 7);
+    CHECK(settings_parse_i32("-0", -1, 1, &out) && out == 0);
+    CHECK(settings_parse_i32("-999999999", INT32_MIN, INT32_MAX, &out) && out == -999999999);
+    s.radar_direction = -2;
+    CHECK(settings_check(&s) != NULL);
+    s.radar_direction = 2;
+    CHECK(settings_check(&s) != NULL);
+    /* the band: 200 Hz or more */
+    settings_defaults(&s);
+    CHECK(settings_apply(&s, "radar_max_hz", "1700") == NULL && s.radar_max_hz == 1700);
+    CHECK_STR(STR0(settings_apply(&s, "radar_max_hz", "1699")), "radar_max_hz must be radar_min_hz plus 200 Hz or more.");
+    CHECK_STR(STR0(settings_apply(&s, "radar_min_hz", "1501")), "radar_max_hz must be radar_min_hz plus 200 Hz or more.");
+    CHECK(s.radar_max_hz == 1700 && s.radar_min_hz == 1500);
 }
 
 /* The exact text of the new records (the report and controller-link.md section 8 use these). */
@@ -1784,14 +1873,14 @@ static void test_records_exact(void)
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0", 5000000, 7, 16, "power_on", 0);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":7,\"now_us\":5000000,\"boot\":7,\"ring_s\":16,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":8,\"now_us\":5000000,\"boot\":7,\"ring_s\":16,"
                      "\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.9.0, section 12: the health. All parts failed, the longest reset word. */
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0", 5000000, UINT32_MAX, 16, "deep_sleep", UINT32_MAX);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":7,\"now_us\":5000000,\"boot\":4294967295,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":8,\"now_us\":5000000,\"boot\":4294967295,"
                      "\"ring_s\":16,\"reset\":\"deep_sleep\",\"failed\":[\"adc\",\"strobe\",\"link\",\"camera\","
                      "\"mic\",\"radar\",\"sequencer\",\"dump\"]}");
     /* The set that app_main() makes: only the parts that did not start, always in the same sequence. */
@@ -1801,7 +1890,7 @@ static void test_records_exact(void)
                 link_part_bit(LINK_PART_RADAR, true) | link_part_bit(LINK_PART_DUMP, false)
                     | link_part_bit(LINK_PART_MIC, true));
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":7,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0\",\"proto\":8,\"now_us\":1,\"boot\":2,\"ring_s\":16,"
                      "\"reset\":\"brownout\",\"failed\":[\"mic\",\"radar\"]}");
     CHECK(link_part_name(LINK_PART_COUNT) == NULL);
     /* A version that is too long is cut at LINK_FW_MAX (32) characters. */
@@ -1810,7 +1899,7 @@ static void test_records_exact(void)
     jsonw_begin_obj(&w);
     linkf_hello(&w, "0.9.0-a-version-that-is-longer-than-32-characters", 1, 2, 16, "power_on", 0);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":7,\"now_us\":1,"
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.9.0-a-version-that-is-longer-t\",\"proto\":8,\"now_us\":1,"
                      "\"boot\":2,\"ring_s\":16,\"reset\":\"power_on\",\"failed\":[]}");
     /* 0.8.0: the records of 'calframes' (section 11.4) */
     jsonw_init(&w, s_buf, sizeof(s_buf));
@@ -3078,6 +3167,220 @@ static void test_v1_params(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* 0.11.0: the detector of the reader task (radar_run.h)                                                       */
+
+static radar_run_t s_run;
+
+/* One block of noise and a tone through the runner. */
+static radar_det_result_t run_block(v1_run_t *t, const radar_run_cfg_t *c, float hz, float amp, bool blanked)
+{
+    int32_t q[RADAR_BLOCK_FRAMES], i[RADAR_BLOCK_FRAMES];
+    for (size_t k = 0; k < RADAR_BLOCK_FRAMES; k++) {
+        const double a = 2.0 * M_PI * (double)hz * (double)t->frame++ / RADAR_FS_HZ;
+        q[k] = (int32_t)lrint(V1_SIGMA * v1_noise(&t->rnd) + amp * cos(a));
+        i[k] = (int32_t)lrint(V1_SIGMA * v1_noise(&t->rnd) + amp * sin(a));
+    }
+    radar_det_result_t r = { true, NAN, NAN, NAN };
+    radar_run_prepare(&s_run, c);
+    radar_run_step(&s_run, q, i, RADAR_BLOCK_FRAMES, blanked, &r);
+    return r;
+}
+
+/* Noise, then n blocks with a tone: the number of detections in the tone. */
+static uint32_t run_tone(const radar_run_cfg_t *c, float hz, float amp, int n)
+{
+    v1_run_t *t = &s_v1;
+    t->rnd = 9;
+    t->frame = 0;
+    radar_run_reset(&s_run);
+    uint32_t detections = 0;
+    for (int k = 0; k < V1_QUIET; k++) {
+        CHECK(!run_block(t, c, 0.0f, 0.0f, false).detected);
+    }
+    for (int k = 0; k < n; k++) {
+        detections += run_block(t, c, hz, amp, false).detected ? 1u : 0u;
+    }
+    return detections;
+}
+
+/* The runner gives the same results as a direct call of each detector: the same random blocks (noise, sometimes a tone
+ * of a club that comes nearer or moves away), some of them blanked. A reset and a new threshold come between blocks. */
+static void test_radar_run_direct(void)
+{
+    static radar_det_state_t direct;
+    for (uint32_t d = 0; d < 2; d++) {
+        const radar_detector_t *det = radar_detector_get(d);
+        settings_t s;
+        radar_run_cfg_t c;
+        radar_det_params_t p;
+        settings_defaults(&s);
+        s.radar_detector = d;
+        radar_run_config(&s, &c);
+        radar_detector_defaults(det, &p);
+        if (d == 1) p.extra[V1_DIRECTION] = -1.0f;   /* the one default of the firmware that is different */
+        memset(&s_run, 0xA5, sizeof(s_run));
+        memset(&direct, 0x5A, sizeof(direct));
+        radar_run_reset(&s_run);
+        det->reset(&direct);
+        uint32_t rnd = 21, frame = 0, bad = 0, detections = 0, blanks = 0, values = 0, tones = 0;
+        float hz = 0.0f, amp = 0.0f;
+        for (int b = 0; b < 3000; b++) {
+            if (b == 1500) {
+                radar_run_reset(&s_run);
+                det->reset(&direct);
+            }
+            if (b % 500 == 0) {
+                c.p.threshold = p.threshold = b % 1000 == 0 ? 6.0f : 3.0f;
+                c.p.blocks = p.blocks = 1 + (uint32_t)(b / 500) % 3;
+            }
+            if (b % 8 == 0) {   /* groups of 8 blocks; the top bits of the generator are the random ones */
+                rnd = rnd * 1664525u + 1013904223u;
+                amp = (rnd >> 30) == 0 ? 5000.0f : 0.0f;
+                hz = ((rnd >> 29) & 1u) != 0 ? -4000.0f : 4000.0f;
+            }
+            rnd = rnd * 1664525u + 1013904223u;
+            const bool blanked = (rnd >> 28) == 0;
+            int32_t q[RADAR_BLOCK_FRAMES], i[RADAR_BLOCK_FRAMES];
+            for (size_t k = 0; k < RADAR_BLOCK_FRAMES; k++) {
+                const double a = 2.0 * M_PI * (double)hz * (double)frame++ / RADAR_FS_HZ;
+                q[k] = (int32_t)lrint(15000.0 + V1_SIGMA * v1_noise(&rnd) + amp * cos(a));
+                i[k] = (int32_t)lrint(-9000.0 + V1_SIGMA * v1_noise(&rnd) + amp * sin(a));
+            }
+            radar_det_result_t r = { true, NAN, NAN, NAN }, e = { false, NAN, NAN, NAN };
+            radar_run_prepare(&s_run, &c);
+            radar_run_step(&s_run, q, i, RADAR_BLOCK_FRAMES, blanked, &r);
+            det->step(&direct, q, i, RADAR_BLOCK_FRAMES, &p, blanked, &e);
+            if (r.detected != e.detected || r.value != e.value || r.freq_hz != e.freq_hz || r.aux != e.aux) {
+                bad++;   /* also if a field is not set (NAN) */
+            }
+            detections += e.detected ? 1u : 0u;
+            blanks += blanked ? 1u : 0u;
+            values += e.value > 0.0f ? 1u : 0u;
+            tones += e.freq_hz != 0.0f && e.aux != 0.0f ? 1u : 0u;
+        }
+        CHECK(s_run.det == det && bad == 0);
+        CHECK(detections > 20 && blanks > 100 && values > 2000);   /* the data examines each part */
+        CHECK(d == 0 ? tones == 0 : tones > 1000);
+    }
+}
+
+static void test_radar_run(void)
+{
+    settings_t s;
+    radar_run_cfg_t c, c2;
+    settings_defaults(&s);
+    radar_run_config(&s, &c);
+    CHECK(c.detector == 1 && c.p.threshold == 6.0f && c.p.blocks == 3);
+    CHECK(c.p.extra[V1_MIN_HZ] == 1500.0f && c.p.extra[V1_MAX_HZ] == 10000.0f && c.p.extra[V1_DIR_RATIO] == 2.0f &&
+          c.p.extra[V1_DIRECTION] == -1.0f && c.p.extra[V1_TRACK_HZ] == 0.0f && c.p.extra[5] == 0.0f);
+    /* the settings and the descriptor of v1 have the same ranges, and the same defaults but for the direction */
+    static const char *const names[] = { "radar_min_hz", "radar_max_hz", "radar_dir_ratio", "radar_direction",
+                                         "radar_track_hz" };
+    radar_det_params_t def;
+    radar_detector_defaults(&radar_detector_v1, &def);
+    CHECK(sizeof(names) / sizeof(names[0]) == radar_detector_v1.n_extra);
+    for (size_t k = 0; k < radar_detector_v1.n_extra; k++) {
+        const radar_det_extra_t *e = &radar_detector_v1.extra[k];
+        char text[32];
+        CHECK(strcmp(names[k] + strlen("radar_"), e->name) == 0);
+        CHECK(k == V1_DIRECTION || c.p.extra[k] == def.extra[k]);
+        settings_t r = s;
+        if (k == V1_MAX_HZ) r.radar_min_hz = 200;
+        snprintf(text, sizeof(text), "%d", (int)e->min);
+        CHECK(settings_apply(&r, names[k], text) == NULL);
+        snprintf(text, sizeof(text), "%d", (int)e->min - 1);
+        CHECK(settings_apply(&r, names[k], text) != NULL);
+        snprintf(text, sizeof(text), "%d", (int)e->max);
+        CHECK(settings_apply(&r, names[k], text) == NULL);
+        snprintf(text, sizeof(text), "%d", (int)e->max + 1);
+        CHECK(settings_apply(&r, names[k], text) != NULL);
+    }
+
+    /* The defaults of the firmware: a club that comes nearer has a negative frequency. v0 detects the two directions
+     * and a slow movement. */
+    CHECK(run_tone(&c, -4000.0f, 5000.0f, 3) == 1 && s_run.det == &radar_detector_v1);
+    CHECK(run_tone(&c, 4000.0f, 5000.0f, 9) == 0);
+    s.radar_detector = 0;
+    radar_run_config(&s, &c2);
+    CHECK(c2.detector == 0 && c2.p.extra[V1_MIN_HZ] == 0.0f && c2.p.extra[V1_DIRECTION] == 0.0f);
+    CHECK(run_tone(&c2, 4000.0f, 5000.0f, 3) == 1 && s_run.det == &radar_detector_v0);
+    CHECK(run_tone(&c2, 300.0f, 5000.0f, 3) == 1);
+    CHECK(run_tone(&c, 300.0f, 5000.0f, 9) == 0);
+
+    /* prepare: it starts the detector one time after a reset, and at a change of the detector or of an extra
+     * parameter; not at a change of the threshold or of the block count. */
+    radar_run_reset(&s_run);
+    CHECK(radar_run_prepare(&s_run, &c) && !radar_run_prepare(&s_run, &c));
+    c.p.threshold = 9.0f;
+    c.p.blocks = 5;
+    CHECK(!radar_run_prepare(&s_run, &c) && s_run.cfg.p.threshold == 9.0f && s_run.cfg.p.blocks == 5);
+    for (size_t k = 0; k < V1_N_EXTRA; k++) {
+        c.p.extra[k] += 1.0f;
+        CHECK(radar_run_prepare(&s_run, &c) && !radar_run_prepare(&s_run, &c));
+    }
+    CHECK(radar_run_prepare(&s_run, &c2) && s_run.det == &radar_detector_v0 && !radar_run_prepare(&s_run, &c2));
+    CHECK(radar_run_prepare(&s_run, &c) && s_run.det == &radar_detector_v1);
+    c.detector = 99;   /* not in the list: v0 */
+    CHECK(radar_run_prepare(&s_run, &c) && s_run.det == &radar_detector_v0 && !radar_run_prepare(&s_run, &c));
+
+    /* A change of a parameter starts the warm-up again: no detection in the first V1_WARMUP blocks, also with a tone
+     * that gave one before. A change of the block count applies in the middle of a run. */
+    settings_defaults(&s);
+    radar_run_config(&s, &c);
+    CHECK(run_tone(&c, -4000.0f, 5000.0f, 3) == 1);
+    c.p.blocks = 1;
+    CHECK(run_block(&s_v1, &c, -4000.0f, 5000.0f, false).detected);
+    s.radar_max_hz = 9000;
+    radar_run_config(&s, &c);
+    c.p.blocks = 1;
+    for (int k = 0; k < V1_WARMUP; k++) {
+        const radar_det_result_t r = run_block(&s_v1, &c, -4000.0f, 5000.0f, false);
+        CHECK(!r.detected && r.value == 0.0f);
+    }
+    CHECK(run_block(&s_v1, &c, -4000.0f, 5000.0f, false).value > 0.0f);
+
+    /* A blanked block: value 0 and no detection, for the two detectors. */
+    for (uint32_t d = 0; d < 2; d++) {
+        settings_defaults(&s);
+        s.radar_detector = d;
+        radar_run_config(&s, &c);
+        CHECK(run_tone(&c, -4000.0f, 5000.0f, 2) == 0);
+        const radar_det_result_t r = run_block(&s_v1, &c, -4000.0f, 5000.0f, true);
+        CHECK(!r.detected && r.value == 0.0f);
+        CHECK(!run_block(&s_v1, &c, -4000.0f, 5000.0f, false).detected);   /* the count started again */
+    }
+
+    /* The power spectrum of the last block (radar_v1_power): the peak is at the bin of the tone; a blanked block
+     * keeps it; a start of the detector clears it. */
+    CHECK(s_run.det == &radar_detector_v1);
+    for (int blanked = 0; blanked < 2; blanked++) {
+        run_block(&s_v1, &c, blanked ? 9000.0f : -4500.0f, 50000.0f, blanked != 0);
+        const float *p = radar_v1_power(&s_run.state);
+        size_t best = 0;
+        for (size_t k = 1; k < V1_FFT_N; k++) {
+            if (p[k] > p[best]) best = k;
+        }
+        CHECK(best == V1_FFT_N - 24);   /* -4500 Hz / 187.5 Hz */
+    }
+    radar_run_reset(&s_run);
+    radar_run_prepare(&s_run, &c);
+    for (size_t k = 0; k < V1_FFT_N; k++) {
+        CHECK(radar_v1_power(&s_run.state)[k] == 0.0f);
+    }
+
+    /* The time of the steps. */
+    radar_step_time_t t = { 0 };
+    CHECK(radar_step_time_mean(&t) == 0);
+    radar_step_time_add(&t, 300);
+    radar_step_time_add(&t, 401);
+    CHECK(t.steps == 2 && t.max_us == 401 && radar_step_time_mean(&t) == 351);
+    radar_step_time_add(&t, -5);
+    CHECK(t.steps == 3 && t.max_us == 401 && t.sum_us == 701);
+    radar_step_time_add(&t, INT64_MAX);
+    CHECK(t.max_us == UINT32_MAX && t.sum_us == 701ull + UINT32_MAX);
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* Issue #429: lines with usual values for the contract test of the app                                        */
 /* (software/host/tests/test_firmware_contract.py). That test has the expected values: change the two together. */
 
@@ -3171,12 +3474,18 @@ static void test_contract_lines(void)
     r.flash_error = "The strobe monitor found a fault.";
     r.bank_mv = 14480;
     r.bank_t_us = 49999000;
-    r.flashes_in_exposure = true;      /* the flags have two values only: shutter_timeout and aborted stay false */
+    r.flashes_in_exposure = true;      /* 0.12.0: camera_sync delay, so the record has null. The other flags have two
+                                        * values only: shutter_timeout and aborted stay false */
     r.mic_seen = true;
     r.ignored_triggers = 12;
     r.gate_open = true;
     r.t_mic_blank_us = 50000250;
     r.mic_blanked = 13;
+    r.n_club = 2;                      /* 0.12.0: not possible with a start from the microphone; a value for each field */
+    r.club_flash_us[0] = 49990000;
+    r.club_flash_us[1] = 49995000;
+    r.club_flash_error = "The strobe is disarmed.";
+    r.ball_start = BALL_START_MIC;
     r.radar_ok = true;
     r.radar_first_us = 49950000;
     r.radar_n = 7200;
@@ -3225,6 +3534,444 @@ static void test_contract_lines(void)
         CHECK(settings_line(&s, k, line, sizeof(line)));
         contract_ack(100 + (uint32_t)k, "set", true, line);
     }
+}
+
+/* ---- 0.10.0, issue #506: rule R15, 32 flashes of strobe_flash() in each 500 ms ---- */
+
+static const char SHOT_BUDGET[] = "More than 32 shot flashes in 500 ms are not permitted. Wait, then try again.";
+
+static void test_shot_budget(void)
+{
+    const int64_t MS = 1000, now = 5000000;
+    int64_t t[STROBE_SHOT_WINDOW_MAX];
+    uint32_t n = 0;
+
+    CHECK(STROBE_SHOT_WINDOW_US == 500000 && STROBE_SHOT_WINDOW_MAX == 32u);
+    CHECK(STROBE_COUNT_MAX == 16u && STROBE_SEQUENCE_MAX_US == 500000u);   /* R4 does not change */
+
+    /* No flash before: each accepted sequence is permitted, also with a NULL list. */
+    CHECK(strobe_check_shot_flash(1, 1000, now, NULL, 0) == NULL);
+    CHECK(strobe_check_shot_flash(16, 440, now, NULL, 0) == NULL);
+    CHECK(strobe_check_shot_flash(16, 33333, now, NULL, 0) == NULL);
+
+    /* 16 + 16 = 32 is permitted. The first sequence is at 'now', the second immediately after it. */
+    n = strobe_shot_record(t, 0, 16, 1000, now);
+    CHECK(n == 16 && t[0] == now && t[15] == now + 15 * MS);
+    CHECK(strobe_check_shot_flash(16, 1000, now + 16 * MS, t, n) == NULL);
+    n = strobe_shot_record(t, n, 16, 1000, now + 16 * MS);
+    CHECK(n == 32 && t[31] == now + 31 * MS);
+    /* Flash 33 is refused until flash 1 is 500 ms old: the window edge. */
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, now + 32 * MS, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, now + 500 * MS - 1, t, n)), SHOT_BUDGET);
+    CHECK(strobe_check_shot_flash(1, 1000, now + 500 * MS, t, n) == NULL);
+    CHECK(strobe_shot_in_window(t, n, now + 500 * MS - 1) == 32 && strobe_shot_in_window(t, n, now + 500 * MS) == 31);
+    CHECK(strobe_shot_in_window(t, n, now + 531 * MS - 1) == 1 && strobe_shot_in_window(t, n, now + 531 * MS) == 0);
+    CHECK(strobe_shot_in_window(NULL, 0, now) == 0);
+
+    /* 17 before: 15 more are permitted (32), 16 more are refused as a whole (33). */
+    n = strobe_shot_record(t, 0, 16, 1000, now);
+    n = strobe_shot_record(t, n, 1, 1000, now + 16 * MS);
+    CHECK(n == 17);
+    CHECK(strobe_check_shot_flash(15, 1000, now + 20 * MS, t, n) == NULL);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 1000, now + 20 * MS, t, n)), SHOT_BUDGET);
+
+    /* The window moves with the flashes of the sequence. 32 before, 1 ms apart. The first flash at +500 ms has the room
+     * of one flash. With 1 ms from flash to flash, one old flash leaves for each new flash: permitted. With 999 us, the
+     * second flash comes 1 us too early: refused. */
+    n = strobe_shot_record(t, 0, 16, 1000, now);
+    n = strobe_shot_record(t, n, 16, 1000, now + 16 * MS);
+    CHECK(strobe_check_shot_flash(16, 1000, now + 500 * MS, t, n) == NULL);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 999, now + 500 * MS, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 1000, now + 500 * MS - 1, t, n)), SHOT_BUDGET);
+
+    /* The decision must examine each flash of the sequence, not only the last one. 32 before, 1 ms apart. The first
+     * flash at +499 ms is flash 33 of its interval, but at the last flash (+529 ms) only 2 old flashes are in the
+     * interval: 18. A decision that examines only the last flash permits this sequence. */
+    CHECK(strobe_shot_in_window(t, n, now + 499 * MS) + 1 == 33);
+    CHECK(strobe_shot_in_window(t, n, now + 529 * MS) + 16 == 18);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 2000, now + 499 * MS, t, n)), SHOT_BUDGET);
+    /* The same for a flash in the middle: 1 flash at 0, then 31 flashes from +10 ms to +40 ms. A sequence at +500 ms,
+     * 5 ms apart: 32 at the first flash, 33 at the second one, 16 at the last one. */
+    n = strobe_shot_record(t, 0, 1, 1000, now);
+    n = strobe_shot_record(t, n, 16, 1000, now + 10 * MS);
+    n = strobe_shot_record(t, n, 15, 1000, now + 26 * MS);
+    CHECK(n == 32 && t[1] == now + 10 * MS && t[31] == now + 40 * MS);
+    CHECK(strobe_shot_in_window(t, n, now + 500 * MS) + 1 == 32);
+    CHECK(strobe_shot_in_window(t, n, now + 505 * MS) + 2 == 33);
+    CHECK(strobe_shot_in_window(t, n, now + 575 * MS) + 16 == 16);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 5000, now + 500 * MS, t, n)), SHOT_BUDGET);
+
+    /* A time that goes back never gives a new budget. */
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, now - 1, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, 0, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, -(int64_t)1000000 * 1000000, t, n)), SHOT_BUDGET);
+    CHECK(strobe_shot_in_window(t, n, 0) == 32);
+
+    /* A count that strobe_check_sequence() does not accept: refused above 32, no endless loop. */
+    CHECK_STR(STR0(strobe_check_shot_flash(33, 1000, now, NULL, 0)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(UINT32_MAX, UINT32_MAX, now, NULL, 0)), SHOT_BUDGET);
+
+    /* The list keeps the newest 32 times, the newest last. */
+    n = 0;
+    for (int k = 0; k < 5; k++) n = strobe_shot_record(t, n, 10, 100, now + k * 1000);
+    CHECK(n == 32 && t[0] == now + 1000 + 8 * 100 && t[31] == now + 4000 + 9 * 100);
+}
+
+/* A model of strobe_flash() with random sequences, asked too early again and again. The real start is 0 to 30 us after
+ * the decision, and the recorded start is 0 to 200 us after the real one. A slow reference counts the real flashes in
+ * each interval of 500 ms. */
+static void test_shot_budget_model(void)
+{
+    enum { MODEL_MAX = 20000 };
+    static int64_t real[MODEL_MAX];
+    int64_t t[STROBE_SHOT_WINDOW_MAX], now = 1000000;
+    uint32_t n = 0, rnd = 12345, worst = 0;
+    int total = 0, refused = 0, wrong = 0;
+    while (total + 16 <= MODEL_MAX) {
+        rnd = rnd * 1103515245u + 12345u;
+        uint32_t count = 1 + (rnd >> 16) % 16, period = 440 + (rnd >> 8) % 6000, late = (rnd >> 20) % 31;
+        const char *why = strobe_check_shot_flash(count, period, now, t, n);
+        /* The reference: the sequence breaks R15 with the recorded times, or it does not. */
+        bool breaks = false;
+        for (uint32_t k = 0; k < count; k++) {
+            uint32_t in = k + 1;
+            for (uint32_t j = 0; j < n; j++) in += t[j] > now + (int64_t)k * period - 500000;
+            breaks = breaks || in > 32;
+        }
+        if (breaks != (why != NULL)) wrong++;
+        if (why != NULL) {
+            refused++;
+            now += 1000 + (rnd >> 4) % 3000;
+            continue;
+        }
+        for (uint32_t k = 0; k < count; k++) real[total++] = now + late + (int64_t)k * period;
+        n = strobe_shot_record(t, n, count, period, now + late + (rnd >> 12) % 201);
+        now += (int64_t)(count - 1) * period + 40 + 400 + 300;
+    }
+    for (int k = 0, first = 0; k < total; k++) {
+        while (real[k] - real[first] >= 500000) first++;
+        if ((uint32_t)(k - first + 1) > worst) worst = (uint32_t)(k - first + 1);
+    }
+    CHECK(wrong == 0);
+    CHECK(refused > 100);
+    CHECK(worst == 32);   /* the limit is used, and never passed */
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* The club flashes (club_logic.c, controller-link.md section 13, issue #504)                                  */
+
+static void test_club_settings(void)
+{
+    static const char *const names[] = { "club_flash_count", "club_flash_period_us", "club_delay_us",
+                                         "ball_predict_us" };
+    settings_t s;
+    settings_defaults(&s);
+    CHECK(s.club_flash_count == 0 && s.club_flash_period_us == 5000 && s.club_delay_us == 30000 &&
+          s.ball_predict_us == 62000);
+    CHECK(settings_check(&s) == NULL);
+    for (int k = 0; k < 4; k++) {
+        CHECK(settings_index(names[k]) == settings_index("radar_track_hz") + 1 + k && settings_is_club(names[k]));
+        CHECK(settings_check_when(names[k], true, false) == NULL);
+        CHECK_STR(STR0(settings_check_when(names[k], false, false)), CLUB_SETTING_REFUSAL);
+        CHECK_STR(STR0(settings_check_when(names[k], true, true)), CLUB_SETTING_REFUSAL);
+    }
+    CHECK(!settings_is_club(NULL) && !settings_is_club("flash_count") && !settings_is_club("cal_flash_count"));
+    CHECK(settings_check_when("flash_count", false, true) == NULL);
+    const struct { const char *name, *low, *high, *over; } range[] = {
+        { "club_flash_count", "0", "16", "17" }, { "club_flash_period_us", "432", "100000", "100001" },
+        { "club_delay_us", "0", "200000", "200001" }, { "ball_predict_us", "0", "500000", "500001" },
+    };
+    for (size_t k = 0; k < sizeof(range) / sizeof(range[0]); k++) {
+        settings_defaults(&s);
+        const settings_t before = s;
+        CHECK(settings_apply(&s, range[k].name, range[k].over) != NULL);
+        CHECK(settings_apply(&s, range[k].name, "-1") != NULL);
+        CHECK(memcmp(&s, &before, sizeof(s)) == 0);
+        CHECK(settings_apply(&s, range[k].name, range[k].low) == NULL);
+        CHECK(settings_apply(&s, range[k].name, range[k].high) == NULL);
+    }
+    /* R3 and the margin, with the width of the ball flashes: from the two sides, also with club_flash_count 0. */
+    settings_defaults(&s);
+    CHECK_STR(STR0(settings_apply(&s, "club_flash_period_us", "431")),
+              "club_flash_period_us must be flash_width_us plus 420 us or more.");
+    CHECK(s.club_flash_period_us == 5000);
+    CHECK(settings_apply(&s, "club_flash_period_us", "432") == NULL);
+    CHECK(settings_apply(&s, "flash_width_us", "13") != NULL && s.flash_width_us == 12);
+    /* R4: 500 ms for the whole pattern. */
+    settings_defaults(&s);
+    CHECK(settings_apply(&s, "club_flash_count", "16") == NULL);
+    CHECK(settings_apply(&s, "club_flash_period_us", "33332") == NULL);
+    CHECK(settings_apply(&s, "club_flash_period_us", "33334") != NULL);
+}
+
+static void test_club_plan(void)
+{
+    const int64_t T = 1000000;   /* the radar detection */
+    settings_t s;
+    settings_defaults(&s);
+    CHECK(!club_applies(&s, TRIG_RADAR));   /* the default: off */
+    s.club_flash_count = 3;
+    CHECK(club_applies(&s, TRIG_RADAR) && !club_applies(&s, TRIG_MIC) && !club_applies(&s, TRIG_MANUAL) &&
+          !club_applies(&s, TRIG_NONE));
+
+    club_plan_t p;
+    int64_t until = 0;
+    club_begin(&p, &s, T, T + 40);
+    CHECK(p.first_us == T + 30000 && p.deadline_us == T + 50000);
+    CHECK(club_next(&p, T + 40, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 30000);
+    CHECK(club_next(&p, T + 29999, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 30000);
+    CHECK(club_next(&p, T + 30000, false, false, INT64_MIN, &until) == CLUB_FLASH);
+    club_flash_given(&p, T + 30030);        /* the start is late: the schedule does not move */
+    CHECK(club_next(&p, T + 30060, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 35000);
+    CHECK(club_next(&p, T + 35000, false, false, INT64_MIN, &until) == CLUB_FLASH);
+    club_flash_given(&p, T + 35030);
+    CHECK(club_next(&p, T + 40000, false, false, INT64_MIN, &until) == CLUB_FLASH);
+    club_flash_given(&p, T + 40030);
+    /* all flashes given: the edge can still come, until mic_wait_ms */
+    CHECK(club_next(&p, T + 45000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 50001);
+    CHECK(club_next(&p, T + 50000, false, false, INT64_MIN, &until) == CLUB_WAIT);
+    CHECK(club_next(&p, T + 50001, false, false, INT64_MIN, &until) == CLUB_END);
+    CHECK_STR(club_end_text(&p), CLUB_TEXT_NO_EDGE);
+    /* an edge at the limit counts, also if the task sees it later; an edge after the limit does not */
+    CHECK(club_next(&p, T + 50100, false, true, T + 50000, &until) == CLUB_BALL);
+    CHECK(club_next(&p, T + 50100, false, true, T + 50001, &until) == CLUB_END);
+    /* 'stop' has priority over the edge */
+    CHECK(club_next(&p, T + 45000, true, true, T + 44000, &until) == CLUB_STOP);
+
+    /* The edge stops the club flashes: also if a club flash is due. */
+    club_begin(&p, &s, T, T + 40);
+    CHECK(club_next(&p, T + 100, false, true, T + 90, &until) == CLUB_BALL);
+    CHECK(club_ball_us(&p, T + 100) == T + 100);   /* no club flash before: immediately */
+    club_flash_given(&p, T + 30010);
+    CHECK(club_next(&p, T + 35000, false, true, T + 34990, &until) == CLUB_BALL);
+    CHECK(club_ball_us(&p, T + 35000) == T + 35000);
+    /* R3: the edge came immediately after a club flash of 12 us. */
+    CHECK(club_ball_us(&p, T + 30030) == T + 30010 + 12 + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US);
+
+    /* R3 also between two club flashes, if the first of them is late. */
+    s.club_flash_period_us = 412;
+    club_begin(&p, &s, T, T + 40);
+    club_flash_given(&p, T + 30300);
+    CHECK(club_next(&p, T + 30500, false, false, INT64_MIN, &until) == CLUB_WAIT &&
+          until == T + 30300 + 12 + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US);
+
+    /* A refusal: no more club flashes, but the edge still starts the ball flashes. */
+    club_flash_refused(&p);
+    CHECK(club_next(&p, T + 40000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 50001);
+    CHECK(club_next(&p, T + 40000, false, true, T + 39990, &until) == CLUB_BALL);
+
+    /* mic_enable 0: the club flashes, then the end with no wait. An edge does not count. */
+    s.club_flash_period_us = 5000;
+    s.club_flash_count = 1;
+    s.mic_enable = 0;
+    club_begin(&p, &s, T, T + 40);
+    CHECK(club_next(&p, T + 30000, false, true, T + 100, &until) == CLUB_FLASH);
+    club_flash_given(&p, T + 30010);
+    CHECK(club_next(&p, T + 30040, false, false, INT64_MIN, &until) == CLUB_END);
+    CHECK_STR(club_end_text(&p), CLUB_TEXT_MIC_OFF);
+
+    /* No club flash after mic_wait_ms. */
+    s.mic_enable = 1;
+    s.mic_wait_ms = 20;
+    club_begin(&p, &s, T, T + 40);
+    CHECK(club_next(&p, T + 40, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 20001);
+    CHECK(club_next(&p, T + 20001, false, false, INT64_MIN, &until) == CLUB_END);
+    s.club_delay_us = 0;
+    club_begin(&p, &s, T, T + 25000);
+    CHECK(club_next(&p, T + 25000, false, false, INT64_MIN, &until) == CLUB_END);
+
+    /* camera_sync strobe: no flash before the shutters are open. */
+    s.mic_wait_ms = 50;
+    club_begin(&p, &s, T, T + 8000);
+    CHECK(p.first_us == T + 8000);
+    CHECK(club_ball_us(&p, T + 5000) == T + 8000);
+}
+
+/* The predicted ball flashes (ball_predict_us): the decision of the owner of 27 December 2026. */
+static void test_club_predict(void)
+{
+    const int64_t T = 1000000;
+    const int64_t P = T + 62000;
+    settings_t s;
+    settings_defaults(&s);
+    s.club_flash_count = 16;
+    CHECK(!club_predicts(&s));      /* the default mic_wait_ms (50) is before the predicted time */
+    s.mic_wait_ms = 61;
+    CHECK(!club_predicts(&s));
+    s.mic_wait_ms = 62;
+    CHECK(club_predicts(&s));       /* the same time: not later */
+    s.ball_predict_us = 62001;
+    CHECK(!club_predicts(&s));
+    s.mic_wait_ms = 150;
+    s.ball_predict_us = 0;
+    CHECK(!club_predicts(&s));
+    s.ball_predict_us = 62000;
+    CHECK(club_predicts(&s));
+
+    /* The club flashes until the predicted time, then the ball flashes at this time. */
+    club_plan_t p;
+    int64_t until = 0;
+    club_begin(&p, &s, T, T + 40);
+    for (int k = 0; k < 7; k++) {   /* 30 ms to 60 ms */
+        CHECK(club_next(&p, T + 30000 + 5000 * k, false, false, INT64_MIN, &until) == CLUB_FLASH);
+        club_flash_given(&p, T + 30000 + 5000 * k);
+    }
+    CHECK(club_next(&p, T + 60100, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P);
+    CHECK(club_next(&p, P - 1, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P);
+    CHECK(club_next(&p, P, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+    CHECK(club_ball_us(&p, P) == P);
+    /* The edge 1 us before, at and 1 us after the predicted time, also if the task sees it later. */
+    CHECK(club_next(&p, P - 1, false, true, P - 1, &until) == CLUB_BALL);
+    CHECK(club_next(&p, P, false, true, P - 1, &until) == CLUB_BALL);
+    CHECK(club_next(&p, P, false, true, P, &until) == CLUB_BALL);
+    CHECK(club_next(&p, P + 30, false, true, P, &until) == CLUB_BALL);
+    CHECK(club_next(&p, P + 30, false, true, P + 1, &until) == CLUB_PREDICTED);
+    CHECK(club_next(&p, P, true, false, INT64_MIN, &until) == CLUB_STOP);   /* 'stop' has priority */
+    CHECK(club_next(&p, T + 200000, false, false, INT64_MIN, &until) == CLUB_PREDICTED);   /* a late task */
+
+    /* R3: a club flash 10 us before the predicted time moves the ball flashes. */
+    s.club_delay_us = 61990;
+    club_begin(&p, &s, T, T + 40);
+    CHECK(club_next(&p, P - 10, false, false, INT64_MIN, &until) == CLUB_FLASH);
+    club_flash_given(&p, P - 10);
+    CHECK(club_next(&p, P + 3, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+    CHECK(club_ball_us(&p, P + 3) == P - 10 + 12 + STROBE_GAP_MIN_US + CLUB_GAP_MARGIN_US);
+    /* A club flash at the predicted time does not come. */
+    s.club_delay_us = 62000;
+    club_begin(&p, &s, T, T + 40);
+    CHECK(club_next(&p, T + 40, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P);
+    CHECK(club_next(&p, P, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+
+    /* The predicted time is before the first club flash: no club flash. */
+    s.club_delay_us = 30000;
+    s.ball_predict_us = 1000;
+    club_begin(&p, &s, T, T + 40);
+    CHECK(club_next(&p, T + 40, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 1000);
+    CHECK(club_next(&p, T + 1000, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+    CHECK(club_ball_us(&p, T + 1000) == T + 1000);
+    /* camera_sync strobe: the shutters open after the predicted time. No flash comes before that. */
+    club_begin(&p, &s, T, T + 8000);
+    CHECK(club_next(&p, T + 2000, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+    CHECK(club_ball_us(&p, T + 2000) == T + 8000);
+
+    /* A refused club flash: the predicted ball flashes still start. */
+    s.ball_predict_us = 62000;
+    club_begin(&p, &s, T, T + 40);
+    club_flash_refused(&p);
+    CHECK(club_next(&p, T + 30000, false, false, INT64_MIN, &until) == CLUB_WAIT && until == P);
+    CHECK(club_next(&p, P, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+
+    /* mic_enable 0: no edge counts, and the predicted ball flashes start. */
+    s.mic_enable = 0;
+    s.club_flash_count = 1;
+    club_begin(&p, &s, T, T + 40);
+    club_flash_given(&p, T + 30000);
+    CHECK(club_next(&p, T + 30040, false, true, T + 30030, &until) == CLUB_WAIT && until == P);
+    CHECK(club_next(&p, P, false, false, INT64_MIN, &until) == CLUB_PREDICTED);
+
+    /* 0, or later than mic_wait_ms: as with no predicted time. */
+    s.mic_enable = 1;
+    for (int k = 0; k < 2; k++) {
+        s.ball_predict_us = k == 0 ? 0 : 150001;
+        club_begin(&p, &s, T, T + 40);
+        club_flash_given(&p, T + 30000);
+        CHECK(club_next(&p, P, false, false, INT64_MIN, &until) == CLUB_WAIT && until == T + 150001);
+        CHECK(club_next(&p, T + 150000, false, true, T + 150000, &until) == CLUB_BALL);
+        CHECK(club_next(&p, T + 150001, false, false, INT64_MIN, &until) == CLUB_END);
+        CHECK_STR(club_end_text(&p), CLUB_TEXT_NO_EDGE);
+    }
+
+    CHECK(shot_ball_start_name(BALL_START_NONE) == NULL);
+    CHECK_STR(shot_ball_start_name(BALL_START_MIC), "mic");
+    CHECK_STR(shot_ball_start_name(BALL_START_PREDICTED), "predicted");
+}
+
+/* The warning of 'set club_flash_count' and 'set mic_wait_ms'. */
+static void test_club_warning(void)
+{
+    settings_t s;
+    settings_defaults(&s);
+    CHECK(club_wait_warning(&s) == NULL);        /* no club flashes */
+    s.club_flash_count = 4;                      /* 30 ms + 3 x 5 ms + 12 us: before 50 ms */
+    CHECK(club_wait_warning(&s) == NULL);
+    s.mic_wait_ms = 45;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_SHORT_WAIT);
+    s.club_flash_count = 16;                     /* the end: 105012 us */
+    s.mic_wait_ms = 50;
+    CHECK_STR(STR0(club_wait_warning(&s)), CLUB_TEXT_SHORT_WAIT);
+    s.mic_wait_ms = 61;
+    CHECK(club_wait_warning(&s) != NULL);
+    s.mic_wait_ms = 62;                          /* the predicted ball flashes come before the end of the wait */
+    CHECK(club_wait_warning(&s) == NULL);
+    s.ball_predict_us = 0;
+    s.mic_wait_ms = 105;
+    CHECK(club_wait_warning(&s) != NULL);
+    s.mic_wait_ms = 106;
+    CHECK(club_wait_warning(&s) == NULL);
+}
+
+/* The whole shot with a simple model of the sequencer: the club flashes, the edge or the predicted time, the ball
+ * flashes. The model of the strobe module refuses with the rules R3 and R15 of strobe_logic.c. predict_ms 0: off. */
+static void club_model(int predict_ms)
+{
+    settings_t s;
+    settings_defaults(&s);
+    s.club_flash_count = 16;
+    s.flash_count = 16;
+    s.mic_wait_ms = 150;
+    s.ball_predict_us = (uint32_t)predict_ms * 1000;
+    s.lockout_ms = 500;
+    const int last_ms = predict_ms > 0 ? predict_ms : 150;   /* the last edge that counts */
+    int64_t starts[STROBE_SHOT_WINDOW_MAX];
+    uint32_t n_starts = 0;
+    int64_t t_radar = 1000000;
+    for (int edge_ms = 0; edge_ms <= 160; edge_ms++) {
+        club_plan_t p;
+        club_begin(&p, &s, t_radar, t_radar + 60);
+        const int64_t edge_us = t_radar + (int64_t)edge_ms * 1000;
+        int64_t now = t_radar + 60, last_end = INT64_MIN / 2, until = 0;
+        uint32_t given = 0;
+        club_act_t act;
+        for (;;) {
+            act = club_next(&p, now, false, now >= edge_us, edge_us, &until);
+            if (act == CLUB_WAIT) {
+                CHECK(until > now);
+                now = (now < edge_us && edge_us < until) ? edge_us : until;
+                continue;
+            }
+            if (act != CLUB_FLASH) break;
+            CHECK(now - last_end >= STROBE_GAP_MIN_US);
+            CHECK(now < edge_us);
+            CHECK(strobe_check_shot_flash(1, s.flash_period_us, now, starts, n_starts) == NULL);
+            n_starts = strobe_shot_record(starts, n_starts, 1, s.flash_period_us, now + 5);
+            club_flash_given(&p, now + 5);
+            last_end = now + 5 + s.flash_width_us + 1;
+            given++;
+            now = last_end + 10;
+        }
+        /* 30 ms, then one flash each 5 ms, the last of the 16 at 105 ms */
+        const int end_ms = (predict_ms > 0 && predict_ms < edge_ms) ? predict_ms : edge_ms;
+        const int want = end_ms <= 30 ? 0 : (end_ms - 30 + 4) / 5;
+        CHECK(given == (uint32_t)(want > 16 ? 16 : want));
+        CHECK(act == (edge_ms <= last_ms ? CLUB_BALL : predict_ms > 0 ? CLUB_PREDICTED : CLUB_END));
+        if (act == CLUB_PREDICTED) CHECK(now == t_radar + (int64_t)s.ball_predict_us);
+        if (act == CLUB_BALL || act == CLUB_PREDICTED) {
+            const int64_t ball = club_ball_us(&p, now);
+            CHECK(ball - last_end >= STROBE_GAP_MIN_US && ball - now <= STROBE_GAP_MIN_US + 50);
+            CHECK(strobe_check_shot_flash(16, s.flash_period_us, ball, starts, n_starts) == NULL);   /* R15: 16 + 16 */
+            n_starts = strobe_shot_record(starts, n_starts, 16, s.flash_period_us, ball);
+            now = ball + 15 * (int64_t)s.flash_period_us;
+        }
+        t_radar = now + (int64_t)s.lockout_ms * 1000 + 1000;   /* the next shot: immediately after the lock-out */
+    }
+}
+
+static void test_club_model(void)
+{
+    club_model(0);
+    club_model(62);
+    club_model(20);    /* before the first club flash */
+    club_model(110);   /* after the 16 club flashes: 16 + 16 flashes with no edge */
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
@@ -3635,6 +4382,7 @@ int main(int argc, char **argv)
     test_cal_near_watch();
     test_cal_schedule();
     test_cal_settings();
+    test_radar_settings();
     test_gate();
     test_schedule();
     test_watch_settings();
@@ -3659,6 +4407,15 @@ int main(int argc, char **argv)
     test_v1_band_limits();
     test_v1_direction();
     test_v1_params();
+    test_shot_budget();
+    test_shot_budget_model();
+    test_radar_run();
+    test_radar_run_direct();
+    test_club_settings();
+    test_club_plan();
+    test_club_predict();
+    test_club_warning();
+    test_club_model();
     test_speed_value();
     test_speed_no_value();
     test_speed_band_edge();
