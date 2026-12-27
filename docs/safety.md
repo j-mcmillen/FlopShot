@@ -76,6 +76,9 @@ An independent reviewer did the calculation again on 6 December 2026 and got the
 | Calibration frames at the limit of rule R14, with 10 watch flashes per second and one shot of 8 flashes each 10 seconds (section 2.5, which also gives the results for more shots) | 16 mm | 100 % of the limit for the cornea |
 | Calibration frames without a stop, 4 per second (a firmware fault), with 10 watch flashes per second and one shot of 8 flashes each 10 seconds (section 2.5, which also gives the results for more shots) | 100 mm | 12.9 % of the limit for the cornea (21 % of the failure condition) |
 | Calibration frames without a stop, 4 per second (a firmware fault), with 10 watch flashes per second and one shot of 8 flashes each 10 seconds (section 2.5, which also gives the results for more shots) | 36 mm | 100 % of the limit for the cornea |
+| One shot of 32 flashes, 440 microseconds apart (section 2.6) | 100 mm | 1.1 % of the limit for the retina (one flash: 2.2 %) |
+| Shots without a stop at the limit of rule R15 (32 flashes in each 500 milliseconds), with 10 watch flashes per second and the calibration frames at the limit of rule R14 (section 2.6) | 100 mm | 13.5 % of the limit for the cornea (22 % of the failure condition) |
+| Shots without a stop at the limit of rule R15 (32 flashes in each 500 milliseconds), with 10 watch flashes per second and the calibration frames at the limit of rule R14 (section 2.6) | 37 mm | 100 % of the limit for the cornea |
 
 - The failure condition gives the largest exposure. R2 and R3 set this value. The quantity of emitters does not change it.
 - Firmware that gives flashes without a stop at the maximum rate gives approximately 90 % of the exposure of the failure condition.
@@ -111,7 +114,7 @@ The calculation uses the method of section 2.2. It uses the worst-case values. E
 - The limits in the table are the limits for a long exposure (more than 1000 seconds for the cornea, more than 10 seconds for the retina). Thus the time of the watch flashes does not change the result.
 - Keep the rules of section 2: 100 mm or more between the emitters and the eyes of persons and animals, and 77 mm for the failure condition (section 2.1).
 - The failure condition (section 2.1) stays the worst case. The distance of 77 mm does not change.
-- The watch flashes add to the flashes of the shots. A shot gives a maximum of 16 flashes, and the firmware does not give watch flashes during a shot. Thus the sum stays much less than the failure condition. Section 2.4 gives the sum for a shot pattern of 7 flashes.
+- The watch flashes add to the flashes of the shots. One flash sequence has a maximum of 16 flashes. The shots give a maximum of 32 flashes in each 500 milliseconds (rule R15, firmware 0.10.0). The firmware does not give watch flashes during a shot. The sum stays much less than the failure condition. Section 2.4 gives the sum for a shot pattern of 7 flashes, and section 2.6 gives it for the limit of rule R15.
 - No person measured the radiation.
 
 ### 2.4 Shot pattern of 7 or 8 flashes
@@ -140,6 +143,8 @@ Shots that repeat, each flash at the hardware limit of 52 microseconds, with 10 
 | 2 shots each second (the default lock-out of 500 milliseconds) | 4.1 W/m2 | Approximately 7 % | 20 mm | 2.2 % (one flash) |
 | 10 shots each second (a bound: lock-out 0 and triggers without a stop) | 13.8 W/m2 | Approximately 23 % | 37 mm | 2.2 % (one flash) |
 
+Firmware 0.10.0 does not permit the last row: rule R15 permits a maximum of 64 shot flashes each second (section 2.6). The row stays as a bound for the earlier versions.
+
 - The pattern of 7 flashes stays much less than the limits at 100 mm and at 77 mm.
 - One flash stays the largest result for the retina. The 7 flashes together give less than one flash, because the limit increases with the time.
 - IEC 62471:2006 has no correction for a sequence of pulses. The laser standard has one: the limit of one pulse multiplied by the number of pulses to the power -0.25 (not less than 0.2). This is a check only. With this correction, one flash of 52 microseconds in one shot of 7 flashes gives 3.6 % of the limit at 100 mm and 4.6 % at 77 mm. With all the flashes of 10 seconds (one shot each 10 seconds and 10 watch flashes per second, 107 flashes) it gives 7.1 % at 100 mm and 9.2 % at 77 mm. With the bound of 10 shots each second (801 flashes) it gives 11 % at 100 mm and 14 % at 77 mm.
@@ -148,7 +153,7 @@ Shots that repeat, each flash at the hardware limit of 52 microseconds, with 10 
 - With flashes of 12 microseconds and one shot each 10 seconds, the shots add approximately 0.02 W/m2 to the watch flashes at 100 mm.
 - The emitter has a rating of 3 A for pulses of 100 microseconds at a duty cycle of 10 %. The pattern has a duty cycle of 0.6 % with flashes of 12 microseconds and 2.6 % with flashes of 52 microseconds.
 - The owner permits a maximum of 8 flashes (10 December 2026). The same file gives the results for 8 flashes that are 1500, 1750 or 2000 microseconds apart, with flashes of 52 microseconds. At 100 mm: one flash stays the largest result for the retina (2.2 %), the 8 flashes together give 0.26 % to 0.33 %, and one shot each 10 seconds with the watch flashes gives 1.9 W/m2 at the cornea. With flashes of 12 microseconds, flash 8 has 94 % of the current of flash 1 (worst case 93 %). The conclusions of this section are the same for these patterns.
-- Firmware 0.6.1 has the default pattern of 8 flashes, 1750 microseconds apart, 12 microseconds wide (owner decision of 12 December 2026: test this pattern first). This pattern is in the range of this section. The firmware limits (16 flashes, 401 microseconds or more apart) do not change: a person who sets a pattern outside the range of this section must do the calculation again.
+- Firmware 0.6.1 has the default pattern of 8 flashes, 1750 microseconds apart, 12 microseconds wide (owner decision of 12 December 2026: test this pattern first). This pattern is in the range of this section. The firmware limits for one sequence (16 flashes, 401 microseconds or more apart) do not change: a person who sets a pattern outside the range of this section must do the calculation again.
 - A pattern with more than 8 flashes, or with less than 1500 microseconds between the flashes, needs the calculation again. The command `python3 eye_safety_shot_pattern.py <count> <period_us>` does it.
 - The calibration flashes of the session calibration are not in this section. Section 2.5 gives their calculation.
 - No person measured the radiation.
@@ -226,7 +231,7 @@ Calibration frames that repeat, each flash at the hardware limit of 52 microseco
 | 4 per second without a stop, 16 flashes (a firmware fault) | 100 mm | 12.9 W/m2 | Approximately 21 % | 36 mm | 2.2 % (one flash) |
 | 4 per second without a stop, 16 flashes (a firmware fault) | 77 mm | 21.7 W/m2 | Approximately 21 % | 36 mm | 2.9 % (one flash) |
 
-More shots. Before and after the calibration frames, the firmware can give more than one shot each 10 seconds. The default lock-out (500 milliseconds) permits 2 shots each second. The lock-out can be 0, and one shot can have 16 flashes. The shot rows of section 2.4 give the results for more shots without calibration frames. This table gives them with the calibration frames (16 flashes in each frame, 440 microseconds apart) and 10 watch flashes per second, each flash at the hardware limit of 52 microseconds. The shots of 16 flashes have 440 microseconds between the starts of the flashes.
+More shots. Before and after the calibration frames, the firmware can give more than one shot each 10 seconds. The default lock-out (500 milliseconds) permits 2 shots each second. The lock-out can be 0, and one flash sequence can have 16 flashes. From firmware 0.10.0, rule R15 permits a maximum of 32 shot flashes in each 500 milliseconds (section 2.6). The shot rows of section 2.4 give the results for more shots without calibration frames. This table gives them with the calibration frames (16 flashes in each frame, 440 microseconds apart) and 10 watch flashes per second, each flash at the hardware limit of 52 microseconds. The shots of 16 flashes have 440 microseconds between the starts of the flashes.
 
 | Calibration frames | Shots | Cornea, long exposure, at 100 mm | Cornea, long exposure, at 77 mm | Part of the exposure of the failure condition | Distance for 100 W/m2 | Retina, largest result at 100 mm and at 77 mm |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -238,6 +243,7 @@ More shots. Before and after the calibration frames, the firmware can give more 
 | 4 per second without a stop (a firmware fault) | 2 shots of 8 flashes each second | 15.5 W/m2 | 26.1 W/m2 | Approximately 26 % | 39 mm | 2.2 % and 2.9 % (one flash) |
 | 4 per second without a stop (a firmware fault) | 10 shots of 16 flashes each second (a bound: lock-out 0 and triggers without a stop) | 40.2 W/m2 | 67.8 W/m2 | Approximately 67 % | 63 mm | 2.7 % and 3.4 % (13 seconds) |
 
+- The rows with 10 shots each second have 80 or 160 shot flashes each second. Firmware 0.10.0 does not permit them: rule R15 permits 64. They stay as a bound for the earlier versions.
 - In each of these cases, the long exposure of the cornea at 100 mm and at 77 mm is less than 100 W/m2, and the distance for 100 W/m2 is less than 77 mm. The failure condition (section 2.1) thus stays the worst case. This is the reason why the calibration flashes do not change the distances.
 - The calculation does not examine more than 10 shots each second. The bound for more flashes is section 2.1: flashes without a stop at the maximum rate give approximately 90 % of the exposure of the failure condition.
 - With one shot each 10 seconds and the calibration frames at the limit of the firmware, the largest result of all the limits is 2.6 % at 100 mm and 4.4 % at 77 mm. With 2 shots of 8 flashes each second it is 5.2 % and 8.8 %. With the bound of 10 shots of 16 flashes each second it is 30.0 % and 50.5 %, and with the firmware fault in addition 40.2 % and 67.8 %. In each case the largest result is the cornea in a long exposure.
@@ -272,6 +278,78 @@ The capacitor bank and the calibration flashes, with flashes of 40 microseconds.
   - With flashes of 52 microseconds (a fault of the firmware limit), also the typical current can cause the fault.
 - If the low-voltage fault occurs, the firmware stops the flashes. This is a failed function. The exposure does not increase.
 - The model of the current is the model of section 2.4. That model agrees with the specifications for currents of 70 % or more of flash 1. The values below 70 % are an extrapolation. No person measured the current.
+
+### 2.6 Shots with 32 flashes (rule R15)
+
+Firmware 0.10.0 has rule R15 (issue #506). The owner decided on 27 December 2026 to permit 16 flashes for the club and 16 flashes for the ball. The calculation was done by a build agent (not a person) on 27 December 2026.
+
+The rules of the firmware:
+
+- One flash sequence has a maximum of 16 flashes and a maximum length of 500 milliseconds (rule R4, no change).
+- The shot flashes of all the sequences are 32 or less in each interval of 500 milliseconds (rule R15). The strobe module counts them itself. The settings cannot change this limit. `stop`, `disarm` and a new arm do not clear the count. Only a restart of the controller clears it. After a restart, the user must arm the strobe again.
+- A sequence that would break the rule gives no flash.
+- Before firmware 0.10.0, only the shot sequence limited the number of flashes for each shot. The strobe module had no limit for the rate of the shots.
+- The watch flashes (rule R11) and the calibration flashes (rule R14) do not count for rule R15. The command `flashtest` and the hold test also do not count. A person gives these commands on the bench. The rows below do not include them.
+
+The calculation uses the method and the worst-case values of section 2.2: each flash is 52 microseconds (the hardware limit), the current is 2.9 A (the worst corner), and the emitter is the brightest part. The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation (the lines "rule R15").
+
+One shot of 32 flashes:
+
+| Pattern | Distance | Retina, one flash | Retina, the 32 flashes together | Cornea, the 32 flashes together |
+| --- | --- | --- | --- | --- |
+| 440 microseconds apart (the firmware limit) | 100 mm | 2.2 % of the limit | 1.08 % of the limit | 0.089 % of the limit |
+| 440 microseconds apart (the firmware limit) | 77 mm | 2.9 % | 1.40 % | 0.151 % |
+| 1750 microseconds apart | 100 mm | 2.2 % | 0.38 % | 0.063 % |
+| 1750 microseconds apart | 77 mm | 2.9 % | 0.50 % | 0.107 % |
+| In 500 milliseconds | 100 mm | 2.2 % | 0.07 % | 0.036 % |
+| In 500 milliseconds | 77 mm | 2.9 % | 0.09 % | 0.061 % |
+
+Shots without a stop at the limit of rule R15. This is a bound: a person cannot hit 2 balls each second. For each time interval from 10 microseconds to 1000 seconds, the calculation takes the largest number of flashes that the rules permit in this interval. It adds the largest numbers of the shot flashes, the watch flashes and the calibration flashes. This is more than the firmware can give, because the firmware does not give these flashes at the same time.
+
+| Flashes | Distance | Cornea, long exposure | Part of the exposure of the failure condition | Distance for 100 W/m2 | Retina, largest result of all time intervals |
+| --- | --- | --- | --- | --- | --- |
+| Shots only: 64 flashes each second | 100 mm | 11.0 W/m2 of 100 W/m2 | Approximately 18 % | 33 mm | 2.2 % (one flash) |
+| Shots only: 64 flashes each second | 77 mm | 18.6 W/m2 | Approximately 18 % | 33 mm | 2.9 % (one flash) |
+| Shots and 10 watch flashes per second | 100 mm | 12.7 W/m2 | Approximately 21 % | 36 mm | 2.2 % (one flash) |
+| Shots and 10 watch flashes per second | 77 mm | 21.5 W/m2 | Approximately 21 % | 36 mm | 2.9 % (one flash) |
+| Shots, watch flashes, and calibration frames at the limit of rule R14 (16 flashes in each frame) | 100 mm | 13.5 W/m2 | Approximately 22 % | 37 mm | 2.2 % (one flash) |
+| Shots, watch flashes, and calibration frames at the limit of rule R14 (16 flashes in each frame) | 77 mm | 22.7 W/m2 | Approximately 22 % | 37 mm | 2.9 % (one flash) |
+| Shots, watch flashes, and 4 calibration frames per second without a stop (a firmware fault) | 100 mm | 23.7 W/m2 | Approximately 40 % | 49 mm | 2.2 % (one flash) |
+| Shots, watch flashes, and 4 calibration frames per second without a stop (a firmware fault) | 77 mm | 40.0 W/m2 | Approximately 40 % | 49 mm | 2.9 % (one flash) |
+
+- All the results are less than the limits at 100 mm and at 77 mm. The largest result with the firmware limits is 13.5 % of the limit at 100 mm and 22.7 % at 77 mm: the cornea in a long exposure.
+- The failure condition (section 2.1) stays the worst case. The distance of 77 mm does not change. The rule of 100 mm (section 2) does not change.
+- One flash stays the largest result for the retina.
+- The check with the correction of the laser standard (section 2.4): one flash in one shot of 32 flashes gives 5.2 % of the limit at 100 mm and 6.8 % at 77 mm. The correction is not less than 0.2, thus a longer train gives a maximum of 11 % and 14 %.
+- If a firmware fault removes rule R15, the bound is section 2.1: flashes without a stop at the maximum rate give approximately 90 % of the exposure of the failure condition.
+- The rating of the emitter is 3 A for pulses of 100 microseconds at a duty cycle of 10 %. Flashes of 40 microseconds that are 440 microseconds apart have a duty cycle of 9.1 %. Section 2.5 gives the result for a flash of 52 microseconds with this period: it is outside the rating. This is also true for 32 flashes.
+- These results are a calculation. No person measured the radiation. A reviewer must do the calculation again (issue #506).
+
+**The capacitor bank and 32 flashes.** The bank is C3 and C4 (2 x 1000 microfarad). It charges through R2 and R3 (68 ohm in parallel: 34 ohm, time constant 68 milliseconds). The current model is the model of section 2.4. The measurements are from 27 December 2026 (issue #506): revision N, bank at 14.8 V.
+
+| One flash | Calculated decrease, 5 ms after the flash | Measured decrease |
+| --- | --- | --- |
+| 40 microseconds | 279 mV | 285 mV |
+| 12 microseconds | 85 mV | 115 mV |
+| 5 microseconds | 35 mV | 54 mV |
+
+The calculation agrees with the measurement for 40 microseconds (2 %). For short flashes the measured decrease is larger. A possible cause is that the light and the current stay on some microseconds longer than the command. Nobody examined this.
+
+32 flashes with the bank at 14.8 V. The lowest bank voltage:
+
+| Pattern | 40 microseconds | 12 microseconds | 5 microseconds |
+| --- | --- | --- | --- |
+| 32 flashes, 440 microseconds apart | 9.2 V (7.5 V; 5.8 V) | 12.5 V (11.6 V; 11.2 V) | 13.8 V (13.3 V; 13.1 V) |
+| 32 flashes, 1750 microseconds apart | 10.3 V (9.1 V; 8.0 V) | 13.0 V (12.5 V; 12.1 V) | 14.0 V (13.7 V; 13.5 V) |
+| 16 flashes 4 milliseconds apart, then 16 flashes 1.75 milliseconds apart | 10.6 V (9.4 V; 8.6 V) | 13.2 V (12.7 V; 12.3 V) | 14.1 V (13.8 V; 13.6 V) |
+| 32 flashes in 500 milliseconds, 16.1 milliseconds apart | 13.5 V (13.3 V; 13.3 V) | 14.4 V (14.3 V; 14.2 V) | 14.6 V (14.6 V; 14.5 V) |
+
+- The first value is with the nominal bank and the typical current. The first value in the parentheses is the worst case (a bank of 1600 microfarad and a current of 2.9 A). The second one uses the measured decrease for each flash. It does not include that the current decreases with the voltage, thus the real voltage is higher.
+- **32 flashes of 40 microseconds stay above 13.0 V only if they are spread over approximately 500 milliseconds.** With the patterns that a shot needs, the voltage decreases to approximately 9 V to 11 V. The voltage is below 13.0 V for approximately 0.1 second (a maximum of 0.13 second).
+- With 12 microseconds (the default), the lowest voltage is approximately 13 V. In the worst case, or with the measured decrease, it is below 13.0 V.
+- The limit of 13.0 V is the limit for a normal arm (rule R6). It is not a limit during an arm. The low-voltage fault (rule R8) needs less than 12.0 V for more than 1 second. The longest time below 12.0 V in these patterns is 0.08 second. If the bank charges to 13.0 V only, it is 0.16 second. Thus these patterns do not cause the fault. The calculation did not examine all the patterns that the firmware permits.
+- The last flashes give less light than the first flash. The model of the current is an extrapolation below 70 % of the current of flash 1 (section 2.5).
+- A low bank voltage does not increase the exposure. The calculation of the radiation does not use the decrease.
 
 ## 3. Electrical energy
 

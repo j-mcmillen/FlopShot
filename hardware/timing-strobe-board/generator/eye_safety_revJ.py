@@ -58,3 +58,136 @@ for rate in (9.5, 10, 40):   # 9.5: the app setting (watch_hz 19, watch_flash_di
     E = N * Iavg / 0.1 ** 2
     L = Iavg / A_APP * R850
     print('watch flashes %4.1f per second (52 us, 2.9 A, brightest part): duty %.1e, cornea at 100 mm %.1f W/m2 of 100 (%.1f%%, %.0f%% of the failure case), 100 W/m2 at %.0f mm; retina (>10 s) %.2e of %.2e (%.2f%%)' % (rate, duty, E, E, 100 * E / E_FAULT_100, 1e3 * math.sqrt(N * Iavg / 100), L, 6000 / 0.011, 100 * L / (6000 / 0.011)))
+
+# --- shot flashes at the limit of rule R15 (firmware 0.10.0, issue #506; docs/safety.md section 2.6) ---
+# Rule R15: 32 shot flashes or less in each interval of 500 ms (16 for the club, 16 for the ball). Rule R11: watch flashes
+# 100 ms or more apart. Rule R14: calibration frames of 16 flashes, 250 ms or more apart, 16 frames in each 60 s.
+# The method does not select one pattern. For each time interval t it takes the largest number of flashes that the rules
+# permit in t, all kinds together: more than the firmware can give. Each flash is at the hardware limit (52 us), 2.9 A, brightest part.
+T_MIN_PERIOD = 440e-6       # s, the shortest time from flash to flash (R3: 40 us + 400 us)
+R15_MAX, R15_WINDOW = 32, 0.5
+IE_WORST = I_HIGH * IE_PER_A_MAX
+
+
+def most(period, t):
+    """The largest number of events 'period' apart (or more) in an interval of length t, both ends included."""
+    return int(math.floor(t / period + 1e-9)) + 1
+
+
+def flashes_in(t, shot, watch, cal):
+    """shot, watch: True or False. cal: None, 'R14' (the limit of the firmware) or 'fault' (4 frames per second without a stop)."""
+    n = R15_MAX * most(R15_WINDOW, t) if shot else 0
+    n += most(0.1, t) if watch else 0
+    if cal:
+        frames = most(0.25, t)
+        n += 16 * (min(frames, 16 * most(60.0, t)) if cal == 'R14' else frames)
+    return min(n, most(T_MIN_PERIOD, t))
+
+
+def retina_limit_all(d, t):
+    """retina_limit() to 10 s; more than 10 s: the limit for a weak visual stimulus."""
+    return retina_limit(alpha_at(d, t), t) if t <= 10 else 6000 / alpha_at(d, t)
+
+
+# The number of flashes increases only at these times, so the largest result is at one of them (or at 10 us to 52 us: one flash).
+STEPS = sorted(set([1e-5, T_FLASH] + [k * T_MIN_PERIOD for k in range(1, 1200)] + [k * 0.1 for k in range(1, 10001)]
+                   + [k * 0.25 for k in range(1, 4001)] + [k * 60.0 for k in range(1, 17)] + [0.25 + 1e-6, 10 + 1e-6, 1000.0]))
+
+
+def r15_case(d, shot, watch, cal):
+    """The largest part of the retina limit and of the cornea limit in all intervals from 10 us to 1000 s, and the mean of a long exposure."""
+    worst_r, worst_c = (0.0, 0.0), (0.0, 0.0)
+    for t in STEPS:
+        on = min(t, flashes_in(t, shot, watch, cal) * T_FLASH)
+        worst_r = max(worst_r, (IE_WORST / A_APP * R850 * on / t / retina_limit_all(d, t), t))
+        worst_c = max(worst_c, (N * IE_WORST / d ** 2 * on / t / cornea_limit(t), t))
+    rate = (R15_MAX / R15_WINDOW if shot else 0) + (10 if watch else 0) + {None: 0, 'R14': 16 * 16 / 60.0, 'fault': 64.0}[cal]
+    return worst_r, worst_c, N * IE_WORST * rate * T_FLASH / d ** 2, rate
+
+
+print('\n=== rule R15: one shot of 32 flashes, each 52 us, 2.9 A, brightest part ===')
+for d in (0.1, 0.077):
+    for name, count, span in (('32 flashes 440 us apart', 32, 31 * T_MIN_PERIOD), ('32 flashes 1750 us apart', 32, 31 * 1750e-6), ('32 flashes in 500 ms', 32, 0.5)):
+        t = span + T_FLASH
+        E, L = N * IE_WORST / d ** 2 * count * T_FLASH / t, IE_WORST / A_APP * R850 * count * T_FLASH / t
+        one = IE_WORST / A_APP * R850 / retina_limit(alpha_at(d, T_FLASH), T_FLASH)
+        print('%3.0f mm, %-24s retina one flash %.1f%%, all together %.2f%%; cornea all together %.3f%%; laser standard check (32^-0.25) %.1f%%'
+              % (d * 1e3, name, 100 * one, 100 * L / retina_limit(alpha_at(d, t), t), 100 * E / cornea_limit(t), 100 * one * 32 ** 0.25))
+print('\n=== rule R15: shots at the limit without a stop (32 flashes in each 500 ms), all intervals from 10 us to 1000 s and a long exposure ===')
+for name, case in (('shots', (True, False, None)), ('shots, watch flashes', (True, True, None)),
+                   ('shots, watch flashes, calibration frames (R14)', (True, True, 'R14')),
+                   ('shots, watch flashes, 4 calibration frames per second (fault)', (True, True, 'fault'))):
+    for d in (0.1, 0.077):
+        r, c, E, rate = r15_case(d, *case)
+        print('%3.0f mm, %-62s %5.1f flashes/s, cornea long exposure %.1f W/m2 of 100 (%.0f%% of the failure case), 100 W/m2 at %.0f mm; largest cornea %.1f%% (%.3g s), largest retina %.1f%% (%.3g s)'
+              % (d * 1e3, name, rate, E, 100 * E / (N * I_AVG_FAULT / d ** 2), 1e3 * d * math.sqrt(E / 100), 100 * c[0], c[1], 100 * r[0], r[1]))
+
+# --- the bank for 32 flashes (issue #506) ---
+# The bank: C3 and C4, 1000 uF each. Charge through R2 and R3 (68 ohm each, in parallel). String current: the model of
+# eye_safety_shot_pattern.py, I = I0 - (14.5 V - V) / 3.7 ohm, 6 strings, I0 = 2.46 A (typical) or 2.9 A (worst corner).
+C_BANK, R_CHARGE, R_DYN, V_REF = 2 * 1000e-6, 68.0 / 2, 3.7, 14.5
+# Measured on the bench, 27 December 2026 (issue #506), rev N, bank 14.8 V: decrease 5 ms after one flash.
+MEASURED = ((40, 0.285), (12, 0.115), (5, 0.054))
+
+
+def one_flash(v, width, c, i0):
+    """The bank voltage after one flash (the recharge during the flash is small and is not used)."""
+    k = 6 / (R_DYN * c)
+    v0 = V_REF - i0 * R_DYN          # the voltage at which the model gives no current
+    return v0 + (v - v0) * math.exp(-k * width) if v > v0 else v
+
+
+def charge(v, dt, c, v_sup):
+    return v_sup - (v_sup - v) * math.exp(-dt / (R_CHARGE * c))
+
+
+def bank_run(starts, width, c, i0, v_sup, drop=None):
+    """(the lowest voltage, the total time below 13.0 V or None if the bank charges to 13.0 V only, the longest time below 12.0 V). drop: the measured decrease of one
+    flash (V), used for each flash: no decrease of the current, thus the voltage is too low (an upper limit of the decrease)."""
+    v, low, below13, below12, run12 = v_sup, v_sup, 0.0, 0.0, 0.0
+    tau = R_CHARGE * c
+    for k, s in enumerate(starts):
+        v = one_flash(v, width, c, i0) if drop is None else v - drop
+        low = min(low, v)
+        dt = starts[k + 1] - s - width if k + 1 < len(starts) else 10.0
+        for limit in (13.0, 12.0):
+            if v_sup <= limit:
+                below13 = None
+                continue
+            cross = tau * math.log((v_sup - v) / (v_sup - limit)) if v < limit else 0.0
+            if limit == 13.0:
+                below13 += min(cross, dt)
+            else:
+                run12 = run12 + min(cross, dt) if cross else 0.0
+                below12 = max(below12, run12)
+                run12 = 0.0 if cross < dt else run12
+        v = charge(v, dt, c, v_sup)
+    return low, below13, below12
+
+
+print('\n=== the bank: one flash, bank 14.8 V, 5 ms after the flash (the time of the measurement) ===')
+for w, got in MEASURED:
+    v = one_flash(14.8, w * 1e-6, C_BANK, I_NOM)
+    print('%2d us: calculated %3.0f mV (%3.0f mV immediately after the flash), measured %3.0f mV' % (w, 1e3 * (14.8 - charge(v, 5e-3, C_BANK, 14.8)), 1e3 * (14.8 - v), 1e3 * got))
+
+
+def two(gap, period):
+    """16 club flashes 'gap' apart, then 16 ball flashes 'period' apart."""
+    club = [k * gap for k in range(16)]
+    return club + [club[-1] + gap + k * period for k in range(16)]
+
+
+PATTERNS = (('32 flashes 440 us apart', two(440e-6, 440e-6)), ('32 flashes 1750 us apart', two(1750e-6, 1750e-6)),
+            ('16 flashes 4 ms apart, then 16 flashes 1.75 ms apart', two(4e-3, 1.75e-3)),
+            ('32 flashes 16.1 ms apart (500 ms)', two(16.1e-3, 16.1e-3)),
+            ('shots without a stop at rule R15 (128 flashes, 15.7 ms apart)', [k * 15.7e-3 for k in range(128)]))
+for v_sup in (14.8, 13.0):
+    print('\n=== the bank: 32 flashes, bank 14.8 V at the start ===' if v_sup == 14.8 else '\n=== the bank: 32 flashes, bank 13.0 V at the start (the lowest arm voltage) and a supply that gives no more ===')
+    for w, drop in ((40, 0.285), (12, 0.115), (5, 0.054)):
+        for name, starts in PATTERNS:
+            typ = bank_run(starts, w * 1e-6, C_BANK, I_NOM, v_sup)
+            bad = bank_run(starts, w * 1e-6, 0.8 * C_BANK, I_HIGH, v_sup)
+            # The measured decrease has 5 ms of recharge in it: divide by exp(-5 ms / tau) for the decrease at the flash.
+            real = bank_run(starts, w * 1e-6, C_BANK, I_NOM, v_sup, drop=drop * math.exp(5e-3 / (R_CHARGE * C_BANK)))
+            print('%2d us, %-61s lowest %.1f V (worst case %.1f V; with the measured decrease for each flash %.1f V); %sbelow 12.0 V %.0f ms (worst case %.0f ms)'
+                  % (w, name, typ[0], bad[0], real[0], '' if typ[1] is None else 'below 13.0 V %.0f ms (worst case %.0f ms), ' % (1e3 * typ[1], 1e3 * bad[1]), 1e3 * typ[2], 1e3 * bad[2]))

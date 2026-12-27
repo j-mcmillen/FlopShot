@@ -1,8 +1,15 @@
 # Changelog of the controller firmware
 
-This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
+This file gives the versions of the controller firmware (`FW_VERSION` in `main/main.c`). The newest version is the first one. The date is the day on which the version came into `main`. **No version has a release on GitHub, and nobody has run version 0.2.0 to 0.5.0, 0.6.1, 0.7.0, 0.8.0 or 0.9.0 on hardware. Nobody has run version 0.10.0 on hardware.** [The README](README.md), section "Status", tells what ran on hardware.
 
 Each pull request that changes the behaviour of the firmware adds a line here. A change of `FW_VERSION` or of the protocol version also changes [the compatibility table](../docs/compatibility.md).
+
+## [0.10.0] - 2026-12-27
+
+- Protocol version 7 (no change).
+- New strobe rule R15: the shot flashes are 32 or less in each interval of 500 ms. The strobe module enforces it itself. A sequence that would break the rule is refused as a whole, with no flash. The limit of 16 flashes in one sequence (rule R4) does not change (#506).
+- With a short lock-out and triggers without a stop, a shot can now have no flash. The shot record then tells the reason in `flash_error`. The default settings never cause this (#506).
+- The command `status` shows the shot flashes of the last 500 ms (#506).
 
 ## [0.9.0] - 2026-12-25
 
