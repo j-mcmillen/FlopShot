@@ -326,9 +326,10 @@ def test_the_defaults_of_firmware_0_7_0_and_0_6_1(version: str) -> None:
     assert p.name == f"Defaults of firmware {version.removesuffix('-sim')}"
 
 
-@pytest.mark.parametrize("version", ["0.8.0", "0.8.0-sim", "0.9.0"])
+@pytest.mark.parametrize("version", ["0.8.0", "0.8.0-sim", "0.9.0", "0.10.0", "0.10.0-sim"])
 def test_the_defaults_of_firmware_0_8_0(version: str) -> None:
-    """The defaults of 0.7.0 and the three calibration flash settings (controller link 11.1)."""
+    """The defaults of 0.7.0 and the three calibration flash settings (controller link 11.1).
+    0.10.0 changed no setting."""
     p = pr.defaults_profile(version)
     assert dict(p.controller) == {**DEFAULTS_0_7_0, **CAL_DEFAULTS}
     assert p.name == f"Defaults of firmware {version.removesuffix('-sim')}"

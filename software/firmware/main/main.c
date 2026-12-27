@@ -12,6 +12,7 @@
  * 0.7.0 adds 'ready extend': a user extension that never starts an arm (issue #50): shot.c, strobe_logic.c.
  * 0.8.0 adds 'calframes': calibration frames with calibration flashes (R14, issue #132): shot.c, cal_logic.c, strobe.c.
  * 0.9.0 adds the health to the 'hello' record: the reset reason and the parts that did not start (issue #429).
+ * 0.10.0 adds the limit of 32 shot flashes in each 500 ms to the strobe module (R15, issue #506): strobe_logic.c, strobe.c.
  * 0.11.0 adds the club detector v1 and the settings that select it (issue #413): radar.c, radar_run.c, radar_det_v1.c.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Nobody has run this version on hardware.
@@ -402,6 +403,7 @@ static int cmd_status(int argc, char **argv)
         else cmd_printf("Low limit      none (bench arm, empty bank)\n");
     }
     cmd_printf("Flashes sent   %u\n", (unsigned)st.flashes);
+    cmd_printf("Shot flashes   %u in the last 500 ms (32 at most)\n", (unsigned)st.shot_used);   /* 0.10.0, R15 */
     cmd_printf("Last fault     %s\n", st.last_fault);
     if (st.fault_latched) cmd_printf("A fault is latched. Restart the controller before you arm again.\n");
     shot_print_ball();   /* 0.5.0: the gate and the watch counts */

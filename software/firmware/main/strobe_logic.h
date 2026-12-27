@@ -55,6 +55,11 @@
 #define STROBE_CAL_WINDOW_US         60000000
 #define STROBE_CAL_WINDOW_MAX        16u
 
+/* R15 (0.10.0, issue #506): the flashes of strobe_flash() are 32 or less in each interval of 500 ms (16 for the club
+ * and 16 for the ball). The interval is half-open: a flash that started exactly 500 ms ago does not count. */
+#define STROBE_SHOT_WINDOW_US        500000
+#define STROBE_SHOT_WINDOW_MAX       32u
+
 /*
  * Most RMT symbols of an accepted sequence. Each flash except the last has one pulse symbol, which holds one low
  * half, then (h - 1) / 2 low-only symbols, where h is an odd number of halves, h <= gap / 32767 + 2. So one
@@ -195,6 +200,38 @@ uint32_t strobe_cal_in_window(const int64_t *cal_start_us, uint32_t cal_n, int64
 const char *strobe_check_cal_flash(bool armed, strobe_mode_t mode, bool seq_running, uint32_t count,
                                    uint32_t width_us, uint32_t period_us, int64_t now_us, bool any_pulse,
                                    int64_t last_end_us, const int64_t *cal_start_us, uint32_t cal_n);
+
+/*
+ * R15 (0.10.0, issue #506): the number of flashes of strobe_flash() that started less than 500 ms before now_us. A
+ * start time after now_us (a time that goes back) counts.
+ * Preconditions: shot_start_us has shot_n values (it is not used if shot_n is 0).
+ */
+uint32_t strobe_shot_in_window(const int64_t *shot_start_us, uint32_t shot_n, int64_t now_us);
+
+/*
+ * R15 (0.10.0, issue #506): the decision for one sequence of strobe_flash(). Pure: strobe_flash() (strobe.c) calls it
+ * under the mutex with the state of the module, after strobe_check_sequence() and the check of R3.
+ * count, period_us: the sequence, which strobe_check_sequence() accepted. Such a sequence is 500 ms or less, so all
+ * its flashes are in one interval. now_us: the time now; the first flash starts at this time or later.
+ * shot_start_us: the start times of the last shot_n flashes of strobe_flash(), as strobe_shot_record() keeps them.
+ * For each flash of the sequence, the function counts the flashes in the 500 ms that end at the start of this flash:
+ * the flashes before the sequence, and the flashes of the sequence up to this one. If one of these counts is more
+ * than 32, the function refuses the sequence as a whole.
+ * Watch flashes (R11) and calibration flashes (R14) are not in shot_start_us: they have their own rules.
+ * Returns NULL if the sequence is permitted, otherwise the reason.
+ * Preconditions: shot_start_us has shot_n values (it is not used if shot_n is 0).
+ */
+const char *strobe_check_shot_flash(uint32_t count, uint32_t period_us, int64_t now_us,
+                                    const int64_t *shot_start_us, uint32_t shot_n);
+
+/*
+ * R15: adds the start times of a sequence (first_us + k x period_us) to the list, the newest last. The list keeps the
+ * newest STROBE_SHOT_WINDOW_MAX times: older times cannot change the decision.
+ * Preconditions: shot_start_us has room for STROBE_SHOT_WINDOW_MAX values; shot_n is STROBE_SHOT_WINDOW_MAX or less.
+ * Returns the new number of times in the list.
+ */
+uint32_t strobe_shot_record(int64_t *shot_start_us, uint32_t shot_n, uint32_t count, uint32_t period_us,
+                            int64_t first_us);
 
 /*
  * The arm decision from a measured bank voltage (R6, R7).

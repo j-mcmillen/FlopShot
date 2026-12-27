@@ -46,6 +46,9 @@ older protocols do not know the command and do not have its settings and records
 Protocol 7 (from firmware 0.9.0, issue #429, controller link section 12) adds the health to
 ``hello``: ``reset`` and ``failed``. The attributes ``reset_reason`` and ``health_failed`` give
 the values. They change only the record: a part in ``health_failed`` still operates here.
+Firmware 0.10.0 has the same protocol and adds rule R15 (issue #506): 32 shot flashes or less in
+each 500 ms. ``_start_shot`` refuses the flashes of a shot that would break it: the shot has no
+flash, and ``flash_error`` tells it. A played shot (``player``) keeps the flashes of its record.
 Firmware 0.11.0 (issue #413, section 12.4) keeps protocol 7 and adds the six settings of the
 radar club detector. They change only in IDLE. The simulator keeps the values only: its detector
 values are always those of detection v0, and its shots do not depend on the detector.
@@ -110,11 +113,15 @@ from flopshot.sim.records import (
     DET_CHUNK,
     LOCKOUT_POLL_US,
     NOT_ARMED,
+    SHOT_WINDOW_MAX,
     ShotRun,
     add_halt,
     det_record,
     halt_fate,
+    plan_flashes,
     radar_record,
+    shot_budget_refusal,
+    shot_flashes_in_window,
     shot_head,
     shot_records,
 )
@@ -446,6 +453,8 @@ class SimController:
         self.ignored_triggers = 0
         self._last_shot: dict[str, Any] | None = None  # the last ``shot`` record that was sent
         self._shot_flashes = 0  # the flashes of the shot records that were sent
+        # Rule R15: the start times of the last shot flashes. Only a restart clears them.
+        self._shot_starts: deque[int] = deque(maxlen=SHOT_WINDOW_MAX)
         self._recorded_mv = -1  # the bank voltage at the start of the arm
         self._last_fault = "none"
         self._ignored: deque[dict[str, Any]] = deque(maxlen=EVENT_RING)
@@ -1204,6 +1213,9 @@ class SimController:
                 recorded_mv=self._recorded_mv,
                 flashes=self._shot_flashes + self.watch_flashes_total + self._cal_flashes,
                 last_fault=self._last_fault,
+                shot_used=(
+                    shot_flashes_in_window(self._shot_starts, now) if self.proto >= 7 else None
+                ),
             )
         )
         if self.proto >= 3:
@@ -1575,6 +1587,9 @@ class SimController:
                 camera_us = played.camera_us
                 if played.mic_us is not None:
                     self._mic_events.append(played.mic_us)
+        if run.played is None and self.proto >= 7:
+            planned = plan_flashes(run, cameras=self.cameras).flash_us
+            run.flash_refused = shot_budget_refusal(self._shot_starts, planned)
         self._shot = run
         self._shot_times.append((run.id, now))
         self.seq = "shot"
@@ -1731,6 +1746,7 @@ class SimController:
             self._last_shot = record
             flashes = record.get("flash_us") or []
             self._shot_flashes += len(flashes)
+            self._shot_starts.extend(int(t) for t in flashes)
             if flashes:
                 self._flash_end(int(flashes[-1]) + int(record["flash"]["width_us"]))
 

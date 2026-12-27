@@ -331,8 +331,8 @@ def firmware_defaults(firmware: object) -> dict[str, SettingValue] | None:
     version = str(firmware or "").removesuffix("-sim")
     if version == "0.11.0":  # the settings of the radar detector (controller link 12.4)
         return default_settings(7)
-    if version in ("0.9.0", "0.8.0"):  # 0.8.0: with the calibration flashes (controller link
-        # 11.1). 0.9.0 changed no setting (controller link 12).
+    if version in ("0.10.0", "0.9.0", "0.8.0"):  # 0.8.0: with the calibration flashes
+        # (controller link 11.1). 0.9.0 (controller link 12) and 0.10.0 changed no setting.
         return default_settings(6)
     if version in ("0.7.0", "0.6.1"):  # 0.7.0 changed no setting (controller link 10)
         return default_settings(4)

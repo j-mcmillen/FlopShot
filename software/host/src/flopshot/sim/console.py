@@ -46,6 +46,7 @@ STATUS_FORMATS = {
     "user": "Last user key  %u s ago (ready auto needs less than auto_limit_s)",
     "no_low": "Low limit      none (bench arm, empty bank)",
     "flashes": "Flashes sent   %u",
+    "shot_used": "Shot flashes   %u in the last 500 ms (32 at most)",  # firmware 0.10.0
     "fault": "Last fault     %s",
 }
 STATUS_VOLT_LABELS = {
@@ -181,6 +182,7 @@ class StrobeStatus:
     recorded_mv: int
     flashes: int
     last_fault: str
+    shot_used: int | None = None  # None: a firmware before 0.10.0 (no rule R15)
 
 
 def status_lines(st: StrobeStatus) -> list[str]:
@@ -200,7 +202,10 @@ def status_lines(st: StrobeStatus) -> list[str]:
         lines.append(volts(STATUS_VOLT_LABELS["recorded"], st.recorded_mv))
         low = low_limit_mv(st.mode, st.recorded_mv)
         lines.append(volts(STATUS_VOLT_LABELS["low"], low) if low >= 0 else f["no_low"])
-    return [*lines, f["flashes"] % st.flashes, f["fault"] % st.last_fault]
+    lines.append(f["flashes"] % st.flashes)
+    if st.shot_used is not None:
+        lines.append(f["shot_used"] % st.shot_used)
+    return [*lines, f["fault"] % st.last_fault]
 
 
 def ball_lines(
