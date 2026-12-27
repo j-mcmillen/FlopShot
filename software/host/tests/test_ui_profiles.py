@@ -349,6 +349,9 @@ def test_the_defaults_of_firmware_0_11_0(version: str) -> None:
     }
     assert dict(p.controller) == {**DEFAULTS_0_7_0, **CAL_DEFAULTS, **radar}
     assert p.name == "Defaults of firmware 0.11.0"
+    club = {"club_flash_count": 0, "club_flash_period_us": 5000, "club_delay_us": 30_000}
+    new = pr.defaults_profile(version.replace("0.11.0", "0.12.0"))  # controller link 13.1
+    assert dict(new.controller) == {**p.controller, **club}
 
 
 # ----- the calibration flashes (protocol 6) ----------------------------------------------------

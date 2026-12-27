@@ -239,7 +239,7 @@ SHOTS: dict[int, Json] = {
                   "det_chunks": 0},
         "settings": cfg.default_settings(),
         "camera_trigger_us": [123456790], "frame_flash_us": [[]], "gate": None,
-        "mic_blank_us": None, "mic_blanked": 0,
+        "mic_blank_us": None, "mic_blanked": 0, "club_flash_us": [], "club_flash_error": None,
     },
     9: {
         "t": "shot", "id": 9, "trigger": "mic", "trigger_us": 50000100, "radar_us": 50000200,
@@ -250,7 +250,7 @@ SHOTS: dict[int, Json] = {
         "flash": {"count": 3, "width_us": 11, "period_us": 1234, "delay_us": 210},
         "camera_sync": "delay", "camera_delay_us": 345, "trigger_high_us": 678,
         "shutter_open_level": 1, "bank_mv": 14480, "bank_t_us": 49999000,
-        "flags": {"flashes_in_exposure": True, "shutter_timeout": False, "shutter_a_seen": True,
+        "flags": {"flashes_in_exposure": None, "shutter_timeout": False, "shutter_a_seen": True,
                   "shutter_b_seen": True, "mic_seen": True, "aborted": False, "radar_ok": True},
         "ignored_triggers": 12,
         "radar": {"fs": 48000, "first_us": 49950000, "n": 7200, "missing": 48, "chunks": 16,
@@ -262,6 +262,7 @@ SHOTS: dict[int, Json] = {
         },
         "camera_trigger_us": [50000400], "frame_flash_us": [[50003000, 50004234]],
         "gate": "open", "mic_blank_us": 50000250, "mic_blanked": 13,
+        "club_flash_us": [49990000, 49995000], "club_flash_error": "The strobe is disarmed.",
     },
 }  # fmt: skip
 
@@ -587,6 +588,8 @@ CASES: list[Case] = [
     ((), "set flash_period_us 002000", True, [L("flash_period_us", 2000), NEXT_SHOT]),
     ((), "set watch_hz 5", True,
      [L("watch_hz", 5), T("settings.c", SET, "The value applies from the next arm")]),
+    ((), "set club_flash_count 16", True,
+     [L("club_flash_count", 16), T("settings.c", SET, "The value applies from the next arm")]),
     ((), "set cal_flash_count 4", True,
      [L("cal_flash_count", 4), T("settings.c", SET, "The value applies from the next command")]),
     ((), "set radar_direction 1", True,
@@ -658,6 +661,7 @@ CASES: list[Case] = [
      [R("watch_logic.c", PRESENT, "A shot or")]),
     (NORMAL_ARM, "set watch_hz 5", False, [D("WATCH_SETTING_REFUSAL")]),
     (NORMAL_ARM, "set radar_detector 0", False, [D("RADAR_SETTING_REFUSAL")]),
+    (NORMAL_ARM, "set club_flash_count 1", False, [D("CLUB_SETTING_REFUSAL")]),
     # calframes
     ((), "calframes 1", False, [R("cal_logic.c", CAL, "The sequencer is IDLE")]),
     ((), "calframes 9", False, [R("cal_logic.c", CAL, "The number of")]),

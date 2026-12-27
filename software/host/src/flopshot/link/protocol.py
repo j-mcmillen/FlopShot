@@ -1,10 +1,11 @@
-"""Records of the controller link, protocol versions 1 to 7.
+"""Records of the controller link, protocol versions 1 to 8.
 
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
 version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54, version 4:
 section 9, the microphone blank of issue #162, version 5: section 10, no new record, version 6:
 section 11, the calibration frames of issue #132: the records ``cal`` and ``calframe``,
-version 7: section 12, the health of the controller in ``hello``, issue #429).
+version 7: section 12, the health of the controller in ``hello``, issue #429, version 8:
+section 13, the club flashes of a shot, issue #504).
 This module only converts text: it does no I/O.
 
 Rules that this module follows:
@@ -29,7 +30,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7)
+KNOWN_PROTOCOLS = (1, 2, 3, 4, 5, 6, 7, 8)
 
 #: Version 7: the names in ``failed`` of ``hello``, in the sequence of the firmware.
 CONTROLLER_PARTS = ("adc", "strobe", "link", "camera", "mic", "radar", "sequencer", "dump")
@@ -194,6 +195,10 @@ class Shot(Record):
     #: protocol) and the number of blanked edges (None: an older protocol).
     mic_blank_us: int | None = None
     mic_blanked: int | None = None
+    #: Version 8: the club flashes before the impact (``flash_us`` has the ball flashes only), and
+    #: the reason why the strobe module refused a club flash. An older protocol: empty and None.
+    club_flash_us: list[int] = field(default_factory=list)
+    club_flash_error: str | None = None
 
     @property
     def radar_chunks(self) -> int | None:
@@ -511,6 +516,8 @@ def _make_shot(raw: JsonDict) -> Record:
         gate="open" if _str(raw, "gate") == "open" else None,
         mic_blank_us=_int(raw, "mic_blank_us"),
         mic_blanked=_int(raw, "mic_blanked"),
+        club_flash_us=_int_list(raw, "club_flash_us"),
+        club_flash_error=_str(raw, "club_flash_error"),
     )
 
 

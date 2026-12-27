@@ -12,7 +12,8 @@ not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us
 firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``). Protocol 5 (firmware 0.7.0) has the
 settings of protocol 4. Protocol 6 (firmware 0.8.0, issue #132, section 11) adds the three
 settings of the calibration flashes (``CAL_SPECS``). Firmware 0.11.0 (protocol 7, issue #413,
-section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``).
+section 12.4) adds the six settings of the radar club detector (``RADAR_SPECS``). Protocol 8
+(firmware 0.12.0, issue #504, section 13.1) adds the three club flash settings (``CLUB_SPECS``).
 """
 
 from __future__ import annotations
@@ -335,18 +336,49 @@ RADAR_SPECS: tuple[SettingSpec, ...] = (
     ),
 )
 RADAR_NAMES = frozenset(s.name for s in RADAR_SPECS)
+#: Protocol 8 (issue #504): the club flashes of a shot that the radar started. Their width is
+#: ``flash_width_us``.
+CLUB_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        "club_flash_count",
+        0,
+        int,
+        (0, 16),
+        help="club flashes after a radar start, before the impact; 0: off",
+    ),
+    SettingSpec(
+        "club_flash_period_us",
+        5000,
+        int,
+        (401, 100_000),
+        unit="us",
+        help="start to start, club flashes; the rules of flash_period_us",
+    ),
+    SettingSpec(
+        "club_delay_us",
+        30_000,
+        int,
+        (0, 200_000),
+        unit="us",
+        help="radar detection to the first club flash (first value)",
+    ),
+)
+CLUB_NAMES = frozenset(s.name for s in CLUB_SPECS)
 #: The smallest speed band (settings.h ``RADAR_BAND_MIN_HZ``).
 MIN_BAND_HZ = 200
 #: The latest protocol version (``controller.PROTO``).
-LATEST = 7
+LATEST = 8
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
 MIN_FLASH_SPACING_US = 101_000
 WATCH_IDLE_ONLY = "Refused: change the watch settings while the strobe is disarmed."
 RADAR_IDLE_ONLY = "Refused: change the radar detector settings while the strobe is disarmed."
+CLUB_IDLE_ONLY = "Refused: change the club flash settings while the strobe is disarmed."
 
 
 def specs(proto: int = LATEST) -> tuple[SettingSpec, ...]:
+    if proto >= 8:
+        return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS + RADAR_SPECS + CLUB_SPECS
     if proto >= 7:
         return SPECS + WATCH_SPECS + MIC_BLANK_SPECS + CAL_SPECS + RADAR_SPECS
     if proto >= 6:
@@ -419,6 +451,9 @@ def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float
     if "radar_min_hz" in trial:
         check_radar_band(trial["radar_min_hz"], trial["radar_max_hz"])
     check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
+    if "club_flash_count" in trial:
+        count, period = trial["club_flash_count"], trial["club_flash_period_us"]
+        check_flash_pattern(max(count, 1), trial["flash_width_us"], period)
     if "cal_flash_count" in trial:
         check_flash_pattern(*(trial[n] for n in CAL_NAMES))
     settings[name] = value

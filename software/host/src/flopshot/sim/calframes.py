@@ -22,7 +22,7 @@ from flopshot.sim.records import (
     TAIL_US,
     ShotRun,
     cut_shutter,
-    in_exposure,
+    exposure_flag,
     shot_head,
 )
 
@@ -331,7 +331,7 @@ def frame_record(run: CalRun, frame: CalFrame) -> dict[str, Any]:
         "flash": flash,
         "camera_sync": head["camera_sync"],
         "flags": {
-            "flashes_in_exposure": in_exposure(flash_us, run.width_us, shutters),
+            "flashes_in_exposure": exposure_flag(head, flash_us, run.width_us, shutters),
             "shutter_timeout": timeout,
             "shutter_a_seen": shutters[0]["open_us"] is not None,
             "shutter_b_seen": shutters[1]["open_us"] is not None,
