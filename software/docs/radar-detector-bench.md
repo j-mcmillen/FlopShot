@@ -157,7 +157,7 @@ The folder [radar-detector-bench/v0-seed1](radar-detector-bench/v0-seed1) has th
 
 ### 8.2 Detector v1
 
-Detector v1 (`radar_det_v1.c`; the method text is in `radar_det_v1.h`) is a candidate. **The firmware does not use it**, and it is not in the firmware build.
+Detector v1 (`radar_det_v1.c`; the method text is in `radar_det_v1.h`) was a candidate when this section was written. Since firmware 0.11.0 it is in the firmware build, and it is the default detector (the setting `radar_detector`).
 
 The method, for each block of 240 frames:
 

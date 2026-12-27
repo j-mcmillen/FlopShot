@@ -3560,6 +3560,23 @@ static void test_shot_budget(void)
     CHECK_STR(STR0(strobe_check_shot_flash(16, 999, now + 500 * MS, t, n)), SHOT_BUDGET);
     CHECK_STR(STR0(strobe_check_shot_flash(16, 1000, now + 500 * MS - 1, t, n)), SHOT_BUDGET);
 
+    /* The decision must examine each flash of the sequence, not only the last one. 32 before, 1 ms apart. The first
+     * flash at +499 ms is flash 33 of its interval, but at the last flash (+529 ms) only 2 old flashes are in the
+     * interval: 18. A decision that examines only the last flash permits this sequence. */
+    CHECK(strobe_shot_in_window(t, n, now + 499 * MS) + 1 == 33);
+    CHECK(strobe_shot_in_window(t, n, now + 529 * MS) + 16 == 18);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 2000, now + 499 * MS, t, n)), SHOT_BUDGET);
+    /* The same for a flash in the middle: 1 flash at 0, then 31 flashes from +10 ms to +40 ms. A sequence at +500 ms,
+     * 5 ms apart: 32 at the first flash, 33 at the second one, 16 at the last one. */
+    n = strobe_shot_record(t, 0, 1, 1000, now);
+    n = strobe_shot_record(t, n, 16, 1000, now + 10 * MS);
+    n = strobe_shot_record(t, n, 15, 1000, now + 26 * MS);
+    CHECK(n == 32 && t[1] == now + 10 * MS && t[31] == now + 40 * MS);
+    CHECK(strobe_shot_in_window(t, n, now + 500 * MS) + 1 == 32);
+    CHECK(strobe_shot_in_window(t, n, now + 505 * MS) + 2 == 33);
+    CHECK(strobe_shot_in_window(t, n, now + 575 * MS) + 16 == 16);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 5000, now + 500 * MS, t, n)), SHOT_BUDGET);
+
     /* A time that goes back never gives a new budget. */
     CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, now - 1, t, n)), SHOT_BUDGET);
     CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, 0, t, n)), SHOT_BUDGET);

@@ -1044,3 +1044,32 @@ def test_a_shot_that_breaks_rule_r15_has_no_flash(proto: int) -> None:
     else:
         assert head["flash_us"] == [] and head["flash_error"] == records.SHOT_BUDGET
         assert "Shot flashes   32 in the last 500 ms (32 at most)" in rig.ask("status")[1]
+
+
+def test_shots_without_a_lockout_never_break_rule_r15(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Real shots, 16 flashes each, as fast as the simulator permits (``lockout_ms`` 0): no
+    interval of 500 ms has more than 32 flashes, and some shots have no flash."""
+    rig = Rig()
+    ctl = rig.ctl
+    now = ctl.clock.now_us()
+    monkeypatch.setattr(ctl.clock, "now_us", lambda: now)
+    for setting in ("lockout_ms 0", "radar_post_ms 50", "flash_count 16", "flash_period_us 1000"):
+        ok, text = rig.ask(f"set {setting}")
+        assert ok, text
+    assert rig.ask("ready 60")[0]
+    heads: list[dict[str, Any]] = []
+    end = now + 10_000_000
+    while now < end:
+        if ctl.seq == "ready":
+            assert rig.ask("trig")[0]
+            assert ctl._shot is not None
+            heads.append(records.shot_head(ctl._shot, cameras=True))
+        now += 1000
+        ctl._tick()
+    flashes = [t for head in heads for t in head["flash_us"]]
+    refused = [head for head in heads if not head["flash_us"]]
+    assert flashes == sorted(flashes)
+    assert len(heads) * 16 > 64 * 10  # without the rule, the flashes would pass the limit
+    assert refused and {head["flash_error"] for head in refused} == {records.SHOT_BUDGET}
+    windows = [sum(1 for t in flashes if first <= t < first + 500_000) for first in flashes]
+    assert max(windows) == 32  # the limit is used, and never passed
