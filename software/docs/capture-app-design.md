@@ -1110,7 +1110,7 @@ Limits of the removal:
 | --- | --- | --- |
 | `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit |
 | `flash_count` | Yes | The number of values in `flash_us` (the ball flashes) is `flash.count` for each camera trigger, and `flash_error` is `null` |
-| `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true`. With `camera_sync` `"delay"`, `null` also passes, with the text "Not examined" ([controller link](controller-link.md), section 13.3). |
+| `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true`. With `camera_sync` `"delay"`, `null` also passes, with the text "Not examined" (the triage report then shows "not known") ([controller link](controller-link.md), section 13.3). |
 | `radar_data` | Yes | `radar.status` is `"ok"` and `missing` is 0. If `radar.chunks_expected` and `radar.chunks_received` are known, they are equal. |
 | `trigger_source` | No | Gives the source. It does not fail. |
 | `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects at different positions (simple first method: threshold, size and shape). A ball that does not move gives one position only. |

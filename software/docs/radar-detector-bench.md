@@ -114,7 +114,7 @@ The command `flopshot-radar-bench` compiles the C code of the detectors on the c
 The inputs of `replay`:
 
 - A set folder, or one `.npy` file (row 0 is at 0 us).
-- A shot record: the data from the start of each flash to 1.5 ms after its end is blanked. The reference time is the microphone time, else the trigger time. The firmware blanks one interval from the first flash to 1.5 ms after the last flash: the result is different only if a complete block fits between two flashes.
+- A shot record: the data from the start of each flash to 1.5 ms after its end is blanked, also of each club flash (protocol version 8). A block has 5 ms: with club flashes 5 ms apart or less, no block between them is free, and a detector gives nothing in this time. The reference time is the microphone time, else the trigger time. The firmware blanks one interval from the first flash to 1.5 ms after the last flash: the result is different only if a complete block fits between two flashes.
 - A missed-shot dump: the reference time is the last microphone event of the dump. The dump does not have the times of its flashes, thus nothing is blanked.
 - A session folder: each record of it. A record with no radar data is skipped with a message.
 
