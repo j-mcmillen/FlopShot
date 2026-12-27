@@ -3,8 +3,9 @@
  *
  * This is safety-related code. A fault that keeps the emitters on is an eye hazard.
  * The hardware has its own limiter (about 47 us per flash, about 300 us hold-off, ARM gate), but this module
- * must be correct on its own. Each rule R1 to R11 and R14 (README.md, "Strobe rules in the firmware") is marked where
- * it is enforced (R11, the watch flash, since 0.5.0; R14, the calibration flashes, since 0.8.0).
+ * must be correct on its own. Each rule R1 to R11, R14 and R15 (README.md, "Strobe rules in the firmware") is marked
+ * where it is enforced (R11, the watch flash, since 0.5.0; R14, the calibration flashes, since 0.8.0; R15, the shot
+ * flashes, since 0.10.0).
  *
  * Structure
  * - One mutex (s_lock) protects all state. Every public function takes it. A flash sequence holds it from start
@@ -19,6 +20,9 @@
  * - 0.8.0: strobe_cal_flash() gives the flashes of one calibration frame (R14, controller-link.md section 11.2). It
  *   is the only new function that can flash. The decision is strobe_check_cal_flash() (strobe_logic.c), under the
  *   mutex. The start times of R14 are never cleared: a disarm and a new arm do not give a new budget.
+ * - 0.10.0: strobe_flash() gives 32 flashes or less in each interval of 500 ms (R15). No new function can flash. The
+ *   decision is strobe_check_shot_flash() (strobe_logic.c), under the mutex. The start times of R15 are never cleared:
+ *   a disarm and a new arm do not give a new budget.
  * - The pulses come from the RMT peripheral (hardware timing), not from software delays (R2, R3).
  *
  * R10: how GPIO8 stays low outside a commanded pulse
@@ -114,6 +118,10 @@ static int64_t s_last_watch_us;             /* R11, 0.5.0: start of the last wat
  * clears them: not a disarm, not a fault, not an arm. Only a restart of the controller does. */
 static int64_t s_cal_start_us[STROBE_CAL_WINDOW_MAX];
 static uint32_t s_cal_n;
+/* R15, 0.10.0: the start times of the last flashes of strobe_flash() (estimates, never early), the newest last. As the
+ * times of R14, only a restart of the controller clears them. */
+static int64_t s_shot_start_us[STROBE_SHOT_WINDOW_MAX];
+static uint32_t s_shot_n;
 static const char *s_log_what;              /* review F2: an error to log after s_lock is released, or NULL */
 static esp_err_t s_log_err;
 
@@ -701,6 +709,11 @@ const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, 
     const char *why = check_armed_locked();                            /* R4, R5 */
     if (why == NULL) why = strobe_check_sequence(count, width_us, period_us);   /* R2, R3, R4 */
     if (why == NULL) why = check_gap_locked();                         /* R3 */
+    if (why == NULL) {
+        /* R15, 0.10.0: the time is read before the build and the transmission, so the flashes start at the times of
+         * this decision or later. */
+        why = strobe_check_shot_flash(count, period_us, esp_timer_get_time(), s_shot_start_us, s_shot_n);
+    }
     size_t n = 0;
     if (why == NULL) {
         n = strobe_build_sequence(count, width_us, period_us, s_symbols, STROBE_SYMBOLS_MAX);
@@ -716,6 +729,9 @@ const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, 
     }
     if (why == NULL) {
         s_flashes += count;
+        /* R15: the start estimate comes from the end interrupt, so it is late by the interrupt latency, never early.
+         * Thus the 500 ms of the next decision is at least 500 ms of real time. */
+        s_shot_n = strobe_shot_record(s_shot_start_us, s_shot_n, count, period_us, s_tx_done_us - duration_us);
         if (rec != NULL) {
             rec->count = count;
             rec->width_us = width_us;
@@ -1077,6 +1093,7 @@ void strobe_get_status(strobe_status_t *st)
     st->recorded_mv = (s_state == ST_ARMED) ? s_recorded_mv : -1;
     st->low_limit_mv = s_low_limit_mv;
     st->flashes = s_flashes;
+    st->shot_used = strobe_shot_in_window(s_shot_start_us, s_shot_n, esp_timer_get_time());   /* R15, 0.10.0 */
     st->last_fault = s_last_fault;
     st->fault_latched = (s_state == ST_FAULT);
     unlock();

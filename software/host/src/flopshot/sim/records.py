@@ -73,6 +73,10 @@ ARM_ENDED = "The arm time ended, so the strobe is now disarmed."
 SHUTTER_TIMEOUT_TEXT = (
     "The two shutters were not open within shutter_timeout_us. No flash was given."
 )
+#: Rule R15 (firmware 0.10.0, issue #506): the flashes of the shots in each interval of 500 ms.
+SHOT_WINDOW_US = 500_000  # STROBE_SHOT_WINDOW_US
+SHOT_WINDOW_MAX = 32  # STROBE_SHOT_WINDOW_MAX
+SHOT_BUDGET = "More than 32 shot flashes in 500 ms are not permitted. Wait, then try again."
 #: The causes of a halt and the text of ``strobe_flash`` after them.
 CAUSES = {"stop": NOT_ARMED, "disarm": NOT_ARMED, "fault": FAULT_LATCHED, "arm_end": ARM_ENDED}
 
@@ -348,6 +352,22 @@ class ShotRun:
     played: Any = None
     #: A halt during the shot (issue #167), else None.
     halt: Halt | None = None
+    #: Rule R15: the refusal of the flash sequence (``shot_budget_refusal``), else None.
+    flash_refused: str | None = None
+
+
+def shot_flashes_in_window(starts: Sequence[int], now_us: int) -> int:
+    """The shot flashes that started in the last 500 ms (``strobe_shot_in_window``)."""
+    return sum(1 for t in starts if now_us - t < SHOT_WINDOW_US)
+
+
+def shot_budget_refusal(starts: Sequence[int], flash_us: Sequence[int]) -> str | None:
+    """Rule R15 (``strobe_check_shot_flash``) for a sequence with the start times ``flash_us``.
+    ``starts``: the start times of the earlier shot flashes. None, or the refusal."""
+    for k, at in enumerate(flash_us):
+        if shot_flashes_in_window(starts, at) + k + 1 > SHOT_WINDOW_MAX:
+            return SHOT_BUDGET
+    return None
 
 
 def radar_record(
@@ -416,6 +436,8 @@ def plan_flashes(run: ShotRun, *, cameras: bool) -> FlashPlan:
     else:
         first_flash = camera_us + int(s["camera_delay_us"])
     flashes = () if first_flash is None else tuple(first_flash + k * period for k in range(count))
+    if flashes and run.flash_refused is not None:  # the strobe module refused the sequence
+        flashes, error = (), run.flash_refused
     return FlashPlan(camera_us, open_a, open_b, flashes, error, timeout)
 
 

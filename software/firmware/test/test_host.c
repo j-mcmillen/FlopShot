@@ -3226,6 +3226,127 @@ static void test_contract_lines(void)
     }
 }
 
+/* ---- 0.10.0, issue #506: rule R15, 32 flashes of strobe_flash() in each 500 ms ---- */
+
+static const char SHOT_BUDGET[] = "More than 32 shot flashes in 500 ms are not permitted. Wait, then try again.";
+
+static void test_shot_budget(void)
+{
+    const int64_t MS = 1000, now = 5000000;
+    int64_t t[STROBE_SHOT_WINDOW_MAX];
+    uint32_t n = 0;
+
+    CHECK(STROBE_SHOT_WINDOW_US == 500000 && STROBE_SHOT_WINDOW_MAX == 32u);
+    CHECK(STROBE_COUNT_MAX == 16u && STROBE_SEQUENCE_MAX_US == 500000u);   /* R4 does not change */
+
+    /* No flash before: each accepted sequence is permitted, also with a NULL list. */
+    CHECK(strobe_check_shot_flash(1, 1000, now, NULL, 0) == NULL);
+    CHECK(strobe_check_shot_flash(16, 440, now, NULL, 0) == NULL);
+    CHECK(strobe_check_shot_flash(16, 33333, now, NULL, 0) == NULL);
+
+    /* 16 + 16 = 32 is permitted. The first sequence is at 'now', the second immediately after it. */
+    n = strobe_shot_record(t, 0, 16, 1000, now);
+    CHECK(n == 16 && t[0] == now && t[15] == now + 15 * MS);
+    CHECK(strobe_check_shot_flash(16, 1000, now + 16 * MS, t, n) == NULL);
+    n = strobe_shot_record(t, n, 16, 1000, now + 16 * MS);
+    CHECK(n == 32 && t[31] == now + 31 * MS);
+    /* Flash 33 is refused until flash 1 is 500 ms old: the window edge. */
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, now + 32 * MS, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, now + 500 * MS - 1, t, n)), SHOT_BUDGET);
+    CHECK(strobe_check_shot_flash(1, 1000, now + 500 * MS, t, n) == NULL);
+    CHECK(strobe_shot_in_window(t, n, now + 500 * MS - 1) == 32 && strobe_shot_in_window(t, n, now + 500 * MS) == 31);
+    CHECK(strobe_shot_in_window(t, n, now + 531 * MS - 1) == 1 && strobe_shot_in_window(t, n, now + 531 * MS) == 0);
+    CHECK(strobe_shot_in_window(NULL, 0, now) == 0);
+
+    /* 17 before: 15 more are permitted (32), 16 more are refused as a whole (33). */
+    n = strobe_shot_record(t, 0, 16, 1000, now);
+    n = strobe_shot_record(t, n, 1, 1000, now + 16 * MS);
+    CHECK(n == 17);
+    CHECK(strobe_check_shot_flash(15, 1000, now + 20 * MS, t, n) == NULL);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 1000, now + 20 * MS, t, n)), SHOT_BUDGET);
+
+    /* The window moves with the flashes of the sequence. 32 before, 1 ms apart. The first flash at +500 ms has the room
+     * of one flash. With 1 ms from flash to flash, one old flash leaves for each new flash: permitted. With 999 us, the
+     * second flash comes 1 us too early: refused. */
+    n = strobe_shot_record(t, 0, 16, 1000, now);
+    n = strobe_shot_record(t, n, 16, 1000, now + 16 * MS);
+    CHECK(strobe_check_shot_flash(16, 1000, now + 500 * MS, t, n) == NULL);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 999, now + 500 * MS, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 1000, now + 500 * MS - 1, t, n)), SHOT_BUDGET);
+
+    /* The decision must examine each flash of the sequence, not only the last one. 32 before, 1 ms apart. The first
+     * flash at +499 ms is flash 33 of its interval, but at the last flash (+529 ms) only 2 old flashes are in the
+     * interval: 18. A decision that examines only the last flash permits this sequence. */
+    CHECK(strobe_shot_in_window(t, n, now + 499 * MS) + 1 == 33);
+    CHECK(strobe_shot_in_window(t, n, now + 529 * MS) + 16 == 18);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 2000, now + 499 * MS, t, n)), SHOT_BUDGET);
+    /* The same for a flash in the middle: 1 flash at 0, then 31 flashes from +10 ms to +40 ms. A sequence at +500 ms,
+     * 5 ms apart: 32 at the first flash, 33 at the second one, 16 at the last one. */
+    n = strobe_shot_record(t, 0, 1, 1000, now);
+    n = strobe_shot_record(t, n, 16, 1000, now + 10 * MS);
+    n = strobe_shot_record(t, n, 15, 1000, now + 26 * MS);
+    CHECK(n == 32 && t[1] == now + 10 * MS && t[31] == now + 40 * MS);
+    CHECK(strobe_shot_in_window(t, n, now + 500 * MS) + 1 == 32);
+    CHECK(strobe_shot_in_window(t, n, now + 505 * MS) + 2 == 33);
+    CHECK(strobe_shot_in_window(t, n, now + 575 * MS) + 16 == 16);
+    CHECK_STR(STR0(strobe_check_shot_flash(16, 5000, now + 500 * MS, t, n)), SHOT_BUDGET);
+
+    /* A time that goes back never gives a new budget. */
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, now - 1, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, 0, t, n)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(1, 1000, -(int64_t)1000000 * 1000000, t, n)), SHOT_BUDGET);
+    CHECK(strobe_shot_in_window(t, n, 0) == 32);
+
+    /* A count that strobe_check_sequence() does not accept: refused above 32, no endless loop. */
+    CHECK_STR(STR0(strobe_check_shot_flash(33, 1000, now, NULL, 0)), SHOT_BUDGET);
+    CHECK_STR(STR0(strobe_check_shot_flash(UINT32_MAX, UINT32_MAX, now, NULL, 0)), SHOT_BUDGET);
+
+    /* The list keeps the newest 32 times, the newest last. */
+    n = 0;
+    for (int k = 0; k < 5; k++) n = strobe_shot_record(t, n, 10, 100, now + k * 1000);
+    CHECK(n == 32 && t[0] == now + 1000 + 8 * 100 && t[31] == now + 4000 + 9 * 100);
+}
+
+/* A model of strobe_flash() with random sequences, asked too early again and again. The real start is 0 to 30 us after
+ * the decision, and the recorded start is 0 to 200 us after the real one. A slow reference counts the real flashes in
+ * each interval of 500 ms. */
+static void test_shot_budget_model(void)
+{
+    enum { MODEL_MAX = 20000 };
+    static int64_t real[MODEL_MAX];
+    int64_t t[STROBE_SHOT_WINDOW_MAX], now = 1000000;
+    uint32_t n = 0, rnd = 12345, worst = 0;
+    int total = 0, refused = 0, wrong = 0;
+    while (total + 16 <= MODEL_MAX) {
+        rnd = rnd * 1103515245u + 12345u;
+        uint32_t count = 1 + (rnd >> 16) % 16, period = 440 + (rnd >> 8) % 6000, late = (rnd >> 20) % 31;
+        const char *why = strobe_check_shot_flash(count, period, now, t, n);
+        /* The reference: the sequence breaks R15 with the recorded times, or it does not. */
+        bool breaks = false;
+        for (uint32_t k = 0; k < count; k++) {
+            uint32_t in = k + 1;
+            for (uint32_t j = 0; j < n; j++) in += t[j] > now + (int64_t)k * period - 500000;
+            breaks = breaks || in > 32;
+        }
+        if (breaks != (why != NULL)) wrong++;
+        if (why != NULL) {
+            refused++;
+            now += 1000 + (rnd >> 4) % 3000;
+            continue;
+        }
+        for (uint32_t k = 0; k < count; k++) real[total++] = now + late + (int64_t)k * period;
+        n = strobe_shot_record(t, n, count, period, now + late + (rnd >> 12) % 201);
+        now += (int64_t)(count - 1) * period + 40 + 400 + 300;
+    }
+    for (int k = 0, first = 0; k < total; k++) {
+        while (real[k] - real[first] >= 500000) first++;
+        if ((uint32_t)(k - first + 1) > worst) worst = (uint32_t)(k - first + 1);
+    }
+    CHECK(wrong == 0);
+    CHECK(refused > 100);
+    CHECK(worst == 32);   /* the limit is used, and never passed */
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
@@ -3282,6 +3403,8 @@ int main(int argc, char **argv)
     test_v1_band_limits();
     test_v1_direction();
     test_v1_params();
+    test_shot_budget();
+    test_shot_budget_model();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;
